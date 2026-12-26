@@ -58,7 +58,7 @@ Information and history (5)
  27  ○  An update of wide writes 7.9 KB of transaction log per row it changes
        log-volume:255
 
-Check coverage: 4 assessed without a finding; 42 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 44 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -225,7 +225,7 @@ Storage (average per operation, since start)
   tempdb · tempdev7                  reads     16 µs × 63      writes     33 µs × 60    
   tempdb · tempdev8                  reads     16 µs × 63      writes     33 µs × 60    
 $ culprit --format text findings x --report fixtures/pg-demo.report.json
-13 opportunities. The top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
+12 opportunities. The top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
 
   1  ●  A read from orders returns 247K rows (≈ 17.4 MB) per run  · 247K rows per run
        big-result:9065391607317686058
@@ -249,19 +249,17 @@ $ culprit --format text findings x --report fixtures/pg-demo.report.json
        duplicate-index:public.orders.orders_status_idx
  11  ●  products_sku_idx duplicates products_sku_key on products  · 328 KB redundant
        duplicate-index:public.products.products_sku_idx
- 12  ●  PostgreSQL resolved 1 deadlock since Oct 11  · 1 deadlock
-       deadlocks:counter
- 13  ●  The check constraint wide_touched_positive on wide was never validated  · 1 untrusted
+ 12  ●  The check constraint wide_touched_positive on wide was never validated  · 1 untrusted
        untrusted-constraint:archive.wide
 
 Information and history (4)
- 14  ○  A read from orders: Recorded temporary I/O
+ 13  ○  A read from orders: Recorded temporary I/O
        temp-spill:9065391607317686058
- 15  ○  Replication slot analytics_slot is inactive; its WAL position distance is 1.1 GB
+ 14  ○  Replication slot analytics_slot is inactive; its WAL position distance is 1.1 GB
        replica-lag:analytics_slot
- 16  ○  An update of products takes 19.0 s of database time over the 5 hours since statistics were reset (12%)
+ 15  ○  An update of products takes 19.0 s of database time over the 5 hours since statistics were reset (12%)
        heavy-query:4911431806993420100
- 17  ○  A call to pg_sleep takes 20.0 s of database time over the 5 hours since statistics were reset (12%), sleeping
+ 16  ○  A call to pg_sleep takes 20.0 s of database time over the 5 hours since statistics were reset (12%), sleeping
        heavy-query:-8886085649470066503
 
 Check coverage: 4 assessed without a finding; 36 limited by missing or incomplete evidence. JSON includes each check's reason.
@@ -323,11 +321,11 @@ $ culprit --format text dashboard fixtures/pg-demo.report.json
 pg-demo · PostgreSQL 18.6 · demo
 5 hours · local · scanned <age>
 
-Needs a look: 13 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
+Needs a look: 12 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
 
 ● Database time     Database time is steady: 3 min over the 5 hours since statistics were reset.
 
-● Findings          13 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
+● Findings          12 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
                     → culprit findings fixtures/pg-demo.report.json
 
 ○ Top queries       One query is 44% of database time: a read from orders.
@@ -436,7 +434,7 @@ Information and history (1)
  14  ○  A read from orders: Recorded internal temporary-table work
        temp-spill:04cd7be9c366fadc
 
-Check coverage: 4 assessed without a finding; 29 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 30 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -670,9 +668,17 @@ $ culprit --format text findings x --report fixtures/yugabyte-demo.report.json
   4  ●  A read from orders takes 52 ms of database time over the 1 minute since statistics were reset (10%)  · 52 ms of database time over the 1 minute since statistics were reset (10%)
        heavy-query:-71879613880347319
 
-Information and history (1)
-  5  ○  orders is read in full to find rows by customer_id
+Information and history (5)
+  5  ○  The query with the ID -6463009869395451339 crashed its process
+       terminated-queries:sigsegv:-6463009869395451339
+  6  ○  The query with the ID -8515961333125558347 crashed its process
+       terminated-queries:sigsegv:-8515961333125558347
+  7  ○  The query with the ID 8295111773693985883 crashed its process
+       terminated-queries:sigsegv:8295111773693985883
+  8  ○  orders is read in full to find rows by customer_id
        filtered-scan:public.orders(customer_id)
+  9  ○  The query with the ID -1021371266374328930 keeps reaching the limit for temporary files
+       terminated-queries:temp-file-limit:-1021371266374328930
 
 Check coverage: 4 assessed without a finding; 17 limited by missing or incomplete evidence. JSON includes each check's reason.
 
@@ -827,7 +833,7 @@ $ culprit --format text findings x --report fixtures/clickhouse-demo.json
   3  ●  An insert into events takes 1.0 s of database time over the last 7 days (44%)  · 1.0 s of database time over the last 7 days (44%)
        heavy-query:795823348355037883
 
-Check coverage: 1 assessed without a finding; 7 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 1 assessed without a finding; 9 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 Next: culprit show fixtures/clickhouse-demo.json 'clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036'
 $ culprit --format text top x --report <repo>/fixtures/clickhouse-demo.json
@@ -965,7 +971,7 @@ $ culprit --format md analyze <repo>/fixtures/pg-demo.report.json
 
 PostgreSQL 18.6 · database `demo` · Sun Oct 11 11:54 UTC
 
-**13 opportunities. The top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).**
+**12 opportunities. The top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).**
 
 | # | Status | Finding | Impact | Id |
 |---|---|---|---|---|
@@ -980,26 +986,25 @@ PostgreSQL 18.6 · database `demo` · Sun Oct 11 11:54 UTC
 | 9 | Optional improvement | order_items has no index on order_id, its foreign key to orders | 1.0M rows unindexed | `unindexed-fk:public.order_items(order_id)` |
 | 10 | Optional improvement | orders_status_idx is covered by the wider orders_status_created_idx on orders | 13.3 MB redundant | `duplicate-index:public.orders.orders_status_idx` |
 | 11 | Optional improvement | products_sku_idx duplicates products_sku_key on products | 328 KB redundant | `duplicate-index:public.products.products_sku_idx` |
-| 12 | Optional improvement | PostgreSQL resolved 1 deadlock since Oct 11 | 1 deadlock | `deadlocks:counter` |
-| 13 | Optional improvement | The check constraint wide_touched_positive on wide was never validated | 1 untrusted | `untrusted-constraint:archive.wide` |
+| 12 | Optional improvement | The check constraint wide_touched_positive on wide was never validated | 1 untrusted | `untrusted-constraint:archive.wide` |
 
 ## Information and history (4)
 
 | # | Status | Finding | Impact | Id |
 |---|---|---|---|---|
-| 14 | Information | A read from orders: Recorded temporary I/O |  | `temp-spill:9065391607317686058` |
-| 15 | Information | Replication slot analytics_slot is inactive; its WAL position distance is 1.1 GB | 1.1 GB WAL position distance | `replica-lag:analytics_slot` |
-| 16 | History | An update of products takes 19.0 s of database time over the 5 hours since statistics were reset (12%) | 19.0 s of database time over the 5 hours since statistics were reset (12%) | `heavy-query:4911431806993420100` |
-| 17 | History | A call to pg_sleep takes 20.0 s of database time over the 5 hours since statistics were reset (12%), sleeping | 20.0 s of database time over the 5 hours since statistics were reset (12%) | `heavy-query:-8886085649470066503` |
+| 13 | Information | A read from orders: Recorded temporary I/O |  | `temp-spill:9065391607317686058` |
+| 14 | Information | Replication slot analytics_slot is inactive; its WAL position distance is 1.1 GB | 1.1 GB WAL position distance | `replica-lag:analytics_slot` |
+| 15 | History | An update of products takes 19.0 s of database time over the 5 hours since statistics were reset (12%) | 19.0 s of database time over the 5 hours since statistics were reset (12%) | `heavy-query:4911431806993420100` |
+| 16 | History | A call to pg_sleep takes 20.0 s of database time over the 5 hours since statistics were reset (12%), sleeping | 20.0 s of database time over the 5 hours since statistics were reset (12%) | `heavy-query:-8886085649470066503` |
 $ culprit --format md dashboard fixtures/pg-demo.report.json
 ## pg-demo · PostgreSQL 18.6
 
 _5 hours; scanned Sun Oct 11 11:54 UTC_
 
-**Needs a look:** 13 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
+**Needs a look:** 12 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
 
 - **Database time** (fine) — Database time is steady: 3 min over the 5 hours since statistics were reset.
-- **Findings** (worth a look) — 13 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
+- **Findings** (worth a look) — 12 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
 - **Top queries** (for context) — One query is 44% of database time: a read from orders.
 - **Where time goes** (for context) — Most recorded time goes to disk reads (100%).
 - **Right now** — Sessions weren't read for this dashboard.

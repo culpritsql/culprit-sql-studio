@@ -330,7 +330,7 @@ MySQL
   cluster_health            Galera readiness and flow control (where enabled) · adds detail
   sequence_capacity         auto-increment allocation limits · adds detail
   live_locks                InnoDB lock relationships · adds detail
-  metadata_locks            performance_schema.metadata_locks (who waits for a table and who is in front; enabled metadata-lock instrumentation required) · adds detail
+  metadata_locks            performance_schema.metadata_locks (who waits for a table, a schema or the whole server, and who is in front; enabled metadata-lock instrumentation required) · adds detail
   workload                  statement digests · performance_schema statement digests, Query plans
   sample-statements         sample statements to plan · adds detail
   tables                    tables · Table statistics
@@ -388,6 +388,7 @@ ClickHouse
   system.query_log.execution-pressure resource pressure events during query execution (system.query_log) · adds detail
   system.query_log.exceptions query exceptions (system.query_log) · adds detail
   system.parts              active data parts by partition (system.parts) · adds detail
+  system.parts.limits       partitions with many active parts, and how many they can have (system.parts) · adds detail
   system.merges             merges in progress (system.merges) · adds detail
   system.mutations          table mutation status (system.mutations) · adds detail
   system.replicas           replica status (system.replicas) · adds detail
