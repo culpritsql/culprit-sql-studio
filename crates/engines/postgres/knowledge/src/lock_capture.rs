@@ -213,7 +213,7 @@ mod tests {
         assert_eq!((found.scope, found.lock_waits_logged), (Some(MeasurementScope::Database), Some(true)));
         assert_eq!(
             found.note.unwrap().text(),
-            "PostgreSQL counted 3 deadlocks in this database since statistics were reset on Oct 1, 2024. The counter \
+            "PostgreSQL counted 3 deadlocks in this database since statistics were reset on Oct 1. The counter \
              names no statement. PostgreSQL writes who waited for whom, and the statements, only to its server log. A \
              collector that picks up this log saves each lock cycle with the errors of the server."
         );

@@ -366,12 +366,16 @@ fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
 async fn a_statement_that_a_capture_left_out_has_not_started_in_the_next_one() {
     let server = metadata(150_000);
     let rows = ["1", "2"].map(|id| statement(id, "2020-01-02T00:00:00Z", "5", None));
-    for (limit, remembers) in [(2, false), (3, true)] {
-        let budget = CollectionBudget { max_snapshot_rows: limit, ..CollectionBudget::upper_limits() };
+    let work = ["w0", "w1", "w2", "w3", "w4"].map(|place| (place, Some("5")));
+    let survey = fields(&[&work[..], &[("statements", Some("2")), ("calls", Some("10"))]].concat());
+    for (places, remembers) in [(1, false), (2, true)] {
+        let budget =
+            CollectionBudget { max_snapshot_rows: places + 2, page_rows: 1, ..CollectionBudget::upper_limits() };
         let request = PageRequest { budget, ..request(Recipe::Statements) };
-        let (_, _, mut page) = request.describe(&mut Reader::default(), server.clone(), None).await.unwrap();
+        let mut reader = Reader { replies: [Ok(vec![survey.clone()])].into(), ..Default::default() };
+        let (_, _, mut page) = request.describe(&mut reader, server.clone(), None).await.unwrap();
         page.decode(&rows, true).unwrap();
-        assert_eq!(page.remembered().is_some(), remembers, "{limit}");
+        assert_eq!(page.remembered().is_some(), remembers, "{places}");
     }
 }
 

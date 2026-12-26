@@ -481,7 +481,7 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
             Route::ReadableSecondaryRecovery | Route::Jobs => 9,
             Route::MaintenanceProgress => 11,
             Route::TransactionMetadata => 12,
-            Route::Blocking => 25,
+            Route::Blocking => 26,
             Route::Snapshot(_) => {
                 assert_eq!(read.limit, CollectionBudget::upper_limits());
                 continue;

@@ -347,6 +347,7 @@ fn a_wait() -> Vec<Result<Vec<Row>>> {
         ("backend_start", Some(BACKEND)),
         ("query_start", Some(REQUEST)),
         ("database_oid", Some("16384")),
+        ("database", Some("shop")),
         ("state", Some("active")),
         ("blocking_waiters", Some("[42]")),
     ];

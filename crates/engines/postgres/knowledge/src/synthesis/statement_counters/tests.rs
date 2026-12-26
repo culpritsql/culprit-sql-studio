@@ -378,7 +378,9 @@ fn the_longest_run_of_an_interval_is_known_only_for_a_statement_that_is_new_in_i
     let mut listed = listed(&population.observed_at);
     for (sample, _) in &mut listed {
         sample.distributions = counters(&row(), &metadata(180_006)).unwrap().distributions;
-        sample.distributions[0].extrema_reset = sample.reset.clone();
+        for distribution in &mut sample.distributions {
+            (distribution.reset, distribution.extrema_reset) = (sample.reset.clone(), sample.reset.clone());
+        }
     }
     let rows = rows(&listed);
     let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
