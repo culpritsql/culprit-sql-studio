@@ -299,7 +299,7 @@ fn an_hour_whose_parts_disagree_belongs_to_neither() {
     let of_day = day([hour]).unwrap();
     assert_eq!((of_day.entries, of_day.busiest), (BTreeMap::new(), BTreeMap::new()));
     let left = of_day.left_out[&LOCKS];
-    assert_eq!((left.subjects, left.value, left.unidentified), (1, sum(10.0), 10.0));
+    assert_eq!((left.subjects, left.value, left.highest, left.unidentified), (1, sum(10.0), 10.0, sum(10.0)));
     assert_eq!(of_day.followed, [(hash_only(), FollowedAs::OneOfSeveral)].into());
 }
 

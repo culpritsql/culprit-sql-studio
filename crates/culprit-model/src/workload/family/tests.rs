@@ -120,6 +120,24 @@ fn work_adds_up_and_stays_unknown_or_a_lower_bound_when_one_part_is() {
 }
 
 #[test]
+fn of_two_amounts_the_larger_one_of_each_kind_is_kept() {
+    let work = |calls, elapsed_ms, waits: &[(WaitClass, f64)]| RecordedWork {
+        calls,
+        elapsed_ms: Some(elapsed_ms),
+        totals: RecordedTotals {
+            waits: Some(RecordedWaits { known_ms: waits.iter().copied().collect(), unassigned_ms: 0.0 }),
+            ..RecordedTotals::nothing()
+        },
+        ..RecordedWork::nothing()
+    };
+    let mut highest = work(7.0, 4.0, &[(WaitClass::Lock, 3.0)]);
+    highest.raise_to(&work(2.0, 9.0, &[(WaitClass::Lock, 1.0), (WaitClass::Io, 5.0)]));
+    assert_eq!(highest, work(7.0, 9.0, &[(WaitClass::Lock, 3.0), (WaitClass::Io, 5.0)]));
+    highest.raise_to(&RecordedWork { elapsed_ms: None, ..work(8.0, 0.0, &[]) });
+    assert_eq!((highest.calls, highest.elapsed_ms), (8.0, None), "the unknown one can be larger");
+}
+
+#[test]
 fn the_work_of_a_family_includes_the_queries_that_are_not_listed() {
     let mut family = family();
     family.members[1].periods.push(period("72"));

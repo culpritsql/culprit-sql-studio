@@ -84,9 +84,16 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         for &measure in &measured {
             // Where nobody counted the called ones, one of them can have done as much as the whole.
             let value = value_of(&all, measure).or_else(|| value_of(&period.work, measure));
-            let Some(value) = value.filter(|value| value.size() > 0.0) else { continue };
-            let unidentified = value_of(&unidentified, measure).unwrap_or(value).size().min(value.size());
-            page.left_out.insert(measure, LeftOut { subjects: rest.statements, value, unidentified });
+            let Some(value) = value.filter(|value| value.size() > 0.0 || value.is_at_least()) else { continue };
+            let left = LeftOut {
+                subjects: rest.statements,
+                value,
+                highest: value_of(&rest.highest, measure).unwrap_or(value).size().min(value.size()),
+                unidentified: value_of(&unidentified, measure)
+                    .filter(|part| part.size() <= value.size())
+                    .unwrap_or(value),
+            };
+            page.left_out.insert(measure, left);
         }
     }
     let mut add = |subject: CauseSubject, work: &RecordedWork| {

@@ -90,7 +90,7 @@ fn page() -> HourPage {
         skipped: false,
         measured: [LOCKS].into(),
         entries: [(key("shop", None), sum(8.0)), (key("shop", Some("web")), sum(5.0))].into(),
-        left_out: [(LOCKS, LeftOut { subjects: 2, value: sum(1.0), unidentified: 1.0 })].into(),
+        left_out: [(LOCKS, LeftOut { subjects: 2, value: sum(1.0), highest: 0.5, unidentified: sum(1.0) })].into(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
@@ -125,7 +125,12 @@ fn a_page_has_only_numbers_that_it_can_explain() {
     // The rest needs a measure that was read, too.
     assert!(!valid(|page| _ = page.left_out.insert(LedgerMeasure::Failures, page.left_out[&LOCKS])));
     let unidentified = |part| valid(|page| page.left_out.get_mut(&LOCKS).unwrap().unidentified = part);
-    assert!(unidentified(0.0) && !unidentified(1.5) && !unidentified(-1.0) && !unidentified(f64::NAN));
+    assert!(unidentified(sum(0.0)) && !unidentified(LedgerValue::Highest { value: 0.0 }));
+    let highest = |part| valid(|page| page.left_out.get_mut(&LOCKS).unwrap().highest = part);
+    assert!(highest(0.0) && highest(1.0));
+    for part in [1.5, -1.0, f64::NAN] {
+        assert!(!unidentified(sum(part)) && !highest(part));
+    }
     // The part that somebody caused needs the number that it's a part of.
     assert!(!valid(|page| _ = page.entries.remove(&key("shop", None))));
     assert!(!valid(|page| _ = page.entries.insert(key("", None), sum(1.0))));

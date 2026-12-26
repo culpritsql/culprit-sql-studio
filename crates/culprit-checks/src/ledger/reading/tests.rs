@@ -156,14 +156,33 @@ fn digests_of_other_text_rules_are_compared_by_their_hash_alone() {
 fn work_that_nobody_can_name_can_belong_to_a_listed_statement() {
     let listed = statement(with_text("SELECT 1"));
     let mut hour = page(1, Covered::whole(), &[(listed.clone(), sum(100.0)), (key("a", LOCKS), sum(5.0))]);
-    hour.left_out.insert(LOCKS, LeftOut { subjects: 9, value: sum(40.0), unidentified: 10.0 });
+    let left = LeftOut { subjects: 9, value: sum(40.0), highest: 12.0, unidentified: sum(10.0) };
+    hour.left_out.insert(LOCKS, left);
     assert_eq!(of_hour(&hour, &listed), between(100.0, 110.0));
-    assert_eq!(of_hour(&hour, &statement(with_text("SELECT 2"))), between(0.0, 40.0));
+    let other = statement(with_text("SELECT 2"));
+    // It can be the largest one that has a name, and all without a name can be parts of it.
+    assert_eq!(of_hour(&hour, &other), between(0.0, 22.0));
+    hour.left_out.insert(LOCKS, LeftOut { highest: 35.0, ..left });
+    assert_eq!(of_hour(&hour, &other), between(0.0, 40.0));
     assert_eq!(of_hour(&hour, &key("a", LOCKS)), Reading::known(sum(5.0)), "it isn't a statement");
     // With other digests, the statement itself can be among those that were left out.
     hour.text_rules = Some(OTHER_RULES);
     assert_eq!(of_hour(&hour, &listed), between(100.0, 140.0));
     assert_eq!(of_hour(&hour, &key("a", LOCKS)), Reading::known(sum(5.0)));
+}
+
+#[test]
+fn what_nobody_knows_of_the_left_out_ones_is_no_zero() {
+    let listed = statement(with_text("SELECT 1"));
+    let other = statement(with_text("SELECT 2"));
+    let mut hour = page(1, Covered::whole(), &[(listed.clone(), sum(100.0)), (key("a", LOCKS), sum(5.0))]);
+    let nothing = LeftOut { subjects: 1, value: sum_at_least(0.0), highest: 0.0, unidentified: sum(0.0) };
+    hour.left_out.insert(LOCKS, nothing);
+    assert_eq!(of_hour(&hour, &other), lost(sum(0.0)));
+    assert_eq!(of_hour(&hour, &listed), Reading::known(sum(100.0)), "all of them have a name, and it has another one");
+    hour.left_out.insert(LOCKS, LeftOut { unidentified: sum_at_least(0.0), ..nothing });
+    assert_eq!(of_hour(&hour, &listed), lost(sum(100.0)));
+    assert_eq!(of_hour(&hour, &key("a", LOCKS)), Reading::known(sum(5.0)), "it isn't a statement");
 }
 
 #[test]

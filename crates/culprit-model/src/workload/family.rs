@@ -6,13 +6,12 @@
 //!
 //! These types only hold what was found. `culprit-checks` decides which queries are one statement, and asks the engine
 //! what its hashes and keys mean.
-use super::{RecordedTotals, share::OmittedStatements};
+use super::{OneOfBoth, RecordedTotals, share::OmittedStatements, sum_of};
 use crate::{
     TelemetryInterval,
     identity::{NativePlanIdentity, NativeQueryIdentity},
     native_counters::MAX_EXACT_COUNT,
     valid_digest,
-    waits::WaitSum,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,15 +89,26 @@ impl RecordedWork {
 
     /// Add other work that isn't part of this one. A sum with an unknown part is unknown.
     pub fn add(&mut self, other: &Self) {
-        let sum = |total: Option<f64>, next: Option<f64>| WaitSum::combine(total?, next?).measured();
-        self.extent = self.extent.max(other.extent);
         self.calls += other.calls;
-        self.elapsed_ms = sum(self.elapsed_ms, other.elapsed_ms);
+        self.combine(other, sum_of);
+    }
+
+    /// Keep the larger amount of each kind. It's unknown if one of the two is.
+    pub fn raise_to(&mut self, other: &Self) {
+        self.calls = self.calls.max(other.calls);
+        self.combine(other, |one, other| Some(one.max(other)));
+    }
+
+    /// Everything but the runs.
+    fn combine(&mut self, other: &Self, both: OneOfBoth) {
+        let one = |own: Option<f64>, other: Option<f64>| both(own?, other?);
+        self.extent = self.extent.max(other.extent);
+        self.elapsed_ms = one(self.elapsed_ms, other.elapsed_ms);
         self.longest_ms = longer(self.longest_ms, other.longest_ms);
         self.longest_normal_ms = longer(self.longest_normal_ms, other.longest_normal_ms);
-        self.failed_calls = sum(self.failed_calls, other.failed_calls);
-        self.cpu_ms = sum(self.cpu_ms, other.cpu_ms);
-        self.totals.add(&other.totals);
+        self.failed_calls = one(self.failed_calls, other.failed_calls);
+        self.cpu_ms = one(self.cpu_ms, other.cpu_ms);
+        self.totals.combine(&other.totals, both);
     }
 
     pub fn is_valid(&self) -> bool {

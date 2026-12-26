@@ -156,14 +156,19 @@ pub struct RecordedWaits {
     pub unassigned_ms: f64,
 }
 
+/// Makes one amount of two. `None` when that would lose a part of them.
+pub(crate) type OneOfBoth = fn(f64, f64) -> Option<f64>;
+
+pub(crate) fn sum_of(one: f64, other: f64) -> Option<f64> {
+    crate::waits::WaitSum::combine(one, other).measured()
+}
+
 impl RecordedWaits {
-    /// `None` when a sum loses a part of what it adds.
-    fn plus(mut self, other: &Self) -> Option<Self> {
-        let sum = |total: f64, next: f64| crate::waits::WaitSum::combine(total, next).measured();
-        self.unassigned_ms = sum(self.unassigned_ms, other.unassigned_ms)?;
+    fn with(mut self, other: &Self, both: OneOfBoth) -> Option<Self> {
+        self.unassigned_ms = both(self.unassigned_ms, other.unassigned_ms)?;
         for (class, ms) in &other.known_ms {
             let known = self.known_ms.entry(*class).or_default();
-            *known = sum(*known, *ms)?;
+            *known = both(*known, *ms)?;
         }
         Some(self)
     }
@@ -186,15 +191,19 @@ impl RecordedTotals {
 
     /// Add what the same statements did in another period. A sum with an unknown part is unknown.
     pub fn add(&mut self, other: &Self) {
-        let sum = |total: Option<f64>, next: Option<f64>| crate::waits::WaitSum::combine(total?, next?).measured();
-        self.rows = sum(self.rows, other.rows);
-        self.logical_reads = sum(self.logical_reads, other.logical_reads);
-        self.physical_reads = sum(self.physical_reads, other.physical_reads);
-        self.log_bytes = sum(self.log_bytes, other.log_bytes);
-        self.temporary_bytes = sum(self.temporary_bytes, other.temporary_bytes);
-        self.planning_ms = sum(self.planning_ms, other.planning_ms);
-        self.io_ms = sum(self.io_ms, other.io_ms);
-        self.waits = self.waits.take().zip(other.waits.as_ref()).and_then(|(total, next)| total.plus(next));
+        self.combine(other, sum_of);
+    }
+
+    pub(crate) fn combine(&mut self, other: &Self, both: OneOfBoth) {
+        let one = |own: Option<f64>, other: Option<f64>| both(own?, other?);
+        self.rows = one(self.rows, other.rows);
+        self.logical_reads = one(self.logical_reads, other.logical_reads);
+        self.physical_reads = one(self.physical_reads, other.physical_reads);
+        self.log_bytes = one(self.log_bytes, other.log_bytes);
+        self.temporary_bytes = one(self.temporary_bytes, other.temporary_bytes);
+        self.planning_ms = one(self.planning_ms, other.planning_ms);
+        self.io_ms = one(self.io_ms, other.io_ms);
+        self.waits = self.waits.take().zip(other.waits.as_ref()).and_then(|(own, other)| own.with(other, both));
     }
 }
 

@@ -84,9 +84,11 @@ fn an_hour_that_only_has_a_limit_for_the_statement_makes_its_share_a_lowest_one(
     use culprit_model::workload::share::OmittedStatements;
     let mut before = hour_with(10.0, [300.0, 400.0], [0.0, 0.0]);
     before.statements.clear();
+    let left_out = RecordedWork { calls: 5.0, elapsed_ms: Some(400.0), ..RecordedWork::nothing() };
     before.omitted = Some(OmittedStatements {
         statements: 3,
-        work: RecordedWork { calls: 5.0, elapsed_ms: Some(400.0), ..RecordedWork::nothing() },
+        work: left_out.clone(),
+        highest: left_out,
         ..OmittedStatements::nothing()
     });
     let ranked = after(hour_with(10.0, [300.0, 400.0], [0.0, 0.0]), [(1, before)]);

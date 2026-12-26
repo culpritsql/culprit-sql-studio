@@ -110,14 +110,16 @@ fn what_the_ranking_left_out_is_an_upper_limit_for_every_other_statement() {
         statements: 7,
         work: RecordedWork { extent: WorkExtent::AtLeast, ..work(9.0, 4.0) },
         unidentified: RecordedWork { elapsed_ms: None, ..work(0.0, 1.0) },
+        highest: RecordedWork { elapsed_ms: None, ..work(0.0, 3.0) },
         ..OmittedStatements::nothing()
     };
     let page = page(&ranked(FROM, UNTIL, Some(rest))).unwrap();
     assert!(page.is_valid());
     let left = page.left_out[&LOCKS];
-    assert_eq!((left.subjects, left.value, left.unidentified), (7, sum_at_least(4.0), 1.0));
+    assert_eq!((left.subjects, left.value, left.highest, left.unidentified), (7, sum_at_least(4.0), 3.0, sum(1.0)));
     let time = page.left_out[&LedgerMeasure::Work(WorkMeasure::Elapsed)];
-    assert_eq!(time.unidentified, 9.0, "nobody knows how much of it, so it can be all");
+    let all = (9.0, sum_at_least(9.0));
+    assert_eq!((time.highest, time.unidentified), all, "nobody knows how much of it, so it can be all");
     let key = LedgerKey { subject: CauseSubject::Statement { id: id() }, by: None, measure: LOCKS };
     assert_eq!(page.entries[&key], sum(0.0), "its zero is known, although others were left out");
 }
@@ -159,15 +161,17 @@ fn a_statement_that_others_called_is_never_nothing_only_because_the_list_left_it
     let mut rest = OmittedStatements::nothing();
     rest.add_nested(&work(9.0, 4.0), true);
     let of = |rest: OmittedStatements| page(&ranked(FROM, UNTIL, Some(rest))).unwrap();
-    let left = |page: &HourPage, measure| page.left_out.get(&measure).map(|left| (left.value, left.unidentified));
+    let left = |page: &HourPage, measure| {
+        page.left_out.get(&measure).map(|left| (left.value, left.highest, left.unidentified))
+    };
     let page = of(rest.clone());
     assert!(page.is_valid());
-    assert_eq!(left(&page, LOCKS), Some((sum(4.0), 0.0)), "it can have waited that long");
+    assert_eq!(left(&page, LOCKS), Some((sum(4.0), 4.0, sum(0.0))), "it can have waited that long");
     let database = LedgerKey { subject: CauseSubject::Database, by: None, measure: LOCKS };
     assert_eq!(page.entries[&database], sum(40.0), "its callers have that too");
     rest.add(&work(1.0, 2.0), true);
     rest.add_nested(&work(1.0, 1.0), false);
-    assert_eq!(left(&of(rest.clone()), LOCKS), Some((sum(7.0), 1.0)));
+    assert_eq!(left(&of(rest.clone()), LOCKS), Some((sum(7.0), 4.0, sum(1.0))));
     let uncounted = RecordedTotals { waits: None, ..RecordedTotals::nothing() };
     rest.add_nested(&RecordedWork { totals: uncounted, ..work(1.0, 0.0) }, true);
     assert_eq!(left(&of(rest), LOCKS).unwrap().0, sum(40.0), "nobody knows how long, so it can be all of it");
@@ -236,10 +240,17 @@ fn a_page_says_how_often_a_statement_failed_and_how_long_its_longest_normal_run_
 #[test]
 fn a_statement_that_was_left_out_can_have_had_the_longest_run() {
     let rest = |ms| RecordedWork { longest_normal_ms: Some(ms), failed_calls: Some(2.0), ..work(9.0, 0.0) };
-    let rest = OmittedStatements { statements: 7, work: rest(700.0), unidentified: rest(60.0), same_hash: vec![] };
+    let rest = OmittedStatements {
+        statements: 7,
+        work: rest(700.0),
+        unidentified: rest(60.0),
+        highest: rest(700.0),
+        ..OmittedStatements::nothing()
+    };
     let page = page(&ranked(FROM, UNTIL, Some(rest))).unwrap();
     assert!(page.is_valid());
     let left = page.left_out[&LedgerMeasure::LongestRun];
-    assert_eq!((left.value, left.unidentified), (LedgerValue::Highest { value: 700.0 }, 60.0));
+    let value = |value| LedgerValue::Highest { value };
+    assert_eq!((left.value, left.unidentified), (value(700.0), value(60.0)));
     assert_eq!(page.left_out[&LedgerMeasure::Failures].value, sum(2.0));
 }

@@ -230,6 +230,11 @@ impl LedgerValue {
         }
     }
 
+    /// The source can have had more than it still says.
+    pub fn is_at_least(self) -> bool {
+        matches!(self, Self::Sum { extent: WorkExtent::AtLeast, .. })
+    }
+
     fn is_valid(self) -> bool {
         match self {
             Self::Sum { amount: value, .. } | Self::Highest { value } => value.is_finite() && value >= 0.0,
@@ -277,14 +282,22 @@ pub struct LimitsInUse {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LeftOut {
     pub subjects: u32,
+    /// `AtLeast` if nobody knows all that they had. It can then be zero.
     pub value: LedgerValue,
+    /// The most that a single one of them can have had, as far as that is known.
+    pub highest: f64,
     /// The part of the value that can belong to a listed statement, because nobody knows whose it is.
-    pub unidentified: f64,
+    pub unidentified: LedgerValue,
 }
 
 impl LeftOut {
     fn is_valid(&self) -> bool {
-        self.subjects > 0 && self.value.is_valid() && (0.0..=self.value.size()).contains(&self.unidentified)
+        let all = 0.0..=self.value.size();
+        self.subjects > 0
+            && self.value.is_valid()
+            && self.unidentified.is_valid()
+            && self.unidentified.combined() == self.value.combined()
+            && [self.highest, self.unidentified.size()].iter().all(|part| all.contains(part))
     }
 }
 

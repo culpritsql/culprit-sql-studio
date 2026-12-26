@@ -71,21 +71,24 @@ pub(super) fn leave_out(left_out: &mut BTreeMap<LedgerMeasure, LeftOut>, key: &L
     let left = left_out.entry(key.measure).or_insert_with(|| LeftOut {
         subjects: 0,
         value: nothing(value),
-        unidentified: 0.0,
+        highest: 0.0,
+        unidentified: nothing(value),
     });
     left.subjects = left.subjects.saturating_add(1);
-    left.value = match (left.value, value) {
+    left.value = with(left.value, value);
+    left.highest = left.highest.max(value.size());
+    if is_unidentified(&key.subject) {
+        left.unidentified = with(left.unidentified, value);
+    }
+}
+
+fn with(known: LedgerValue, new: LedgerValue) -> LedgerValue {
+    match (known, new) {
         (LedgerValue::Sum { amount, extent }, LedgerValue::Sum { amount: more, extent: other }) => {
             LedgerValue::Sum { amount: amount + more, extent: extent.max(other) }
         }
         (known, new) if new.size() > known.size() => new,
         (known, _) => known,
-    };
-    if is_unidentified(&key.subject) {
-        left.unidentified = match value.combined() {
-            Combined::Sum => left.unidentified + value.size(),
-            Combined::Highest | Combined::Level => left.unidentified.max(value.size()),
-        };
     }
 }
 
@@ -98,7 +101,7 @@ fn is_unidentified(subject: &CauseSubject) -> bool {
     )
 }
 
-fn nothing(like: LedgerValue) -> LedgerValue {
+pub(super) fn nothing(like: LedgerValue) -> LedgerValue {
     match like.combined() {
         Combined::Sum => LedgerValue::Sum { amount: 0.0, extent: WorkExtent::Exact },
         Combined::Highest => LedgerValue::Highest { value: 0.0 },

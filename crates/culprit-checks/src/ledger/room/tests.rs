@@ -45,7 +45,8 @@ fn the_largest_part_of_any_measure_stays_and_the_rest_is_added_up() {
     assert_eq!((out(LOCKS), out(AT_ONCE)), ((2, sum_at_least(10.0)), (2, highest(2.0))));
     assert!(page.is_valid());
 
-    assert!(page.left_out.values().all(|left| left.unidentified == 0.0));
+    assert_eq!((page.left_out[&LOCKS].highest, page.left_out[&AT_ONCE].highest), (6.0, 2.0));
+    assert!(page.left_out.values().all(|left| left.unidentified.size() == 0.0));
 
     // Another time, what was left out before stays in it.
     thin(&mut page, 1);
@@ -59,7 +60,7 @@ fn work_without_a_text_is_still_known_as_such_when_it_is_left_out() {
     let mut page = page(1, Covered::whole(), &entries);
     thin(&mut page, 1);
     let left = page.left_out[&LOCKS];
-    assert_eq!((left.subjects, left.value, left.unidentified), (2, sum(10.0), 6.0));
+    assert_eq!((left.subjects, left.value, left.highest, left.unidentified), (2, sum(10.0), 6.0, sum(6.0)));
 }
 
 #[test]

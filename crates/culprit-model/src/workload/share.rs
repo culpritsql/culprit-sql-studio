@@ -263,6 +263,8 @@ pub struct OmittedStatements {
     pub nested: RecordedWork,
     /// The part of the nested work that can belong to a listed statement.
     pub unidentified_nested: RecordedWork,
+    /// The most of each kind that a single one of them can have done.
+    pub highest: RecordedWork,
     /// Of these statements, some with the hash of a listed one. A later hour can have the hash alone.
     pub same_hash: Vec<StatementId>,
 }
@@ -276,6 +278,7 @@ impl OmittedStatements {
             unidentified: nothing(),
             nested: nothing(),
             unidentified_nested: nothing(),
+            highest: nothing(),
             same_hash: Vec::new(),
         }
     }
@@ -284,6 +287,7 @@ impl OmittedStatements {
     pub fn add(&mut self, work: &RecordedWork, identified: bool) {
         self.statements = self.statements.saturating_add(1);
         self.work.add(work);
+        self.highest.raise_to(work);
         if !identified {
             self.unidentified.add(work);
         }
@@ -293,6 +297,7 @@ impl OmittedStatements {
     pub fn add_nested(&mut self, work: &RecordedWork, identified: bool) {
         self.statements = self.statements.saturating_add(1);
         self.nested.add(work);
+        self.highest.raise_to(work);
         if !identified {
             self.unidentified_nested.add(work);
         }
@@ -304,6 +309,15 @@ impl OmittedStatements {
         self.unidentified.add(&other.unidentified);
         self.nested.add(&other.nested);
         self.unidentified_nested.add(&other.unidentified_nested);
+        self.highest.add(&other.highest);
+    }
+
+    /// Whether a single one of them can have done this work at all. If a source forgets to say it, every statement that isn't
+    /// listed would seem to have done nothing.
+    fn limits(&self, measure: WorkMeasure) -> bool {
+        let is_some = |work: &RecordedWork| work.amount(measure).is_some_and(|amount| amount > 0.0);
+        let is_unknown = self.highest.amount(measure).is_none();
+        is_unknown || is_some(&self.highest) || !(is_some(&self.work) || is_some(&self.nested))
     }
 
     fn is_valid(&self) -> bool {
@@ -312,6 +326,9 @@ impl OmittedStatements {
         self.statements > 0
             && is_part(&self.unidentified, &self.work)
             && is_part(&self.unidentified_nested, &self.nested)
+            && self.highest.is_valid()
+            && self.highest.calls <= self.work.calls + self.nested.calls
+            && WorkMeasure::all().all(|measure| self.limits(measure))
     }
 }
 

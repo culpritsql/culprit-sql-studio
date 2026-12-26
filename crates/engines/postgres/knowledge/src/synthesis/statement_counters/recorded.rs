@@ -66,15 +66,11 @@ pub(super) fn recorded<'a>(
 
 /// Each of them can be another entry of a listed statement, such as the one of another user.
 fn not_listed(interval: &Interval<'_>) -> Option<OmittedStatements> {
-    let (work, nested) = (sum(interval.unlisted)?, sum(interval.nested)?);
-    Some(OmittedStatements {
-        statements: interval.unlisted.statements.saturating_add(interval.nested.statements),
-        unidentified: work.clone(),
-        work,
-        unidentified_nested: nested.clone(),
-        nested,
-        same_hash: vec![],
-    })
+    let mut rest = OmittedStatements::nothing();
+    rest.add(&sum(interval.unlisted)?, false);
+    rest.add_nested(&sum(interval.nested)?, false);
+    rest.statements = interval.unlisted.statements.saturating_add(interval.nested.statements);
+    Some(rest)
 }
 
 fn sum(rest: &UnlistedStatements) -> Option<RecordedWork> {

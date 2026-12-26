@@ -109,20 +109,26 @@ impl<'a> Page<'a> {
             }
     }
 
-    /// How much of what there was no room for can belong to a key.
-    fn left_out(&self, key: &LedgerKey, is_listed: bool) -> f64 {
+    /// How much of what there was no room for can belong to a key, and whether that is all that can.
+    fn left_out(&self, key: &LedgerKey, is_listed: bool) -> (f64, Rest) {
         // Who else caused a number isn't kept, but it can't be more than the number itself.
         let whole = key.by.is_some().then(|| self.own(&LedgerKey { by: None, ..key.clone() })).flatten();
-        match (whole, self.left_out.get(&key.measure)) {
-            (Some(_), _) if is_listed => 0.0,
-            (Some(whole), _) => whole.size(),
-            (None, None) => 0.0,
-            (None, Some(left)) => match is_listed.then_some(key.measure.combined()) {
-                Some(Combined::Sum) if !is_statement(&key.subject) => 0.0,
-                Some(Combined::Sum) if self.same_ids => left.unidentified,
-                // It isn't listed, or another part of the hour can have left out a higher value.
-                _ => left.value.size(),
-            },
+        let left = match (whole, self.left_out.get(&key.measure)) {
+            (Some(whole), _) => return (if is_listed { 0.0 } else { whole.size() }, Rest::Nothing),
+            (None, None) => return (0.0, Rest::Nothing),
+            (None, Some(left)) => left,
+        };
+        let all = |value: LedgerValue| if value.is_at_least() { Rest::Lost } else { Rest::Nothing };
+        match key.measure.combined() {
+            Combined::Sum if is_listed && !is_statement(&key.subject) => (0.0, Rest::Nothing),
+            Combined::Sum if is_listed && self.same_ids => (left.unidentified.size(), all(left.unidentified)),
+            // It can be the largest one, and those without a name can be parts of it.
+            Combined::Sum if self.same_ids => {
+                ((left.highest + left.unidentified.size()).min(left.value.size()), all(left.value))
+            }
+            // Under other rules, several of them can be this one. And of a highest value or a level, another part of the
+            // hour can have left out a higher one, even if it's listed.
+            _ => (left.value.size(), all(left.value)),
         }
     }
 }
@@ -141,14 +147,15 @@ pub(super) fn read(page: Option<Page<'_>>, epoch: Option<&str>, key: &LedgerKey)
     let own = page.own(key);
     let combined = key.measure.combined();
     let Some(least) = own.or_else(|| nothing(combined)) else { return Reading::NotRead(NotRead::NotMeasured) };
-    let others = page.doubtful(key).chain([page.left_out(key, own.is_some())]);
+    let (left_out, of_left_out) = page.left_out(key, own.is_some());
+    let others = page.doubtful(key).chain([left_out]);
     let most = match combined {
         Combined::Sum => least.size() + others.sum::<f64>(),
         Combined::Highest => others.fold(least.size(), f64::max),
         Combined::Level => least.size(),
     };
     // The source itself can have lost a part of the sum.
-    let lost = if matches!(least, LedgerValue::Sum { extent: WorkExtent::AtLeast, .. }) { Rest::Lost } else { rest };
+    let lost = if least.is_at_least() { Rest::Lost } else { of_left_out };
     Reading::Read { least, most, rest: rest.max(lost) }
 }
 

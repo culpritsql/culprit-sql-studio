@@ -271,7 +271,8 @@ impl Writer {
             self.whole(code(measure));
             self.whole(left.subjects.into());
             self.value(left.value);
-            self.number(left.unidentified, false);
+            self.number(left.highest, false);
+            self.value(left.unidentified);
         }
         Ok(())
     }
@@ -405,7 +406,8 @@ impl<'a> Reader<'a> {
         for _ in 0..self.whole()? {
             let measure = self.measure()?;
             let (subjects, value) = (self.small()?, self.value(measure)?);
-            left_out.insert(measure, LeftOut { subjects, value, unidentified: self.number()?.0 });
+            let (highest, unidentified) = (self.number()?.0, self.value(measure)?);
+            left_out.insert(measure, LeftOut { subjects, value, highest, unidentified });
         }
         Ok((entries, left_out))
     }

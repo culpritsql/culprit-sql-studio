@@ -227,9 +227,10 @@ fn merge(
                 // Some of them can be the same ones, so this is the highest possible number.
                 known.subjects = known.subjects.saturating_add(left.subjects);
                 known.value = combine(known.value, left.value, later);
-                known.unidentified = match measure.combined() {
-                    Combined::Sum => known.unidentified + left.unidentified,
-                    Combined::Highest | Combined::Level => known.unidentified.max(left.unidentified),
+                known.unidentified = combine(known.unidentified, left.unidentified, later);
+                known.highest = match measure.combined() {
+                    Combined::Sum => known.highest + left.highest,
+                    Combined::Highest | Combined::Level => known.highest.max(left.highest),
                 };
             })
             .or_insert(left);

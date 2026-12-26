@@ -1,4 +1,4 @@
-use super::*;
+use super::{room::nothing, *};
 use crate::query_family::recorded::{TEXT_RULES, text_digest};
 use culprit_model::{
     Digest, UtcInstant, WaitClass,
@@ -82,7 +82,7 @@ pub(super) fn part(from: u16, until: u16) -> Covered {
 }
 
 pub(super) fn left_out(page: &mut HourPage, measure: LedgerMeasure, value: LedgerValue) {
-    page.left_out.insert(measure, LeftOut { subjects: 1, value, unidentified: 0.0 });
+    page.left_out.insert(measure, LeftOut { subjects: 1, value, highest: value.size(), unidentified: nothing(value) });
 }
 
 pub(super) struct Saved(pub Vec<HourPage>, pub Vec<DayPage>);

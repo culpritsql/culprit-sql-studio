@@ -122,17 +122,22 @@ fn only_the_three_main_causes_of_a_number_are_kept() {
 
 #[test]
 fn what_nobody_can_name_adds_up_like_the_rest() {
-    let with = |minute, covered, value: LedgerValue, unidentified| {
+    let with = |minute, covered, value: LedgerValue, highest, unidentified| {
         let mut page = page(minute, covered, &[]);
-        page.left_out.insert(value_measure(value), LeftOut { subjects: 1, value, unidentified });
+        page.left_out.insert(value_measure(value), LeftOut { subjects: 2, value, highest, unidentified });
         page
     };
-    let mut hour = with(1, part(0, 600), sum(5.0), 2.0);
-    take(&mut hour, with(2, part(600, 1200), sum(4.0), 1.0));
-    assert_eq!((hour.left_out[&LOCKS].value, hour.left_out[&LOCKS].unidentified), (sum(9.0), 3.0));
-    let mut hour = with(1, part(0, 600), highest(5.0), 2.0);
-    take(&mut hour, with(2, part(600, 1200), highest(4.0), 1.0));
-    assert_eq!((hour.left_out[&AT_ONCE].value, hour.left_out[&AT_ONCE].unidentified), (highest(5.0), 2.0));
+    let left = |page: &HourPage, measure| {
+        let LeftOut { value, highest, unidentified, .. } = page.left_out[&measure];
+        (value, highest, unidentified)
+    };
+    let mut hour = with(1, part(0, 600), sum(5.0), 4.0, sum(2.0));
+    take(&mut hour, with(2, part(600, 1200), sum(4.0), 3.0, sum_at_least(1.0)));
+    // One and the same can have been the largest one in both parts.
+    assert_eq!(left(&hour, LOCKS), (sum(9.0), 7.0, sum_at_least(3.0)));
+    let mut hour = with(1, part(0, 600), highest(5.0), 5.0, highest(2.0));
+    take(&mut hour, with(2, part(600, 1200), highest(4.0), 4.0, highest(1.0)));
+    assert_eq!(left(&hour, AT_ONCE), (highest(5.0), 5.0, highest(2.0)));
 }
 
 fn value_measure(value: LedgerValue) -> LedgerMeasure {
@@ -179,7 +184,7 @@ fn queries_match_in_an_hour_only_if_they_do_in_each_of_its_parts() {
     assert_eq!(both(of(2, 600, 12.0, &[])), None);
     assert_eq!(both(of(2, 600, 0.0, &[])).map(|queries| queries.len()), Some(2), "it didn't run there");
     let mut left_out = of(2, 600, 0.0, &[]);
-    left_out.left_out.insert(CALLS, LeftOut { subjects: 1, value: sum(3.0), unidentified: 0.0 });
+    super::super::tests::left_out(&mut left_out, CALLS, sum(3.0));
     assert_eq!(both(left_out), None, "it can be one of those that were left out");
     let mut not_counted = of(2, 600, 0.0, &[]);
     not_counted.measured.remove(&CALLS);

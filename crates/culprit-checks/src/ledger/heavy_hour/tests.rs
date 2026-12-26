@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::query_family::recorded::TEXT_RULES;
-use culprit_model::ledger::{Covered, HourPage, LeftOut};
+use culprit_model::ledger::{Covered, HourPage};
 
 const MINUTE: f64 = 60_000.0;
 const WAIT: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
@@ -174,7 +174,7 @@ fn an_hour_that_nobody_read_neither_ends_it_nor_starts_the_count_again() {
 fn a_statement_that_was_too_small_to_keep_is_below_the_limit() {
     let without = |most: f64| {
         let mut page = at(99, page(1, Covered::whole(), &[(whole_key(WAIT), sum(60.0 * MINUTE))]));
-        page.left_out.insert(LOCKS, LeftOut { subjects: 1, value: sum(most * MINUTE), unidentified: 0.0 });
+        left_out(&mut page, LOCKS, sum(most * MINUTE));
         page
     };
     assert_eq!(after_quiet_hours(without(5.0)), HeavyHourState::Light);

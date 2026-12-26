@@ -162,7 +162,8 @@ fn a_ranking_is_complete_and_within_its_limits() {
     let runs = |calls| RecordedWork { calls, ..RecordedWork::nothing() };
     let valid = |omitted| RankedStatements { omitted: Some(omitted), ..hours(&HOURS) }.is_valid();
     let rest = |statements, unidentified| {
-        valid(OmittedStatements { statements, work: runs(2.0), unidentified, ..OmittedStatements::nothing() })
+        let (work, highest) = (runs(2.0), runs(1.0));
+        valid(OmittedStatements { statements, work, unidentified, highest, ..OmittedStatements::nothing() })
     };
     assert!(rest(1, runs(0.0)) && rest(1, runs(2.0)));
     // Whose work it is isn't known, but it's a part of what was left out.
@@ -172,27 +173,40 @@ fn a_ranking_is_complete_and_within_its_limits() {
             statements: 1,
             nested: runs(2.0),
             unidentified_nested,
+            highest: runs(2.0),
             ..OmittedStatements::nothing()
         })
     };
     assert!(called(runs(0.0)) && called(runs(2.0)) && !called(runs(3.0)));
+    let highest = |calls| {
+        let work = (runs(2.0), runs(1.0), runs(calls));
+        valid(OmittedStatements {
+            statements: 2,
+            work: work.0,
+            nested: work.1,
+            highest: work.2,
+            ..OmittedStatements::nothing()
+        })
+    };
+    assert!(highest(3.0) && !highest(4.0));
+    assert!(!highest(0.0), "one of them must have done some of it");
 }
 
 #[test]
 fn what_is_left_out_keeps_the_work_that_others_have_too_apart() {
     let runs = |calls| RecordedWork { calls, ..RecordedWork::nothing() };
     let calls = |rest: &OmittedStatements| {
-        [&rest.work, &rest.unidentified, &rest.nested, &rest.unidentified_nested].map(|work| work.calls)
+        [&rest.work, &rest.unidentified, &rest.nested, &rest.unidentified_nested, &rest.highest].map(|work| work.calls)
     };
     let mut rest = OmittedStatements::nothing();
     rest.add(&runs(1.0), true);
     rest.add(&runs(2.0), false);
     rest.add_nested(&runs(4.0), true);
     rest.add_nested(&runs(8.0), false);
-    assert_eq!((rest.statements, calls(&rest)), (4, [3.0, 2.0, 12.0, 8.0]));
+    assert_eq!((rest.statements, calls(&rest)), (4, [3.0, 2.0, 12.0, 8.0, 8.0]));
     let other = rest.clone();
     rest.add_work_of(&other);
-    assert_eq!((rest.statements, calls(&rest)), (4, [6.0, 4.0, 24.0, 16.0]), "they can be the same statements");
+    assert_eq!((rest.statements, calls(&rest)), (4, [6.0, 4.0, 24.0, 16.0, 16.0]), "they can be the same statements");
 }
 
 fn earlier(compared: HourCompared) -> EarlierHours {

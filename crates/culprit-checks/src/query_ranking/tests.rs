@@ -200,12 +200,12 @@ fn a_query_that_nobody_can_identify_still_counts_as_left_out() {
     let ranked = ranked(&[query("1", work(1.0, 10.0)), unknown]);
     assert_eq!(ids(&ranked), ["1"]);
     let expected = RecordedWork { extent: WorkExtent::AtLeast, ..work(3.0, 30.0) };
-    assert_eq!(ranked.omitted, Some(nameless(1, expected)));
+    assert_eq!(ranked.omitted, Some(nameless(1, expected.clone(), expected)));
 }
 
-/// The sum of statements that nobody can identify.
-fn nameless(statements: u32, work: RecordedWork) -> OmittedStatements {
-    OmittedStatements { statements, unidentified: work.clone(), work, ..OmittedStatements::nothing() }
+/// The sum of statements that nobody can identify, and what one of them did at most.
+fn nameless(statements: u32, work: RecordedWork, highest: RecordedWork) -> OmittedStatements {
+    OmittedStatements { statements, unidentified: work.clone(), work, highest, ..OmittedStatements::nothing() }
 }
 
 #[test]
@@ -230,15 +230,16 @@ fn a_left_out_statement_with_the_hash_of_a_listed_one_is_named() {
 fn work_that_the_source_did_not_describe_counts_as_left_out() {
     let ranked = ranked_with(&[query("1", work(1.0, 10.0))], vec![work(3.0, 30.0), work(4.0, 40.0)], None);
     assert_eq!(ids(&ranked), ["1"]);
-    assert_eq!(ranked.omitted, Some(nameless(2, work(7.0, 70.0))));
+    assert_eq!(ranked.omitted, Some(nameless(2, work(7.0, 70.0), work(4.0, 40.0))));
 }
 
 #[test]
 fn a_sum_of_many_statements_counts_all_of_them_as_left_out() {
     let at_least = |calls, elapsed_ms| RecordedWork { extent: WorkExtent::AtLeast, ..work(calls, elapsed_ms) };
-    let sum = Some(nameless(40, at_least(50.0, 500.0)));
+    let many = at_least(50.0, 500.0);
+    let sum = Some(nameless(40, many.clone(), many.clone()));
     let ranked = ranked_with(&[query("1", work(1.0, 10.0))], vec![work(3.0, 30.0)], sum);
-    assert_eq!(ranked.omitted, Some(nameless(41, at_least(53.0, 530.0))));
+    assert_eq!(ranked.omitted, Some(nameless(41, at_least(53.0, 530.0), many)), "one of them can have done it all");
 }
 
 #[test]
@@ -255,7 +256,7 @@ fn a_statement_that_others_called_does_not_count_twice_when_it_is_left_out() {
         ranked.statements.iter().for_each(|statement| sum.add(&statement.work()));
         let whole = &ranked.whole[0].work;
         assert!(sum.calls <= whole.calls && sum.elapsed_ms <= whole.elapsed_ms, "{sum:?} of {whole:?}");
-        assert_eq!(rest.nested, rest.unidentified_nested, "nobody knows its text");
+        assert_eq!(rest.unidentified_nested, RecordedWork::nothing(), "its text is known");
         (rest.statements, rest.work, rest.nested)
     };
     assert_eq!(left_out(ranked(&queries)), (1, RecordedWork::nothing(), work(1.0, 1.0)));

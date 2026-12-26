@@ -72,7 +72,12 @@ fn hour() -> HourPage {
         .into(),
         left_out: [(
             LedgerMeasure::Failures,
-            LeftOut { subjects: 200, value: sum(300.0, WorkExtent::AtLeast), unidentified: 7.5 },
+            LeftOut {
+                subjects: 200,
+                value: sum(300.0, WorkExtent::AtLeast),
+                highest: 70.5,
+                unidentified: sum(7.5, WorkExtent::AtLeast),
+            },
         )]
         .into(),
         matching_calls: [(statement(), [(Digest::sha256(b"one"), 9_391.0), (Digest::sha256(b"two"), 9_389.0)].into())]
