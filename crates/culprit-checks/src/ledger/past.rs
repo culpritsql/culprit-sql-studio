@@ -128,7 +128,7 @@ impl Past {
         let normal: Vec<_> = before.iter().filter(|other| !other.in_incident && !is_run(other.hour)).collect();
         // Nobody knows anything about the hours before the first one.
         let missing = std::iter::repeat_n(Reading::NotRead(NotRead::NoPage), wanted - before.len());
-        let readings = normal.iter().map(|other| other.own).chain(missing);
+        let readings = missing.chain(normal.iter().map(|other| other.own));
         let was_there = normal.len() < before.len();
         let earlier = self.limit.growth.compare(self.hours[index].own, readings, was_there)?;
         Some(EarlierHours { in_incident: in_incident as u16, ..earlier })

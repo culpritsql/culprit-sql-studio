@@ -11,6 +11,7 @@ use culprit_model::{
     cause::CauseSubject,
     ledger::{LedgerKey, LedgerMeasure, Reading, Rest, UtcHour},
     workload::{
+        PER_DAY_MIN_HOURS,
         family::{StatementId, WorkExtent},
         heavy::{HeavyMeasure, HeavyWork},
         share::{ComparedStatement, EarlierHours, HourCompared, WorkMeasure},
@@ -68,14 +69,18 @@ impl HeavyHour {
     pub const LIMIT: Self = Self {
         share: 0.25,
         least: HEAVY_HOUR_MS,
-        growth: Growth { times: 2.0, earlier_hours: 3 },
+        // Those from 22 to 24 hours before, because a daily job doesn't always start in the same hour.
+        growth: Growth { times: 2.0, earlier_hours: 3, new_hours: PER_DAY_MIN_HOURS as u16, new_oldest_hours: 3 },
         compared_hours: 24,
         quiet_hours: 3,
     };
-    /// A statement that fails equally often all day is a finding, and nobody has to get up for it.
+    /// A statement that fails equally often all day is a finding, and nobody has to get up for it. One that never failed is
+    /// new after a few hours, because most of these troubles begin with a deployment. If it did fail before, this is wrong
+    /// once: the next hours are compared with these failures.
     pub const FAILURES: Self = Self {
         share: FailureLimit::STATEMENT.per_thousand as f64 / 1_000.0,
         least: FailureLimit::STATEMENT.runs as f64,
+        growth: Growth { new_hours: Self::LIMIT.growth.earlier_hours, new_oldest_hours: 0, ..Self::LIMIT.growth },
         ..Self::LIMIT
     };
 

@@ -35,13 +35,22 @@ fn a_statement_that_fails_far_more_often_than_before_is_an_incident() {
     let HeavyHourState::Heavy { work, earlier } = &state else { panic!("{state:?}") };
     assert_eq!((*work, earlier.compared, earlier.highest), (expected, HourCompared::Unusual, 20.0));
     assert!(state.is_incident());
-    // A statement that never failed takes a whole day of hours, because the missing ones can have had failures too.
-    assert!(!judge(0.0, failed(99, 40.0, 1_000.0)).is_incident());
-    let day = (75..99).map(|hour| failed(hour, 0.0, 1_000.0)).chain([failed(99, 40.0, 1_000.0)]);
-    assert!(judged(&ledger(day.collect(), 99)).is_incident());
     // Not twice as many as before, and as many as always.
     assert!(!judge(20.0, failed(99, 39.0, 1_000.0)).is_incident());
     assert!(!judge(20.0, failed(99, 20.0, 1_000.0)).is_incident());
+}
+
+/// A deployment can break a statement on the day on which the collector was installed, or after an hour that it lost.
+#[test]
+fn a_statement_that_never_failed_needs_only_three_hours_before_it() {
+    let after = |hours: Vec<i64>| {
+        let quiet = hours.into_iter().map(|hour| failed(hour, 0.0, 1_000.0));
+        judged(&ledger(quiet.chain([failed(99, 40.0, 1_000.0)]).collect(), 99))
+    };
+    assert!(after(vec![96, 97, 98]).is_incident() && !after(vec![97, 98]).is_incident());
+    for lost in [75, 90] {
+        assert!(after((75..99).filter(|hour| *hour != lost).collect()).is_incident(), "{lost}");
+    }
 }
 
 /// The limit of one hour is the one that each read of the history had.

@@ -185,7 +185,7 @@ fn only_the_weeks_of_the_same_history_say_when_it_was_last_like_this() {
 }
 
 #[test]
-fn a_statement_that_none_of_the_hours_had_needs_all_of_them() {
+fn a_statement_that_none_of_the_hours_had_needs_twenty_of_them() {
     let without = |hours| {
         let mut page = before(hours);
         page.entries.retain(|key, _| matches!(key.subject, CauseSubject::Database));
@@ -193,11 +193,14 @@ fn a_statement_that_none_of_the_hours_had_needs_all_of_them() {
     };
     let day: Vec<_> = (1..=24).map(without).collect();
     assert_eq!(verdict(&compared(6.0, &day), WAIT), Some((HourCompared::Unusual, 24, true)));
-    assert_eq!(verdict(&compared(6.0, &day[1..]), WAIT), Some((HourCompared::TooFewHours, 23, false)));
+    assert_eq!(verdict(&compared(6.0, &day[4..]), WAIT), Some((HourCompared::Unusual, 20, true)));
+    assert_eq!(verdict(&compared(6.0, &day[5..]), WAIT), Some((HourCompared::TooFewHours, 19, false)));
+    // The hour that is a day older has to be one of them, and a part of it isn't enough.
+    assert_eq!(verdict(&compared(6.0, &day[..23]), WAIT), Some((HourCompared::TooFewHours, 23, false)));
     let mut gap = day;
-    gap[0].covered = Covered::part(0, 1_800).unwrap();
+    gap[23].covered = Covered::part(0, 1_800).unwrap();
     assert_eq!(verdict(&compared(6.0, &gap), WAIT), Some((HourCompared::TooFewHours, 23, false)));
-    assert!(gap[0].measured.contains(&LedgerMeasure::Work(WAIT)));
+    assert!(gap[23].measured.contains(&LedgerMeasure::Work(WAIT)));
 }
 
 /// Its two queries ran 100 times each in every hour.

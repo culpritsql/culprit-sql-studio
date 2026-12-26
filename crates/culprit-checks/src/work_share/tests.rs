@@ -172,6 +172,7 @@ fn a_finding_says_whether_so_much_is_normal_for_the_statement() {
             "far more than before: in the 24 hours before, it had at most 900 ms in one hour",
         ),
         (HourCompared::Unusual, 24, 0.0, "In all 24 hours before, it had none of this, so it's new."),
+        (HourCompared::Unusual, 21, 0.0, "Culprit read 21 of the 24 hours before, and it had none of this in them."),
         (
             HourCompared::Usual,
             23,
@@ -182,7 +183,7 @@ fn a_finding_says_whether_so_much_is_normal_for_the_statement() {
     ] {
         let summary = locks_after(compared, read, highest);
         assert!(summary.contains(said), "{said}: {summary}");
-        assert_eq!(summary.contains(&format!("Culprit read {read} of these hours")), read < 24 && read > 2);
+        assert_eq!(summary.contains(&format!("Culprit read {read} of these hours")), highest > 0.0);
     }
 }
 

@@ -390,6 +390,9 @@ fn earlier_hours(share: &RecordedShare) -> Option<String> {
     let (hours, read, in_incident) = (earlier.hours, earlier.read, earlier.in_incident);
     let highest = amount(share.measure, earlier.highest);
     let compared = match earlier.compared {
+        HourCompared::Unusual if earlier.highest <= 0.0 && read < hours => {
+            t!("check.work_share.summary.none_read", hours = hours, read = read)
+        }
         HourCompared::Unusual if earlier.highest <= 0.0 && earlier.last.is_none() => {
             t!("check.work_share.summary.new", hours = hours)
         }

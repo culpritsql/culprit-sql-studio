@@ -364,13 +364,19 @@ fn the_same_work_under_other_text_rules_starts_nothing() {
 }
 
 #[test]
-fn a_new_statement_needs_the_whole_day_before_it() {
-    let (quiet, last) = (|hour| work(hour, 0.0, 60.0), work(99, 30.0, 60.0));
-    let mut pages = [day_before(quiet), vec![last]].concat();
-    assert!(opened(judge(pages.clone(), 99)));
-    pages.remove(7);
+fn a_new_statement_needs_twenty_of_the_24_hours_before_it() {
+    let after = |lost: Range<usize>| {
+        let mut before = day_before(|hour| work(hour, 0.0, 60.0));
+        before.drain(lost);
+        judge([before, vec![work(99, 30.0, 60.0)]].concat(), 99)
+    };
+    assert!(opened(after(0..0)) && opened(after(3..4)) && opened(after(5..9)));
     let work_of_hour = HourOfWork { own: 30.0 * MINUTE, whole: 60.0 * MINUTE, extent: WorkExtent::Exact };
-    assert_eq!(compared(judge(pages, 99)), (work_of_hour, HourCompared::TooFewHours, 23));
+    assert_eq!(compared(after(5..10)), (work_of_hour, HourCompared::TooFewHours, 19));
+    // A daily job ran 22 to 24 hours before.
+    for lost in 0..3 {
+        assert_eq!(compared(after(lost..lost + 1)), (work_of_hour, HourCompared::TooFewHours, 23), "{lost}");
+    }
 }
 
 #[test]

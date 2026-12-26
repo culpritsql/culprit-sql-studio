@@ -8,14 +8,18 @@ use culprit_model::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Growth {
     pub times: f64,
-    /// Hours that were read as a whole. Fewer of them don't say what is normal. Something that none of the earlier hours
-    /// had takes all of them: it can't be called new because of an hour that nobody read.
+    /// Hours that were read as a whole. Fewer of them don't say what is normal.
     pub earlier_hours: u16,
+    /// The same for something that none of the earlier hours had. An hour that nobody read can have had it, so this says how
+    /// many of them may be missing.
+    pub new_hours: u16,
+    /// And so many of the oldest hours have to be among them. A daily job ran in one of these, so without them it looks new.
+    pub new_oldest_hours: u16,
 }
 
 impl Growth {
-    /// `before` has only the hours that can say what is normal. With `was_there`, it had something in one that was left
-    /// out, so it isn't new. `None` if nobody read the hour itself.
+    /// `before` has only the hours that can say what is normal, the oldest one first. With `was_there`, it had something in
+    /// one that was left out, so it isn't new. `None` if nobody read the hour itself.
     pub fn compare(
         self,
         hour: Reading,
@@ -24,15 +28,17 @@ impl Growth {
     ) -> Option<EarlierHours> {
         let now = hour.proven()?;
         let (mut hours, mut read, mut is_new, mut highest) = (0_u16, 0, !was_there, 0.0_f64);
+        let mut has_oldest = true;
         for earlier in before {
+            has_oldest &= earlier.is_whole() || hours >= self.new_oldest_hours;
             hours += 1;
             read += u16::from(earlier.is_whole());
             is_new &= earlier.proven().is_none_or(|proven| proven <= 0.0);
             // A part of an hour can still have been the highest one.
             highest = highest.max(earlier.possible().unwrap_or(0.0));
         }
-        let needed = if is_new { self.earlier_hours.max(hours) } else { self.earlier_hours };
-        let compared = if read < needed {
+        let is_known = if is_new { read >= self.new_hours && has_oldest } else { read >= self.earlier_hours };
+        let compared = if !is_known {
             HourCompared::TooFewHours
         } else if self.is_far_above(now, highest) {
             HourCompared::Unusual

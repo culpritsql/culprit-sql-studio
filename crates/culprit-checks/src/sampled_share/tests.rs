@@ -53,7 +53,7 @@ fn it_says_when_no_hour_before_had_the_statement_and_when_a_part_wasnt_watched()
     new.watched_seconds = 3_000;
     let findings = found(new);
     let summary = &findings[0].summary;
-    assert!(summary.contains("In the 24 hours before, no sample showed it."), "{summary}");
+    assert!(summary.contains("Culprit watched 23 of the 24 hours before, and no sample showed it."), "{summary}");
     assert!(summary.contains("Culprit watched 50 min of this hour."), "{summary}");
 }
 

@@ -168,8 +168,9 @@ of one kind of wait are findings. One of them opens an incident only if all of t
 
 - It had at least 25% of the recorded run time or waits of that kind, and at least 6 minutes of it.
 - That is at least twice as much as in its highest hour of the 24 hours before. Hours in which an incident of the
-  statement was open aren't normal, so they don't count here. Culprit must have read three of the others, or all 24 for a
-  statement that had none of it.
+  statement was open aren't normal, so they don't count here. Culprit must have read three of the others. For a statement
+  that had none of it, 20 of the 24 are needed. The three from 22 to 24 hours before must be among them, because a daily
+  job ran in one of these.
 - It isn't a planned job. A job comes at the same time, so Culprit looks for about as much work one to four weeks before,
   on the same day of the month before, and for the last day of a month on the last day of the month before. A daily job
   has to have started at that time on both days before. Culprit allows two hours more or less. Any other earlier time
@@ -189,7 +190,7 @@ night on, it's only a finding that calls it a daily pattern.
 
 Aborted and failed runs of a statement in Query Store are judged by the same rules, with other numbers: at least 5 of them
 in the hour, and at least 1% of the statement's own runs. So a statement that fails equally often all day opens nothing,
-and one that has never failed does so only after 24 hours that Culprit read. A statement that needs much time and also
+and one that has never failed opens one after three hours that Culprit read. A statement that needs much time and also
 fails has two incidents, because the one can be over long before the other. Only the one about the failures reads how
 the query was compiled. The collector follows an hour while it goes on. So if most failures were at its start and the
 runs after them worked, the share can fall below 1% before the next read, and then nothing opens.

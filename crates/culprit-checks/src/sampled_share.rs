@@ -151,7 +151,7 @@ fn before(hour: &SampledHour) -> String {
         let highest = format::duration(earlier.highest);
         t!("check.sampled_share.summary.before", hours = earlier.hours, read = earlier.read, highest = highest)
     } else {
-        t!("check.sampled_share.summary.new", hours = earlier.hours)
+        t!("check.sampled_share.summary.new", hours = earlier.hours, read = earlier.read)
     }
 }
 
