@@ -8,7 +8,7 @@ use crate::collector::delivery::{
 };
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
-use culprit_evidence::delivery::{contract::Contract, mutations::Fence};
+use culprit_evidence::delivery::{contract::Contract, mutations::Fence, recovery::RecoveryRead as _};
 use culprit_model::plan::digest;
 use culprit_protocol::{DiagnosticLifecycle, OutboxLimits};
 use std::collections::BTreeMap;
