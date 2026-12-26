@@ -59,6 +59,7 @@ fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
         text,
         redaction_version: u32::MAX,
         recompile_on_execution: Some(true),
+        cut_by_source: true,
     };
     row.database = Some(longest());
     row.client = Some(ActivityClient { application: name(), user: name(), host: name() });

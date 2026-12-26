@@ -128,7 +128,7 @@ async fn the_incident_of_a_busy_hour_names_its_statement_with_the_text_from_anot
     let named = answer(seal_diagnostics(incident.clone(), 8_400_001).await, vec![&counters, &texts]).unwrap();
     let [answered] = named.incidents.as_slice() else { panic!("one incident") };
     assert_eq!(answered.case.status, DerivedAttributionStatus::StatementConfirmed, "{:#?}", answered.case);
-    assert_eq!(answered.case.first_sql(), Some(ORDERS));
+    assert_eq!(answered.case.first_sql().as_deref(), Some(ORDERS));
 
     // Without its text, nobody knows any more which entries are one statement.
     let unnamed = answer(seal_diagnostics(incident.clone(), 8_400_002).await, vec![&counters]).unwrap();
