@@ -3546,6 +3546,52 @@ The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector
 one replica with `ReadWriteOncePod` and `OnDelete` updates, rejects inline secrets in `connections`, and requires
 explicit `activation.sourceQuiescent=true` or `activation.deliveryOnly=true` before `replicaCount=1` renders.
 
+### Move a collector to 0.7.4
+
+Version 0.7.4 can't open the state directory or the recovery prefix of an earlier version. A start with an old state
+directory ends with an error that names the file, its format and this page, and it changes nothing. Under Kubernetes,
+`kubectl describe pod` shows that error as the message of the last state. Go through these steps in this order:
+
+1. **Drain delivery with the old version.** Start it with `--delivery-only`, which is `activation.deliveryOnly=true` in
+   the chart. It then reads no database and sends what it still has. It is done when `/metrics` shows 0 for both
+   `culprit_collector_outbox_pending_captures` and `culprit_collector_undelivered_ranges`. Quarantined captures and
+   ranges are never sent by themselves. `culprit collect outbox status` lists the captures with their reason.
+2. **Stop it,** and verify that none of its reads still runs on a database server.
+3. **Update the functions of the warehouse** with the commands below. No table has changed since 0.7.2.
+4. **Choose an unused `persistence.generation` and an unused recovery prefix.** Keep the old ones for now: they may be
+   the only copy of what wasn't delivered.
+5. **Start 0.7.4** in the two steps of the [chart setup instructions](../deploy/helm/culprit-collector/README.md). Keep
+   both values unchanged on later restarts.
+6. **Check that it runs.** `/ready` answers 200, `culprit_collector_starts_within_an_hour` stays where it is, and the
+   first captures are in the warehouse within a few minutes.
+
+**What is lost if you don't drain:** the new version reads neither the old state directory nor the old prefix. So
+captures that only the old directory has never reach the archive, and those that only the old archive has never reach the
+warehouse. As long as both still exist, the old version can deliver them later: start it with `--delivery-only` on the
+old values, after you have stopped the new one.
+
+With or without draining, the new version doesn't know which incidents were open. One that still goes on starts as a new
+incident.
+
+The functions show the results of one rules version, the one of the version that printed them. Until you replace them,
+they show nothing of 0.7.4 as current. In ADX, run the result as a database admin:
+
+```sh
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store adx --format json |
+  jq -r '".execute database script with (ContinueOnErrors=false) <|\n" + ([.commands[]
+    | sub("^\\.create table (?<name>\\w+) \\("; ".create-merge table \(.name) (")
+    | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
+```
+
+In ClickHouse, replace the views:
+
+```sh
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store clickhouse --format json |
+  jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' > clickhouse-upgrade.sql
+```
+
+From a version before 0.7.2, add the two columns of the next section as well.
+
 ### Move a collector to 0.7.2
 
 Version 0.7.2 can't open the outbox, the journals or the recovery prefix of 0.7.1. Drain delivery, stop the old
