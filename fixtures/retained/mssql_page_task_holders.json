@@ -307,7 +307,7 @@
       "stream": "operational-samples",
       "data": {
         "source": "page wait targets",
-        "key": "a98fef06144d7cbd304711ca415f80248f6fb611180028ccb26c7d920a5c5a5b",
+        "key": "e92b43ad9d9b74bd27e57355c085e65bac4090e380ccb25ecf43ce47545ed882",
         "scope": "database",
         "body": {
           "kind": "engine",
@@ -318,7 +318,7 @@
               "data": {
                 "observed_from": "2020-01-01T12:00:02Z",
                 "observed_until": "2020-01-01T12:00:03.9Z",
-                "focus_key": "020c2321b4c5c5b561f20efa74eada52ba04939cec94681671c4eb22ac94a9b3",
+                "focus_key": "649667367ab53cd6327d5986f8ca1e575e6a7149868a7f7b0d6b18c781c6e054",
                 "target_state": "current-mapped",
                 "page": {
                   "source": "page wait targets",
@@ -594,8 +594,7 @@
                       "wait": null,
                       "query_hash": null,
                       "statement_identity": {
-                        "id": "text",
-                        "original": "original-native-writer-statement-0",
+                        "id": "original-native-writer-statement-0",
                         "qualifiers": {
                           "native_object": "sys.dm_exec_requests.sql_handle",
                           "statement_end_offset": "-1",
@@ -694,8 +693,7 @@
                       "wait": null,
                       "query_hash": null,
                       "statement_identity": {
-                        "id": "text",
-                        "original": "original-native-writer-statement-0",
+                        "id": "original-native-writer-statement-0",
                         "qualifiers": {
                           "native_object": "sys.dm_exec_requests.sql_handle",
                           "statement_end_offset": "-1",

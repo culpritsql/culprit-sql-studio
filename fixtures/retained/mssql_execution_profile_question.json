@@ -86,7 +86,7 @@
       },
       "batch_id": "2f5a79457ff9d1735ca713a4e7e06da25370d82d97f3d2b208abc02f5b612c6b",
       "record_id": "fef3d8b90ad4c8aeb55006064dcdb3d72ca7c67ce4a13932bbfe28a258cf2b94",
-      "payload_sha256": "b06d5c20364ca0be9cfe0ec0cde87031d730e0ef9b3b32abf7f74edb40ec9f07",
+      "payload_sha256": "af91019e470e8c2aaaf3278fa1d5b9b00c77821059d70a4176bfa501d4d6741c",
       "representation_version": 8,
       "row_ordinal": 0
     },
@@ -121,18 +121,18 @@
             }
           },
           "manifest_sha256": "a4c77e249edb1c940a25678ee744a357fae3b292283885bc6980d8d6a7691e25",
-          "source_scope_id": "1b2c2edf74feacd1e12c5e471c42f947a2cfe3c13a18741ba76a9acf33586e0e",
+          "source_scope_id": "667369a24b6f9d9e27c66b0cf4ac61ad2cc20f31ec3dbd14c008d10bbb923162",
           "stream": "operational-samples",
           "native_key": {
             "kind": "operational",
             "data": {
               "source": "mssql-current-request-work",
-              "key": "4ed70fe2c964c864d6617e854bd4bf3e996d6ea50c175cf8680d91cbbc1a264b"
+              "key": "d09df6665a9a4aab331e59ab4bfa7629fa86cc5d3fe24bfd8aa895c76c080121"
             }
           },
           "batch_id": "195ee9310dc4c9e2f44fb7e104423c81b06350b8012a0963dc4f33f1652350c7",
-          "record_id": "4bd02f472ff1afc549b0d89e11bc8fa1124295efaf7bcf7ef723be64552832bd",
-          "payload_sha256": "25d38378467b46493b292cce8c48f87bcf67662d6496e2cdee0dcb848b2afa98",
+          "record_id": "56c29ab31c49b30c540155b47119793f970afaee5e4e0291c5c672e00fb4b54c",
+          "payload_sha256": "6bda9c5d252e0eda7c77f9dddeb0b4d3644cb16bdb4f303d5b8b21cc1112527e",
           "representation_version": 8,
           "row_ordinal": 0
         },
@@ -165,7 +165,7 @@
             },
             "batch_id": "2f5a79457ff9d1735ca713a4e7e06da25370d82d97f3d2b208abc02f5b612c6b",
             "record_id": "fef3d8b90ad4c8aeb55006064dcdb3d72ca7c67ce4a13932bbfe28a258cf2b94",
-            "payload_sha256": "b06d5c20364ca0be9cfe0ec0cde87031d730e0ef9b3b32abf7f74edb40ec9f07",
+            "payload_sha256": "af91019e470e8c2aaaf3278fa1d5b9b00c77821059d70a4176bfa501d4d6741c",
             "representation_version": 8,
             "row_ordinal": 0
           },
@@ -224,7 +224,7 @@
             "command": "SELECT",
             "last_request_age_ms": null,
             "open_transactions": null,
-            "elapsed_ms": "120000",
+            "elapsed_ms": "420000",
             "transaction_age_ms": null,
             "session_counters": {
               "cpu_ms": "11",

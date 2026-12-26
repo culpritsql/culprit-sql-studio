@@ -140,7 +140,7 @@
       "stream": "operational-samples",
       "data": {
         "source": "cache entry memory",
-        "key": "5badb3a33b00d47d8d247f5c603987aa829528b55a8890aad52171c6e0a77d5f",
+        "key": "bb643e028b28a0f4a60b18dae5d462b2cdedd0d2317f3155b7bfdf65a645af34",
         "scope": "database",
         "body": {
           "kind": "engine",

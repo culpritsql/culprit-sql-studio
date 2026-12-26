@@ -29,7 +29,7 @@
       },
       "batch_id": "43447b41158af1bd9bcf313dd6eda8b796418c9966932ae4df98a638d5fa4d81",
       "record_id": "5de85b8dd4c5bd710048c0f486db78eedfca547ab0fb3ebdecd05f281c85218c",
-      "payload_sha256": "3e6eda5556d26018dcb515240f491231360a6f21cb0fe6d3b2c199e506329340",
+      "payload_sha256": "9f7fd46dbfebaf4f7cee079e8f4c882e28e0b55b82cdc1329d183bf4a319a478",
       "representation_version": 8,
       "row_ordinal": 0
     },
@@ -80,7 +80,7 @@
             },
             "batch_id": "43447b41158af1bd9bcf313dd6eda8b796418c9966932ae4df98a638d5fa4d81",
             "record_id": "5de85b8dd4c5bd710048c0f486db78eedfca547ab0fb3ebdecd05f281c85218c",
-            "payload_sha256": "3e6eda5556d26018dcb515240f491231360a6f21cb0fe6d3b2c199e506329340",
+            "payload_sha256": "9f7fd46dbfebaf4f7cee079e8f4c882e28e0b55b82cdc1329d183bf4a319a478",
             "representation_version": 8,
             "row_ordinal": 0
           },
@@ -154,7 +154,7 @@
             "command": null,
             "last_request_age_ms": null,
             "open_transactions": null,
-            "elapsed_ms": "120000",
+            "elapsed_ms": "420000",
             "transaction_age_ms": null,
             "session_counters": {
               "cpu_ms": null,
