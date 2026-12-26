@@ -18,8 +18,8 @@ use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
-    CollectionBudget, CollectionTarget, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
-    collector_fleet::DiagnosticAnalysisIssue,
+    CollectionBudget, CollectionStatus, CollectionTarget, DiagnosisRefusal, DiagnosticAnalysisStatus,
+    DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -216,6 +216,41 @@ async fn expired_execution_preserves_the_incident_without_repeating_the_lookup()
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     assert!(!runtime.enroll().await);
+}
+
+/// An update of the collector can bring other statements for the same read, or other limits for them.
+#[tokio::test]
+async fn a_question_from_before_an_update_ends_with_its_reason_and_the_new_reader_asks_once() {
+    use crate::collector::fleet::journal::FocusedSettlement;
+    let (mut runtime, _, _) = original_incident().await;
+    let query_log = |runtime: &Runtime| runtime.native_calls()[2];
+    let polled = query_log(&runtime);
+    assert!(runtime.enroll().await);
+    let before = runtime.take_focus().await;
+    let intent = runtime.fixture.journal.focused_intent(&before.key).await.unwrap().unwrap();
+    let RecipeAdmission::BuiltinSafety(policy) = &mut runtime.fixture.backend.recipe.admission else { panic!() };
+    policy.templates_sha256 = digest(b"the reader of the next version");
+
+    let result = runtime.execute(&before).await;
+    runtime.finish(result.outcome).await;
+    assert_eq!(query_log(&runtime), polled, "the new reader isn't sent with an old approval");
+    assert_eq!(runtime.only_issue().await, Some(DiagnosticAnalysisIssue::PolicyChanged));
+    runtime.reconcile().await;
+    assert!(runtime.fixture.journal.focused_intent(&before.key).await.unwrap().is_none(), "it left the queue");
+    let ended = runtime.fixture.journal.focused_receipt(&intent.episode_stage_key().unwrap()).await.unwrap().unwrap();
+    assert_eq!(ended.settlement, FocusedSettlement::Cancelled { reason: DiagnosticAnalysisIssue::PolicyChanged });
+
+    assert!(runtime.enroll().await, "the incident still needs its answer");
+    let after = runtime.take_focus().await;
+    assert_ne!(after.key, before.key);
+    let result = runtime.execute(&after).await;
+    assert_eq!(result.event.status, CollectionStatus::Complete);
+    runtime.finish(result.outcome).await;
+    runtime.reconcile().await;
+    for _ in 0..3 {
+        assert!(!runtime.enroll().await, "it was asked once");
+    }
+    assert_eq!(query_log(&runtime), polled + 1);
 }
 
 pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame {

@@ -365,7 +365,8 @@ fn a_question_that_nobody_asked_says_why_in_plain_words() {
         ),
         (
             Issue::PolicyChanged,
-            "The collection settings changed after this incident was recorded, so its question was no longer asked.",
+            "The collection settings or the version of the collector changed after this incident was recorded, so its \
+             question was no longer asked.",
         ),
         (
             Issue::SourceChanged,
