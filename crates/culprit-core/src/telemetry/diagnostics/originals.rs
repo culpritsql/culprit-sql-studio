@@ -226,7 +226,8 @@ impl DiagnosticOriginalCondition {
             Self::Mssql(condition) => condition.investigation_label().unwrap_or_else(|| of("other")),
             Self::HeavyStatement { opened } => incident::title(opened).unwrap_or_else(|| of("other")),
             Self::DeadlockEvent => of("deadlock"),
-            Self::MysqlError | Self::PostgresFailure | Self::RepeatedFailure { .. } => of("failure"),
+            // Whatever else a server recorded is a failure.
+            _ => of("failure"),
         }
     }
 
