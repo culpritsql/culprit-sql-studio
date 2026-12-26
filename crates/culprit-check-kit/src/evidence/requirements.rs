@@ -175,6 +175,8 @@ pub enum Requirement<'a> {
     IndexHistory,
     /// A week without reads for every index that nobody read so far.
     UnreadIndexes,
+    /// The size of every index that nobody read so far. A small one isn't reported.
+    UnreadIndexSizes,
     Query(QueryMeasure),
     Tables(TableMeasure),
     Posture(PostureMeasure),
@@ -677,13 +679,21 @@ pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
             {
                 result = evidence
             }
-            evidence @ CheckEvidence::AllBut { .. } if matches!(result, CheckEvidence::Available) => result = evidence,
-            // Two gaps of different kinds leave everything open.
-            CheckEvidence::AllBut { reason, .. }
-                if matches!(result, CheckEvidence::Queries { .. } | CheckEvidence::AllBut { .. }) =>
-            {
-                result = CheckEvidence::Insufficient(reason)
-            }
+            CheckEvidence::AllBut { findings, reason } => match &mut result {
+                CheckEvidence::Available => result = CheckEvidence::AllBut { findings, reason },
+                // Each gap names the findings that it leaves open. All others were judged in full.
+                CheckEvidence::AllBut { findings: open, reason: known } => {
+                    open.extend(findings);
+                    open.sort();
+                    open.dedup();
+                    if !known.text().contains(reason.text()) {
+                        known.set(Message::append_paragraph(known.message(), reason.message()));
+                    }
+                }
+                // Two gaps of different kinds leave everything open.
+                CheckEvidence::Queries { .. } => result = CheckEvidence::Insufficient(reason),
+                _ => {}
+            },
             CheckEvidence::Queries { assessed, reason } => match &mut result {
                 CheckEvidence::Available => result = CheckEvidence::Queries { assessed, reason },
                 CheckEvidence::Queries { assessed: previous, reason: previous_reason } => {
@@ -780,7 +790,7 @@ fn unread_indexes<S: ScanEvidenceSource + ?Sized>(
     use crate::index_findings::unread_so_far;
     let mut unread = s.indexes();
     let is_counted = unread.iter().any(|index| index.reads.is_some());
-    unread.retain(|index| unread_so_far(index));
+    unread.retain(|index| unread_so_far(index) == Some(true));
     if is_counted && unread.is_empty() {
         return CheckEvidence::Available;
     }
@@ -790,16 +800,27 @@ fn unread_indexes<S: ScanEvidenceSource + ?Sized>(
     }
     let all = unread.len();
     unread.retain(|index| !super::absence_is_supported(index.unread_days));
-    if unread.is_empty() {
+    all_but_unread(&unread, all, message!("evidence.index_usage_week").into())
+}
+
+fn unread_index_sizes<S: ScanEvidenceSource + ?Sized>(s: &S) -> CheckEvidence {
+    use crate::index_findings::unread_so_far;
+    let mut unread = s.indexes();
+    unread.retain(|index| unread_so_far(index) != Some(false));
+    let all = unread.len();
+    unread.retain(|index| unread_so_far(index).is_none());
+    all_but_unread(&unread, all, message!("evidence.index_sizes").into())
+}
+
+/// Leaves the tables of these indexes open, or everything if there is no other index that nobody read.
+fn all_but_unread(open: &[&IndexStat], all: usize, reason: LocalizedText) -> CheckEvidence {
+    if open.is_empty() {
         return CheckEvidence::Available;
     }
-    let too_short = message!("evidence.index_usage_week").into();
     let of_table = |index: &&IndexStat| FindingId::new(&SharedCheck::UnusedIndex.id(), &index.qualified_table());
-    match unread.iter().map(of_table).collect::<Result<BTreeSet<_>, _>>() {
-        Ok(findings) if unread.len() < all => {
-            CheckEvidence::AllBut { findings: findings.into_iter().collect(), reason: too_short }
-        }
-        _ => CheckEvidence::Insufficient(too_short),
+    match open.iter().map(of_table).collect::<Result<BTreeSet<_>, _>>() {
+        Ok(findings) if open.len() < all => CheckEvidence::AllBut { findings: findings.into_iter().collect(), reason },
+        _ => CheckEvidence::Insufficient(reason),
     }
 }
 
@@ -935,6 +956,7 @@ impl Requirement<'_> {
             }
             Self::IndexHistory => index_history(s, engine.profile(), contribution),
             Self::UnreadIndexes => unread_indexes(s, engine.profile(), contribution),
+            Self::UnreadIndexSizes => unread_index_sizes(s),
             Self::Query(measure) => query(*measure, s, engine, contribution, beside.plans_of_day),
             Self::Tables(measure) => tables(*measure, s, policy),
             Self::Posture(measure) => posture_evidence(*measure, s, policy),

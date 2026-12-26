@@ -41,6 +41,18 @@ fn finding(scan: ScanFixture) -> Finding {
     found.remove(0)
 }
 
+/// The index of one table has too few counted days, and that of another has no size.
+#[test]
+fn what_is_unknown_about_two_tables_hides_nothing_about_a_third() {
+    let tables = [("orders", 6.0, Some(GB)), ("items", 30.0, None), ("events", 30.0, Some(GB))];
+    let scan = tables.into_iter().fold(ScanFixture::of(&PROFILE), |scan, (table, days, size)| {
+        scan.table(table, |_| {}).index(table, "ix_day", &["day"], |index| {
+            (index.reads, index.unread_days, index.size_bytes) = (Some(0.0), Some(days), size);
+        })
+    });
+    assert_eq!(finding(scan).id, "unused-index:app.events");
+}
+
 /// Large, or kept up by many writes: either makes it worse.
 #[test]
 fn an_unread_index_is_worse_when_it_is_large_or_often_written() {

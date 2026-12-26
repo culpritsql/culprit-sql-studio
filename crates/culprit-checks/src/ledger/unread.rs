@@ -46,7 +46,8 @@ pub fn count_unread(
     for SavedIndex { index, id } in indexes {
         index.counters_since = index.reads.map(|_| start.as_str().to_owned());
         let created = instant(index.created_at_latest.as_deref());
-        if earlier.is_some() && unread_so_far(index) {
+        // One without a size is counted as well. A failed read of the sizes doesn't cost it its days.
+        if earlier.is_some() && unread_so_far(index) != Some(false) {
             let own = created.as_ref().map_or(0.0, |created| minutes(created.max(&start), now));
             let subject = same_index(index, id)?;
             let known = before.as_ref().and_then(|before| {

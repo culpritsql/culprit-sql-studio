@@ -16,7 +16,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         SharedCheck::UnusedIndex,
         Category::Indexes,
         culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
-        &[Requirement::IndexCatalog, Requirement::UnreadIndexes],
+        &[Requirement::IndexCatalog, Requirement::UnreadIndexes, Requirement::UnreadIndexSizes],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.unused_index.info.title"),
             description: culprit_model::t!("check.unused_index.info.description"),

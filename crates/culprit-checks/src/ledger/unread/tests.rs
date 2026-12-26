@@ -82,6 +82,17 @@ fn the_days_add_up_over_restarts_and_the_time_around_a_restart_is_left_out() {
     assert_eq!(captures.days(&noon(21), unread("ix", "2026-03-01T00:00:00Z")), 20.5);
 }
 
+/// One failed read of the sizes doesn't cost it the week.
+#[test]
+fn a_capture_without_the_sizes_keeps_the_days() {
+    let mut captures = Captures::new(REUSES_IDS);
+    captures.days(&noon(5), unread("ix", "2026-03-01T00:00:00Z"));
+    let restart = "2026-03-06T00:00:00Z";
+    let unsized_index = IndexStat { size_bytes: None, ..unread("ix", restart) };
+    assert_eq!(captures.days(&noon(7), unsized_index), 4.5);
+    assert_eq!(captures.days(&noon(8), unread("ix", restart)), 5.5);
+}
+
 /// It didn't take part in what the counters of the other one saw.
 #[test]
 fn another_server_that_took_over_continues_nothing() {

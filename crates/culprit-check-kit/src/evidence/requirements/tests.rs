@@ -1186,6 +1186,44 @@ fn an_index_without_a_counted_week_leaves_only_its_own_table_open() {
     assert!(matches!(judged(&[("orders", nobody, None)]), CheckEvidence::Insufficient(_)), "it may be new");
 }
 
+/// A small index isn't reported. Without its size, nobody knows whether it's one.
+#[test]
+fn an_unread_index_without_a_size_leaves_its_table_open() {
+    let judged_after = |indexes: &[(&str, f64, Option<f64>, f64)]| {
+        let scan = indexes.iter().fold(ScanFixture::healthy(), |scan, &(table, reads, size, days)| {
+            scan.index(table, "ix_day", &["day"], |index| {
+                (index.reads, index.unread_days, index.size_bytes) = (Some(reads), Some(days), size);
+            })
+        });
+        let scan = scan.admit();
+        let source = ScopedSource(scan.base().clone(), None);
+        let requires = [Requirement::UnreadIndexes, Requirement::UnreadIndexSizes];
+        assess_in(&requires, &source, EngineAccess::admitted(scan.engine()))
+    };
+    let judged = |indexes: &[(&str, f64, Option<f64>)]| {
+        judged_after(&indexes.iter().map(|&(table, reads, size)| (table, reads, size, 30.0)).collect::<Vec<_>>())
+    };
+    let (large, small) = (Some(1.0e6), Some(1.0e3));
+    assert!(matches!(judged(&[("orders", 0.0, large), ("items", 0.0, small)]), CheckEvidence::Available));
+    assert!(matches!(judged(&[("orders", 5.0, None)]), CheckEvidence::Available), "somebody reads it");
+    let CheckEvidence::Insufficient(reason) = judged(&[("orders", 0.0, None), ("items", 5.0, large)]) else {
+        panic!("nothing is known about the only one that nobody read")
+    };
+    assert_eq!(reason.text(), t!("evidence.index_sizes"));
+    let CheckEvidence::AllBut { findings, reason } = judged(&[("orders", 0.0, large), ("items", 0.0, None)]) else {
+        panic!("one of them is known")
+    };
+    assert_eq!(reason.text(), t!("evidence.index_sizes"));
+    assert_eq!(findings.iter().map(ToString::to_string).collect::<Vec<_>>(), ["unused-index:app.items"]);
+
+    // One is too new to say, and one has no size. That says nothing about the third.
+    let each = [("orders", 0.0, large, 6.0), ("items", 0.0, None, 30.0), ("events", 0.0, large, 30.0)];
+    let CheckEvidence::AllBut { findings, reason } = judged_after(&each) else { panic!("the third one is known") };
+    let open: Vec<_> = findings.iter().map(ToString::to_string).collect();
+    assert_eq!(open, ["unused-index:app.items", "unused-index:app.orders"]);
+    assert_eq!(reason.text(), [t!("evidence.index_usage_week"), t!("evidence.index_sizes")].join(" "));
+}
+
 fn posture_answers(measure: PostureMeasure, posture: PostureSnapshot) -> bool {
     let scan = ScopedSource(assemble(fields()), Some(posture));
     let access = EngineAccess::admitted(profile::engine());

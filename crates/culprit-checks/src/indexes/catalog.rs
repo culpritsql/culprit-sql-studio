@@ -171,7 +171,7 @@ impl Usage {
     /// for absence. A key, constraint or storage index remains necessary even with no reads.
     pub fn unread(self, index: &IndexStat, taken_at: &str) -> bool {
         self.scope.is_some()
-            && unread_so_far(index)
+            && unread_so_far(index) == Some(true)
             && match index.unread_days {
                 Some(days) => absence_is_supported(Some(days)),
                 None => self.covers_week() && !too_new(index, taken_at),

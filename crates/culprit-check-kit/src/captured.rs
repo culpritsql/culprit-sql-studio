@@ -72,7 +72,9 @@ impl Captured {
             Requirement::IndexCatalog => companion(&[sources::INDEXES, sources::TABLES, sources::CATALOG]),
             Requirement::ForeignKeys => companion(&[sources::FOREIGN_KEYS, sources::CATALOG]),
             // The indexes that came beside a capture were judged with their own one.
-            Requirement::IndexHistory | Requirement::UnreadIndexes => own(named(&[sources::INDEXES, sources::CATALOG])),
+            Requirement::IndexHistory | Requirement::UnreadIndexes | Requirement::UnreadIndexSizes => {
+                own(named(&[sources::INDEXES, sources::CATALOG]))
+            }
             Requirement::Tables(TableMeasure::Writes) if named(&[sources::TABLE_WRITES]) => {
                 Some(Brought { a_companion: true, brought: true })
             }
@@ -143,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_check_about_tables_waits_for_the_capture_that_brings_them() {
-        let unused = [Requirement::IndexCatalog, Requirement::UnreadIndexes];
+        let unused = [Requirement::IndexCatalog, Requirement::UnreadIndexes, Requirement::UnreadIndexSizes];
         let constraint = [Requirement::Source(sources::CONSTRAINTS)];
         let setting = [Requirement::Settings, Requirement::ConfigurationApplicability];
         for other in [sources::DEADLOCKS, sources::WORKLOAD, "a poll"] {

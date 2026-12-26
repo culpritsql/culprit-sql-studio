@@ -152,8 +152,12 @@ pub fn justified_by_reads(index: &IndexStat) -> bool {
 }
 
 /// Whether an index that only reads justify had none since its counters started. A small one costs too little to matter.
-pub fn unread_so_far(index: &IndexStat) -> bool {
-    justified_by_reads(index) && index.reads == Some(0.0) && index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
+/// `None` for one without a size, because nobody can say whether it matters.
+pub fn unread_so_far(index: &IndexStat) -> Option<bool> {
+    if !justified_by_reads(index) || index.reads != Some(0.0) {
+        return Some(false);
+    }
+    index.size_bytes.map(|size| size >= 64.0 * 1024.0)
 }
 
 /// The most days the index can have been there, as far as the scans can tell.
