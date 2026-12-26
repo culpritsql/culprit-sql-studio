@@ -323,8 +323,10 @@ impl ScanFixture {
         }
         for (name, state) in std::mem::take(&mut self.outcomes) {
             match state {
-                SourceState::Unavailable => coverage
-                    .source_failed(&source(name), &Error::new(ErrorCode::PermissionDenied, format!("{name} denied"))),
+                // An error about a right would say the same for each of these sources, because their names stand nowhere else.
+                SourceState::Unavailable => {
+                    coverage.source_failed(&source(name), &Error::new(ErrorCode::QueryFailed, format!("{name} denied")))
+                }
                 state => coverage.recorded(&source(name), state, Some(format!("{name}: {state:?}").into())),
             }
         }

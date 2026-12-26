@@ -300,6 +300,7 @@ EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [
             options: Default::default(),
         }),
         can_view_database_state: Some(true),
+        can_view_server_state: Some(true),
         can_showplan: Some(true),
         can_view_definition: Some(true),
         ..probe()
@@ -315,6 +316,7 @@ EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [
             culprit_model::message!("provider.mssql.capability.query_store_options"),
         )),
         can_view_database_state: Some(true),
+        can_view_server_state: Some(true),
         can_showplan: Some(true),
         ..probe()
     };

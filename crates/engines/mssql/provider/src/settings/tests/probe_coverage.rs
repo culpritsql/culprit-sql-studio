@@ -40,7 +40,6 @@ async fn missing_options_on_a_potentially_supported_server_are_unavailable() {
 
 #[tokio::test]
 async fn permission_denial_reaches_both_sources_without_native_error_text() {
-    let reason = t!("provider.mssql.capability.query_store_unreadable");
     for (major, version, edition) in [
         (Some("16"), "16.0", 3),
         (Some("12"), "12.0", 5),
@@ -53,6 +52,7 @@ async fn permission_denial_reaches_both_sources_without_native_error_text() {
         let denied = crate::conn::server_error(229, "PRIVATE principal, database and object".into());
         let (probe, coverage) = probe_coverage(major, version, edition, Some(Err(denied.into()))).await;
         for source in [&sources::QUERY_STORE, &sources::QUERY_STORE_SETTINGS] {
+            let reason = source.closed_message(&[]).render();
             assert_outcome(&coverage, source, SourceState::Unavailable, Some(&reason));
         }
         assert_outcome(
@@ -63,13 +63,18 @@ async fn permission_denial_reaches_both_sources_without_native_error_text() {
         );
         let (have, missing) = probe::expected_capabilities(&probe);
         assert!(!have.contains(&Capability::IntervalHistory));
+        let reason = probe.closed_message(&sources::QUERY_STORE).render();
         let missing = missing.iter().find(|item| item.capability == Capability::IntervalHistory).unwrap();
         assert_eq!(missing.reason.text(), reason);
         assert_eq!(missing.action.as_ref().unwrap().sql, probe.monitoring_action());
+        let closed = coverage.closed();
+        let closes = |source: &culprit_model::Source| {
+            closed.iter().flat_map(|closed| &closed.sources).any(|one| one.source == source.name)
+        };
+        assert!(closes(&sources::QUERY_STORE) && closes(&sources::QUERY_STORE_SETTINGS), "{closed:?}");
         let (_, missing, notes) = coverage.finish();
         let query_store = missing.iter().find(|item| item.capability == Capability::IntervalHistory).unwrap();
         assert_eq!(query_store.action.as_ref().unwrap().sql, probe.monitoring_action());
-        assert!(notes.iter().any(|note| note.collector == sources::QUERY_STORE.name && note.message.text() == reason));
-        assert!(!format!("{missing:?}{notes:?}").contains("PRIVATE"));
+        assert!(!format!("{missing:?}{notes:?}{closed:?}").contains("PRIVATE"));
     }
 }

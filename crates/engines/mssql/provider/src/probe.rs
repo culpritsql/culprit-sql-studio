@@ -68,6 +68,8 @@ pub(crate) mod tests {
     #[test]
     fn native_secondary_capture_uses_query_store_instead_of_falling_back_to_the_local_cache() {
         let mut source = probe(ENGINE_EDITION_AZURE_SQL_DATABASE, false);
+        // The plan cache belongs to the server, not to one of its databases.
+        source.can_view_server_state = Some(true);
         source.query_store = QueryStoreProbe::Present(QueryStoreState {
             actual: "READ_CAPTURE_SECONDARY".into(),
             options: Default::default(),
