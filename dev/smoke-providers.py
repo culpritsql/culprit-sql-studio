@@ -96,6 +96,7 @@ MSSQL_FULL_TEXT_TESTS = (
 )
 MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
                      "owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles")
+MSSQL_STOP_MEASUREMENT = "read::native_tests::stops::a_stopped_read_says_how_it_ended"
 YUGABYTE_REGISTRY = "registry::yugabyte::"
 YUGABYTE_SINGLE_MODULES = (YUGABYTE_REGISTRY + "native_tests::", YUGABYTE_REGISTRY + "database_tests::")
 YUGABYTE_CLUSTER_MODULE = YUGABYTE_REGISTRY + "cluster_tests::"
@@ -117,7 +118,7 @@ OPTIONAL_NATIVE_MODULES = {
         "registry::postgres::telemetry::transaction_metadata::native_tests::",
     ),
     "culprit-mssql-provider": (
-        MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST,
+        MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST, MSSQL_STOP_MEASUREMENT,
     ),
 }
 # These need PostgreSQL 18, which the plain fixture is, and a directory for their receipts.

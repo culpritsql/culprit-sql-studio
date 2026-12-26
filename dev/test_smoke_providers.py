@@ -1087,7 +1087,7 @@ class NativeSelection(unittest.TestCase):
         self.assertEqual(agent.configuration()[0]["MSSQL_SA_PASSWORD"], agent.password)
         plain.test_environment = Mock(return_value={})
         dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST,
-                     smoke.MSSQL_SQL2016_TEST]
+                     smoke.MSSQL_SQL2016_TEST, smoke.MSSQL_STOP_MEASUREMENT]
         for selection in ("native_tests::", "jobs::native_tests::"):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 plain.test("culprit-mssql-provider", selection)

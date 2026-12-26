@@ -34,6 +34,7 @@ NOT_RUN = {
     ("culprit-cli", "tests::saved_report_small_stack_fixture"): _CHILD,
     ("culprit-mssql-provider", "tables::native_tests::temporal::owned_sql2016_temporal_retention_columns_remain_"
      "unsupported_without_erasing_native_roles"): "SQL Server 2016 has no container image",
+    ("culprit-mssql-provider", "read::native_tests::stops::a_stopped_read_says_how_it_ended"): "a person names its server",
     (_WORKSPACE, "registry::mssql::native_captures::mars_census::owned_census_idle_connections_measure_small_medium_"
      "and_require_real_mars_and_foreign_request_witnesses"): "needs a .NET client that downloads a package",
     (_WORKSPACE, "registry::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_"

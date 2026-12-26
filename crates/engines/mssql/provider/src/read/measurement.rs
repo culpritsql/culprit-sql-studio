@@ -135,6 +135,11 @@ pub(crate) struct MeasuredRead {
 }
 
 impl MeasuredRead {
+    /// Lets the time of the read begin, as its first request does.
+    pub fn begin(&self) {
+        self.owner.time.end();
+    }
+
     pub(crate) async fn open(
         pool: Arc<Pool>,
         host: &str,
