@@ -178,6 +178,14 @@ impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
         false
     }
 
+    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        None
+    }
+
+    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
+        None
+    }
+
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
         Self::run_keys(self, request)
     }

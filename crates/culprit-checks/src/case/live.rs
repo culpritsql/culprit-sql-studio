@@ -151,6 +151,14 @@ impl NativeSessionDetails for NoDetails {
     fn remembers_ended_work(&self) -> bool {
         match *self {}
     }
+
+    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        match *self {}
+    }
+
+    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
+        match *self {}
+    }
     fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
         match *self {}
     }

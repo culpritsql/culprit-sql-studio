@@ -59,13 +59,9 @@ pub trait NativeSessionDetails: Sized {
     /// names only a part of what the request runs.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
     /// The memory that the server has set aside for the current statement, if it says so.
-    fn reserved_memory(&self) -> Option<Counter> {
-        None
-    }
+    fn reserved_memory(&self) -> Option<Counter>;
     /// What the open transaction has written to the log so far, if the server says it.
-    fn transaction_log(&self) -> Option<TransactionLog> {
-        None
-    }
+    fn transaction_log(&self) -> Option<TransactionLog>;
 }
 
 /// What one transaction has written to the log of its database.

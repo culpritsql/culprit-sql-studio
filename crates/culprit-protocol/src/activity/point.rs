@@ -60,13 +60,9 @@ pub trait ActivitySession {
     /// names only a part of what the request runs.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
     /// The memory that the server has set aside for the current statement, if it says so.
-    fn reserved_memory(&self) -> Option<Counter> {
-        None
-    }
+    fn reserved_memory(&self) -> Option<Counter>;
     /// What the open transaction of the session has written to the log so far, if the server says it.
-    fn transaction_log(&self) -> Option<TransactionLog> {
-        None
-    }
+    fn transaction_log(&self) -> Option<TransactionLog>;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -549,6 +545,14 @@ mod tests {
         fn remembers_ended_work(&self) -> bool {
             false
         }
+
+        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+            None
+        }
+
+        fn transaction_log(&self) -> Option<crate::activity::TransactionLog> {
+            None
+        }
         fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
             vec![]
         }
@@ -575,6 +579,14 @@ mod tests {
         fn remembers_ended_work(&self) -> bool {
             false
         }
+
+        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+            None
+        }
+
+        fn transaction_log(&self) -> Option<crate::activity::TransactionLog> {
+            None
+        }
         fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
             vec![]
         }
@@ -600,6 +612,14 @@ mod tests {
         }
         fn remembers_ended_work(&self) -> bool {
             false
+        }
+
+        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+            None
+        }
+
+        fn transaction_log(&self) -> Option<crate::activity::TransactionLog> {
+            None
         }
         fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
             vec![]

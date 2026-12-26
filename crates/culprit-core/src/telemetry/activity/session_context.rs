@@ -114,6 +114,14 @@ impl NativeSessionDetails for SessionNativeContext {
         ask_the_engine!(self, native => native.remembers_ended_work())
     }
 
+    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        ask_the_engine!(self, native => native.reserved_memory())
+    }
+
+    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
+        ask_the_engine!(self, native => native.transaction_log())
+    }
+
     fn plan_id(&self) -> Option<&str> {
         ask_the_engine!(self, native => native.plan_id())
     }

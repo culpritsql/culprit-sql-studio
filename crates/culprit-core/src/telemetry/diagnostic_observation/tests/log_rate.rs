@@ -1,27 +1,33 @@
 //! Who waits for the log rate blocks nobody, so there is no chain. The incident still asks what those involved run.
 use super::{
-    CollectionDescription, DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticFocus, NativeIdentity, SourceObservation, StateSourceCoverage, limits::resource_waiters, observe,
-    request_memory::memory_frame,
+    ActivityObservation, CollectionDescription, DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticCaptureRef,
+    DiagnosticCheckpoint, DiagnosticFocus, NativeIdentity, SourceObservation, StateSourceCoverage, actor,
+    limits::resource_waiters, observe, request_memory::memory_frame,
 };
 use crate::telemetry::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, DiagnosticFocusPlan,
-    analyze_diagnostic_blocking,
+    SessionNativeContext, activity::tests::native_session_context, analyze_diagnostic_blocking,
 };
-use culprit_model::ErrorCode;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+use culprit_model::{Counter, ErrorCode};
+use culprit_mssql::activity::session_context::MssqlSessionTransaction;
 use culprit_protocol::activity::{
     AnswerPart, AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainAnswers, ChainMember,
     MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
 };
 use culprit_protocol::{ActivityWaitClass, DiagnosticAnalysisStatus, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 
-/// An incident about three requests that wait for the log rate, and the question that it plans.
-fn asked() -> (DiagnosticCheckpoint, ActivityRequestFocus, AskedChain) {
+/// Three requests that wait for the log rate.
+fn waiting() -> Vec<ActivityObservation> {
     let mut rows = resource_waiters(ActivityWaitClass::LogRateGovernance, 60, 3, 1_000);
     for (row, statement) in rows.iter_mut().zip(["insert", "delete", "insert"]) {
         row.statement_identity = Some(NativeIdentity::new(statement));
     }
+    rows
+}
+
+/// The incident about them, and the question that it plans.
+fn asked(rows: Vec<ActivityObservation>) -> (DiagnosticCheckpoint, ActivityRequestFocus, AskedChain) {
     let poll = memory_frame(1, rows, true);
     let opened = observe(&poll, None).checkpoint;
     let [episode] = opened.episodes.as_slice() else { panic!("one shortage, one incident") };
@@ -66,16 +72,37 @@ fn read(focus: &ActivityRequestFocus, chain: ChainAnswers) -> (CollectionDescrip
 
 #[test]
 fn an_incident_about_the_log_rate_asks_what_each_of_them_runs() {
-    let (_, focus, chain) = asked();
+    let (_, focus, chain) = asked(waiting());
     assert_eq!(focus.original.key.session.id, "60");
     let others = chain.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
     assert_eq!(others, ["61"], "the third runs the same as the first");
 }
 
+/// Whoever has written the most can be busy with something else by now, and then waits for nothing.
+#[test]
+fn the_question_about_the_log_rate_begins_with_whoever_wrote_the_most() {
+    let mut writer = actor();
+    native_session_context(&mut writer, "running", "2020-01-01T07:00:00.1533333");
+    writer.key.session.id = "70".into();
+    writer.statement_identity = Some(NativeIdentity::new("rebuild"));
+    writer.wait = None;
+    let native = writer.session_context.as_mut().and_then(|session| session.native.as_deref_mut());
+    let Some(SessionNativeContext::Mssql(native)) = native else { panic!("a session of SQL Server") };
+    native.transaction = Some(MssqlSessionTransaction {
+        id: "9001".into(),
+        began_without_offset: None,
+        opened_by_user: Some(true),
+        log_bytes: Some(Counter::new(8_589_934_592)),
+    });
+    let (_, _, chain) = asked(waiting().into_iter().chain([writer]).collect());
+    let others = chain.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(others, ["70", "61"]);
+}
+
 #[test]
 fn the_answer_about_the_log_rate_is_complete_with_the_texts_and_has_no_report() {
     use DiagnosticAnalysisStatus::{Partial, Recorded, Unresolved};
-    let (opened, focus, chain) = asked();
+    let (opened, focus, chain) = asked(waiting());
     let own = ChainMember::of(&focus.original);
     let text = DefinitionPayload::from_redacted_text("INSERT orders".into());
     let texts = std::iter::once(&own)

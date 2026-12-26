@@ -30,6 +30,14 @@ impl NativeSessionDetails for Plan {
     fn remembers_ended_work(&self) -> bool {
         false
     }
+
+    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        None
+    }
+
+    fn transaction_log(&self) -> Option<crate::activity::TransactionLog> {
+        None
+    }
     fn plan_id(&self) -> Option<&str> {
         self.0
     }
