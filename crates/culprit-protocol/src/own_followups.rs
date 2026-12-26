@@ -19,13 +19,13 @@ use crate::{
     own_rows::Lends,
     source_read::{FollowupOrigin, SnapshotReceipts},
 };
-use culprit_model::{ActivityKey, Result, SourceState, i18n::Message};
+use culprit_model::{ActivityKey, EngineId, EngineOwners, Result, SourceState, i18n::Message};
 
 /// The host's types that a follow-up is bound to.
 pub trait FollowupHost: Sized + 'static {
     /// A request as a poll saw it.
     type Activity: 'static;
-    type Capture: FollowupCapture + 'static;
+    type Capture: FollowupCapture + EngineOwners<EngineId> + 'static;
     type Record: FollowupRecord<Self::Activity, Self::Fact> + RetainedRecord<Source = Self::Capture> + 'static;
     /// The union of the facts that only one engine has.
     type Fact: 'static;
