@@ -12,7 +12,6 @@ test-support = ["culprit-evidence/test-support", "dep:flate2", "serde_json/raw_v
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales", "native-profile"] }
 culprit-mssql.workspace = true
-culprit-mysql-knowledge.workspace = true
 culprit-protocol.workspace = true
 culprit-plans.workspace = true
 culprit-check-kit.workspace = true
@@ -23,7 +22,6 @@ culprit-knowledge-roster = { path = "../culprit-knowledge-roster" }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
-culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false }
 flate2 = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
@@ -37,6 +35,7 @@ culprit-clickhouse-portable = { path = "../engines/clickhouse/portable", default
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-mssql = { workspace = true, features = ["native-test-support"] }
 culprit-mysql-knowledge = { workspace = true, features = ["native-test-support"] }
+culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false }
 culprit-protocol = { workspace = true, features = ["native-test-support"] }
 culprit-sqlite-knowledge.workspace = true
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false }
