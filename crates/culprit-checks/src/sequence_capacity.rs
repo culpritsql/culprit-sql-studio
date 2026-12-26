@@ -98,9 +98,7 @@ impl Diagnosis for SequenceCapacityDiagnosis {
                 Some(NearLimit::Sequence { sequence: Box::new(seq.clone()), remaining, severity, soon })
             })
             .collect();
-        if !scan.engine().spec().supports_vacuum_and_not_valid_constraints() {
-            cases.extend(evidence.partitions.iter().cloned().map(NearLimit::Partition));
-        }
+        cases.extend(evidence.partitions.iter().cloned().map(NearLimit::Partition));
         cases.extend(int32_primary_keys_near_limit(
             scan.base().fields(),
             &evidence.sequences,

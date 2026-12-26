@@ -55,6 +55,29 @@ fn keys(scan: ScanFixture) -> Vec<String> {
     found(scan, Vec::new(), true).into_iter().map(|finding| finding.id.as_str().to_owned()).collect()
 }
 
+/// Only the policy of an engine decides which check reports its partitions. Another ability of it says nothing about that.
+#[test]
+fn every_partition_that_the_engine_hands_over_is_reported() {
+    static VACUUMS: CapabilityProfile =
+        CapabilityProfile { supports_vacuum_and_not_valid_constraints: true, ..capabilities(false) };
+    static WITH_VACUUM: Profile = Profile { capabilities: &VACUUMS, ..PROFILE };
+    let partition = culprit_check_kit::partition_tail::ExpiringPartition {
+        parent: "app.events".into(),
+        parts: 12,
+        last_part: "app.events_2026_12".into(),
+        bound_literal: "2027-01-01".into(),
+        days_remaining: 3.0,
+        severity: Severity::High,
+    };
+    for profile in [&PROFILE, &WITH_VACUUM] {
+        let fixture = ScanFixture::of(profile).admit();
+        let evidence =
+            CapacityEvidence { sequences: Vec::new(), partitions: vec![partition.clone()], index_catalog: true };
+        let found = findings(&fixture, &SequenceCapacityDiagnosis::bind(fixture.contributed(evidence)));
+        assert!(matches!(found.as_slice(), [one] if one.severity == Severity::High), "{found:?}");
+    }
+}
+
 const KEY: &str = "sequence-capacity:int32-pk:app.events.id";
 
 /// Only a table's own single numbered key bounds how many rows it can take.
