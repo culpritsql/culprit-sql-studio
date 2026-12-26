@@ -87,6 +87,7 @@ gaps = "What a scan lacks before the shared checks can judge it."
 settings_reads = "A read of the settings that the engine's own checks need whole."
 retries = "How often the server repeated a statement by itself."
 waits = "What the engine records about waiting that no other engine does."
+machines = "What the machines below the server had left, for an engine that measures them."
 request_signals = "Troubles that only this engine sees in a request which a poll showed."
 members = "Members of a replication group, each in a capture that was read on one of them."
 
@@ -180,7 +181,7 @@ package = "culprit-yugabyte-knowledge"
 fact = "evidence::YugabyteFact"
 session_of = "postgres"
 over = ["MaintenanceRead"]
-answers = ["samples", "commits", "maintenance", "wording", "gaps", "retries", "waits"]
+answers = ["samples", "commits", "maintenance", "wording", "gaps", "retries", "waits", "machines"]
 incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
 counted = "statement_report::NodeStatements"
 kept = { table = "catalog_scan::DocdbTable", index = "catalog_scan::DocdbIndex", query = "statement_metrics::DocdbStatementMetrics", retries = "retries::StatementRetryCounts" }

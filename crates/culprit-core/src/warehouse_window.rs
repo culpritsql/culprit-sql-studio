@@ -3,7 +3,7 @@ use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
     telemetry::TelemetryCollection,
 };
-use culprit_model::{EngineId, StateSourceCoverage, UtcInstant};
+use culprit_model::{EngineId, LocalizedText, StateSourceCoverage, UtcInstant};
 use culprit_protocol::{
     DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
     WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
@@ -178,6 +178,9 @@ impl WindowSchemaCatalog {
 pub struct WindowTelemetry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorded: Vec<WindowRecordedCapture>,
+    /// When each machine below a server had the least left, as its engine recorded it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<LocalizedText>,
     pub resources: Vec<WindowResourceCapture>,
     pub wait_intervals: Vec<WindowWaitInterval>,
     pub activity: Vec<WindowActivityPoint>,

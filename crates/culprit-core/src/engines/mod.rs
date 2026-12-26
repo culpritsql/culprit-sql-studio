@@ -31,6 +31,7 @@ pub(crate) mod evidence;
 mod inputs;
 #[cfg(test)]
 mod lookup_observer;
+pub(crate) mod machines;
 pub(crate) mod mssql;
 mod native;
 pub(crate) mod own_catalog;

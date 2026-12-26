@@ -190,14 +190,20 @@ pub fn project_resources(row: &crate::docdb::NodeResourceRow, partial: &mut bool
         || entry.cpu_system_fraction.is_some()
         || entry.host_memory_total_bytes.is_some()
         || tracked_bytes.is_some();
-    let name = culprit_model::message!("provider.yugabyte.resources.root_tracker");
-    entry.process_memory = Some(ProcessMemory {
-        name: LocalizedText::new(name),
-        tracked_bytes,
-        hard_limit: memory_limit(row.hard_limit.as_deref(), partial),
-        soft_limit: memory_limit(row.soft_limit.as_deref(), partial),
-    });
+    let hard_limit = memory_limit(row.hard_limit.as_deref(), partial);
+    let soft_limit = memory_limit(row.soft_limit.as_deref(), partial);
+    entry.process_memory = Some(root_tracker(tracked_bytes, hard_limit, soft_limit));
     entry
+}
+
+/// What the server's own process keeps, as it counts that itself.
+pub fn root_tracker(
+    tracked_bytes: Option<f64>,
+    hard_limit: Option<MemoryLimit>,
+    soft_limit: Option<MemoryLimit>,
+) -> ProcessMemory {
+    let name = LocalizedText::new(culprit_model::message!("provider.yugabyte.resources.root_tracker"));
+    ProcessMemory { name, tracked_bytes, hard_limit, soft_limit }
 }
 
 /// Closed catalog of YugabyteDB facts across live scans, captures, and warehouse storage.

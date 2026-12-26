@@ -2,6 +2,7 @@
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
 mod schema;
 use super::operational::WindowCapture;
+use crate::engines::machines;
 use crate::evidence::EvidenceCapture;
 use crate::retained_synthesis::collected_evidence::captures_of;
 use crate::telemetry::TelemetryRecord;
@@ -191,6 +192,7 @@ pub(super) fn project(
 
     telemetry.schema = schema_heads.catalog(projection);
     order_telemetry(&mut telemetry);
+    telemetry.machines = machines::over_time(&telemetry.recorded);
     if telemetry.is_empty() { Ok(None) } else { Ok(Some(telemetry)) }
 }
 
@@ -232,6 +234,7 @@ fn ordered_samples<'a>(
 }
 
 fn order_telemetry(telemetry: &mut WindowTelemetry) {
+    telemetry.recorded.sort_by_key(|capture| culprit_model::parse_utc_instant(&capture.observed_until).ok());
     order_by_clock(&mut telemetry.resources, |point| &point.native_clock);
     order_by_clock(&mut telemetry.activity, |point| &point.native_clock);
     order_by_clock(&mut telemetry.replication, |point| &point.native_clock);

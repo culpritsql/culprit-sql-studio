@@ -49,6 +49,7 @@ pub mod own_gaps;
 pub mod own_health;
 pub mod own_history;
 pub mod own_incidents;
+pub mod own_machines;
 pub mod own_policies;
 pub mod own_reports;
 pub mod own_schedule;

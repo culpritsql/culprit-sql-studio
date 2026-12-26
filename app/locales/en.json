@@ -3028,6 +3028,7 @@
   "ui.window.findings": "Published findings",
   "ui.window.from": "Window from (UTC)",
   "ui.window.intro": "Choose UTC bounds to read stored incidents, findings and changes. Compatible workload analysis is a separate bounded archive read.",
+  "ui.window.machines": "What the machines had left",
   "ui.window.native_scope": "Each section retains its own database/member generation, execution population and native intervals. Totals are never combined across sections.",
   "ui.window.native_sections": "Compatible native populations",
   "ui.window.next": "Next analysis page",

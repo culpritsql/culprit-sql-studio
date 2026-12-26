@@ -412,6 +412,13 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // What the machines below the server had left, for an engine that measures them.
+    (machines, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Yugabyte($fact) => $answer,
+            _ => $none,
+        }
+    };
     // Troubles that only this engine sees in a request which a poll showed.
     (request_signals, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
@@ -485,6 +492,11 @@ macro_rules! each_engine {
         ]
     };
     (waits, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
+        ]
+    };
+    (machines, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]

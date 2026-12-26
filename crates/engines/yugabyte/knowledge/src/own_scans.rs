@@ -7,9 +7,10 @@ use crate::{
         rows::{OwnRow, ended_query},
         ysql_operational_node,
     },
-    operational::{OperationalRead, Unsampled, active_samples, saved_node},
+    operational::{OperationalRead, Unsampled, active_samples},
     reads::terminations,
-    scan_sources::{ACTIVITY_HISTORY, NODE_RESOURCES, TERMINATIONS},
+    saved_nodes::SavedNodes,
+    scan_sources::{ACTIVITY_HISTORY, TERMINATIONS},
     storage_wait::YSQL_ASH_SOURCE,
     terminated_queries::subject_key,
 };
@@ -27,7 +28,7 @@ use culprit_protocol::{
         SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
-use culprit_yugabyte_portable::reports::{NodeResources, TerminationReason};
+use culprit_yugabyte_portable::reports::TerminationReason;
 use std::{collections::BTreeSet, convert::Infallible};
 
 impl<Read, Source, Row> SavedScans<Source, Row> for YugabyteFact<Read>
@@ -91,12 +92,16 @@ where
         }
     }
 
-    /// The host sums up its captures with those of the other engines.
+    /// The CPU and the memory of the nodes, or why nobody knows them. The host sums up the other rows.
     fn shown_as_recorded(
-        _: DatasetFields<Infallible>,
-        _: &SavedCapture<'_, Self, Source, Row>,
+        dataset: DatasetFields<Infallible>,
+        capture: &SavedCapture<'_, Self, Source, Row>,
     ) -> Result<Option<Vec<Self>>> {
-        Ok(None)
+        if !matches!(dataset, Operational) {
+            return Ok(None);
+        }
+        let nodes = SavedNodes::of(capture)?;
+        Ok(nodes.map(|nodes| vec![Self::NodeResources(Box::new(nodes.report()))]))
     }
 }
 
@@ -120,9 +125,8 @@ fn operational<Read, Source: RowSource<Row>, Row: OwnRow + SavedRow>(
     if let Some(read) = source(YB_TERMINATED_QUERIES_SOURCE) {
         outcomes.push(ended_queries(capture, node, &header.observed_from, read, &mut parts)?);
     }
-    if let Some(read) = source(YB_SERVERS_METRICS_SOURCE) {
-        let observed = (header.observed_from.as_str(), header.observed_until.as_str());
-        outcomes.push(node_state(capture, observed, read, &mut parts)?);
+    if let Some(nodes) = SavedNodes::of(capture)? {
+        outcomes.push(node_state(capture, nodes, &mut parts));
     }
     if let Some(read) = source(YSQL_ASH_SOURCE) {
         outcomes.push(sampled_sessions(capture, read, &mut parts)?);
@@ -156,40 +160,26 @@ fn ended_queries<Read, Source, Row: OwnRow>(
     Ok(outcome)
 }
 
-/// The memory that the node had left. It stands beside the queries that were killed there and never says why they were.
-fn node_state<Read, Source: RowSource<Row>, Row: OwnRow + SavedRow>(
+/// The memory that the nodes had left. It stands beside the queries that were killed there and never says why they were.
+fn node_state<Read, Source, Row: OwnRow>(
     capture: &SavedCapture<'_, YugabyteFact<Read>, Source, Row>,
-    (observed_from, observed_until): (&str, &str),
-    read: &StateSourceCoverage,
+    state: SavedNodes<'_>,
     parts: &mut ScanParts<YugabyteFact<Read>, Infallible>,
-) -> Result<SourceOutcome> {
-    let rows =
-        capture.rows.iter().filter(|(_, row)| SavedRow::sample(*row).source.as_str() == YB_SERVERS_METRICS_SOURCE);
-    let rows: Vec<_> = rows.filter_map(|&(position, row)| Some((position, saved_node(row.counters()?)))).collect();
-    // A scan reads it under another name.
-    let read = StateSourceCoverage { source: NODE_RESOURCES.name.into(), ..read.clone() };
-    let outcome = read_outcome(&read, rows.len(), capture.complete)?;
+) -> SourceOutcome {
     let ended = capture.rows.iter().filter_map(|(_, row)| ended_query(*row));
     let killed: BTreeSet<_> = ended
         .filter(|ended| ended.reason == TerminationReason::Sigkill)
         .map(|ended| (ended.emitter_node.as_deref(), subject_key(ended.reason, ended.query_id.as_deref())))
         .collect();
-    for (position, state) in &rows {
+    for (position, state) in &state.nodes {
         let here = killed.iter().filter(|(node, _)| *node == Some(state.node.as_str()));
         parts.about.extend(here.map(|(_, subject)| (subject.clone(), *position)));
     }
-    if !rows.is_empty() {
-        parts.facts.push(YugabyteFact::NodeResources(Box::new(NodeResources {
-            source: LocalizedText::new(message!("provider.yugabyte.source.node_resources")),
-            observed_from: observed_from.into(),
-            observed_until: observed_until.into(),
-            nodes_expected: None,
-            partial: outcome.state == SourceState::Partial,
-            notes: Vec::new(),
-            nodes: rows.into_iter().map(|(_, node)| node).collect(),
-        })));
+    let outcome = state.outcome.clone();
+    if !state.nodes.is_empty() {
+        parts.facts.push(YugabyteFact::NodeResources(Box::new(state.report())));
     }
-    Ok(outcome)
+    outcome
 }
 
 /// How long the sessions of each statement were active, for the hours that the host keeps.

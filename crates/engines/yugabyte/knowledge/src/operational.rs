@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     docdb::NodeResourceRow,
-    evidence::{YsqlTerminationObservation, unavailable_node},
+    evidence::{YsqlTerminationObservation, root_tracker, unavailable_node},
     family::rights::{ALL_STATS, OPEN},
     row::{Columns, invalid},
 };
@@ -122,6 +122,11 @@ pub fn decode_database_counters(row: &impl NativeRow, node: &str, database_oid: 
     })
 }
 
+const HARD_LIMIT: &str = "tserver-root-hard-limit";
+const SOFT_LIMIT: &str = "tserver-root-soft-limit";
+/// Stands in the properties of a node instead of a limit in bytes.
+const UNLIMITED: &str = "unlimited";
+
 pub fn decode_node_resource_counters(row: Option<&NodeResourceRow>, node: &NodeResource) -> Result<NativeCounterSet> {
     let mut counters = vec![];
     let source = OperationalRead::Resources.source();
@@ -157,12 +162,12 @@ pub fn decode_node_resource_counters(row: Option<&NodeResourceRow>, node: &NodeR
         }
         if let Some(memory) = &node.process_memory {
             for (name, column, declared, limit) in [
-                ("tserver-root-hard-limit", "hard_limit", row.hard_limit.as_deref(), memory.hard_limit.as_ref()),
-                ("tserver-root-soft-limit", "soft_limit", row.soft_limit.as_deref(), memory.soft_limit.as_ref()),
+                (HARD_LIMIT, "hard_limit", row.hard_limit.as_deref(), memory.hard_limit.as_ref()),
+                (SOFT_LIMIT, "soft_limit", row.soft_limit.as_deref(), memory.soft_limit.as_ref()),
             ] {
                 match limit {
                     Some(MemoryLimit::Unlimited) => {
-                        properties.insert(name.into(), "unlimited".into());
+                        properties.insert(name.into(), UNLIMITED.into());
                     }
                     Some(MemoryLimit::Bytes(_)) => {
                         let value = Counter::parse(declared.ok_or_else(invalid)?)?.get();
@@ -190,11 +195,19 @@ pub fn decode_node_resource_counters(row: Option<&NodeResourceRow>, node: &NodeR
     })
 }
 
-/// The state of a node as a scan has it, from its saved counters. The memory of the server's own process isn't in it.
+/// The state of a node as a scan has it, from its saved counters.
 pub fn saved_node(counters: &NativeCounterSet) -> NodeResource {
     let number = |name| counter_number(counters, name);
+    let property = |name: &str| counters.properties.get(name).map(String::as_str);
+    let limit = |name| match property(name) {
+        Some(UNLIMITED) => Some(MemoryLimit::Unlimited),
+        _ => number(name).map(MemoryLimit::Bytes),
+    };
+    let available = property("available") == Some("true");
+    let tracked = || root_tracker(number("tserver-root-tracked-bytes"), limit(HARD_LIMIT), limit(SOFT_LIMIT));
     NodeResource {
-        available: counters.properties.get("available").is_some_and(|available| available == "true"),
+        available,
+        process_memory: available.then(tracked),
         cpu_user_fraction: number("cpu-user-fraction"),
         cpu_system_fraction: number("cpu-system-fraction"),
         host_memory_total_bytes: number("host-memory-total"),
