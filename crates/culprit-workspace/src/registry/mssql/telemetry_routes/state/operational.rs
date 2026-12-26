@@ -104,7 +104,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
         let description = source.describe().await.unwrap();
         let context = description.snapshot_read_context().unwrap();
         assert!(context.has_qualified_local_owner());
-        assert_eq!(context.database_writable, None, "ordinary Snapshot does not borrow acquisition role");
+        assert_eq!(context.database_writable, Some(writable), "the counters of one database say which role it had");
         let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
         assert_eq!(rows.len(), 3);
         for row in &rows {
