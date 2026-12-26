@@ -203,6 +203,7 @@ fn empty_scan() -> culprit_core::SnapshotDraft {
         evictions_before: None,
         sizes_before: None,
         sources: vec![],
+        closed: vec![],
         identity: None,
     }
 }

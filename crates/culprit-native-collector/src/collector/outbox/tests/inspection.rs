@@ -54,7 +54,7 @@ async fn a_capture_without_a_result_says_why_and_is_not_set_aside() {
     outbox.recover().await.unwrap();
     let answer = why_no_result(&path, &mut outbox, &id).await;
     assert!(answer.contains("ended before it had a complete result"), "{answer}");
-    assert_eq!(outbox.status(10, None).await.unwrap().quarantined, 0);
+    assert_eq!(outbox.status(10, None).await.unwrap().held().quarantined, 0);
 }
 
 #[tokio::test]

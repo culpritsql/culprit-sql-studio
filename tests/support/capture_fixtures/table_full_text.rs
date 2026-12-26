@@ -41,6 +41,10 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
     };
     let table = MssqlTableSnapshot {
         heap_configuration: None,
+        index_operation: MssqlTableIndexOperation {
+            availability: MssqlCatalogAvailability::Available,
+            unfinished: None,
+        },
         temporal_configuration: MssqlTableTemporalConfiguration {
             temporal_type_availability: MssqlCatalogAvailability::Available,
             temporal_type: Some(0),

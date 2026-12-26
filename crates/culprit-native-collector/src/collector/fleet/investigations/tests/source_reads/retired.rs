@@ -94,7 +94,7 @@ async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_foll
     let refused_with = async |runtime: &mut Runtime| {
         assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap());
         let open = open_incidents(&runtime.fixture.outbox).await;
-        open.into_iter().find(|incident| incident.id == second.id).unwrap().issue
+        open.iter().find(|incident| incident.id == second.id).unwrap().issue.clone()
     };
     let as_before = Some(DiagnosticAnalysisIssue::Queued);
     assert_eq!(refused_with(&mut runtime).await, as_before, "no sample is left that the reason can be saved with");
@@ -227,8 +227,9 @@ async fn a_damaged_diagnosis_costs_only_the_incident_that_it_ended() {
     let refusals = delivery.newest_refusals().into_keys().map(|(_, refusal)| refusal).collect::<Vec<_>>();
     assert_eq!(refusals, [culprit_protocol::DiagnosisRefusal::HistoryMissing]);
     let input = runtime.fixture.outbox.diagnostic_input(&sample.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await;
-    let state = runtime.fixture.outbox.diagnostic_input_state(&input.unwrap().parent, DIAGNOSTIC_CONTROLLER_VERSION);
-    assert_ne!(state.await.unwrap(), crate::collector::outbox::DiagnosticInputState::Pending);
+    let parent = input.unwrap().parent;
+    let state = runtime.fixture.outbox.diagnostic_input_state(&parent, DIAGNOSTIC_CONTROLLER_VERSION).await;
+    assert_ne!(state.unwrap(), crate::collector::outbox::DiagnosticInputState::Pending);
 }
 
 /// Neither an archive that doesn't answer nor one that has lost or damaged the sample ends the process. Nobody asks a

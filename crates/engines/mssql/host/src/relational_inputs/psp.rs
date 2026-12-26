@@ -262,6 +262,7 @@ fn snapshot(server: ServerInfo, workload: culprit_mssql::scan_workload::Workload
         evictions_before: None,
         sizes_before: None,
         sources: vec![],
+        closed: vec![],
         identity: None,
     };
     let pair = snapshot.checked_pair().unwrap();
