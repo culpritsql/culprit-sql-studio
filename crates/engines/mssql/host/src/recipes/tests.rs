@@ -595,7 +595,7 @@ fn shared_memory_failures_select_the_native_counter_reader() {
 #[test]
 fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operational_expansion() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.suspect-pages").unwrap();
-    assert_eq!(recipe.version, 4);
+    assert_eq!(recipe.version, 5);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
