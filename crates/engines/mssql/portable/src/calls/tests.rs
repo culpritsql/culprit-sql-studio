@@ -21,6 +21,7 @@ fn a_call_shows_its_procedure_and_its_parameters_and_no_value() {
         (r#"EXEC "dbo"."Place Order" 1"#, r#"EXEC "dbo"."Place Order" ?"#),
         (r#"EXEC "Place Order" 1"#, r#"EXEC "Place Order" ?"#),
         ("EXEC #work 1", "EXEC #work ?"),
+        ("EXEC ##work 1", "EXEC ##work ?"),
         ("EXEC @rc = dbo.PlaceOrder @n = 4711", "EXEC @rc = dbo.PlaceOrder @n = ?"),
         ("EXEC @name 4711", "EXEC @name ?"),
         (
@@ -50,9 +51,21 @@ fn a_word_without_quotes_is_a_value_of_a_call() {
     ]);
 }
 
+/// Only a number has a sign. Whatever else stands behind one is no argument, so the rest is hidden.
+#[test]
+fn a_value_with_a_sign_is_a_number() {
+    assert_shown(&[
+        ("EXEC dbo.PlaceOrder -4711, +12", "EXEC dbo.PlaceOrder -?, +?"),
+        ("EXEC dbo.PlaceOrder @n = +4711", "EXEC dbo.PlaceOrder @n = +?"),
+        ("EXEC dbo.FindCustomer -Lovelace", "EXEC dbo.FindCustomer - …"),
+        ("EXEC dbo.FindCustomer +'Ada'", "EXEC dbo.FindCustomer + …"),
+    ]);
+}
+
 #[test]
 fn every_call_of_a_batch_is_shown() {
     assert_shown(&[
+        ("EXEC dbo.a\nSELECT 1", "EXEC dbo.a\nSELECT ?"),
         ("EXEC dbo.a 1; EXEC dbo.b 'x'; SELECT 1", "EXEC dbo.a ?; EXEC dbo.b '?'; SELECT ?"),
         ("EXEC dbo.a 1\nEXEC @rc = dbo.b 'x'\nSELECT @rc", "EXEC dbo.a ?\nEXEC @rc = dbo.b '?'\nSELECT @rc"),
         ("EXEC dbo.a\nGO\ndbo.b 'x'\nGO\nEXEC dbo.c", "EXEC dbo.a\nGO\ndbo.b '?'\nGO\nEXEC dbo.c"),
