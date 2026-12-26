@@ -115,8 +115,8 @@ use culprit_model::{
 use culprit_model::{PlanRuleId, Properties};
 use culprit_mssql_portable::PLAN_POLICY as MSSQL_POLICY;
 use culprit_mssql_portable::plan::{
-    ConversionEffect, MismatchAdvice, MssqlPlanRule, StaleIndexStatistics, conversion_evidence, convert_operands,
-    converts_column, mismatch_fix, stale_index_statistics, stale_index_statistics_detail,
+    ConversionEffect, MssqlPlanRule, StaleIndexStatistics, conversion_evidence, convert_operands, converts_column,
+    mismatch_fix, stale_index_statistics, stale_index_statistics_detail,
 };
 use culprit_plans::insights::{
     COST_THRESHOLD, DATABASE_MAXDOP, InsightArea, PlanInput, PlanInsight, SERVER_MAXDOP, TABLE_INDEXES,
