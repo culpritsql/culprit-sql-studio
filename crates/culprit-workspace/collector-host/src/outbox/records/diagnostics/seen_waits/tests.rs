@@ -8,6 +8,7 @@ use culprit_model::{
     wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
+    DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
     blocking::SeenWait,
     derived_diagnosis::participants::{
         DerivedParticipant, DerivedParticipantStatement, DerivedParticipants, DerivedStatement, DerivedWhen,
@@ -24,19 +25,38 @@ fn row(id: &str) -> ObservedWaitResource {
     ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new(id) }
 }
 
+/// The row of the capture that shows the session.
+fn seen_in(capture: &DiagnosticCaptureRef) -> DiagnosticEvidenceRef {
+    let stream = TelemetryStream::ActivityObservations;
+    DiagnosticEvidenceRef {
+        origin: EvidenceOrigin::Capture,
+        manifest_sha256: capture.manifest_sha256.clone(),
+        source_scope_id: capture.source_scope_id.clone(),
+        stream,
+        native_key: NativeRecordIdentity::Runtime(NativeIdentity::new("1")),
+        batch_id: batch_id(&capture.capture.observation_id, stream).unwrap(),
+        record_id: Digest::sha256(b"row").into_string(),
+        payload_sha256: Digest::sha256(b"payload").into_string().into(),
+        representation_version: REPRESENTATION_VERSION,
+        row_ordinal: 0,
+        capture: capture.capture.clone(),
+    }
+}
+
 /// A wait for this row, and a statement with so many characters that took part in it.
 fn page(hour: u32, waited_for: Option<ObservedWaitResource>, longest: Option<u64>, text: usize) -> SeenWaits {
     let sql = DefinitionPayload::from_redacted_text("x".repeat(text));
     let mut session = DerivedParticipant::new(None, DerivedWhen::Unknown, [DerivedParticipantRole::Affected]);
     session.statements.push(DerivedParticipantStatement::Suffered { statement: DerivedStatement::new(sql) });
-    let mut taken = DerivedParticipants::default();
-    taken.add(session).unwrap();
     let digest = Digest::json(&hour).unwrap().as_str().to_owned();
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: format!("poll {hour}"), revision: None },
         manifest_sha256: digest.as_str().into(),
         source_scope_id: digest,
     };
+    session.evidence.push(seen_in(&capture));
+    let mut taken = DerivedParticipants::default();
+    taken.add(session).unwrap();
     let wait = SeenWait { at: at(hour), capture, waiting: 1, longest: longest.map(Counter::new), taken };
     SeenWaits { waited_for, hour: at(hour), kept: vec![wait], others: 0, longest_other: None }
 }

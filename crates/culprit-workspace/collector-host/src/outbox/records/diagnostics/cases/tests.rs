@@ -238,7 +238,9 @@ fn nothing_is_kept_of_an_incident_that_left_without_an_end() {
     answered(&mut journal, "wait", 1);
     answered(&mut journal, "other", 1);
     step(&mut journal, 1, 2, &["other"], None);
+    answered(&mut journal, "other", 2);
     read(&mut journal, "first", 1);
+    assert_eq!((is_kept(&journal, "wait"), is_kept(&journal, "other")), (false, true));
     assert_eq!(waiting(&journal), [("other".to_owned(), None)]);
 }
 
