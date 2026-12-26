@@ -59,7 +59,7 @@ pub trait CurrentPoint: Sized {
     where
         Self: Clone,
     {
-        let [coverage] = read.sources else { return invalid() };
+        let [coverage] = read.sources[..] else { return invalid() };
         let point = at_most_one(read.rows.iter().map(|row| row.own().ok().and_then(Self::select)))?;
         Ok((coverage.clone(), point))
     }

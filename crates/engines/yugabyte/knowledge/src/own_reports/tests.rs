@@ -59,7 +59,7 @@ fn report(rows: &[NativeCounterSet], read: StateSourceCoverage) -> NodeResources
         dataset: DatasetFields::Operational,
         continuity: &SourceContinuity::Unverified,
         scope: None,
-        sources: &sources,
+        sources: sources.iter().collect(),
         declared: &sources,
         records: sources[0].records,
         rows: rows.collect(),

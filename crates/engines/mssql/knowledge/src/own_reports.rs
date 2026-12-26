@@ -249,7 +249,7 @@ where
             kind: MssqlReportKind::CounterRatios,
             datasets: &[DatasetFields::Operational],
             place: OF_THE_SERVER,
-            sources: ReadSources::Only(PERFORMANCE_COUNTERS.id),
+            sources: ReadSources::Only(&[PERFORMANCE_COUNTERS.id]),
             archive: Archive::Masked("counter-ratios"),
             local: None,
             window: None,
@@ -259,7 +259,7 @@ where
             kind: MssqlReportKind::DatabaseProperties,
             datasets: &[DatasetFields::Operational],
             place: ReportPlace::Database,
-            sources: ReadSources::Only(DATABASE_PROPERTIES_SOURCE),
+            sources: ReadSources::Only(&[DATABASE_PROPERTIES_SOURCE]),
             archive: Archive::Original("database-properties"),
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,
@@ -308,7 +308,7 @@ where
             kind: MssqlReportKind::PerformanceCounters,
             datasets: &[DatasetFields::Operational, performance_counters::OF_A_DATABASE],
             place: OF_THE_SERVER,
-            sources: ReadSources::Only(PERFORMANCE_COUNTERS.id),
+            sources: ReadSources::Only(&[PERFORMANCE_COUNTERS.id]),
             archive: Archive::Masked("performance-counters"),
             local: Some(LocalReport {
                 without_query_grant: WithoutQueryGrant::Refused,

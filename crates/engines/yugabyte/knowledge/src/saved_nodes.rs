@@ -45,7 +45,7 @@ impl<'a> SavedNodes<'a> {
 
     /// The same for the report of one capture, which holds nothing but the rows of this source.
     pub fn alone<Read>(capture: &'a OwnRead<'_, YugabyteFact<Read>>) -> Result<Self> {
-        let [read] = capture.sources else { return Err(DeliveryProblem::UnsupportedSchema.error()) };
+        let &[read] = capture.sources.as_slice() else { return Err(DeliveryProblem::UnsupportedSchema.error()) };
         let counters = |(position, row): (usize, &ReadRow<'a, YugabyteFact<Read>>)| match row.body {
             ReadBody::Shared(SharedBody::Counters(counters)) => Ok((position, counters)),
             _ => Err(DeliveryProblem::Integrity.error()),

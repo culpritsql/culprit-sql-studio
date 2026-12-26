@@ -62,13 +62,13 @@ fn explain<'a>(
     kind: EngineReportKind,
     source: &'a CollectionDescription,
     access: EngineAccess,
-    read: impl FnOnce(Option<&str>) -> Result<SavedRead<'a, EngineFact, NativeDataset>>,
+    read: impl FnOnce(Option<&[&str]>) -> Result<SavedRead<'a, EngineFact, NativeDataset>>,
 ) -> Result<EngineReport> {
     let saved = kind.saved().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     saved.accepts(&source.target, &header.dataset)?;
     access.require_owner(&saved.engine)?;
-    read(saved.only_source()).and_then(|read| saved.explain(&read)).map_err(broken)
+    read(saved.only_sources()).and_then(|read| saved.explain(&read)).map_err(broken)
 }
 
 fn lend<'a>(
@@ -76,7 +76,7 @@ fn lend<'a>(
     capture: &'a DiagnosticCaptureRef,
     rows: impl IntoIterator<Item = &'a Observation>,
     complete: bool,
-    only: Option<&str>,
+    only: Option<&[&str]>,
 ) -> Result<SavedRead<'a, EngineFact, NativeDataset>> {
     // The header can name an engine too, and nobody has asked it about a capture without a row.
     require_capture_owner(source, &source.target.engine())?;

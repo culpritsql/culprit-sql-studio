@@ -137,7 +137,7 @@ impl SavedReports for RiverFact {
             kind: RiverReport::Mouth,
             datasets: &[LOCKS],
             place: ReportPlace::DatabaseOr(&[SharedResourceKind::Instance]),
-            sources: ReadSources::Only("lower"),
+            sources: ReadSources::Only(&["lower"]),
             archive: Archive::NoRoute,
             local: None,
             window: None,
@@ -281,10 +281,10 @@ impl Capture {
     }
 
     fn lend(&self, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset>> {
-        self.lend_source(None, complete)
+        self.lend_sources(None, complete)
     }
 
-    fn lend_source(&self, only: Option<&str>, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset>> {
+    fn lend_sources(&self, only: Option<&[&str]>, complete: bool) -> Result<SavedRead<'_, HostFact, HostDataset>> {
         SavedRead::lend(
             &self.source,
             &self.reference,
@@ -298,7 +298,7 @@ impl Capture {
 
     fn explain(&self, kind: RiverReport, complete: bool) -> Result<Made> {
         let report = report(kind);
-        report.explain(&self.lend_source(report.only_source(), complete)?)
+        report.explain(&self.lend_sources(report.only_sources(), complete)?)
     }
 }
 
@@ -372,9 +372,9 @@ fn a_report_about_one_source_of_several_gets_only_its_rows_and_its_outcome() {
 
     // The row that is missing belongs to the other source. The archive still can't prove that this one has all.
     let upper = capture.rows.remove(0);
-    assert!(matches!(capture.lend_source(Some("lower"), false).unwrap().kept, Kept::Unproven));
+    assert!(matches!(capture.lend_sources(Some(&["lower"]), false).unwrap().kept, Kept::Unproven));
     capture.rows[0] = upper;
-    let read = capture.lend_source(Some("lower"), false).unwrap();
+    let read = capture.lend_sources(Some(&["lower"]), false).unwrap();
     assert!(matches!(&read.kept, Kept::Without(sources) if sources[0].kept == 0));
 
     capture.source.snapshot.sources[1] =
@@ -384,6 +384,29 @@ fn a_report_about_one_source_of_several_gets_only_its_rows_and_its_outcome() {
 
     capture.source.snapshot.sources[1].source = "middle".into();
     assert_refused(capture.explain(RiverReport::Mouth, true), DeliveryProblem::UnsupportedSchema);
+}
+
+#[test]
+fn a_report_about_some_sources_takes_as_many_of_them_as_the_capture_asked() {
+    let mut capture = Capture::basin();
+    let foggy = StateSourceCoverage::observed("fog".into(), 1, true);
+    capture.source.snapshot.sources.insert(1, foggy);
+    capture.source.snapshot.records = 3;
+    capture.rows.insert(1, Row::of("fog", "west", HostFact::Well));
+    let named = |asked: &[&str]| -> Vec<String> {
+        let read = capture.lend_sources(Some(asked), true).unwrap();
+        assert_eq!((read.records, read.declared.len()), (3, 3), "the header is the whole capture's");
+        assert_eq!(read.rows.len(), read.sources.len());
+        read.sources.iter().map(|coverage| coverage.source.to_string()).collect()
+    };
+    // In the order of the read. A source that it never asked is no gap.
+    assert_eq!(named(&["lower", "delta", "upper"]), ["upper", "lower"]);
+    assert_eq!(named(&["delta", "lower"]), ["lower"]);
+    assert_refused(capture.lend_sources(Some(&["delta"]), true), DeliveryProblem::UnsupportedSchema);
+
+    // Such a report never gets a source that it isn't about.
+    let read = capture.lend_sources(Some(&["upper", "lower"]), true).unwrap();
+    assert_refused(report(RiverReport::Mouth).explain(&read), DeliveryProblem::Integrity);
 }
 
 #[test]
@@ -455,7 +478,7 @@ fn a_row_of_a_source_that_nobody_declared_refuses_the_capture() {
     capture.rows[1].saved.source = "wells".into();
     assert_refused(capture.lend(false), DeliveryProblem::Integrity);
     // Also if the report isn't about that row.
-    assert_refused(capture.lend_source(Some("gauges"), false), DeliveryProblem::Integrity);
+    assert_refused(capture.lend_sources(Some(&["gauges"]), false), DeliveryProblem::Integrity);
 }
 
 #[test]

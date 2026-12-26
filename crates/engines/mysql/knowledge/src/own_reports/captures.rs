@@ -77,7 +77,7 @@ impl Capture {
             dataset: DatasetFields::Native(self.dataset),
             continuity: &SourceContinuity::Unverified,
             scope: self.scope.as_ref(),
-            sources: &self.sources,
+            sources: self.sources.iter().collect(),
             declared: &self.sources,
             records: self.records,
             rows: rows.collect(),

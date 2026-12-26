@@ -36,7 +36,7 @@ pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<Performa
     } else {
         return Err(locate_error!(invalid()));
     };
-    let [coverage] = read.sources else { return Err(locate_error!(invalid())) };
+    let [coverage] = read.sources[..] else { return Err(locate_error!(invalid())) };
     original.explain(coverage, read.rows.iter().map(counter_set), read.is_complete())
 }
 

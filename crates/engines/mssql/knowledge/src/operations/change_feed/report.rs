@@ -22,7 +22,7 @@ pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<ChangeFe
         ChangeCapturePoint::ChangeFeed(sample) => Some(sample),
         _ => None,
     })?;
-    let (sources, read_complete) = (read.sources, read.is_complete());
+    let (sources, read_complete) = (read.declared, read.is_complete());
     let complete = sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty));
     let source_state = if !read_complete || !complete {
         if rows.is_empty() { SourceState::Unavailable } else { SourceState::Partial }

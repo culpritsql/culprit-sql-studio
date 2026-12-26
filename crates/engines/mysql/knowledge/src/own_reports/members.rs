@@ -202,7 +202,7 @@ fn explained<Report: MemberReport, Row, Read, Focus>(
     Report::explain(MemberRead {
         context: read.context.clone(),
         metadata,
-        sources: read.sources,
+        sources: read.declared,
         native_rows: read.records,
         observations: &rows.collect::<Result<Vec<_>>>()?,
         read_complete: read.is_complete(),

@@ -50,8 +50,7 @@ pub enum Kept<'a> {
     Unproven,
 }
 
-/// One saved capture, checked against its receipt. A report about one source of several gets only what that one
-/// delivered.
+/// One saved capture, checked against its receipt. A report about some of its sources gets only what those delivered.
 pub struct SavedRead<'a, Fact, Dataset> {
     pub context: NativeReadContext,
     /// What the read calls itself. Its `sources` can have names of their own.
@@ -62,8 +61,8 @@ pub struct SavedRead<'a, Fact, Dataset> {
     /// What the read recorded about itself, if it did.
     pub scope: Option<&'a Fact>,
     /// The sources that the report is about, in the order of the read. One without a row is among them.
-    pub sources: &'a [StateSourceCoverage],
-    /// Every source that the read declared.
+    pub sources: Vec<&'a StateSourceCoverage>,
+    /// Every source that the read declared. For a report about the whole capture, `sources` are the same ones.
     pub declared: &'a [StateSourceCoverage],
     /// How many rows the read delivered from all of them.
     pub records: u32,
@@ -76,9 +75,9 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
     /// The host's capture. It has checked the receipt, the owner and the place of each row. `fact` takes an engine's
     /// fact out of a row. A row with neither such a fact nor a shared body refuses the capture.
     ///
-    /// A report about the `only` source doesn't depend on what the others delivered, and is refused by none of their
-    /// rows. A capture that never asked this source holds nothing for the report. One that asked it in vain says how the
-    /// read ended.
+    /// A report about `only` some sources doesn't depend on what the others delivered, and is refused by none of their
+    /// rows. A capture that asked none of them holds nothing for the report. One that asked in vain says how the read
+    /// ended.
     pub fn lend<Source, Row>(
         source: &'a Source,
         capture: &'a DiagnosticCaptureRef,
@@ -86,27 +85,26 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
         rows: impl IntoIterator<Item = &'a Row>,
         fact: impl Fn(&'a Row) -> Option<&'a Fact>,
         complete: bool,
-        only: Option<&str>,
+        only: Option<&[&str]>,
     ) -> Result<Self>
     where
         Source: OperationalSource<Row, NativeDataset = Dataset> + CollectionSource,
         Row: StoredRow + 'a,
     {
         let header = source.operational_header().ok_or_else(|| locate_error!(broken()))?;
-        let sources = match only {
-            Some(only) => {
-                let at = header.sources.iter().position(|coverage| coverage.source == only);
-                let at = at.ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-                &header.sources[at..=at]
-            }
-            None => &header.sources,
-        };
-        let declared =
-            |row: &Row| header.sources.iter().any(|coverage| coverage.source == row.sample().source.as_str());
+        let wanted = |source: &str| only.is_none_or(|only| only.contains(&source));
+        let sources: Vec<_> = header.sources.iter().filter(|coverage| wanted(&coverage.source)).collect();
+        if only.is_some() && sources.is_empty() {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        let declared = |source: &str| header.sources.iter().any(|coverage| coverage.source == source);
         let rows = rows
             .into_iter()
             // A row of a source that nobody declared is lent, and `kept` refuses the capture for it.
-            .filter(|row| only.is_none_or(|only| row.sample().source.as_str() == only || !declared(row)))
+            .filter(|row| {
+                let source = row.sample().source.as_str();
+                wanted(source) || !declared(source)
+            })
             .map(|row| {
                 let own = fact(row).map(ReadBody::Own);
                 let body = own.or_else(|| row.shared_body().map(ReadBody::Shared));
@@ -120,10 +118,10 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
             dataset: header.dataset,
             continuity: source.continuity(),
             scope,
-            sources,
             declared: &header.sources,
             records: header.records,
-            kept: kept(sources, &rows, complete)?,
+            kept: kept(&sources, &rows, complete)?,
+            sources,
             rows,
         })
     }
@@ -157,7 +155,7 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
             dataset,
             continuity: self.continuity,
             scope: self.scope.map(narrowed).transpose()?,
-            sources: self.sources,
+            sources: self.sources.clone(),
             declared: self.declared,
             records: self.records,
             rows: rows.collect::<Result<_>>()?,
@@ -194,7 +192,7 @@ impl<Fact, Dataset> SavedRead<'_, Fact, Dataset> {
 
     /// How each source ended, in the order of the read.
     pub fn outcomes(&self) -> Result<Vec<SourceOutcome>> {
-        let counts = counts(self.sources, &self.rows)?;
+        let counts = counts(&self.sources, &self.rows)?;
         self.sources
             .iter()
             .map(|coverage| read_outcome(coverage, counts[coverage.source.as_str()], self.is_complete()))
@@ -233,11 +231,15 @@ where
     }
 }
 
-fn kept<'a, Fact>(sources: &'a [StateSourceCoverage], rows: &[ReadRow<'a, Fact>], complete: bool) -> Result<Kept<'a>> {
+fn kept<'a, Fact>(
+    sources: &[&'a StateSourceCoverage],
+    rows: &[ReadRow<'a, Fact>],
+    complete: bool,
+) -> Result<Kept<'a>> {
     let counts = counts(sources, rows)?;
     let incomplete: Vec<_> = sources
         .iter()
-        .map(|coverage| IncompleteSource { coverage, kept: counts[coverage.source.as_str()] })
+        .map(|&coverage| IncompleteSource { coverage, kept: counts[coverage.source.as_str()] })
         .filter(|source| source.kept < source.coverage.records as usize)
         .collect();
     match (incomplete.is_empty(), complete) {
@@ -251,7 +253,7 @@ fn kept<'a, Fact>(sources: &'a [StateSourceCoverage], rows: &[ReadRow<'a, Fact>]
 
 /// How many rows each source has here. A row of a source that the read never declared belongs to another capture.
 fn counts<'a, Fact>(
-    sources: &'a [StateSourceCoverage],
+    sources: &[&'a StateSourceCoverage],
     rows: &[ReadRow<'_, Fact>],
 ) -> Result<BTreeMap<&'a str, usize>> {
     let mut counts: BTreeMap<_, _> = sources.iter().map(|coverage| (coverage.source.as_str(), 0)).collect();

@@ -22,7 +22,7 @@ pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<CdcRepor
         ChangeCapturePoint::Cdc(sample) => Some(sample),
         _ => None,
     })?;
-    let (sources, read_complete) = (read.sources, read.is_complete());
+    let (sources, read_complete) = (read.declared, read.is_complete());
     let status = rows.iter().find_map(|row| match &row.point.data {
         MssqlCdcData::Status(status) => Some(status),
         _ => None,
