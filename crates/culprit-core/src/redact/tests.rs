@@ -731,12 +731,12 @@ fn json_plans_keep_measurements() {
 // A query hint's number tunes the plan: the parallelism insight reads `OPTION (MAXDOP 1)` in a redacted statement
 // as it does in the original.
 #[test]
-fn query_hints_cut_option_and_mask_top() {
+fn query_hints_are_shown_and_top_is_masked() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     assert_eq!(
         redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", mssql_grammar),
-        "SELECT * FROM t WHERE id = ? …"
+        "SELECT * FROM t WHERE id = ? OPTION (MAXDOP 1, FAST 10)"
     );
     assert_eq!(
         redact_sql_for_grammar("SELECT TOP 5 x FROM t WHERE y > 3", mssql_grammar),

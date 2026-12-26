@@ -443,6 +443,13 @@ mod tests {
         ) -> Option<crate::dialect::ReadSyntax> {
             None
         }
+
+        fn clause<'a>(
+            &self,
+            _tokens: &mut dyn Iterator<Item = crate::dialect::SyntaxToken<'a>>,
+        ) -> Option<crate::dialect::ReadSyntax> {
+            None
+        }
     }
 
     #[test]

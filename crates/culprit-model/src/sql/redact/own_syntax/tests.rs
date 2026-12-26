@@ -3,6 +3,7 @@ use super::super::{redact_scanned_sql, redact_sql_checked, redact_sql_for_gramma
 use crate::dialect::{GrammarProfile, OwnSyntax, ReadSyntax, SyntaxPart, SyntaxToken};
 
 /// `RUN name value value`, where the first literal is a statement, the second a declaration, and `!` is no part of it.
+/// `WITHIN 5 seconds` is a clause, and the engine knows everything between its two words up to a mark.
 struct Run;
 
 impl OwnSyntax for Run {
@@ -29,13 +30,31 @@ impl OwnSyntax for Run {
                     complete = false;
                     break;
                 }
-                SyntaxToken::Literal => texts.next().unwrap_or(SyntaxPart::Value),
+                SyntaxToken::Literal(_) => texts.next().unwrap_or(SyntaxPart::Value),
                 _ if at == 0 && led => SyntaxPart::Shown,
                 SyntaxToken::Mark(_) => SyntaxPart::Shown,
                 _ => SyntaxPart::Value,
             });
         }
         Some(ReadSyntax { parts, complete })
+    }
+
+    fn clause<'a>(&self, tokens: &mut dyn Iterator<Item = SyntaxToken<'a>>) -> Option<ReadSyntax> {
+        if tokens.next() != Some(SyntaxToken::Word("WITHIN")) {
+            return None;
+        }
+        let mut parts = vec![SyntaxPart::Shown];
+        for token in tokens {
+            match token {
+                SyntaxToken::Mark(_) => break,
+                SyntaxToken::Word("seconds") => {
+                    parts.push(SyntaxPart::Shown);
+                    return Some(ReadSyntax { parts, complete: true });
+                }
+                _ => parts.push(SyntaxPart::Known),
+            }
+        }
+        Some(ReadSyntax { parts, complete: false })
     }
 }
 
@@ -67,6 +86,23 @@ fn a_call_is_shown_as_the_engine_reads_it() {
         ("RUN close 'x", "RUN close …"),
         ("(@P1 int)RUN close @P1", "(@P1 int)RUN close ?"),
         ("walk", "…"),
+    ]);
+}
+
+/// Only what the engine knows is shown with its number, and only where the clause stands.
+#[test]
+fn a_clause_is_shown_as_the_engine_reads_it() {
+    assert_shown(&[
+        ("SELECT 7 FROM t WITHIN 5 seconds", "SELECT ? FROM t WITHIN 5 seconds"),
+        ("SELECT 7 FROM t WITHIN 'short' seconds; SELECT 8", "SELECT ? FROM t WITHIN 'short' seconds; SELECT ?"),
+        (
+            "SELECT a FROM t WITHIN /* Ada */ 5 seconds WHERE a = 8",
+            "SELECT a FROM t WITHIN /* … */ 5 seconds WHERE a = ?",
+        ),
+        ("SELECT a FROM t WITHIN 5 ! 'Ada', 8; SELECT 9", "SELECT a FROM t WITHIN 5 …; SELECT ?"),
+        ("SELECT a FROM t WITHIN 5", "SELECT a FROM t WITHIN 5 …"),
+        ("SELECT t.WITHIN, 5 seconds FROM t", "SELECT t.WITHIN, ? seconds FROM t"),
+        ("SELECT (WITHIN 5 seconds) FROM t", "SELECT (WITHIN ? seconds) FROM t"),
     ]);
 }
 

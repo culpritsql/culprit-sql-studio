@@ -8,6 +8,7 @@ mod brief_rules;
 mod calls;
 mod captured_parameters;
 mod dialect;
+mod hints;
 pub mod object_changes;
 mod parameter_list;
 pub mod plan;

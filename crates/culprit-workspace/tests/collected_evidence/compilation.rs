@@ -76,7 +76,7 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     assert_eq!(recorded.statement.recompile_on_execution(), Some(true));
     let raw = serde_json::to_string(&analysis.context.records).unwrap();
     assert!(!raw.contains("private-compilation-value"));
-    assert!(!raw.contains("OPTION (RECOMPILE)"));
+    assert!(raw.contains("OPTION (RECOMPILE)"));
     assert!(raw.contains("\"recompile_on_execution\":true"));
 
     // Verify the typed recompile fact is not a constant: plain SQL -> Some(false), unavailable -> None.

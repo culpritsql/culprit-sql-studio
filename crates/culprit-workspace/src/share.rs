@@ -1122,12 +1122,12 @@ mod context_tests {
                             "took 5.3× longer because it uses",
                             "Index Scan (ix_orders_customer_id) on orders",
                             before,
-                            "GROUP BY o.customer_id ORDER BY items DESC",
+                            "GROUP BY o.customer_id ORDER BY items DESC OPTION (MAXDOP 4)",
                             "Only in B: Clustered Index Scan on order_items",
                         ] {
                             assert!(said.contains(kept), "{format:?} without {kept:?}");
                         }
-                        for original in ["OPTION (", "TOP 100", "< 2000", "(2000)", "MIN_GRANT_PERCENT", "MAXDOP 4"] {
+                        for original in ["TOP 100", "< 2000", "(2000)"] {
                             assert!(!said.contains(original), "{format:?} with {original:?}");
                         }
                     }

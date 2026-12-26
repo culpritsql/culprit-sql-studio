@@ -121,7 +121,7 @@ enum TokenKind<'a> {
     AmbiguousDoubleQuote(&'a str),
     QuotedIdentifier(&'a str),
     Marker(&'a str),
-    MaskedValue,
+    MaskedValue(&'a str),
     Word(&'a str),
     Semicolon,
     Punct(&'a str),
@@ -346,7 +346,7 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
                 RawSpan::DollarString { raw, .. } => TokenKind::StringLiteral { pattern_mask: "'?'", raw },
                 RawSpan::Marker(m) => TokenKind::Marker(m),
                 RawSpan::Number(length) if matches!(self.sized_type, SizedType::Length) => TokenKind::Marker(length),
-                RawSpan::Number(_) | RawSpan::Guid(_) => TokenKind::MaskedValue,
+                RawSpan::Number(raw) | RawSpan::Guid(raw) => TokenKind::MaskedValue(raw),
                 RawSpan::Word(w) => TokenKind::Word(w),
                 RawSpan::Semicolon => TokenKind::Semicolon,
                 RawSpan::Punct(p) => TokenKind::Punct(p),
@@ -1540,6 +1540,21 @@ fn run_template_statement<'a>(
             return Ok(TemplateOutcome::CutClause(mode));
         }
 
+        // A clause that only this engine has, such as the hints at the end of a statement, never after `.`.
+        if state.paren_depth == 0
+            && !state.prev_was_dot
+            && let TokenKind::Word(_) = tok.kind
+            && let Some(clause) = own_syntax::read_clause(scanner, grammar, *prev_was_line_start)?
+        {
+            if let Some(cut) = own_syntax::take_clause(clause, scanner, items, prev_was_line_start)? {
+                return Ok(cut);
+            }
+            state.prev_allows_null = false;
+            state.prev_was_pattern_op = false;
+            state.prev_word = None;
+            continue;
+        }
+
         // S7: Cut clauses (depth 0 by default, or any paren depth when declared), never after `.`.
         if !state.prev_was_dot
             && let TokenKind::Word(_) = tok.kind
@@ -1703,7 +1718,7 @@ fn push_value_token<'a>(kind: TokenKind<'a>, allow_null: bool, allow_wildcard: b
         TokenKind::AmbiguousDoubleQuote(raw) => items.push(StmtItem::AmbiguousDq(raw)),
         TokenKind::QuotedIdentifier(raw) => items.push(StmtItem::QuotedIdent(raw)),
         TokenKind::Marker(raw) => items.push(StmtItem::Raw(raw)),
-        TokenKind::MaskedValue => items.push(StmtItem::Raw("?")),
+        TokenKind::MaskedValue(_) => items.push(StmtItem::Raw("?")),
         TokenKind::Word(w) => {
             if is_boolean_word(w) || is_unquoted_hex_hash(w) || (w.eq_ignore_ascii_case("NULL") && !allow_null) {
                 items.push(StmtItem::Raw("?"));
@@ -2389,7 +2404,7 @@ pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> Strin
                     prev_was_dot = false;
                     prev_was_pattern_op = false;
                 }
-                TokenKind::MaskedValue => {
+                TokenKind::MaskedValue(_) => {
                     out.push('?');
                     prev_was_dot = false;
                     prev_was_pattern_op = false;

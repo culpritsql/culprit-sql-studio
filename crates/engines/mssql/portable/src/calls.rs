@@ -36,6 +36,10 @@ impl OwnSyntax for TransactSql {
         let complete = reader.is_complete();
         (led || complete && reader.parts.len() > 1).then_some(ReadSyntax { parts: reader.parts, complete })
     }
+
+    fn clause<'a>(&self, tokens: &mut dyn Iterator<Item = SyntaxToken<'a>>) -> Option<ReadSyntax> {
+        crate::hints::read(tokens)
+    }
 }
 
 /// The first argument of `sp_executesql` is the statement, and the second declares its parameters. With another name in
@@ -109,9 +113,9 @@ impl Reader<'_, '_> {
     fn value(&mut self, text: SyntaxPart) -> bool {
         let signed = self.takes("-") || self.takes("+");
         let part = match self.tokens.peek() {
-            Some(SyntaxToken::Value) => SyntaxPart::Value,
+            Some(SyntaxToken::Value(_)) => SyntaxPart::Value,
             Some(SyntaxToken::Parameter(_)) => SyntaxPart::Shown,
-            Some(SyntaxToken::Literal) if !signed => text,
+            Some(SyntaxToken::Literal(_)) if !signed => text,
             Some(SyntaxToken::Quoted(_)) if !signed => SyntaxPart::Value,
             Some(SyntaxToken::Word(word)) if !signed && !begins_statement(word) => {
                 if word.eq_ignore_ascii_case("DEFAULT") { SyntaxPart::Shown } else { SyntaxPart::Value }
@@ -128,8 +132,8 @@ impl Reader<'_, '_> {
         let mut text = SyntaxPart::Statement;
         loop {
             match self.tokens.peek() {
-                Some(SyntaxToken::Literal) => self.take(text),
-                Some(SyntaxToken::Value) => self.take(SyntaxPart::Value),
+                Some(SyntaxToken::Literal(_)) => self.take(text),
+                Some(SyntaxToken::Value(_)) => self.take(SyntaxPart::Value),
                 Some(SyntaxToken::Parameter(_) | SyntaxToken::Mark("+" | ",")) => self.take(SyntaxPart::Shown),
                 _ => break,
             }
@@ -181,4 +185,4 @@ impl Reader<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

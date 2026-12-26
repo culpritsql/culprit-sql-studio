@@ -67,9 +67,11 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
     assert_eq!(finding.facts.workload_dependency, Some(WorkloadDependency::Independent));
     assert_eq!(
         finding.title,
-        t!("view.compilation.entry.recompile_title", statement = "SELECT id FROM dbo.orders WHERE customer_id = ? …")
+        t!(
+            "view.compilation.entry.recompile_title",
+            statement = "SELECT id FROM dbo.orders WHERE customer_id = ? OPTION (RECOMPILE)"
+        )
     );
-    assert!(!finding.title.contains("OPTION"));
     assert!(!finding.title.contains("91234"));
     assert!(finding.caveats.contains(&t!("view.compilation.limit.lifetime")));
     assert!(finding.caveats.contains(&t!("view.compilation.limit.admission")));

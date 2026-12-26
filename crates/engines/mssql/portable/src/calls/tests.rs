@@ -1,6 +1,6 @@
 use culprit_model::sql::redact_sql_for_grammar;
 
-fn assert_shown(cases: &[(&str, &str)]) {
+pub(crate) fn assert_shown(cases: &[(&str, &str)]) {
     let grammar = crate::PROFILE.grammar();
     for (sql, expected) in cases {
         let shown = redact_sql_for_grammar(sql, grammar);

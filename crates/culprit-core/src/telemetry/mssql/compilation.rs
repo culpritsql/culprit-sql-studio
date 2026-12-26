@@ -163,9 +163,8 @@ mod tests {
         assert_eq!(fields[0].pointer, "/record/data/body/data/fact/data/statement");
         let DefinitionPayload::Available { text, recompile_on_execution, .. } = fields[0].payload else { panic!() };
         assert_eq!(*recompile_on_execution, Some(true));
-        assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? …");
+        assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? OPTION (RECOMPILE)");
         assert!(!text.contains("912345"));
-        assert!(!text.contains("OPTION"));
         let TelemetryRecord::Operational(crate::Observation {
             body:
                 crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(

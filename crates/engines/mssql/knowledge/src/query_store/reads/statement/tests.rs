@@ -8,9 +8,8 @@ fn qualified_complete_definition_is_redacted_bounded_and_bound_by_full_native_in
     let statement = from_definition(&definition).unwrap();
     let DefinitionPayload::Available { text, recompile_on_execution, .. } = &statement.statement else { panic!() };
     assert_eq!(*recompile_on_execution, Some(true));
-    assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? …");
+    assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? OPTION (RECOMPILE)");
     assert!(!text.contains("987654321"));
-    assert!(!text.contains("OPTION"));
 
     let mut plain_def = definition.clone();
     plain_def.payload = Payload::Text("SELECT id FROM dbo.orders WHERE id=987654321".into());
