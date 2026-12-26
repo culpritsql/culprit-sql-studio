@@ -90,15 +90,15 @@ impl Files {
         input: DiagnosticInput,
         update: DiagnosticUpdate,
     ) -> Result<HistoryStep<CaptureIdentity>> {
-        match self.commit(&input, &update.into())? {
+        match self.commit(&input, &mut update.into())? {
             Commit::Refused(unfit) => Err(unfit.into()),
             Commit::Step(step) => Ok(step),
         }
     }
 
-    /// What breaks a rule or is over a fixed limit does so at every try. If it's the step of one incident, only that
-    /// incident goes without it. If it's the diagnosis itself, its input ends without findings. Damage to what is saved
-    /// still ends the run.
+    /// What breaks a rule does so at every try. If it's the step of one incident, only that incident goes without it,
+    /// and so does one that finds no room. If it's the diagnosis itself, its input ends without findings. Damage to
+    /// what is saved still ends the run.
     pub(crate) fn commit_or_refuse(
         &mut self,
         input: &DiagnosticInput,
@@ -106,7 +106,7 @@ impl Files {
     ) -> Result<HistoryStep<BTreeSet<DiagnosisRefusal>>> {
         loop {
             unfollowed::end_question(input, &mut diagnosis)?;
-            let unfit = match self.commit_with_room(input, &mut diagnosis)? {
+            let unfit = match self.commit(input, &mut diagnosis)? {
                 Commit::Step(HistoryStep::Saved(_)) => {
                     self.keep_short_waits(input, &diagnosis.short_waits)?;
                     return unfollowed::give_up(self, input, diagnosis).map(HistoryStep::Saved);
@@ -126,7 +126,7 @@ impl Files {
         mut diagnosis: Diagnosis,
     ) -> Result<BTreeSet<DiagnosisRefusal>> {
         while !diagnosis.update.revisions.is_empty() {
-            let left = match self.commit_with_room(input, &mut diagnosis)? {
+            let left = match self.commit(input, &mut diagnosis)? {
                 Commit::Step(step) => {
                     step.saved()?;
                     break;
@@ -151,27 +151,27 @@ impl Files {
         self.journal.with_accounted_tx(|tx| seen_waits::keep(tx, target, input.controller_version, short))
     }
 
-    /// What a question changes in one incident. If the change breaks a rule or a fixed limit, nothing is saved and the
-    /// incident stays as it was.
-    pub(crate) fn commit_change(&mut self, input: &DiagnosticInput, update: DiagnosticUpdate) -> Judged<()> {
-        match self.commit_with_room(input, &mut update.into())? {
+    /// What a question changes in one incident, or the end of several. If one of these changes breaks a rule or finds
+    /// no room, nothing is saved and all of them stay as they were.
+    pub(crate) fn commit_change(
+        &mut self,
+        input: &DiagnosticInput,
+        update: DiagnosticUpdate,
+    ) -> std::result::Result<(), Unsaved> {
+        match self.commit(input, &mut update.into())? {
             Commit::Step(step) => Ok(step.saved().map(drop)?),
-            Commit::Refused(unfit) => Err(Rejected::Rule(unfit.into())),
+            Commit::Refused(unfit) => Err(unfit.into()),
         }
     }
 
-    /// Incidents that never end fill the state in the long run, so the oldest of them leave when there is no room.
-    fn commit_with_room(&mut self, input: &DiagnosticInput, diagnosis: &mut Diagnosis) -> Result<Commit> {
-        let tried = self.commit(input, diagnosis)?;
-        if matches!(tried, Commit::Refused(_)) && make_room(&mut diagnosis.update) {
-            return self.commit(input, diagnosis);
-        }
-        Ok(tried)
-    }
-
-    fn commit(&mut self, input: &DiagnosticInput, diagnosis: &Diagnosis) -> Result<Commit> {
-        let update = &diagnosis.update;
+    /// Incidents that never end fill the state in the long run, so the oldest of them leave it when there is no room.
+    fn commit(&mut self, input: &DiagnosticInput, diagnosis: &mut Diagnosis) -> Result<Commit> {
         self.finish_leftovers()?;
+        if let Err(unfit) = make_room(input.checkpoint.as_ref(), &mut diagnosis.update) {
+            return Ok(Commit::Refused(unfit));
+        }
+        let diagnosis = &*diagnosis;
+        let update = &diagnosis.update;
         let existing = self
             .journal
             .with_conn(|conn| stored::existing_step(conn, &input.parent.capture.observation_id, &update.step_id))?;
@@ -427,7 +427,9 @@ impl Files {
         let mut refused = BTreeMap::new();
         for revision in &update.revisions {
             match self.validate_step(&mut originals, revision, &context) {
-                Err(Rejected::Rule(error)) => _ = refused.insert(revision.episode.id.clone(), error),
+                Err(Rejected::Rule(error)) => {
+                    refused.insert(revision.episode.id.clone(), StepRefused::Rule(error));
+                }
                 checked => checked?,
             }
         }
@@ -735,7 +737,7 @@ enum Validated {
     /// The captures that the update refers to.
     Fits(BTreeSet<String>),
     /// The steps of these incidents break a rule.
-    Unfit(BTreeMap<String, Error>),
+    Unfit(BTreeMap<String, StepRefused>),
 }
 
 /// What each step of an update is checked against.

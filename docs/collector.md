@@ -3503,6 +3503,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
 | `incident-not-followed` | 200 | An incident couldn't take a sample within the last hour, because its step breaks a rule of Culprit. The text names the connection, the kind of incident and the rule. See [what a sample can lack](#overdue-and-failing-reads). |
 | `incident-forgotten` | 200 | Within the last hour the saved incidents of a database had no room left, and one had to go while the server was being asked about it. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
+| `incident-without-room` | 200 | Within the last hour the open incidents of a database took all the room that they may, so an incident couldn't open or stayed as it was. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
 | `analysis-failed` | 200 | Analyses have failed. |
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
 | `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |
@@ -3725,6 +3726,10 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   fault in Culprit. An open incident stays as it was. Everything else in the sample is diagnosed, and the next sample
   tries again. The event names the broken rule in `rule`, the newest incident that it hit in `incident` and what opens
   such an incident in `opened_by`. After three samples in a row [nobody follows it any more](#overdue-and-failing-reads).
+- `incident-without-room`: the open incidents of a database take all the room that they may, so the sample couldn't open
+  one incident, or couldn't bring an open one up to date. Nothing is wrong with this incident, and no open one ends for
+  it. An open incident stays as it was, and every later sample tries again. The event names the newest incident that it
+  hit in `incident` and what opens such an incident in `opened_by`.
 - `incident-forgotten`: the saved incidents of a database had no room left, and an incident had to go while the server was
   being asked about it. Nobody uses that answer. What was found before stays in the archive. Incidents that are over or
   uncertain go first, so this only happens when none of those is left. The event names the newest such incident in
@@ -3758,6 +3763,12 @@ An uncertain incident from before a server restart or a failover never ends by i
 database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
 One that the server is being asked about stays until no other can go. Then the oldest of these leaves too, and the
 collector says so with the reason `incident-forgotten`, because nobody uses the answer.
+
+An open incident never leaves the saved state for another one. If the open incidents take all the room, a sample saves
+what it can: first every end of an incident and every state that got smaller, then what the open incidents grew by, then
+the new incidents, the worst first. Whatever doesn't fit is named with the reason `incident-without-room`, and the next
+sample tries again. `samples` and
+`culprit_collector_diagnosis_refused_total` count the sample once for each kind.
 
 An incident whose steps break a rule of Culprit can't take new samples. After three samples in a row that would have
 changed it, it ends as `not-followed`. A sample that has nothing to say about it doesn't count, and one that fits starts

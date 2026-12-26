@@ -33,8 +33,13 @@ pub fn goes_on_from(earlier: &EarlierIncident) -> Message {
 
 /// What a sample says about an incident that didn't take its step. `None` if it lacks something else.
 pub fn missing_step(refusal: &DiagnosisRefusal) -> Option<Message> {
-    let kind = refusal.opened_by().filter(|_| refusal.is_unfollowed())?;
-    Some(message!("view.incident_history.missing_step", kind = kind, rule = named(refusal.rule())))
+    refusal.missed_incident()?;
+    let kind = refusal.opened_by()?;
+    Some(if refusal.is_unfollowed() {
+        message!("view.incident_history.missing_step", kind = kind, rule = named(refusal.rule()))
+    } else {
+        message!("view.incident_history.no_room", kind = kind)
+    })
 }
 
 fn named(rule: Option<&str>) -> &str {
@@ -79,6 +84,9 @@ mod tests {
             DiagnosisRefusal::Unfollowed { incident: "a".repeat(64), opened_by: "LockWait".into(), rule: None };
         assert!(missing_step(&refusal).unwrap().render().contains("LockWait"));
         assert!(missing_step(&DiagnosisRefusal::ClockWentBack).is_none());
+        let no_room = DiagnosisRefusal::NoRoom { incident: "a".repeat(64), opened_by: "PageWait".into() };
+        let said = missing_step(&no_room).unwrap().render();
+        assert!(said.contains("PageWait") && said.contains("no room") && !said.contains("rule"), "{said}");
         let forgotten = DiagnosisRefusal::Forgotten { incident: "a".repeat(64), opened_by: "PageWait".into() };
         assert!(missing_step(&forgotten).is_none(), "it broke no rule, and its last state is in the archive");
     }

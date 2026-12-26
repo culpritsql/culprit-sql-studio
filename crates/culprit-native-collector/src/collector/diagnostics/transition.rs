@@ -9,7 +9,7 @@ use culprit_model::locate_error;
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::{
     CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_id,
-    collector_fleet::DiagnosticAnalysisIssue,
+    collector_fleet::DiagnosticAnalysisIssue, diagnostic_revision::RevisionSignal,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -191,23 +191,28 @@ pub(super) fn report(outbox: &mut Outbox, refused: Option<Refused>) {
 /// The connection, its database and why nothing was saved.
 pub(super) type Refused = (String, CollectionTarget, DiagnosisRefusal);
 
-/// A change that breaks a rule is lost and counted. Its incident stays as it was, and everything else goes on. Damage to
-/// what is saved still ends the run.
+/// A change that breaks a rule or finds no room is lost and counted. Its incident stays as it was, and everything else
+/// goes on. Damage to what is saved still ends the run.
 pub(super) fn lose_only_the_change(
     input: &DiagnosticInput,
     incident: &str,
-    changed: Judged<()>,
+    changed: std::result::Result<(), Unsaved>,
 ) -> Result<Option<Refused>> {
-    match changed {
-        Ok(()) => Ok(None),
-        Err(Rejected::Failed(error)) if !is_missing(&error) => Err(error),
-        // It breaks a rule, or a record that it is checked against is damaged by now.
-        Err(Rejected::Rule(error) | Rejected::Failed(error)) => {
-            let refusal =
-                DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: DiagnosisRefusal::rule_of(&error) };
-            Ok(Some((input.connection.clone(), input.source.target.clone(), refusal)))
+    let incident = incident.to_owned();
+    let refusal = match changed {
+        Ok(()) => return Ok(None),
+        Err(Unsaved::NoRoom) => {
+            let episode = input.previous_episode(&incident);
+            let kind = episode.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?.signal.opened_by();
+            DiagnosisRefusal::NoRoom { incident, opened_by: kind.to_owned() }
         }
-    }
+        Err(Unsaved::Rejected(Rejected::Failed(error))) if !is_missing(&error) => return Err(error),
+        // It breaks a rule, or a record that it is checked against is damaged by now.
+        Err(Unsaved::Rejected(Rejected::Rule(error) | Rejected::Failed(error))) => {
+            DiagnosisRefusal::Incident { incident, rule: DiagnosisRefusal::rule_of(&error) }
+        }
+    };
+    Ok(Some((input.connection.clone(), input.source.target.clone(), refusal)))
 }
 
 fn change_incident(
@@ -244,6 +249,20 @@ fn apply(
     parent: &DiagnosticEvidenceRef,
     episode_id: &str,
     change: AnalysisChange,
+) -> std::result::Result<(), Unsaved> {
+    check_parent(files, input, parent, episode_id, &change)?;
+    commit_revision(files, input, episode_id, |episode| {
+        change.revision(episode, &culprit_collector::clock::now().to_rfc3339())
+    })
+}
+
+/// Whether the incident may be changed with this record. It has nothing to say about one that is over.
+fn check_parent(
+    files: &mut Files,
+    input: &DiagnosticInput,
+    parent: &DiagnosticEvidenceRef,
+    episode_id: &str,
+    change: &AnalysisChange,
 ) -> Judged<()> {
     if input.parent != parent.capture_ref() {
         return Err(rule_broken!(DeliveryProblem::Integrity.error()));
@@ -260,7 +279,7 @@ fn apply(
     if is_from_read && episode.signal.seen_by_read().is_none_or(|seen| seen.request != parent) {
         return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
-    let matches_parent = match &change {
+    let matches_parent = match change {
         AnalysisChange::Investigation(event) => event.intent.matches_parent_record(&input.source, &row.row),
         AnalysisChange::Deferred { question, .. } => match question.as_ref() {
             DiagnosticFocus::RecordedExecution { focus } => {
@@ -292,9 +311,7 @@ fn apply(
     if !matches_parent {
         return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
-    commit_revision(files, input, episode_id, |episode| {
-        change.revision(episode, &culprit_collector::clock::now().to_rfc3339())
-    })
+    Ok(())
 }
 
 /// Nothing is saved when the incident is over, or says the same already.
@@ -303,7 +320,7 @@ pub(super) fn commit_revision(
     input: &DiagnosticInput,
     episode_id: &str,
     revise: impl FnOnce(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>,
-) -> Judged<()> {
+) -> std::result::Result<(), Unsaved> {
     let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(()) };
     let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == episode_id) else {
         return Ok(());
@@ -319,7 +336,7 @@ pub(super) fn commit_revisions(
     input: &DiagnosticInput,
     mut checkpoint: DiagnosticCheckpoint<DiagnosticEpisode>,
     revisions: Vec<DiagnosticRevision>,
-) -> Judged<()> {
+) -> std::result::Result<(), Unsaved> {
     let Some(first) = revisions.first() else { return Ok(()) };
     checkpoint.input = input.parent.clone();
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);

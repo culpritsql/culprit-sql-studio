@@ -79,6 +79,14 @@ pub(crate) enum Rejected {
 }
 pub(crate) type Judged<T> = std::result::Result<T, Rejected>;
 
+/// Why the history doesn't have a change. Only whoever saves something can find no room for it.
+#[derive(Clone, Debug)]
+pub(crate) enum Unsaved {
+    Rejected(Rejected),
+    /// It would have to give way. That says nothing against it, and a later try can find more room.
+    NoRoom,
+}
+
 /// What the history doesn't take of a diagnosis, because it breaks a rule or is over a fixed limit. What is saved is
 /// whole.
 #[derive(Debug)]
@@ -86,15 +94,25 @@ pub(crate) enum Unfit {
     /// Nothing of it can be saved.
     Diagnosis(Error),
     /// Only the steps of these incidents can't. Each of them has one in the diagnosis.
-    Incidents(BTreeMap<String, Error>),
+    Incidents(BTreeMap<String, StepRefused>),
 }
 
-/// None if there is no such step.
+/// Why the history doesn't take the step of one incident.
+#[derive(Clone, Debug)]
+pub(crate) enum StepRefused {
+    /// It does so at every try.
+    Rule(Error),
+    /// What is saved and the other steps take too much. A later sample can find more room.
+    NoRoom,
+}
+
+/// These steps break a rule. None if there is no such step.
 fn unfit_steps<'a>(
     refused: impl Iterator<Item = &'a DiagnosticRevision>,
     because: impl Fn() -> Error,
 ) -> Option<Unfit> {
-    let refused = refused.map(|revision| (revision.episode.id.clone(), because())).collect::<BTreeMap<_, _>>();
+    let refused = refused.map(|revision| (revision.episode.id.clone(), StepRefused::Rule(because())));
+    let refused = refused.collect::<BTreeMap<_, _>>();
     (!refused.is_empty()).then_some(Unfit::Incidents(refused))
 }
 
@@ -112,8 +130,50 @@ impl From<Unfit> for Error {
     fn from(unfit: Unfit) -> Self {
         match unfit {
             Unfit::Diagnosis(error) => error,
-            Unfit::Incidents(refused) => refused.into_values().next().unwrap_or_else(|| locate_error!(integrity())),
+            Unfit::Incidents(refused) => {
+                refused.into_values().next().map_or_else(|| locate_error!(integrity()), Self::from)
+            }
         }
+    }
+}
+impl From<StepRefused> for Error {
+    fn from(refused: StepRefused) -> Self {
+        match refused {
+            StepRefused::Rule(error) => error,
+            StepRefused::NoRoom => room::no_room(),
+        }
+    }
+}
+impl From<Unfit> for Unsaved {
+    fn from(unfit: Unfit) -> Self {
+        match unfit {
+            Unfit::Incidents(refused) if refused.values().any(|why| matches!(why, StepRefused::NoRoom)) => Self::NoRoom,
+            unfit => Self::Rejected(Rejected::Rule(unfit.into())),
+        }
+    }
+}
+impl From<Rejected> for Unsaved {
+    fn from(rejected: Rejected) -> Self {
+        Self::Rejected(rejected)
+    }
+}
+impl From<Error> for Unsaved {
+    fn from(error: Error) -> Self {
+        Self::Rejected(error.into())
+    }
+}
+/// For whoever does the same with both.
+impl From<Unsaved> for Rejected {
+    fn from(unsaved: Unsaved) -> Self {
+        match unsaved {
+            Unsaved::Rejected(rejected) => rejected,
+            Unsaved::NoRoom => Self::Rule(room::no_room()),
+        }
+    }
+}
+impl From<Unsaved> for Error {
+    fn from(unsaved: Unsaved) -> Self {
+        Rejected::from(unsaved).into()
     }
 }
 impl From<Rejected> for Error {

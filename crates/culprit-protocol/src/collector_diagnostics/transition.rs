@@ -98,6 +98,11 @@ enum MayGo {
     Asked,
 }
 
+/// Whether nothing would lose its place for this one if there is no room.
+pub(crate) fn may_go<E: RevisionEpisode>(episode: &E) -> bool {
+    age(episode).is_some()
+}
+
 /// What sorts the incidents that may go. `None` for every other incident.
 fn age<E: RevisionEpisode>(episode: &E) -> Option<(MayGo, UtcInstant, &str)> {
     let history = episode.history();

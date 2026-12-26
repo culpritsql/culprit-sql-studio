@@ -282,6 +282,14 @@ pub enum DiagnosisRefusal {
         opened_by: String,
         rule: Option<String>,
     },
+    /// The saved incidents or the steps of this sample take so much that there was no room for the step of this one. An
+    /// open incident stays as it was, and a new one doesn't open. That says nothing against the incident, so the next
+    /// sample tries again for as long as it takes.
+    NoRoom {
+        incident: String,
+        /// As for one whose step broke a rule.
+        opened_by: String,
+    },
     /// The saved incidents had no room left, and this one had to go while the server was being asked about it. Nobody
     /// uses that answer. What was found before stays in the archive.
     Forgotten {
@@ -312,6 +320,7 @@ impl DiagnosisRefusal {
             Self::Question { question, .. } => question,
             Self::Incident { .. } => "incident-not-planned",
             Self::Unfollowed { .. } => "incident-not-followed",
+            Self::NoRoom { .. } => "incident-without-room",
             Self::Forgotten { .. } => "incident-forgotten",
         }
     }
@@ -325,7 +334,7 @@ impl DiagnosisRefusal {
             | Self::Question { rule, .. }
             | Self::Incident { rule, .. }
             | Self::Unfollowed { rule, .. } => rule.as_deref(),
-            Self::ClockWentBack | Self::HistoryMissing | Self::Forgotten { .. } => None,
+            Self::ClockWentBack | Self::HistoryMissing | Self::NoRoom { .. } | Self::Forgotten { .. } => None,
         }
     }
 
@@ -337,7 +346,11 @@ impl DiagnosisRefusal {
             | Self::Content { .. }
             | Self::Answer { .. }
             | Self::Quarantined { .. } => true,
-            Self::Question { .. } | Self::Incident { .. } | Self::Unfollowed { .. } | Self::Forgotten { .. } => false,
+            Self::Question { .. }
+            | Self::Incident { .. }
+            | Self::Unfollowed { .. }
+            | Self::NoRoom { .. }
+            | Self::Forgotten { .. } => false,
         }
     }
 
@@ -352,6 +365,7 @@ impl DiagnosisRefusal {
             | Self::Question { .. }
             | Self::Incident { .. }
             | Self::Unfollowed { .. }
+            | Self::NoRoom { .. }
             | Self::Forgotten { .. } => false,
         }
     }
@@ -359,7 +373,9 @@ impl DiagnosisRefusal {
     /// What kind of trouble the incident is about that didn't take its step or had to go.
     pub fn opened_by(&self) -> Option<&str> {
         match self {
-            Self::Unfollowed { opened_by, .. } | Self::Forgotten { opened_by, .. } => Some(opened_by),
+            Self::Unfollowed { opened_by, .. } | Self::NoRoom { opened_by, .. } | Self::Forgotten { opened_by, .. } => {
+                Some(opened_by)
+            }
             Self::ClockWentBack
             | Self::HistoryMissing
             | Self::Content { .. }
@@ -373,6 +389,21 @@ impl DiagnosisRefusal {
     /// Whether the sample misses the step of an incident because this would break a rule.
     pub fn is_unfollowed(&self) -> bool {
         matches!(self, Self::Unfollowed { .. })
+    }
+
+    /// The incident whose step the sample misses, for whatever reason.
+    pub fn missed_incident(&self) -> Option<&str> {
+        match self {
+            Self::Unfollowed { incident, .. } | Self::NoRoom { incident, .. } => Some(incident),
+            Self::ClockWentBack
+            | Self::HistoryMissing
+            | Self::Content { .. }
+            | Self::Answer { .. }
+            | Self::Quarantined { .. }
+            | Self::Question { .. }
+            | Self::Incident { .. }
+            | Self::Forgotten { .. } => None,
+        }
     }
 
     pub fn cause(&self) -> RefusalCause {

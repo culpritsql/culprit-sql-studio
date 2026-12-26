@@ -64,6 +64,7 @@ reason_codes! {
     DiagnosisReturning, "diagnosis-returning", false;
     DiagnosisStale, "diagnosis-stale", false;
     IncidentNotFollowed, "incident-not-followed", false;
+    IncidentWithoutRoom, "incident-without-room", false;
     IncidentForgotten, "incident-forgotten", false;
     AnalysisFailed, "analysis-failed", false;
     AnalysisWaits, "analysis-waits", false;

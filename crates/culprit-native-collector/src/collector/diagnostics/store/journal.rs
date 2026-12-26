@@ -157,7 +157,9 @@ pub(super) fn validate_transition<'a>(
     update.checked_transition(previous_checkpoint).map_err(|violation| match violation {
         UpdateViolation::Checkpoint | UpdateViolation::History => Unfit::Diagnosis(locate_error!(integrity())),
         UpdateViolation::Incidents(refused) => {
-            Unfit::Incidents(refused.into_iter().map(|(incident, violation)| (incident, broken(violation))).collect())
+            let refused =
+                refused.into_iter().map(|(incident, violation)| (incident, StepRefused::Rule(broken(violation))));
+            Unfit::Incidents(refused.collect())
         }
     })
 }

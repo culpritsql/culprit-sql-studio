@@ -488,6 +488,7 @@ impl ServiceReporter for Reporter<'_> {
             }
             if let DiagnosisRefusal::Incident { incident, .. }
             | DiagnosisRefusal::Unfollowed { incident, .. }
+            | DiagnosisRefusal::NoRoom { incident, .. }
             | DiagnosisRefusal::Forgotten { incident, .. } = refusal
             {
                 event["incident"] = incident.as_str().into();
@@ -539,6 +540,13 @@ impl ServiceReporter for Reporter<'_> {
                 incident = incident,
                 samples = culprit_model::format::count(samples as f64),
                 rule = refusal.rule().unwrap_or("unknown")
+            ),
+            DiagnosisRefusal::NoRoom { incident, opened_by } => culprit_model::t!(
+                "outbox.diagnosis_refused_no_room",
+                connection = connection,
+                kind = opened_by,
+                incident = incident,
+                samples = culprit_model::format::count(samples as f64)
             ),
             DiagnosisRefusal::Forgotten { incident, opened_by } => culprit_model::t!(
                 "outbox.diagnosis_refused_forgotten",
@@ -1300,17 +1308,21 @@ mod tests {
     }
 
     #[test]
-    fn an_incident_that_had_to_go_while_the_server_was_asked_is_named() {
+    fn an_incident_without_room_and_one_that_had_to_go_while_the_server_was_asked_are_named() {
         use super::*;
-        let refusal = DiagnosisRefusal::Forgotten { incident: "page-wait-1".into(), opened_by: "PageWait".into() };
-        let output = tempfile::tempfile().unwrap();
-        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
-        Reporter::new(&out).diagnosis_refused("orders", &refusal, 3).unwrap();
-        let expected = serde_json::json!({
-            "kind":"diagnosis-refused","connection":"orders","reason":"incident-forgotten","samples":3,
-            "incident":"page-wait-1","opened_by":"PageWait"
-        });
-        assert_eq!(read_events(output), [expected]);
+        let (incident, opened_by) = (String::from("page-wait-1"), String::from("PageWait"));
+        let no_room = DiagnosisRefusal::NoRoom { incident: incident.clone(), opened_by: opened_by.clone() };
+        let forgotten = DiagnosisRefusal::Forgotten { incident, opened_by };
+        for (refusal, reason) in [(no_room, "incident-without-room"), (forgotten, "incident-forgotten")] {
+            let output = tempfile::tempfile().unwrap();
+            let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+            Reporter::new(&out).diagnosis_refused("orders", &refusal, 3).unwrap();
+            let expected = serde_json::json!({
+                "kind":"diagnosis-refused","connection":"orders","reason":reason,"samples":3,
+                "incident":"page-wait-1","opened_by":"PageWait"
+            });
+            assert_eq!(read_events(output), [expected]);
+        }
     }
 
     #[test]

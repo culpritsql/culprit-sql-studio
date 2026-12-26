@@ -14,7 +14,7 @@ mod source_reads;
 pub(crate) mod store;
 #[cfg(test)]
 pub(crate) use store::Plant;
-use store::{HistoryStep, Unfit};
+use store::{HistoryStep, StepRefused, Unfit, Unsaved};
 pub(crate) use store::{Judged, Rejected, rule_broken};
 mod transition;
 mod unfollowed;
@@ -551,7 +551,7 @@ fn with_less(input: &DiagnosticInput, mut tried: Diagnosis, unfit: &Unfit) -> Re
     let is_lost = tried.refusals.iter().any(DiagnosisRefusal::loses_sample);
     let left = match unfit {
         Unfit::Incidents(refused) if !is_lost => unfollowed::leave_out(input, &mut tried, refused),
-        Unfit::Incidents(refused) => refused.values().next().map_or(Ok(()), |error| Err(error.clone())),
+        Unfit::Incidents(refused) => refused.values().next().map_or(Ok(()), |why| Err(why.clone().into())),
         Unfit::Diagnosis(error) => Err(error.clone()),
     };
     let Err(error) = left else { return Ok(Some(tried)) };
@@ -559,8 +559,8 @@ fn with_less(input: &DiagnosticInput, mut tried: Diagnosis, unfit: &Unfit) -> Re
     let at = update.analyzed_at.as_str();
     if !is_lost {
         let mut less = refuse(input, broken_rule(&error), at)?;
-        // Those broke a rule of their own.
-        less.refusals.extend(refusals.into_iter().filter(DiagnosisRefusal::is_unfollowed));
+        // Those are missing for a reason of their own.
+        less.refusals.extend(refusals.into_iter().filter(|refusal| refusal.missed_incident().is_some()));
         return Ok(Some(less));
     }
     if update.revisions.is_empty() {

@@ -6,9 +6,8 @@ use crate::collector::{
     outbox::Outbox,
 };
 use culprit_collector::diagnostics::DiagnosticTurn;
-use culprit_core::collector_diagnostics::Diagnosis;
 use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::{DiagnosisRefusal, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
+use culprit_protocol::{DiagnosisRefusal, TelemetryStream};
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
@@ -17,7 +16,7 @@ async fn a_sample_that_breaks_a_rule_changes_no_incident_and_the_next_one_is_dia
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
     let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
-    for second in [0, 2, 4, 6, 8] {
+    for second in [0, 2, 4, 6] {
         baseline(&mut files, vec![activity("42")], true, second);
     }
     drop(files);
@@ -40,22 +39,9 @@ async fn a_sample_that_breaks_a_rule_changes_no_incident_and_the_next_one_is_dia
     let broken = locate_error!(CollectionStop::InvalidPage.error(), "diagnostic.history.groups");
     assert!(matches!(save(&mut outbox, content, Err(broken)).await.unwrap(), DiagnosticTurn::Committed));
 
-    let large = Box::new(outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap());
-    let ongoing = (1..MAX_DIAGNOSTIC_EPISODES as i64).map(|index| {
-        let mut incident = uncertain::before_the_restart(&open[0], index);
-        incident.lifecycle = DiagnosticLifecycle::Active;
-        incident
-    });
-    let too_much = update(&large, ongoing.collect(), "too much");
-    assert!(matches!(
-        save(&mut outbox, large, Ok(Diagnosis::from(too_much))).await.unwrap(),
-        DiagnosticTurn::Committed
-    ));
-
     assert_eq!(incidents(&outbox).await, open);
-    let refused = ["diagnostic.commit.size", "diagnostic.history.groups"]
-        .map(|rule| (("fixture".to_owned(), DiagnosisRefusal::Content { rule: Some(rule.into()) }), 1));
-    assert_eq!(outbox.delivery().newest_refusals(), BTreeMap::from(refused));
+    let refused = DiagnosisRefusal::Content { rule: Some("diagnostic.history.groups".into()) };
+    assert_eq!(outbox.delivery().newest_refusals(), BTreeMap::from([(("fixture".to_owned(), refused), 1)]));
 
     assert_eq!(analyze_pending(&mut outbox, &policies, &cancellation, 9, None).await.unwrap(), 1);
     let later = incidents(&outbox).await;
@@ -96,12 +82,12 @@ fn damage_is_never_taken_for_a_change_that_breaks_a_rule() {
     };
     let mut wrong = change.clone();
     wrong.historical_episodes = input.checkpoint.clone().unwrap().episodes;
-    assert!(matches!(files.commit_change(&input, wrong), Err(Rejected::Rule(_))));
+    assert!(matches!(files.commit_change(&input, wrong), Err(Unsaved::Rejected(Rejected::Rule(_)))));
     let unchanged = files.diagnostic_input(&sample, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     assert_eq!((&unchanged.checkpoint, &unchanged.expected_head), (&input.checkpoint, &input.expected_head));
 
     let saved = path.join("captures").join(&sample).join(TelemetryStream::ActivityObservations.file_name());
     let bytes = std::fs::read(&saved).unwrap();
     std::fs::write(&saved, &bytes[..bytes.len() - 1]).unwrap();
-    assert!(matches!(files.commit_change(&input, change), Err(Rejected::Failed(_))));
+    assert!(matches!(files.commit_change(&input, change), Err(Unsaved::Rejected(Rejected::Failed(_)))));
 }

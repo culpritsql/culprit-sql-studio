@@ -11,6 +11,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{error::Result, locate_error};
 use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use std::collections::BTreeSet;
 
 /// Unverified JSONL retains no batch, manifest or current owner authority.
 pub fn imported_revision(row: ExportedRecord) -> Result<Box<DiagnosticRevision>> {
@@ -46,14 +47,15 @@ pub fn from_original(
 /// everything.
 pub(super) fn say_what_is_missing(source: &CollectionDescription, report: &mut IncidentHistoryReport) -> Result<()> {
     let missing = qualified_header(source)?.refusals.iter().filter_map(culprit_checks::following::missing_step);
-    report.limitations.extend(missing.map(|missing| missing.render()));
+    // The same is true of many incidents after a storm, and once is enough.
+    report.limitations.extend(missing.map(|missing| missing.render()).collect::<BTreeSet<_>>());
     Ok(())
 }
 
 /// The answers about this sample say it too. Its history has the kind and the rule.
 pub(super) fn misses_an_incident(source: &CollectionDescription) -> bool {
     let SourceObservation::Diagnostics(header) = &source.observation else { return false };
-    header.refusals.iter().any(|refusal| refusal.is_unfollowed())
+    header.refusals.iter().any(|refusal| refusal.missed_incident().is_some())
 }
 
 type BoundRevision<'a> = (&'a DiagnosticRevision, DiagnosticEvidenceRef);

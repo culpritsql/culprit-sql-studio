@@ -6,8 +6,9 @@ use super::{
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticRecoveryProof,
+    DiagnosticLifecycle, DiagnosticRecoveryProof, MAX_DIAGNOSTIC_EPISODES,
     blocking::{CaseLink, EndedCase, PollWatch, RecordedCrowd, SampledWait, WaitCrowd},
+    collector_diagnostics::may_go,
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_capture::fits_checkpoint,
     diagnostic_scope::DiagnosticScope,
@@ -36,6 +37,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     /// The moments of this scope that an earlier read brought. The same one can be in every read of a server's history.
     happened: BTreeMap<String, &'a Episode>,
     observed: BTreeSet<String>,
+    /// So many incidents can't make room for others any more.
+    staying: usize,
     /// What the polls have covered so far. Other evidence leaves it as it was.
     watch: Option<PollWatch>,
     /// The statements whose incident ended last, the newest at the end.
@@ -104,6 +107,7 @@ where
             active,
             happened,
             observed: BTreeSet::new(),
+            staying: previous.map_or(0, |checkpoint| checkpoint.episodes.iter().filter(|one| !may_go(*one)).count()),
             watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
             ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
             recorded: previous.map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default(),
@@ -180,11 +184,21 @@ where
     }
 
     /// A step that breaks a rule costs only its own incident. The others of this input open, go on and end, and this one
-    /// stays as it was. It counts as observed, because nothing says that it's over.
+    /// stays as it was. It counts as observed, because nothing says that it's over. The same goes for one for which
+    /// there is no room, whatever the others need: only their number is known here.
     fn follow(&mut self, id: String, signal: &Episode::Signal, next: Result<Episode>) -> bool {
-        let Err(error) = next.and_then(|next| self.record(next)) else { return true };
-        self.observed.insert(id.clone());
-        self.refusals.push(DiagnosisRefusal::unfollowed(id, signal.opened_by(), &error));
+        let needs_a_place = self.prior.get(id.as_str()).is_none_or(|before| may_go(*before));
+        let refusal = if needs_a_place && self.staying >= MAX_DIAGNOSTIC_EPISODES {
+            DiagnosisRefusal::NoRoom { incident: id.clone(), opened_by: signal.opened_by().to_owned() }
+        } else {
+            let Err(error) = next.and_then(|next| self.record(next)) else {
+                self.staying += usize::from(needs_a_place);
+                return true;
+            };
+            DiagnosisRefusal::unfollowed(id.clone(), signal.opened_by(), &error)
+        };
+        self.observed.insert(id);
+        self.refusals.push(refusal);
         false
     }
 
@@ -475,6 +489,8 @@ fn opens_its_own(reaches_its_limit: bool, followed_by: Option<&CaseLink>) -> boo
     reaches_its_limit && followed_by.is_none()
 }
 
+#[cfg(test)]
+mod places;
 #[cfg(test)]
 mod tests {
     use super::*;

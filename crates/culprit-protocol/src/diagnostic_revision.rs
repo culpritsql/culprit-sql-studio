@@ -46,6 +46,7 @@ pub use recurrence::{
 };
 
 pub struct DiagnosticCommit<Episode, Intent, Focuses = ()> {
+    /// In the order of [`DiagnosticUpdate`](crate::collector_diagnostics::DiagnosticUpdate).
     pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
     /// What the input didn't change, and why.

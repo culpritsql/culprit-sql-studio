@@ -1,6 +1,6 @@
-//! What it costs an incident that its step breaks a rule of Culprit: only that step. The other incidents of the
-//! diagnosis have theirs. After a few such samples in a row nobody follows this incident any more, so none stays open
-//! for ever with nothing new in it.
+//! What it costs an incident that its step breaks a rule of Culprit or finds no room: only that step. The other
+//! incidents of the diagnosis have theirs. If a few samples in a row break a rule, nobody follows this incident any
+//! more, so none stays open for ever with nothing new in it. One without room is tried again with each sample.
 use super::transition::{commit_revision, lose_only_the_change};
 use super::*;
 use crate::collector::outbox::Files;
@@ -13,16 +13,17 @@ use std::collections::BTreeMap;
 pub(super) fn leave_out(
     input: &DiagnosticInput,
     diagnosis: &mut Diagnosis,
-    refused: &BTreeMap<String, Error>,
+    refused: &BTreeMap<String, StepRefused>,
 ) -> Result<()> {
     let steps = &diagnosis.update.revisions;
-    for (incident, error) in refused {
-        let signal = steps.iter().find(|step| step.episode.id == *incident).map(|step| &step.episode.signal);
-        let refusal = match signal {
+    for (incident, why) in refused {
+        let step = steps.iter().find(|step| step.episode.id == *incident);
+        let kind = step.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?.episode.signal.opened_by();
+        let refusal = match why {
             // It couldn't even take that its question is over.
-            _ if is_unfollowed(&diagnosis.refusals, incident) => stays_as_it_was(incident, error),
-            Some(signal) => DiagnosisRefusal::unfollowed(incident.clone(), signal.opened_by(), error),
-            None => return Err(locate_error!(DeliveryProblem::Integrity.error())),
+            _ if is_missed(&diagnosis.refusals, incident) => stays_as_it_was(incident, &why.clone().into()),
+            StepRefused::Rule(error) => DiagnosisRefusal::unfollowed(incident.clone(), kind, error),
+            StepRefused::NoRoom => DiagnosisRefusal::NoRoom { incident: incident.clone(), opened_by: kind.to_owned() },
         };
         diagnosis.refusals.insert(refusal);
     }
@@ -41,7 +42,7 @@ pub(super) fn end_question(input: &DiagnosticInput, diagnosis: &mut Diagnosis) -
     let couldnt_end = refusals
         .iter()
         .any(|refusal| matches!(refusal, DiagnosisRefusal::Incident { incident, .. } if incident == asker));
-    if has_a_step || couldnt_end || !is_unfollowed(refusals, asker) {
+    if has_a_step || couldnt_end || !is_missed(refusals, asker) {
         return Ok(());
     }
     let open = input.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
@@ -54,16 +55,16 @@ pub(super) fn end_question(input: &DiagnosticInput, diagnosis: &mut Diagnosis) -
     Ok(())
 }
 
-fn is_unfollowed(refusals: &BTreeSet<DiagnosisRefusal>, id: &str) -> bool {
-    refusals.iter().any(|refusal| matches!(refusal, DiagnosisRefusal::Unfollowed { incident, .. } if incident == id))
+fn is_missed(refusals: &BTreeSet<DiagnosisRefusal>, id: &str) -> bool {
+    refusals.iter().any(|refusal| refusal.missed_incident() == Some(id))
 }
 
 fn stays_as_it_was(incident: &str, error: &Error) -> DiagnosisRefusal {
     DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: DiagnosisRefusal::rule_of(error) }
 }
 
-/// Counts whom this diagnosis couldn't change, now that it is saved, and ends those that nobody can follow. Returns
-/// everything that the diagnosis misses.
+/// Counts whose step broke a rule, now that the diagnosis is saved, and ends those that nobody can follow. One without
+/// room isn't counted, and its count doesn't start again either. Returns everything that the diagnosis misses.
 pub(super) fn give_up(
     files: &mut Files,
     input: &DiagnosticInput,
