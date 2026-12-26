@@ -9,9 +9,10 @@ use crate::{
     secondary_recovery::{RecoveryFocus, RecoveryRequest},
     valid_key,
 };
+use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
-    ActivityScopeBasis, EngineId, NativeIdentity, Profile, Result,
-    plan::DefinitionPayload,
+    ActivityScopeBasis, EngineId, NativeIdentity, Profile, Result, UtcInstant,
+    plan::{DefinitionPayload, digest},
     time::canonical_time,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -89,7 +90,24 @@ impl<Row> ActivityRequestFocus<Row> {
     }
 }
 
+impl<N: NativeSessionDetails, L> RequestPoint<N, L> {
+    /// The digest of the statement and of the plan that this request runs, as its server names them. Requests of one
+    /// database that share it do the same work. None if the server doesn't name both.
+    pub fn statement_plan(&self) -> Option<String> {
+        let plan = self.session_context.as_deref()?.native.as_deref()?.plan_id()?;
+        let work = ("statement-plan-v1", self.database.as_deref(), self.query_hash.as_deref()?, plan);
+        serde_json::to_vec(&work).ok().map(|bytes| digest(&bytes))
+    }
+}
+
 impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
+    /// Since when the request runs, or at least since a poll saw it.
+    pub fn runs_since(&self) -> Option<DateTime<Utc>> {
+        let seen = UtcInstant::parse(&self.original_observed_at).ok()?.datetime();
+        let ran = self.original.elapsed_ms.map_or(0, |elapsed| elapsed.get());
+        seen.checked_sub_signed(TimeDelta::try_milliseconds(i64::try_from(ran).ok()?)?)
+    }
+
     /// The caller authenticates the row and its receipt. A later lookup cannot provide a missing part, so the
     /// inner error names the first one, from the server down to the statement.
     pub fn from_original(

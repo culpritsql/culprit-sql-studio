@@ -13,7 +13,7 @@ use crate::collector::diagnostics::{
 };
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
-use crate::collector::fleet::admission_state::FocusedJob;
+use crate::collector::fleet::admission_state::{FocusedJob, LiveRequest};
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::Outbox;
@@ -28,6 +28,7 @@ use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, SourceWorkState, capture_digest,
     collector_fleet::{DiagnosticAnalysisIssue, MAX_FLEET_TARGETS},
 };
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
 mod page_tasks;
@@ -179,7 +180,8 @@ pub(super) async fn prepare(
     }
 }
 
-/// The newest incidents of the database that was just read.
+/// The incidents of the database that was just read. The newest wait goes first, because it can be over in seconds, and
+/// then what has been slow for longest.
 pub(super) async fn after_read(
     mut round: Questions<'_>,
     outbox: &mut Outbox,
@@ -193,10 +195,14 @@ pub(super) async fn after_read(
         let current = episode.lifecycle == DiagnosticLifecycle::Active
             || episode.signal.task_point().is_some()
             || binding.is_some_and(|binding| !binding.matches_episode(&episode.scope));
-        episode.signal.activity_key().is_some() && current && episode.report.is_none() && !queued.contains(&episode.id)
+        let owes = episode.signal.activity_key().is_some() && episode.report.is_none() || episode.owes_live_question();
+        current && owes && !queued.contains(&episode.id)
     };
     let mut episodes = checkpoint.episodes.iter().filter(live).collect::<Vec<_>>();
-    episodes.sort_by_key(|episode| std::cmp::Reverse(episode.first_seen_at.datetime()));
+    episodes.sort_by_key(|episode| {
+        let (slow, seen) = (episode.signal.is_only_slow(), episode.first_seen_at.datetime());
+        (slow, slow.then_some(seen), Reverse(seen))
+    });
     for episode in episodes {
         if round.is_over() || !round.ask(outbox, &checkpoint.input, episode, None).await? {
             break;
@@ -758,20 +764,23 @@ impl EvidencePlanner<'_> {
             ExecutionAdmissionStatus::Refused(issue) => return Err(Unasked::Never(issue)),
             ExecutionAdmissionStatus::EvidenceUnavailable => return Err(Unasked::Never(EvidenceUnavailable)),
         }
-        // A question about recorded work, or a further one about a page that is already known, can wait its turn.
-        let first_seen_at = (intent.focus.activity_participant().is_some() && episode.report.is_none())
-            .then(|| episode.first_seen_at.datetime());
-        let before_polls = first_seen_at.is_some() && matches!(episode.signal, DiagnosticSignal::LockWait { .. });
-        let job = crate::collector::fleet::schedule::focused_job(
-            &intent,
-            target,
-            FOCUSED_COOLDOWN_SECONDS,
-            first_seen_at,
-            before_polls,
-        )
-        .map_err(Rejected::Rule)?;
+        let live = live_request(episode, &intent.focus);
+        let job = crate::collector::fleet::schedule::focused_job(&intent, target, FOCUSED_COOLDOWN_SECONDS, live)
+            .map_err(Rejected::Rule)?;
         Ok((intent, job))
     }
+}
+
+fn live_request(episode: &DiagnosticEpisode, focus: &DiagnosticFocus) -> Option<LiveRequest> {
+    let first_seen_at = episode.first_seen_at.datetime();
+    let request = focus.request();
+    let since = || request.and_then(ActivityRequestFocus::runs_since).unwrap_or(first_seen_at);
+    focus.cannot_wait(episode).then(|| LiveRequest {
+        first_seen_at,
+        runs_since: episode.signal.is_only_slow().then(since),
+        statement: request.and_then(|request| request.original.statement_plan()),
+        before_polls: matches!(episode.signal, DiagnosticSignal::LockWait { .. }),
+    })
 }
 
 pub(super) fn metadata<T>(result: Result<T>) -> Result<Option<T>> {

@@ -51,6 +51,9 @@ impl NativeSessionDetails for Session {
     fn remembers_ended_work(&self) -> bool {
         false
     }
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl RequestSession for Session {

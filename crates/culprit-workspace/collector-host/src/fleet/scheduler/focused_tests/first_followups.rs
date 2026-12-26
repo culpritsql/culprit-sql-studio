@@ -1,6 +1,7 @@
 //! What a new incident may expect of the scheduler.
 use super::super::tests::pools;
 use super::*;
+use culprit_model::MeasurementScope;
 
 /// One database that is polled every two minutes and has nothing else to read.
 fn quiet() -> (FleetInventory, Scheduler, ScheduleState) {
@@ -32,7 +33,7 @@ pub(super) fn longest_gap(turns: &[u64], end: u64) -> u64 {
 
 /// The first question about a request that a poll saw at `seen`.
 fn incident(fleet: &FleetInventory, seed: &str, recipe: &str, seen: u64) -> FocusedJob {
-    FocusedJob { first_seen_at: Some(wall(seen as i64)), ..job(fleet, seed, recipe) }
+    FocusedJob { live: Some(seen_waiting(seen as i64)), ..job(fleet, seed, recipe) }
 }
 
 fn started(work: Work) -> FocusedJob {
@@ -55,7 +56,7 @@ fn the_newest_incident_is_followed_up_first() {
 fn a_question_that_was_refused_before_lets_every_other_one_go_first_and_still_gets_its_turn() {
     let (fleet, mut scheduler, mut state) = quiet();
     let refused = incident(&fleet, "refused", "page-target", 1).asked_again_after_a_refusal();
-    assert!(refused.is_valid() && !FocusedJob { first_seen_at: Some(wall(1)), ..refused.clone() }.is_valid());
+    assert!(refused.is_valid() && !FocusedJob { live: Some(seen_waiting(1)), ..refused.clone() }.is_valid());
     enqueue(&mut scheduler, &mut state, refused, 1);
     enqueue(&mut scheduler, &mut state, job(&fleet, "general", "blocker"), 2);
     enqueue(&mut scheduler, &mut state, incident(&fleet, "new", "holder", 0), 2);
@@ -108,7 +109,8 @@ fn a_pool_under_pressure_makes_a_new_incident_wait_too() {
     enqueue(&mut scheduler, &mut state, incident(&fleet, "newer", "page-target", 4), 4);
     assert!(scheduler.take(seconds(62)).unwrap().is_none(), "the pool rests a minute after its first refusal");
     assert_eq!(started(reserve(&mut scheduler, &mut state, 63)).key, job(&fleet, "newer", "page-target").key);
-    finish(&mut scheduler, &mut state, 64, Outcome::FocusedComplete { result: result("newer") });
+    let measured = LoadCheck { refused_by: None, passed: vec![MeasurementScope::Database] };
+    settle(&mut scheduler, &mut state, 64, Outcome::FocusedComplete { result: result("newer") }, &measured);
     // Nothing was asked about the older one, so it is still a first question and rests no longer than one.
     let refused = &state.focused[&job(&fleet, "older", "blocker").key];
     assert_eq!((refused.asked, refused.failures), (false, 0));

@@ -10,8 +10,8 @@ use super::{
     DiagnosticEvidenceRef, MssqlDiagnosticFocus, RecordedExecutionFocus, Serialize, TS,
 };
 use crate::telemetry::{
-    CollectionSelection, FocusedRecipeKind, RecipeSelector, SnapshotDataset, SnapshotSelectionFocus, SourceReadFocus,
-    TelemetryRecord,
+    CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, RecipeSelector, SnapshotDataset, SnapshotSelectionFocus,
+    SourceReadFocus, TelemetryRecord,
 };
 use culprit_model::{Result, i18n::Message};
 use culprit_protocol::activity::AskedChain;
@@ -68,6 +68,23 @@ impl DiagnosticFocus {
         }
     }
 
+    /// The request that the question is about, as a poll saw it.
+    pub fn request(&self) -> Option<&ActivityRequestFocus> {
+        match self.origin() {
+            Origin::Execution(_) => None,
+            Origin::Source(focus) => focus.prerequisite.stored_request(),
+            Origin::Request(focus) => Some(focus),
+        }
+    }
+    /// The first question of its kind about something that can be over at any moment. A question about recorded work, or
+    /// a further one about something that is already known, can wait its turn.
+    pub fn cannot_wait(&self, episode: &DiagnosticEpisode) -> bool {
+        match self.origin() {
+            Origin::Execution(_) => false,
+            Origin::Source(focus) => focus.cannot_wait(),
+            Origin::Request(_) => episode.report.is_none(),
+        }
+    }
     pub fn activity_participant(&self) -> Option<&ActivityRequestFocus> {
         match self.origin() {
             Origin::Execution(_) | Origin::Source(_) => None,

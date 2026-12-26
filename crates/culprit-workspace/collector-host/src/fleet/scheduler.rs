@@ -22,7 +22,7 @@ mod pressure;
 mod restore;
 use super::admission_state::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
-    JobState, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
+    JobState, LiveRequest, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
     MIN_RESOURCE_GAP_SECONDS, NextBatch, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate, WorkKey,
     focus_family_key, state_failed, valid_attempt, valid_wall,
 };
@@ -312,6 +312,8 @@ pub struct Scheduler<N> {
     /// Targets that aren't what their progress belongs to. Each waits alone.
     held_targets: BTreeSet<String>,
     families: BTreeMap<String, Duration>,
+    /// When a kind of question last had an answer about a statement in this run, by the family of the question.
+    statements: BTreeMap<(String, String), Duration>,
     /// How long each kind of question held the slot at most in this run, by its recipe.
     questions: BTreeMap<String, Duration>,
     /// When each database was last asked in this run what a lock wait can't wait for.
@@ -416,6 +418,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             held: BTreeSet::new(),
             held_targets: BTreeSet::new(),
             families,
+            statements: BTreeMap::new(),
             questions: BTreeMap::new(),
             asked_before_polls: BTreeMap::new(),
             sequence,
@@ -504,7 +507,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             .max_by_key(|(key, pending)| {
                 let waits_for_read = reads_first.contains(pending.job.resource.as_str());
                 let first = (follows_its_poll(pending), goes_before_polls(pending));
-                (!waits_for_read, first, pending.precedence(), Reverse(*key))
+                (!waits_for_read, first, self.precedence(pending, now), Reverse(*key))
             });
         let scheduled = self
             .jobs
@@ -527,7 +530,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
-            if pending.job.before_polls {
+            if pending.job.live.as_ref().is_some_and(|live| live.before_polls) {
                 self.asked_before_polls.insert(pending.job.target.clone(), now);
             }
             (ready, Work::Focused(pending.job.clone()))
@@ -581,6 +584,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 let elapsed = self.elapsed(now)?;
                 self.finish_focus(key, now, &outcome, cost, load)?;
                 self.asked_for(key, &outcome, elapsed);
+                self.answered_about(key, &outcome, now);
             }
         }
         self.active = None;
@@ -692,7 +696,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
     /// When a poll first saw the live request, as long as nothing was asked about it yet.
     pub fn first_question_since(&self, key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.focused.get(key).and_then(FocusedAdmission::first_seen_at)
+        self.focused.get(key).and_then(FocusedAdmission::live).map(|live| live.first_seen_at)
     }
     /// Whether a question about an incident could be asked now.
     pub fn has_question(
@@ -728,7 +732,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         }
         let at = self.focus_ready_at(pending).max(now);
         // The first question about a live request can't wait for an opening that costly polls may never leave.
-        let in_time = pending.hurries() && deadlines.leaves_polls(at, self.question_takes(&pending.job));
+        let in_time = self.may_hurry(pending) && deadlines.leaves_polls(at, self.question_takes(&pending.job));
         if in_time || deadlines.permits(&pending.job, at) {
             return Some(at);
         }

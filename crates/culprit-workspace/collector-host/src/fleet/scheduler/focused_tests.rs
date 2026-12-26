@@ -6,6 +6,10 @@ use culprit_model::CaptureRevision;
 fn wall(seconds: i64) -> DateTime<Utc> {
     "2026-11-14T12:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::seconds(seconds)
 }
+/// A request that a poll saw at `seen` while it waited for another one.
+fn seen_waiting(seen: i64) -> LiveRequest {
+    LiveRequest { first_seen_at: wall(seen), runs_since: None, statement: None, before_polls: false }
+}
 fn single_target(period: u32) -> FleetInventory {
     let mut inventory = inventory();
     inventory.targets.truncate(1);
@@ -284,8 +288,7 @@ fn job(inventory: &FleetInventory, seed: &str, recipe: &str) -> FocusedJob {
             ..CollectionBudget::default()
         },
         cooldown_seconds: 60,
-        first_seen_at: None,
-        before_polls: false,
+        live: None,
         refused_before: false,
     };
     assert!(value.is_valid());
@@ -999,6 +1002,7 @@ mod early_retries;
 mod expired_starts;
 mod first_followups;
 mod full_pool;
+mod live_requests;
 mod lock_waits;
 mod poll_gaps;
 mod pressure;

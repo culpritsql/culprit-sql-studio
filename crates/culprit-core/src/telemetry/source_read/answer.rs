@@ -177,7 +177,7 @@ impl SourceReadAnswer {
 impl SourceReadPrerequisite {
     /// Some native questions originate in a signal alone. A question that retains
     /// the request cannot substitute a different acquisition for that exact point.
-    fn stored_request(&self) -> Option<&super::ActivityRequestFocus> {
+    pub(crate) fn stored_request(&self) -> Option<&super::ActivityRequestFocus> {
         match self {
             Self::ObservedReadableSecondaryReader { request } => Some(request),
             Self::Mysql(proof) => Some(proof.request()),

@@ -155,7 +155,7 @@ fn beside_refused_questions(databases: usize, refused: Refused, is_new: bool, re
     }
     let (mut scheduler, mut state) = initialize(&fleet);
     let question = |at: u64| FocusedJob {
-        first_seen_at: Some(wall(at as i64)),
+        live: Some(seen_waiting(at as i64)),
         ..job(&fleet, &format!("waits since {at}"), "page-target")
     };
     let mut open = question(0);
@@ -237,7 +237,7 @@ fn next_turns(answered: [Option<bool>; 2]) -> Vec<&'static str> {
     let question = |index: usize, seed: &str, at: u64| {
         let mut one = fleet.clone();
         one.targets.swap(0, index);
-        FocusedJob { first_seen_at: Some(wall(at as i64)), ..job(&one, seed, "page-target") }
+        FocusedJob { live: Some(seen_waiting(at as i64)), ..job(&one, seed, "page-target") }
     };
     let (mut scheduler, mut state) = initialize(&fleet);
     let mut now = 0;
@@ -260,7 +260,10 @@ fn next_turns(answered: [Option<bool>; 2]) -> Vec<&'static str> {
                 Work::Scheduled(job) if job.resource == "west" => ("read", Outcome::Complete),
                 Work::Scheduled(_) => ("read elsewhere", Outcome::Complete),
             };
-            finish(scheduler, state, now, outcome);
+            // The source measures its load before it answers a question.
+            let answers = matches!(outcome, Outcome::FocusedComplete { .. });
+            let passed = if answers { vec![MeasurementScope::Database] } else { vec![] };
+            settle(scheduler, state, now, outcome, &LoadCheck { refused_by: None, passed });
             if !is_poll(&work) {
                 return Some(turn);
             }
@@ -307,7 +310,7 @@ fn a_new_question_waits_no_longer_than_one_read_and_the_rest_after_it() {
     reserve(&mut scheduler, &mut state, 0);
     finish(&mut scheduler, &mut state, 1, Outcome::Complete);
     scheduler.resources.get_mut("shared").unwrap().refused_question = true;
-    let question = FocusedJob { first_seen_at: Some(wall(1_000)), ..job(&fleet, "new", "page-target") };
+    let question = FocusedJob { live: Some(seen_waiting(1_000)), ..job(&fleet, "new", "page-target") };
     enqueue(&mut scheduler, &mut state, question, 1_000);
     assert!(matches!(reserve(&mut scheduler, &mut state, 1_000), Work::Scheduled(_)));
     let costly = ReadCost { cpu_ms: Some(10_000), ..Default::default() };

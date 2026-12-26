@@ -83,7 +83,7 @@ fn a_question_that_could_not_start_stays_the_first_one_and_comes_back_at_once() 
     let (mut scheduler, mut state) = initialize(&fleet);
     baseline(&mut scheduler, &mut state, 0);
     let mut live = job(&fleet, "live", "page-target");
-    live.first_seen_at = Some(wall(0));
+    live.live = Some(seen_waiting(0));
     enqueue(&mut scheduler, &mut state, live.clone(), 60);
     reserve(&mut scheduler, &mut state, 60);
     finish(&mut scheduler, &mut state, 66, expired_question());
@@ -113,7 +113,7 @@ fn a_database_that_never_starts_in_time_takes_no_turn_from_the_others() {
             incidents = now / 600;
             let of = &FleetInventory { targets: vec![fleet.targets[3].clone()] };
             let mut incident = job(of, &format!("incident-{incidents}"), "page-target");
-            incident.first_seen_at = Some(wall(now as i64));
+            incident.live = Some(seen_waiting(now as i64));
             enqueue(&mut scheduler, &mut state, incident, now);
         }
         now += scheduler.wait(seconds(now)).as_secs().min(30);

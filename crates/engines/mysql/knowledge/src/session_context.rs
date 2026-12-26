@@ -27,6 +27,11 @@ pub struct MysqlSessionContext {
     pub thread_name: Option<String>,
 }
 impl MysqlSessionContext {
+    /// The server doesn't name the plan of a statement that still runs.
+    pub fn plan_id(&self) -> Option<&str> {
+        None
+    }
+
     pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
         (None, self.default_database.as_deref(), None)
     }

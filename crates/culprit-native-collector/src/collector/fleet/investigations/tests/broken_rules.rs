@@ -88,7 +88,7 @@ async fn save_question(harness: &mut Harness, journal: &FleetJournal, place: Pla
     if place == SavedQuestion {
         intent.focus.activity_participant_mut().unwrap().original.elapsed_ms = Some(Counter::new(90_001));
     }
-    let job = focused_job(&intent, &harness.inventory.targets[0], FOCUSED_COOLDOWN_SECONDS, None, false).unwrap();
+    let job = focused_job(&intent, &harness.inventory.targets[0], FOCUSED_COOLDOWN_SECONDS, None).unwrap();
     let another = intent.focus.parent().capture_ref();
     let FocusEnrollment::Enqueued(update) = scheduler.enqueue_focus(job, now, wall).unwrap() else { panic!() };
     scheduler.persisted(journal.enqueue_focused(intent, *update).await.unwrap()).unwrap();

@@ -20,8 +20,8 @@ fn databases(pools: &[usize]) -> FleetInventory {
 
 /// The first question about a lock wait that a poll of the first database found at `seen`.
 fn lock_wait(fleet: &FleetInventory, seed: &str, seen: u64) -> FocusedJob {
-    let live = FocusedJob { first_seen_at: Some(wall(seen as i64)), ..job(fleet, seed, "blocking") };
-    FocusedJob { before_polls: true, ..live }
+    let live = LiveRequest { before_polls: true, ..seen_waiting(seen as i64) };
+    FocusedJob { live: Some(live), ..job(fleet, seed, "blocking") }
 }
 
 fn is_activity(work: &Work) -> bool {

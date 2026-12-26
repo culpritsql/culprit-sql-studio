@@ -351,7 +351,7 @@ async fn the_same_incident_gets_its_answer_within_an_hour_after_the_right_was_gr
     runtime.started -= MINUTE * 51;
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
-    assert!(job.refused_before && job.first_seen_at.is_none(), "it takes no turn from another question");
+    assert!(job.refused_before && job.live.is_none(), "it takes no turn from another question");
     let result = runtime.execute(&job).await;
     assert_eq!((result.event.status, result.event.refused_followup), (CollectionStatus::Complete, None));
     runtime.finish(result.outcome).await;

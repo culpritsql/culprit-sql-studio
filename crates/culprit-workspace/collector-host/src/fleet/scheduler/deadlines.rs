@@ -422,7 +422,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         deadlines.followup = self
             .focused
             .values()
-            .filter(|pending| pending.hurries())
+            .filter(|pending| self.may_hurry(pending))
             .filter_map(|pending| self.focus_admission_at(pending, now, allowed, &deadlines))
             .min();
         deadlines

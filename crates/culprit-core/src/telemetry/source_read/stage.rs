@@ -8,7 +8,7 @@ use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef,
-    source_read::{ReadAnswer, ReadFocus, SelectedRead},
+    source_read::{ReadAnswer, ReadFocus, ReadQuestion, SelectedRead},
 };
 
 impl SourceReadFocus {
@@ -55,6 +55,20 @@ impl SelectedRead for SourceReadFocus {
 
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool {
         self.matches_mysql_activity_scope(scope)
+    }
+}
+
+impl SourceReadFocus {
+    /// It has an answer only while the trouble lasts, and nobody has asked it about this incident.
+    pub(crate) fn cannot_wait(&self) -> bool {
+        self.question.requires_live_episode() && self.observation_ordinal() == ObservationOrdinal::Initial
+    }
+}
+
+impl DiagnosticEpisode {
+    /// It still owes a question that has an answer only while the trouble lasts.
+    pub fn owes_live_question(&self) -> bool {
+        self.source_read_admission_order().iter().any(|stage| stage.focus.cannot_wait())
     }
 }
 

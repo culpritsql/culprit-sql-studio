@@ -457,6 +457,9 @@ mod tests {
         fn remembers_ended_work(&self) -> bool {
             false
         }
+        fn plan_id(&self) -> Option<&str> {
+            None
+        }
     }
 
     struct DefaultNative;
@@ -476,6 +479,9 @@ mod tests {
         }
         fn remembers_ended_work(&self) -> bool {
             false
+        }
+        fn plan_id(&self) -> Option<&str> {
+            None
         }
     }
 

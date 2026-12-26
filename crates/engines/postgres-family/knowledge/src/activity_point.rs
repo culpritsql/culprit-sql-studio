@@ -35,6 +35,11 @@ pub struct BackendSample {
 }
 
 impl BackendSample {
+    /// The server doesn't name the plan of a statement that still runs.
+    pub fn plan_id(&self) -> Option<&str> {
+        None
+    }
+
     pub fn fits_engine(engine: &culprit_model::EngineId) -> bool {
         matches!(engine.as_str(), "postgres" | "yugabyte")
     }

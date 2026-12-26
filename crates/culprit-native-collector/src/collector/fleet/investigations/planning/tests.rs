@@ -67,8 +67,8 @@ async fn the_first_question_about_a_lock_wait_goes_before_the_polls_and_no_other
     }));
     for (mut harness, before_polls) in [(waits, true), (Harness::new(1).await, false)] {
         let question = harness.prepare(&CancellationToken::new()).await.unwrap().pop().unwrap();
-        assert!(question.job.first_seen_at.is_some());
-        assert_eq!(question.job.before_polls, before_polls, "{}", question.job.recipe_id);
+        let live = question.job.live.expect("a request that a poll saw");
+        assert_eq!(live.before_polls, before_polls, "{}", question.job.recipe_id);
     }
 }
 

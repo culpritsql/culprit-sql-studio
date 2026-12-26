@@ -44,6 +44,8 @@ pub trait NativeSessionDetails: Sized {
     fn history_name(&self) -> Option<NativeIdentity>;
     /// Whether the server can still say what a statement was after the request that ran it is over.
     fn remembers_ended_work(&self) -> bool;
+    /// What the server calls the plan that the session's request runs. None if it doesn't say.
+    fn plan_id(&self) -> Option<&str>;
 }
 
 impl<Native> ActivitySessionContext<Native> {

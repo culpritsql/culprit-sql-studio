@@ -95,7 +95,7 @@ fn a_read_that_would_hold_a_question_up_for_longer_than_a_poll_waits_for_it() {
         // Late enough for the pool to owe the read its turn.
         let due = scheduler.jobs[0].due.as_secs() + 700;
         let mut question = job(&fleet, "new", "page-target");
-        question.first_seen_at = Some(wall(due as i64));
+        question.live = Some(seen_waiting(due as i64));
         let key = question.family.clone();
         enqueue(&mut scheduler, &mut state, question, due);
         let family = scheduler.focused_families.get_mut(&key).unwrap();
@@ -121,7 +121,7 @@ fn questions_beside(poll_takes: u64, question_takes: u64, pools: [&str; 2]) -> (
         assert!(now < 3 * u64::from(HOUR), "polls of {poll_takes} s: only {waits:?}");
         if now >= asked * 1_200 {
             let mut question = job(&fleet, &format!("wait-{asked}"), "page-target");
-            question.first_seen_at = Some(wall(now as i64));
+            question.live = Some(seen_waiting(now as i64));
             enqueue(&mut scheduler, &mut state, question, now);
             asked += 1;
         }
@@ -236,7 +236,7 @@ fn a_question_is_there_once_it_could_start_and_has_room() {
     };
     assert!(!has(&scheduler, 60, true, true));
     let mut question = job(&fleet, "new", "page-target");
-    question.first_seen_at = Some(wall(60));
+    question.live = Some(seen_waiting(60));
     enqueue(&mut scheduler, &mut state, question, 60);
     assert!(has(&scheduler, 60, true, true));
     assert!(!has(&scheduler, 60, false, true) && !has(&scheduler, 60, true, false));

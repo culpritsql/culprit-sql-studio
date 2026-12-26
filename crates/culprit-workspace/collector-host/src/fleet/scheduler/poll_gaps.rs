@@ -102,9 +102,8 @@ impl<N: Clone + Eq> Scheduler<N> {
                 && matches!(pending.job.schedule.collection, ScheduledCollection::Activity { .. })
         });
         let polled = polls.filter_map(|pending| pending.last_start).max();
-        let is_high = self.resources.get(&question.job.resource).is_some_and(|pool| pool.pressure.is_high(target));
-        let is_first = question.job.before_polls && question.hurries();
-        is_first && !is_high && polled > self.asked_before_polls.get(target).copied()
+        let is_first = question.live().is_some_and(|live| live.before_polls) && self.may_hurry(question);
+        is_first && polled > self.asked_before_polls.get(target).copied()
     }
 
     /// Whether a poll that is due hasn't had a turn since the last read of another kind or the last question started.

@@ -102,6 +102,10 @@ impl NativeSessionDetails for Details {
     fn remembers_ended_work(&self) -> bool {
         true
     }
+
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// A captured session. Its lock has no native detail unless a test supplies its own kind of lock.

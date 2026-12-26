@@ -355,6 +355,10 @@ impl DiagnosticSignal {
             _ => None,
         }
     }
+    /// A request that nobody waits for, and that waits for nobody. It only runs for long.
+    pub fn is_only_slow(&self) -> bool {
+        self.request_condition() == Some(ActivityCondition::LongRunning)
+    }
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
         if let Some(task) = self.task_point() {
             return task.page == reference;

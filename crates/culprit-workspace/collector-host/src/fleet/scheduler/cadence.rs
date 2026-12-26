@@ -21,6 +21,8 @@ const LOGICAL_READS_PER_SECOND_OF_REST: u64 = 5_000;
 pub(super) const CONTINUATION_DELAY: Duration = Duration::from_secs(30);
 /// Between a follow-up in a database and the first question about a new incident of that kind. Chosen, not measured.
 pub(super) const FIRST_FOLLOWUP_REST: Duration = Duration::from_secs(15);
+/// After that, a statement that had an answer counts like one that nobody has looked at. Chosen, not measured.
+pub(super) const STATEMENT_KNOWN_FOR: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::fleet) enum ScheduleClass {

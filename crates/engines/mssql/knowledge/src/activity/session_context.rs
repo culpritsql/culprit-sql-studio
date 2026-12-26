@@ -97,6 +97,12 @@ pub struct MssqlSessionTransaction {
     pub opened_by_user: Option<bool>,
 }
 impl MssqlSessionContext {
+    /// SQL Server gives a statement without a plan, such as WAITFOR, a hash of zeros.
+    pub fn plan_id(&self) -> Option<&str> {
+        let hash = self.request.as_ref()?.plan_hash.as_deref()?;
+        hash.bytes().any(|digit| digit != b'0').then_some(hash)
+    }
+
     pub fn redact_for_sharing(&mut self) {
         culprit_model::hide_secrets(&mut self.session_database_name);
     }
@@ -207,6 +213,10 @@ impl NativeSessionDetails for MssqlSessionContext {
         self.login_established
             && self.times.login_without_offset == key.session.generation
             && Self::key_has_established_generation(key)
+    }
+
+    fn plan_id(&self) -> Option<&str> {
+        Self::plan_id(self)
     }
 
     fn key_has_established_generation(key: &ActivityKey) -> bool {
@@ -462,6 +472,28 @@ mod tests {
         ] {
             assert!(!MssqlSessionContext::login_is_established(invalid, SessionLifecycle::Idle), "{invalid:?}");
             assert!(!point(invalid, None).has_session_generation_authority(), "{invalid:?}");
+        }
+    }
+
+    /// SQL Server gives a statement without a plan, such as WAITFOR, a hash of zeros.
+    #[test]
+    fn a_hash_of_zeros_names_no_plan() {
+        for (hash, plan) in [
+            (Some("FEDCBA9876543210"), Some("FEDCBA9876543210")),
+            (Some("0000000000000000"), None),
+            (Some(""), None),
+            (None, None),
+        ] {
+            let mut session = native("Running", ESTABLISHED_LOGIN).native.unwrap();
+            assert_eq!(session.plan_id(), None, "it runs nothing");
+            session.request = Some(MssqlRequestExecution {
+                transaction_id: None,
+                nest_level: None,
+                statement_handle: None,
+                statement_context: None,
+                plan_hash: hash.map(str::to_owned),
+            });
+            assert_eq!(session.plan_id(), plan, "{hash:?}");
         }
     }
 }

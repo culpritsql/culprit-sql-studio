@@ -22,6 +22,30 @@ pub const MAX_FOCUSED_JOBS: usize = 256;
 pub const MAX_FOCUSED_FAMILIES: usize = 1024;
 pub const MAX_FOCUS_COOLDOWN_SECONDS: u32 = 86_400;
 
+/// What decides the turn of a question about a live request.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LiveRequest {
+    /// When a poll first saw it in trouble.
+    pub first_seen_at: DateTime<Utc>,
+    /// Since when it runs, if it is only slow. None if others wait for it or it waits for others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs_since: Option<DateTime<Utc>>,
+    /// The digest of what its engine calls the same statement. None if the engine doesn't say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement: Option<String>,
+    /// It waits for a lock. What the session that holds the lock runs can be gone in seconds, so the question about it also
+    /// goes before the polls that are due. Once for each poll that finds such a wait.
+    pub before_polls: bool,
+}
+impl LiveRequest {
+    fn is_valid(&self) -> bool {
+        valid_wall(self.first_seen_at)
+            && self.runs_since.is_none_or(valid_wall)
+            && self.statement.as_deref().is_none_or(valid_digest)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct FocusedJob {
@@ -37,19 +61,16 @@ pub struct FocusedJob {
     pub family: String,
     pub budget: CollectionBudget,
     pub cooldown_seconds: u32,
-    /// When a poll first saw the live request, if this is the first question about it. The request can be gone at any
-    /// moment, so this question goes first.
+    /// The live request, if this is the first question of its kind about it. The request can be gone at any moment, so
+    /// this question goes first.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_seen_at: Option<DateTime<Utc>>,
-    /// The first question about a lock wait asks what the session that holds the lock runs. That can be gone in seconds, so
-    /// this question also goes before the polls that are due. Once for each poll that finds such a wait.
-    pub before_polls: bool,
+    pub live: Option<LiveRequest>,
     /// The server refused this question before, and nothing says that it answers now. So every other one goes first.
     pub refused_before: bool,
 }
 impl FocusedJob {
     pub fn asked_again_after_a_refusal(self) -> Self {
-        Self { first_seen_at: None, before_polls: false, refused_before: true, ..self }
+        Self { live: None, refused_before: true, ..self }
     }
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.key)
@@ -63,9 +84,8 @@ impl FocusedJob {
             && self.subject.validate().is_ok()
             && self.budget.validate().is_ok()
             && valid_cooldown(self.cooldown_seconds)
-            && self.first_seen_at.is_none_or(valid_wall)
-            && !(self.refused_before && self.first_seen_at.is_some())
-            && !(self.before_polls && self.first_seen_at.is_none())
+            && self.live.as_ref().is_none_or(LiveRequest::is_valid)
+            && !(self.refused_before && self.live.is_some())
             && focus_family_key(&self.target, &self.recipe_id).is_ok_and(|key| key == self.family)
     }
     pub fn matches(&self, intent: &IntentIdentity<'_>) -> bool {

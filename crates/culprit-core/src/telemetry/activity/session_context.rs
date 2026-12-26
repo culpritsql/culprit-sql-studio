@@ -105,6 +105,10 @@ impl NativeSessionDetails for SessionNativeContext {
     fn remembers_ended_work(&self) -> bool {
         ask_the_engine!(self, native => native.remembers_ended_work())
     }
+
+    fn plan_id(&self) -> Option<&str> {
+        ask_the_engine!(self, native => native.plan_id())
+    }
 }
 
 #[cfg(test)]

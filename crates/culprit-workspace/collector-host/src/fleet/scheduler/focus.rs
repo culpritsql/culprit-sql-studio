@@ -8,8 +8,7 @@ pub fn focused_job<D>(
     intent: IntentIdentity<'_>,
     target: &collector_fleet::FleetTarget<D>,
     cooldown_seconds: u32,
-    first_seen_at: Option<DateTime<Utc>>,
-    before_polls: bool,
+    live: Option<LiveRequest>,
 ) -> Result<FocusedJob> {
     if target.subject != intent.subject {
         return Err(locate_error!(state_failed()));
@@ -27,8 +26,7 @@ pub fn focused_job<D>(
         family: focus_family_key(&target.id, intent.recipe_id)?,
         budget: intent.budget.clone(),
         cooldown_seconds,
-        first_seen_at,
-        before_polls,
+        live,
         refused_before: false,
     };
     if !job.is_valid() {
@@ -79,17 +77,29 @@ pub(super) struct FocusedAdmission {
     pub has_expired: bool,
 }
 impl FocusedAdmission {
-    /// The first question about a request that can be gone at any moment. A retry has had its chance.
-    pub fn hurries(&self) -> bool {
-        self.first_seen_at().is_some()
+    /// The request that this is the first question of its kind about. A retry has had its chance.
+    pub fn live(&self) -> Option<&LiveRequest> {
+        self.job.live.as_ref().filter(|_| !self.asked)
     }
-    pub fn first_seen_at(&self) -> Option<DateTime<Utc>> {
-        self.job.first_seen_at.filter(|_| !self.asked)
-    }
-    /// The newest incident goes first, then every other question in turn, and last what the server refused before.
-    pub fn precedence(&self) -> (Option<DateTime<Utc>>, Reverse<bool>, Reverse<u64>) {
-        (self.first_seen_at(), Reverse(self.job.refused_before), Reverse(self.turn))
-    }
+}
+
+/// Which question about a live request goes first. The last one here does.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum LiveTurn {
+    /// The same question has been asked about another request that runs the same statement.
+    Known(Reverse<DateTime<Utc>>),
+    /// The request that has run longest. It is the most likely to be there still when its turn comes.
+    Runs(Reverse<DateTime<Utc>>),
+    /// The newest wait, because it can be over in seconds.
+    Waits(DateTime<Utc>),
+}
+
+/// The questions about live requests go first, then every other one in turn, and last what the server refused before.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Precedence {
+    live: Option<LiveTurn>,
+    refused_before: Reverse<bool>,
+    turn: Reverse<u64>,
 }
 
 #[derive(Clone)]
@@ -121,6 +131,31 @@ pub(super) struct FocusCompletion {
 }
 
 impl<N: Clone + Eq> Scheduler<N> {
+    pub(super) fn precedence(&self, pending: &FocusedAdmission, now: Duration) -> Precedence {
+        let live = pending.live().map(|live| match live.runs_since {
+            None => LiveTurn::Waits(live.first_seen_at),
+            Some(since) if self.is_known(pending, live, now) => LiveTurn::Known(Reverse(since)),
+            Some(since) => LiveTurn::Runs(Reverse(since)),
+        });
+        Precedence { live, refused_before: Reverse(pending.job.refused_before), turn: Reverse(pending.turn) }
+    }
+    /// The next question of this kind goes to a statement that nobody has looked at.
+    pub(super) fn answered_about(&mut self, key: &str, outcome: &Outcome, now: Duration) {
+        let Some(job) = self.focused.get(key).map(|pending| &pending.job) else { return };
+        let statement = job.live.as_ref().and_then(|live| live.statement.clone());
+        if let (Outcome::FocusedComplete { .. }, Some(statement)) = (outcome, statement) {
+            let about = (job.family.clone(), statement);
+            self.statements.retain(|_, at| now < at.saturating_add(cadence::STATEMENT_KNOWN_FOR));
+            self.statements.insert(about, now);
+        }
+    }
+    fn is_known(&self, pending: &FocusedAdmission, live: &LiveRequest, now: Duration) -> bool {
+        let answered = live
+            .statement
+            .as_ref()
+            .and_then(|statement| self.statements.get(&(pending.job.family.clone(), statement.clone())));
+        answered.is_some_and(|at| now < at.saturating_add(cadence::STATEMENT_KNOWN_FOR))
+    }
     pub fn focused_state(&self, key: &str) -> Option<FocusedRuntimeState> {
         self.focused.get(key).map(|pending| FocusedRuntimeState {
             job: pending.job.clone(),
@@ -302,8 +337,13 @@ impl<N: Clone + Eq> Scheduler<N> {
             route.connection == job.connection && route.subject == job.subject && route.resource == job.resource
         })
     }
+    /// While a load is too high, a question about a live request waits like every other one.
+    pub(super) fn may_hurry(&self, pending: &FocusedAdmission) -> bool {
+        let pool = self.resources.get(&pending.job.resource);
+        pending.live().is_some() && pool.is_none_or(|pool| !pool.pressure.is_high(&pending.job.target))
+    }
     pub(super) fn focus_ready_at(&self, pending: &FocusedAdmission) -> Duration {
-        let first = pending.hurries();
+        let first = self.may_hurry(pending);
         pending
             .due
             .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
@@ -367,7 +407,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             self.focused_families.get(&pending.job.family).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         family.cooldown_seconds = family.cooldown_seconds.max(pending.job.cooldown_seconds);
         let after = |rest| now.checked_add(rest).ok_or_else(|| locate_error!(state_failed()));
-        let live = pending.job.first_seen_at.is_some();
+        let live = pending.job.live.is_some();
         let reached = !kind.sent_nothing() && !matches!(kind, OutcomeKind::Pressure);
         let expires_again = pending.has_expired;
         pending.has_expired = matches!(kind, OutcomeKind::AdmissionExpired);
