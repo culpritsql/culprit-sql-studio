@@ -25,8 +25,8 @@ pub fn window_arrival(published: &[Values], request: &PublishedResourceQuery) ->
     let (from, until, as_of) = (at(&window.from), at(&window.until), at(&request.selection.as_of));
     let collected = |values: &Values| time(values, "CollectedUntil").unwrap();
     let known: Vec<_> = published.iter().filter(|values| collected(values) <= as_of).collect();
-    let since = known.iter().filter(|values| collected(values) >= from);
-    let (analyses, captures): (Vec<_>, Vec<_>) =
+    let since = known.iter().copied().filter(|values| collected(values) >= from);
+    let (analyses, captures): (Vec<&Values>, Vec<&Values>) =
         since.partition(|values| PublishedResourceContent::DerivedDiagnosis.accepts_publication(values));
     let inputs = analyses
         .iter()
