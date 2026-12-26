@@ -96,7 +96,8 @@ async fn cold_census_reads_same_capture_once_and_refuses_foreign_journal_connect
             assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
         } else {
             assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
-            assert!(error.detail.is_none());
+            // The same as for a connection that doesn't exist, so it doesn't tell that somebody else has this capture.
+            assert_eq!(error.detail, Some(ErrorDetail::ConnectionNotFound));
         }
     }
     let small = OutboxCaptureReader::directory(

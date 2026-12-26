@@ -90,7 +90,8 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
             assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
         } else {
             assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
-            assert!(error.detail.is_none());
+            // The same as for a connection that doesn't exist, so it doesn't tell that somebody else has this capture.
+            assert_eq!(error.detail, Some(ErrorDetail::ConnectionNotFound));
         }
     }
     let tiny = OutboxCaptureReader::directory(

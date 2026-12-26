@@ -364,7 +364,8 @@ async fn start_without_archive(fault: impl Fn(&HeldUploads) -> &AtomicBool, sign
 
     let (progress, cancellation) = (Progress::default(), CancellationToken::new());
     let finite = runtime.run(&config, SourceMode::Collect, &cancellation, Some(1), &progress).await;
-    assert_eq!(finite.unwrap_err().detail, DeliveryProblem::Transport.error().detail);
+    let problem = if sign_in.is_some() { DeliveryProblem::ArchiveSignIn } else { DeliveryProblem::Transport };
+    assert_eq!(finite.unwrap_err().detail, problem.error().detail);
 
     let (progress, cancellation) = (Progress::default(), CancellationToken::new());
     let run = runtime.run(&config, SourceMode::Collect, &cancellation, None, &progress);

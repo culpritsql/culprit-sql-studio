@@ -839,7 +839,7 @@ async fn stale_fleet_revision_preserves_a_concurrent_deletion_error() {
         panic!("admitted a deleted route");
     };
     assert_eq!(deleted.code, ErrorCode::NotFound, "fresh lookup error must precede the stale fleet revision");
-    assert_eq!(deleted.detail, None);
+    assert_eq!(deleted.detail, Some(ErrorDetail::ConnectionNotFound));
     let expected = crate::store::connection_not_found("pilot");
     assert_eq!(deleted.message, expected.message);
     assert_eq!(deleted.hint, expected.hint);
