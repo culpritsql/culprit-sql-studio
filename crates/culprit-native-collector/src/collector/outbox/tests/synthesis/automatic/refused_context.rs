@@ -55,7 +55,8 @@ async fn a_damaged_poll_costs_an_analysis_only_what_that_poll_would_have_said() 
     }
 }
 
-/// The content is the one that the queue knows, and it isn't what the queue has chosen it for.
+/// The content is the one that the queue knows, and it isn't what the queue has chosen it for. So the queue's memory is what's
+/// wrong, and nobody may say that the content is.
 #[tokio::test]
 async fn a_capture_that_is_not_what_the_queue_remembers_costs_only_itself() {
     let temp = tempfile::tempdir().unwrap();
@@ -68,15 +69,12 @@ async fn a_capture_that_is_not_what_the_queue_remembers_costs_only_itself() {
         captures.push(original(&root, &captured_fixture(&mut outbox, fixture.source, fixture.records).await));
     }
     let [judged, wrong, others @ ..] = captures.as_slice() else { panic!() };
-    let id = wrong.capture.observation_id.clone();
-    let change = "UPDATE synthesis_context_heads SET collected_from='2019-12-31T00:00:00Z' WHERE observation_id=?1";
-    let changed = outbox.files.run(move || move |files| Ok(files.journal.test_conn().execute(change, [id]).unwrap()));
-    assert_eq!(changed.await.unwrap(), 1);
+    change_entry(&outbox, wrong, "collected_from='2019-12-31T00:00:00Z'").await;
     let SynthesisTurn::Committed { primary, refused_captures, .. } = turn(&outbox, &observer).await else { panic!() };
     assert_eq!(primary, *judged);
     assert_eq!(refused_captures.iter().map(|refused| &refused.capture).collect::<Vec<_>>(), [wrong]);
     let seen = seen.lock().unwrap();
-    assert_eq!(seen[0].refused, [(wrong.clone(), DeliveryProblem::Integrity.error().detail, true)]);
+    assert_eq!(seen[0].refused, [(wrong.clone(), Some(ErrorDetail::Outbox(OutboxProblem::Integrity)), false)]);
     assert!(others.iter().all(|other| seen[0].context.contains(other)), "the others stay");
     assert!(!seen[0].context.contains(wrong));
 }

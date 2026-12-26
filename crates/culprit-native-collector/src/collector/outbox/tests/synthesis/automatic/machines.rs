@@ -130,6 +130,30 @@ async fn an_analysis_knows_when_the_nodes_were_read_if_that_read_can_not_be_used
     assert_eq!(incident.refused_machines, [(closest, read)]);
 }
 
+/// The queue can't say of the closest read that it is one. It still knows when it was collected, so the incident doesn't pass
+/// off a later read as the closest. The reads that come after it are saved as always.
+#[tokio::test]
+async fn a_broken_entry_of_the_closest_read_costs_only_that_read() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temporary);
+    let closest = original(&root, &nodes(&mut outbox, "11:59", true).await);
+    let (from, until) = ("2020-01-01T11:59:00Z", "2020-01-01T11:59:01Z");
+    let broken = format!("source_json='{{}}',collected_from='{from}',collected_until='{until}'");
+    change_entry(&outbox, &closest, &broken).await;
+    let opened = request_waits(&mut outbox, false).await;
+    let later = nodes(&mut outbox, "12:03", true).await;
+    let (opened, later) = (original(&root, &opened), original(&root, &later));
+    for _ in 0..3 {
+        diagnose(&mut outbox).await;
+    }
+    let analyses = analyses(&root, outbox).await;
+    let of_the_incident: Vec<_> = analyses.iter().filter(|seen| seen.context.contains(&opened)).collect();
+    let [incident] = of_the_incident.as_slice() else { panic!("{} incidents", of_the_incident.len()) };
+    assert_eq!(incident.context, [opened, later]);
+    let read = ReadInterval { from: from.into(), until: until.into() };
+    assert_eq!(incident.refused_machines, [(closest, read)]);
+}
+
 #[tokio::test]
 async fn an_incident_gets_no_read_from_long_ago_and_none_if_its_own_capture_asked_the_nodes() {
     for (minute, asks_the_nodes) in [("11:50", false), ("11:59", true)] {

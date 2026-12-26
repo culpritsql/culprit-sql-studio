@@ -2,10 +2,12 @@
 use culprit_core::DerivedDiagnosis;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_core::machines_read_at;
 use culprit_core::retained_synthesis::{EarlierAnalyses, checks_synthesis::NativeReplay};
 use culprit_core::telemetry::TelemetryRecord;
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
+use culprit_evidence::original_projection::references::{RefusedOriginal, from_capture};
 use culprit_model::{
     ComponentVersion, Roster,
     derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext},
@@ -41,9 +43,17 @@ impl ChecksSynthesizer {
         recorded_at: &str,
         display: &DerivedDisplayContext,
     ) -> Result<DerivedDiagnosis> {
-        synthesis::replay_captures_in(primary, context, EvidenceCapture::verified_original, |originals| {
-            self.analyze_originals(originals, recorded_at, display, Vec::new())
-        })
+        let refuse = |capture: &EvidenceCapture, why| {
+            let machines_at = machines_read_at(capture.source());
+            Ok(RefusedOriginal { capture: from_capture(capture)?, why, is_intact: true, machines_at })
+        };
+        let analyze = |originals: &[&NativeProjection<'_>], refused: &[RefusedOriginal]| {
+            let request = self.request(originals, recorded_at, display, Vec::new());
+            let request = synthesis::SynthesisRequest { refused, ..request };
+            self.replay_request(request, EarlierAnalyses::default()).map(|replayed| replayed.diagnosis)
+        };
+        let verify = EvidenceCapture::verified_original;
+        synthesis::replay_captures_in(primary, context, &[], verify, refuse, analyze).map(|replay| replay.reply)
     }
 
     pub fn analyze_originals(
@@ -119,18 +129,26 @@ impl Synthesizer for ChecksSynthesizer {
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         let context = input.context().iter().collect::<Vec<_>>();
-        synthesis::replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
-            let issues = input.derived_context_issues();
-            let earlier = EarlierAnalyses {
-                hours: Some(input.earlier_hours()),
-                answers: Some(input.earlier_answers()),
-                polls: input.seen_waits(),
-            };
-            let request = self.request(originals, input.recorded_at(), input.display(), issues);
-            let request = synthesis::SynthesisRequest { refused: input.refused(), ..request };
-            let synthesis::Replayed { diagnosis, hours, refused } = self.replay_request(request, earlier)?;
-            Ok(Synthesis { diagnosis, hours, refused })
-        })
+        let earlier = EarlierAnalyses {
+            hours: Some(input.earlier_hours()),
+            answers: Some(input.earlier_answers()),
+            polls: input.seen_waits(),
+        };
+        let synthesis::Replay { reply, unusable } = synthesis::replay_captures_in(
+            input.primary(),
+            &context,
+            input.refused(),
+            SynthesisCapture::verified_original,
+            |capture, why| Ok(capture.refused(why)),
+            |originals: &[&NativeProjection<'_>], refused| {
+                let issues = input.derived_context_issues();
+                let request = self.request(originals, input.recorded_at(), input.display(), issues);
+                let request = synthesis::SynthesisRequest { refused, ..request };
+                let synthesis::Replayed { diagnosis, hours, refused } = self.replay_request(request, earlier)?;
+                Ok(Synthesis { diagnosis, hours, refused, unusable: Vec::new() })
+            },
+        )?;
+        Ok(Synthesis { unusable, ..reply })
     }
 }
 

@@ -12,21 +12,23 @@ pub(super) fn pin_and_retain(
     until: &str,
 ) -> Result<()> {
     let scope = counter_history_series_key(source, &parent.source_scope_id)?;
-    let candidates = heads::select(tx, &scope)?;
-    for hint in &candidates {
-        if hint.source.captured_range()?.scope_id != hint.capture.source_scope_id
-            || counter_history_series_key(&hint.source, &hint.capture.source_scope_id)? != scope
+    // A broken entry must not keep the queue from saving this capture. It only ends the history that is pinned with it.
+    let candidates = heads::select(tx, &scope, parent, |hint| {
+        if counter_history_series_key(&hint.source, &hint.capture.source_scope_id)? != scope
             || hint.source.source != source.source
             || hint.source.target != source.target
             || hint.family != scope
         {
             return Err(locate_error!(integrity()));
         }
-    }
+        counter_history_predecessors(source, [(0, &hint.source)])?;
+        Ok(hint)
+    })?
+    .entries;
     let headers = candidates
         .iter()
         .enumerate()
-        .filter(|(_, hint)| hint.capture != *parent)
+        .filter(|(_, hint)| !hint.is_behind_a_gap)
         .map(|(index, hint)| (index, &hint.source));
     for index in counter_history_predecessors(source, headers)? {
         capture_journal::pin(

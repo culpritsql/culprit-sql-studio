@@ -4,41 +4,60 @@ use super::*;
 use culprit_model::locate_error;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
+/// An entry of the queue's list, with who read it and when.
+struct Candidate {
+    hint: heads::Hint,
+    context: NativeReadContext,
+    from: chrono::DateTime<chrono::Utc>,
+    until: chrono::DateTime<chrono::Utc>,
+}
+
+impl Candidate {
+    /// `None` if the anchor has no question for such a capture.
+    fn read(hint: heads::Hint, scope: &str, anchor: &Anchor) -> Result<Option<Self>> {
+        let hint = listed(hint, scope)?;
+        if !dataset(&hint.source).is_some_and(|dataset| anchor.accepts(dataset)) {
+            return Ok(None);
+        }
+        let context = native(&hint.source).filter(|context| owner_matches(context, &anchor.context));
+        let context = context.ok_or_else(|| locate_error!(integrity()))?;
+        let at = |time: &str| instant(time).ok_or_else(|| locate_error!(integrity()));
+        Ok(Some(Self { from: at(&context.observed_from)?, until: at(&context.observed_until)?, hint, context }))
+    }
+}
+
 pub(super) fn select(conn: &JournalRead<'_>, anchor: &Anchor) -> Result<PointSelection> {
     let Some(database_scope) = scope(&anchor.context)? else {
-        return Ok(PointSelection { hints: vec![], issues: vec![SynthesisContextIssue::UnqualifiedPointScope] });
+        return Ok(PointSelection::nothing(Some(SynthesisContextIssue::UnqualifiedPointScope)));
     };
-    let mut candidates = heads::select(conn, &database_scope)?;
-    validate_scope(&candidates, &database_scope)?;
+    let in_list =
+        |scope: &str| heads::select(conn, scope, &anchor.capture, |hint| Candidate::read(hint, scope, anchor));
+    let heads::Listed { entries: mut candidates, mut broken } = in_list(&database_scope)?;
     if let (CollectionTarget::Database(_), SourcePartition::InstanceLocal { member: Some(member), .. }) =
         (&anchor.context.target, &anchor.context.partition)
     {
         let mut shared = anchor.context.clone();
         shared.target = CollectionTarget::Shared(member.clone());
         let shared_scope = scope(&shared)?.ok_or_else(|| locate_error!(integrity()))?;
-        let found = heads::select(conn, &shared_scope)?;
-        validate_scope(&found, &shared_scope)?;
-        candidates.extend(found);
+        let shared = in_list(&shared_scope)?;
+        candidates.extend(shared.entries);
+        broken.extend(shared.broken);
     }
-    candidates.retain(|hint| {
-        hint.capture != anchor.capture && dataset(&hint.source).is_some_and(|dataset| anchor.accepts(dataset))
-    });
+    let broken = broken.into_iter().map(|broken| broken.refused).collect();
+    let candidates = candidates.into_iter().flatten().collect::<Vec<_>>();
     let mut issues = Vec::new();
     if candidates.is_empty() {
         issues.push(SynthesisContextIssue::PointNotRetainedNearObservation);
     }
-    let mut grouped = BTreeMap::<String, Vec<heads::Hint>>::new();
+    let mut grouped = BTreeMap::<String, Vec<Candidate>>::new();
     let mut outside_window = false;
-    for hint in candidates {
-        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
-        if !owner_matches(&context, &anchor.context) {
-            return Err(locate_error!(integrity()));
-        }
-        if !near(&context, anchor) {
+    for candidate in candidates {
+        let Candidate { hint, context, .. } = &candidate;
+        if !near(context, anchor) {
             outside_window = true;
             continue;
         }
-        if !role_matches(&hint.source, &context, &anchor.context) {
+        if !role_matches(&hint.source, context, &anchor.context) {
             add_issue(&mut issues, SynthesisContextIssue::IndependentPointRole);
             continue;
         }
@@ -51,45 +70,35 @@ pub(super) fn select(conn: &JournalRead<'_>, anchor: &Anchor) -> Result<PointSel
         }
         // Separate selected-DB and shared populations even if a reader uses the same native roster.
         let key = crate::collector::synthesis::synthesis_metadata_key(&(&context.target, &hint.family))?;
-        grouped.entry(key).or_default().push(hint);
+        grouped.entry(key).or_default().push(candidate);
     }
     let mut hints = Vec::new();
     for family in grouped.into_values() {
-        if choose(family, anchor, &mut hints)? {
+        if choose(family, anchor, &mut hints) {
             add_issue(&mut issues, SynthesisContextIssue::AmbiguousPointContext);
         }
     }
     if outside_window {
         add_issue(&mut issues, SynthesisContextIssue::PointOutsideObservationWindow);
     }
-    Ok(PointSelection { hints, issues })
+    Ok(PointSelection { hints, broken, issues })
 }
 fn add_issue(issues: &mut Vec<SynthesisContextIssue>, issue: SynthesisContextIssue) {
     if !issues.contains(&issue) {
         issues.push(issue);
     }
 }
-pub(super) fn validate_scope(hints: &[heads::Hint], expected: &str) -> Result<()> {
-    for hint in hints {
-        if retained_scope(&hint.source)?.as_deref() != Some(expected) || family(&hint.source)? != hint.family {
-            return Err(locate_error!(integrity()));
-        }
-    }
-    Ok(())
-}
-fn choose(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> Result<bool> {
+/// Whether two of them are so close to each other that none can be chosen.
+fn choose(candidates: Vec<Candidate>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> bool {
     if anchor.purpose == Purpose::StatementWorkload
-        && hints.first().is_some_and(|hint| is_statement_counter(&hint.source))
+        && candidates.first().is_some_and(|candidate| is_statement_counter(&candidate.hint.source))
     {
-        return preceding_counters(hints, anchor, selected);
+        return preceding_counters(candidates, anchor, selected);
     }
     let mut before = None;
     let mut after = None;
     let mut overlap = None;
-    for (index, hint) in hints.iter().enumerate() {
-        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
-        let from = instant(&context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
-        let until = instant(&context.observed_until).ok_or_else(|| locate_error!(integrity()))?;
+    for (index, &Candidate { from, until, .. }) in candidates.iter().enumerate() {
         if until <= anchor.at {
             update(&mut before, index, until, true);
         } else if from >= anchor.at {
@@ -106,32 +115,21 @@ fn choose(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hi
         .filter(|choice| !choice.ambiguous)
         .map(|choice| choice.index)
         .collect::<std::collections::BTreeSet<_>>();
-    for (index, hint) in hints.into_iter().enumerate() {
-        if wanted.contains(&index) {
-            selected.push(hint);
-        }
-    }
-    Ok(ambiguous)
+    let wanted = candidates.into_iter().enumerate().filter(|(index, _)| wanted.contains(index));
+    selected.extend(wanted.map(|(_, candidate)| candidate.hint));
+    ambiguous
 }
 /// Keep only the capture right before. It answers for its own interval, so the two make a comparison. A tie or an overlap
-/// breaks it.
-fn preceding_counters(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> Result<bool> {
-    let mut by_time = Vec::with_capacity(hints.len());
-    for hint in hints {
-        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
-        let until = instant(&context.observed_until).ok_or_else(|| locate_error!(integrity()))?;
-        let from = instant(&context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
-        by_time.push((until, from, hint));
+/// breaks it, and so does a capture in between that nobody can use.
+fn preceding_counters(mut candidates: Vec<Candidate>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> bool {
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.until));
+    let mut candidates = candidates.into_iter();
+    let Some(Candidate { hint, from, until, .. }) = candidates.next() else { return false };
+    if until >= anchor.began || candidates.next().is_some_and(|other| other.until >= from) {
+        return true;
     }
-    by_time.sort_by_key(|(until, ..)| std::cmp::Reverse(*until));
-    let cutoff = instant(&anchor.context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
-    let mut candidates = by_time.into_iter();
-    let Some((until, from, hint)) = candidates.next() else { return Ok(false) };
-    if until >= cutoff || candidates.next().is_some_and(|(other_until, ..)| other_until >= from) {
-        return Ok(true);
-    }
-    selected.push(hint);
-    Ok(false)
+    selected.extend(Some(hint).filter(|hint| !hint.is_behind_a_gap));
+    false
 }
 
 struct Choice {

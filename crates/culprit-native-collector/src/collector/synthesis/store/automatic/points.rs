@@ -3,6 +3,7 @@
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use culprit_core::{asks_for_machines, retained_synthesis::collected_evidence::shows_kept_plans};
+use culprit_evidence::original_projection::references::RefusedOriginal;
 use culprit_model::locate_error;
 use culprit_model::{ActivityScopeBasis, error::ReadInterval, time::ObservationBounds};
 use culprit_protocol::replication_pressure::{ReplicationSource, replication_series};
@@ -82,6 +83,13 @@ fn scope(context: &NativeReadContext) -> Result<Option<String>> {
         &context.partition,
     ))
     .map(Some)
+}
+/// An entry that stands where the queue keeps such a capture.
+fn listed(hint: heads::Hint, scope: &str) -> Result<heads::Hint> {
+    if retained_scope(&hint.source)?.as_deref() != Some(scope) || family(&hint.source)? != hint.family {
+        return Err(locate_error!(integrity()));
+    }
+    Ok(hint)
 }
 fn retained_scope(source: &CollectionDescription) -> Result<Option<String>> {
     match native(source) {
@@ -237,11 +245,18 @@ impl Purpose {
 }
 struct Anchor {
     context: NativeReadContext,
+    began: chrono::DateTime<chrono::Utc>,
     at: chrono::DateTime<chrono::Utc>,
     purpose: Purpose,
     capture: DiagnosticCaptureRef,
 }
 impl Anchor {
+    fn new(context: NativeReadContext, at: &str, purpose: Purpose, capture: &SynthesisCapture) -> Result<Self> {
+        let time = |at: &str| instant(at).ok_or_else(|| locate_error!(integrity()));
+        let (began, at) = (time(&context.observed_from)?, time(at)?);
+        Ok(Self { context, began, at, purpose, capture: capture.original().clone() })
+    }
+
     fn accepts(&self, dataset: SnapshotDataset) -> bool {
         matches!(
             (self.purpose, dataset.retained_point_family()),
@@ -310,8 +325,8 @@ fn capture_anchor(capture: &SynthesisCapture, purpose: Purpose) -> Result<Anchor
         return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
     };
     let clock = if purpose == Purpose::StatementWorkload { &context.observed_until } else { &context.observed_from };
-    let at = instant(clock).ok_or_else(|| locate_error!(integrity()))?;
-    Ok(AnchorSelection::Ready(Box::new(Anchor { context, at, purpose, capture: capture.original().clone() })))
+    let at = clock.clone();
+    Ok(AnchorSelection::Ready(Box::new(Anchor::new(context, &at, purpose, capture)?)))
 }
 
 fn activity_anchor(capture: &SynthesisCapture, purpose: Purpose) -> Result<AnchorSelection> {
@@ -320,12 +335,7 @@ fn activity_anchor(capture: &SynthesisCapture, purpose: Purpose) -> Result<Ancho
         return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnknownPointClock));
     }
     let context = capture.source().activity_read_context()?;
-    Ok(AnchorSelection::Ready(Box::new(Anchor {
-        context,
-        at: instant(&header.at).ok_or_else(|| locate_error!(integrity()))?,
-        purpose,
-        capture: capture.original().clone(),
-    })))
+    Ok(AnchorSelection::Ready(Box::new(Anchor::new(context, &header.at, purpose, capture)?)))
 }
 
 /// Freeze predecessors before a later collection or retention pass can change the candidate roster.
@@ -353,11 +363,40 @@ pub(crate) fn pin_diagnostic_history(
 
 pub(super) struct PointSelection {
     pub hints: Vec<heads::Hint>,
+    /// What the queue remembers of these can't be right, so nobody can say whether one of them would have been chosen.
+    pub broken: Vec<RefusedOriginal>,
     pub issues: Vec<SynthesisContextIssue>,
 }
+impl PointSelection {
+    fn nothing(issue: Option<SynthesisContextIssue>) -> Self {
+        Self { hints: vec![], broken: vec![], issues: issue.into_iter().collect() }
+    }
+}
+#[derive(Default)]
 pub(super) struct FrozenPointSelection {
     pub hints: Vec<(heads::Hint, FrozenPoint)>,
+    pub broken: Vec<RefusedOriginal>,
     pub issues: Vec<SynthesisContextIssue>,
+}
+
+/// What a capture is compared with. An error says that the capture itself can't be right.
+enum Beside {
+    /// The earlier ones of its series.
+    Replication(String),
+    Near(AnchorSelection),
+}
+impl Beside {
+    fn of(capture: &SynthesisCapture, owner: culprit_model::Engine) -> Result<Self> {
+        let source = capture.source();
+        let Some(scope) = replication::series(source)? else { return anchor(capture, owner).map(Self::Near) };
+        replication::check(source)?;
+        Ok(Self::Replication(scope))
+    }
+}
+
+/// Whether somebody can say what this capture is compared with, before the queue is asked for it.
+pub(super) fn check(capture: &SynthesisCapture, owner: culprit_model::Engine) -> Result<()> {
+    Beside::of(capture, owner).map(drop)
 }
 
 pub(super) fn select(
@@ -365,15 +404,14 @@ pub(super) fn select(
     capture: &SynthesisCapture,
     owner: culprit_model::Engine,
 ) -> Result<FrozenPointSelection> {
-    let replication = replication::series(capture.source())?;
-    let mut chosen = if let Some(scope) = &replication {
-        replication::select(conn, capture.source(), capture.original(), scope, replication::Before::Trouble)?
-    } else {
-        match anchor(capture, owner)? {
-            AnchorSelection::NotRequired => Ok(PointSelection { hints: vec![], issues: vec![] }),
-            AnchorSelection::Unavailable(issue) => Ok(PointSelection { hints: vec![], issues: vec![issue] }),
-            AnchorSelection::Ready(anchor) => selection::select(conn, &anchor),
-        }?
+    let beside = Beside::of(capture, owner)?;
+    let mut chosen = match &beside {
+        Beside::Replication(scope) => {
+            replication::select(conn, capture.source(), capture.original(), scope, replication::Before::Trouble)?
+        }
+        Beside::Near(AnchorSelection::NotRequired) => PointSelection::nothing(None),
+        Beside::Near(AnchorSelection::Unavailable(issue)) => PointSelection::nothing(Some(issue.clone())),
+        Beside::Near(AnchorSelection::Ready(anchor)) => selection::select(conn, anchor)?,
     };
     // It looked for earlier numbers and found none, so it also says if the queue had no room for them.
     if chosen.hints.is_empty()
@@ -387,7 +425,7 @@ pub(super) fn select(
         .hints
         .into_iter()
         .map(|hint| {
-            let witness = if replication.is_some() {
+            let witness = if matches!(beside, Beside::Replication(_)) {
                 PointWitness::ReplicationHistory
             } else if is_statement_counter(capture.source()) {
                 PointWitness::StatementWorkload
@@ -419,7 +457,7 @@ pub(super) fn select(
             Ok((hint, binding))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(FrozenPointSelection { hints, issues: chosen.issues })
+    Ok(FrozenPointSelection { hints, broken: chosen.broken, issues: chosen.issues })
 }
 fn instant(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     culprit_model::parse_utc_instant(value).ok()

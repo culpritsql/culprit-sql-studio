@@ -155,8 +155,8 @@ pub struct RefusedOriginal {
     pub why: culprit_model::Error,
     /// What was read is what `capture` names, so what it says is wrong. Otherwise nobody can read it any more.
     pub is_intact: bool,
-    /// When that was, if it was chosen to say what the machines below the server had left. No incident refers to such a
-    /// read, so only its time says which one goes without it.
+    /// When that was, if it says what the machines below the server had left. No incident refers to such a read, so only its
+    /// time says which one goes without it.
     pub machines_at: Option<ReadInterval>,
 }
 

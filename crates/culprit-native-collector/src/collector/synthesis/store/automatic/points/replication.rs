@@ -36,6 +36,12 @@ pub(in crate::collector::synthesis::store::automatic) fn series(
     crate::collector::synthesis::synthesis_metadata_key(&key).map(Some)
 }
 
+/// Whether such a capture says when it was read. Without that, nothing is before it.
+pub(super) fn check(source: &CollectionDescription) -> Result<()> {
+    replication_history(source, [])?;
+    replication_series(source, []).map(drop)
+}
+
 pub(super) fn select(
     conn: &JournalRead<'_>,
     source: &CollectionDescription,
@@ -43,10 +49,15 @@ pub(super) fn select(
     scope: &str,
     before: Before,
 ) -> Result<PointSelection> {
-    let candidates = heads::select(conn, scope)?;
-    selection::validate_scope(&candidates, scope)?;
+    let heads::Listed { entries: candidates, broken } = heads::select(conn, scope, capture, |hint| {
+        let hint = listed(hint, scope)?;
+        // What can't be compared on its own can't be compared with others.
+        replication_history(source, [(0, &hint.source)])?;
+        replication_series(source, [(0, &hint.source)])?;
+        Ok(hint)
+    })?;
     let earlier = || {
-        let hints = candidates.iter().enumerate().filter(|(_, hint)| hint.capture != *capture);
+        let hints = candidates.iter().enumerate().filter(|(_, hint)| !hint.is_behind_a_gap);
         hints.map(|(index, hint)| (index, &hint.source))
     };
     let measures = replication_history(source, earlier())?;
@@ -72,5 +83,7 @@ pub(super) fn select(
         .filter(|(index, _)| history.preceding.contains(index))
         .map(|(_, hint)| hint)
         .collect();
-    Ok(PointSelection { hints, issues: issue.into_iter().collect() })
+    // Only what was saved before this capture could have been compared with it.
+    let broken = broken.into_iter().filter(|broken| !broken.is_newer).map(|broken| broken.refused).collect();
+    Ok(PointSelection { hints, broken, issues: issue.into_iter().collect() })
 }

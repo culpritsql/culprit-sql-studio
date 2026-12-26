@@ -5,9 +5,11 @@ use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
 use culprit_core::retained_synthesis::collected_evidence::needs_statements;
-use culprit_evidence::original_projection::catalog::{places, qualify};
+use culprit_evidence::original_projection::{
+    catalog::{places, qualify},
+    references::RefusedOriginal,
+};
 use culprit_model::locate_error;
-use culprit_model::time::ObservationBounds;
 use culprit_protocol::{DiagnosticCaptureRef, SourcePartition, synthesis_catalog::CatalogPolicy};
 
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
@@ -117,51 +119,56 @@ pub(super) fn select(
     let needs_statements = needs_statements(primary.source());
     let texts = family(Companion::StatementTexts)?;
     let places = places(primary.source());
-    let (mut selected, mut dropped, mut others) = (Vec::new(), false, places.is_empty());
+    let (mut selected, mut broken) = (Vec::new(), Vec::new());
+    let (mut dropped, mut others) = (false, places.is_empty());
     for partition in &places {
         let scope_key = place(primary.source(), partition)?;
         let missing = heads::dropped(conn, &scope_key, primary.original())?;
         dropped |= missing.iter().any(|family| needs_statements || *family != texts);
         let mut families = std::collections::BTreeMap::<String, u32>::new();
-        for hint in heads::select(conn, &scope_key)? {
-            let heads::Hint { capture, source, from, until, family: retained_family } = hint;
-            let companion = companion(&source).ok_or_else(|| locate_error!(integrity()))?;
-            if !capture.is_valid()
-                || filed_at(&source, companion)?.as_deref() != Some(&scope_key)
-                || family(companion)? != retained_family
-                || source.captured_range()?.scope_id != capture.source_scope_id
-                || ObservationBounds::new(&from, &until).is_none()
-            {
+        let listed = heads::select(conn, &scope_key, primary.original(), |hint| {
+            let companion = companion(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
+            if filed_at(&hint.source, companion)?.as_deref() != Some(&scope_key) || family(companion)? != hint.family {
                 return Err(locate_error!(integrity()));
             }
-            let until_time = culprit_model::parse_utc_instant(&until).map_err(|_| locate_error!(integrity()))?;
+            let until = culprit_model::parse_utc_instant(&hint.until).map_err(|_| locate_error!(integrity()))?;
+            Ok((hint, companion, until))
+        })?;
+        let can_belong = |broken: &heads::BrokenHint| {
+            // A capture takes its catalogs from before it, and only some captures need the texts.
+            if broken.family == texts { needs_statements } else { !broken.is_newer }
+        };
+        broken.extend(listed.broken.into_iter().filter(can_belong).map(|broken| broken.refused));
+        for (hint, companion, until) in listed.entries {
             let is_catalog = companion != Companion::StatementTexts;
-            if capture.capture == primary.original().capture || (is_catalog && until_time > as_of) {
+            if is_catalog && until > as_of {
                 continue;
             }
-            if !belongs(companion, policy, primary.source(), &source) {
+            if !belongs(companion, policy, primary.source(), &hint.source) {
                 others |= is_catalog;
                 continue;
             }
-            let count = families.entry(retained_family.clone()).or_default();
+            let count = families.entry(hint.family.clone()).or_default();
             if *count >= MAX_SYNTHESIS_RETAINED_VERSIONS {
                 continue;
             }
             *count += 1;
             // The texts first. Without them this analysis can judge nothing, and a missing catalog costs it nothing.
             let version = if is_catalog { *count } else { 0 };
-            selected.push((version, CatalogHint { capture, source, from, until, family: retained_family }));
+            selected.push((version, hint));
         }
     }
     // The newest of each kind first, so an older version takes no place that another kind needs.
     selected.sort_by_key(|(version, _)| *version);
     let has_catalog = selected.iter().any(|(version, _)| *version > 0);
     let catalogs = selected.into_iter().map(|(_, hint)| hint).collect();
-    Ok(CatalogSelection { catalogs, dropped, unqualified: others && !has_catalog })
+    Ok(CatalogSelection { catalogs, broken, dropped, unqualified: others && !has_catalog })
 }
 
 pub(super) struct CatalogSelection {
     pub catalogs: Vec<CatalogHint>,
+    /// What the queue remembers of these can't be right, so nobody can say whether they are catalogs of this database.
+    pub broken: Vec<RefusedOriginal>,
     /// Whether the queue needed the room of a capture that this analysis would have read.
     pub dropped: bool,
     /// Whether nobody can say for any catalog that it is of this database.

@@ -147,6 +147,20 @@ impl Selection {
         self.issue(SynthesisContextIssue::UnavailableOriginal { capture: refused.capture.clone() });
         self.refused.push(refused);
     }
+    /// The queue's list can't be right about these, so nobody can say whether one of them belongs here. If one was already
+    /// looked at for another reason, the analysis doesn't miss it.
+    fn leave_out(&mut self, broken: Vec<RefusedOriginal>) {
+        for one in broken {
+            if self.known.contains(&one.capture) {
+                continue;
+            }
+            if self.known.len() > MAX_NAMED_CAPTURES {
+                return self.issue(SynthesisContextIssue::ContextLimit);
+            }
+            self.known.push(one.capture.clone());
+            self.refuse(one);
+        }
+    }
     /// An incident can only say that it goes without a read of the machines if it knows when that was.
     fn say_when_machines_were_read(&mut self, chosen: &[points::FrozenPoint]) -> Result<()> {
         for refused in &mut self.refused {
@@ -229,10 +243,12 @@ impl Files {
         let (mut unqualified, mut dropped) = (false, false);
         let mut point_hints = Vec::new();
         let mut point_issues = Vec::new();
+        let mut broken = Vec::new();
         for anchor in anchors {
             read.check()?;
             let admitted = self.admit_original(anchor, roster)?;
             let points = self.journal.with_conn(|conn| points::select(conn, anchor, admitted))?;
+            broken.extend(points.broken);
             for issue in points.issues {
                 if !point_issues.contains(&issue) {
                     point_issues.push(issue);
@@ -249,6 +265,7 @@ impl Files {
             }
             let policy = catalog_policy(admitted);
             let found = self.journal.with_conn(|conn| catalog::select(conn, anchor, &policy))?;
+            broken.extend(found.broken);
             dropped |= found.dropped;
             unqualified |= found.unqualified;
             for hint in found.catalogs {
@@ -264,8 +281,11 @@ impl Files {
         let machines = if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
             self.journal.with_conn(|conn| points::machines::select(conn, &primary, &selection.context))?
         } else {
-            Vec::new()
+            points::FrozenPointSelection::default()
         };
+        // Those of the machines come first, because only they say when they were read.
+        broken.splice(..0, machines.broken);
+        let machines = machines.hints;
         let reads_of_machines: Vec<_> = machines.iter().map(|(_, binding)| binding.clone()).collect();
         for issue in point_issues {
             selection.issue(issue);
@@ -287,16 +307,23 @@ impl Files {
             if !selection.is_new(&hint.capture) || !self.is_there(&hint.capture, &mut selection)? {
                 continue;
             }
+            let has_room = match usable(self.has_room_for(read, &hint))? {
+                Ok(has_room) => has_room,
+                Err(why) => {
+                    selection.refuse(unreadable(hint.capture, why));
+                    continue;
+                }
+            };
             // The newest version comes first. An older one that fits must not pass for the one that didn't.
             if matches!(kind, RetainedContextKind::Catalog)
-                && (left_out.iter().any(|newer| newer.same_catalog(&hint)) || !self.has_room_for(read, &hint)?)
+                && (left_out.iter().any(|newer| newer.same_catalog(&hint)) || !has_room)
             {
                 selection.issue(SynthesisContextIssue::CatalogOverLimit { capture: hint.capture.clone() });
                 has_catalog |= !catalog::holds_statements(&hint.source);
                 left_out.push(hint);
                 continue;
             }
-            if matches!(kind, RetainedContextKind::Machines(_)) && !self.has_room_for(read, &hint)? {
+            if matches!(kind, RetainedContextKind::Machines(_)) && !has_room {
                 selection.issue(SynthesisContextIssue::ContextLimit);
                 continue;
             }
@@ -308,9 +335,8 @@ impl Files {
                 }
             };
             if !hint.matches(&capture) {
-                // It was chosen for what the queue remembers of it, and it says something else.
-                let why = locate_error!(integrity());
-                selection.refuse(RefusedOriginal { capture: hint.capture, why, is_intact: true, machines_at: None });
+                // It was chosen for what the queue remembers of it, and it says something else. The memory is what's wrong.
+                selection.refuse(unreadable(hint.capture, locate_error!(integrity())));
                 continue;
             }
             match kind {
@@ -324,6 +350,7 @@ impl Files {
             }
             selection.context.push(capture);
         }
+        selection.leave_out(broken);
         selection.say_when_machines_were_read(&reads_of_machines)?;
         if dropped {
             selection.issue(SynthesisContextIssue::CatalogDropped);
@@ -477,9 +504,7 @@ impl Files {
     ) -> Result<Result<SynthesisCapture, RefusedOriginal>> {
         Ok(match usable(self.check_content(&capture, read, roster))? {
             Ok(()) => Ok(capture),
-            Err(why) => {
-                Err(RefusedOriginal { capture: capture.original().clone(), why, is_intact: true, machines_at: None })
-            }
+            Err(why) => Err(capture.refused(why)),
         })
     }
 
@@ -510,7 +535,10 @@ impl Files {
             validate_native_records(capture.source(), capture.records())?;
             admit_records_in(capture.source(), capture.records(), roster)?;
         }
-        self.admit_original(capture, roster)?;
+        let owner = self.admit_original(capture, roster)?;
+        if !matches!(capture.source().observation, SourceObservation::Diagnostics(_)) {
+            points::check(capture, owner)?;
+        }
         linked(capture).map(|_| ())
     }
 

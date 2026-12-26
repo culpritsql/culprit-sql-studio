@@ -44,9 +44,10 @@ pub(crate) fn read_at(source: &CollectionDescription) -> Option<ReadAt<'_>> {
     source.observation.envelope().snapshot_or_activity_bounds()
 }
 
-/// When this was read, the way an incident remembers it.
+/// When this was read, the way an incident remembers it. `None` for a capture that didn't ask for the machines.
 pub fn machines_read_at(source: &CollectionDescription) -> Option<ReadInterval> {
-    read_at(source).map(|(from, until)| ReadInterval { from: from.into(), until: until.into() })
+    let (from, until) = read_at(source).filter(|_| asks_for_machines(source))?;
+    Some(ReadInterval { from: from.into(), until: until.into() })
 }
 
 /// Whether this capture asked what the machines below its server had left.

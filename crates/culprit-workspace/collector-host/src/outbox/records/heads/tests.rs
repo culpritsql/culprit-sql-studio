@@ -6,7 +6,7 @@ use crate::outbox::{
     room::Kept,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
-use culprit_protocol::{OutboxCaptureState, SourceWorkState};
+use culprit_protocol::{CapturedRange, OutboxCaptureState, SourceWorkState, TelemetryRange};
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -555,4 +555,34 @@ fn an_entry_whose_capture_something_else_holds_or_no_archive_has_makes_no_room()
     });
     assert!(queue.turn().is_empty());
     assert!((0..4).all(|database| queue.kinds(&format!("database-{database}")).len() == 3));
+}
+
+/// The copy of the name in the list is wrong. Whoever reads the list still has to say which capture an entry is about.
+#[test]
+fn an_entry_whose_name_is_damaged_has_the_name_that_the_queue_itself_knows() {
+    let mut queue = Queue::new(OutboxLimits::default());
+    let first = queue.retain("sales", "tables", KIB, 0);
+    let second = queue.retain("sales", "indexes", KIB, 0);
+    let names = |queue: &Queue| {
+        let heads = queue.journal.with_conn(|conn| select(conn, "sales")).unwrap();
+        heads.into_iter().map(|head| head.capture).collect::<Vec<_>>()
+    };
+    let whole = names(&queue);
+    let of_another = encode(&whole[0]).unwrap();
+    // The queue knows a finished capture by its own row.
+    let finished = whole.iter().find(|name| name.capture.observation_id == first).unwrap().clone();
+    let range = CapturedRange { scope_id: finished.source_scope_id, range: TelemetryRange::Current };
+    queue.write(|tx, _| {
+        let finish = "UPDATE captures SET manifest_sha=?1,range_json=?2 WHERE observation_id=?3";
+        let columns = params![finished.manifest_sha256.as_str(), encode(&range).unwrap(), first];
+        assert_eq!(tx.db().execute(finish, columns).unwrap(), 1);
+    });
+    for damaged in ["{}", "", of_another.as_str()] {
+        queue.write(|tx, _| {
+            let change = "UPDATE synthesis_context_heads SET capture_json=?1 WHERE observation_id=?2";
+            assert_eq!(tx.db().execute(change, params![damaged, first]).unwrap(), 1);
+        });
+        assert_eq!(names(&queue), whole, "{damaged}");
+    }
+    assert_eq!(whole.iter().map(|name| &name.capture.observation_id).collect::<Vec<_>>(), [&second, &first]);
 }

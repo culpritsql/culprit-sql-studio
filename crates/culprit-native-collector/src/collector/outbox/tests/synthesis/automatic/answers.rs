@@ -36,15 +36,17 @@ impl Synthesizer for RealAnalysis {
     }
 
     fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
-        use culprit_synthesis::checks_synthesis::{SynthesisRequest, analyze_originals_in, replay_captures_in};
+        use culprit_synthesis::checks_synthesis::{Replay, SynthesisRequest, analyze_originals_in, replay_captures_in};
         let roster = culprit_portable_roster::builtin_roster();
         let context = input.context().iter().collect::<Vec<_>>();
         let answers = input.earlier_answers();
-        let diagnosis =
-            replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
+        let verify = SynthesisCapture::verified_original;
+        let refuse = |capture: &SynthesisCapture, why| Ok(capture.refused(why));
+        let Replay { reply: diagnosis, unusable } =
+            replay_captures_in(input.primary(), &context, input.refused(), verify, refuse, |originals, refused| {
                 let request = SynthesisRequest {
                     originals,
-                    refused: input.refused(),
+                    refused,
                     recorded_at: input.recorded_at(),
                     display: input.display(),
                     context_issues: input.derived_context_issues(),
@@ -61,7 +63,7 @@ impl Synthesizer for RealAnalysis {
             let rows = input.primary().records().to_vec();
             self.seen.lock().unwrap().push((diagnosis.incidents.clone(), answers.kept.len(), rows));
         }
-        Ok(diagnosis.into())
+        Ok(Synthesis { unusable, ..diagnosis.into() })
     }
 }
 

@@ -5,7 +5,7 @@ use super::{
     OutboxProblem, TelemetryCollection, decode, encode, problem, valid_id,
 };
 use culprit_model::{Result, locate_error};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 /// Where a capture stands in its queue. A later one is greater.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,13 +37,47 @@ pub(crate) struct ReadyEntry<D> {
     pub original: DiagnosticCaptureRef,
 }
 
+fn owner(conn: &JournalRead<'_>) -> Result<String> {
+    conn.db().query_row("SELECT id FROM metadata", [], |row| row.get(0)).map_err(failed_here!())
+}
+
+fn reference(
+    position: Position,
+    observation_id: String,
+    owner: &str,
+    manifest_sha256: String,
+    range: &str,
+) -> Result<DiagnosticCaptureRef> {
+    let range: CapturedRange = decode(range)?;
+    Ok(DiagnosticCaptureRef {
+        capture: position.identity(observation_id, owner)?,
+        manifest_sha256: manifest_sha256.into(),
+        source_scope_id: range.scope_id,
+    })
+}
+
+/// What the queue itself calls one of its finished captures.
+pub(crate) fn reference_of(conn: &JournalRead<'_>, observation_id: &str) -> Result<DiagnosticCaptureRef> {
+    let query = "SELECT epoch,sequence,manifest_sha,range_json FROM captures
+         WHERE observation_id=?1 AND manifest_sha IS NOT NULL AND range_json IS NOT NULL";
+    let (position, manifest_sha256, range): (_, String, String) = conn
+        .db()
+        .query_row(query, [observation_id], |row| {
+            Ok((Position { epoch: row.get(0)?, sequence: row.get(1)? }, row.get(2)?, row.get(3)?))
+        })
+        .optional()
+        .map_err(failed_here!())?
+        .ok_or_else(|| locate_error!(problem(OutboxProblem::MissingCapture)))?;
+    reference(position, observation_id.into(), &owner(conn)?, manifest_sha256, &range)
+}
+
 pub(crate) fn visit_ready_after<D: serde::de::DeserializeOwned>(
     tx: &CaptureTx<'_>,
     after: Position,
     limit: u32,
     mut visit: impl FnMut(ReadyEntry<D>) -> Result<()>,
 ) -> Result<()> {
-    let owner: String = tx.db().query_row("SELECT id FROM metadata", [], |row| row.get(0)).map_err(failed_here!())?;
+    let owner = owner(tx)?;
     let mut statement = tx
         .db()
         .prepare(
@@ -65,16 +99,8 @@ pub(crate) fn visit_ready_after<D: serde::de::DeserializeOwned>(
         .map_err(failed_here!())?;
     for row in rows {
         let (id, position, collection, manifest_sha256, range) = row.map_err(failed_here!())?;
-        let range: CapturedRange = decode(&range)?;
-        visit(ReadyEntry {
-            position,
-            collection: decode(&collection)?,
-            original: DiagnosticCaptureRef {
-                capture: position.identity(id, &owner)?,
-                manifest_sha256: manifest_sha256.into(),
-                source_scope_id: range.scope_id,
-            },
-        })?;
+        let original = reference(position, id, &owner, manifest_sha256, &range)?;
+        visit(ReadyEntry { position, collection: decode(&collection)?, original })?;
     }
     Ok(())
 }

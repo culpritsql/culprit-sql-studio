@@ -70,6 +70,10 @@ fn position(original: &DiagnosticCaptureRef) -> Result<Position> {
     let number = |text: &str| text.parse::<i64>().map_err(|_| locate_error!(integrity()));
     Ok(Position { epoch: number(&revision.owner_epoch)?, sequence: number(&revision.sequence)? })
 }
+/// Whether the queue saved this capture after the other one.
+pub fn is_newer(capture: &DiagnosticCaptureRef, than: &DiagnosticCaptureRef) -> Result<bool> {
+    Ok(position(capture)? > position(than)?)
+}
 fn pin_owner(key: &str) -> String {
     format!("synthesis:context-head:{key}")
 }
@@ -410,8 +414,10 @@ pub fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// Every entry of one list, the newest first. Only its name is checked here.
 pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
-    let mut query = conn.db().prepare("SELECT capture_json,source_json,collected_from,collected_until,family_key,goes_first FROM synthesis_context_heads WHERE scope_key=?1 ORDER BY epoch DESC,sequence DESC").map_err(failed_here!())?;
+    let mut query = conn.db().prepare("SELECT observation_id,capture_json,source_json,collected_from,collected_until,family_key,goes_first FROM synthesis_context_heads WHERE scope_key=?1 ORDER BY epoch DESC,sequence DESC").map_err(failed_here!())?;
     let rows = query
         .query_map([scope], |row| {
             Ok((
@@ -420,17 +426,27 @@ pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
-                row.get::<_, bool>(5)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, bool>(6)?,
             ))
         })
         .map_err(failed_here!())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(failed_here!())?;
     rows.into_iter()
-        .map(|(capture, source, from, until, family, goes_first)| {
-            Ok(ContextHead { capture: capture_journal::decode(&capture)?, source, from, until, family, goes_first })
+        .map(|(id, name, source, from, until, family, goes_first)| {
+            Ok(ContextHead { capture: name_of(conn, &id, &name)?, source, from, until, family, goes_first })
         })
         .collect()
+}
+
+/// An entry has a copy of its capture's name. If that isn't the name any more, the queue itself still knows it, so whoever
+/// reads the list can always say which capture an entry is about.
+fn name_of(conn: &JournalRead<'_>, id: &str, copy: &str) -> Result<DiagnosticCaptureRef> {
+    match capture_journal::decode::<DiagnosticCaptureRef>(copy) {
+        Ok(name) if name.is_valid() && name.capture.observation_id == id => Ok(name),
+        _ => capture_journal::selection::reference_of(conn, id),
+    }
 }
 
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {

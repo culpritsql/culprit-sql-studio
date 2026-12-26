@@ -1,7 +1,9 @@
 //! Select eligible originals and publish one bounded replay over the registered native projection.
-use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals, references::RefusedOriginal};
+use culprit_evidence::original_projection::{
+    OriginalProjection, SelectedOriginals, references::RefusedOriginal, usable,
+};
 use culprit_model::{
-    AnalysisOrigin, ComponentVersion, Result, Roster, UtcInstant,
+    AnalysisOrigin, ComponentVersion, Error, Result, Roster, UtcInstant,
     derived_diagnosis::{
         DerivedCatalogProvenance, DerivedCatalogTime, DerivedContextIssue, DerivedDiagnosisCounts,
         DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
@@ -32,7 +34,7 @@ pub struct Replayed<P: SynthesisProjection> {
 
 pub struct SynthesisRequest<'a, D: culprit_protocol::RetainedRecord> {
     pub originals: &'a [&'a OriginalProjection<'a, D>],
-    /// Those that an incident refers to and that can't be among the originals.
+    /// Those that belong to this analysis and that can't be among the originals.
     pub refused: &'a [RefusedOriginal],
     pub recorded_at: &'a str,
     pub display: &'a DerivedDisplayContext,
@@ -60,6 +62,10 @@ where
         let selection = SelectedOriginals::check(request.originals)?.with_refused(request.refused)?;
         let (judged, roster) = (selection.primary(), request.roster);
         let mut description = description(request, judged)?;
+        let lacks_one = !selection.refused().is_empty();
+        if lacks_one && !description.context_issues.contains(&DerivedContextIssue::UnavailableOriginal) {
+            description.context_issues.push(DerivedContextIssue::UnavailableOriginal);
+        }
         let projection = prepare(selection, roster)?;
         set_time(&mut description, judged.source().server_time(), projection.incidents_seen())?;
         for issue in projection.context_issues() {
@@ -197,18 +203,74 @@ fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
-/// Resolve the primary first, then its supplied context, before running any analysis.
+/// What an analysis says, and the captures that it had to go without.
+#[derive(Debug)]
+pub struct Replay<Reply> {
+    pub reply: Reply,
+    pub unusable: Vec<RefusedOriginal>,
+}
+
+/// Resolves the judged capture first, then those beside it, and analyzes them together.
+///
+/// One beside it that can't be used costs only what rests on it. Which rule it breaks doesn't matter, so no rule can be
+/// forgotten here: if the analysis fails, the capture with which it begins to fail is the one to go. `analyze` is asked
+/// again without it, and gets it among the refused ones, so that an answer can say what it misses. Only an analysis that
+/// fails with the judged capture alone fails, and one that the store or a stop ends.
 pub fn replay_captures_in<'a, Capture, Proof, Reply>(
     primary: &'a Capture,
     context: &[&'a Capture],
+    refused: &[RefusedOriginal],
     verify: impl Fn(&'a Capture) -> Result<Proof>,
-    analyze: impl FnOnce(&[&Proof]) -> Result<Reply>,
-) -> Result<Reply> {
+    refuse: impl Fn(&'a Capture, Error) -> Result<RefusedOriginal>,
+    analyze: impl Fn(&[&Proof], &[RefusedOriginal]) -> Result<Reply>,
+) -> Result<Replay<Reply>> {
     if context.len() >= MAX_SYNTHESIS_CAPTURES {
         return Err(DeliveryProblem::Capacity.error());
     }
-    let originals = std::iter::once(primary).chain(context.iter().copied()).map(verify).collect::<Result<Vec<_>>>()?;
-    analyze(&originals.iter().collect::<Vec<_>>())
+    let mut originals = vec![(primary, verify(primary)?)];
+    let mut unusable = Vec::new();
+    for &capture in context {
+        match usable(verify(capture))? {
+            Ok(proof) => originals.push((capture, proof)),
+            Err(why) => unusable.push(refuse(capture, why)?),
+        }
+    }
+    loop {
+        let missing = [refused, unusable.as_slice()].concat();
+        let first = |count: usize| {
+            let proofs = originals.iter().take(count).map(|(_, proof)| proof).collect::<Vec<_>>();
+            usable(analyze(&proofs, &missing))
+        };
+        let why = match first(originals.len())? {
+            Ok(reply) => return Ok(Replay { reply, unusable }),
+            Err(why) => why,
+        };
+        let (last, why) = begins_to_fail(originals.len(), why, |count| first(count).map(Result::err))?;
+        if last == 1 {
+            return Err(why);
+        }
+        let (capture, _) = originals.remove(last - 1);
+        unusable.push(refuse(capture, why)?);
+    }
+}
+
+/// With how many of them, the judged one first, an analysis begins to fail that fails with all of them. It halves the
+/// distance each time, because each try is a whole analysis.
+fn begins_to_fail(
+    all: usize,
+    why: Error,
+    fails_with: impl Fn(usize) -> Result<Option<Error>>,
+) -> Result<(usize, Error)> {
+    let (mut works, mut fails, mut why) = (0, all, why);
+    while fails - works > 1 {
+        // The judged one alone comes first. If that fails, no other one has to be looked at.
+        let count = if works == 0 { 1 } else { usize::midpoint(works, fails) };
+        match fails_with(count)? {
+            None => works = count,
+            Some(reason) => (fails, why) = (count, reason),
+        }
+    }
+    Ok((fails, why))
 }
 
 #[cfg(test)]

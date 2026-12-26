@@ -35,12 +35,14 @@ pub struct Synthesis {
     /// a limit was used.
     pub hours: Vec<AnalyzedHour>,
     pub refused: Vec<RefusedEvidence>,
+    /// Captures of the input that the analysis had to go without.
+    pub unusable: Vec<RefusedOriginal>,
 }
 
 /// Of an original that says nothing about an hour.
 impl From<DerivedDiagnosis> for Synthesis {
     fn from(diagnosis: DerivedDiagnosis) -> Self {
-        Self { diagnosis, hours: Vec::new(), refused: Vec::new() }
+        Self { diagnosis, hours: Vec::new(), refused: Vec::new(), unusable: Vec::new() }
     }
 }
 
@@ -117,6 +119,15 @@ impl SynthesisInput {
     }
     pub(crate) fn with_refused(self, refused: Vec<RefusedOriginal>) -> Self {
         Self { refused, ..self }
+    }
+    /// What stays of it when an analysis has found that it can't use some of the captures beside the primary.
+    pub(crate) fn without(mut self, unusable: Vec<RefusedOriginal>) -> Result<Self> {
+        for refused in unusable {
+            let at = self.context.iter().position(|capture| *capture.original() == refused.capture);
+            self.context.remove(at.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?);
+            self.refused.push(refused);
+        }
+        Ok(self)
     }
     /// What the primary refers to, or what would have explained it, and that can't be used. None of it is in the context.
     pub fn refused(&self) -> &[RefusedOriginal] {

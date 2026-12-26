@@ -124,6 +124,13 @@ fn damage(root: &Path, manifest: &CollectionManifest) {
     bytes.push(b'x');
     fs::write(path, bytes).unwrap();
 }
+/// What the queue remembers of a capture isn't what it wrote down any more.
+async fn change_entry(outbox: &Outbox, capture: &DiagnosticCaptureRef, change: &str) {
+    let change = format!("UPDATE synthesis_context_heads SET {change} WHERE observation_id=?1");
+    let id = capture.capture.observation_id.clone();
+    let changed = outbox.files.run(move || move |files| Ok(files.journal.test_conn().execute(&change, [id]).unwrap()));
+    assert_eq!(changed.await.unwrap(), 1);
+}
 pub(in crate::collector) async fn install(outbox: &mut Outbox, automatic: &AutomaticSynthesis) {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
     outbox.register_automatic_synthesis(automatic, operation.handle(), ()).await.unwrap();
@@ -175,11 +182,13 @@ impl Synthesizer for JobChangeAnalysis {
         )?;
         let roster = culprit_portable_roster::builtin_roster();
         let context = input.context().iter().collect::<Vec<_>>();
+        let verify = SynthesisCapture::verified_original;
+        let refuse = |capture: &SynthesisCapture, why| Ok(capture.refused(why));
         let mut output =
-            replay_captures_in(input.primary(), &context, SynthesisCapture::verified_original, |originals| {
+            replay_captures_in(input.primary(), &context, input.refused(), verify, refuse, |originals, refused| {
                 let request = SynthesisRequest {
                     originals,
-                    refused: input.refused(),
+                    refused,
                     recorded_at: input.recorded_at(),
                     display: input.display(),
                     context_issues: input.derived_context_issues(),
@@ -189,7 +198,8 @@ impl Synthesizer for JobChangeAnalysis {
                 };
                 analyze_originals_in(request, |selection, roster| checks.prepare(selection, roster, Default::default()))
                     .map(|replayed| replayed.diagnosis)
-            })?;
+            })?
+            .reply;
         let [row] = output.changes.as_mut_slice() else { panic!("one Timescale job event") };
         let event = &mut row.change;
         let job = event.job_execution.as_mut().expect("verified native job");
@@ -1176,6 +1186,7 @@ async fn malformed_terminal_health_cannot_be_reported_as_an_empty_healthy_queue(
 }
 
 pub(in crate::collector) mod answers;
+mod broken_entries;
 mod counter_incidents;
 mod failed_without_a_lock;
 mod failures;

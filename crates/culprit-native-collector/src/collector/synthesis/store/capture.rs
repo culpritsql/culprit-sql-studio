@@ -10,7 +10,8 @@ use crate::collector::{
     seen_waits,
     synthesis::{Kept, Synthesis, SynthesisInput, SynthesisRequest, Synthesized, Synthesizer},
 };
-use culprit_core::telemetry::*;
+use culprit_core::{machines_read_at, telemetry::*};
+use culprit_evidence::original_projection::references::RefusedOriginal;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -37,6 +38,11 @@ impl SynthesisCapture {
     }
     pub fn original(&self) -> &DiagnosticCaptureRef {
         &self.completed.capture
+    }
+    /// Why an analysis goes without this capture. It is the one that was asked for, so what it says is wrong.
+    pub fn refused(&self, why: culprit_model::Error) -> RefusedOriginal {
+        let machines_at = machines_read_at(self.source());
+        RefusedOriginal { capture: self.original().clone(), why, is_intact: true, machines_at }
     }
     pub fn records(&self) -> &[ExportedRecord] {
         &self.completed.records
@@ -166,7 +172,7 @@ impl Files {
         let input = input.with_earlier_hours(hours).with_earlier_answers(answers).with_seen_waits(seen_waits);
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
-        let Synthesis { diagnosis, hours, refused } =
+        let Synthesis { diagnosis, hours, refused, unusable } =
             culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))
                 .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.analysis")))?;
         if diagnosis.description.rules_version != rules_version
@@ -178,6 +184,7 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         read.check()?;
+        let input = input.without(unusable)?;
         let answers = answers::of(input.primary().records(), &diagnosis.incidents);
         let refused_captures = input.refused().iter().map(Into::into).collect();
         let kept = Kept { hours, answers, recorded_at: input.recorded_at().into() };
