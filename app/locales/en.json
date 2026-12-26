@@ -2716,6 +2716,7 @@
   "ui.sign_in_dialog.title": "Sign in to Microsoft Entra ID",
   "ui.sign_in_dialog.waiting": "Waiting for you to finish · code expires in {time}",
   "ui.source_acquisitions.scope": "Original capture",
+  "ui.sql_is_cut": "This is only the beginning of the SQL. The whole text is too long to show.",
   "ui.ssh.host_required": "Enter an SSH host or configuration alias",
   "ui.ssh.port_range": "The SSH port must be between 1 and 65535",
   "ui.ssh_fields.choose_identity": "Choose SSH identity file",

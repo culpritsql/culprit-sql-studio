@@ -1,3 +1,4 @@
+import { CutSqlNote } from "../../components/CutSqlNote";
 import { nativeTextPreview } from "../../components/NativeObservationFields";
 import type { DefinitionPayload } from "../../gen/DefinitionPayload";
 import { whySqlIsMissing } from "../../lib/missing-sql";
@@ -6,7 +7,7 @@ import { whySqlIsMissing } from "../../lib/missing-sql";
 export function ArchiveSql({ sql }: { sql: DefinitionPayload }) {
   if (sql.state === "available") {
     const shown = nativeTextPreview(sql.text, 2000);
-    return <pre>{shown}{sql.is_cut && !shown.endsWith("…") && "…"}</pre>;
+    return <><pre>{shown}{sql.is_cut && !shown.endsWith("…") && "…"}</pre><CutSqlNote isCut={sql.is_cut} /></>;
   }
   return <p className="muted">{whySqlIsMissing(sql.reason)}</p>;
 }

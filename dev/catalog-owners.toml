@@ -3392,6 +3392,7 @@ keys = [
   "ui.result_export.row_mismatch",
   "ui.screenshot.copied",
   "ui.source_acquisitions.scope",
+  "ui.sql_is_cut",
   "ui.waits_panel.as_usual",
   "ui.waits_panel.busy_sessions",
   "ui.waits_panel.categories_label",

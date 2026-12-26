@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, GitCompareArrows, Search, SquareArrowOutUpRight } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LookToggle, PlanHead, usePlanViewer, type PlanLook, rememberedLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { CutSqlNote } from "../components/CutSqlNote";
 import { PlanSurface } from "../components/PlanSurface";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { LastActualRun, PlanSourceToggle, type PlanSource } from "../components/ActualRun";
@@ -345,7 +346,7 @@ export default function Queries({ report }: { report: Report }) {
 }
 
 /** The statement, a few lines of it until asked for the rest. */
-function Statement({ text }: { text: string }) {
+function Statement({ text, isCut }: { text: string; isCut: boolean | undefined }) {
   const [open, setOpen] = useState(false);
   const long = text.split("\n").length > 5 || text.length > 360;
   return (
@@ -358,6 +359,7 @@ function Statement({ text }: { text: string }) {
           {open ? t("ui.queries.statement_less") : t("ui.queries.statement_more")}
         </button>
       )}
+      <CutSqlNote isCut={isCut} />
     </section>
   );
 }
@@ -501,7 +503,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
       <div className="qd-body">
         {tab === "summary" && (
           <>
-            <Statement text={query.text} />
+            <Statement text={query.text} isCut={query.text_is_cut} />
             <section>
               <QueryMetrics query={query} stated={stated} rates={honest(report)} readsLabel={t(readLabels[statementMetrics(engine).reads])} />
               <CountingNotes stated={stated} window={windowPhrase(w)} />

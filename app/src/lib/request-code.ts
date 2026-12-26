@@ -18,7 +18,12 @@ export function surroundsStatement({ phase }: RequestCode): boolean {
   return phase === "running";
 }
 
-/** The whole batch, if it was read. */
+/** The batch, if it was read. */
 export function requestCodeText({ content }: RequestCode): string | null {
   return content.kind === "batch" && content.text.state === "available" ? content.text.text : null;
+}
+
+/** Whether that is only its beginning. */
+export function requestCodeIsCut({ content }: RequestCode): boolean {
+  return content.kind === "batch" && content.text.state === "available" && content.text.is_cut === true;
 }
