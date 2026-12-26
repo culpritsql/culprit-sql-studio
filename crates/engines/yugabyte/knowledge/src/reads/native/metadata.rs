@@ -26,7 +26,7 @@ impl Metadata {
     pub fn same_source(&self, other: &Self) -> bool {
         self.same_statement_counters(other)
             && self.backend == other.backend
-            && self.probe.ash_request_ids == other.probe.ash_request_ids
+            && self.probe.ash_requests == other.probe.ash_requests
             && self.probe.global == other.probe.global
     }
     /// Whether the counters of the later read continue those of the earlier one. Each node counts for itself, also behind an

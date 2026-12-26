@@ -88,6 +88,8 @@ pub struct YsqlStorageWaitEvidence {
     pub request: YsqlStorageRequest,
     pub samples: [String; 3],
     pub transaction_conflict: bool,
+    /// `None` if the server didn't say it, or if several processes ran the request.
+    pub process: Option<u32>,
 }
 
 impl YsqlStorageWaitEvidence {
@@ -117,6 +119,9 @@ impl YsqlStorageWaitEvidence {
             ("middle-sample".into(), self.samples[1].clone()),
             ("last-sample".into(), self.samples[2].clone()),
         ]);
+        if let Some(process) = self.process {
+            properties.insert("process".into(), process.to_string());
+        }
         if self.transaction_conflict {
             properties.insert("coincident-tserver-event".into(), "ConflictResolution_WaitOnConflictingTxns".into());
         }
@@ -167,6 +172,7 @@ impl YsqlStorageWaitEvidence {
                 fields.get("last-sample")?.clone(),
             ],
             transaction_conflict: fields.contains_key("coincident-tserver-event"),
+            process: fields.get("process").map(|process| process.parse()).transpose().ok()?,
         };
         let from = fields.get("requested-start")?;
         let until = fields.get("requested-end")?;
@@ -205,6 +211,7 @@ pub struct RequestWaits {
 struct RequestSamples {
     operations: BTreeMap<YsqlStorageOperation, std::collections::BTreeSet<String>>,
     conflicts: std::collections::BTreeSet<String>,
+    processes: std::collections::BTreeSet<Option<u32>>,
 }
 
 impl RequestWaits {
@@ -224,7 +231,10 @@ impl RequestWaits {
         let at = row.at.as_str();
         let samples = self.requests.entry((query.into(), request.clone())).or_default();
         match operation {
-            Some(operation) => samples.operations.entry(operation).or_default().insert(at.into()),
+            Some(operation) => {
+                samples.processes.insert(row.process);
+                samples.operations.entry(operation).or_default().insert(at.into())
+            }
             None => samples.conflicts.insert(at.into()),
         };
     }
@@ -232,6 +242,8 @@ impl RequestWaits {
     pub fn observations(self, node: &str, database_oid: u32, from: &str, until: &str) -> Vec<NativeCounterSet> {
         let mut records = vec![];
         for ((query_id, request_id), samples) in self.requests {
+            let mut processes = samples.processes.into_iter();
+            let process = processes.next().flatten().filter(|_| processes.next().is_none());
             for (operation, times) in samples.operations {
                 let request = YsqlStorageRequest {
                     node: node.into(),
@@ -243,7 +255,8 @@ impl RequestWaits {
                 // Record exactly which three instants corroborate a conflict. A coincident sample from a
                 // different request, or parallel tasks at one instant, cannot strengthen the explanation.
                 let evidence = |times, transaction_conflict| {
-                    YsqlStorageWaitEvidence { request: request.clone(), samples: times, transaction_conflict }
+                    let request = request.clone();
+                    YsqlStorageWaitEvidence { request, samples: times, transaction_conflict, process }
                         .counters(from, until)
                 };
                 let confirmed = witness(times.intersection(&samples.conflicts)).and_then(|ticks| evidence(ticks, true));
@@ -272,13 +285,13 @@ mod tests {
     const OTHER: &str = "77777777-1111-2222-3333-444444444444";
     const TICKS: [&str; 3] = ["2026-11-28T12:00:01Z", "2026-11-28T12:00:04Z", "2026-11-28T12:00:07Z"];
 
-    fn sample(waits: &mut RequestWaits, root: &str, query: &str, origin: &str, at: &str, conflict: bool) {
+    fn row(root: &str, query: &str, origin: &str, at: &str, conflict: bool) -> ActivityRow {
         let (component, kind, event) = if conflict {
             ("TServer", "Lock", "ConflictResolution_WaitOnConflictingTxns")
         } else {
             ("YSQL", "RPCWait", "TableWrite")
         };
-        let row = ActivityRow {
+        ActivityRow {
             at: culprit_model::UtcInstant::parse(at).unwrap(),
             query: Some(query.parse().unwrap()),
             node: NodeId::parse(NODE).unwrap(),
@@ -288,8 +301,12 @@ mod tests {
             weight: 1.0,
             root_request: Some(root.into()),
             origin_node: Some(NodeId::parse(origin).unwrap()),
-        };
-        waits.observe(query, &row);
+            process: Some(if conflict { 0 } else { 4711 }),
+        }
+    }
+
+    fn sample(waits: &mut RequestWaits, root: &str, query: &str, origin: &str, at: &str, conflict: bool) {
+        waits.observe(query, &row(root, query, origin, at, conflict));
     }
 
     #[test]

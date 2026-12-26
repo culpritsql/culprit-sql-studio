@@ -17,7 +17,7 @@ pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> R
     let rows = read.limit.max_snapshot_rows;
     let visibility = server.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let window = Window::from_epoch_seconds(0.0, 1.0)?;
-    let requests = server.ash_request_ids;
+    let requests = server.ash_requests;
     Ok(vec![
         docdb::database_counters_sql(server.oid),
         crate::probe::nodes_sql(),

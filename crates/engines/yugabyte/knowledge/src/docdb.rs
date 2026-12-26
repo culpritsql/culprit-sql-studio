@@ -8,7 +8,7 @@ use culprit_yugabyte_portable::reports::TerminationReason;
 
 mod decode;
 
-use crate::probe::{ALL_STATS, timestamp};
+use crate::probe::{ALL_STATS, AshRequests, timestamp};
 const MAX_NODES: u32 = 1_000;
 const MAX_ACTIVITY: u32 = 10_000;
 const MAX_HISTORY: u32 = 1_000;
@@ -98,6 +98,8 @@ pub struct ActivityRow {
     pub weight: f64,
     pub root_request: Option<String>,
     pub origin_node: Option<NodeId>,
+    /// The number of the process that runs the request.
+    pub process: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -318,7 +320,7 @@ pub fn activity_sql(
     visibility: Visibility,
     database_oid: u32,
     window: &Window,
-    request_ids: bool,
+    requests: AshRequests,
     limit: u32,
 ) -> (String, Vec<String>) {
     let mut params = vec![window.start.to_string(), window.end.to_string()];
@@ -329,10 +331,14 @@ pub fn activity_sql(
             (
                 "pg_catalog.yb_active_session_history(to_timestamp((($1::text[])[1])::float8),to_timestamp((($1::text[])[2])::float8))",
                 "(($1::text[])[3])::text",
-                if request_ids {
-                    ",root_request_id::text AS root_request,top_level_node_id::text AS origin_node"
-                } else {
-                    ""
+                match requests {
+                    AshRequests::Unknown => "",
+                    AshRequests::Named => {
+                        ",root_request_id::text AS root_request,top_level_node_id::text AS origin_node"
+                    }
+                    AshRequests::WithSession => {
+                        ",root_request_id::text AS root_request,top_level_node_id::text AS origin_node,pid::text AS process"
+                    }
                 },
             )
         }
@@ -444,18 +450,32 @@ mod tests {
         let end = start + 90.0 * 86_400.0;
         let window = Window::from_epoch_seconds(start, end).unwrap();
         assert!(Window::from_epoch_seconds(start - 1.0, end).is_err());
-        let (local, local_params) =
-            activity_sql(Population::Local(None), Visibility::OwnRole(8), 42, &window, true, 10_000);
+        let (local, local_params) = activity_sql(
+            Population::Local(None),
+            Visibility::OwnRole(8),
+            42,
+            &window,
+            AshRequests::WithSession,
+            10_000,
+        );
         assert!(local.contains(
             "yb_active_session_history(to_timestamp((($1::text[])[1])::float8),to_timestamp((($1::text[])[2])::float8))"
         ));
         assert!(local.contains("sample_time<to_timestamp((($1::text[])[2])::float8) AND ysql_userid=8"));
-        assert!(local.contains("top_level_node_id") && local.ends_with("LIMIT 10001"));
+        assert!(
+            local.contains("top_level_node_id")
+                && local.contains("pid::text AS process")
+                && local.ends_with("LIMIT 10001")
+        );
+        for (requests, named) in [(AshRequests::Unknown, false), (AshRequests::Named, true)] {
+            let (older, _) = activity_sql(Population::Local(None), Visibility::OwnRole(8), 42, &window, requests, 10);
+            assert_eq!((older.contains("root_request_id"), older.contains("pid")), (named, false));
+        }
         assert_eq!(local_params, [start.to_string(), end.to_string(), "unknown".to_owned()]);
         let (cluster, cluster_params) =
-            activity_sql(Population::Cluster, Visibility::AllStatistics, 42, &window, true, 10_000);
+            activity_sql(Population::Cluster, Visibility::AllStatistics, 42, &window, AshRequests::WithSession, 10_000);
         assert!(cluster.contains(r#"pg_catalog."gv$yb_active_session_history""#));
-        assert!(!cluster.contains("root_request_id"));
+        assert!(!cluster.contains("root_request_id") && !cluster.contains("pid"));
         assert_eq!(cluster_params, [start.to_string(), end.to_string()]);
         let (ended, ended_params) =
             terminations_sql(Population::Local(None), Visibility::OwnRole(8), &window, 1000).unwrap();

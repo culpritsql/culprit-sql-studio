@@ -7,7 +7,7 @@ const NODE: &str = "0123456789abcdef0123456789abcdef";
 fn metadata() -> Metadata {
     Metadata {
         probe: Probe {
-            ash_request_ids: true,
+            ash_requests: crate::probe::AshRequests::WithSession,
             now: "2026-11-16T10:00:00Z".into(),
             started: Some("2026-11-15T00:00:00Z".into()),
             version: "2025.2.0.0".into(),
@@ -236,8 +236,11 @@ fn a_later_read_continues_the_counters_of_the_same_node_and_a_recheck_also_needs
         (before.same_statement_counters(&later), before.same_source(&later))
     };
     assert_eq!(after(|_| {}), (true, true));
-    let of_the_session: [Change; 3] =
-        [|later| later.backend = 43, |later| later.probe.ash_request_ids = false, |later| later.probe.global = true];
+    let of_the_session: [Change; 3] = [
+        |later| later.backend = 43,
+        |later| later.probe.ash_requests = crate::probe::AshRequests::Named,
+        |later| later.probe.global = true,
+    ];
     let of_the_counters: [Change; 11] = [
         |later| later.database.database = "other".into(),
         |later| later.node = "11111111111111111111111111111111".into(),

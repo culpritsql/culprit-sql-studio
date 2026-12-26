@@ -1,4 +1,5 @@
 //! Native task samples have weights, not elapsed durations. Never mix these with PGSS or exclusive wait timings.
+use crate::probe::AshRequests;
 use crate::reads::{global, probe::Probe};
 use crate::{
     DocdbRead, YugabyteRow,
@@ -77,9 +78,9 @@ async fn read_history(
     let population = if probe.global { Population::Cluster } else { Population::Local(local_node.as_ref()) };
     let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let bounds = Window::from_epoch_seconds(start, end)?;
-    let collect_requests = include_requests && probe.ash_request_ids && !probe.global && probe.node.is_some();
+    let requests = if include_requests { requests_of(probe) } else { AshRequests::Unknown };
     let mut request_waits = RequestWaits::default();
-    let (sql, params) = activity_sql(population, visibility, probe.oid, &bounds, collect_requests, limit as u32);
+    let (sql, params) = activity_sql(population, visibility, probe.oid, &bounds, requests, limit as u32);
     let rows = session.query_array_rows(&sql, ArrayParameter::Text(params), limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
@@ -110,7 +111,7 @@ async fn read_history(
                 None
             }
         };
-        if collect_requests && let Some(query) = query.as_deref() {
+        if let Some(query) = query.as_deref() {
             request_waits.observe(query, &sample);
         }
         first = first.into_iter().chain([sample.at.clone()]).min();
@@ -206,6 +207,11 @@ async fn read_history(
     Ok(AshReading { history, storage_waits })
 }
 
+/// Only the samples of a known node can be told apart by request, because each node records its own.
+fn requests_of(probe: &Probe) -> AshRequests {
+    if probe.global || probe.node.is_none() { AshRequests::Unknown } else { probe.ash_requests }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +253,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn requests_are_followed_only_in_the_samples_of_a_known_node() {
+        let known = Probe { node: Some("b".repeat(32)), ash_requests: AshRequests::WithSession, ..probe_fixture() };
+        assert_eq!(requests_of(&known), AshRequests::WithSession);
+        assert_eq!(requests_of(&Probe { global: true, ..known.clone() }), AshRequests::Unknown);
+        assert_eq!(requests_of(&Probe { node: None, ..known }), AshRequests::Unknown);
+    }
+
     fn probe_fixture() -> Probe {
         Probe {
             now: "2026-11-15T10:00:00Z".into(),
@@ -263,7 +277,7 @@ mod tests {
             statement_info: false,
             metrics: false,
             rpc_metrics: false,
-            ash_request_ids: false,
+            ash_requests: crate::probe::AshRequests::Unknown,
             statement_role: None,
         }
     }

@@ -6,7 +6,7 @@ use crate::{
     docdb::clock_sql,
     family::{activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql},
     paged_capture::PageRead,
-    probe::{decode_probe, nodes_sql},
+    probe::{AshRequests, decode_probe, nodes_sql},
     reads::{
         fixture::{BACKEND, NODE, NOW, REQUEST, probe, row},
         fixture_owner,
@@ -119,6 +119,7 @@ fn servers() -> [Row; 3] {
         probe(&[
             schema,
             ("ash_request_ids", Some("t")),
+            ("ash_sessions", Some("t")),
             ("metrics", Some("on")),
             ("rpc_metrics", Some("on")),
             ("statement_info", Some("t")),
@@ -216,6 +217,17 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
         }
         assert!(stopped.len() < servers().len(), "{} finishes on no server: {stopped:?}", read.id);
     }
+}
+
+#[test]
+fn a_probe_knows_what_the_samples_of_this_server_say_about_a_request() {
+    let known = |requests: &'static str, sessions: &'static str| {
+        let server = probe(&[("ash_request_ids", Some(requests)), ("ash_sessions", Some(sessions))]);
+        decode_probe(&server, Some(NODE.into())).unwrap().ash_requests
+    };
+    assert_eq!(known("t", "t"), AshRequests::WithSession);
+    assert_eq!(known("t", "f"), AshRequests::Named);
+    assert_eq!(known("f", "t"), AshRequests::Unknown);
 }
 
 #[test]
