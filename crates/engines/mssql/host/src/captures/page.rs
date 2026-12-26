@@ -50,7 +50,7 @@ fn selected_page(request: &CollectionRequest) -> Option<PageSelection<'_, Activi
             target.page_target(*dataset)
         }
         Some(SnapshotInput::Focused { focus, partition }) => {
-            PageSelection::population_target(*dataset, Some((focus, partition.as_ref())))
+            PageSelection::population_target(*dataset, Some((focus, partition.as_deref())))
         }
         None => PageSelection::population_target(*dataset, None),
         _ => None,

@@ -66,7 +66,7 @@ fn schema_qualified_matching_and_grammar_unquoting_respect_schemas() {
     let (server, table, workload) = statement_fixture();
     let query = &workload.queries[0];
     let tables = [table];
-    let snap = RefineSnapshot::new(&server, &tables, &[], &[], None, "", Some(&workload), &[]);
+    let snap = RefineSnapshot::new(&server, &tables, &[], &[], "", Some(&workload), &[]);
     let index = TableCatalogIndex::build(snap.tables, &DOUBLE_GRAMMAR);
     assert!(snap.statements.is_history(query));
     let gone = |table: &str| {
@@ -202,7 +202,7 @@ fn ambiguous_tables_are_neither_unique_write_targets_nor_absent_tables() {
     let mut other = table.clone();
     other.schema = "archive".into();
     let tables = [table, other];
-    let snapshot = RefineSnapshot::new(&server, &tables, &[], &[], None, "", Some(&workload), &[]);
+    let snapshot = RefineSnapshot::new(&server, &tables, &[], &[], "", Some(&workload), &[]);
     let index = TableCatalogIndex::build(&tables, &DOUBLE_GRAMMAR);
     assert_eq!(index.find_target("orders", &DOUBLE_GRAMMAR), None);
     assert_eq!(index.find_target("public.orders", &DOUBLE_GRAMMAR), Some(0));
@@ -221,7 +221,7 @@ fn refinement_positions_preserve_unique_queries_and_reject_ambiguous_or_missing_
     let mut third = workload.queries[0].clone();
     third.id = "q2".into();
     workload.queries.push(third);
-    let snapshot: RefineSnapshot = RefineSnapshot::new(&server, &[], &[], &[], None, "", Some(&workload), &[]);
+    let snapshot: RefineSnapshot = RefineSnapshot::new(&server, &[], &[], &[], "", Some(&workload), &[]);
     assert!(!snapshot.statements.is_indexed());
     assert!(snapshot.statements.position("q1").is_none());
     assert!(snapshot.statements.is_indexed());
@@ -266,7 +266,7 @@ fn query_finding() -> Finding<FindingFacts> {
 #[test]
 fn a_merged_finding_keeps_the_later_run_however_the_two_times_are_spelled() {
     let (server, _, workload) = statement_fixture();
-    let snapshot: RefineSnapshot = RefineSnapshot::new(&server, &[], &[], &[], None, "", Some(&workload), &[]);
+    let snapshot: RefineSnapshot = RefineSnapshot::new(&server, &[], &[], &[], "", Some(&workload), &[]);
     let [earlier, later] = ["2026-10-11T10:00:05Z", "2026-10-11T10:00:05.250Z"]
         .map(|at| Finding { last_seen: Some(culprit_model::UtcInstant::parse(at).unwrap()), ..query_finding() });
     for mut findings in [[earlier.clone(), later.clone()], [later, earlier]] {
@@ -318,7 +318,7 @@ fn creates_something_enforces_token_cap_before_unbounded_allocation() {
         missing: Vec::new(),
     };
     let empty: RefineSnapshot<'_, PortablePlan, (), (), (), TableStat> =
-        RefineSnapshot::new(&server, &[], &[], &[], None, "", None, &[]);
+        RefineSnapshot::new(&server, &[], &[], &[], "", None, &[]);
     let index = super::TableCatalogIndex::build(empty.tables, &DOUBLE_GRAMMAR);
     assert_eq!(
         index.missing_relation(

@@ -136,7 +136,7 @@ fn selected_subject(id: &str, kind: RecipeSubject, selection: &mut CollectionSel
             panic!("a shared follow-up needs the original instance member")
         };
         assert_eq!(resource.kind, expected, "{id}");
-        *partition = Some(original.clone());
+        *partition = Some(Box::new(original.clone()));
         CollectionSubject::Shared { resource: resource.clone() }
     } else {
         subject(kind)

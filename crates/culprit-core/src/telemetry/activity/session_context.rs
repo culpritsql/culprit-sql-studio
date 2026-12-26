@@ -11,7 +11,6 @@ culprit_knowledge_roster::engine_sessions! {
     #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
     #[ts(export)]
     #[derive(culprit_model::EngineOwners)]
-    #[expect(clippy::large_enum_variant, reason = "a session holds it in a box of its own")]
     pub enum SessionNativeContext
 }
 

@@ -80,7 +80,7 @@ impl RecipeSelector {
                 SnapshotInput::Target(target) => target.selection_recipe_kind(*dataset).map(Self::Focused),
                 SnapshotInput::After(_) => Some(Self::Collection(selection.collection())),
                 SnapshotInput::Focused { focus, partition } => {
-                    super::FocusedSnapshot::bind(*dataset, focus, partition.as_ref())
+                    super::FocusedSnapshot::bind(*dataset, focus, partition.as_deref())
                         .map(|selection| Self::Focused(selection.recipe()))
                 }
             },

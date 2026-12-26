@@ -73,11 +73,11 @@ pub(super) fn core_snapshot<'a>(
         &snapshot.tables,
         snapshot.indexes.iter().map(|index| &index.base),
         &snapshot.columns,
-        sizes_before,
         snapshot.taken_at.as_str(),
         snapshot.workload.as_ref(),
         &snapshot.sources,
     )
+    .grown_since(sizes_before)
 }
 
 type SnapshotRefinement<'a> = RefineContext<

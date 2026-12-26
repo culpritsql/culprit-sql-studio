@@ -125,7 +125,7 @@ fn record_using(
         },
         key,
         idle,
-        scope: presence.scope.clone(),
+        scope: presence.scope,
         state: text(row, "state")?,
         database: optional_text(row, "session_database")?,
         statement_maintenance: command

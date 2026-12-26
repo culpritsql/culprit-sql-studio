@@ -114,7 +114,8 @@ pub(in crate::telemetry::held::tests) async fn population(read: &CaptureRead, se
             let pages = server.answering(database_pages(server, 1, Waiting::Request));
             let mut lookup = wait_lookup(&earlier(pages, PagePopulation::Database).await);
             lookup.resource.native.id = TEMPDB_PAGE.into();
-            let request = PagePopulation::Focused { lookup: Box::new(lookup), shared: Some(instance(server).await) };
+            let request =
+                PagePopulation::Focused { lookup: Box::new(lookup), shared: Some(Box::new(instance(server).await)) };
             let answers = server.answering(tempdb_page(server, Waiting::Request));
             captures.push(capture(read, request, answers, sources).await);
         }

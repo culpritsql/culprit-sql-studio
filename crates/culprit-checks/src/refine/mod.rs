@@ -377,11 +377,11 @@ impl<'a> RefineSnapshot<'a> {
             &fields.tables,
             &fields.indexes,
             &fields.columns,
-            fields.sizes_before.as_ref(),
             fields.taken_at.as_str(),
             fields.workload.as_ref(),
             &fields.sources,
         )
+        .grown_since(fields.sizes_before.as_ref())
     }
 }
 
@@ -394,7 +394,6 @@ impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W,
         tables: &'a [Tb],
         indexes: impl IntoIterator<Item = &'a IndexStat>,
         columns: &'a [ColumnInfo],
-        sizes_before: Option<&'a SizeBaseline>,
         taken_at: &'a str,
         workload: Option<&'a Workload<P, C, V, W>>,
         sources: &[culprit_model::SourceOutcome],
@@ -405,10 +404,15 @@ impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W,
             tables,
             invalid_indexes: invalid.collect(),
             columns,
-            sizes_before,
+            sizes_before: None,
             taken_at,
             statements: RecordedStatements::new(workload, sources),
         }
+    }
+
+    /// The sizes of an earlier read. Without one, no rule can say that a table has grown.
+    pub fn grown_since(self, sizes_before: Option<&'a SizeBaseline>) -> Self {
+        Self { sizes_before, ..self }
     }
 
     fn complete_queries(&self, finding: &impl RefinableFinding) -> LinkedQueries<'a, QueryStat<P, C, V, W>> {

@@ -18,7 +18,7 @@ pub enum SnapshotInput<Row, Target> {
         focus: SnapshotSelectionFocus<Row>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        partition: Option<SourcePartition>,
+        partition: Option<Box<SourcePartition>>,
     },
     Target(Box<Target>),
     /// Go on with a catalog behind the last row of an earlier capture, as [`culprit_model::coverage::CatalogPart`]
@@ -46,7 +46,9 @@ impl<'a, Row, Target> Selected<'a, Row, Target> {
         match input {
             None => Self::Everything,
             Some(SnapshotInput::Source(source)) => Self::Source(source),
-            Some(SnapshotInput::Focused { focus, partition }) => Self::Focused { focus, partition: partition.as_ref() },
+            Some(SnapshotInput::Focused { focus, partition }) => {
+                Self::Focused { focus, partition: partition.as_deref() }
+            }
             Some(SnapshotInput::Target(target)) => Self::Target(target),
             Some(SnapshotInput::After(row)) => Self::After(row),
         }
@@ -165,7 +167,7 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
         focus: SnapshotSelectionFocus<Row>,
         partition: Option<SourcePartition>,
     ) -> Self {
-        Self::Snapshot { dataset, input: Some(SnapshotInput::Focused { focus, partition }) }
+        Self::Snapshot { dataset, input: Some(SnapshotInput::Focused { focus, partition: partition.map(Box::new) }) }
     }
 
     pub fn focused_request_snapshot(
@@ -212,7 +214,7 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
 
     pub fn shared_partition(&self) -> Option<&SourcePartition> {
         match self {
-            Self::Snapshot { input: Some(SnapshotInput::Focused { partition, .. }), .. } => partition.as_ref(),
+            Self::Snapshot { input: Some(SnapshotInput::Focused { partition, .. }), .. } => partition.as_deref(),
             _ => None,
         }
     }

@@ -356,7 +356,7 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
                 else {
                     panic!()
                 };
-                *partition = SourcePartition::InstanceLocal {
+                **partition = SourcePartition::InstanceLocal {
                     member: Some(shared.member.clone()),
                     epoch: Some("other-epoch".into()),
                 };

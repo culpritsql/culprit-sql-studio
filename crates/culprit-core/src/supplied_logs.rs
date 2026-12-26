@@ -64,7 +64,8 @@ impl FollowedLog {
         &self.input.engine
     }
 
-    pub fn format(self) -> &'static str {
+    /// What the configuration of a collector calls the format.
+    pub fn option(self) -> &'static str {
         self.input.names.option
     }
 

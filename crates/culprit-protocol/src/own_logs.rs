@@ -17,12 +17,15 @@ pub trait OwnLogs<Job: 'static>: OwnFailures + 'static {
     const FORMATS: &'static [LogFormat<Self, Job>];
 }
 
+/// Reads the next page of a log that the server still writes.
+pub type Follow<Own> = fn(&LogPage<'_>) -> Result<PageRows<Own>>;
+
 /// One format of an engine's log, and how the engine reads it.
 pub struct LogFormat<Own: OwnFailures, Job> {
     pub names: LogNames,
     pub read: fn(&SuppliedLog<'_>) -> LogRecords<Vec<Own::Event>, Job>,
-    /// Reads the next page of a log that the server still writes. `None` for a format that can only be read whole.
-    pub follow: Option<fn(&LogPage<'_>) -> Result<PageRows<Own>>>,
+    /// `None` for a format that can only be read whole.
+    pub follow: Option<Follow<Own>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

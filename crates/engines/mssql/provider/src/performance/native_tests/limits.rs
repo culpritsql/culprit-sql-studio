@@ -180,7 +180,7 @@ fn record_limit_requests(receipt: &mut Value, case: Case, stop: Option<Collectio
 }
 
 enum CancellationAttempt {
-    Completed(Result<PerformanceRead>),
+    Completed(Result<Box<PerformanceRead>>),
     ExactTemplateObserved,
     ObservationDeadline,
     CaseCancelled,
@@ -195,7 +195,7 @@ async fn caller_cancellation(
     let watch = reader.watch_template(&digest(counter_query(CounterRead::Shared).as_bytes()))?;
     let attempt = tokio::select! {
         result = watch.until_active(read(&mut reader, MAX_COUNTERS)) => match result {
-            Some(result) => CancellationAttempt::Completed(result),
+            Some(result) => CancellationAttempt::Completed(result.map(Box::new)),
             None => CancellationAttempt::ExactTemplateObserved,
         },
         _ = cancellation.cancelled() => CancellationAttempt::CaseCancelled,

@@ -22,7 +22,7 @@ struct Names<'a> {
 
 impl Decoder {
     pub fn named(engine: &EngineId, format: &str) -> Option<Self> {
-        FollowedLog::all().find(|log| log.engine() == engine && log.format() == format).map(Self)
+        FollowedLog::all().find(|log| log.engine() == engine && log.option() == format).map(Self)
     }
 
     pub(super) fn engine(self) -> &'static EngineId {
@@ -34,7 +34,7 @@ impl Decoder {
     }
 
     fn names(self) -> Names<'static> {
-        Names { engine: Cow::Borrowed(self.0.engine()), format: self.0.format().into() }
+        Names { engine: Cow::Borrowed(self.0.engine()), format: self.0.option().into() }
     }
 }
 

@@ -106,7 +106,7 @@ pub enum PagePopulation {
     Database,
     SharedTempdb(SharedResourceIdentity),
     Paired { original: Box<NativeReadContext>, requests: Vec<ActivityRequestSelector> },
-    Focused { lookup: Box<PageWaitLookup>, shared: Option<(SharedResourceIdentity, SourcePartition)> },
+    Focused { lookup: Box<PageWaitLookup>, shared: Option<Box<(SharedResourceIdentity, SourcePartition)>> },
 }
 
 impl PagePopulation {
@@ -159,7 +159,7 @@ impl PagePopulation {
             (CollectionSubject::Shared { resource }, Some(partition))
                 if resource.kind == culprit_model::SharedResourceKind::Instance =>
             {
-                Some((resource.clone(), partition.clone()))
+                Some(Box::new((resource.clone(), partition.clone())))
             }
             _ => return Err(invalid_data()),
         };
@@ -630,8 +630,8 @@ mod tests {
         .unwrap();
         assert!(matches!(
             focused_shared,
-            PagePopulation::Focused { ref lookup, shared: Some((ref resource, ref partition)) }
-                if lookup.wait_type == "PAGELATCH_EX" && resource == &instance && partition == &shared_partition
+            PagePopulation::Focused { ref lookup, shared: Some(ref shared) }
+                if lookup.wait_type == "PAGELATCH_EX" && **shared == (instance.clone(), shared_partition.clone())
         ));
         assert!(
             PagePopulation::focused_with(

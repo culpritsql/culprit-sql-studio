@@ -166,7 +166,7 @@ fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<D, 
                 && D::permits_settings_source(source, subject)
         }
         Some(SnapshotInput::Focused { focus, partition }) => {
-            return D::validate_focus(dataset, focus, partition.as_ref(), subject);
+            return D::validate_focus(dataset, focus, partition.as_deref(), subject);
         }
         Some(SnapshotInput::Target(target)) => target.is_valid_snapshot_selection(subject, dataset),
         Some(SnapshotInput::After(row)) => {

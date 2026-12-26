@@ -189,7 +189,7 @@ impl DiagnosticFocus {
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::Native(dataset),
                 input: Some(SnapshotInput::Focused { focus, partition }),
-            } => EngineFocus::of_request(*dataset, focus, partition.as_ref()).map(Self::Engine),
+            } => EngineFocus::of_request(*dataset, focus, partition.as_deref()).map(Self::Engine),
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),

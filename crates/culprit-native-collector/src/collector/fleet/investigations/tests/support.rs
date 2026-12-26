@@ -615,7 +615,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     frame = knows_no_text(frame, waiters.as_ref());
                     let CollectionSubject::Shared { resource } = &request.subject else { panic!() };
                     frame.source.target = CollectionTarget::Shared(resource.clone());
-                    frame.source.partition = partition.clone();
+                    frame.source.partition = partition.as_ref().clone();
                     frame
                 }
                 _ => panic!("runtime fixture only implements its declared activity and focused routes"),

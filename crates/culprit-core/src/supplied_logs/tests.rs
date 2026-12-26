@@ -44,6 +44,6 @@ fn every_log_that_can_be_followed_reads_a_page_without_a_record() {
     assert!(FollowedLog::all().next().is_some());
     for log in FollowedLog::all() {
         let read = log.read(&page, "native-failures").unwrap();
-        assert_eq!((read.records.len(), read.bytes), (0, 0), "{} {}", log.engine(), log.format());
+        assert_eq!((read.records.len(), read.bytes), (0, 0), "{} {}", log.engine(), log.option());
     }
 }

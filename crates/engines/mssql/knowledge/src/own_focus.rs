@@ -224,7 +224,7 @@ where
             return None;
         }
         let of = |fact| SnapshotInput::Target(Box::new(target(fact)));
-        let about = |focus| SnapshotInput::Focused { focus, partition: partition.cloned() };
+        let about = |focus| SnapshotInput::Focused { focus, partition: partition.cloned().map(Box::new) };
         let input = match self {
             Self::PageWait { focus, waiters } => {
                 about(SnapshotSelectionFocus::Wait { focus: focus.clone(), waiters: waiters.clone() })

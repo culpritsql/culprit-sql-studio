@@ -88,7 +88,7 @@ impl Roster {
             actors.push((place(matters, None, None), Actor { session, request: None, scope }));
         }
         let in_scope = actors.len();
-        actors.sort_by(|(one, _), (other, _)| one.cmp(other));
+        actors.sort_by_key(|(place, _)| *place);
         actors.truncate(most);
         let counted = CountedSessions {
             // A request can wait for another reason than a lock, so that kind has no count of its own.
