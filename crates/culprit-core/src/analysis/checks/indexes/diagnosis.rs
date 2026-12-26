@@ -33,24 +33,18 @@ pub(crate) fn catalog_review<'a>(
     )
 }
 
-pub(crate) fn counter_reading(
+pub(crate) fn index_usage_reading(
     snapshot: &Snapshot,
     access: EngineAccess,
 ) -> culprit_check_kit::counter_period::CounterWindow {
-    culprit_check_kit::counter_period::CounterWindow::observed(
+    let window = culprit_check_kit::counter_period::CounterWindow::observed(
         &snapshot.server,
         snapshot.workload.as_ref(),
         snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
         &snapshot.taken_at,
         access.profile(),
-    )
-}
-
-pub(crate) fn index_usage_reading(
-    snapshot: &Snapshot,
-    access: EngineAccess,
-) -> culprit_check_kit::counter_period::CounterWindow {
-    counter_reading(snapshot, access).of_index_usage(usage(snapshot, access.profile()).watched_days)
+    );
+    window.of_index_usage(usage(snapshot, access.profile()).watched_days)
 }
 
 pub(crate) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {

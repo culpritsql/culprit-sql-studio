@@ -39,7 +39,7 @@ pub(crate) fn candidates(
         uptime_hours,
         tuning,
         columns: &fields.columns,
-        reading: CounterWindow::observed(
+        requests: CounterWindow::observed(
             &fields.server,
             workload,
             uptime_hours,
@@ -63,7 +63,8 @@ struct Advisor<'a, 'i> {
     uptime_hours: Option<f64>,
     tuning: Option<&'a TuningAdvice>,
     columns: &'a [ColumnInfo],
-    reading: CounterWindow,
+    /// The requests have counters of their own. What an index costs is counted by the catalog's.
+    requests: CounterWindow,
     findings: &'a CatalogLinks<'a>,
 }
 
@@ -81,14 +82,7 @@ impl Advisor<'_, '_> {
             return None;
         }
         let omissions = trim_includes(&mut candidate, self.columns, table);
-        let writes = IndexWriteCost::measure(
-            &candidate.schema,
-            &candidate.table,
-            self.reading,
-            self.inputs.catalog.covers_week(),
-            Some(table),
-            indexes.clone(),
-        );
+        let writes = self.inputs.catalog.write_cost(&candidate.schema, &candidate.table);
         let (writes_per_day, write_cost) = IndexWriteCost::advice(writes.as_ref());
         let remedy = match filter {
             Some(filter) => {
@@ -113,7 +107,7 @@ impl Advisor<'_, '_> {
         };
         let evidence = Evidence {
             queries: linked.iter().map(|q| advice_query(self.workload, q)).collect(),
-            since: self.reading.period.say(),
+            since: self.requests.period.say(),
             table_rows: table.rows,
             writes_per_day,
             write_cost,

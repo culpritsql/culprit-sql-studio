@@ -177,7 +177,7 @@ pub(crate) fn index_write_cost(
     IndexWriteCost::measure(
         schema,
         table,
-        diagnosis::counter_reading(snapshot, access),
+        diagnosis::index_usage_reading(snapshot, access),
         diagnosis::usage(snapshot, access.profile()).covers_week(),
         snapshot.table(schema, table).map(|row| &row.base),
         snapshot.indexes.iter().map(|row| &row.base),

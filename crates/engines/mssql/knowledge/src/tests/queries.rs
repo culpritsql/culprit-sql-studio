@@ -180,12 +180,11 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
         self.remedy(shape, linked, policies)
     }
 
-    fn covers_week(&self) -> bool {
-        true
-    }
-
-    fn new_index_cost(&self, _: &str, _: &str) -> Option<String> {
-        None
+    /// This catalog counted the writes of a table for one day only.
+    fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
+        let row = self.0.base().table(schema, table).filter(|row| row.inserts > Some(0.0))?;
+        let window = CounterWindow { days: Some(1.0), ..self.reading() };
+        IndexWriteCost::measure(schema, table, window, false, Some(row), std::iter::empty())
     }
 }
 

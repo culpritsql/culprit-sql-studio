@@ -1,11 +1,12 @@
 //! Which statements ask for an index that the optimizer wants, and which of them may prove that a filter applies.
 
 use culprit_check_kit::{
+    index_findings::links::CatalogLinks,
     statement_handle::admitted_plans,
     test_support::{FixtureScan, plan_of, profile, step},
 };
 use culprit_model::{
-    CheckPlans, REDACTED_PLACEHOLDER, Roster, SqlIdent,
+    CheckPlans, REDACTED_PLACEHOLDER, ResolvedServer, Roster, SqlIdent,
     catalog::{IndexFilterFacts, IndexStat, MissingIndex},
     plan::{NodeKind, PlanIndexHint, PortablePlan},
     workload::QueryStat,
@@ -14,7 +15,7 @@ use culprit_mssql_portable::plan::MssqlPlanFacts;
 
 use super::{healthy, queries::OneIndex};
 use crate::{
-    optimizer_index_check::FilteredIndex,
+    optimizer_index_check::{FilteredIndex, advisor},
     optimizer_requests::{Candidate, merge_candidates, observations::OptimizerInputs, workload::RequestWorkload},
 };
 
@@ -206,4 +207,18 @@ fn a_request_without_one_current_table_is_no_candidate() {
     };
     assert_eq!(candidates(|_| {}), 1);
     assert_eq!(candidates(|asked| asked.schema = "missing".into()), 0);
+}
+
+/// The finding takes the cost of a new index from the catalog. The advice for the same request must not count the
+/// writes over another period, here the ten days since the server started.
+#[test]
+fn the_advice_takes_its_write_cost_from_the_catalog() {
+    let fixture = healthy().table("orders", |table| (table.rows, table.inserts) = (Some(1e6), Some(240_000.0)));
+    let fixture = fixture.with(|fields| fields.missing_indexes.push(request("abc"))).admit();
+    let none = || Ok(Vec::new());
+    let inputs = OptimizerInputs::bind(Box::new(OneIndex(&fixture)), fixture.origin(), None, None, none).unwrap();
+    let server = ResolvedServer::open(&fixture.base().fields().server, fixture.engine()).unwrap();
+    let advised = advisor::candidates(&inputs, server, fixture.policies(), None, &CatalogLinks::new([]));
+    let [index] = advised.as_slice() else { panic!("one index is worth proposing") };
+    assert_eq!(index.writes_per_day, Some(240_000.0));
 }

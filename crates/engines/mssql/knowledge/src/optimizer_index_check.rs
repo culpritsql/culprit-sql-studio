@@ -8,6 +8,7 @@ use culprit_check_kit::IndexTarget;
 use culprit_check_kit::counter_period::CounterWindow;
 use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_check_kit::evidence::{all_stopped, complete_workload, requirements::Requirement, silent_long_enough};
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, measured_table_writes};
 use culprit_check_kit::index_remedy::IndexFix;
 use culprit_check_kit::workload_finding::QueryImpact;
@@ -106,8 +107,8 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
             IndexRequest::Literal(literal) => {
                 let sql = literal.miss.statement(&literal.remainder, self.server, self.policies);
                 let cost =
-                    sql.as_ref().and_then(|_| self.inputs.catalog.new_index_cost(&literal.c.schema, &literal.c.table));
-                literal_words(literal, &context, sql, cost)
+                    sql.as_ref().and_then(|_| self.inputs.catalog.write_cost(&literal.c.schema, &literal.c.table));
+                literal_words(literal, &context, sql, cost.as_ref().map(IndexWriteCost::for_new_index))
             }
             IndexRequest::Request(request) => {
                 let fix = matches!(request.shape, Shape::Advice(_))
