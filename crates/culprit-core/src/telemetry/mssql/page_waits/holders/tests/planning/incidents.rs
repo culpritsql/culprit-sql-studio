@@ -576,8 +576,12 @@ fn a_task_whose_page_the_login_may_not_see_opens_an_incident_that_names_the_miss
     let episode = &revision.episode;
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert!(episode.issue.as_ref().unwrap().lacks_permission());
-    let point = episode.signal.task_point().unwrap();
-    assert_eq!(Some(point.task), scenario.page.task_wait.as_ref());
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task, .. })) =
+        &episode.signal
+    else {
+        panic!("{:?}", episode.signal)
+    };
+    assert_eq!(Some(&**task), scenario.page.task_wait.as_ref());
     let right = culprit_model::t!("view.page_holders.missing_right");
     let named = |episode: &crate::telemetry::DiagnosticEpisode| {
         episode.native_guidance().signal_reasons.iter().any(|reason| reason.render() == right)

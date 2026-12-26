@@ -3,11 +3,12 @@ use crate::{
     activity::MssqlActivityPoint,
     test_support::{
         activity::{ActivitySource, frame, idle, receipts},
-        page_waits::{identified_request, request, waiting},
+        page_waits::{holder, identified_request, request, waiting},
         request_memory::context,
         told,
     },
 };
+use culprit_check_kit::own_signals::OwnSignal;
 use culprit_model::{
     Counter, NativeIdentity,
     derived_diagnosis::{DerivedLockBasis, DerivedTransactionStart},
@@ -15,14 +16,18 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
-    UnknownWaitOwner,
+    DiagnosticLifecycle, UnknownWaitOwner,
     activity::{
         ActivityBlockingFocusResult, ActivitySessionContext, ActivityWait, BlockingClosureDescription,
         BlockingClosureStatus, ChainAnswer, ChainAnswers, ChainMember, CodeContent, CodeIdentity, CodePhase, HeldLock,
         LockTaker, LockedObject, RequestCode,
     },
+    collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::participants::DerivedUnproven,
 };
+
+/// Its question is still open.
+const NOT_YET: Unexplained<'_> = Unexplained { issue: None, lifecycle: DiagnosticLifecycle::Active };
 
 fn waits(session: &str, native: &str, elapsed: Option<u64>, owners: Vec<ActivityWaitOwner>) -> MssqlActivityPoint {
     let mut point = request(session);
@@ -113,7 +118,8 @@ fn explained_with(
     let reads = result.map(|result| result.read(Vec::new(), "2026-11-13T10:00:00Z", &capture));
     let reads = reads.into_iter().collect::<Vec<_>>();
     let answers = ChainReads::from(reads.as_slice());
-    let explanation: IncidentExplanation = explain(trouble, lifecycle, issue, &frame, place, request, answers).unwrap();
+    let explanation: IncidentExplanation =
+        explain(trouble, Unexplained { issue, lifecycle }, &frame, place, request, answers).unwrap();
     let text = |message: Option<Message>| message.map(|message| message.render());
     let mechanism = Some(told(&explanation)).filter(|said| !said.is_empty());
     let unknown = explanation.limitations.iter().map(Message::render).collect::<Vec<_>>().join(" ");
@@ -290,6 +296,39 @@ fn the_end_of_the_incident_decides_what_can_still_become_known() {
     }
 }
 
+/// Nobody may see an incident without a word about what happened, and nobody may read it twice.
+#[test]
+fn every_signal_has_its_words_in_one_place_before_an_answer_comes() {
+    let mut waiter: MssqlActivityPoint = waiting("61", WaitResourceKind::MemoryPage).request;
+    let page = MssqlDiagnosticSignal::pages(&waiter).next().unwrap();
+    let mut signals = vec![page, MssqlDiagnosticSignal::from_task(&holder().0).unwrap()];
+    let mut waits_for = |native: &str| {
+        waiter.wait = waits("61", native, Some(2_000), vec![]).wait;
+        MssqlDiagnosticSignal::request(&waiter).unwrap()
+    };
+    signals.extend(
+        ["RESOURCE_SEMAPHORE", "RESOURCE_SEMAPHORE_QUERY_COMPILE", "THREADPOOL", "LOG_RATE_GOVERNOR"]
+            .map(&mut waits_for),
+    );
+    let mut seen = [false; 6];
+    for signal in &signals {
+        // A new signal gets the next number, one more place above, and a request in this list.
+        let number = match signal {
+            MssqlDiagnosticSignal::PageWait { .. } => 0,
+            MssqlDiagnosticSignal::PageTaskWait { .. } => 1,
+            MssqlDiagnosticSignal::RequestMemory { .. } => 2,
+            MssqlDiagnosticSignal::CompilationAdmission { .. } => 3,
+            MssqlDiagnosticSignal::WorkerStarvation { .. } => 4,
+            MssqlDiagnosticSignal::LogRateGovernance { .. } => 5,
+        };
+        seen[number] = true;
+        let of_row = words_alone(Trouble::Wait(signal), &waiter);
+        let [own, of_row] = [signal.unanswered(NOT_YET).is_some(), !of_row.unknown.is_empty()];
+        assert!(own != of_row, "{signal:?}: its own words {own}, those of the poll's row {of_row}");
+    }
+    assert_eq!(seen, [true; 6]);
+}
+
 #[test]
 fn the_wait_for_a_page_keeps_the_words_that_name_the_page() {
     let waiter: MssqlActivityPoint = waiting("61", WaitResourceKind::MemoryPage).request;
@@ -308,8 +347,7 @@ fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
         let frame = frame(source, &rows, &receipts, true);
         let place = behind(node(&blocker, WaitPosition::LastKnown));
         let explanation: IncidentExplanation =
-            explain(trouble, DiagnosticLifecycle::Active, None, &frame, &place, &rows[row], ChainReads::default())
-                .unwrap();
+            explain(trouble, NOT_YET, &frame, &place, &rows[row], ChainReads::default()).unwrap();
         told(&explanation)
     };
     assert!(!said(&source, BLOCKED, 0).contains("sessions"));

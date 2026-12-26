@@ -1788,6 +1788,12 @@ macro_rules! engine_signals {
             fn fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), }
             }
+            fn unanswered(&self, issue: ::std::option::Option<&::culprit_protocol::collector_fleet::DiagnosticAnalysisIssue>) -> ::std::option::Option<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, issue), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, issue), }
+            }
+            fn missing_right(&self) -> ::std::option::Option<::culprit_model::i18n::Message> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::missing_right(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::missing_right(own), }
+            }
         }
 
         impl ::culprit_protocol::own_rows::Lends<$crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> for $union {

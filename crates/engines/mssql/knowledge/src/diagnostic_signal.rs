@@ -2,13 +2,14 @@
 use crate::request_work::page_waits::MssqlPageTaskWait;
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, SignalName},
+    own_signals::{GeneralQuestion, OwnSignal, SignalName, Unexplained},
 };
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, i18n::Message};
 use culprit_protocol::activity::{ActivityPoint, CodeIdentity};
 use culprit_protocol::blocking::Contended;
 use culprit_protocol::collector_diagnostics::WholePoll;
+use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_scope::DiagnosticScope;
 use culprit_protocol::own_focus::SeenByRead;
@@ -22,7 +23,7 @@ mod focus;
 pub(crate) use focus::BEFORE_CURRENT_WORK;
 pub mod original;
 mod tasks;
-pub use tasks::TaskPoint;
+pub(crate) use tasks::TaskPoint;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -188,6 +189,32 @@ impl OwnSignal for MssqlDiagnosticSignal {
 
     fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool {
         self.task_point().is_none_or(|point| point.belongs_to(scope))
+    }
+
+    /// The poll's row says it for every other one, see [`crate::request_work::unanswered`].
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn unanswered(&self, case: Unexplained<'_>) -> Option<IncidentExplanation> {
+        match self {
+            Self::PageTaskWait { .. } => self.task_point().map(|point| point.unanswered(case)),
+            Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. }
+            | Self::PageWait { .. } => None,
+        }
+    }
+
+    /// The other questions name it where they were refused.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn missing_right(&self) -> Option<Message> {
+        match self {
+            Self::PageTaskWait { .. } => self.task_point()?.missing_right(),
+            Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. }
+            | Self::PageWait { .. } => None,
+        }
     }
 
     fn name(&self) -> SignalName {

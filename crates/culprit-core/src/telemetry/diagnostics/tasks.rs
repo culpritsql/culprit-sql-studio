@@ -1,22 +1,13 @@
 //! What a signal was made from, and what the incident's history has to say about it.
-use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, EngineSignal};
+use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal};
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
 use culprit_check_kit::own_signals::OwnSignal;
 use culprit_model::i18n::Message;
-use culprit_mssql::diagnostic_signal::TaskPoint;
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity, diagnostic_revision::RevisionEpisode, own_focus::SeenByRead,
 };
 
 impl DiagnosticSignal {
-    /// What SQL Server's reports still ask about it.
-    pub fn task_point(&self) -> Option<TaskPoint<'_>> {
-        match self {
-            Self::Engine(EngineSignal::Mssql(signal)) => signal.task_point(),
-            _ => None,
-        }
-    }
-
     /// What it is about, if no poll shows that.
     pub fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
         self.of_its_engine()?.seen_by_read()

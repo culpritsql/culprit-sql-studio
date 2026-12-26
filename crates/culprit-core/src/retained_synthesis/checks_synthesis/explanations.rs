@@ -3,7 +3,11 @@ use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
 use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, ProviderIncident, recorded_meaning};
-use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
+use culprit_check_kit::{
+    incident_limit::Trouble,
+    own_signals::{OwnSignal, Unexplained},
+    sections::failures::RecordedFailure,
+};
 use culprit_checks::{
     blocking::SeenAt,
     case::{CaseExplanation, JudgedExplanation, Originals, of_failed_runs, still_holds},
@@ -298,10 +302,12 @@ impl<'a> IncidentExplanations<'a> {
         if let Some(selected) = report {
             case.add(from_report(selected, episode, &self.jobs, roster, hour, self.other_answers())?)?;
         }
-        if unexplained && let Some(task) = episode.signal.task_point() {
-            case.add(task.unanswered(episode.issue.as_ref()))?;
-        }
         source_answers::append(&self.originals, episode, roster, &mut case)?;
+        let has_answer = !unexplained || episode.source_reads.iter().any(|stage| stage.answered().is_some());
+        let own = episode.signal.of_its_engine().filter(|_| !has_answer);
+        if let Some(said) = own.and_then(|own| own.unanswered(without_answer(episode))) {
+            case.add(said)?;
+        }
         if let Some((basis, position)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;
             if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
@@ -496,6 +502,11 @@ struct SeenInPoll {
 /// An incident that no poll shows starts at the row of a later read. The request belongs to the poll that this read was for.
 fn opened_in(episode: &DiagnosticEpisode) -> &DiagnosticEvidenceRef {
     episode.signal.seen_by_read().map_or(&episode.first, |seen| seen.request)
+}
+
+/// What an engine needs to know about an incident to say that its cause is unknown.
+fn without_answer(episode: &DiagnosticEpisode) -> Unexplained<'_> {
+    Unexplained { issue: episode.issue.as_ref(), lifecycle: episode.lifecycle }
 }
 
 /// The trouble may still be there, so the answer keeps what to do about it. But nobody has looked since.

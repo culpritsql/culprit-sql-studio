@@ -1453,6 +1453,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"general_question(&self) -> {contract}::GeneralQuestion", f"{contract}::OwnSignal::general_question(own)"),
             *answer(f"seen_by_read(&self) -> ::std::option::Option<{OWN}::SeenByRead<'_>>", f"{contract}::OwnSignal::seen_by_read(own)"),
             *answer("fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool", f"{contract}::OwnSignal::fits_scope(own, scope)"),
+            *answer("unanswered(&self, issue: ::std::option::Option<&::culprit_protocol::collector_fleet::DiagnosticAnalysisIssue>) -> ::std::option::Option<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>", f"{contract}::OwnSignal::unanswered(own, issue)"),
+            *answer("missing_right(&self) -> ::std::option::Option<::culprit_model::i18n::Message>", f"{contract}::OwnSignal::missing_right(own)"),
             "        }",
             "",
             *(line for variant, path in having for line in (

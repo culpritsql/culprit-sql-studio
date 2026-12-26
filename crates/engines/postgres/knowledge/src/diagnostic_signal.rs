@@ -1,13 +1,17 @@
 //! The transaction metadata mechanism is recorded by the PostgreSQL activity reader.
-use crate::transaction_metadata::TransactionMetadataWait;
+use crate::{family::rights::ALL_STATS, transaction_metadata::TransactionMetadataWait};
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, SignalName},
+    own_signals::{GeneralQuestion, OwnSignal, SignalName, Unexplained},
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeIdentity,
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::activity::ActivityPoint;
 use culprit_protocol::blocking::Contended;
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, responsibility::Responsibility};
 use culprit_protocol::diagnostic_scope::DiagnosticScope;
 use culprit_protocol::own_focus::SeenByRead;
 use culprit_protocol::recipes::Trigger;
@@ -49,6 +53,18 @@ impl PostgresDiagnosticSignal {
     }
 }
 
+impl TransactionMetadataWait {
+    /// What a person can look at without Culprit's answer. Every login sees the counters, but not what others run.
+    fn where_to_look(self) -> Message {
+        let right = ALL_STATS.iter().map(ToString::to_string).collect::<Vec<_>>().join(" + ");
+        let right = MessageValue::name(&right);
+        match self {
+            Self::Subtransaction => message!("view.transaction_metadata.subtransaction.unanswered", right = right),
+            Self::MultiXact => message!("view.transaction_metadata.multixact.unanswered", right = right),
+        }
+    }
+}
+
 impl OwnSignal for PostgresDiagnosticSignal {
     fn is_valid(&self) -> bool {
         let Self::TransactionMetadataWait { key, statement_identity, .. } = self;
@@ -76,11 +92,25 @@ impl OwnSignal for PostgresDiagnosticSignal {
         true
     }
 
+    /// The row of the poll says only what the request waited for.
+    fn unanswered(&self, case: Unexplained<'_>) -> Option<IncidentExplanation> {
+        let Self::TransactionMetadataWait { mechanism, .. } = self;
+        Some(IncidentExplanation {
+            limitations: vec![case.cause()],
+            action: Some(mechanism.where_to_look()),
+            ..IncidentExplanation::default()
+        })
+    }
+
+    /// Its question is a read of its own, which names what it lacked.
+    fn missing_right(&self) -> Option<Message> {
+        let Self::TransactionMetadataWait { .. } = self;
+        None
+    }
+
     fn name(&self) -> SignalName {
         match self {
-            Self::TransactionMetadataWait { .. } => {
-                SignalName::Own(culprit_model::message!("view.transaction_metadata.title"))
-            }
+            Self::TransactionMetadataWait { .. } => SignalName::Own(message!("view.transaction_metadata.title")),
         }
     }
 }
@@ -120,6 +150,39 @@ impl Trouble for PostgresDiagnosticSignal {
 mod tests {
     use super::*;
     use culprit_model::NativeActivityIdentity;
+    use culprit_protocol::DiagnosticLifecycle;
+
+    /// Nobody may see an incident without a word about its cause, or without something that helps before the answer.
+    #[test]
+    fn every_signal_says_that_its_cause_is_unknown_and_where_to_look() {
+        let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "2020-01-01T05:00:00Z".into() };
+        let key = || ActivityKey { session: named("7"), request: Some(named("statement")), transaction: None };
+        let wait = |mechanism| PostgresDiagnosticSignal::TransactionMetadataWait {
+            key: key(),
+            statement_identity: None,
+            mechanism,
+        };
+        let says = |signal: &PostgresDiagnosticSignal, lifecycle| {
+            let words = signal.unanswered(Unexplained { issue: None, lifecycle }).unwrap();
+            assert!(words.claims.is_empty(), "nothing is known about the cause");
+            let [cause] = words.limitations.as_slice() else { panic!("{:?}", words.limitations) };
+            (cause.render(), words.action.unwrap().render())
+        };
+        for signal in [wait(TransactionMetadataWait::Subtransaction), wait(TransactionMetadataWait::MultiXact)] {
+            // A new signal gets its case here, and a place in the list above.
+            let looks_for = match &signal {
+                PostgresDiagnosticSignal::TransactionMetadataWait { mechanism, .. } => match mechanism {
+                    TransactionMetadataWait::Subtransaction => "savepoints",
+                    TransactionMetadataWait::MultiXact => "lock the same rows",
+                },
+            };
+            let (cause, action) = says(&signal, DiagnosticLifecycle::Active);
+            assert_eq!(cause, "The cause of this wait is not known yet.");
+            assert!(action.contains(looks_for) && action.contains("A login with pg_read_all_stats sees"), "{action}");
+            let (over, still) = says(&signal, DiagnosticLifecycle::Resolved);
+            assert_eq!((over.as_str(), still), ("The wait has ended. Its cause is unknown.", action));
+        }
+    }
 
     #[test]
     fn a_wait_for_transaction_metadata_belongs_to_a_request_that_the_server_named() {

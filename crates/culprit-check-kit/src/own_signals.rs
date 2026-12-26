@@ -3,8 +3,15 @@
 //! A signal opens a case and carries it on. The shared part of a case asks the signal and never which engine it is.
 
 use crate::incident_limit::Trouble;
-use culprit_model::{ActivityKey, i18n::Message};
-use culprit_protocol::{diagnostic_scope::DiagnosticScope, own_focus::SeenByRead};
+use culprit_model::{
+    ActivityKey,
+    i18n::{Message, MessageValue},
+    message,
+};
+use culprit_protocol::{
+    DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::explanation::IncidentExplanation,
+    diagnostic_scope::DiagnosticScope, own_focus::SeenByRead,
+};
 
 /// How the history of incidents names a signal.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +38,31 @@ pub enum GeneralQuestion {
     Nothing,
 }
 
+/// A case about a wait that no answer has explained.
+#[derive(Clone, Copy, Debug)]
+pub struct Unexplained<'a> {
+    /// What stopped its question.
+    pub issue: Option<&'a DiagnosticAnalysisIssue>,
+    pub lifecycle: DiagnosticLifecycle,
+}
+
+impl Unexplained<'_> {
+    /// That nobody knows the cause, and whether it can still become known.
+    pub fn cause(self) -> Message {
+        message!("view.case.unexplained.wait", end = self.end())
+    }
+
+    /// Whether the cause can still become known, for a sentence of the engine's own that says it is unknown.
+    pub fn end(self) -> MessageValue {
+        MessageValue::keyword(match (self.issue, self.lifecycle) {
+            (Some(DiagnosticAnalysisIssue::NativeContextGone), _) => "unseen",
+            (Some(issue), _) if issue.is_not_in_time() => "late",
+            (_, DiagnosticLifecycle::Resolved) => "seen",
+            _ => "open",
+        })
+    }
+}
+
 /// What an engine says about a signal of its own.
 pub trait OwnSignal: Trouble {
     fn is_valid(&self) -> bool;
@@ -42,4 +74,9 @@ pub trait OwnSignal: Trouble {
     fn seen_by_read(&self) -> Option<SeenByRead<'_>>;
     /// Whether an incident of this source can have it.
     fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool;
+    /// What there is to say while no answer has explained the case: at least that its cause is unknown, and what a person
+    /// can do without the answer. `None` if the row in which a poll saw the request says it already.
+    fn unanswered(&self, case: Unexplained<'_>) -> Option<IncidentExplanation>;
+    /// What the login needs before the server answers the question about this signal.
+    fn missing_right(&self) -> Option<Message>;
 }

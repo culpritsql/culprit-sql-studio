@@ -1,8 +1,8 @@
 //! What the activity poll saw of a request, for an incident that no follow-up has explained. It names who waited, for
 //! how long and for what, and the session that SQL Server named as the blocker. It never guesses a cause.
-use super::page_waits::report::incident::{observed, unexplained, wait_end};
+use super::page_waits::report::incident::{observed, unexplained};
 use crate::diagnostic_signal::MssqlDiagnosticSignal;
-use culprit_check_kit::lock_advice::say_last_request_of_holder;
+use culprit_check_kit::{lock_advice::say_last_request_of_holder, own_signals::Unexplained};
 use culprit_model::{
     Result,
     derived_diagnosis::DerivedClaimKind,
@@ -12,13 +12,12 @@ use culprit_model::{
     wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
-    ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
+    ActivityCondition, ActivityWaitOwner, TransactionWaitOwner,
     activity::{
         ActivityFrameEvidence, ActivityLock, ChainReads, CodePhase, NativeSessionDetails, PreviousRequest,
         RequestPoint, SessionKind,
     },
     blocking::{WaitNode, WaitPlace, WaitPosition},
-    collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
 };
 
@@ -29,12 +28,11 @@ pub enum Trouble<'a> {
     Condition(Option<ActivityCondition>),
 }
 
-/// `lifecycle` and `issue` say whether the cause can still become known. `place` is where the request, or the session
-/// that blocked others, stood in this poll. `answers` are what SQL Server still said about them when the wait was over.
+/// `case` says whether the cause can still become known. `place` is where the request, or the session that blocked
+/// others, stood in this poll. `answers` are what SQL Server still said about them when the wait was over.
 pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     trouble: Trouble<'_>,
-    lifecycle: DiagnosticLifecycle,
-    issue: Option<&DiagnosticAnalysisIssue>,
+    case: Unexplained<'_>,
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     place: &Place<'_, N, L>,
     request: &RequestPoint<N, L>,
@@ -45,7 +43,7 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
         Trouble::Wait(MssqlDiagnosticSignal::CompilationAdmission { .. }) => Sought::Compilation,
         Trouble::Wait(MssqlDiagnosticSignal::WorkerStarvation { .. }) => Sought::Worker,
         Trouble::Wait(MssqlDiagnosticSignal::LogRateGovernance { .. }) => Sought::LogRate,
-        Trouble::Wait(page) => return unexplained(frame, request, page, lifecycle, issue),
+        Trouble::Wait(page) => return unexplained(frame, request, page, case),
         Trouble::Condition(Some(ActivityCondition::Blocked)) if request.waiting_on_lock == Some(true) => Sought::Lock,
         Trouble::Condition(Some(ActivityCondition::Blocked)) => Sought::Turn,
         Trouble::Condition(Some(ActivityCondition::LongRunning)) => Sought::End,
@@ -57,7 +55,7 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     // Somebody further down the chain can have taken another lock.
     let taken = sought == Sought::Lock && wanted(request).any(|resource| answers.names_taker_of(resource));
     let lock = (sought == Sought::Lock).then(|| about_lock(request, answers, taken)).flatten();
-    let mut words = sought.words(wait_end(issue, lifecycle), place, request, others, lock);
+    let mut words = sought.words(case, place, request, others, lock);
     if sought == Sought::Lock && !taken {
         say_last_of_head(place, &mut words);
     }
@@ -190,7 +188,7 @@ enum Sought {
 impl Sought {
     fn words<N, L>(
         self,
-        end: MessageValue,
+        case: Unexplained<'_>,
         place: &Place<'_, N, L>,
         request: &RequestPoint<N, L>,
         others: Option<Message>,
@@ -213,9 +211,9 @@ impl Sought {
             Some(lock) => (lock.object, lock.unknown),
             None => {
                 let nothing = match self {
-                    Self::End => message!("view.unanswered.long_request_cause", end = end),
-                    Self::Lock => message!("view.unanswered.lock_cause", end = end),
-                    _ => message!("view.page_waits.unexplained.cause", end = end),
+                    Self::End => message!("view.unanswered.long_request_cause", end = case.end()),
+                    Self::Lock => message!("view.unanswered.lock_cause", end = case.end()),
+                    _ => case.cause(),
                 };
                 (None, Some(nothing))
             }

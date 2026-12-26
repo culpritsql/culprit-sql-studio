@@ -17,14 +17,13 @@ use culprit_protocol::{
         ACTIVITY_SESSIONS_SOURCE, ActivityFocusSource, ActivityFrameEvidence, ActivityLock, ActivityRequestFocus,
         RequestPoint, RequestSession,
     },
-    collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_revision::FocusPlan,
     diagnostic_scope::DiagnosticScope,
     own_focus::SeenByRead,
 };
 
 #[derive(Clone, Copy)]
-pub struct TaskPoint<'a> {
+pub(crate) struct TaskPoint<'a> {
     pub parent: &'a DiagnosticEvidenceRef,
     pub page: &'a DiagnosticEvidenceRef,
     pub task: &'a MssqlPageTaskWait,
@@ -75,10 +74,9 @@ impl<'a> TaskPoint<'a> {
             && page.task_wait.as_ref() == Some(self.task)
     }
 
-    /// What the login lacks, if that is why nobody could tell who holds the page.
-    pub fn missing_right(&self, issue: Option<&DiagnosticAnalysisIssue>) -> Option<Message> {
-        let right = || missing_right(MssqlFocusedRecipeKind::PageTaskHolders);
-        issue.filter(|issue| issue.lacks_permission()).and_then(|_| right())
+    /// What the login needs before anybody can tell who holds the page.
+    pub(crate) fn missing_right(&self) -> Option<Message> {
+        missing_right(MssqlFocusedRecipeKind::PageTaskHolders)
     }
 
     pub fn belongs_to<Source>(&self, scope: &DiagnosticScope<Source>) -> bool {
@@ -89,7 +87,7 @@ impl<'a> TaskPoint<'a> {
 }
 
 impl MssqlDiagnosticSignal {
-    pub fn task_point(&self) -> Option<TaskPoint<'_>> {
+    pub(crate) fn task_point(&self) -> Option<TaskPoint<'_>> {
         let Self::PageTaskWait { key, statement_identity, parent, page, task, database_writable } = self else {
             return None;
         };

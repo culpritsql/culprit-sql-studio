@@ -170,6 +170,28 @@ async fn direct_cache_and_multixact_context_keeps_everybodys_client_and_exact_xm
         assert!(output.findings.is_empty(), "point context is not an integrity or exclusive-cause finding");
     }
 }
+/// The poll shows only what the request waited for, so the incident says what is missing and where a person can look. The
+/// answer replaces that.
+#[tokio::test]
+async fn a_wait_without_an_answer_says_that_its_cause_is_unknown_and_where_to_look() {
+    for (case, sequence, look_for) in
+        [(Case::Overflow, 910_100, "savepoints"), (Case::MultiXact, 910_110, "lock the same rows")]
+    {
+        let (basis, result, answered) = scenario(case, sequence).await;
+        let [waiting] = <[_; 1]>::try_from(begun(&basis).episodes).unwrap();
+        let unknown = t!("view.case.unexplained.wait", end = "open");
+        let waiting = history(waiting, sequence + 2).await;
+        let answered = history(answered, sequence + 3).await;
+        for (captures, has_answer) in [(vec![&waiting, &basis], false), (vec![&answered, &basis, &result], true)] {
+            let output = project(&captures, vec![]).unwrap();
+            let [incident] = output.incidents.as_slice() else { panic!("{case:?}") };
+            let said = incident.entry.reasons.iter().filter(|reason| reason.contains(unknown.as_str())).count();
+            assert_eq!(said, usize::from(!has_answer), "{case:?}: {:?}", incident.entry.reasons);
+            let action = incident.developer_action.as_str();
+            assert_eq!(action.contains(look_for) && action.contains("pg_stat_activity"), !has_answer, "{action}");
+        }
+    }
+}
 /// Partial native coverage is distinct from a missing archived body. The
 /// authenticated backend point still proves the read returned one row.
 #[tokio::test]

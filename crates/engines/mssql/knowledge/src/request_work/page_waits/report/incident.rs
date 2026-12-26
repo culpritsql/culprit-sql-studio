@@ -13,6 +13,7 @@ use crate::{
     diagnostic_signal::{MssqlDiagnosticSignal, TaskPoint},
     page_wait_blocking::participation,
 };
+use culprit_check_kit::own_signals::Unexplained;
 use culprit_model::{
     Engine, Result, SourceOutcome,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role, DerivedWaitBasis},
@@ -79,8 +80,7 @@ pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     waiter: &RequestPoint<N, L>,
     signal: &MssqlDiagnosticSignal,
-    lifecycle: DiagnosticLifecycle,
-    issue: Option<&DiagnosticAnalysisIssue>,
+    case: Unexplained<'_>,
 ) -> Result<IncidentExplanation> {
     let MssqlDiagnosticSignal::PageWait { resource, .. } = signal else { return Ok(IncidentExplanation::default()) };
     let blocking = participation(frame, &waiter.key, false)?;
@@ -88,7 +88,7 @@ pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(
     super::render_blocking(&blocking, &mut details);
     let content = PageContent::by_number(&resource.native.id);
     details.extend(content.map(|content| content.explain()));
-    let mut unknown = vec![message!("view.page_waits.unexplained.cause", end = wait_end(issue, lifecycle))];
+    let mut unknown = vec![case.cause()];
     if waiter.work() == RequestWork::Unnamed {
         unknown.push(message!("view.page_waits.no_statement"));
     }
@@ -133,19 +133,6 @@ fn request_waited(session: &str, wait: PageWaitObservedWait<'_>) -> Option<Messa
     ))
 }
 
-/// Whether the cause can still become known, for the sentence that says it is unknown.
-pub(in crate::request_work) fn wait_end(
-    issue: Option<&DiagnosticAnalysisIssue>,
-    lifecycle: DiagnosticLifecycle,
-) -> MessageValue {
-    MessageValue::keyword(match (issue, lifecycle) {
-        (Some(DiagnosticAnalysisIssue::NativeContextGone), _) => "unseen",
-        (Some(issue), _) if issue.is_not_in_time() => "late",
-        (_, DiagnosticLifecycle::Resolved) => "seen",
-        _ => "open",
-    })
-}
-
 /// One sentence after the other, all of them read from the server.
 pub(in crate::request_work) fn observed(details: Vec<Message>) -> Vec<(DerivedClaimKind, Message)> {
     (!details.is_empty()).then(|| (DerivedClaimKind::Observed, Message::paragraph(details))).into_iter().collect()
@@ -153,14 +140,15 @@ pub(in crate::request_work) fn observed(details: Vec<Message>) -> Vec<(DerivedCl
 
 impl TaskPoint<'_> {
     /// The tasks' own read has seen this wait, and nobody could tell who holds the page.
-    pub fn unanswered(&self, issue: Option<&DiagnosticAnalysisIssue>) -> IncidentExplanation {
-        let gone = matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-        let end = MessageValue::keyword(if gone { "unseen" } else { "open" });
-        let mut unknown = vec![message!("view.page_waits.unexplained.cause", end = end)];
+    pub(crate) fn unanswered(&self, Unexplained { issue, .. }: Unexplained<'_>) -> IncidentExplanation {
+        // No poll shows this wait, so none can tell that it is over.
+        let mut unknown = vec![Unexplained { issue, lifecycle: DiagnosticLifecycle::Active }.cause()];
         if let Some(DiagnosticAnalysisIssue::Refused { refusal }) = issue {
             unknown.push(refusal.message());
         }
-        unknown.extend(self.missing_right(issue));
+        if issue.is_some_and(DiagnosticAnalysisIssue::lacks_permission) {
+            unknown.extend(self.missing_right());
+        }
         let content = PageContent::by_number(&self.task.resource.native.id);
         IncidentExplanation {
             victim_summary: waited(self.task),

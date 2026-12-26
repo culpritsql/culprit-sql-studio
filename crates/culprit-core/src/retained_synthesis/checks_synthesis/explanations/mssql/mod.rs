@@ -207,7 +207,7 @@ impl super::IncidentExplanations<'_> {
         };
         let frame = activity.frame()?;
         let place = crate::blocking::place_in(&frame, &request.key, owner);
-        unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &frame, &place, request, answers)
+        unanswered::explain(trouble, super::without_answer(episode), &frame, &place, request, answers)
     }
 }
 

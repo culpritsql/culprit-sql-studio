@@ -15,7 +15,9 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, diagnostic_revision::Recurrence};
+use culprit_protocol::{
+    ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, diagnostic_revision::Recurrence,
+};
 mod mssql;
 
 impl ReportedEpisode for DiagnosticEpisode {
@@ -77,8 +79,8 @@ impl ReportedEpisode for DiagnosticEpisode {
         };
         let mut guidance =
             Guidance { condition, next_step, signal_reasons: self.signal.recorded_details(), read_reasons: Vec::new() };
-        if let Some(task) = self.signal.task_point() {
-            guidance.signal_reasons.extend(task.missing_right(self.issue.as_ref()));
+        if self.issue.as_ref().is_some_and(DiagnosticAnalysisIssue::lacks_permission) {
+            guidance.signal_reasons.extend(self.signal.of_its_engine().and_then(OwnSignal::missing_right));
         }
         if let Some(DiagnosticReport::OriginalObservation { peers, left_out: more @ 1.., .. }) = &self.report {
             guidance.signal_reasons.push(shortened_list(1 + peers.len(), *more));
