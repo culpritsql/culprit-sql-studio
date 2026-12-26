@@ -288,6 +288,76 @@ async fn commit_context_requires_each_selected_stream_and_its_declared_native_po
     assert!(accepted.is_empty(), "accepted invalid commit stream declarations {accepted:?}");
 }
 
+/// The only answer that judges by the counters of one database is the one about the log. Refusing to answer is right
+/// here. An answer without these counters would read as if the log had written nothing.
+#[tokio::test]
+async fn counters_of_a_database_that_do_not_hold_up_give_no_answer_about_the_log() {
+    use crate::capture_fixtures::performance_counters::database::{
+        DatabasePerformanceCounterCase as Counters, database_performance_counter_evidence,
+    };
+    use culprit_core::analysis::commit_pipeline::explain_in;
+    use culprit_core::{facts::MssqlFact, telemetry::SourceObservation};
+
+    let written = |report: &CommitPipelineReport| {
+        report.facts.iter().any(|fact| {
+            matches!(fact, CommitPipelineFact::Counters { values, .. }
+                if values.iter().any(|value| value.kind == CommitPipelineCounterKind::WrittenBytes))
+        })
+    };
+    for (index, case) in [Counters::Exact, Counters::Denied].into_iter().enumerate() {
+        let sequence = 1_184_900 + index as u64 * 10;
+        let (counters, rows) = database_performance_counter_evidence(case);
+        // Both reads are about the same database of the same instance.
+        let mut waits = commit_pipeline_fixture(Case::SingleLifetime).originals.remove(0);
+        waits.source.target = counters.target.clone();
+        waits.source.partition = counters.partition.clone();
+        let name = counters.target.database().unwrap().database.clone();
+        for row in &mut waits.records {
+            let TelemetryRecord::Activity(row) = row else { panic!("only requests") };
+            row.database = Some(name.clone());
+        }
+        let waits = Box::pin(retained(waits.source, waits.records, sequence)).await;
+        let counters = Box::pin(retained(counters, rows, sequence + 1)).await;
+        let waits = waits.verified_original().unwrap();
+        let counters = counters.verified_original().unwrap();
+        let access = culprit_model::engine_access::EngineAccess::admitted(crate::fixture_admission::fixture_engine(
+            waits.source().target.engine(),
+        ));
+        let reference = waits.reference(0).unwrap();
+        let answer = |counters: &NativeProjection<'_>| explain_in(&[&waits, counters], &reference, access);
+
+        let report = answer(&counters).unwrap();
+        assert_eq!(report.stage, Some(CommitPipelineStage::LocalLogFlush));
+        assert_eq!(written(&report), case == Counters::Exact);
+        let read = report.inputs.iter().find(|input| input.original == *counters.original()).unwrap();
+        assert_eq!(read.binding, CommitPipelineContextBinding::SameNativeOwner);
+        if case == Counters::Denied {
+            // Nobody has to guess why no counter is there.
+            assert_eq!(read.sources[0].state, SourceState::Unavailable);
+            continue;
+        }
+        let mut foreign = counters.source().clone();
+        let SourceObservation::Snapshot {
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(MssqlFact::DatabasePerformanceCountersScope {
+                    native_database,
+                    ..
+                })),
+            ..
+        } = &mut foreign.observation
+        else {
+            panic!("these counters name their database")
+        };
+        native_database.id = "8".into();
+        let mut of_another_database = counters.clone();
+        of_another_database.source = &foreign;
+        assert!(answer(&of_another_database).is_err());
+        let mut with_another_body = counters.clone();
+        replace_first_payload_digest(&mut with_another_body, digest(b"another-body"));
+        assert!(answer(&with_another_body).is_err());
+    }
+}
+
 fn read_gap(original: &NativeProjection<'_>) -> [culprit_protocol::EvidenceGap; 1] {
     [culprit_protocol::EvidenceGap {
         stream: original.selected_streams().next(),

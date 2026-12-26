@@ -4437,7 +4437,8 @@ publish artifacts to GHCR only; they never deploy to a Kubernetes cluster.
 ### Recorded native cache ratios
 
 `culprit collect evidence analyze --analysis counter-ratios` uses only the original `OperationalSamples` capture and
-its source coverage. Scans expose the same shared explanation in `Report.counter_ratios`. RBPEX inputs come from the
+its source coverage. A scan shows the same explanation inside its report of performance counters, and on its own only if
+that report has none. RBPEX inputs come from the
 existing performance-counter read: native object, instance, counter types and shared scope must match. Raw integers
 and rejected signed native inputs remain exact; missing inputs, an unknown profile, a zero base or a numerator above
 its base withhold the percentage. There is no selected-database denominator, recent rate, pressure grade or query-cause

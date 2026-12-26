@@ -592,8 +592,9 @@ Selected-database performance-counter originals use that same attachment owner. 
 an original capture with the report; it does not prove continuity with the current scan's database or member.
 The snapshot's `database_performance_counters` retains either the unchanged `CapturedOperationalRead` or a typed
 unavailable marker. Analysis keeps selected-database and shared-server reports in separate collection entries,
-with explicit native populations, original bounds and independent source outcomes. These historical inputs never
-enter workload grading, query joins or the shared-counter sample vector.
+with explicit native populations, original bounds and independent source outcomes. A read that doesn't hold up stays
+in the scan. Its section says that it's unavailable, and a shared copy withdraws it. These historical inputs never
+enter workload grading, query joins or the shared-counter sample vector, and no check judges by them.
 
 Cleanup explanations consume existing typed retention populations or native operational facts. SQL Server retains
 PVS and oldest-transaction facts through separate `CleanupSnapshot` reads, with independent acquisition bounds;
