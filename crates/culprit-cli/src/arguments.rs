@@ -166,7 +166,7 @@ pub(crate) fn parse_cursor(value: &str) -> Result<PublishedResourceCursor, Valid
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{Environment, Severity, t};
+    use culprit_model::{Environment, Severity};
 
     use super::*;
     use clap::Parser;
