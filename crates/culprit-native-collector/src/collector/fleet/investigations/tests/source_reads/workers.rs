@@ -175,7 +175,10 @@ async fn the_workers_are_asked_about_first_and_then_what_those_who_wait_run() {
     let policies = runtime.policies();
     analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     runtime.follow_read().await;
-    let [second] = runtime.fixture.journal.focused_intents().await.unwrap().try_into().unwrap();
+    // The answered question stays in the queue until the next cleaning.
+    let mut asked = runtime.fixture.journal.focused_intents().await.unwrap();
+    asked.retain(|intent| *intent != first);
+    let [second] = asked.try_into().unwrap();
     assert_eq!([first.focus.selector(), second.focus.selector()], order);
     assert_eq!(first.episode_id, second.episode_id);
 }

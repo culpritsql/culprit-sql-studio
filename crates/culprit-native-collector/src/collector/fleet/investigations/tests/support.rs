@@ -506,6 +506,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     if let Some(frame) = &self.source_read_result {
                         frame.clone()
+                    } else if self.focus_refusal.is_some() {
+                        // A refused read ends before its answer, so any frame will do.
+                        self.activity.clone()
                     } else {
                         match focus.question {
                             SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory) => {
