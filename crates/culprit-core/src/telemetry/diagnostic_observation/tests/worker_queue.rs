@@ -17,7 +17,7 @@ use culprit_mssql::{
     resources::pool,
 };
 use culprit_portable_roster::engine_ids::MSSQL;
-use culprit_protocol::CollectionTarget;
+use culprit_protocol::{CollectionTarget, DiagnosticLifecycle};
 
 /// How many wait, and how many milliseconds the longest wait has lasted.
 type Waiting = (u64, Option<u64>);
@@ -256,6 +256,17 @@ fn a_shortage_ends_after_fifteen_quiet_minutes_and_the_next_one_is_another_incid
     assert_eq!(incidents_of_the_instance(&goes_on), [0, 1, 1, 1, 1, 1, 0], "three who still wait aren't quiet time");
     let of_a_database = [(5, Some(400)), (5, Some(400)), NOBODY, NOBODY, NOBODY].map(|waits| queue(NOBODY, waits));
     assert_eq!(incidents(&of_a_database), [0, 1, 1, 1, 0]);
+}
+
+#[test]
+fn a_read_that_doesnt_see_the_shortage_any_more_leaves_it_uncertain_at_once() {
+    let first = schedulers(0, &[5, 0], None);
+    let seen = schedulers(5, &[5, 0], Some(&first.checkpoint)).checkpoint;
+    assert_eq!(seen.episodes[0].lifecycle, DiagnosticLifecycle::Active);
+    for (is_all, what) in [(true, "nobody waits"), (false, "a part of the schedulers is unknown")] {
+        let next = of_schedulers(10, &[0, 0], is_all, Some(&seen)).checkpoint;
+        assert_eq!(next.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain, "{what}");
+    }
 }
 
 #[test]
