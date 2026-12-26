@@ -17,6 +17,7 @@ pub fn counter_signals(c: &HashMap<String, f64>, azure: bool, seconds: Option<f6
     let shared = || message!("provider.mssql.signal.shared");
     let whole = if azure { "server" } else { "other" };
     let mut signals = Vec::new();
+    let seconds = seconds.filter(|seconds| *seconds > 0.0);
     let batches = c.get("Batch Requests/sec").copied().unwrap_or(0.0);
     let compilations = c.get("SQL Compilations/sec").copied();
     // SQL Compilations/sec counts recompiles too; they have other causes (changed statistics or schema, temporary
@@ -25,7 +26,7 @@ pub fn counter_signals(c: &HashMap<String, f64>, azure: bool, seconds: Option<f6
         c.get("SQL Re-Compilations/sec").copied().map(|value| compilations.map_or(value, |total| value.min(total)));
     let compiles = compilations.zip(recompiles).map(|(total, repeated)| total - repeated);
     if batches > 0.0 {
-        if let Some(seconds) = seconds.filter(|seconds| *seconds > 0.0) {
+        if let Some(seconds) = seconds {
             let rate = Signal::new(
                 culprit_model::resources::signal_id::BATCH_REQUESTS,
                 message!("provider.mssql.signal.batch_requests", whole = MessageValue::keyword(whole)),

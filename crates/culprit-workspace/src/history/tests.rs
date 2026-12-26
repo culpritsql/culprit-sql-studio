@@ -324,13 +324,7 @@ fn index_age_and_counter_wording_agree_on_the_observed_mariadb_source() {
         let since = observed_only.then_some(snapshot.taken_at.as_str());
         assert!(snapshot.indexes.iter().all(|index| index.counters_since.as_deref() == since), "{product}");
 
-        let clock = CounterClock::observed::<(), (), (), ()>(
-            &snapshot.server,
-            None,
-            Some(240.0),
-            &snapshot.taken_at,
-            owner.spec(),
-        );
+        let clock = CounterClock::observed::<(), (), (), ()>(&snapshot.server, None, Some(240.0), owner.spec());
         assert_eq!(matches!(clock, CounterClock::Owner(_)), observed_only, "{product}");
         assert_eq!(clock.period().days, (!observed_only).then_some(10.0), "{product}");
     }
@@ -343,9 +337,7 @@ fn cluster_counter_wording_only_overrides_a_missing_duration() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
-    let clock = |hours| {
-        CounterClock::observed::<(), (), (), ()>(&snapshot.server, None, hours, &snapshot.taken_at, owner.spec())
-    };
+    let clock = |hours| CounterClock::observed::<(), (), (), ()>(&snapshot.server, None, hours, owner.spec());
     assert!(matches!(clock(None), CounterClock::Owner(_)));
     assert!(matches!(clock(Some(48.0)), CounterClock::Known { days: 2.0, reset: true }));
 }

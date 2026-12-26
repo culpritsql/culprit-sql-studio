@@ -25,7 +25,8 @@ fn a_statement_that_yugabyte_keeps_retrying_reports() {
             .into(),
     };
     let retried = |calls: f64, retries| {
-        let fixture = ScanFixture::of(&culprit_yugabyte_portable::PROFILE)
+        let fixture = ScanFixture::shipped(&culprit_yugabyte_portable::PROFILE)
+            .with_uptime()
             .query("42", "UPDATE app.orders SET total = $1 WHERE id = $2", |query| {
                 query.executions = calls;
                 query.native_identity = Some(identity.clone());

@@ -20,7 +20,7 @@ fn snapshot(name: &str) -> Snapshot {
 fn counted_for_ten_days(mut s: Snapshot) -> Snapshot {
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
     s.taken_at = "2026-10-11T12:00:00Z".into();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     // performance_schema's statements counted as long, or its counters may have been reset since.
     crate::check_analysis::counter_age::digests_counted_since_the_start(&mut s);
     s
@@ -650,7 +650,10 @@ fn unused_index_upkeep_is_a_rate() {
     let unused = |started: &str, counter_days: Option<f64>| {
         let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
         s.server.started_at = Some(started.into());
-        s.pressure.as_mut().unwrap().uptime_hours = counter_days.map(|days| days * 24.0);
+        match counter_days {
+            Some(days) => culprit_core::dated_counters::counted_for(&mut s, days * 24.0),
+            None => s.indexes.iter_mut().for_each(|index| index.counters_since = None),
+        }
         for i in s.indexes.iter_mut().filter(|i| i.table == "order_items") {
             i.writes = Some(2_000_000.0);
         }
@@ -1007,7 +1010,7 @@ fn a_secondary_index_is_not_redundant_to_the_clustered_primary_key() {
 fn no_writes_is_said_over_the_time_counted() {
     let cost = |hours: f64| {
         let mut s = snapshot("postgres-demo.json");
-        s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
+        culprit_core::dated_counters::counted_for(&mut s, hours);
         let t = s.tables.iter_mut().find(|t| t.name == "order_items").unwrap();
         (t.inserts, t.updates, t.deletes) = (Some(0.0), Some(0.0), Some(0.0));
         let report = {

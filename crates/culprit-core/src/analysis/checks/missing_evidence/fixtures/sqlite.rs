@@ -5,8 +5,10 @@ use super::{draft, fixture};
 use crate::{SnapshotDraft, source_id};
 
 pub(super) fn on_a_full_disk() -> SnapshotDraft {
-    let fixture =
-        fixture(&culprit_sqlite_portable::PROFILE).with(|fields| fields.server.capabilities.push(Capability::QueryLog));
+    let fixture = fixture(&culprit_sqlite_portable::PROFILE).with(|fields| {
+        fields.server.capabilities.push(Capability::QueryLog);
+        (fields.server.started_at, fields.pressure) = (None, None);
+    });
     let mut scan = draft(fixture, &[WAL_FILE, source_id::QUERY_LOG]);
     let health = SqliteFileHealth { wal_bytes: Some(400_000_000.0), before: None };
     scan.set_own_fact(SqliteFact::FileHealth(Box::new(health)).into()).unwrap();

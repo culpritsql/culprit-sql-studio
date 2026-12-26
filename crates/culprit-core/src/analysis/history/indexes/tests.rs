@@ -72,16 +72,15 @@ fn unread_index() -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.server.started_at = Some(hours_ago(40 * 24));
-    snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(40.0 * 24.0);
     snapshot.foreign_keys.clear();
     let mut index = snapshot.indexes.iter().find(|index| !index.is_primary_key && !index.is_unique).unwrap().clone();
-    (index.counters_since, index.created_at_latest) = (None, None);
+    index.created_at_latest = None;
     let mut read = index.clone();
     (read.name, read.columns, read.reads) = ("ix_read".into(), vec!["other".into()], Some(5_000.0));
     (index.name, index.columns, index.reads) = (INDEX.into(), vec!["probe".into()], Some(0.0));
     index.size_bytes = Some(16.0 * 1024.0 * 1024.0);
     snapshot.indexes = vec![read, index];
-    snapshot
+    crate::dated_counters::counted_since_the_start(&snapshot)
 }
 
 /// Scans in a row, each compared with the one before as a scan does it. The last one is the current scan.
@@ -175,8 +174,9 @@ fn an_index_is_new_when_it_or_its_table_came_while_a_list_was_missing() {
         });
         date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
         assert!(!offered_for_removal(&current), "{missing:?} {with_table}");
-        let expected = [with_table.then(|| hours_ago(24)), Some(hours_ago(24))];
-        assert_eq!(dates(&current), expected.each_ref().map(|at| at.as_deref()), "{missing:?} {with_table}");
+        // The other index is at most as old as its counters.
+        let expected = [hours_ago(if with_table { 24 } else { 40 * 24 }), hours_ago(24)];
+        assert_eq!(dates(&current), expected.each_ref().map(|at| Some(at.as_str())), "{missing:?} {with_table}");
     }
 }
 

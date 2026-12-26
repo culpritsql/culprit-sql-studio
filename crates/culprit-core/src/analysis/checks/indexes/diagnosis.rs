@@ -41,7 +41,6 @@ pub(crate) fn index_usage_reading(
         &snapshot.server,
         snapshot.workload.as_ref(),
         snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
-        &snapshot.taken_at,
         access.profile(),
     );
     window.of_index_usage(usage(snapshot, access.profile()).watched_days)

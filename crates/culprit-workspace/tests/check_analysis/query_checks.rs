@@ -2585,7 +2585,7 @@ fn a_cheap_write_is_told_to_write_more_per_statement_not_to_cache() {
 /// (2,000 runs at 5 ms, 15 pages each, `rows` rows changed in all, 1.7 KB of WAL a run), counted for 40 days.
 fn heavy_insert(text: &str, rows: f64) -> Snapshot {
     let mut s = snapshot("postgres-demo.json");
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0 * 40.0);
+    culprit_core::dated_counters::counted_for(&mut s, 24.0 * 40.0);
     let q = query(&mut s, "3432126458605143571");
     q.text = text.into();
     q.plan = Some(insert_plan_into("public.products"));
@@ -3514,7 +3514,7 @@ caveat: Different input sizes or distributions, statistics or schema changes, ca
     let mysql = || {
         let mut s = snapshot("mysql-demo.json");
         // Uptime does not establish why a recorded run was slow.
-        s.pressure.get_or_insert_default().uptime_hours = Some(72.0);
+        culprit_core::dated_counters::counted_for(&mut s, 72.0);
         s
     };
     let mut current_zero_threshold = tail(slow_log(mysql()), 1000.0, true);

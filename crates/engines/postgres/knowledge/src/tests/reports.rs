@@ -46,7 +46,7 @@ const MILLION: f64 = 1_000_000.0;
 const MB: f64 = 1024.0 * 1024.0;
 
 fn healthy() -> ScanFixture {
-    ScanFixture::of(&culprit_postgres_portable::PROFILE)
+    ScanFixture::shipped(&culprit_postgres_portable::PROFILE)
 }
 
 /// A reader dates the counters of each table, and no scan has a clock for all of them.

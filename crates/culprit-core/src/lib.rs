@@ -160,5 +160,7 @@ pub use crate::warehouse_window::{
 mod plan {
     pub(crate) use crate::test_support::plan_fixture;
 }
+#[cfg(any(test, feature = "test-support"))]
+pub mod dated_counters;
 #[cfg(test)]
 mod test_support;

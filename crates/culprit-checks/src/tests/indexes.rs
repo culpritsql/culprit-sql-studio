@@ -137,7 +137,9 @@ fn every_rule_says_first_that_others_wait_for_its_drop() {
             })
             .index("events", "ix_a", &["a"], read(100_000.0))
             .index("events", "ix_b", &["b"], read(100_000.0));
-        catalog(fixture, rule, 10.0).remove(0).fix.unwrap()
+        let mut found = catalog(fixture, rule, 10.0);
+        assert!(!found.is_empty(), "{rule:?} finds nothing");
+        found.remove(0).fix.unwrap()
     };
     use CatalogRule::{Duplicate, OverIndexed, Overlapping, Unused};
     for rule in [Duplicate, Overlapping, OverIndexed, Unused] {

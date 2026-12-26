@@ -29,7 +29,8 @@ fn found(events: Vec<QueryTermination>) -> Vec<Finding> {
 }
 
 fn found_beside(events: Vec<QueryTermination>, resources: Option<&NodeResources>) -> Vec<Finding> {
-    let fixture = ScanFixture::of(&culprit_yugabyte_portable::PROFILE)
+    let fixture = ScanFixture::shipped(&culprit_yugabyte_portable::PROFILE)
+        .with_uptime()
         .query("42", "SELECT total FROM app.orders ORDER BY total", |_| {})
         .admit();
     findings(&fixture, &TerminatedQueriesDiagnosis(fixture.contributed(ended_queries(&events, resources))))

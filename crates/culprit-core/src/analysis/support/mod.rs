@@ -136,7 +136,6 @@ pub(crate) fn counter_period_in(
         &snapshot.server,
         snapshot.workload.as_ref(),
         snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
-        &snapshot.taken_at,
         engine.profile(),
     )
     .period()

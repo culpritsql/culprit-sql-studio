@@ -463,7 +463,7 @@ mod tests {
         finding.facts.catalog_refs =
             vec![culprit_model::finding::CatalogObjectRef::Table { schema: "public".into(), table: "orders".into() }];
         let s = &mut r.snapshot;
-        s.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        crate::dated_counters::counted_for(s, 24.0);
         let table = s.tables.iter_mut().find(|row| row.name == "orders").unwrap();
         table.inserts = Some(40_000.0);
         table.updates = Some(20_000.0);

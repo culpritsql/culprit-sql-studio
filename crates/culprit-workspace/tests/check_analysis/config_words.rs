@@ -1149,9 +1149,10 @@ fn buffer_pool(hit: f64, reads: Option<f64>, platform: Option<Platform>) -> Snap
         ));
     }
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        base: culprit_model::resources::Pressure { signals, ..Default::default() },
         ..Default::default()
     });
+    culprit_core::dated_counters::counted_for(&mut s, 72.0);
     s
 }
 
@@ -1374,7 +1375,7 @@ fn mysql_digests_say_what_they_lose() {
     for q in s.workload.as_mut().unwrap().queries.iter_mut().take(3) {
         q.text = format!("{} ...", q.text);
     }
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
+    culprit_core::dated_counters::counted_for(&mut s, 24.0);
     s.pressure.as_mut().unwrap().signals.push(Signal::new(
         "buffer-pool-wait-free",
         "Buffer pool free-page waits",

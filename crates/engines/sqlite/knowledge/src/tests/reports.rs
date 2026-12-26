@@ -13,7 +13,7 @@ use crate::{
 };
 
 fn healthy() -> ScanFixture {
-    ScanFixture::of(&culprit_sqlite_portable::PROFILE)
+    ScanFixture::shipped(&culprit_sqlite_portable::PROFILE)
 }
 
 #[test]

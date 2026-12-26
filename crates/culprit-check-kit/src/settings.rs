@@ -122,7 +122,6 @@ impl CounterClock {
         server: &ServerInfo,
         workload: Option<&Workload<Plan, Cost, Variant, Wait>>,
         uptime_hours: Option<f64>,
-        taken_at: &str,
         profile: &Profile,
     ) -> Self {
         use culprit_model::{CounterResetBasis, CounterStartOverride};
@@ -138,15 +137,6 @@ impl CounterClock {
         let Some(days) = days else { return Self::Unknown };
         let reset = match profile.counter_reset_basis() {
             CounterResetBasis::AlwaysResetTimestamp => true,
-            CounterResetBasis::CompareWithServerStart => {
-                let elapsed = server
-                    .started_at
-                    .as_deref()
-                    .and_then(format::epoch_seconds)
-                    .zip(format::epoch_seconds(taken_at))
-                    .map(|(started, taken)| (taken - started) / 86_400.0);
-                uptime_hours.zip(elapsed).is_some_and(|(hours, elapsed)| (elapsed * 24.0 - hours).abs() > 0.1)
-            }
             CounterResetBasis::ServerRestart => false,
         };
         Self::Known { days, reset }

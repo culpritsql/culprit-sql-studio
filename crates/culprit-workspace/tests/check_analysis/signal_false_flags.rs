@@ -31,10 +31,10 @@ fn of<'a>(report: &'a Report, check: &str) -> Vec<&'a Finding> {
 }
 
 fn pressure(s: &mut Snapshot) -> &mut Pressure {
-    s.pressure.get_or_insert_with(|| Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), ..Default::default() },
-        ..Default::default()
-    })
+    if s.pressure.is_none() {
+        culprit_core::dated_counters::counted_for(s, 72.0);
+    }
+    s.pressure.as_mut().unwrap()
 }
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
@@ -1655,7 +1655,7 @@ fn log_advice_drops_an_index_only_where_one_is_unread() {
     .clone()
     .unwrap();
     assert!(!fix.summary.contains("nobody reads"), "{}", fix.summary);
-    s.pressure.get_or_insert_with(Pressure::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     let mut idle = s.indexes.iter().find(|i| i.name == "events_customer_idx").expect("an index on events").clone();
     idle.name = "events_idle_idx".into();
     idle.columns = vec!["kind".into()];

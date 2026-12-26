@@ -10,9 +10,7 @@ fn snapshot() -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(&text).expect("snapshot");
     // A week and more of usage counters, so "never read" can be said at all.
     s.server.started_at = Some("2026-09-01T00:00:00Z".into());
-    if let Some(p) = s.pressure.as_mut() {
-        p.uptime_hours = Some(24.0 * 40.0);
-    }
+    culprit_core::dated_counters::counted_for(&mut s, 24.0 * 40.0);
     s
 }
 
@@ -58,7 +56,7 @@ fn ids(s: Snapshot) -> Vec<String> {
 #[test]
 fn unused_hypertable_index_advice_describes_the_generated_locking_behavior() {
     let mut s = snapshot();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0 * 40.0);
+    culprit_core::dated_counters::counted_for(&mut s, 24.0 * 40.0);
     s.tables.iter_mut().find(|t| t.name == "orders").unwrap().kind = Some("hypertable".into());
     let i = index(&s, "orders", "events_unused", &["total"]);
     s.indexes.push(i);

@@ -16,11 +16,11 @@ use crate::SnapshotDraft;
 /// A managed server that anyone may reach, with a primary key that is nearly used up.
 pub(super) fn managed() -> SnapshotDraft {
     let fixture = fixture(&culprit_postgres_portable::PROFILE)
-        .table("orders", |table| table.rows = Some(1_900_000_000.0))
+        .table("orders", |table| (table.rows, table.is_heap) = (Some(1_900_000_000.0), None))
         .column("orders", "id", "integer")
         .index("orders", "orders_pkey", &["id"], |index| {
-            index.is_primary_key = true;
-            index.is_unique = true;
+            (index.is_primary_key, index.is_unique) = (true, true);
+            (index.seeks, index.lookups, index.writes) = (None, None, None);
         })
         .query("7", "SELECT total FROM app.orders WHERE id IN ($1, $2)", |_| {})
         .query("8", "SELECT total FROM app.orders WHERE id IN ($1, $2, $3)", |_| {})

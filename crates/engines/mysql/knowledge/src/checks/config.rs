@@ -527,7 +527,6 @@ impl Diagnosis for ConfigDiagnosis {
             &fields.server,
             fields.workload.as_ref(),
             fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-            fields.taken_at.as_str(),
             profile,
         );
         Ok(decide(base).into_iter().map(|case| evidence(case, clock, profile)).collect())

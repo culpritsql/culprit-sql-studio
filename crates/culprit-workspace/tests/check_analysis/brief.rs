@@ -203,7 +203,7 @@ fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
 
     let mut pg = snapshot("postgres-demo.json");
     // Use a measured counter period. Removing the plans keeps this in the scan-heavy path.
-    pg.pressure.get_or_insert_default().uptime_hours = Some(24.0);
+    culprit_core::dated_counters::counted_for(&mut pg, 24.0);
     for query in &mut pg.workload.as_mut().unwrap().queries {
         query.plan = None;
         query.plans.clear();

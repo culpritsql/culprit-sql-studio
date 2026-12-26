@@ -21,7 +21,6 @@ impl CounterWindow {
             &fields.server,
             fields.workload.as_ref(),
             fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-            fields.taken_at.as_str(),
             scan.engine().spec(),
         )
     }
@@ -72,13 +71,12 @@ impl CounterWindow {
         server: &culprit_model::ServerInfo,
         workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
         uptime_hours: Option<f64>,
-        taken_at: &str,
         profile: &culprit_model::Profile,
     ) -> Self {
         use crate::settings;
         let days = settings::counter_days_for_rate(uptime_hours);
         Self {
-            period: settings::CounterClock::observed(server, workload, uptime_hours, taken_at, profile).period(),
+            period: settings::CounterClock::observed(server, workload, uptime_hours, profile).period(),
             days,
             say_per_day: days.is_some_and(|days| settings::counters_measure_a_day(server, workload, days, profile)),
             may_have_reset: settings::statement_counters_may_have_reset(server, workload, profile),
@@ -144,6 +142,26 @@ mod tests {
             let period = window.of_index_usage(watched).period;
             assert_eq!((period.start, period.days), expected);
         }
+    }
+
+    #[test]
+    fn a_table_says_what_its_own_counters_began_with() {
+        use crate::test_support::{ScanFixture, counted_for};
+        use culprit_model::CounterStart::{ServerSetUp, ServerStart, StatisticsReset};
+        let period = CounterPeriod { start: key!("support.since.unknown"), days: None };
+        let window = CounterWindow { period, days: None, say_per_day: false, may_have_reset: false };
+        let own = |hours, proof| {
+            let fixture = ScanFixture::healthy().table("orders", |_| {}).admit();
+            let mut table = fixture.scan().base().fields().tables[0].clone();
+            table.counted_from = counted_for(hours, ScanFixture::TAKEN_AT, proof);
+            window.of_table(Some(&table), ScanFixture::TAKEN_AT)
+        };
+        assert_eq!(own(11.0, StatisticsReset).period.say(), "in the 11 hours since its statistics were last reset");
+        assert_eq!(own(5.0, ServerStart).period.say(), "in the 5 hours since the server last restarted");
+        assert_eq!(own(48.0, ServerSetUp).period.start, key!("support.since.set_up"));
+        assert_eq!((own(0.5, ServerStart).days, own(5.0, ServerStart).say_per_day), (None, false));
+        assert!(own(48.0, ServerStart).say_per_day);
+        assert_eq!(window.of_table(None, ScanFixture::TAKEN_AT), window);
     }
 
     #[test]

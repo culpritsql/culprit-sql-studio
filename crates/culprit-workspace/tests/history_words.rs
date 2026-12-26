@@ -211,9 +211,7 @@ fn counters_that_started_over_say_what_they_said() {
     let mut before = demo();
     before.taken_at = "2026-10-10T08:00:00Z".into();
     before.server.capabilities.push(Capability::IndexUsage);
-    if let Some(p) = before.pressure.as_mut() {
-        p.uptime_hours = None;
-    }
+    culprit_core::dated_counters::undated(&mut before);
     before.workload.as_mut().unwrap().window_start = Some("2026-10-01T00:00:00Z".into());
     for i in &mut before.indexes {
         i.reads = Some(1000.0);

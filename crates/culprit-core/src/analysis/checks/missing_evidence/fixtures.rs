@@ -39,7 +39,7 @@ pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
 }
 
 fn fixture(profile: &'static Profile) -> ScanFixture {
-    ScanFixture::of(profile).with(|fields| fields.environment = Environment::Production)
+    ScanFixture::shipped(profile).with(|fields| fields.environment = Environment::Production)
 }
 
 fn draft(fixture: ScanFixture, read: &[&str]) -> SnapshotDraft {

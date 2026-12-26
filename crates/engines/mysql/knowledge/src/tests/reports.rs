@@ -20,7 +20,7 @@ use crate::{
 };
 
 fn healthy() -> ScanFixture {
-    ScanFixture::of(&culprit_mysql_portable::PROFILE)
+    ScanFixture::shipped(&culprit_mysql_portable::PROFILE).with_uptime()
 }
 
 #[test]

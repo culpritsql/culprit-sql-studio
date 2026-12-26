@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Capability, Coverage, Engine, Environment, Error, ErrorCode, NativeQueryIdentity, Profile, Roster,
+    Capability, CounterStart, Coverage, Engine, Environment, Error, ErrorCode, NativeQueryIdentity, Profile, Roster,
     SectionProvenance, ServerInfo, SharedResourceIdentity, SignalScope, SnapshotBase, SnapshotBaseFields, Source,
     SourceState, TelemetryInterval, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
@@ -22,7 +22,7 @@ use culprit_model::{
     },
 };
 
-use super::profile;
+use super::{counted_for, profile};
 use crate::{Contributed, Contributions, Scan, SharedCheck, engine_policy::AnalysisPolicies, outlook::EarlierLevels};
 
 /// Where every table lives unless a test says otherwise.
@@ -36,6 +36,8 @@ pub struct ScanFixture {
     fields: SnapshotBaseFields,
     outcomes: BTreeMap<&'static str, SourceState>,
     unread: Vec<&'static str>,
+    /// How the reader of this engine proves since when the usage of a table is counted.
+    dates_by: Option<CounterStart>,
 }
 
 impl ScanFixture {
@@ -105,7 +107,24 @@ impl ScanFixture {
             sources: Vec::new(),
             closed: Vec::new(),
         };
-        Self { engine, fields, outcomes: BTreeMap::new(), unread: Vec::new() }
+        Self { engine, fields, outcomes: BTreeMap::new(), unread: Vec::new(), dates_by: None }
+    }
+
+    /// An empty scan of a shipped engine. It doesn't say how long the server has been up, because most readers don't
+    /// ask: their counters bring their own start.
+    pub fn shipped(profile: &'static Profile) -> Self {
+        Self::of(profile).pressure(|pressure| pressure.uptime_hours = None)
+    }
+
+    /// The reader of this engine says how long the server has been up: since the fixture's window began.
+    pub fn with_uptime(self) -> Self {
+        self.pressure(|pressure| pressure.uptime_hours = Some(Self::WINDOW_HOURS))
+    }
+
+    /// The reader of this engine dates the usage of each table: it is counted since the fixture's window began.
+    pub fn dating_tables(mut self, by: CounterStart) -> Self {
+        self.dates_by = Some(by);
+        self
     }
 
     /// Change anything the shorter methods don't cover.
@@ -121,6 +140,7 @@ impl ScanFixture {
     /// A small table with a primary key and quiet counters.
     pub fn table(self, name: &str, change: impl FnOnce(&mut TableStat)) -> Self {
         let mut row = table(name);
+        row.counted_from = self.dates_by.and_then(|by| counted_for(Self::WINDOW_HOURS, Self::TAKEN_AT, by));
         change(&mut row);
         self.with(|fields| fields.tables.push(row))
     }

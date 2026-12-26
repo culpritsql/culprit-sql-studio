@@ -517,7 +517,7 @@ mod tests {
     /// IDs, so nobody takes them for fixed.
     #[test]
     fn a_server_that_falls_behind_lists_its_worst_tables_and_not_all_of_them() {
-        let fixture = (0..25_u32).fold(ScanFixture::of(&culprit_postgres_portable::PROFILE), |scan, at| {
+        let fixture = (0..25_u32).fold(ScanFixture::shipped(&culprit_postgres_portable::PROFILE), |scan, at| {
             let size = f64::from(at + 1);
             let busy = |table: &mut TableStat| {
                 (table.rows, table.updates) = (Some(6_000_000.0 + size), Some(300_000.0));

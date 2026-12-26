@@ -197,7 +197,7 @@ mod tests {
             let outcome = source_outcome(&outcomes, sources::MISSING_INDEXES.name).unwrap();
             assert_eq!(outcome.state, state);
             assert_eq!(outcome.reason_text().is_some_and(|reason| reason.contains("user_seeks")), kept == 2);
-            let scan = ScanFixture::of(&culprit_mssql_portable::PROFILE)
+            let scan = ScanFixture::shipped(&culprit_mssql_portable::PROFILE)
                 .source(sources::MISSING_INDEXES.name, outcome.state)
                 .admit();
             assert_eq!(crate::optimizer_index_check::DECLARATION.can_assess_absence(&scan.scan()), kept == 3);

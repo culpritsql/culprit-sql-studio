@@ -93,7 +93,10 @@ fn an_unknown_size_only_withholds_what_depends_on_it() {
 fn a_cascading_key_is_not_graded_higher_because_its_parents_deletes_are_unknown() {
     let graded = |deletes: Option<f64>, hours: Option<f64>| {
         let mut snapshot = demo(POSTGRES);
-        snapshot.pressure.as_mut().unwrap().uptime_hours = hours;
+        match hours {
+            Some(hours) => crate::dated_counters::counted_for(&mut snapshot, hours),
+            None => crate::dated_counters::undated(&mut snapshot),
+        }
         snapshot.workload.as_mut().unwrap().queries.clear();
         for key in &mut snapshot.foreign_keys {
             key.delete_rule = Some("CASCADE".into());

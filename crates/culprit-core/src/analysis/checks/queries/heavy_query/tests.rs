@@ -1031,7 +1031,7 @@ const INSERT_ID: &str = "3432126458605143571";
 /// each, `rows` rows changed in all, 1.7 KB of WAL a run), counted for 40 days.
 fn heavy_insert(text: &str, rows: Option<f64>) -> Snapshot {
     let mut s = postgres_demo();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0 * 40.0);
+    crate::dated_counters::counted_for(&mut s, 24.0 * 40.0);
     let q = query_mut(&mut s, INSERT_ID);
     q.text = text.into();
     q.plan = Some(insert_plan_into("public.products"));
@@ -2468,7 +2468,7 @@ metric: Runs per day
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.25
-fix: Each run was fast, but most of its runs changed nothing: the cost was in sending them anyway. 75% of its runs inserted nothing: skip the statement where the application already knows the row exists (it read the row, or wrote it earlier, and keeps the value for as long as it holds), and send it only when the row may be missing. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run was fast, but most of its runs changed nothing: the cost was in sending them anyway. 75% of its runs inserted nothing: skip the statement where the application already knows the row exists (it read the row, or wrote it earlier, and keeps the value for as long as it holds), and send it only when the row may be missing. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3394,7 +3394,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.25
-fix: Each run is fast, but most of its runs change nothing: the cost is in sending them anyway. 75% of its runs insert nothing: skip the statement where the application already knows the row exists (it read the row, or wrote it earlier, and keeps the value for as long as it holds), and send it only when the row may be missing. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast, but most of its runs change nothing: the cost is in sending them anyway. 75% of its runs insert nothing: skip the statement where the application already knows the row exists (it read the row, or wrote it earlier, and keeps the value for as long as it holds), and send it only when the row may be missing. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3406,7 +3406,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. It is a get-or-create: its DO UPDATE sets a column to the value it has only so that RETURNING gives back the row already there, and that still writes a new version of the row (and its WAL) on every run that finds one. Skip the call where the application already has the row (it read or created it earlier and keeps it), or evaluate ON CONFLICT DO NOTHING RETURNING followed by a separate SELECT when no row is returned. That is not an equivalent atomic replacement: account for the transaction isolation level, concurrent deletion, a missing row and serialization failures with appropriate locking or retries. Preserve any required UPDATE-trigger effects; keep the atomic upsert if the application depends on them. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. It is a get-or-create: its DO UPDATE sets a column to the value it has only so that RETURNING gives back the row already there, and that still writes a new version of the row (and its WAL) on every run that finds one. Skip the call where the application already has the row (it read or created it earlier and keeps it), or evaluate ON CONFLICT DO NOTHING RETURNING followed by a separate SELECT when no row is returned. That is not an equivalent atomic replacement: account for the transaction isolation level, concurrent deletion, a missing row and serialization failures with appropriate locking or retries. Preserve any required UPDATE-trigger effects; keep the atomic upsert if the application depends on them. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3418,7 +3418,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.25
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. It is a get-or-create: its DO UPDATE sets a column to the value it has only so that RETURNING gives back the row already there, and that still writes a new version of the row (and its WAL) on every run that finds one. Skip the call where the application already has the row (it read or created it earlier and keeps it), or evaluate ON CONFLICT DO NOTHING RETURNING followed by a separate SELECT when no row is returned. That is not an equivalent atomic replacement: account for the transaction isolation level, concurrent deletion, a missing row and serialization failures with appropriate locking or retries. Preserve any required UPDATE-trigger effects; keep the atomic upsert if the application depends on them. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. It is a get-or-create: its DO UPDATE sets a column to the value it has only so that RETURNING gives back the row already there, and that still writes a new version of the row (and its WAL) on every run that finds one. Skip the call where the application already has the row (it read or created it earlier and keeps it), or evaluate ON CONFLICT DO NOTHING RETURNING followed by a separate SELECT when no row is returned. That is not an equivalent atomic replacement: account for the transaction isolation level, concurrent deletion, a missing row and serialization failures with appropriate locking or retries. Preserve any required UPDATE-trigger effects; keep the atomic upsert if the application depends on them. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3430,7 +3430,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. On a conflict it updates the row it finds, writing a new version of it even when the values are the same: give its DO UPDATE a WHERE that updates only a row whose values differ (`WHERE t.c IS DISTINCT FROM EXCLUDED.c`), and skip the call where the application knows nothing changed. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. On a conflict it updates the row it finds, writing a new version of it even when the values are the same: give its DO UPDATE a WHERE that updates only a row whose values differ (`WHERE t.c IS DISTINCT FROM EXCLUDED.c`), and skip the call where the application knows nothing changed. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3442,7 +3442,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY). products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY). products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3454,7 +3454,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY). products_sku_idx and products_name_idx have had no reads in the 40 days since its statistics were last reset, yet every write keeps them up to date: dropping them (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY). products_sku_idx and products_name_idx have had no reads in the 40 days since the counters are known to have started, yet every write keeps them up to date: dropping them (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3466,7 +3466,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.25
-fix: Each run is fast, but most of its runs change nothing: the cost is in sending them anyway. At least 75% of its runs update nothing: skip the statement where the application already knows there is nothing to update (the rows aren't there, or already hold the values). products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast, but most of its runs change nothing: the cost is in sending them anyway. At least 75% of its runs update nothing: skip the statement where the application already knows there is nothing to update (the rows aren't there, or already hold the values). products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3479,7 +3479,7 @@ metric: Runs per day
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.25
-fix: Each run was fast, but most of its runs changed nothing: the cost was in sending them anyway. At least 75% of its runs deleted nothing: skip the statement where the application already knows there is nothing to delete (the rows aren't there, or already hold the values). products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run was fast, but most of its runs changed nothing: the cost was in sending them anyway. At least 75% of its runs deleted nothing: skip the statement where the application already knows there is nothing to delete (the rows aren't there, or already hold the values). products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3491,7 +3491,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Update several rows per statement where the application has them together (an UPDATE over an array of keys (`= ANY($1)`), or joined to a VALUES list), in one transaction. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Update several rows per statement where the application has them together (an UPDATE over an array of keys (`= ANY($1)`), or joined to a VALUES list), in one transaction. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3503,7 +3503,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Delete several rows per statement where the application has them together (an DELETE over an array of keys (`= ANY($1)`), or joined to a VALUES list), in one transaction. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Delete several rows per statement where the application has them together (an DELETE over an array of keys (`= ANY($1)`), or joined to a VALUES list), in one transaction. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3515,7 +3515,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Change several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY), in one transaction. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Change several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY), in one transaction. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3539,7 +3539,7 @@ metric: Runs per day
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run was fast and its plan had nothing to make faster: what cost was the write itself, every time it ran. Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY). products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run was fast and its plan had nothing to make faster: what cost was the write itself, every time it ran. Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY). products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3579,7 +3579,7 @@ metric: Average duration over Culprit's scans
 metric: Average duration over the 40 days since statistics were reset
 metric: Pages read per run over the 40 days since statistics were reset
 metric: Rows changed per run over the 40 days since statistics were reset: 0.25
-fix: Each run is fast, but most of its runs change nothing: the cost is in sending them anyway. 75% of its runs insert nothing over the 40 days since statistics were reset: skip the statement where the application already knows the row exists (it read the row, or wrote it earlier, and keeps the value for as long as it holds), and send it only when the row may be missing. products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast, but most of its runs change nothing: the cost is in sending them anyway. 75% of its runs insert nothing over the 40 days since statistics were reset: skip the statement where the application already knows the row exists (it read the row, or wrote it earlier, and keeps the value for as long as it holds), and send it only when the row may be missing. products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
@@ -3604,7 +3604,7 @@ metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
-fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY). products_sku_idx has had no reads in the 40 days since its statistics were last reset, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
+fix: Each run is fast and its plan has nothing to make faster: what costs is the write itself, every time it runs. Insert several rows per statement where the application has them together (a multi-row VALUES, arrays unnested into rows, or COPY). products_sku_idx has had no reads in the 40 days since the counters are known to have started, yet every write keeps it up to date: dropping it (see unused-index) saves that work.
 verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there it should run fewer times and take less time in all, while a run's own time can stay as it is, or rise. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (

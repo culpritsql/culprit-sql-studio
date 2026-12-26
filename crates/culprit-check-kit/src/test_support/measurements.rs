@@ -13,8 +13,11 @@ use crate::evidence::requirements::{Observation, QueryMeasure, Requirement};
 /// counters have been counting, that an index is too new to have been read, that only a foreign table lacks its part of
 /// one, and that sessions are long although many of them start. So may a check that lost a setting, because a setting says
 /// how much this server tolerates.
-pub(super) const MAY_SHOW_AS_LOW: [&str; 6] = [
+pub(super) const MAY_SHOW_AS_LOW: [&str; 8] = [
     "pressure.uptime_hours",
+    "pressure.signals[].counted_from",
+    // It dates the wait totals of its server.
+    "the signal threadpool-wait-ms",
     "deadlocks.counted_since",
     "indexes[].created_at_latest",
     "indexes[].missing_parts",

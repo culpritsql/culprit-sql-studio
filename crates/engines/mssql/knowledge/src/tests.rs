@@ -4,6 +4,7 @@ use culprit_check_kit::{
     SharedCheck,
     test_support::{ScanFixture, checks_without_a_scan},
 };
+use culprit_model::CounterStart;
 
 mod pressure;
 mod queries;
@@ -12,7 +13,7 @@ mod storage;
 
 /// An empty SQL Server scan with nothing wrong.
 pub(crate) fn healthy() -> ScanFixture {
-    ScanFixture::of(&culprit_mssql_portable::PROFILE)
+    ScanFixture::shipped(&culprit_mssql_portable::PROFILE).dating_tables(CounterStart::ServerStart)
 }
 
 #[test]

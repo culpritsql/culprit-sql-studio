@@ -104,7 +104,7 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
         // The requests have counters of their own. They can be younger than those of the table, but never older than the
         // server.
         let profile = self.server.engine().spec();
-        let window = CounterWindow::observed(&fields.server, workload, uptime_hours, taken_at, profile);
+        let window = CounterWindow::observed(&fields.server, workload, uptime_hours, profile);
         let context = |c: &Candidate| {
             let table = self.inputs.catalog.base().table(&c.schema, &c.table);
             RequestWords { workload, taken_at, window: window.of_table(table, taken_at) }

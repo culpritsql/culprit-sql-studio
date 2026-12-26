@@ -30,7 +30,7 @@ fn a_replica_that_lags_or_refuses_writes_reports() {
             read_seconds: 0,
             readonly_start_seconds: None,
         });
-        let fixture = ScanFixture::of(&culprit_clickhouse_portable::PROFILE).admit();
+        let fixture = ScanFixture::shipped(&culprit_clickhouse_portable::PROFILE).admit();
         findings(&fixture, &check::bind(fixture.origin(), vec![&point]))
     };
     assert_reports(

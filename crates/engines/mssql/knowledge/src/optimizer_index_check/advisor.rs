@@ -39,13 +39,7 @@ pub(crate) fn candidates(
         fields,
         tuning,
         columns: &fields.columns,
-        requests: CounterWindow::observed(
-            &fields.server,
-            workload,
-            uptime_hours,
-            fields.taken_at.as_str(),
-            server.engine().spec(),
-        ),
+        requests: CounterWindow::observed(&fields.server, workload, uptime_hours, server.engine().spec()),
         findings,
     };
     let advise = |candidate: &Candidate| {

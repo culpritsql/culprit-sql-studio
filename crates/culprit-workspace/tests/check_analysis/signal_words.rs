@@ -720,9 +720,9 @@ fn latched(
         ))
     });
     s.indexes[0].native = Some(c.into());
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = uptime_hours;
-    if uptime_hours.is_none() {
-        s.server.started_at = None;
+    match uptime_hours {
+        Some(hours) => culprit_core::dated_counters::counted_for(&mut s, hours),
+        None => s.server.started_at = None,
     }
     run("last-page-insert", &s)
 }
@@ -1110,11 +1110,11 @@ fn churn_snapshot(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]
     };
     let mut s = fixture(name);
     let p = s.pressure.get_or_insert_with(Default::default);
-    p.uptime_hours = Some(72.0);
     p.signals = signals
         .iter()
         .map(|(key, value)| Signal::new(key, *key, *value, SignalUnit::PerSecond, SignalScope::SinceStartup))
         .collect();
+    culprit_core::dated_counters::counted_for(&mut s, 72.0);
     for (name, value) in settings {
         set(&mut s, name, value);
     }
@@ -2099,9 +2099,11 @@ fn file(
 
 fn slow(name: &str, uptime_hours: Option<f64>, files: Vec<culprit_model::resources::FileIo>) -> Snapshot {
     let mut s = fixture(name);
-    let p = s.pressure.get_or_insert_with(Default::default);
-    p.uptime_hours = uptime_hours;
-    p.files = files;
+    s.pressure.get_or_insert_with(Default::default).files = files;
+    match uptime_hours {
+        Some(hours) => culprit_core::dated_counters::counted_for(&mut s, hours),
+        None => culprit_core::dated_counters::undated(&mut s),
+    }
     s
 }
 
@@ -3045,7 +3047,7 @@ fn events_writer() -> Snapshot {
         ..Default::default()
     };
     let mut s = logging("postgres-demo", "UPDATE events SET note = $1 WHERE id = $2", None, costs);
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     let mut idle = s.indexes.iter().find(|i| i.table == "events").expect("an index on events").clone();
     idle.name = "events_idle_idx".into();
     idle.columns = vec!["kind".into()];
@@ -3601,9 +3603,7 @@ fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&
         .into(),
     );
     s.server.started_at = started.map(str::to_string);
-    if let Some(p) = s.pressure.as_mut() {
-        p.uptime_hours = None;
-    }
+    culprit_core::dated_counters::undated(&mut s);
     let q = only(&mut s, "SELECT 1");
     (q.first_seen, q.last_seen) = (None, None);
     s

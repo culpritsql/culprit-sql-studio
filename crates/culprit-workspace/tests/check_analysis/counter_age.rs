@@ -2,7 +2,10 @@
 //! across a clean restart and discards them in a crash recovery that keeps the server's start time, so only the age the
 //! scan measured counts there, never the time since the start.
 
-use culprit_core::SnapshotDraft as Snapshot;
+use culprit_core::{
+    SnapshotDraft as Snapshot,
+    dated_counters::{counted_for, undated},
+};
 use culprit_model::format::{epoch_seconds, iso_from_epoch};
 
 /// For a test that ages the usage counters by moving the server's start back: performance_schema's statement digests
@@ -28,7 +31,7 @@ fn mysql_with_an_unread_index(digest_days: f64) -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(&text).expect("snapshot");
     let taken = epoch_seconds(&s.taken_at).expect("taken_at");
     s.server.started_at = Some(iso_from_epoch(taken - 10.0 * 86_400.0));
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    counted_for(&mut s, 240.0);
     let w = s.workload.as_mut().expect("a workload");
     w.window_start = Some(iso_from_epoch(taken - digest_days * 86_400.0));
     w.window_hours = Some(digest_days * 24.0);
@@ -133,16 +136,14 @@ fn flags_idle_index(s: Snapshot) -> bool {
 #[test]
 fn postgres_counters_of_unknown_age_say_nothing_about_absence() {
     let mut s = snapshot();
-    if let Some(p) = s.pressure.as_mut() {
-        p.uptime_hours = None;
-    }
+    undated(&mut s);
     assert!(!flags_idle_index(s), "the server's start time isn't the counters' age on PostgreSQL");
 }
 
 #[test]
 fn postgres_counters_measured_over_weeks_do() {
     let mut s = snapshot();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0 * 40.0);
+    counted_for(&mut s, 24.0 * 40.0);
     assert!(flags_idle_index(s));
 }
 
@@ -152,7 +153,7 @@ fn postgres_counters_measured_over_weeks_do() {
 fn a_duplicates_reads_are_shown_over_a_week_of_counters() {
     let metrics = |hours: f64| {
         let mut s = snapshot();
-        s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
+        counted_for(&mut s, hours);
         {
             let snapshot = s;
             let roster =

@@ -239,7 +239,6 @@ pub struct UuidStorage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CounterResetBasis {
     ServerRestart,
-    CompareWithServerStart,
     AlwaysResetTimestamp,
 }
 

@@ -615,7 +615,7 @@ mod tests {
     #[test]
     fn metadata_locks_count_since_the_start_only_if_the_statements_do() {
         let hours = |digests: Option<&str>| {
-            let scan = ScanFixture::of(&culprit_mysql_portable::PROFILE).workload(|workload| {
+            let scan = ScanFixture::shipped(&culprit_mysql_portable::PROFILE).with_uptime().workload(|workload| {
                 workload.kind = Some(WorkloadKind::PerformanceSchema);
                 workload.window_start = digests.map(Into::into);
             });

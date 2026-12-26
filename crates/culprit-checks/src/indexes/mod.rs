@@ -52,7 +52,7 @@ pub struct CatalogFacts<'a> {
 /// The most that one check lists where one habit can stand behind hundreds of cases.
 const MOST_LISTED: usize = 20;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum CatalogRule {
     Duplicate,
     Overlapping,

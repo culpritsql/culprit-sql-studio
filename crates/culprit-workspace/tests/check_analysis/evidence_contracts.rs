@@ -1002,7 +1002,7 @@ fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
     complete.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ConnectedMember));
     complete.server.started_at = Some("2026-10-01T12:00:00Z".into());
     complete.taken_at = "2026-10-11T12:00:00Z".into();
-    complete.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut complete, 240.0);
     let report = {
         let snapshot = complete;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

@@ -46,7 +46,7 @@ pub(crate) fn foreign_key_indexes(
 #[cfg(test)]
 mod tests {
     use super::{IndexStat, IndexState, Severity, foreign_key_indexes, index_notes, t};
-    use crate::SnapshotDraft as Snapshot;
+    use crate::{SnapshotDraft as Snapshot, dated_counters::counted_since_the_start};
 
     fn access(snapshot: &Snapshot) -> culprit_model::engine_access::EngineAccess {
         let engine = culprit_portable_roster::builtin_roster().resolve(&snapshot.server.engine).unwrap();
@@ -57,7 +57,7 @@ mod tests {
     fn snapshot(days: u32) -> Snapshot {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
         s.server.started_at = Some(format!("2026-10-{:02}T12:13:47Z", 11 - days));
-        s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(f64::from(days) * 24.0);
+        s.pressure = None;
         s.indexes.clear();
         s.foreign_keys.clear();
         s
@@ -83,8 +83,12 @@ mod tests {
         i
     }
 
-    /// The notes the analyzed report carries, as the app reads them.
+    /// The notes the analyzed report carries, as the app reads them. Its counters started with the server.
     fn notes_for(s: &Snapshot) -> Vec<(Severity, String, Option<String>)> {
+        notes_of(&counted_since_the_start(s))
+    }
+
+    fn notes_of(s: &Snapshot) -> Vec<(Severity, String, Option<String>)> {
         {
             let snapshot = s.clone();
             let roster =
@@ -122,6 +126,7 @@ mod tests {
         let mut unread = index("ix_orders_status", &["status"]);
         unread.schema = "shop.eu".into();
         original.indexes = vec![unread];
+        let original = counted_since_the_start(&original);
         let findings = crate::analysis::indexes::unused_index(&original);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].id, "unused-index:shop.eu.orders");
@@ -163,8 +168,7 @@ mod tests {
         assert!(notes[0].1.ends_with("a week of counting is needed before calling it unused"), "{}", notes[0].1);
         assert_eq!(notes[0].2, None);
 
-        s.pressure.as_mut().unwrap().uptime_hours = None;
-        let unknown = notes_for(&s);
+        let unknown = notes_of(&s);
         assert_eq!(unknown[0].0, Severity::Low);
         assert_eq!(unknown[0].1, t!("view.index_notes.unknown_period"));
         assert_eq!(unknown[0].2, None, "old server metadata cannot supply the missing counter lifetime");
@@ -182,7 +186,8 @@ mod tests {
         let mut small = index("ix_small", &["channel"]);
         small.size_bytes = Some(16.0 * 1024.0);
         s.indexes = vec![young, unique, pk, small];
-        let notes = notes_for(&s);
+        let s = counted_since_the_start(&s);
+        let notes = notes_of(&s);
         let text = |name: &str| {
             index_notes(&s, &[], {
                 let engine_id = s.server.engine.clone();
@@ -239,7 +244,7 @@ mod tests {
 
         s.server.engine = culprit_portable_roster::engine_ids::MYSQL;
         assert!(
-            index_notes(&s, &[], {
+            index_notes(&counted_since_the_start(&s), &[], {
                 let engine_id = s.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
@@ -372,7 +377,7 @@ mod tests {
                 i
             })
             .collect();
-        say("disabled", &s);
+        say("disabled", &counted_since_the_start(&s));
 
         let mut s = snapshot(10);
         s.foreign_keys = vec![fk("orders")];
@@ -381,12 +386,12 @@ mod tests {
         let mut small_fk = index("ix_orders_customer_small", &["customer_id", "status"]);
         small_fk.size_bytes = Some(16.0 * 1024.0);
         s.indexes = vec![unused_fk, index("ix_orders_status", &["status"])];
-        say("unused", &s);
+        say("unused", &counted_since_the_start(&s));
         s.indexes = vec![small_fk];
-        say("fk", &s);
+        say("fk", &counted_since_the_start(&s));
         s.server.engine = culprit_portable_roster::engine_ids::MYSQL;
         s.server.product = "MariaDB 11.8.9".into();
-        say("fk mysql", &s);
+        say("fk mysql", &counted_since_the_start(&s));
 
         let mut s = snapshot(10);
         let mut young = index("ix_new", &["placed_at"]);
@@ -405,13 +410,12 @@ mod tests {
         let mut twin = index("ix_status_created_twin", &["status", "total", "created_at"]);
         twin.reads = Some(9.0);
         s.indexes = vec![young, unique, clustered, small, unsized_index, narrow, wide, twin];
-        say("kept", &s);
+        say("kept", &counted_since_the_start(&s));
 
         let mut s = snapshot(2);
         s.indexes = vec![index("ix_orders_status", &["status"])];
-        say("short", &s);
+        say("short", &counted_since_the_start(&s));
         s.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
-        s.pressure.as_mut().unwrap().uptime_hours = None;
         say("unknown", &s);
 
         let actual = out.join("\n");
@@ -425,25 +429,24 @@ disabled ix_off_3: Invalid: unavailable to the optimizer; still maintained by wr
 disabled ix_off_4: Invalid: unavailable to the optimizer; not ready for write maintenance
 disabled ix_off_5: Disabled: unavailable to the optimizer and not maintained
 disabled ix_off_6: Disabled: unavailable to the optimizer and not maintained
-unused ix_orders_customer: Never read in the 10 days since the server last restarted, yet every write to orders maintains it; it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it
-unused ix_orders_status: Never read in the 10 days since the server last restarted, yet every write to orders maintains it
-fk ix_orders_customer_small: Never read in the 10 days since the server last restarted, but it backs foreign key fk_orders_customer: without it, deleting or updating a customers row scans orders
+unused ix_orders_customer: Never read in the 10 days since the counters are known to have started, yet every write to orders maintains it; it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it
+unused ix_orders_status: Never read in the 10 days since the counters are known to have started, yet every write to orders maintains it
+fk ix_orders_customer_small: Never read in the 10 days since the counters are known to have started, but it backs foreign key fk_orders_customer: without it, deleting or updating a customers row scans orders
 fk mysql ix_orders_customer_small: Never read since userstat was turned on or its statistics last flushed, but it backs foreign key fk_orders_customer: the server requires it
 kept ix_new: Not read yet, but it may be new (it existed by Oct 9): too soon to call it unused
-kept ux_orders_number: Never read in the 10 days since the server last restarted; it still enforces uniqueness
-kept cx_orders: Never read in the 10 days since the server last restarted; it holds the table's rows
-kept ix_small: Never read in the 10 days since the server last restarted; at 16.0 KB it costs too little to be worth dropping
-kept ix_unsized: Never read in the 10 days since the server last restarted; its size isn't known, so its upkeep can't be weighed
+kept ux_orders_number: Never read in the 10 days since the counters are known to have started; it still enforces uniqueness
+kept cx_orders: Never read in the 10 days since the counters are known to have started; it holds the table's rows
+kept ix_small: Never read in the 10 days since the counters are known to have started; at 16.0 KB it costs too little to be worth dropping
+kept ix_unsized: Never read in the 10 days since the counters are known to have started; its size isn't known, so its upkeep can't be weighed
 kept ix_status: Covered by ix_status_created: it leads with the same keys
 kept ix_status_created_twin: Same keys as ix_status_created: one of them is enough
-short ix_orders_status: No reads in the 2 days since the server last restarted; a week of counting is needed before calling it unused
+short ix_orders_status: No reads in the 2 days since the counters are known to have started; a week of counting is needed before calling it unused
 unknown ix_orders_status: No reads recorded over a period the counters don't establish; a week of known counting is needed before calling it unused"#;
 
     #[test]
     fn yugabyte_counters_without_a_known_period_and_a_catalog_without_sharding_say_unknown() {
         let mut s = snapshot(10);
         s.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
-        s.pressure.as_mut().unwrap().uptime_hours = None;
         s.foreign_keys = vec![culprit_model::catalog::ForeignKey {
             name: "fk_orders_customer".into(),
             schema: "shop".into(),

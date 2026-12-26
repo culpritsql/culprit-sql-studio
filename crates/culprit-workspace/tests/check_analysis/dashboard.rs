@@ -587,8 +587,8 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
     assert!(tile(&d, TileKey::Storage).takeaway.contains("track_io_timing"), "{}", tile(&d, TileKey::Storage).takeaway);
 
     // A slow WAL, a lagging replica and an inactive slot, as a scan would collect them.
+    culprit_core::dated_counters::counted_for(&mut r.snapshot, 48.0);
     let p = r.snapshot.pressure.get_or_insert_with(Default::default);
-    p.uptime_hours = Some(48.0);
     p.files = vec![
         FileIo {
             context: culprit_model::resources::FileIoContext::STORAGE,

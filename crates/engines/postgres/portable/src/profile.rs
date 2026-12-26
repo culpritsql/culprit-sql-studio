@@ -583,7 +583,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::CompareWithServerStart,
+    counter_reset_basis: CounterResetBasis::AlwaysResetTimestamp,
     counter_start_override: |_| None,
     many_keys_phrase: family::many_keys_phrase,
     bulk_insert_phrase: family::BULK_INSERT_PHRASE,

@@ -305,7 +305,7 @@ mod tests {
     fn a_copys_seconds_are_measured_from_2016_and_in_azure() {
         use culprit_check_kit::test_support::ScanFixture;
         let measured = |version: &str, platform| {
-            let scan = ScanFixture::of(&culprit_mssql_portable::PROFILE).with(|fields| {
+            let scan = ScanFixture::shipped(&culprit_mssql_portable::PROFILE).with(|fields| {
                 fields.server.version = version.into();
                 fields.server.platform = platform;
             });

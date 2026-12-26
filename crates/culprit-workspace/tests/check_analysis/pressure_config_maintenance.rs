@@ -926,9 +926,10 @@ fn xid_age_is_judged_against_autovacuum_freeze_max_age() {
 
 fn with_pressure(mut s: Snapshot, signals: Vec<Signal>) -> Snapshot {
     s.pressure = Some(Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), signals, ..Default::default() },
+        base: culprit_model::resources::Pressure { signals, ..Default::default() },
         ..Default::default()
     });
+    culprit_core::dated_counters::counted_for(&mut s, 72.0);
     s
 }
 

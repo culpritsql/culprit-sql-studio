@@ -17,14 +17,14 @@ fn snapshot(name: &str) -> Snapshot {
 fn ten_days(mut s: Snapshot) -> Snapshot {
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
     s.taken_at = "2026-10-11T12:00:00Z".into();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    culprit_core::dated_counters::counted_for(&mut s, 240.0);
     crate::check_analysis::counter_age::digests_counted_since_the_start(&mut s);
     s
 }
 
 /// Counters ten hours old: rates, none of them said a day, and no absence.
 fn ten_hours(mut s: Snapshot) -> Snapshot {
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(10.0);
+    culprit_core::dated_counters::counted_for(&mut s, 10.0);
     s
 }
 

@@ -13,10 +13,9 @@ mod tests {
     use culprit_model::key;
 
     #[test]
-    fn counter_recipes_preserve_period_wording_on_the_three_catalog_sources() {
+    fn counter_recipes_preserve_period_wording_where_one_clock_dates_all_counters() {
         for fixture in [
-            include_str!("../../../../../../fixtures/mssql-demo.json"),
-            include_str!("../../../../../../fixtures/postgres-demo.json"),
+            include_str!("../../../../../../fixtures/yugabyte-demo.json"),
             include_str!("../../../../../../fixtures/mysql-demo.json"),
         ] {
             let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
@@ -24,7 +23,7 @@ mod tests {
             let period = crate::analysis::support::counter_period_in(&snapshot, access);
             assert_eq!(period.say(), crate::analysis::support::since_phrase_in(&snapshot, access));
             for day_span in [0.25, 2.0] {
-                snapshot.pressure.get_or_insert_default().uptime_hours = Some(day_span * 24.0);
+                crate::dated_counters::counted_for(&mut snapshot, day_span * 24.0);
                 let pair = snapshot.checked_pair().unwrap();
                 let contributions = culprit_check_kit::Contributions::default();
                 let scan = culprit_check_kit::Scan::open(

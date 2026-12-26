@@ -78,7 +78,8 @@ fn only_explicit_finite_nonnegative_counter_ages_can_supply_a_lifetime() {
 
 #[test]
 fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
-    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
+    snapshot.workload = None;
     snapshot.taken_at = "2026-10-11T12:00:00Z".into();
     snapshot.server.started_at = Some("2026-01-01T00:00:00Z".into());
     snapshot.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::AllReadMembers));
@@ -322,7 +323,8 @@ fn no_writes_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
 
 #[test]
 fn usage_windows_say_how_long_the_server_has_been_up() {
-    let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+    let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
+    s.workload = None;
     s.taken_at = "2026-10-11T17:05:00Z".into();
     let mut at = |started: &str| {
         s.server.started_at = Some(started.into());
@@ -351,52 +353,9 @@ fn usage_windows_say_how_long_the_server_has_been_up() {
 }
 
 #[test]
-fn postgres_counters_that_outlived_a_restart_say_so() {
-    // The server restarted 5 hours ago, but its statistics were last reset 10.9 hours ago and survived.
-    let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
-    s.taken_at = "2026-10-11T17:00:00Z".into();
-    s.server.started_at = Some("2026-10-11T12:00:00Z".into());
-    s.pressure = Some(crate::Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(10.9), ..Default::default() },
-        ..Default::default()
-    });
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::support::since_phrase_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        },
-        "in the 11 hours since its statistics were last reset"
-    );
-    assert!((counter_days(&s).unwrap() * 24.0 - 10.9).abs() < 1e-9);
-    // Counters as old as the server: a restart, as before.
-    s.pressure = Some(crate::Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(5.0), ..Default::default() },
-        ..Default::default()
-    });
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::support::since_phrase_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        },
-        "in the 5 hours since the server last restarted"
-    );
-}
-
-#[test]
 fn counts_are_per_day_only_over_a_day_of_counters() {
-    let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+    let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
+    s.workload = None;
     s.taken_at = "2026-10-11T17:05:00Z".into();
     s.pressure = Some(crate::Pressure {
         base: culprit_model::resources::Pressure { uptime_hours: Some(5.0), ..Default::default() },

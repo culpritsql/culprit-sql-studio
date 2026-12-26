@@ -50,7 +50,9 @@ pub(super) fn with_a_crowded_partition() -> SnapshotDraft {
 }
 
 fn scan_of(rows: Vec<ClickHouseObservation>) -> SnapshotDraft {
-    let mut scan = draft(fixture(&culprit_clickhouse_portable::PROFILE), &[rows[0].source_name()]);
+    let node = fixture(&culprit_clickhouse_portable::PROFILE)
+        .with(|fields| (fields.server.started_at, fields.pressure) = (None, None));
+    let mut scan = draft(node, &[rows[0].source_name()]);
     scan.observations.extend(rows.into_iter().map(|row| {
         let body = ObservationBody::Engine(ClickhouseFact::Observation(Box::new(row)).into());
         Observation::server(SCAN_OBSERVATION_SOURCE, body)

@@ -5,7 +5,7 @@ use super::{draft, fixture};
 use crate::SnapshotDraft;
 
 pub(super) fn retrying() -> SnapshotDraft {
-    let fixture = fixture(&culprit_yugabyte_portable::PROFILE).query(
+    let fixture = fixture(&culprit_yugabyte_portable::PROFILE).with_uptime().query(
         "-42",
         "UPDATE app.orders SET amount = amount + 1 WHERE id = 1",
         |query| {

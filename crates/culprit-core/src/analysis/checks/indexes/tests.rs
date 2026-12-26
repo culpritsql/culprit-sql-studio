@@ -124,10 +124,7 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
 #[test]
 fn orphaned_invalid_postgres_index_is_reported_and_redundant_invalid_index_is_duplicate() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(10.0 * 24.0);
-    for i in &mut s.indexes {
-        i.counters_since = None;
-    }
+    crate::dated_counters::counted_for(&mut s, 240.0);
     let mut invalid = s.indexes.iter().find(|i| i.table == "orders" && !i.is_primary_key).unwrap().clone();
     invalid.name = "orders_abandoned_ccnew".into();
     invalid.columns = vec!["shipping_cents".into()];
@@ -330,7 +327,7 @@ fn the_advisor_and_index_findings_measure_the_same_table_and_counter_window() {
     foreign.writes = Some(999.0);
     snapshot.indexes = vec![foreign, local];
     for (hours, daily, has_cost) in [(0.5, None, false), (2.0, None, true), (24.0, Some(157.0), true)] {
-        snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
+        crate::dated_counters::counted_for(&mut snapshot, hours);
         let access = crate::analysis::test_engine_access(&snapshot);
         let observed = super::index_write_cost(&snapshot, access, "shop", "orders");
         let (rate, cost) = IndexWriteCost::advice(observed.as_ref());
@@ -411,7 +408,7 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
     };
     s.server.started_at = Some("2026-10-01T12:00:00Z".into());
     s.taken_at = "2026-10-11T12:00:00Z".into();
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    crate::dated_counters::counted_for(&mut s, 240.0);
     set(&mut s, 0.0);
     out.push(format!("week none: {:?}", write_cost(&s, &schema, &name)));
     out.push(format!("week none, any: {:?}", write_cost_of(&s, &schema, &name, "any index you add")));
@@ -419,7 +416,7 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
     out.push(format!("week some: {:?}", write_cost(&s, &schema, &name)));
     set(&mut s, 1.0);
     out.push(format!("week one: {:?}", write_cost(&s, &schema, &name)));
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(10.0);
+    crate::dated_counters::counted_for(&mut s, 10.0);
     s.server.started_at = Some("2026-10-11T02:00:00Z".into());
     set(&mut s, 0.0);
     out.push(format!("short none: {:?}", write_cost(&s, &schema, &name)));

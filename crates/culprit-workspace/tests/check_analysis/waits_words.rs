@@ -151,7 +151,7 @@ fn sql_server_totals_say_why_they_are_not_per_query() {
     s.waits = vec![wait("CPU", 100.0)];
     let note = |s: &Snapshot| said(&observations(s).unwrap());
     let mut out = vec![note(&s)];
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(300.0);
+    culprit_core::dated_counters::counted_for(&mut s, 300.0);
     set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "OFF");
     out.push(note(&s));
     set(&mut s, "query_store_options.actual_state_desc", "OFF");
@@ -354,7 +354,7 @@ fn mysql_says_what_performance_schema_counts() {
     let mut s = snapshot("mysql-demo.json");
     s.waits = vec![wait("Table IO", 900.0), wait("Lock", 100.0)];
     let mut out = vec![said(&observations(&s).unwrap())];
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(5.0);
+    culprit_core::dated_counters::counted_for(&mut s, 5.0);
     out.push(said(&observations(&s).unwrap()));
     s.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     out.push(said(&observations(&s).unwrap()));
