@@ -9,7 +9,8 @@ use culprit_model::{engine_access::EngineAccess, message};
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 use culprit_protocol::capture_history::RecordedRead;
 
-/// Take a saved read that doesn't hold up out of the scan. The outcome of the scan's own counters stays as it is.
+/// Take a saved read that doesn't hold up out of the scan, for whoever reads the scan later. The section proves the read
+/// itself and says the same before and after. The outcome of the scan's own counters stays as it is.
 pub fn withdraw_unproven<Scan: OwnScan>(scan: &mut Scan, access: EngineAccess) {
     if let Some(recorded) = scan::database_performance_counters_mut(scan)
         && explain_recorded::<Scan>(recorded, access).is_err()

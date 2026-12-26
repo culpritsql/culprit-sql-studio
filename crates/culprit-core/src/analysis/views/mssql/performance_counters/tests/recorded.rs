@@ -4,7 +4,7 @@ use super::{
 };
 use crate::telemetry::{CapturedOperationalRead, RecordedOperationalRead, TelemetryRecord};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
-use culprit_mssql::resources::performance::report::explain_database_captured;
+use culprit_mssql::{own_reports::performance_counters, resources::performance::report::explain_database_captured};
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
@@ -159,6 +159,33 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
             Some(RecordedOperationalRead::Unavailable { .. })
         ));
     }
+}
+
+/// Whoever reads the scan later never finds counters that don't hold up. The section needs no such order: it proves the
+/// read itself.
+#[test]
+fn the_section_says_the_same_before_and_after_a_read_that_does_not_hold_up_leaves_the_scan() {
+    let mut read = original();
+    read.origin.positions[0].payload_sha256 = digest(b"foreign-body").into();
+    let mut scan = snapshot(captured(read));
+    let access = crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL);
+    let section = |scan: &Snapshot| {
+        let context = culprit_check_kit::own_reports::ReportContext {
+            server: &scan.server,
+            identity: scan.identity.as_ref(),
+            taken_at: &scan.taken_at,
+            sources: &scan.sources,
+            access,
+        };
+        let reports = performance_counters::scanned(&context, scan);
+        reports.into_iter().map(|report| serde_json::to_value(report.ok().unwrap()).unwrap()).collect::<Vec<_>>()
+    };
+    let before = section(&scan);
+    assert_eq!(before[1]["source_state"], "unavailable");
+    performance_counters::withdraw_unproven(&mut scan, access);
+    let left = culprit_mssql::facts::scan::database_performance_counters(&scan);
+    assert!(matches!(left, Some(RecordedOperationalRead::Unavailable { .. })));
+    assert_eq!(section(&scan), before);
 }
 
 #[test]
