@@ -16,6 +16,8 @@ pub struct FleetHealthSchedule<'a> {
     pub connection: &'a str,
     pub admission_group: &'a str,
     pub schedule: &'a str,
+    /// Whether new incidents show in what it reads.
+    pub finds_incidents: bool,
     pub longest_silence: std::time::Duration,
 }
 

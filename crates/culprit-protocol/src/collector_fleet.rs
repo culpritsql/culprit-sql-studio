@@ -396,6 +396,7 @@ impl<D: Eq> FleetHealthInventory for FleetInventory<D> {
                     connection: &target.connection,
                     admission_group: &target.admission_group,
                     schedule: &schedule.id,
+                    finds_incidents: matches!(schedule.collection, ScheduledCollection::Activity { .. }),
                     longest_silence: schedule.longest_silence(),
                 })?;
             }

@@ -47,9 +47,14 @@ pub(in crate::health) fn pass(health: &CollectorHealth, minutes: u64) {
                 *at -= earlier;
             }
             for schedule in state.schedules.values_mut() {
-                let Schedule { last_attempt, last_complete, last_answer, failed_at, .. } = schedule;
-                for at in [last_attempt, last_complete, last_answer, failed_at].into_iter().flatten() {
+                let Schedule { last_attempt, last_complete, last_answer, last_native_observation, failed_at, .. } =
+                    schedule;
+                let answers = [last_complete, last_answer, last_native_observation];
+                for at in [last_attempt, failed_at].into_iter().chain(answers).flatten() {
                     *at -= earlier;
+                }
+                for limited in schedule.limited_sources.0.values_mut() {
+                    limited.since -= earlier;
                 }
                 let Schedule { restored_due, rests_until, pause_after_complete, .. } = schedule;
                 for at in [restored_due, rests_until, pause_after_complete].into_iter().flatten() {

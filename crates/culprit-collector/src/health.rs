@@ -127,6 +127,8 @@ struct Schedule {
     labels: String,
     connection: String,
     group: String,
+    /// Whether new incidents show in what it reads.
+    finds_incidents: bool,
     maximum_silence: Duration,
     restored_due: Option<Instant>,
     /// The fleet rests until then, or was held until then.
@@ -150,8 +152,8 @@ struct Schedule {
     /// Why the last complete read of a list has only a part of it.
     cut_lists: Vec<Message>,
     untracked_sessions: Option<MissingIdentity>,
-    /// What the last complete poll has nothing of because of a limit.
-    unread_sources: BTreeSet<String>,
+    /// What the last complete read has nothing of because of a limit.
+    limited_sources: unread::LimitedSources,
     resting_definitions: Option<u32>,
     last_native_observation: Option<Instant>,
     attempts: u64,
@@ -181,10 +183,7 @@ impl Schedule {
             if event.status == CollectionStatus::Complete {
                 self.untracked_sessions = event.untracked_sessions.as_ref().map(|untracked| untracked.missing);
                 self.cut_lists = event.cut_lists.iter().filter_map(StateSourceCoverage::cut_message).collect();
-                // A question about one incident reads other sources than the poll.
-                if event.followup_delay_ms.is_none() {
-                    self.unread_sources = unread::limited_sources(event);
-                }
+                self.limited_sources.record(event, now);
                 // Not every source says how much it covers. One that was unavailable has shown nothing.
                 if event.native_coverage != Some(SourceState::Unavailable) {
                     self.last_native_observation = Some(now);
@@ -303,6 +302,7 @@ impl CollectorHealth {
                     labels,
                     connection: schedule.connection.to_owned(),
                     group: schedule.admission_group.to_owned(),
+                    finds_incidents: schedule.finds_incidents,
                     maximum_silence: schedule.longest_silence,
                     restored_due: None,
                     rests_until: None,
@@ -318,7 +318,7 @@ impl CollectorHealth {
                     native_coverage: None,
                     cut_lists: vec![],
                     untracked_sessions: None,
-                    unread_sources: BTreeSet::new(),
+                    limited_sources: Default::default(),
                     resting_definitions: None,
                     last_native_observation: None,
                     attempts: 0,
@@ -458,7 +458,7 @@ impl CollectorHealth {
             }
         })
     }
-    /// The databases that nobody has read for a while, for whoever asks beside the collector.
+    /// The databases that nobody has read for a while, or only in part, for whoever asks beside the collector.
     pub fn unread(&self) -> Result<Vec<UnreadDatabase>> {
         let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
         Ok(state.unread(Instant::now()))

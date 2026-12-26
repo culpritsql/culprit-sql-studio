@@ -165,6 +165,8 @@ fn the_status_names_the_databases_that_nobody_has_read_and_the_pools_that_rest()
     let unread = culprit_protocol::UnreadDatabase {
         target: "orders".into(),
         connection: "orders".into(),
+        missing: culprit_protocol::MissingRead::Everything,
+        incidents_unseen: true,
         since_ms: 0,
         cause: Some(culprit_protocol::UnreadCause::OutboxFull),
     };
@@ -194,7 +196,8 @@ fn the_status_names_the_databases_that_nobody_has_read_and_the_pools_that_rest()
         next_cursor: None,
     };
     let expected = [
-        "Nothing has been read from orders for 2 h. The outbox is full, so the reads wait for room.",
+        "Nothing has been read from orders for 2 h. The outbox is full, so the reads wait for room. A new incident \
+         there would go unnoticed.",
         "The pool sales has rested since 2026-01-05T10:00:00Z, because billing and search gave no answer. After each rest \
          one of its databases is asked first, and the others follow when it answers.",
     ];

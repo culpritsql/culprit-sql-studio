@@ -6,7 +6,7 @@ use crate::health::{
 };
 use crate::service::SourceNotice;
 use culprit_model::{
-    SourceState,
+    SourceState, StateSourceCoverage,
     error::{Error, ErrorCode, SourceRefusal},
     error_detail::OutboxProblem,
 };
@@ -46,7 +46,10 @@ fn a_database_is_named_with_the_time_and_the_reason_once_nobody_has_read_it_for_
     assert_eq!(lines(&health), [expected]);
     let [metric] = &metrics(&health)[..] else { panic!("one database") };
     let (labels, seconds) = metric.rsplit_once("} ").unwrap();
-    assert_eq!(labels, r#"connection="poll",target="poll",reason="late""#);
+    assert_eq!(
+        labels,
+        r#"connection="poll",target="poll",missing="everything",incidents_unseen="false",reason="late""#
+    );
     assert!((900..930).contains(&seconds.parse::<i64>().unwrap()), "{metric}");
     let unread = health.unread().unwrap();
     assert!((unread[0].since_ms + 15 * MINUTE).abs_diff(read_at) < 30_000, "{unread:?}");
@@ -69,7 +72,8 @@ fn each_reason_has_a_word_of_its_own_and_none_of_them_makes_the_collector_unread
         let unread = health.unread().unwrap();
         assert_eq!(unread.len(), 1, "{unread:?}");
         assert!(lines(health)[0].contains("16 min"), "{:?}", lines(health));
-        word(unread[0].cause.as_ref())
+        assert_eq!(unread[0].missing, MissingRead::Everything);
+        word(&unread[0].missing, unread[0].cause.as_ref())
     };
     let stopped = CollectionStatus::Incomplete;
     for (stop, kind, expected) in [
@@ -197,6 +201,8 @@ fn twenty_databases_are_named_one_by_one_and_the_others_are_counted() {
     let database = |target: usize| UnreadDatabase {
         target: format!("orders-{target}"),
         connection: "orders".into(),
+        missing: MissingRead::Everything,
+        incidents_unseen: false,
         since_ms: 0,
         cause: None,
     };
@@ -205,34 +211,199 @@ fn twenty_databases_are_named_one_by_one_and_the_others_are_counted() {
     assert_eq!(lines.len(), 21);
     let first = "Nothing has been read from orders (orders-0) for 1 h. The collector knows no reason for it.";
     assert_eq!(lines[0], first, "a pool can use the connection of its database");
-    assert!(lines[20].contains(": 3."), "{}", lines[20]);
+    assert_eq!(lines[20], "Other databases with something unread: 3. The metrics name all of them.");
     assert_eq!(sentences(&unread[..20], 0).len(), 20);
+    let watched = UnreadDatabase { incidents_unseen: true, ..database(0) };
+    assert_eq!(sentences(&[watched], 60 * MINUTE), [format!("{first} A new incident there would go unnoticed.")]);
+}
+
+/// Database `watch` with a read that looks for incidents and another one, both every minute.
+fn watched() -> CollectorHealth {
+    let health = CollectorHealth::new(&Inventory(&[("watch", "pool"), ("other", "pool")]), "alpha").unwrap();
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    health
+        .with(|state| {
+            let key = state.schedules.keys().find(|(target, _)| target == "other").unwrap().clone();
+            let other = Schedule { connection: "watch".into(), ..state.schedules.remove(&key).unwrap() };
+            state.schedules.insert(("watch".into(), "other".into()), other);
+        })
+        .unwrap();
+    health
+}
+/// What one of the two reads met.
+fn read(health: &CollectorHealth, schedule: &str, status: CollectionStatus, coverage: Option<SourceState>) {
+    let schedule = if schedule == "other" { schedule.to_owned() } else { event(status.clone()).schedule };
+    let (target, connection, native_coverage) = ("watch".into(), "watch".into(), coverage);
+    let event = FleetCollectionEvent { target, connection, schedule, native_coverage, ..event(status) };
+    health.collection(&event).unwrap();
+}
+/// A complete poll that lacks these sources.
+fn read_without(health: &CollectorHealth, stops: &[(&str, Option<CollectionStop>)]) {
+    let unavailable = |&(source, stop): &(&str, Option<CollectionStop>)| {
+        StateSourceCoverage::unavailable(source.into(), ErrorCode::QueryFailed, stop)
+    };
+    let (target, connection) = ("watch".into(), "watch".into());
+    let unavailable_sources = stops.iter().map(unavailable).collect();
+    let complete = event(CollectionStatus::Complete);
+    health.collection(&FleetCollectionEvent { target, connection, unavailable_sources, ..complete }).unwrap();
+}
+/// What the metric says is missing of the database, and why. It is there once or not at all.
+fn missing(health: &CollectorHealth) -> Option<(String, String)> {
+    let metrics = metrics(health);
+    assert!(metrics.len() <= 1, "{metrics:?}");
+    let labels = metrics.first()?.strip_prefix(r#"connection="watch",target="watch",missing=""#).unwrap();
+    let (missing, reason) = labels.split_once(r#"",incidents_unseen="true",reason=""#).unwrap();
+    Some((missing.to_owned(), reason.split_once('"').unwrap().0.to_owned()))
+}
+fn is_missing(missing: &str, reason: &str) -> Option<(String, String)> {
+    Some((missing.to_owned(), reason.to_owned()))
+}
+
+/// The other reads of the database are answered, so nothing else would tell it.
+#[test]
+fn a_database_whose_read_for_incidents_has_no_answer_is_named_before_the_next_quarter_of_an_hour() {
+    let late = || CollectionStatus::Incomplete(CollectionStop::TimedOut);
+    let health = watched();
+    read(&health, "watch", CollectionStatus::Complete, None);
+    pass(&health, 2);
+    read(&health, "watch", late(), None);
+    read(&health, "other", CollectionStatus::Complete, None);
+    is(&health, true, &[], "one failure can be an accident");
+    for minutes in [2, 14] {
+        pass(&health, minutes);
+        read(&health, "watch", late(), None);
+        read(&health, "other", CollectionStatus::Complete, None);
+        is(&health, true, &["database-unread"], "the other read is complete");
+    }
+    let expected = "A new incident on watch would go unnoticed: the read that looks for incidents hasn't been complete for \
+                    18 min. The last read ran out of time.\n";
+    assert_eq!(lines(&health), [expected]);
+    assert_eq!(missing(&health), is_missing("incidents", "late"));
+
+    // Once nobody reads the database at all, one line says that instead.
+    pass(&health, 15);
+    read(&health, "watch", late(), None);
+    let words = ["every-read-failing", "reads-late", "database-unread"];
+    is(&health, false, &words, "the other read didn't come any more");
+    let expected = "Nothing has been read from watch for 15 min. The last read ran out of time. A new incident there would go \
+                    unnoticed.\n";
+    assert_eq!(lines(&health), [expected]);
+    assert_eq!(missing(&health), is_missing("everything", "late"));
+
+    read(&health, "watch", CollectionStatus::Complete, None);
+    is(&health, true, &["reads-late"], "it looks for incidents again");
+    assert_eq!(missing(&health), None);
 }
 
 #[test]
-fn a_source_that_has_too_much_for_one_read_is_named_until_a_poll_has_it_again() {
-    use culprit_model::StateSourceCoverage;
-    let health = two_pools();
-    let poll = |stops: &[(&str, Option<CollectionStop>)], delay: Option<u64>| {
-        poll(&health, CollectionStatus::Complete, |event| {
-            event.followup_delay_ms = delay;
-            let unavailable = |&(source, stop): &(&str, Option<CollectionStop>)| {
-                StateSourceCoverage::unavailable(source.into(), ErrorCode::QueryFailed, stop)
-            };
-            event.unavailable_sources = stops.iter().map(unavailable).collect();
-        });
-        let (ready, lines) = health.readiness().unwrap();
-        assert!(ready, "the rest of the poll is there");
-        lines.into_iter().filter_map(|line| line.strip_prefix("source-unread: ").map(str::to_owned)).collect::<Vec<_>>()
+fn only_a_read_that_was_tried_and_showed_nothing_leaves_incidents_unseen() {
+    let unseen = |status: CollectionStatus, coverage| {
+        let health = watched();
+        read(&health, "watch", CollectionStatus::Complete, None);
+        pass(&health, 5);
+        read(&health, "watch", status, coverage);
+        missing(&health)
     };
-    let limited = [("runs", Some(CollectionStop::TimedOut)), ("failures", Some(CollectionStop::RowLimit))];
-    let [line] = &poll(&limited, None)[..] else { panic!("one database") };
-    assert!(line.starts_with("The last poll of poll has nothing from failures, runs. "), "{line}");
-    assert_eq!(poll(&[], Some(5)).len(), 1, "a question about one incident doesn't read them");
-    assert_eq!(poll(&[("failures", Some(CollectionStop::ByteLimit))], None).len(), 1);
-    assert!(
-        poll(&[("plans", None), ("rows", Some(CollectionStop::QueryLimit))], None).is_empty(),
-        "no limit of its own"
-    );
-    assert!(poll(&[], None).is_empty());
+    let because = |reason| is_missing("incidents", reason);
+    let stopped = CollectionStatus::Incomplete;
+    let busy = unseen(stopped(CollectionStop::Pressure), None);
+    assert_eq!(busy, because("busy"), "it waits on purpose, but nobody looks");
+    assert_eq!(unseen(stopped(CollectionStop::DatabaseUnavailable), None), because("unavailable"));
+    let nothing = Some(SourceState::Unavailable);
+    assert_eq!(unseen(CollectionStatus::Complete, nothing), because("unknown"), "none of its sources could be read");
+    assert_eq!(unseen(CollectionStatus::Complete, Some(SourceState::Partial)), None);
+    assert_eq!(unseen(CollectionStatus::Complete, None), None);
+
+    // The other read's failures don't keep anybody from looking for incidents.
+    let health = watched();
+    pass(&health, 5);
+    read(&health, "other", stopped(CollectionStop::TimedOut), None);
+    assert_eq!(missing(&health), None, "the read for incidents wasn't tried, which is late and not unseen");
+    read(&health, "watch", stopped(CollectionStop::TimedOut), None);
+    assert_eq!(missing(&health), because("late"), "it never had an answer since the start");
+    health.group_wait(&wait("pool", 1, None)).unwrap();
+    assert_eq!(missing(&health), None, "the group is held, which has a reason of its own");
+    health.source_disabled().unwrap();
+    assert_eq!(missing(&health), None, "it only delivers now");
+}
+
+/// The rest of the poll is there, so the poll itself doesn't fail.
+#[test]
+fn a_source_that_has_too_much_for_one_read_is_named_until_a_poll_has_it_again() {
+    let health = watched();
+    let polled = |minutes, stops: &[(&str, Option<CollectionStop>)]| {
+        pass(&health, minutes);
+        read(&health, "other", CollectionStatus::Complete, None);
+        read_without(&health, stops);
+        lines(&health)
+    };
+    let too_much = [("failures", Some(CollectionStop::RowLimit))];
+    assert!(polled(0, &too_much).is_empty(), "one poll can be an accident");
+    let line = "The reads of watch have had nothing from failures for 20 min. The server has more for that than one \
+                statement may go over. Incidents that only show there go unnoticed.\n";
+    assert_eq!(polled(20, &too_much), [line]);
+    assert_eq!(missing(&health), is_missing("sources", "too-much"));
+    // Two sources are still one database, and the time and the reason are those of the first one.
+    let both = [("runs", Some(CollectionStop::TimedOut)), ("failures", Some(CollectionStop::ByteLimit))];
+    polled(0, &both);
+    let [line] = &polled(10, &both)[..] else { panic!("one database") };
+    assert!(line.starts_with("The reads of watch have had nothing from failures, runs for 30 min. "), "{line}");
+    let [line] = &polled(0, &both[..1])[..] else { panic!("the runs are still missing") };
+    let slow = "The reads of watch have had nothing from runs for 10 min. The server answers that too slowly. ";
+    assert!(line.starts_with(slow), "{line}");
+    for stops in [&[("plans", None), ("rows", Some(CollectionStop::QueryLimit))][..], &[]] {
+        polled(0, stops);
+        assert!(polled(20, stops).is_empty(), "no limit of the source: {stops:?}");
+    }
+}
+
+/// A source is missing first, then nobody looks for incidents any more, and in the end nobody reads the database.
+#[test]
+fn a_database_that_lacks_several_things_is_named_once_with_the_worst() {
+    let health = watched();
+    let too_much = [("failures", Some(CollectionStop::RowLimit))];
+    let late = || CollectionStatus::Incomplete(CollectionStop::TimedOut);
+    for minutes in [0, 5] {
+        pass(&health, minutes);
+        read_without(&health, &too_much);
+        read(&health, "other", CollectionStatus::Complete, None);
+    }
+    assert_eq!(missing(&health), is_missing("sources", "too-much"));
+    pass(&health, 5);
+    read(&health, "watch", late(), None);
+    read(&health, "other", CollectionStatus::Complete, None);
+    assert_eq!(missing(&health), is_missing("incidents", "late"));
+    pass(&health, 16);
+    read(&health, "watch", late(), None);
+    assert_eq!(missing(&health), is_missing("everything", "late"));
+    assert_eq!(health.unread().unwrap().len(), 1);
+    assert_eq!(lines(&health).len(), 1);
+    // The next complete poll still lacks the source, and says since when.
+    read_without(&health, &too_much);
+    assert_eq!(missing(&health), is_missing("sources", "too-much"));
+    assert!(lines(&health)[0].contains(" for 26 min. "), "{:?}", lines(&health));
+}
+
+#[test]
+fn the_worst_comes_first_and_among_the_same_the_longest() {
+    let health = CollectorHealth::new(&Inventory(&[("watch", "a"), ("poll", "b"), ("catalog", "c")]), "alpha").unwrap();
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    let late = CollectionStatus::Incomplete(CollectionStop::TimedOut);
+    attempt(&health, "poll", CollectionStatus::Complete, None);
+    attempt(&health, "watch", CollectionStatus::Complete, None);
+    pass(&health, 16);
+    attempt(&health, "catalog", CollectionStatus::Complete, None);
+    pass(&health, 16);
+    health
+        .with(|state| {
+            let watch = state.schedules.values_mut().find(|schedule| schedule.connection == "watch").unwrap();
+            watch.last_answer = Some(Instant::now());
+        })
+        .unwrap();
+    attempt(&health, "watch", late, None);
+    let unread = health.unread().unwrap();
+    let names = unread.iter().map(|database| database.target.as_str()).collect::<Vec<_>>();
+    assert_eq!(names, ["poll", "catalog", "watch"], "{unread:?}");
 }

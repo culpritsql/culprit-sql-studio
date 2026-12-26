@@ -3677,9 +3677,8 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `group-held` | 200 | An earlier read of this group may still run. The other groups go on, and the hold is likely to end by itself. |
 | `reads-failing` | 200 | The reads of some databases fail. The text says how many and since when. |
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
-| `database-unread` | 200 | Nothing was read from this database for 15 minutes, or for longer if its reads are less frequent. The text says for how long and why. |
+| `database-unread` | 200 | Something of this database hasn't been read for longer than its schedules allow. The text says what, for how long and why, and whether a new incident would go unnoticed because of it. |
 | `list-too-long` | 200 | A list of what a schema has, such as its tables or indexes, didn't fit into one read. No check judges a part of it. The text names the list and says how far the read came. See [large lists](#captures-that-reach-their-limit-of-rows-or-bytes). |
-| `source-unread` | 200 | The last poll of this database lacks a source, because the server has more for it than one statement may go over, or answers too slowly. The other sources are there. The text names both. |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer, or the collector can't sign in to it. The text says which of the two, and why the sign-in failed. Reads go on while the outbox has room. |
 | `warehouse-sign-in` | 200 | The collector can't sign in to the warehouse, so nothing is sent. The text says why. Reads and the archive go on. |
@@ -3702,7 +3701,15 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 `culprit_collector_schedule_native_coverage` has the state `partial` for all of them.
 
 `database-unread` has one line for each database, up to 20 of them. It only tells what is missing and never makes the
-collector unready. These are its reasons, and the last column says what does:
+collector unready. A database that lacks several things is there once, with the worst of them, and the worst come first:
+
+| Missing | Named after | Meaning |
+|---|---|---|
+| `everything` | 15 minutes, or longer if its reads are less frequent | Nothing was read from the database. |
+| `incidents` | The silence that the schedule allows | The read that looks for incidents hasn't shown anything, although it was tried. The other reads may all be complete. A database that is held has the reason of its group instead. |
+| `sources` | The silence that the schedule allows | The complete reads have had nothing from these sources, because the server has more for them than one statement may go over, or answers too slowly. The other sources are there. ClickHouse's logs ask for a shorter time first, see [how much of a log one statement goes over](providers/clickhouse.md#limits-and-evidence). |
+
+These are the reasons, and the last column says what makes the collector unready:
 
 | Reason | Meaning | 503 |
 |---|---|---|
@@ -3712,18 +3719,17 @@ collector unready. These are its reasons, and the last column says what does:
 | `refused` | The login lacks a right, or the server has another release or setting than the read needs. The text names it. | `every-read-failing`, if no database can be read |
 | `denied`, `unreachable`, `unavailable`, `late`, `failed` | The last read met this. With `unavailable` the server answers, but says that this database can't be used now. | `every-read-failing`, if no database can be read |
 | `no-connection` | The server didn't accept a connection within the time limit of a login: it can't be reached, or it is too busy or too full. The text says when the collector last tried. | `every-read-failing`, if no database can be read |
+| `too-much`, `too-slow` | The server has more for this than one statement may go over, or answers it too slowly. | `every-read-failing`, if no database can be read |
 | `held` | An earlier read may still run on the server. | `group-needs-operator` or `every-group-held` |
 | `changed` | The connection leads to another database than before. | `database-changed` |
 | `unusable` | The saved connection has to be corrected. | Never |
 | `unknown` | The collector knows no reason. | `reads-stopped`, if it reads nothing at all |
 
-`source-unread` has one line for each such database too, up to 20 of them. ClickHouse's logs ask for a shorter time first,
-see [how much of a log one statement goes over](providers/clickhouse.md#limits-and-evidence).
-
 A database that waits for its last diagnosis is read all the same, so it isn't in this list. `diagnosis-returning` counts
 those. A read that is allowed again only later, as the server's last answer said, doesn't count as missing.
-`culprit_collector_database_unread_seconds{connection,target,reason}` has every such database, without the limit of 20.
-The time counts from the last answer, or from the start of the collector if there was none since.
+`culprit_collector_database_unread_seconds{connection,target,missing,incidents_unseen,reason}` has every such database,
+without the limit of 20. The time counts from the last answer about what is missing, or from the start of the collector if
+there was none since. An alert on `incidents_unseen="true"` finds every database where a new incident could go unnoticed.
 
 ### What ends the collector, and what only fails
 
@@ -4192,8 +4198,8 @@ count the quarantined captures.
 `culprit collect outbox status` also says in which stages work on the captures of this outbox failed lately, with the
 sentences of `/ready`, and it works beside a running collector. The stages `archive`, `eviction` and `delivery` have
 their own journal, so only `/ready` and `/metrics` show those. It also names the databases that the collector hadn't read
-for a while when it looked last, with the time and the reason of `database-unread`. A collector that was just started
-names none of them for its first 15 minutes.
+for a while when it looked last, or only in part, in the words of `database-unread`. A collector that was just started
+names those of which it has read nothing after 15 minutes at the earliest.
 
 After reopening, `culprit collect outbox status` shows the rule beside each quarantined capture on its page and counts
 across the whole Outbox. `culprit collect outbox recover` shows the counts and rules of captures it quarantined during

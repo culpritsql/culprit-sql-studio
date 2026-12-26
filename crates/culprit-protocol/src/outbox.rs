@@ -136,7 +136,8 @@ pub struct OutboxStatus<Req> {
     pub dropped_context: BTreeMap<String, u32>,
     /// The stages of the collector whose work on these captures failed.
     pub failed_work: Vec<FailedStage>,
-    /// The databases that the collector hadn't read for a while when it looked last, the longest first.
+    /// The databases that the collector hadn't read for a while when it looked last, or only in part. The worst come first,
+    /// and among those the longest.
     pub unread: Vec<UnreadDatabase>,
     /// The pools that rested when the collector looked last, because two of their databases gave no answer.
     pub resting_pools: Vec<RestingPool>,
@@ -178,18 +179,35 @@ pub struct FailedPiece {
     pub rule: String,
 }
 
-/// A database that the collector watches and hasn't read for at least 15 minutes, although it should have.
+/// What the collector should have read of a database and hasn't for a while. Each database is there once, with the worst.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct UnreadDatabase {
     /// A database and the pool that it is in can use one connection, each with a target of its own.
     pub target: String,
     pub connection: String,
-    /// When it was last read, or when the collector began to, on the clock of its machine.
+    pub missing: MissingRead,
+    /// Whether nobody would notice a new incident there because of it. If only sources are missing, that holds for the
+    /// incidents that only show there.
+    pub incidents_unseen: bool,
+    /// When that was last read, or when the collector began to, on the clock of its machine.
     #[ts(type = "number")]
     pub since_ms: i64,
     /// None if nobody knows a reason.
     pub cause: Option<UnreadCause>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum MissingRead {
+    /// Nothing at all has been read.
+    Everything,
+    /// The read that looks for incidents. Another one was answered.
+    Incidents,
+    /// The server has more for these sources than one statement may go over, or it answers too slowly. Everything else is
+    /// there.
+    Sources(Vec<String>),
 }
 
 /// Nothing is read from this pool. When its rest is over, one database is asked first, and the others follow only when it

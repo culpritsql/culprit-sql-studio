@@ -10,7 +10,7 @@ use culprit_protocol::{
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 
-/// The connection and the group of each schedule.
+/// The connection and the group of each schedule. The one of the connection `watch` finds incidents.
 pub(super) struct Inventory(pub(super) &'static [(&'static str, &'static str)]);
 impl FleetHealthInventory for Inventory {
     fn visit_health_schedules(
@@ -26,6 +26,7 @@ impl FleetHealthInventory for Inventory {
                 connection,
                 admission_group: group,
                 schedule: "private-schedule-canary",
+                finds_incidents: *connection == "watch",
                 longest_silence: Duration::from_secs(180),
             })
         })

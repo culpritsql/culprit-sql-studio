@@ -57,7 +57,6 @@ reason_codes! {
     ReadsLate, "reads-late", false;
     DatabaseUnread, "database-unread", false;
     ListTooLong, "list-too-long", false;
-    SourceUnread, "source-unread", false;
     OutboxFull, "outbox-full", false;
     ArchiveSilent, "archive-silent", false;
     WarehouseSignIn, "warehouse-sign-in", false;
@@ -144,7 +143,6 @@ impl State {
         let unread = super::unread::sentences(&self.unread(now), crate::clock::now().timestamp_millis());
         reasons.extend(unread.into_iter().map(|text| Reason::new(ReasonCode::DatabaseUnread, text)));
         reasons.extend(self.lists_too_long());
-        reasons.extend(self.unread_sources().into_iter().map(|text| Reason::new(ReasonCode::SourceUnread, text)));
         if self.stale_input.is_some() {
             reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
         }
@@ -230,7 +228,7 @@ impl State {
     }
 
     /// The schedules that nothing holds, each with its target.
-    fn readable(&self) -> impl Iterator<Item = (&str, &Schedule)> {
+    pub(super) fn readable(&self) -> impl Iterator<Item = (&str, &Schedule)> {
         let held = self.waits.values().map(|reported| reported.wait.group.as_str()).collect::<BTreeSet<_>>();
         let schedules = self.schedules.iter().map(|((target, _), schedule)| (target.as_str(), schedule));
         schedules.filter(move |(target, schedule)| {
