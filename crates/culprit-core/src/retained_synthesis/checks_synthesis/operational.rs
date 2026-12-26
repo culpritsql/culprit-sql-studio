@@ -68,5 +68,6 @@ fn references(
         matches.then_some(position)
     });
     let named = measured.rows_about(&finding.subject.name).chain(measured.rows_about(finding.id.subject_key()));
-    measured.references(original, &finding.facts.base, positions.chain(named))
+    let judged = measured.rows_judged_by(finding.check.as_str());
+    measured.references(original, &finding.facts.base, positions.chain(named).chain(judged))
 }

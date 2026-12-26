@@ -328,6 +328,9 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub about_the_database: Vec<usize>,
     /// The rows that a finding about the server itself rests on, for a capture of a whole server.
     pub about_the_server: Vec<usize>,
+    /// The rows that every finding of a check rests on, by the name of the check. They say something about the whole
+    /// server, so they are nobody's subject, also in a capture of one database.
+    pub about_a_check: Vec<(&'static str, usize)>,
     /// The host keeps these for the hours to come.
     pub sampled: Option<ActiveSamples>,
 }
@@ -384,6 +387,7 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             about: Vec::new(),
             about_the_database: Vec::new(),
             about_the_server: Vec::new(),
+            about_a_check: Vec::new(),
             sampled: None,
         }
     }

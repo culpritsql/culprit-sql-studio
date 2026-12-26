@@ -208,6 +208,7 @@ pub struct OperationalEvidence {
     capture: DiagnosticCaptureRef,
     measured: Vec<(FindingCause, usize)>,
     named: Vec<(String, usize)>,
+    judged: Vec<(&'static str, usize)>,
     groups: BTreeMap<DeadlockGroup, Vec<usize>>,
     statements: Vec<StatementRow>,
 }
@@ -218,6 +219,7 @@ impl OperationalEvidence {
             capture: original.original().clone(),
             measured: Vec::new(),
             named: Vec::new(),
+            judged: Vec::new(),
             groups: BTreeMap::new(),
             statements: Vec::new(),
         }
@@ -234,6 +236,15 @@ impl OperationalEvidence {
 
     pub fn rows_about<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
         self.named.iter().filter(move |(subject, _)| subject == name).map(|&(_, position)| position)
+    }
+
+    /// Every finding of this check rests on the row, whatever it is about.
+    pub fn record_check(&mut self, check: &'static str, position: usize) {
+        self.judged.push((check, position));
+    }
+
+    pub fn rows_judged_by<'a>(&'a self, check: &'a str) -> impl Iterator<Item = usize> + 'a {
+        self.judged.iter().filter(move |(judge, _)| *judge == check).map(|&(_, position)| position)
     }
 
     pub fn record_statements(&mut self, rows: Vec<StatementRow>) {

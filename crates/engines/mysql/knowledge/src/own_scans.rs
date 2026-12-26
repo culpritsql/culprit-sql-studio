@@ -9,7 +9,9 @@ use crate::{
         MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationPoint,
     },
     incidents::group_recovered,
-    operations::{FILES, GLOBAL_STATUS, INNODB_METRICS, METADATA_LOCKS, TABLE_IO, TRANSACTIONS, WAITS},
+    operations::{
+        FILES, GLOBAL_STATUS, INNODB_HISTORY_LENGTH, INNODB_METRICS, METADATA_LOCKS, TABLE_IO, TRANSACTIONS, WAITS,
+    },
     paged_capture::MysqlSnapshotKind,
     reads::sources::{CLUSTER_HEALTH, FILE_LATENCY, TABLE_WRITES, TABLES},
     saved_cluster::{self, Lasting},
@@ -152,6 +154,16 @@ const DECIDED: &[(&str, RowUse)] = &[
     (MYSQL_GROUP_STATISTICS_SOURCE, RowUse::Judged(&[MysqlCheck::ClusterHealth.name()])),
 ];
 
+/// The counters of the whole server that a finding of these checks rests on, each with its source.
+const JUDGED_COUNTERS: &[(&str, &str, &[&str])] = &[
+    // For how long the server has counted.
+    (GLOBAL_STATUS, "Uptime", &[MysqlCheck::RowLockWaits.name(), MysqlCheck::MetadataLockWaits.name()]),
+    (GLOBAL_STATUS, "Innodb_row_lock_waits", &[MysqlCheck::RowLockWaits.name()]),
+    (GLOBAL_STATUS, "Innodb_row_lock_time", &[MysqlCheck::RowLockWaits.name()]),
+    (WAITS, METADATA_LOCKS, &[MysqlCheck::MetadataLockWaits.name()]),
+    (INNODB_METRICS, INNODB_HISTORY_LENGTH, &[SharedCheck::HeldCleanup.name()]),
+];
+
 type Fact<Observed, Read, Focus> = MysqlFact<Observed, Read, Focus>;
 type OwnRows<'a, Observed, Read, Focus, Source> =
     SavedCapture<'a, Fact<Observed, Read, Focus>, Source, Fact<Observed, Read, Focus>>;
@@ -254,6 +266,11 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     if let Some((pressure, from)) = parts.pressure.as_mut().zip(from.as_ref()) {
         date_signals(pressure, from);
     }
+    for &(position, row) in &capture.rows {
+        let (source, counter) = (row.sample().source.as_str(), row.counters().map(|counted| &*counted.identity.id));
+        let judged = JUDGED_COUNTERS.iter().filter(|(of, name, _)| *of == source && Some(*name) == counter);
+        parts.about_a_check.extend(judged.flat_map(|(.., checks)| *checks).map(|check| (*check, position)));
+    }
     let files = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == FILES);
     let files: Vec<_> = files.filter_map(|&(row, saved)| Some((row, saved_file(saved.counters()?)))).collect();
     if !files.is_empty() {
@@ -303,3 +320,6 @@ fn cleanup<Own, Source, Row: SavedRow>(
     parts.pressure = oldest.map(|oldest| Pressure { oldest_transaction: Some(oldest), ..Default::default() });
     Ok(parts)
 }
+
+#[cfg(test)]
+mod tests;

@@ -601,6 +601,7 @@ where
         about,
         about_the_database,
         about_the_server,
+        about_a_check,
         sampled: _, // See `add_up_samples`.
     } = parts;
     let (as_read, explained) = match sources {
@@ -661,6 +662,9 @@ where
     record_rows(selected, measured);
     for (subject, position) in about {
         measured.record_subject(subject, position);
+    }
+    for (check, position) in about_a_check {
+        measured.record_check(check, position);
     }
     let (name, rows) = match &source.target {
         CollectionTarget::Database(database) => (&database.database, about_the_database),
