@@ -6,8 +6,15 @@ use culprit_model::error::DeclaredRight;
 pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
 /// What other logins do and have done. Any login sees only its own sessions and statements.
 pub const ALL_STATS: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read_all_stats")];
-/// What the tables of the database hold.
-pub const TABLES: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT")];
+pub(crate) const EVERY_TABLE: &str = "SELECT ON ALL TABLES";
+pub(crate) const EVERY_SEQUENCE: &str = "SELECT ON ALL SEQUENCES";
+/// Policies for rows hide a table's statistics from a login that may read the table.
+pub(crate) const PAST_POLICIES: &str = "BYPASSRLS";
+/// What the tables of the database hold. The server leaves out the statistics of a table that the login can't read.
+pub const TABLES: &[DeclaredRight] = &[DeclaredRight::to_every_row(EVERY_TABLE)];
+/// How far sequences have counted. The server names one that the login can't read, but without its value, as if nobody
+/// had used it yet.
+pub const SEQUENCES: &[DeclaredRight] = &[DeclaredRight::to_every_row(EVERY_SEQUENCE)];
 /// Catalogs and counters that every login may read.
 pub const OPEN: &[DeclaredRight] = &[];
 
@@ -25,7 +32,8 @@ const OF_ALL_STATS: &[&str] = &[
     "pg_stat_statements",
     "pg_stat_wal_receiver",
 ];
-const OF_TABLES: &[&str] = &["pg_sequences", "pg_stats"];
+const OF_TABLES: &[&str] = &["pg_stats"];
+const OF_SEQUENCES: &[&str] = &["pg_sequences"];
 const OF_ALL: &[&str] = &[
     "pg_stat_archiver",
     "pg_stat_bgwriter",
@@ -59,10 +67,13 @@ pub fn of_statement(sql: &str) -> Result<Vec<&'static [DeclaredRight]>, String> 
     sql.split('\'')
         .step_by(2)
         .flat_map(|code| code.split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_')))
-        .filter(|name| name.starts_with("pg_stat") || named(OF_ALL_STATS, name) || named(OF_TABLES, name))
+        .filter(|name| {
+            name.starts_with("pg_stat") || [OF_ALL_STATS, OF_TABLES, OF_SEQUENCES].iter().any(|of| named(of, name))
+        })
         .map(|name| match name {
             _ if named(OF_ALL_STATS, name) => Ok(ALL_STATS),
             _ if named(OF_TABLES, name) => Ok(TABLES),
+            _ if named(OF_SEQUENCES, name) => Ok(SEQUENCES),
             _ if named(OF_ALL, name) => Ok(OPEN),
             _ => Err(name.to_owned()),
         })

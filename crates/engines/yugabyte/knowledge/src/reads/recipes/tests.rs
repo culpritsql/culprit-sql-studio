@@ -4,9 +4,7 @@ use crate::family::rights;
 use crate::{
     activity::local,
     docdb::clock_sql,
-    family::{
-        activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql, statement_texts,
-    },
+    family::{activity::ActivityRow, activity_point::BackendPoint, catalog::withheld_sql, statement_texts},
     paged_capture::PageRead,
     probe::{AshRequests, decode_probe, nodes_sql},
     reads::{
@@ -100,7 +98,9 @@ impl Session {
             _ if sql.starts_with("WITH k AS ") => vec![survey(self.crowded)],
             _ if sql == nodes_sql() => one("node", NODE),
             _ if sql == clock_sql() => one("at", NOW),
-            _ if sql == statistics_visibility_sql() => one("visible", "t"),
+            _ if sql == withheld_sql() => {
+                vec![row(&["tables", "filtered", "sequences"].map(|kind| (kind, Some("f"))))]
+            }
             _ if sql.contains(" AS start,") && sql.contains(" AS end,") => {
                 let allowed = Some("t");
                 vec![row(&[("start", Some(BACKEND)), ("end", Some(NOW)), ("all_stats", allowed), ("allowed", allowed)])]

@@ -33,6 +33,8 @@ GRANT pg_read_all_stats TO culprit_reader;
 GRANT yb_db_admin TO culprit_reader;
 ```
 
+YugabyteDB hides the column statistics of a table from a login that may not read the table, and raises no error. Culprit then says in the report that the list can be incomplete, and names the right. The [PostgreSQL guide](postgres.md#permissions-and-setup) has the optional grant for that.
+
 ### Node-local vs cluster-wide statistics
 
 By default, YSQL statistics (`pg_stat_statements`, `pg_stat_activity`, index counters) are **node-local** to the TServer you connect to, and Culprit labels that scope clearly. If an administrator has enabled YugabyteDB's [cluster-wide database views](https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/cluster-wide-db-views/) outside Culprit, the provider reads them automatically and verifies every node's contributor status and reset epoch.

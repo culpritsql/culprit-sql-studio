@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::rights;
 use culprit_model::{
     Bounded, Counter, Result,
     catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey},
+    error::Held,
 };
 
 pub use culprit_protocol::CatalogDefinitionKind as DefinitionKind;
@@ -387,24 +389,49 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
     )
 }
 
-pub fn statistics_visibility_sql() -> String {
+/// The objects of this database about which the server says less to this login, and doesn't say that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Withheld {
+    tables: bool,
+    /// Of tables that it may read, but not each of their rows.
+    filtered: bool,
+    sequences: bool,
+}
+
+/// One question for all lists. A name that isn't a sequence would be an error for `has_sequence_privilege`.
+pub fn withheld_sql() -> String {
     format!(
-        "SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA}
-        AND (NOT pg_catalog.has_table_privilege(c.oid,'SELECT') OR pg_catalog.row_security_active(c.oid))) AS visible"
+        "SELECT COALESCE(pg_catalog.bool_or(NOT o.readable) FILTER (WHERE o.relkind<>'S'),false) AS tables,
+        COALESCE(pg_catalog.bool_or(o.readable AND pg_catalog.row_security_active(o.oid)) FILTER (WHERE o.relkind<>'S'),false) AS filtered,
+        COALESCE(pg_catalog.bool_or(NOT o.readable) FILTER (WHERE o.relkind='S'),false) AS sequences
+        FROM (SELECT c.oid,c.relkind,CASE WHEN c.relkind='S' THEN pg_catalog.has_sequence_privilege(c.oid,'SELECT,USAGE')
+            ELSE pg_catalog.has_table_privilege(c.oid,'SELECT') END AS readable
+          FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+          WHERE c.relkind IN ('r','p','m','S') AND {USER_SCHEMA}) o"
     )
 }
 
-/// A visibility probe cannot enlarge the covered population. Both owners
-/// call it before collecting and again after the held statistics read.
-pub async fn statistics_visible<R, F>(query: impl FnOnce(String, usize) -> F) -> Result<bool>
-where
-    R: culprit_protocol::NativeRow,
-    F: std::future::Future<Output = Result<Vec<R>>>,
-{
-    let rows = query(statistics_visibility_sql(), 2).await?;
-    let [row] = rows.as_slice() else { return Err(invalid()) };
-    flag(row, "visible")
+impl Withheld {
+    pub async fn read<R, F>(query: impl FnOnce(String, usize) -> F) -> Result<Self>
+    where
+        R: culprit_protocol::NativeRow,
+        F: std::future::Future<Output = Result<Vec<R>>>,
+    {
+        let rows = query(withheld_sql(), 2).await?;
+        let [row] = rows.as_slice() else { return Err(invalid()) };
+        Ok(Self { tables: flag(row, "tables")?, filtered: flag(row, "filtered")?, sequences: flag(row, "sequences")? })
+    }
+
+    /// Whether the login has this right on every object.
+    pub fn held(self, right: &str) -> Held {
+        match right {
+            rights::EVERY_TABLE if self.tables => Held::No,
+            rights::EVERY_TABLE if self.filtered => Held::Lacks(rights::PAST_POLICIES),
+            rights::EVERY_SEQUENCE if self.sequences => Held::No,
+            rights::EVERY_TABLE | rights::EVERY_SEQUENCE => Held::Yes,
+            _ => Held::NotKnown,
+        }
+    }
 }
 
 pub fn project_columns(rows: Vec<CatalogRow>) -> Result<Vec<ColumnInfo>> {
@@ -592,26 +619,44 @@ mod tests {
         assert_eq!(CollectionStop::from_error(&malformed), CollectionStop::InvalidPage);
     }
 
-    #[test]
-    fn statistics_visibility_requires_one_known_read_result() {
-        struct Visibility(Option<&'static str>);
-        impl culprit_protocol::NativeRow for Visibility {
-            fn value(&self, field: &str) -> Option<Option<&str>> {
-                (field == "visible").then_some(self.0)
-            }
+    struct Told(&'static [(&'static str, Option<&'static str>)]);
+    impl culprit_protocol::NativeRow for Told {
+        fn value(&self, field: &str) -> Option<Option<&str>> {
+            self.0.iter().find(|(name, _)| *name == field).map(|(_, value)| *value)
         }
-        let visible = |rows| {
-            ready(statistics_visible(|sql, limit| {
-                assert!(sql.contains("pg_catalog.has_table_privilege(c.oid,'SELECT')"));
-                assert!(sql.contains("pg_catalog.row_security_active(c.oid)"));
-                assert_eq!(limit, 2);
-                std::future::ready(Ok(rows))
-            }))
-        };
-        assert!(visible(vec![Visibility(Some("t"))]).unwrap());
-        assert!(!visible(vec![Visibility(Some("f"))]).unwrap());
-        for rows in [vec![], vec![Visibility(None)], vec![Visibility(Some("t")), Visibility(Some("t"))]] {
-            let error = visible(rows).unwrap_err();
+    }
+
+    fn withheld(rows: Vec<Told>) -> Result<Withheld> {
+        ready(Withheld::read(|sql, limit| {
+            assert_eq!((sql, limit), (withheld_sql(), 2));
+            std::future::ready(Ok(rows))
+        }))
+    }
+
+    #[test]
+    fn one_answer_says_what_the_server_keeps_back_and_which_right_is_missing() {
+        use culprit_model::error::Held::*;
+        for (tables, filtered, sequences, of_tables, of_sequences) in [
+            ("f", "f", "f", Yes, Yes),
+            ("t", "f", "f", No, Yes),
+            ("f", "t", "f", Lacks("BYPASSRLS"), Yes),
+            ("t", "t", "f", No, Yes),
+            ("f", "f", "t", Yes, No),
+        ] {
+            let row = [("tables", Some(tables)), ("filtered", Some(filtered)), ("sequences", Some(sequences))];
+            let withheld = withheld(vec![Told(Box::leak(Box::new(row)))]).unwrap();
+            assert_eq!(withheld.held("SELECT ON ALL TABLES"), of_tables, "{row:?}");
+            assert_eq!(withheld.held("SELECT ON ALL SEQUENCES"), of_sequences, "{row:?}");
+            assert_eq!(withheld.held("pg_read_all_stats"), NotKnown, "that isn't what the question is about");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_nobody_can_read_proves_nothing() {
+        const NOTHING: &[(&str, Option<&str>)] =
+            &[("tables", Some("f")), ("filtered", Some("f")), ("sequences", Some("f"))];
+        for rows in [vec![], vec![Told(&NOTHING[..2])], vec![Told(NOTHING), Told(NOTHING)]] {
+            let error = withheld(rows).unwrap_err();
             assert_eq!(
                 culprit_protocol::CollectionStop::from_error(&error),
                 culprit_protocol::CollectionStop::InvalidPage

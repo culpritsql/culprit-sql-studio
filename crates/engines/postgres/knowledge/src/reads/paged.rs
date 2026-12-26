@@ -22,7 +22,8 @@ use crate::settings::cohort::PostgresSettingsContext;
 use culprit_check_kit::statement_changes::{MAX_LISTED, listed_within};
 use culprit_model::{
     Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SourceFailure,
-    coverage::{SourcePart, UnreadAnswer},
+    coverage::{HiddenRows, SourcePart, UnreadAnswer},
+    error::{DeclaredRight, Held},
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
@@ -60,6 +61,15 @@ pub struct PageStatement {
     pub parameter: Option<ArrayParameter>,
     /// How long the server rests before it.
     pub pause: Duration,
+}
+
+/// The rights without which the server leaves something out of a list and says nothing.
+fn needs_of(recipe: Recipe) -> &'static [DeclaredRight] {
+    match recipe {
+        Recipe::Catalog(native::catalog::Kind::Statistics) => crate::family::rights::TABLES,
+        Recipe::Sequences => crate::family::rights::SEQUENCES,
+        _ => &[],
+    }
 }
 
 pub struct PageObservation {
@@ -220,12 +230,12 @@ impl PageRequest {
         Ok(observed)
     }
 
-    async fn statistics_visible(&self, io: &mut impl QueryRead) -> Result<bool> {
-        if matches!(self.recipe, Recipe::Catalog(native::catalog::Kind::Statistics)) {
-            native::catalog::statistics_visible(move |sql, limit| async move { io.query(&sql, limit).await }).await
-        } else {
-            Ok(true)
-        }
+    /// What the server may have left out of this list for want of a right.
+    async fn hidden(&self, io: &mut impl QueryRead) -> Option<HiddenRows> {
+        let needs = needs_of(self.recipe);
+        needs.iter().find_map(|need| need.every_row)?;
+        let told = native::catalog::Withheld::read(move |sql, limit| async move { io.query(&sql, limit).await }).await;
+        HiddenRows::of(needs, &[], |right| told.as_ref().map_or(Held::NotKnown, |told| told.held(right)))
     }
 
     async fn selection(&self, io: &mut impl QueryRead, meta: &Metadata) -> Result<Option<Selection>> {
@@ -318,9 +328,7 @@ impl PageRequest {
                 one(rows::query(self.recipe, &meta, &self.budget, memory_access, self.owner.spec(), limit)?)
             }
         };
-        if (matches!(self.recipe, Recipe::Replication | Recipe::Cleanup) && !meta.full_visibility)
-            || !self.statistics_visible(io).await?
-        {
+        if matches!(self.recipe, Recipe::Replication | Recipe::Cleanup) && !meta.full_visibility {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
         }
         let execution = acquisition.as_ref().map(native::local_context::Context::read_context).transpose()?;
@@ -425,7 +433,7 @@ impl PageObservation {
             None => true,
         };
 
-        let visible = self.request.statistics_visible(io).await?;
+        let hidden = self.request.hidden(io).await;
         let memory_after = self.request.memory_access(io, after.version).await?;
         let execution = if let Some(owner) = &self.acquisition {
             let context = native::local_context::complete_observed(io, before, Some(owner), &after)
@@ -439,7 +447,7 @@ impl PageObservation {
         let observed_until = execution.as_ref().map_or(after.at.clone(), |context| context.observed_until.clone());
         let sources = rows::sources(recipe, before);
         let cut = self.is_cut();
-        let complete_scope = visible && !cut;
+        let complete_scope = !cut;
         let part = match &self.list {
             Some(list) => list.part(),
             None if cut && sources.len() == 1 => Some(SourcePart::FirstRows { of: None }),
@@ -478,17 +486,14 @@ impl PageObservation {
                     SnapshotScope::Available {
                         source,
                         complete: complete_scope && recovery_scope,
-                        failure: if !recovery_scope {
-                            Some(ErrorCode::Unsupported.into())
-                        } else {
-                            (!visible).then(|| SourceFailure::missing(ALL_STATS))
-                        },
+                        failure: (!recovery_scope).then(|| ErrorCode::Unsupported.into()),
                         unread_counts: Vec::new(),
                         part: part.clone(),
                         unread_texts: self.unread_texts.clone(),
                         other_members: None,
                         unproven_right: None,
                     }
+                    .without_hidden(hidden)
                 })
                 .collect(),
         })

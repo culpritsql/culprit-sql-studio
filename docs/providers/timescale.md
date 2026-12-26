@@ -33,6 +33,7 @@ CREATE EXTENSION IF NOT EXISTS hypopg;
 ```
 
 - **Non-intrusive discovery**: Culprit inspects the existing `timescaledb` extension and its schema; if a view or size function is restricted, only that TimescaleDB capability is marked unavailable with a clear note. Culprit never installs extensions, alters compression/retention policies, or triggers background jobs.
+- **Sequences and column statistics**: PostgreSQL hides them without an error from a login that may not read the sequence or the table. Culprit says so and names the right. The [PostgreSQL guide](postgres.md#permissions-and-setup) has the two optional grants for that.
 - **Job history visibility**: Note that PostgreSQL's `pg_monitor` / `pg_read_all_stats` roles alone do not bypass TimescaleDB's owner filtering on some job history views—partial visibility is labeled explicitly rather than reported as zero failures.
 
 ## Workload and plans

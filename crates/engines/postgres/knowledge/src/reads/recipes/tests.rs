@@ -212,7 +212,9 @@ impl Session {
             _ if sql == memory::access_sql() => {
                 vec![row(&[("can_read", Some(if self.host.second { "t" } else { "f" }))])]
             }
-            _ if sql == family::catalog::statistics_visibility_sql() => vec![row(&[("visible", Some("t"))])],
+            _ if sql == family::catalog::withheld_sql() => {
+                vec![row(&["tables", "filtered", "sequences"].map(|kind| (kind, Some("f"))))]
+            }
             _ if sql == backend_activity::blocking_edges_sql() => {
                 vec![row(&[("pid", Some("42")), ("owners", Some("[0,43]"))])]
             }

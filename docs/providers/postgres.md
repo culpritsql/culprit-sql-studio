@@ -44,11 +44,16 @@ CREATE ROLE culprit_reader WITH LOGIN PASSWORD '<strong-password>';
 GRANT CONNECT ON DATABASE shop TO culprit_reader;
 GRANT pg_read_all_stats TO culprit_reader;
 
+-- Optional, for each schema: which sequences are nearly used up, and how much of each table is empty space
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO culprit_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO culprit_reader;
+
 -- Run inside the target database for workload history and zero-cost virtual index testing:
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE EXTENSION IF NOT EXISTS hypopg;
 ```
 
+- **What a login without these rights doesn't see**: PostgreSQL shows the value of a sequence only to a login that may read the sequence, and the column statistics of a table only to one that may read the table and all its rows. It raises no error for the others. Culprit asks once for each connection whether the login sees everything. If it doesn't, the report says so and names the right. With `SELECT` on a table the login can also read its rows, so leave out that grant if it mustn't. `BYPASSRLS` is needed only for tables with row policies. Both grants cover the objects that exist now, and `ALTER DEFAULT PRIVILEGES` covers later ones.
 - **Recommended server settings**: Enable `track_io_timing = on` (data-file and temp I/O timings) and `pg_stat_statements.track_planning = on` (planner overhead) when permitted. On managed services such as RDS where `ALTER SYSTEM` is unavailable, Culprit emits safe database-scoped tuning advice (`ALTER DATABASE shop SET ...`) where applicable.
 - **Privilege-safe `EXPLAIN`**: Planning a query in PostgreSQL can invoke immutable/inlined SQL or PL/pgSQL functions. Culprit refuses elevated generic planning when untrusted roles' reachable functions could execute with the monitoring role's privileges, and always wraps plan checks in read-only transactions that roll back.
 

@@ -1,7 +1,7 @@
 //! Every bounded PostgreSQL read, in one table. Listing, admission, safety and dispatch use the same row.
 //! It says how far the budget can reach and which statements the read sends.
 use super::{activity, native, paged, progress};
-use crate::family::rights::{ALL_STATS, OPEN, TABLES};
+use crate::family::rights::{ALL_STATS, OPEN, SEQUENCES, TABLES};
 use crate::paged_capture::PageRead::{
     self, Catalog, Cleanup, Definitions, Indexes, InstanceOperational, Operational, Replication, Sequences, Settings,
     Statements, Tables,
@@ -161,7 +161,7 @@ recipes! {
     "postgres.tables", 4, Baseline, Database, [Route::Snapshot(Tables)], measured::EVERY, paged::CATALOG_LIMIT, OPEN, paged::statements;
     "postgres.indexes", 4, Baseline, Database, [Route::Snapshot(Indexes)], measured::EVERY, paged::CATALOG_LIMIT, ALL_STATS, paged::statements;
     "postgres.replication", 1, Baseline, Database, [Route::Snapshot(Replication)], measured::NONE, PAGES, ALL_STATS, paged::statements;
-    "postgres.sequences", 1, Baseline, Database, [Route::Snapshot(Sequences)], measured::NONE, PAGES, TABLES, paged::statements;
+    "postgres.sequences", 1, Baseline, Database, [Route::Snapshot(Sequences)], measured::NONE, PAGES, SEQUENCES, paged::statements;
     "postgres.cleanup", 1, Baseline, Database, [Route::Snapshot(Cleanup)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "postgres.columns", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Columns))], measured::NONE, PAGES, OPEN, paged::statements;
     "postgres.foreign-keys", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::ForeignKeys))], measured::NONE, PAGES, OPEN, paged::statements;

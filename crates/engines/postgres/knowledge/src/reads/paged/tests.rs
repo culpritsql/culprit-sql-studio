@@ -331,7 +331,8 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
         let (_, statement, mut page) = request.describe(&mut Reader::default(), server.clone(), None).await.unwrap();
         assert_eq!(statement.limit, 3, "one row more says whether there are more");
         page.rows_read = rows;
-        let told = page.recheck(&mut Reader::default(), server.clone()).await.unwrap().scopes.into_iter();
+        let mut reader = Reader { replies: [Ok(vec![nothing_withheld()])].into(), ..Reader::default() };
+        let told = page.recheck(&mut reader, server.clone()).await.unwrap().scopes.into_iter();
         let told = told.map(|scope| match scope {
             SnapshotScope::Available { complete, part, .. } => (complete, part),
             _ => panic!("the server has all of them"),
@@ -343,6 +344,50 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
     for (rows, all) in [(2, (true, None)), (3, (false, Some(SourcePart::UnknownRest)))] {
         let told = scopes(Recipe::Operational, rows).await;
         assert!(told.len() > 1 && told.iter().all(|scope| *scope == all), "{told:?}");
+    }
+}
+
+fn withheld(names: [&str; 3]) -> Row {
+    let told = ["tables", "filtered", "sequences"].map(|kind| {
+        let is_withheld = if names.contains(&kind) { "t" } else { "f" };
+        (kind.to_owned(), Some(is_withheld.to_owned()))
+    });
+    Row::from_fields(told)
+}
+
+fn nothing_withheld() -> Row {
+    withheld([""; 3])
+}
+
+/// The server sends the rest of the list as if that were all. A database with one table that the login can't read still
+/// has statistics of all others.
+#[tokio::test]
+async fn a_list_that_the_server_shortens_keeps_its_rows_and_names_the_right_that_shows_them_all() {
+    let server = metadata(180_000);
+    let statistics = Recipe::Catalog(CatalogDefinitionKind::Statistics);
+    let whole = || Ok(vec![nothing_withheld()]);
+    let lacks = |name| Ok(vec![withheld([name, "", ""])]);
+    let lacking = |right: &'static str| (false, Some(SourceFailure::missing(&[right])), None);
+    let complete = || (true, None, None);
+    for (recipe, told, expected) in [
+        (statistics, whole(), complete()),
+        (statistics, lacks("tables"), lacking("SELECT ON ALL TABLES")),
+        (statistics, lacks("filtered"), lacking("BYPASSRLS")),
+        (statistics, lacks("sequences"), complete()),
+        (Recipe::Sequences, whole(), complete()),
+        (Recipe::Sequences, lacks("sequences"), lacking("SELECT ON ALL SEQUENCES")),
+        (Recipe::Sequences, lacks("tables"), complete()),
+        // Nobody knows whether a right is missing.
+        (Recipe::Sequences, Err(CollectionStop::TimedOut.error()), (false, None, Some("SELECT ON ALL SEQUENCES"))),
+    ] {
+        let (_, _, page) = request(recipe).describe(&mut Reader::default(), server.clone(), None).await.unwrap();
+        let mut reader = Reader { replies: [told].into(), ..Reader::default() };
+        let scopes = page.recheck(&mut reader, server.clone()).await.unwrap().scopes;
+        let [SnapshotScope::Available { complete, failure, unproven_right, .. }] = scopes.as_slice() else {
+            panic!("it has one list")
+        };
+        assert_eq!((*complete, failure.clone(), *unproven_right), expected);
+        assert_eq!(reader.calls, [crate::family::catalog::withheld_sql()], "one question at the end");
     }
 }
 

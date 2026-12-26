@@ -10,6 +10,7 @@ use super::recipes::{Registration, Route, TELEMETRY};
 use crate::{
     catalog_scan::OriginalRelation,
     family::{
+        catalog::{Withheld, withheld_sql},
         statement_history::{StatementMemory, StatementRead},
         statement_texts,
     },
@@ -19,9 +20,9 @@ use crate::{
 };
 use culprit_check_kit::statement_changes::{CounterEpoch, MAX_LISTED, StatementRecord, listed_within};
 use culprit_model::{
-    Engine, Error, ErrorCode, MeasurementScope, Result,
-    coverage::{OtherMembers, SourcePart, UnreadAnswer},
-    t,
+    Engine, MeasurementScope, Result,
+    coverage::{HiddenRows, OtherMembers, SourcePart, UnreadAnswer},
+    error::{DeclaredRight, Held},
 };
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, NativeReadContext, SnapshotRecheck, SnapshotScope,
@@ -86,17 +87,20 @@ fn counts_index_reads(recipe: Recipe) -> bool {
     matches!(recipe, Recipe::Schema(schema::Kind::Indexes))
 }
 
-/// Column statistics leave out the tables that the login can't read. The read checks that there are none.
-fn needs_visibility(recipe: Recipe) -> bool {
-    matches!(recipe, Recipe::Schema(schema::Kind::Catalog(CatalogDefinitionKind::Statistics)))
+/// The rights without which the node leaves something out of a list and says nothing.
+fn needs_of(recipe: Recipe) -> &'static [DeclaredRight] {
+    match recipe {
+        Recipe::Schema(schema::Kind::Catalog(CatalogDefinitionKind::Statistics)) => crate::family::rights::TABLES,
+        _ => &[],
+    }
 }
 
 /// The statement of the pages, and the questions that the read asks before it can write that statement.
 pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
     let Route::Snapshot(recipe) = read.route else { return Err(native::invalid()) };
     let mut statements = vec![];
-    if needs_visibility(recipe) {
-        statements.push(crate::family::catalog::statistics_visibility_sql());
+    if !needs_of(recipe).is_empty() {
+        statements.push(withheld_sql());
     }
     if counts_index_reads(recipe) {
         statements.push(members::sql());
@@ -211,12 +215,12 @@ impl PageCapture {
         Self { earlier, ..self }
     }
 
-    async fn visible(&self, reader: &mut impl NoticeRead) -> Result<bool> {
-        if !needs_visibility(self.recipe) {
-            return Ok(true);
-        }
-        crate::family::catalog::statistics_visible(move |sql, limit| async move { reader.query(&sql, limit).await })
-            .await
+    /// What the node may have left out of this list for want of a right.
+    async fn hidden(&self, reader: &mut impl NoticeRead) -> Option<HiddenRows> {
+        let needs = needs_of(self.recipe);
+        needs.iter().find_map(|need| need.every_row)?;
+        let told = Withheld::read(move |sql, limit| async move { reader.query(&sql, limit).await }).await;
+        HiddenRows::of(needs, &[], |right| told.as_ref().map_or(Held::NotKnown, |told| told.held(right)))
     }
 
     pub async fn describe(&mut self, reader: &mut impl NoticeRead, approval: Approval<'_>) -> Result<PageHeader> {
@@ -226,9 +230,6 @@ impl PageCapture {
         approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
-        if !self.visible(reader).await? {
-            return Err(Error::new(ErrorCode::PermissionDenied, t!("collection.invalid_source")));
-        }
         let layout = if counts_statements(self.recipe) {
             Some(counters::Layout::read(reader, &meta, self.owner.spec()).await?)
         } else {
@@ -331,7 +332,8 @@ impl PageCapture {
         let after = metadata::read(reader, &self.host, self.port).await?;
         approval.complete_read(reader, &before.metadata, &after)?;
         let cut = left_out_rows(self.rows_read, row_limit(self.recipe, &self.budget));
-        let unchanged = before.metadata.same_source(&after) && self.visible(reader).await?;
+        let unchanged = before.metadata.same_source(&after);
+        let hidden = self.hidden(reader).await;
         let complete = reader.notices() == before.notices;
         self.complete = unchanged && complete && !cut;
         // If something else answers at the end, the host drops the read with all its rows.
@@ -341,16 +343,19 @@ impl PageCapture {
             observed_until: after.probe.identity.now,
             settings_context: None,
             execution: execution.map(Box::new),
-            scopes: vec![SnapshotScope::Available {
-                source: self.recipe.source().into(),
-                complete,
-                failure: None,
-                unread_counts: Vec::new(),
-                part: cut.then_some(SourcePart::FirstRows { of: self.all_rows }),
-                unread_texts: self.unread_texts.clone(),
-                other_members: self.others.clone(),
-                unproven_right: None,
-            }],
+            scopes: vec![
+                SnapshotScope::Available {
+                    source: self.recipe.source().into(),
+                    complete,
+                    failure: None,
+                    unread_counts: Vec::new(),
+                    part: cut.then_some(SourcePart::FirstRows { of: self.all_rows }),
+                    unread_texts: self.unread_texts.clone(),
+                    other_members: self.others.clone(),
+                    unproven_right: None,
+                }
+                .without_hidden(hidden),
+            ],
         })
     }
 

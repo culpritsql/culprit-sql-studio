@@ -67,7 +67,7 @@ reads! {
     ForeignKeys => (culprit_model::coverage::sources::FOREIGN_KEYS, culprit_model::catalog_key!("provider.postgres.source.foreign_keys"), &[], rights::OPEN),
     Statistics => (culprit_model::coverage::sources::STATISTICS, culprit_model::catalog_key!("provider.postgres.source.tables"), &[], rights::TABLES),
     Constraints => (culprit_model::coverage::sources::CONSTRAINTS, culprit_model::catalog_key!("provider.postgres.source.constraints"), &[], rights::OPEN),
-    Sequences => (culprit_model::coverage::sources::SEQUENCE_CAPACITY, culprit_model::catalog_key!("provider.postgres.source.sequence_capacity"), &[], rights::TABLES),
+    Sequences => (culprit_model::coverage::sources::SEQUENCE_CAPACITY, culprit_model::catalog_key!("provider.postgres.source.sequence_capacity"), &[], rights::SEQUENCES),
     Partitions => ("partitions", culprit_model::catalog_key!("provider.postgres.source.tables"), &[], rights::OPEN),
     Triggers => ("triggers", culprit_model::catalog_key!("provider.postgres.source.tables"), &[], rights::OPEN),
     Objects => ("objects", culprit_model::catalog_key!("provider.postgres.source.tables"), &[], rights::OPEN),

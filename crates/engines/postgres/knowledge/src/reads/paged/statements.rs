@@ -1,7 +1,7 @@
 //! The text of each page, for every role, permission and extension state that a server can have.
 use super::{Recipe, native, relation_list, rows};
 use crate::{
-    family::catalog::statistics_visibility_sql,
+    family::catalog::withheld_sql,
     instance::{self, Metadata, MetadataCatalogs, StatementCatalog},
     memory::{self, Access},
     reads::recipes::{Registration, Route, statements::DATABASE_OID},
@@ -51,7 +51,7 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
             }
         }
         Recipe::InstanceOperational if memory::supported(version) => statements.push(memory::access_sql()),
-        Recipe::Catalog(native::catalog::Kind::Statistics) => statements.push(statistics_visibility_sql()),
+        _ if !super::needs_of(page).is_empty() => statements.push(withheld_sql()),
         _ => {}
     }
     Ok(statements)

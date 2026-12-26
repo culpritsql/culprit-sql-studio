@@ -5,7 +5,7 @@ fn a_statement_needs_the_rights_of_the_views_that_it_names() {
     for (sql, rights) in [
         ("SELECT * FROM pg_stat_activity", vec![ALL_STATS]),
         ("SELECT * FROM pg_shmem_allocations", vec![ALL_STATS]),
-        ("SELECT * FROM pg_sequences", vec![TABLES]),
+        ("SELECT * FROM pg_sequences", vec![SEQUENCES]),
         ("SELECT * FROM pg_stat_io", vec![OPEN]),
         // An entry with `_` at its end stands for every name that goes on after it.
         ("SELECT * FROM pg_stat_progress_vacuum", vec![ALL_STATS]),

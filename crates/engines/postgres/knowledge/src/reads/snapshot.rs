@@ -19,6 +19,7 @@ use culprit_model::{
     Bounded, Capability, Coverage, Environment, PostureSnapshot, QueryFamilyGrouping, Result, SnapshotBase,
     SnapshotBaseFields, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat},
+    error::Held,
     snapshot_options::SnapshotOptions,
     workload::QueryFamily,
 };
@@ -316,9 +317,14 @@ impl Scan<'_> {
         let (mut notes, mut sources, mut closed) = (Vec::new(), Vec::new(), Vec::new());
         coverage.apply_to(&mut server, &mut notes, &mut sources, &mut closed);
 
+        let io = &mut *primary;
+        let withheld =
+            native::catalog::Withheld::read(move |sql, limit| async move { io.query(&sql, limit).await }).await;
+        let held = |right: &str| withheld.as_ref().map_or(Held::NotKnown, |withheld| withheld.held(right));
+
         let (mut operational, operations_coverage) =
             operations::collect(primary, probe.version_num, &server.database).await;
-        operations_coverage.apply_to(&mut server, &mut notes, &mut sources, &mut closed);
+        operations_coverage.seen_with(held).apply_to(&mut server, &mut notes, &mut sources, &mut closed);
         let signal_coverage = signals::collect(
             primary,
             &probe,
@@ -328,7 +334,7 @@ impl Scan<'_> {
             &mut evidence.pressure,
         )
         .await;
-        signal_coverage.apply_to(&mut server, &mut notes, &mut sources, &mut closed);
+        signal_coverage.seen_with(held).apply_to(&mut server, &mut notes, &mut sources, &mut closed);
         let timescale_coverage =
             timescale::collect(primary, &probe, &mut catalog, &mut operational, &mut workload).await;
         timescale_coverage.apply_to(&mut server, &mut notes, &mut sources, &mut closed);
@@ -487,6 +493,61 @@ mod tests {
         assert_eq!(state(&sources::SETTINGS), Some(SourceState::Unavailable));
         for source in [&sources::CHECKPOINTS, &sources::CONNECTIONS] {
             assert_eq!(state(source), Some(SourceState::Collected), "{}", source.name);
+        }
+    }
+
+    /// Its server withholds these. Everything else is empty.
+    struct Login(Option<&'static str>);
+
+    #[async_trait::async_trait]
+    impl QueryRead for Login {
+        async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
+            if sql != crate::family::catalog::withheld_sql() {
+                return Ok(vec![]);
+            }
+            let Some(withheld) = self.0 else { return Err(CollectionStop::TimedOut.error()) };
+            let told = |kind| (String::from(kind), Some(if kind == withheld { "t" } else { "f" }.into()));
+            Ok(vec![Row::from_fields(["tables", "filtered", "sequences"].map(told))])
+        }
+    }
+
+    /// No sequence near its end and no bloated table would be good news, if the login could see all of them.
+    #[tokio::test]
+    async fn an_empty_list_of_a_login_that_may_not_see_everything_is_no_proof() {
+        use SourceState::{Collected, Empty, Partial};
+        for (withheld, bloat, sequences) in [
+            (Some(""), Collected, Empty),
+            (Some("tables"), Partial, Empty),
+            (Some("filtered"), Partial, Empty),
+            (Some("sequences"), Collected, Partial),
+            (None, Partial, Partial),
+        ] {
+            let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+            (probe.version_num, probe.privileged) = (160_000, true);
+            (probe.now, probe.database) = ("2026-12-27T00:00:00Z".into(), "shop".into());
+            let options = SnapshotOptions::default();
+            let scan = Scan {
+                connection: "",
+                environment: Environment::Local,
+                host: "localhost",
+                port: 5432,
+                started: Instant::now(),
+                probe,
+                options: &options,
+            };
+            let late = || CollectionStop::TimedOut.error();
+            let read = Observations {
+                workload: Ok(None),
+                schema: Err(late()),
+                server: Err(late()),
+                allocations: (None, Coverage::default()),
+            };
+            let jobs = async { unreachable!("nobody asked for the jobs") };
+            let scan = scan.finish(&mut Login(withheld), read, jobs).await.unwrap();
+            let outcomes = &scan.input.base().fields().sources;
+            let state = |source: &culprit_model::Source| source_outcome(outcomes, source.name).unwrap().state;
+            assert_eq!(state(&sources::BLOAT_ESTIMATE), bloat, "{withheld:?}");
+            assert_eq!(state(&sources::SEQUENCE_CAPACITY), sequences, "{withheld:?}");
         }
     }
 
