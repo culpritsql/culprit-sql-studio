@@ -36,11 +36,10 @@ fn memory_actor() -> ActivityObservation {
     row
 }
 
-pub(super) fn memory_frame(
-    sequence: u64,
-    rows: Vec<ActivityObservation>,
-    complete: bool,
-) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+/// One poll, with its rows.
+pub(super) type Poll = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
+
+pub(super) fn memory_frame(sequence: u64, rows: Vec<ActivityObservation>, complete: bool) -> Poll {
     let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut input, rows) = super::frame(sequence, rows, complete);
     source.partition = SourcePartition::InstanceLocal {
@@ -315,7 +314,10 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
 #[test]
 fn no_matching_or_unverified_grant_never_proves_the_original_request_disappeared() {
     let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
-    for membership in [RequestMemoryMembership::NotObserved, RequestMemoryMembership::Unverified] {
+    for (membership, issue) in [
+        (RequestMemoryMembership::NotObserved, DiagnosticAnalysisIssue::NativeContextGone),
+        (RequestMemoryMembership::Unverified, DiagnosticAnalysisIssue::EvidenceUnavailable),
+    ] {
         let (source, input, _) = captured(focus(&observed), membership);
         let update =
             analyze_diagnostic_memory(&source, &input, &[], &observed.checkpoint, "2020-01-01T01:00:00Z", None)
@@ -323,7 +325,7 @@ fn no_matching_or_unverified_grant_never_proves_the_original_request_disappeared
         let episode = &update.revisions[0].episode;
         assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
         assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-        assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+        assert_eq!(episode.issue, Some(issue));
         assert!(episode.recovery.is_none() && episode.report.is_none());
     }
 }
@@ -596,9 +598,9 @@ fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it()
         reserved_memory_bytes: Some(Counter::new(8_589_934_592)),
     });
     rows.push(holder);
-    let poll = memory_frame(1, rows, true);
+    let [poll, later] = [1, 3].map(|minute| memory_frame(minute, rows.clone(), true));
     let opened = observe(&poll, None).checkpoint;
-    let question = |checkpoint: &DiagnosticCheckpoint| {
+    let question = |checkpoint: &DiagnosticCheckpoint, poll: &Poll| {
         let [episode] = checkpoint.episodes.as_slice() else { panic!("one shortage, one incident") };
         let rows = poll.2.iter().map(|(reference, row)| (reference, row));
         let all = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
@@ -613,7 +615,7 @@ fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it()
         };
         (*focus, others)
     };
-    let (focus, asked) = question(&opened);
+    let (focus, asked) = question(&opened, &poll);
     let asked = asked.expect("nobody knows their statements yet");
     let others = asked.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
     assert_eq!(others, ["70", "61"], "who has the memory comes first, and the third runs the same as the first");
@@ -635,5 +637,6 @@ fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it()
     let episode = &update.checkpoint.episodes[0];
     assert_eq!((episode.answers.len(), episode.report.is_none()), (1, true));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "nobody has seen the grants");
-    assert_eq!(question(&update.checkpoint).1, None, "one read of the texts is enough");
+    let still_short = observe(&later, Some(&update.checkpoint)).checkpoint;
+    assert_eq!(question(&still_short, &later).1, None, "it asks about the grants again, but not about the texts");
 }

@@ -328,9 +328,9 @@ fn an_incident_about_compiling_knows_what_everybody_ran_also_if_nobody_waits_any
     for (row, statement) in rows.iter_mut().zip(["report", "import", "report"]) {
         row.statement_identity = Some(NativeIdentity::new(statement));
     }
-    let poll = request_memory::memory_frame(1, rows, true);
+    let [poll, later] = [1, 3].map(|minute| request_memory::memory_frame(minute, rows.clone(), true));
     let opened = observe(&poll, None).checkpoint;
-    let question = |checkpoint: &DiagnosticCheckpoint| {
+    let question = |checkpoint: &DiagnosticCheckpoint, poll: &request_memory::Poll| {
         let [episode] = checkpoint.episodes.as_slice() else { panic!("one shortage, one incident") };
         let rows = poll.2.iter().map(|(reference, row)| (reference, row));
         let all = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
@@ -345,7 +345,7 @@ fn an_incident_about_compiling_knows_what_everybody_ran_also_if_nobody_waits_any
         };
         (*focus, waiters)
     };
-    let (focus, asked) = question(&opened);
+    let (focus, asked) = question(&opened, &poll);
     let asked = asked.expect("nobody knows their statements yet");
     let others = asked.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
     assert_eq!(others, ["61"], "the third runs the same as the first");
@@ -369,5 +369,6 @@ fn an_incident_about_compiling_knows_what_everybody_ran_also_if_nobody_waits_any
     let episode = &update.checkpoint.episodes[0];
     assert_eq!((episode.answers.len(), episode.report.is_none()), (1, true));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "nobody has seen the gateways");
-    assert_eq!(question(&update.checkpoint).1, None, "one read of the texts is enough");
+    let still_short = observe(&later, Some(&update.checkpoint)).checkpoint;
+    assert_eq!(question(&still_short, &later).1, None, "it asks about the gateways again, but not about the texts");
 }
