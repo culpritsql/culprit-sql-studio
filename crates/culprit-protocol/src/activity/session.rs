@@ -47,8 +47,9 @@ pub trait NativeSessionDetails: Sized {
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         None
     }
-    /// Why this read has no session for a transaction that the request waits for. `None` if the server didn't say.
-    fn unseen_owner(&self, _transaction: &str) -> Option<&DerivedUnseen> {
+    /// Why this read has no row of the session or the transaction that the request waits for, by its native ID. `None` if
+    /// the server didn't say.
+    fn unseen_owner(&self, _owner: &str) -> Option<&DerivedUnseen> {
         None
     }
     /// What the server's query history calls the current statement, if the server said so while it ran.
@@ -142,8 +143,8 @@ impl<S: BareSession> ActivitySession for S {
         NativeSessionDetails::counted_waiters(self)
     }
 
-    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
-        NativeSessionDetails::unseen_owner(self, transaction)
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        NativeSessionDetails::unseen_owner(self, owner)
     }
 
     fn history_name(&self) -> Option<NativeIdentity> {
@@ -274,8 +275,8 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
         self.native.as_deref().and_then(Native::counted_waiters)
     }
 
-    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
-        self.native.as_deref().and_then(|native| native.unseen_owner(transaction))
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        self.native.as_deref().and_then(|native| native.unseen_owner(owner))
     }
 
     fn history_name(&self) -> Option<NativeIdentity> {

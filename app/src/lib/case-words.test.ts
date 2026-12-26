@@ -67,6 +67,13 @@ test("a session on another node is named with its node", () => {
   expect(partInCase({ ...session, unseen: "no-session-shows-it" })).toContain("No session of this node shows this transaction");
 });
 
+test("a session that the server withholds is told with whose it is", () => {
+  const session = { ...participant(), roles: [] };
+  const told = (user: string | null, application: string | null) => partInCase({ ...session, unseen: { withheld: { user, application } } });
+  expect(told("payroll", "nightly")).toContain("came from application nightly and login payroll, but the collector's login");
+  expect(told("payroll", null)).toContain("came from an unknown application and login payroll");
+});
+
 test("a prepared transaction is told with the name that ends it, if the server says it", () => {
   const session = { ...participant(), roles: [] };
   const told = (prepared: PreparedTransaction) => partInCase({ ...session, unseen: { prepared } });

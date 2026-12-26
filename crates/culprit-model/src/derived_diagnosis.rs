@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Capability, CheckId, CheckStatus, OriginalDigest,
+    Capability, CheckId, CheckStatus, ClientName, OriginalDigest,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
 };
 
@@ -601,6 +601,8 @@ pub enum DerivedUnseen {
     NotVisible,
     /// The session was there, and the reading has no row of it.
     NotListed,
+    /// The server says that the session is there and whose it is. What it does, the login of the reading may not see.
+    Withheld { user: Option<ClientName>, application: Option<ClientName> },
     /// It is connected to another node of the cluster, and each node lists only its own sessions.
     OnNode { node: String },
     /// Only a transaction is known, and no session of this node shows it as its own. A session that holds an advisory
@@ -608,6 +610,28 @@ pub enum DerivedUnseen {
     NoSessionShowsIt,
     /// A transaction that somebody prepared for a two-phase commit, so that no session works in it.
     Prepared(PreparedTransaction),
+}
+
+impl DerivedUnseen {
+    /// Two readings of the same session: the one that knows why comes before the one that only didn't find it.
+    pub fn or_better(self, other: Self) -> Self {
+        if self == Self::NotVisible { other } else { self }
+    }
+
+    /// Whether the login of the reading lacks a right, or may lack it.
+    pub fn may_lack_a_right(&self) -> bool {
+        matches!(self, Self::NotVisible | Self::Withheld { .. })
+    }
+
+    pub fn hide_secrets(&mut self) {
+        match self {
+            Self::Prepared(prepared) => prepared.hide_secrets(),
+            Self::Withheld { user, application } => {
+                user.iter_mut().chain(application).for_each(ClientName::hide_secrets);
+            }
+            Self::NotVisible | Self::NotListed | Self::OnNode { .. } | Self::NoSessionShowsIt => {}
+        }
+    }
 }
 
 /// What is known about a prepared transaction that has a lock. Those that say more come later.

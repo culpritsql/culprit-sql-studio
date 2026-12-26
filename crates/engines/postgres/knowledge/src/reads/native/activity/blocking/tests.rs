@@ -1,5 +1,6 @@
 use super::*;
 use crate::fixtures::blocking_rows::{Reader, activity_frame, metadata};
+use culprit_model::derived_diagnosis::DerivedUnseen;
 use culprit_protocol::text_query::ArrayParameter;
 
 /// Answers for a server on which these sessions wait for these others. Nobody else waits.
@@ -50,7 +51,7 @@ impl QueryRead for Server {
 }
 
 fn with(row: Row, name: &str, value: String) -> Row {
-    const FIELDS: [&str; 15] = [
+    const FIELDS: [&str; 17] = [
         "observed_at",
         "pid",
         "backend_start",
@@ -66,6 +67,8 @@ fn with(row: Row, name: &str, value: String) -> Row {
         "transaction_ms",
         "lock_wait_ms",
         "waited_lock",
+        "username",
+        "application_name",
     ];
     let known = FIELDS.iter().filter(|field| **field != name).map(|field| ((*field).to_owned(), row.text(field)));
     Row::from_fields(known.chain([(name.to_owned(), Some(value))]))
@@ -73,7 +76,13 @@ fn with(row: Row, name: &str, value: String) -> Row {
 
 /// What PostgreSQL 18 answers about a session of another role if the login isn't a member of `pg_read_all_stats`.
 fn hidden(pid: u32) -> Row {
-    let shown = [("observed_at", crate::fixtures::blocking_rows::AT), ("database_oid", "42"), ("database", "shop")];
+    let shown = [
+        ("observed_at", crate::fixtures::blocking_rows::AT),
+        ("database_oid", "42"),
+        ("database", "shop"),
+        ("username", "payroll"),
+        ("application_name", "nightly"),
+    ];
     let shown = shown.map(|(name, value)| (name.to_owned(), Some(value.to_owned())));
     let unseen = ["backend_start", "backend_type", "query_start", "transaction_start", "state", "wait_event_type"];
     let unseen = unseen.map(|name| (name.to_owned(), None));
@@ -170,6 +179,8 @@ async fn a_blocker_that_the_login_may_not_see_keeps_its_number() {
     let nobody_saw_when_it_began = ActivityWaitOwner::Session { id: "900".into(), generation: None };
     assert_eq!(waiter.wait.as_ref().unwrap().owners, std::slice::from_ref(&nobody_saw_when_it_began));
     assert_eq!(unresolved_owners(&frame), [nobody_saw_when_it_began]);
+    let whose = DerivedUnseen::Withheld { user: Some("payroll".into()), application: Some("nightly".into()) };
+    assert_eq!(waiter.session_context.unseen_owners, BTreeMap::from([("900".to_owned(), whose)]));
     assert_eq!(frame.records.len(), 1, "nothing is known of the other session, so it has no row");
 }
 

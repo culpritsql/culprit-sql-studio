@@ -11558,6 +11558,7 @@
   "view.case.unseen.prepared_ended": "It was prepared for a two-phase commit, so no session worked in it. It had ended before Culprit asked the server which one it was.",
   "view.case.unseen.prepared_not_told": "It was prepared for a two-phase commit, so no session works in it. It keeps its locks until somebody commits it or rolls it back. The server didn't tell Culprit which one it is.",
   "view.case.unseen.prepared_one_of_several": "It was prepared for a two-phase commit, so no session works in it. It keeps its locks until somebody commits it or rolls it back. The server lists several such transactions, and nothing says which of them has the lock.",
+  "view.case.unseen.withheld": "The session came from {has_application, select, yes {application {application}} other {an unknown application}} and {has_login, select, yes {login {login}} other {an unknown login}}, but the collector's login may not see what it does.",
   "view.case.wait.being_changed": "It was being changed at that moment.",
   "view.case.wait.concluded": "The server didn't name the blocker of this wait itself. It says in which part of a table the wait was, and everybody there whose blocker it named waited for {blocker}.",
   "view.case.wait.held": "{held} was held.",

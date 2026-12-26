@@ -87,12 +87,14 @@ fn blocked_by(blocker: &Point) -> ActivityWaitOwner {
 type Found<'a> = WaitPlace<'a, Point>;
 
 fn node(row: &Point, position: WaitPosition) -> WaitNode<'_, Point> {
-    WaitNode { party: blocked_by(row), rows: vec![row], position, waiters: 1, identity: None }
+    WaitNode { party: blocked_by(row), rows: vec![row], unseen: None, position, waiters: 1, identity: None }
 }
 
 /// Somebody whom others named and the poll didn't show.
 fn unseen<'a>(party: ActivityWaitOwner) -> WaitNode<'a, Point> {
-    WaitNode { party, rows: vec![], position: WaitPosition::LastKnown, waiters: 1, identity: None }
+    let is_visible = party.has_causal_identity();
+    let unseen = Some(if is_visible { DerivedUnseen::NotListed } else { DerivedUnseen::NotVisible });
+    WaitNode { party, rows: vec![], unseen, position: WaitPosition::LastKnown, waiters: 1, identity: None }
 }
 
 /// The request waits for this one, and this one for nobody.
@@ -224,6 +226,22 @@ fn a_blocker_that_the_login_can_not_see_names_both_reasons_and_the_right_that_sh
     let right = message!("view.blocking.limit.session").render();
     assert!(mechanism.contains(&right), "{mechanism}");
     assert!(!mechanism.contains("The poll didn't show session"), "{mechanism}");
+}
+
+/// The server gives everybody the login and the application, so there is somebody to ask.
+#[test]
+fn a_blocker_that_the_server_withholds_is_told_with_its_client_and_the_right_that_shows_it() {
+    let hidden = ActivityWaitOwner::Session { id: "52".into(), generation: None };
+    let waiter = waits("61", "PAGE", Some(27), vec![hidden.clone()]);
+    let mut blocker = unseen(hidden);
+    blocker.unseen =
+        Some(DerivedUnseen::Withheld { user: Some("payroll".into()), application: Some("nightly".into()) });
+    let mechanism = words(BLOCKED, &waiter, &behind(blocker)).mechanism.unwrap();
+    let told = "The session came from application nightly and login payroll, but the collector's login may not see what \
+                it does.";
+    assert!(mechanism.contains(told), "{mechanism}");
+    assert!(mechanism.contains(&message!("view.blocking.limit.session").render()), "{mechanism}");
+    assert!(!mechanism.contains("found no session"), "{mechanism}");
 }
 
 #[test]

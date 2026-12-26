@@ -131,8 +131,8 @@ impl NativeSessionDetails for MysqlSessionContext {
         None
     }
 
-    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
-        self.unseen_owners.get(transaction)
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        self.unseen_owners.get(owner)
     }
 
     /// The digest names a statement everywhere, and the row already has it.
@@ -166,11 +166,7 @@ impl NativeSessionDetails for MysqlSessionContext {
     fn hide_for_sharing(&mut self) {
         culprit_model::hide_secrets(&mut self.default_database);
         culprit_model::hide_secrets(&mut self.request_schema);
-        for why in self.unseen_owners.values_mut() {
-            if let DerivedUnseen::Prepared(prepared) = why {
-                prepared.hide_secrets();
-            }
-        }
+        self.unseen_owners.values_mut().for_each(DerivedUnseen::hide_secrets);
     }
 }
 

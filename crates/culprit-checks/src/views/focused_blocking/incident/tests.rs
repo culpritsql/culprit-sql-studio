@@ -10,7 +10,7 @@ use crate::views::{
     activity_fixture::{self, in_transaction, owner, quiet, receipts, recorded, running, waiting},
     focused_blocking::output_retention,
 };
-use culprit_check_kit::test_support::profile::PROFILE;
+use culprit_check_kit::{request_policy::LockWords, test_support::profile::PROFILE};
 use culprit_model::{
     Counter, NativeIdentity,
     blocking::{MetadataQueueAffected, MetadataQueueStatus, OutputBlockingStatus},
@@ -204,14 +204,9 @@ fn an_idle_head_says_what_it_ran_last() {
     assert_eq!(said(4_000, "NAMED_LOCK"), (vec![], vec![unknown.to_owned()]));
 }
 
-/// Its client can be gone. Whoever reads the incident looks for a session to end otherwise, and there is none.
-#[test]
-fn an_incident_behind_a_prepared_transaction_says_which_one_it_is_and_how_to_end_it() {
-    let prepared = ActivityWaitOwner::Transaction {
-        native_id: "trx 1943".into(),
-        owner: culprit_protocol::TransactionWaitOwner::Prepared,
-    };
-    let rows = [waiting(running("7"), vec![prepared])];
+/// The incident of request 7, which waits only for this one.
+fn waits_for(blocker: ActivityWaitOwner, requests: Option<RequestPolicy>) -> IncidentExplanation {
+    let rows = [waiting(running("7"), vec![blocker])];
     let source = activity_fixture::source(rows.len());
     let receipts = receipts(&source, &rows);
     let frame = recorded(&source, &rows, &receipts, true);
@@ -221,12 +216,40 @@ fn an_incident_behind_a_prepared_transaction_says_which_one_it_is_and_how_to_end
     let read = || FocusedClosure { frame: &frame, result: &result };
     let output = unread(&[], OutputBlockingStatus::NotEstablished, None);
     let report = read().report(vec![], graph, maintenance, None, queued(&[]), output).unwrap();
-    let said = read().incident::<(), (), _, _>(report, &PROFILE, |_, _, _| None).unwrap();
+    read().incident::<(), (), _, _>(report, &PROFILE, requests, |_, _, _| None).unwrap()
+}
+
+/// Its client can be gone. Whoever reads the incident looks for a session to end otherwise, and there is none.
+#[test]
+fn an_incident_behind_a_prepared_transaction_says_which_one_it_is_and_how_to_end_it() {
+    let owner = culprit_protocol::TransactionWaitOwner::Prepared;
+    let said = waits_for(ActivityWaitOwner::Transaction { native_id: "trx 1943".into(), owner }, None);
     let claims: Vec<_> = said.claims.iter().map(|(_, claim)| claim.render()).collect();
     let headline = "The prepared transaction trx 1943 blocks 1 session, and no session works in it.";
     assert!(claims.iter().any(|claim| claim == headline), "{claims:?}");
     let action = said.action.unwrap().render();
     assert!(action.ends_with("End it with CUSTOM ROLLBACK."), "{action}");
+}
+
+/// A server gives no login time of a session that this login may not see. Whoever only reads that nothing is known of the
+/// blocker doesn't learn what would show it.
+#[test]
+fn an_incident_names_the_right_that_would_show_its_blocker_only_if_the_server_withholds_it() {
+    let the_right = || message!("view.blocking.limit.session");
+    let other = |_: &str| message!("view.case.role.holder");
+    let policy = RequestPolicy {
+        waits_between_statements: false,
+        long_request: |_| message!("view.request_code.compiling"),
+        names_every_wait: true,
+        locks: Some(LockWords { holders: other, all_sessions: the_right, end_session: the_right }),
+    };
+    let names_it = |generation: Option<&str>| {
+        let blocker = ActivityWaitOwner::Session { id: "8".into(), generation: generation.map(Into::into) };
+        let said = waits_for(blocker, Some(policy));
+        said.limitations.iter().any(|text| *text == the_right())
+    };
+    assert!(names_it(None));
+    assert!(!names_it(Some("first")), "this login may see that session, so no right is missing");
 }
 
 /// Request 7 waited for a row that session 8 had locked, and the server was asked which statement took it.
@@ -256,7 +279,7 @@ fn asked_about_the_lock(taker: LockTaker, reads_slowly: bool) -> JudgedExplanati
         false => unread(&[], OutputBlockingStatus::NotEstablished, None),
     };
     let report = read().report(vec![], None, maintenance, None, queue, output).unwrap();
-    let said = read().incident::<(), (), _, _>(report, &PROFILE, |_, _, _| None).unwrap();
+    let said = read().incident::<(), (), _, _>(report, &PROFILE, None, |_, _, _| None).unwrap();
     // The poll comes first, with what the server said later about those whom it saw.
     let capture = receipts[0].capture_ref();
     let answers = [result.read(rows.iter().collect(), &source.snapshot.at, &capture)];

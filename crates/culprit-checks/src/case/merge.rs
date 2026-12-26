@@ -271,7 +271,11 @@ pub(super) fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) 
     }
     // A reading that shows it answers why no other one did.
     let is_shown = !known.sightings.is_empty() || !matches!(known.actor, Some(DerivedActor::WaitOwner(_)));
-    known.unseen = known.unseen.take().or(later.unseen).filter(|_| !is_shown);
+    known.unseen = match (known.unseen.take(), later.unseen) {
+        (Some(known), Some(later)) => Some(known.or_better(later)),
+        (known, later) => known.or(later),
+    }
+    .filter(|_| !is_shown);
     for gap in later.unproven {
         // A later try for the same time knows more.
         for known in known.unproven.iter_mut().filter(|known| known.reason != gap.reason) {

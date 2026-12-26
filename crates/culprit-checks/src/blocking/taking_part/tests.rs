@@ -412,6 +412,17 @@ fn a_blocker_without_a_row_says_whether_the_read_found_its_session() {
 }
 
 #[test]
+fn a_blocker_that_the_server_withholds_says_whose_it_is_whoever_of_its_waiters_was_told() {
+    let withheld = DerivedUnseen::Withheld { user: Some("payroll".into()), application: Some("nightly".into()) };
+    let told = |id: &str| behind_unseen(behind(id, invisible("51"), 900), "51", withheld.clone());
+    let plain = |id: &str| behind(id, invisible("51"), 950);
+    for rows in [[told("60"), plain("61")], [plain("60"), told("61")]] {
+        let taken = read(&rows, true, &rows[0].key, None);
+        assert_eq!(taken.get("51").unwrap().unseen.as_ref(), Some(&withheld));
+    }
+}
+
+#[test]
 fn a_transaction_without_a_session_says_why_if_the_server_did() {
     let owner = |id: &str| ActivityWaitOwner::Transaction { native_id: id.into(), owner: TransactionWaitOwner::Active };
     let elsewhere = DerivedUnseen::OnNode { node: "node-2".into() };

@@ -156,10 +156,22 @@ fn named(owner: &str, waiters: &str, all: &str, row_of_owner: Option<Row>) -> Ro
         "last_statement",
         "last_statement_bytes",
         "last_statement_cut",
+        "username",
+        "application_name",
     ];
     let known = fields.map(|name| (name.to_owned(), row_of_owner.text(name)));
     let asked = [("owner_pid", owner), ("blocking_waiters", waiters), ("blockers", all)];
     Row::from_fields(known.into_iter().chain(asked.map(|(name, value)| (name.to_owned(), Some(value.to_owned())))))
+}
+
+/// What PostgreSQL 14 and 18 answer about a session of another role if the login isn't a member of `pg_read_all_stats`.
+fn withheld_by_the_server(pid: &str) -> Row {
+    let shown = [("observed_at", ASKED), ("pid", pid), ("database_oid", DATABASE), ("database", "shop")];
+    let whose = [("username", "payroll"), ("application_name", "nightly")];
+    let unseen =
+        ["backend_start", "backend_type", "query_start", "transaction_start", "state"].map(|name| (name, None));
+    let known = shown.into_iter().chain(whose).map(|(name, value)| (name, Some(value)));
+    row(&known.chain(unseen).collect::<Vec<_>>())
 }
 
 /// Holds a lock in an open transaction and runs nothing.
@@ -252,7 +264,7 @@ fn an_idle_holder_a_prepared_transaction_and_a_hidden_session_are_each_named_as_
         named("9", "[1]", "4", Some(idle_holder("9"))),
         named("3", "[1]", "4", Some(session("3", &[]))),
         named("0", "[1]", "4", None),
-        named("8", "[1]", "4", None),
+        named("8", "[1]", "4", Some(withheld_by_the_server("8"))),
     ];
     let mut before = poll(rows, 3);
     before.limit = 500;
@@ -265,6 +277,9 @@ fn an_idle_holder_a_prepared_transaction_and_a_hidden_session_are_each_named_as_
         [holder("9", true), holder("3", true), prepared, holder("8", false)]
     );
     assert_eq!(frame.rows[0].blocking_status, ActivityBlockingStatus::Known);
+    let whose = DerivedUnseen::Withheld { user: Some("payroll".into()), application: Some("nightly".into()) };
+    let unseen = &frame.rows[0].session_context.unseen_owners;
+    assert_eq!((unseen.get("8"), unseen.get("9")), (Some(&whose), None));
     assert!(frame.rows[1].wait.as_ref().unwrap().owners.is_empty());
     assert_eq!(frame.rows[1].blocking_status, ActivityBlockingStatus::Unknown, "the server wasn't asked for it");
 

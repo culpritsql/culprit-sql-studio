@@ -645,7 +645,8 @@ fn blocking_impl(activity: &activity::Activity<'_>, engine: RetainedAccess<'_>) 
     let (_, result) = source.observation.focused_blocking_result().ok_or_else(|| locate_error!(invalid()))?;
     let closure = culprit_checks::views::focused_blocking::FocusedClosure { frame: &frame, result };
     let owner = engine.owner();
-    closure.incident(report, owner.spec(), |head, wait, lock| {
+    let requests = crate::own_policies(&owner.id()).requests;
+    closure.incident(report, owner.spec(), requests, |head, wait, lock| {
         crate::engines::native_spec(owner).incidents().focused_lock_guidance(head, wait, lock)
     })
 }

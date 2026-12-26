@@ -48,8 +48,9 @@ pub trait ActivitySession {
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         None
     }
-    /// Why this read has no session for a transaction that the request waits for. `None` if the server didn't say.
-    fn unseen_owner(&self, _transaction: &str) -> Option<&DerivedUnseen> {
+    /// Why this read has no row of the session or the transaction that the request waits for, by its native ID. `None` if
+    /// the server didn't say.
+    fn unseen_owner(&self, _owner: &str) -> Option<&DerivedUnseen> {
         None
     }
     /// What the server's query history calls the current statement, if the server said so while it ran.
@@ -439,8 +440,8 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
         self.as_deref().and_then(S::counted_waiters)
     }
 
-    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
-        self.as_deref().and_then(|session| session.unseen_owner(transaction))
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        self.as_deref().and_then(|session| session.unseen_owner(owner))
     }
 
     fn history_name(&self) -> Option<NativeIdentity> {

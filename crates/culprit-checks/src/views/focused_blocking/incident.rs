@@ -2,10 +2,12 @@
 //! interprets a lock only when a single direct edge connects that waiter and head.
 use super::{FocusedClosure, output_retention};
 use crate::blocking::{around_the_waiter, focused_chain, focused_root, lock_start};
-use culprit_check_kit::{lock_advice::say_last_request_of_holder, presentation::metadata_queue};
+use culprit_check_kit::{
+    lock_advice::say_last_request_of_holder, presentation::metadata_queue, request_policy::RequestPolicy,
+};
 use culprit_model::{
     ActivityKey, Profile, Result,
-    derived_diagnosis::DerivedClaimKind,
+    derived_diagnosis::{DerivedClaimKind, DerivedUnseen},
     i18n::{Message, MessageValue},
     message,
     reports::blocking_explanations::BlockingExplanation,
@@ -38,6 +40,7 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
         self,
         report: Report<L, Command, Wait, Resource, Relation>,
         profile: &Profile,
+        requests: Option<RequestPolicy>,
         native_guidance: impl FnOnce(&ActivityKey, &str, &LockWait<L>) -> Option<(Message, Message)>,
     ) -> Result<IncidentExplanation> {
         let waiter = &self.result.focus.original.key;
@@ -101,6 +104,16 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
         add_doubts(&mut explanation);
         let queue = &report.metadata_queue.evidence;
         explanation.participants = around_the_waiter(self.frame, self.result, queue, profile)?;
+        if let Some(locks) = requests.and_then(|own| own.locks)
+            && explanation
+                .participants
+                .entries
+                .iter()
+                .filter_map(|one| one.unseen.as_ref())
+                .any(DerivedUnseen::may_lack_a_right)
+        {
+            explanation.add_limitation((locks.all_sessions)());
+        }
         Ok(explanation)
     }
 }

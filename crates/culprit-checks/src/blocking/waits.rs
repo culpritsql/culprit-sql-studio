@@ -4,10 +4,12 @@
 //! waits for nobody itself.
 use super::last_request::lock_start;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, wait_resources::WaitResourceKind,
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity,
+    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
+    wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityWaitOwner,
+    ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner,
     activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
     blocking::{BlockingClassifier, WaitHead, WaitNode, WaitPlace, WaitPosition},
 };
@@ -163,6 +165,7 @@ fn groups<'a, S: ActivitySession, L: ActivityLock>(
     let mut edges = Vec::new();
     let mut nameless = Vec::new();
     let mut named: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut said: BTreeMap<usize, &DerivedUnseen> = BTreeMap::new();
     let mut locks: BTreeMap<&NativeIdentity, usize> = BTreeMap::new();
     for (key, &waiter) in index.by_key() {
         if key.request.is_none() || !index.has_session_generation_authority(&key.session) || !waits(waiter) {
@@ -183,8 +186,11 @@ fn groups<'a, S: ActivitySession, L: ActivityLock>(
                 let blocker = parties.number(owner);
                 parties.join(at, blocker);
                 *named.entry(blocker).or_default() += 1;
+                if let Some(why) = said_of(owner, waiter) {
+                    said.entry(blocker).or_insert(why);
+                }
             } else if owner.is_blocker() {
-                nameless.push((at, node(index, owner.clone(), false, 1, complete)));
+                nameless.push((at, node(index, owner.clone(), false, 1, complete, said_of(owner, waiter))));
             }
             edges.push((at, WaitEdge { party: party.clone(), waiter, owner: Some(owner) }));
         }
@@ -204,12 +210,18 @@ fn groups<'a, S: ActivitySession, L: ActivityLock>(
     for (party, at) in std::mem::take(&mut parties.numbers) {
         let group = groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty);
         let behind = named.get(&at).copied().unwrap_or_default();
-        group.nodes.push(node(index, party, waiting.contains(&at), behind, complete));
+        group.nodes.push(node(index, party, waiting.contains(&at), behind, complete, said.get(&at).copied()));
     }
     for (at, owner) in nameless {
         let group = groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty);
         match group.nodes.iter_mut().find(|node| node.party == owner.party) {
-            Some(marker) => marker.waiters += 1,
+            Some(marker) => {
+                marker.waiters += 1;
+                marker.unseen = match (marker.unseen.take(), owner.unseen) {
+                    (Some(known), Some(other)) => Some(known.or_better(other)),
+                    (known, other) => known.or(other),
+                };
+            }
             None => group.nodes.push(owner),
         }
     }
@@ -231,6 +243,7 @@ fn node<'a, S: ActivitySession, L: ActivityLock>(
     waits: bool,
     waiters: usize,
     complete: bool,
+    said: Option<&DerivedUnseen>,
 ) -> WaitNode<'a, ActivityPoint<S, L>> {
     let session = party.session();
     let refused = session.as_ref().is_some_and(|session| index.session_generation_is_disqualified(session));
@@ -251,7 +264,36 @@ fn node<'a, S: ActivitySession, L: ActivityLock>(
         owner: party.clone(),
         transaction: rows.iter().find_map(|row| row.open_transaction()).map(str::to_owned),
     });
-    WaitNode { party, rows, position, waiters, identity }
+    let unseen = if rows.is_empty() { unseen(&party, refused, said) } else { None };
+    WaitNode { party, rows, unseen, position, waiters, identity }
+}
+
+/// What the server told this waiter about somebody whom it named and of whom it has no row.
+fn said_of<'a, S: ActivitySession, L>(
+    owner: &ActivityWaitOwner,
+    waiter: &'a ActivityPoint<S, L>,
+) -> Option<&'a DerivedUnseen> {
+    match owner {
+        ActivityWaitOwner::Session { id, .. } | ActivityWaitOwner::Transaction { native_id: id, .. } => {
+            waiter.session_context.unseen_owner(id)
+        }
+        ActivityWaitOwner::Unknown { .. } => None,
+    }
+}
+
+/// Why the read has no row of somebody whom others wait for. A server names a session by its number. It adds the login
+/// time only if this login may see the session, and then a row can still be missing.
+fn unseen(party: &ActivityWaitOwner, refused: bool, said: Option<&DerivedUnseen>) -> Option<DerivedUnseen> {
+    match party {
+        ActivityWaitOwner::Session { generation: None, .. } => Some(said.cloned().unwrap_or(DerivedUnseen::NotVisible)),
+        // Rows that contradict each other about the session don't say that it had none.
+        ActivityWaitOwner::Session { .. } => (!refused).then_some(DerivedUnseen::NotListed),
+        ActivityWaitOwner::Transaction { owner, .. } => said.cloned().or_else(|| {
+            let is_prepared = *owner == TransactionWaitOwner::Prepared;
+            is_prepared.then_some(DerivedUnseen::Prepared(PreparedTransaction::NotAsked))
+        }),
+        ActivityWaitOwner::Unknown { .. } => None,
+    }
 }
 
 fn counted_for<S: ActivitySession, L>(rows: &[&ActivityPoint<S, L>]) -> Option<CountedWaiters> {

@@ -107,6 +107,7 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
         DerivedUnseen::Prepared(PreparedTransaction::NotTold),
         DerivedUnseen::Prepared(PreparedTransaction::OneOfSeveral),
         DerivedUnseen::Prepared(PreparedTransaction::Ended),
+        DerivedUnseen::Withheld { user: Some("payroll".into()), application: None },
     ];
     let unseen = all_differ(unseen.map(|reason| {
         both.unseen = Some(reason);
@@ -116,6 +117,7 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
     }));
     assert!(unseen[2].contains("a session on node node-2"), "{}", unseen[2]);
     assert!(unseen[4].contains("Then run END WELL 'order-7' or END BADLY 'order-7'."), "{}", unseen[4]);
+    assert!(unseen[9].contains("an unknown application and login payroll, but"), "{}", unseen[9]);
 }
 
 #[test]

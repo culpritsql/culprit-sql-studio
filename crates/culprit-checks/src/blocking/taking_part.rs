@@ -9,15 +9,13 @@ use culprit_check_kit::query_memory::{Having, Reservation, awaited_queue, had_at
 use culprit_model::{
     ActivityKey, Counter, NativeIdentity, Result,
     coverage::QueryMemoryGap,
-    derived_diagnosis::{
-        DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis, PreparedTransaction,
-    },
+    derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis},
     plan::{DefinitionPayload, PayloadUnavailable},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
     waits::WaitMechanism,
 };
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, TransactionWaitOwner,
+    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{
         ActivityBlockingStatus, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession,
         ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker,
@@ -446,7 +444,7 @@ fn parties<'a, N: NativeSessionDetails, L: ActivityLock>(
                 roles: std::iter::once(position).chain(affected.map(|_| Role::Affected)).collect(),
                 part: None,
                 waits: waited(node.position),
-                unseen: unseen(seen, group, node),
+                unseen: node.unseen.clone(),
                 waiters: node.waiters,
                 named_by: named_by.copied().collect(),
             });
@@ -482,35 +480,6 @@ fn waited(position: WaitPosition) -> Option<bool> {
         WaitPosition::End => Some(false),
         WaitPosition::LastKnown => None,
     }
-}
-
-/// A server names a session that others wait for by its number. It adds the login time only if this login may see the
-/// session, and then a row can still be missing. If it names only a transaction, it can say with those who wait for it
-/// why there is no session.
-fn unseen<N: NativeSessionDetails, L: ActivityLock>(
-    seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
-    group: &WaitGroup<'_, RequestPoint<N, L>>,
-    node: &WaitNode<'_, RequestPoint<N, L>>,
-) -> Option<DerivedUnseen> {
-    let generation = match &node.party {
-        ActivityWaitOwner::Session { generation, .. } => generation,
-        ActivityWaitOwner::Transaction { native_id, owner } => {
-            let mut behind = group.edges.iter().filter(|edge| edge.owner == Some(&node.party));
-            let said = behind.find_map(|edge| edge.waiter.session_context.unseen_owner(native_id)).cloned();
-            let is_prepared = *owner == TransactionWaitOwner::Prepared;
-            return said.or_else(|| is_prepared.then_some(DerivedUnseen::Prepared(PreparedTransaction::NotAsked)));
-        }
-        ActivityWaitOwner::Unknown { .. } => return None,
-    };
-    if !node.rows.is_empty() {
-        return None;
-    }
-    if generation.is_none() {
-        return Some(DerivedUnseen::NotVisible);
-    }
-    // Rows that contradict each other about the session don't say that it had none.
-    let refused = node.party.session().is_some_and(|session| seen.index.session_generation_is_disqualified(&session));
-    (!refused).then_some(DerivedUnseen::NotListed)
 }
 
 impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {

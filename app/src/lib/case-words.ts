@@ -307,6 +307,13 @@ const timesOf = (relations: DerivedRelation[]) => relations.map((relation) => re
 function unseenWords(why: NonNullable<DerivedParticipant["unseen"]>): string {
   if (typeof why === "string") return t(UNSEEN[why]);
   if ("on-node" in why) return t("view.case.unseen.on_node", { node: name(why["on-node"].node) });
+  if ("withheld" in why) {
+    const { user, application } = why.withheld;
+    return t("view.case.unseen.withheld", {
+      has_login: user == null ? "no" : "yes", login: name(user ?? ""),
+      has_application: application == null ? "no" : "yes", application: name(application ?? ""),
+    });
+  }
   if (typeof why.prepared === "string") return t(PREPARED[why.prepared]);
   const { name: as, commit, roll_back } = why.prepared.named;
   return t("view.case.unseen.prepared_as", { name: name(as), commit: name(commit), roll_back: name(roll_back) });

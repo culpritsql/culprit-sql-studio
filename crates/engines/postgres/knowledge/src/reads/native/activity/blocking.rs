@@ -1,6 +1,9 @@
 //! Follow only native blocker identities reached from this database's observed waiters.
 use super::*;
-use crate::{family::session::parts::Parts, prepared_transactions};
+use crate::{
+    family::{activity::withheld, session::parts::Parts},
+    prepared_transactions,
+};
 use culprit_protocol::activity::AnswerPart;
 pub mod capture;
 pub mod relation_locks;
@@ -158,6 +161,7 @@ impl Closure {
         for (waiter, owners) in edges {
             let index = *self.by_pid.get(&waiter).ok_or_else(invalid)?;
             let mut waits = Vec::new();
+            let mut unseen = BTreeMap::new();
             for owner in owners.pids {
                 if owner == 0 {
                     waits.push(prepared_transactions::any());
@@ -166,6 +170,7 @@ impl Closure {
                 let mut generation = None;
                 if let Some(context) = contexts.get(&owner).filter(|context| context.waiters.contains(&waiter)) {
                     let observed = context.record.facts.as_ref();
+                    unseen.extend(withheld(&context.record.row).map(|why| (owner.to_string(), why)));
                     if let Some(existing) = self.by_pid.get(&owner) {
                         if let Some(current) = observed
                             && frame.records[*existing].facts.as_ref().is_some_and(|before| before.key == current.key)
@@ -201,6 +206,7 @@ impl Closure {
                     self.limit(BlockingClosureStatus::LookupLimit);
                 }
                 facts.wait.as_mut().ok_or_else(invalid)?.owners = waits;
+                facts.session_context.unseen_owners.append(&mut unseen);
             }
         }
         Ok(())

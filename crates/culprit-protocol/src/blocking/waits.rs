@@ -1,7 +1,11 @@
 //! Where a session stands among those who wait for each other. `culprit-checks` decides who belongs together and where a
 //! chain ends.
 use crate::activity::{ActivityPoint, ActivityWaitOwner};
-use culprit_model::{ActivityKey, derived_diagnosis::DerivedTransactionStart, identity::valid_activity_label};
+use culprit_model::{
+    ActivityKey,
+    derived_diagnosis::{DerivedTransactionStart, DerivedUnseen},
+    identity::valid_activity_label,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -42,6 +46,8 @@ pub struct WaitNode<'a, Row> {
     pub party: ActivityWaitOwner,
     /// One for each request that it runs. Empty if only others named it.
     pub rows: Vec<&'a Row>,
+    /// Why there is no row. `None` if there is one, or if nobody can say it.
+    pub unseen: Option<DerivedUnseen>,
     pub position: WaitPosition,
     /// How many requests wait for it directly: those that the read names, or as many as the server counted if that is more.
     pub waiters: usize,
@@ -54,6 +60,7 @@ impl<Row> Clone for WaitNode<'_, Row> {
         Self {
             party: self.party.clone(),
             rows: self.rows.clone(),
+            unseen: self.unseen.clone(),
             position: self.position,
             waiters: self.waiters,
             identity: self.identity.clone(),

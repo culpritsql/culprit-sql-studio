@@ -4,6 +4,7 @@ use super::{iso_micros, session_text::TextColumns, statements::NativeStatementTe
 use culprit_model::{
     ClientName, Counter, GrammarProfile, Result,
     coverage::UnreadLockWaits,
+    derived_diagnosis::DerivedUnseen,
     i18n::{MessageValue, ReportText},
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
     message,
@@ -14,6 +15,16 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeRow,
     activity::{CountedSessions, MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest},
 };
+
+/// Whose session a row is about, if the server tells this login nothing else of it. `None` if the login may see what the
+/// session does. PostgreSQL 14 and 18 give everybody the number, the user, the application and the database of a session.
+/// https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-STATS-VIEWS
+pub fn withheld(row: &impl NativeRow) -> Option<DerivedUnseen> {
+    row.value("pid").flatten()?;
+    let name = |field| row.value(field).flatten().filter(|name| !name.is_empty()).map(ClientName::from);
+    let is_withheld = row.value("state") == Some(None);
+    is_withheld.then(|| DerivedUnseen::Withheld { user: name("username"), application: name("application_name") })
+}
 
 /// Source-owned token bytes shared by PostgreSQL Activity and selected current-request readers.
 /// The caller validates native PID and generation facts; no SQL text or query hash establishes this token.
@@ -592,6 +603,14 @@ mod tests {
         let unseen = [("observed_at", Some(NOW)), ("pid", Some("7")), ("state", None), ("backend_start", None)];
         let grammar = culprit_yugabyte_portable::PROFILE.grammar();
         assert!(ActivityRow::decode(&Row(unseen), "42", grammar).unwrap().is_none());
+        let nobody = DerivedUnseen::Withheld { user: None, application: None };
+        assert_eq!(withheld(&Row(unseen)), Some(nobody), "a process of the server itself has no user");
+        let names = [("username", Some("payroll")), ("application_name", Some(""))];
+        let named = Row([unseen[1], unseen[2], names[0], names[1]]);
+        let user = Some("payroll".into());
+        assert_eq!(withheld(&named), Some(DerivedUnseen::Withheld { user, application: None }));
+        assert_eq!(withheld(&actor(NOW, Some("7"), "idle")), None, "the login may see it");
+        assert_eq!(withheld(&Row([("pid", None), ("state", None)])), None, "nobody has this number");
         let nobody_asked = Row([unseen[0], unseen[1], unseen[3]]);
         let refused = ActivityRow::decode(&nobody_asked, "42", grammar).err().unwrap();
         assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage, "an answer without the column");

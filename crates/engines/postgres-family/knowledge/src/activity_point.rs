@@ -18,7 +18,7 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 
-/// A request can't name more transactions than this that it waits for.
+/// A request can't name more sessions and transactions than this that it waits for.
 const MAX_UNSEEN_OWNERS: usize = 64;
 
 /// "Waiting due to a call to `pg_sleep` or a sibling function."
@@ -157,10 +157,13 @@ impl NativeSessionDetails for BackendSample {
             && self.transaction.as_deref().is_none_or(is_name)
             && self.waiters.is_none_or(|counted| counted.at_least > 0 || counted.longest_ms.is_none())
             && self.unseen_owners.len() <= MAX_UNSEEN_OWNERS
-            && self.unseen_owners.iter().all(|(transaction, why)| {
-                is_name(transaction)
+            && self.unseen_owners.iter().all(|(owner, why)| {
+                is_name(owner)
                     && match why {
                         DerivedUnseen::OnNode { node } => is_name(node),
+                        DerivedUnseen::Withheld { user, application } => {
+                            user.iter().chain(application).all(|name| is_name(name))
+                        }
                         DerivedUnseen::Prepared(PreparedTransaction::Named { name, .. }) => is_name(name),
                         _ => true,
                     }
@@ -180,8 +183,8 @@ impl NativeSessionDetails for BackendSample {
         self.waiters
     }
 
-    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
-        self.unseen_owners.get(transaction)
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        self.unseen_owners.get(owner)
     }
 
     /// The query ID names a statement everywhere, and the row already has it.
@@ -215,11 +218,7 @@ impl NativeSessionDetails for BackendSample {
 
     fn hide_for_sharing(&mut self) {
         culprit_model::hide_secrets(&mut self.database_name);
-        for why in self.unseen_owners.values_mut() {
-            if let DerivedUnseen::Prepared(prepared) = why {
-                prepared.hide_secrets();
-            }
-        }
+        self.unseen_owners.values_mut().for_each(DerivedUnseen::hide_secrets);
     }
 }
 
@@ -381,6 +380,9 @@ mod tests {
         assert!(!valid(&|sample| sample.unseen_owners = owners(65)));
         let unnamed = DerivedUnseen::OnNode { node: String::new() };
         assert!(!valid(&|sample| sample.unseen_owners = BTreeMap::from([("t1".into(), unnamed.clone())])));
+        let withheld = |user: &str| DerivedUnseen::Withheld { user: Some(user.into()), application: None };
+        assert!(valid(&|sample| sample.unseen_owners = BTreeMap::from([("900".into(), withheld("payroll"))])));
+        assert!(!valid(&|sample| sample.unseen_owners = BTreeMap::from([("900".into(), withheld(""))])));
         let unnamed = BTreeMap::from([(String::new(), DerivedUnseen::NotListed)]);
         assert!(!valid(&|sample| sample.unseen_owners.clone_from(&unnamed)));
     }

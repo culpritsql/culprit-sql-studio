@@ -16,14 +16,16 @@
 use crate::{
     backend_activity::{by_place_in_line, poll_blockers_sql},
     family::{
-        activity::{ActivityRow, DetailTarget, detail_target, target_params},
+        activity::{ActivityRow, DetailTarget, detail_target, target_params, withheld},
         activity_point::BackendPoint,
         statement_texts,
     },
     prepared_transactions,
 };
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_model::{Result, SourceState, UtcInstant, coverage::UnreadAnswer, time::canonical_time};
+use culprit_model::{
+    Result, SourceState, UtcInstant, coverage::UnreadAnswer, derived_diagnosis::DerivedUnseen, time::canonical_time,
+};
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop,
@@ -49,11 +51,15 @@ pub struct Polled {
 }
 
 struct Blocker {
+    /// 0 for a prepared transaction.
+    pid: u32,
     owner: ActivityWaitOwner,
     /// The process IDs of those that wait for it, among the sessions that the poll asked about.
     waiters: BTreeSet<String>,
     /// None for a prepared transaction, and for a session that this login may not see.
     row: Option<BackendPoint>,
+    /// Why it has no row, if the server says it.
+    unseen: Option<DerivedUnseen>,
 }
 
 struct Answer {
@@ -154,7 +160,8 @@ impl Polled {
             let generation = point.as_ref().map(|point| point.key.session.generation.clone());
             ActivityWaitOwner::Session { id: pid.to_string(), generation }
         };
-        Ok(Blocker { owner, waiters: waiters.iter().map(u32::to_string).collect(), row: point })
+        let waiters = waiters.iter().map(u32::to_string).collect();
+        Ok(Blocker { pid, owner, waiters, row: point, unseen: withheld(row) })
     }
 
     fn attach(&mut self, asked: &[BackendPoint], Answer { at, blockers, complete }: Answer) {
@@ -162,12 +169,16 @@ impl Polled {
             let waiter = &row.key.session.id;
             let is_asked = asked.iter().any(|one| one.key == row.key);
             let named = blockers.iter().filter(|blocker| is_asked && blocker.waiters.contains(waiter));
-            let owners: Vec<_> = named.map(|blocker| blocker.owner.clone()).collect();
+            let named: Vec<_> = named.collect();
+            let owners: Vec<_> = named.iter().map(|blocker| blocker.owner.clone()).collect();
             // Without an owner, the wait ended before the server was asked.
             if let Some(wait) = row.wait.as_mut().filter(|_| !owners.is_empty()) {
                 wait.owners = owners;
                 row.blocking_status =
                     if complete { ActivityBlockingStatus::Known } else { ActivityBlockingStatus::Unknown };
+                let unseen =
+                    named.iter().filter_map(|blocker| Some((blocker.pid.to_string(), blocker.unseen.clone()?)));
+                row.session_context.unseen_owners.extend(unseen);
             }
         }
         // What a session did when the poll saw it stays as it is. Only those that it didn't see are added.

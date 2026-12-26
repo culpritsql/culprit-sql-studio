@@ -145,8 +145,8 @@ impl NativeSessionDetails for Details {
         self.waiters
     }
 
-    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
-        self.unseen.get(transaction)
+    fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
+        self.unseen.get(owner)
     }
 
     fn history_name(&self) -> Option<NativeIdentity> {

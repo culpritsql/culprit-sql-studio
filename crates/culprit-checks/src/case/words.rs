@@ -3,7 +3,7 @@
 use super::looks::waiters;
 use crate::{blocking::transaction_name, work_share::kind};
 use culprit_model::{
-    Counter, LocalizedText, NativeQueryIdentity, Unit,
+    ClientName, Counter, LocalizedText, NativeQueryIdentity, Unit,
     derived_diagnosis::{
         AnsweredStatementKind, DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis,
         DerivedObjectKind, DerivedPartKind, DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState,
@@ -233,9 +233,36 @@ fn seen_at<'w>(times: impl IntoIterator<Item = &'w DerivedWhen>) -> Message {
 /// What it did in the case, and why nothing more is known about it. If it did something else at another time, each part
 /// has its time.
 pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
-    let unseen = participant.unseen.as_ref().map(|reason| match reason {
+    let mut roles: Vec<Message> = Vec::new();
+    for role in participant.all_roles() {
+        roles.push(role_message(role));
+        let times: Vec<_> = participant.roles.iter().filter(|at| at.roles.contains(&role)).map(|at| &at.when).collect();
+        if times.len() < participant.roles.len() {
+            roles.push(seen_at(times));
+        }
+    }
+    roles.into_iter().chain(participant.unseen.as_ref().map(not_shown)).collect()
+}
+
+/// Why no reading shows a session or a transaction that others waited for.
+pub(crate) fn not_shown(reason: &DerivedUnseen) -> Message {
+    match reason {
         DerivedUnseen::NotVisible => message!("view.case.unseen.not_visible"),
         DerivedUnseen::NotListed => message!("view.case.unseen.not_listed"),
+        DerivedUnseen::Withheld { user, application } => {
+            // Whose session it is says whom to ask what it does.
+            let known = |name: &Option<ClientName>| MessageValue::keyword(if name.is_some() { "yes" } else { "no" });
+            let shown = |name: &Option<ClientName>| {
+                MessageValue::name(&name.as_ref().map(ClientName::shown).unwrap_or_default())
+            };
+            message!(
+                "view.case.unseen.withheld",
+                has_application = known(application),
+                application = shown(application),
+                has_login = known(user),
+                login = shown(user)
+            )
+        }
         DerivedUnseen::OnNode { node } => message!("view.case.unseen.on_node", node = MessageValue::name(node)),
         DerivedUnseen::NoSessionShowsIt => message!("view.case.unseen.no_session_shows_it"),
         DerivedUnseen::Prepared(PreparedTransaction::Named { name, commit, roll_back }) => message!(
@@ -250,16 +277,7 @@ pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
             message!("view.case.unseen.prepared_one_of_several")
         }
         DerivedUnseen::Prepared(PreparedTransaction::Ended) => message!("view.case.unseen.prepared_ended"),
-    });
-    let mut roles: Vec<Message> = Vec::new();
-    for role in participant.all_roles() {
-        roles.push(role_message(role));
-        let times: Vec<_> = participant.roles.iter().filter(|at| at.roles.contains(&role)).map(|at| &at.when).collect();
-        if times.len() < participant.roles.len() {
-            roles.push(seen_at(times));
-        }
     }
-    roles.into_iter().chain(unseen).collect()
 }
 
 fn role_message(role: Role) -> Message {

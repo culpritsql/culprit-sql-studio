@@ -1,6 +1,6 @@
 //! What the activity poll saw of a request, for an incident that no follow-up has explained. It names who waited, for
 //! how long and for what, and the session that the server named as the blocker. It never guesses a cause.
-use crate::blocking::Waits;
+use crate::{blocking::Waits, case::words};
 use culprit_check_kit::{
     lock_advice::say_last_request_of_holder,
     own_signals::{OwnWords, SeenInPoll, Unexplained, measured, waited},
@@ -8,7 +8,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     AdviceDisclosure, Profile,
-    derived_diagnosis::DerivedClaimKind,
+    derived_diagnosis::{DerivedClaimKind, DerivedUnseen},
     i18n::{Message, MessageValue},
     key, message,
     plan::ActivityClient,
@@ -415,14 +415,14 @@ impl Unanswered<'_> {
     /// What a session did at the moment of the poll, and to whom it belongs.
     fn session<N, L>(self, id: &str, node: &WaitNode<'_, RequestPoint<N, L>>) -> Vec<Message> {
         let Some(row) = node.row() else {
-            // A server names a blocker by its number, also if this login can't see the session. Only the login time is
-            // missing then.
-            if node.party.has_causal_identity() {
+            let Some(why) = node.unseen.as_ref().filter(|why| why.may_lack_a_right()) else {
                 return vec![message!("view.unanswered.blocker_unseen", session = id)];
-            }
-            let right = self.locks().map(|locks| (locks.all_sessions)());
-            let hidden = message!("view.unanswered.blocker_not_visible", session = id);
-            return [hidden].into_iter().chain(right).collect();
+            };
+            let hidden = match why {
+                DerivedUnseen::Withheld { .. } => words::not_shown(why),
+                _ => message!("view.unanswered.blocker_not_visible", session = id),
+            };
+            return [hidden].into_iter().chain(self.locks().map(|locks| (locks.all_sessions)())).collect();
         };
         state(row).into_iter().chain(client(id, row.client.as_ref())).collect()
     }
