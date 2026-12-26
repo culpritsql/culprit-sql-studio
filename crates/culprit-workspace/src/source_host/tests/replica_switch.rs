@@ -85,9 +85,9 @@ fn installed(scripts: &Scripts) -> ProviderRegistration {
             let next = scripts.lock().unwrap().get_mut(&database).unwrap().pop_front();
             (Ok(next.unwrap_or_else(|| panic!("nobody expected {sql}"))), None)
         });
-        Ok(crate::registry::bind_mssql(scripted::scan_provider("fixture.invalid", 1433, answer)?))
+        Ok(culprit_mssql_host::test_support::bind(scripted::scan_provider("fixture.invalid", 1433, answer)?))
     };
-    ProviderRegistration::declared_with(crate::registry::mssql::declaration(), Arc::new(factory)).unwrap()
+    ProviderRegistration::declared_with(culprit_mssql_host::declaration(), Arc::new(factory)).unwrap()
 }
 
 /// Every event of the switched database, until it was read `times` times. Its neighbour in the same pool has a good

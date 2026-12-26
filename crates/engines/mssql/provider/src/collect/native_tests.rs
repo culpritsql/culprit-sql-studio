@@ -1,5 +1,5 @@
 //! Native scan and decode qualification against an owned database on disposable loopback SQL Server.
-//! Composed snapshot assertions run through Workspace's installed binding in `registry::mssql::scan::full_scan`.
+//! Composed snapshot assertions run through the installed binding in `scan::full_scan` of `culprit-mssql-host`.
 use super::*;
 use crate::{
     conn::Pool,

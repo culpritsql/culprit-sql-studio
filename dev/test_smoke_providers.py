@@ -935,9 +935,9 @@ class MssqlNativePrerequisites(unittest.TestCase):
     def test_selected_database_counters_get_a_fresh_owned_native_namespace_and_exact_case(self):
         fixture_type, selectors = smoke.MSSQL_DEDICATED_CASES["mssql-database-counters"]
         self.assertIs(fixture_type, smoke.Database)
-        self.assertEqual(selectors, (("culprit-workspace", smoke.MSSQL_DATABASE_COUNTER_TEST),))
+        self.assertEqual(selectors, ((smoke.MSSQL_HOST, smoke.MSSQL_DATABASE_COUNTER_TEST),))
         self.assertEqual(smoke.selected_mssql_cases(None, selectors),
-                         [("culprit-workspace", smoke.MSSQL_DATABASE_COUNTER_TEST)])
+                         [(smoke.MSSQL_HOST, smoke.MSSQL_DATABASE_COUNTER_TEST)])
         database = self.fixture(fixture_type, "mssql-database-counters")
         database.sql = Mock()
         database.seed()
@@ -945,7 +945,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
                             for call in database.sql.call_args_list))
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as run:
-            database.test("culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
+            database.test(smoke.MSSQL_HOST, smoke.MSSQL_NATIVE_CAPTURES)
         self.assertIn(smoke.MSSQL_DATABASE_COUNTER_TEST, run.call_args.kwargs["skip"])
 
     def test_full_text_install_is_owned_version_matched_and_verified_after_the_existing_restart(self):
@@ -1037,10 +1037,8 @@ class MssqlNativePrerequisites(unittest.TestCase):
         topology.verify()
         for role, database, rows in topology.members:
             self.assertEqual(database.test.call_count, 3 if role == "secondary" else 2)
-            self.assertEqual(database.test.call_args_list[0].args, ("culprit-workspace", smoke.AG_REPLICATION_TEST))
-            self.assertEqual(database.test.call_args_list[0].kwargs["test_features"], ("mssql-native-tests",))
-            self.assertEqual(database.test.call_args_list[1].args, ("culprit-workspace", smoke.AG_WORKLOAD_TEST))
-            self.assertEqual(database.test.call_args_list[1].kwargs["test_features"], ("mssql-native-tests",))
+            self.assertEqual(database.test.call_args_list[0].args, (smoke.MSSQL_HOST, smoke.AG_REPLICATION_TEST))
+            self.assertEqual(database.test.call_args_list[1].args, (smoke.MSSQL_HOST, smoke.AG_WORKLOAD_TEST))
             environment = database.test.call_args_list[1].kwargs["environment"]
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE"], role)
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROWS"], str(rows))
@@ -1048,7 +1046,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
         failover = secondary.test.call_args
         self.assertEqual(failover.args, ("culprit-workspace", smoke.AG_SECONDARY_TEST))
         self.assertEqual(failover.kwargs["environment"]["CULPRIT_MSSQL_AG_PRIMARY_OWNER"], primary.owner)
-        topology.verify([("culprit-workspace", smoke.AG_WORKLOAD_TEST)])
+        topology.verify([(smoke.MSSQL_HOST, smoke.AG_WORKLOAD_TEST)])
         self.assertEqual([database.test.call_count for _, database, _ in topology.members], [3, 4])
 
 
@@ -1067,9 +1065,9 @@ class NativeSelection(unittest.TestCase):
                 plain.test("culprit-mssql-provider", selection)
                 self.assertEqual(run_tests.call_args.kwargs["skip"], dedicated)
         with patch.object(smoke, "run_tests") as run_tests:
-            plain.test("culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
+            plain.test(smoke.MSSQL_HOST, smoke.MSSQL_NATIVE_CAPTURES)
             self.assertIn(smoke.MSSQL_MARS_CENSUS, run_tests.call_args.kwargs["skip"])
-            plain.test("culprit-workspace", smoke.MSSQL_MARS_CENSUS)
+            plain.test(smoke.MSSQL_HOST, smoke.MSSQL_MARS_CENSUS)
             self.assertNotIn(smoke.MSSQL_MARS_CENSUS, run_tests.call_args.kwargs["skip"])
 
     def test_refused_connection_control_requires_its_explicit_owned_selection(self):
@@ -1077,13 +1075,13 @@ class NativeSelection(unittest.TestCase):
         database.test_environment = Mock(return_value={})
         module = smoke.MSSQL_REFUSED_CONNECTION
         selected = module + "owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original"
-        for selection in ("", "registry::mssql::", module, selected):
+        for selection in ("", module, selected):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-workspace", selection)
-                self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "registry::mssql::"))
+                database.test(smoke.MSSQL_HOST, selection)
+                self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection == "")
         with patch.object(database, "test") as run:
-            database.verify([("culprit-workspace", selected)])
-            run.assert_called_once_with("culprit-workspace", selected, test_features=("mssql-native-tests",))
+            database.verify([(smoke.MSSQL_HOST, selected)])
+            run.assert_called_once_with(smoke.MSSQL_HOST, selected, library=True, skip=None)
 
     def test_mssql_default_verification_runs_the_native_tests_of_the_provider_once(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
@@ -1098,39 +1096,38 @@ class NativeSelection(unittest.TestCase):
         strict_prefix = smoke.MSSQL_NATIVE_CAPTURES + "writers::"
         strict = smoke.MSSQL_STRICT_WRITER
         with patch.object(smoke, "run_tests") as run_tests:
-            database.test("culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
+            database.test(smoke.MSSQL_HOST, smoke.MSSQL_NATIVE_CAPTURES)
             self.assertIn(strict, run_tests.call_args.kwargs["skip"])
-            database.test("culprit-workspace", strict_prefix + strict)
+            database.test(smoke.MSSQL_HOST, strict_prefix + strict)
             self.assertNotIn(strict, run_tests.call_args.kwargs["skip"])
             database.test("culprit-mssql-provider", "activity::page_targets::writers::sql::native_tests::")
             self.assertNotIn(strict, run_tests.call_args.kwargs["skip"])
 
-    def test_scalar_grant_archive_requires_the_dedicated_workspace_fixture(self):
+    def test_scalar_grant_archive_requires_its_dedicated_fixture(self):
         fixture_type, allowed_cases = smoke.MSSQL_DEDICATED_CASES["mssql-scalar-grant"]
         self.assertIs(fixture_type, smoke.ScalarGrantDatabase)
         selected = smoke.selected_mssql_cases(None, allowed_cases)
-        self.assertEqual(selected, [("culprit-workspace", smoke.MSSQL_SCALAR_GRANT_TEST)])
+        self.assertEqual(selected, [(smoke.MSSQL_HOST, smoke.MSSQL_SCALAR_GRANT_TEST)])
         recipe = next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql")
         database = fixture_type(smoke.replace(recipe, name="mssql-scalar-grant"))
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as run:
             database.verify(selected)
-            self.assertEqual(run.call_args.args[1:3], ("culprit-workspace", smoke.MSSQL_SCALAR_GRANT_TEST))
-            self.assertEqual(run.call_args.kwargs["test_features"], ("mssql-native-tests",))
+            self.assertEqual(run.call_args.args[1:3], (smoke.MSSQL_HOST, smoke.MSSQL_SCALAR_GRANT_TEST))
             self.assertNotIn(smoke.MSSQL_SCALAR_GRANT_TEST, run.call_args.kwargs["skip"])
             run.reset_mock()
-            database.test("culprit-workspace", smoke.MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
+            database.test(smoke.MSSQL_HOST, smoke.MSSQL_RELATIONAL_INPUT_TESTS)
             self.assertIn(smoke.MSSQL_SCALAR_GRANT_TEST, run.call_args.kwargs["skip"])
 
-    def test_mssql_relational_input_fixture_runs_in_the_installed_workspace(self):
+    def test_mssql_relational_input_fixture_runs_in_the_library_of_the_adapter(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         with patch.object(database, "test") as run:
             database.verify()
-            run.assert_any_call("culprit-workspace", smoke.MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
+            run.assert_any_call(smoke.MSSQL_HOST, smoke.MSSQL_RELATIONAL_INPUT_TESTS)
             run.reset_mock()
             selection = smoke.MSSQL_RELATIONAL_INPUT_TESTS + "psp::owned_healthy_psp"
-            database.verify([("culprit-workspace", selection)])
-            run.assert_called_once_with("culprit-workspace", selection, test_features=("mssql-native-tests",))
+            database.verify([(smoke.MSSQL_HOST, selection)])
+            run.assert_called_once_with(smoke.MSSQL_HOST, selection, library=True, skip=None)
 
     def test_sql_worker_file_limit_is_inherited_and_restored_even_on_fixture_failure(self):
         for hard, expected in [(smoke.resource.RLIM_INFINITY, 1024), (600, 600)]:
@@ -1141,35 +1138,28 @@ class NativeSelection(unittest.TestCase):
                     raise RuntimeError("fixture failed")
                 self.assertEqual(limits.call_args.args, (smoke.resource.RLIMIT_NOFILE, (256, hard)))
 
-    def test_any_registry_mssql_workspace_selection_routes_to_the_mssql_library_without_changing_other_engines(self):
+    def test_a_selection_of_an_adapter_runs_in_its_library_and_one_of_workspace_needs_the_server_tests(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
-        for selection in (
-            "registry::mssql::scan::full_scan",
-            "registry::mssql::telemetry_routes::",
-            "registry::mssql::activity_routes::",
-            "registry::mssql::domain_routes::",
-            "registry::mssql::",
-        ):
+        for selection in ("checks_synthesis::explanations::", smoke.MSSQL_UNSETTLED_TEST):
             with self.subTest(selection=selection), patch.object(database, "test") as run:
                 database.verify([("culprit-workspace", selection)])
                 run.assert_called_once_with("culprit-workspace", selection, test_features=("mssql-native-tests",))
         with patch.object(database, "test") as run:
             database.verify([
                 (smoke.POSTGRES_HOST, "scan::memory::live_"),
-                ("culprit-mysql-host", "real_server::operational::"),
+                (smoke.MSSQL_HOST, "scan::full_scan"),
                 ("culprit-workspace", "live_providers::live_registered_provider"),
             ])
             self.assertEqual(run.call_args_list[0].args, (smoke.POSTGRES_HOST, "scan::memory::live_"))
             self.assertEqual(run.call_args_list[0].kwargs, {"library": True, "skip": None})
-            self.assertEqual(run.call_args_list[1].args, ("culprit-mysql-host", "real_server::operational::"))
+            self.assertEqual(run.call_args_list[1].args, (smoke.MSSQL_HOST, "scan::full_scan"))
             self.assertEqual(run.call_args_list[1].kwargs, {"library": True, "skip": None})
             self.assertEqual(run.call_args_list[2].args, ("culprit-workspace", "live_providers::live_registered_provider"))
             self.assertEqual(run.call_args_list[2].kwargs, {"library": False, "skip": None})
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as run_tests:
-            database.verify([("culprit-workspace", "registry::mssql::scan::full_scan")])
+            database.verify([(smoke.MSSQL_HOST, "scan::full_scan")])
             self.assertTrue(run_tests.call_args.kwargs["library"])
-            self.assertEqual(run_tests.call_args.kwargs["test_features"], ("mssql-native-tests",))
             self.assertIn(smoke.MSSQL_SCALAR_GRANT_TEST, run_tests.call_args.kwargs["skip"])
 
     def test_default_mssql_run_includes_live_workspace_scan_and_storage_selections(self):
@@ -1178,7 +1168,7 @@ class NativeSelection(unittest.TestCase):
             database.verify()
         calls = [(call.args, call.kwargs) for call in run.call_args_list]
         for selection in (smoke.MSSQL_SCAN_FULL_TEST, smoke.MSSQL_SCAN_STORAGE_TEST):
-            self.assertIn((("culprit-workspace", selection), {"test_features": ("mssql-native-tests",)}), calls)
+            self.assertIn(((smoke.MSSQL_HOST, selection), {}), calls)
 
     def test_selected_sql_worker_case_uses_the_installed_workspace_library(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
@@ -1265,18 +1255,18 @@ class NativeSelection(unittest.TestCase):
         database.test = Mock()
         history = smoke.MSSQL_QUERY_HISTORY_TEST
         self.assertNotIn("native_tests::", history)
-        self.assertEqual(smoke.MSSQL_DEDICATED_CASES["mssql-query-history"], (smoke.EmptyCatalogDatabase, (("culprit-workspace", history),)))
+        self.assertEqual(smoke.MSSQL_DEDICATED_CASES["mssql-query-history"], (smoke.EmptyCatalogDatabase, ((smoke.MSSQL_HOST, history),)))
         database.verify()
         selections = [call.args for call in database.test.call_args_list]
         self.assertEqual(selections[0], ("culprit-workspace", "live_providers::live_registered_provider"))
         self.assertEqual(selections.count(("culprit-mssql-provider", "native_tests::")), 1)
-        self.assertEqual(selections.count(("culprit-workspace", history)), 0)
+        self.assertEqual(selections.count((smoke.MSSQL_HOST, history)), 0)
         database.test.reset_mock()
-        database.verify([("culprit-workspace", history)])
-        database.test.assert_called_once_with("culprit-workspace", history, test_features=("mssql-native-tests",))
+        database.verify([(smoke.MSSQL_HOST, history)])
+        database.test.assert_called_once_with(smoke.MSSQL_HOST, history, library=True, skip=None)
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as tests:
-            smoke.Database.test(database, "culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
+            smoke.Database.test(database, smoke.MSSQL_HOST, smoke.MSSQL_NATIVE_CAPTURES)
         self.assertIn(history, tests.call_args.kwargs["skip"])
         database.test.reset_mock()
         database.verify([("culprit-mssql-provider", "native_tests::")])
@@ -1289,10 +1279,10 @@ class NativeSelection(unittest.TestCase):
         history = smoke.MSSQL_AGENT_TESTS + "owned_agent_history_keeps_real_failure_success_and_current_definition_separate_on_the_same_reader"
         database.test = Mock(side_effect=[None, RuntimeError("controlled incomplete Agent execution")])
         with self.assertRaisesRegex(RuntimeError, "incomplete Agent execution"):
-            database.verify([("culprit-workspace", metadata), ("culprit-workspace", history)])
+            database.verify([(smoke.MSSQL_HOST, metadata), (smoke.MSSQL_HOST, history)])
         self.assertEqual([call.args[1] for call in database.test.call_args_list], [metadata, history])
         for call in database.test.call_args_list:
-            self.assertEqual(call.kwargs, {"test_features": ("mssql-native-tests",)})
+            self.assertEqual(call.kwargs, {"library": True, "skip": None})
 
 
 class ChildProcesses(unittest.TestCase):

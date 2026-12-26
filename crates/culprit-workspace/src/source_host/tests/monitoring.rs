@@ -838,7 +838,7 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::declared_with(
-        crate::registry::mssql::declaration(),
+        culprit_mssql_host::declaration(),
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")

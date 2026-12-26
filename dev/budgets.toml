@@ -78,7 +78,7 @@ one-engine-settings = 150
 "crates/culprit-cloud" = 0
 "crates/culprit-core" = 18376
 "crates/culprit-native-collector" = 37
-"crates/culprit-workspace" = 2204
+"crates/culprit-workspace" = 1591
 
 # Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
 [limits.engine-packages]

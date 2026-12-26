@@ -363,7 +363,7 @@ fn installed(servers: &Servers) -> ProviderRegistration {
         RecipeSelector::Collection(TelemetryCollection::QueryHistory) => hour,
         _ => false,
     };
-    let mut declared = crate::registry::mssql::declaration();
+    let mut declared = culprit_mssql_host::declaration();
     declared.recipes.retain(|recipe| recipe.purpose != RecipePurpose::Baseline || polled(&recipe.selector));
     let servers = servers.clone();
     let factory = move |connection: &culprit_protocol::connection::ConnectionSpec, _: crate::ProviderReadContext| {
@@ -371,7 +371,7 @@ fn installed(servers: &Servers) -> ProviderRegistration {
         let answer: scripted::ScanHandler = Arc::new(move |sql, parameters, _| {
             (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters), None)
         });
-        Ok(crate::registry::bind_mssql(scripted::scan_provider("fixture.invalid", 1433, answer)?))
+        Ok(culprit_mssql_host::test_support::bind(scripted::scan_provider("fixture.invalid", 1433, answer)?))
     };
     declared.profile_selectors.retain(polled);
     ProviderRegistration::declared_with(declared, Arc::new(factory)).unwrap()

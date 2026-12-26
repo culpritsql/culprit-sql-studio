@@ -366,11 +366,11 @@ knows no other engine, and Workspace alone depends on it. It hands over one
 [`ProviderDeclaration`](../crates/culprit-provider-contract/src/declaration.rs), whose fields all need an answer.
 Workspace finds it through a [generated list](../crates/culprit-workspace/src/registry/hosts.rs), which a Cargo feature
 with the engine's tag switches on. Workspace also checks, once for every engine, that a connection belongs to the engine
-that opens it. [SQLite](../crates/engines/sqlite/host/src/lib.rs),
-[ClickHouse](../crates/engines/clickhouse/host/src/lib.rs), [MySQL](../crates/engines/mysql/host/src/lib.rs),
-[PostgreSQL](../crates/engines/postgres/host/src/lib.rs) and
-[YugabyteDB](../crates/engines/yugabyte/host/src/lib.rs) work this way. SQL Server's adapter is still a part of
-Workspace.
+that opens it. [SQL Server](../crates/engines/mssql/host/src/lib.rs),
+[PostgreSQL](../crates/engines/postgres/host/src/lib.rs), [YugabyteDB](../crates/engines/yugabyte/host/src/lib.rs),
+[MySQL](../crates/engines/mysql/host/src/lib.rs), [ClickHouse](../crates/engines/clickhouse/host/src/lib.rs) and
+[SQLite](../crates/engines/sqlite/host/src/lib.rs) all work this way. A `test-support` feature of such a package may
+bind a driver that a test built itself. Only the tests of Workspace and of the MCP server may switch it on.
 
 | Interface | What the caller can do |
 |---|---|

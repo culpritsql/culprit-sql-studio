@@ -23,7 +23,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
-TEST = "registry::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source"
+TEST = "native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source"
 # The collector's own budget, as its chart ships it.
 BUDGET = {name: int(value) for name, value in re.findall(
     r"^      (\w+): (\d+)$", (ROOT / "deploy/helm/culprit-collector/values.yaml").read_text(), re.M)
@@ -502,13 +502,13 @@ def main():
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file that the approvals are held against")
     parser.add_argument("--image", default=IMAGE)
     parser.add_argument("--attach", help="a running container, with its password in CULPRIT_COST_SA_PASSWORD")
-    parser.add_argument("--harness", help="the built native test of culprit-workspace")
+    parser.add_argument("--harness", help="the built test program of culprit-mssql-host")
     parser.add_argument("--sessions", help="the built mssql_workload example")
     chosen = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
-    harness = chosen.harness or built(["test", "--locked", "-p", "culprit-workspace", "--lib", "--features", "mssql-native-tests", "--no-run"])
+    harness = chosen.harness or built(["test", "--locked", "-p", "culprit-mssql-host", "--lib", "--no-run"])
     program = chosen.sessions or built(["build", "--locked", "-p", "culprit-mssql-provider", "--example", "mssql_workload"])
-    listed = subprocess.run([harness, "registry::mssql::native_captures::investigation_cost::declared_reads", "--exact", "--ignored", "--nocapture"],
+    listed = subprocess.run([harness, "native_captures::investigation_cost::declared_reads", "--exact", "--ignored", "--nocapture"],
                             check=True, capture_output=True, text=True).stdout
     declared = [line.split() for line in listed.splitlines() if line.startswith(("INVESTIGATION ", "BASELINE "))]
     if chosen.reads:

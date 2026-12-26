@@ -40,7 +40,7 @@ SQL Server 16 correctness passes do not qualify Azure/MI/Hyperscale support, pro
 - [`src/lib.rs`](src/lib.rs): `MssqlProvider`, native acquisition and sessions.
 - [`src/collect.rs`](src/collect.rs): snapshot acquisition and shared population collection.
 - [`src/sources.rs`](src/sources.rs): source declarations and coverage requirements.
-- [Workspace recipes](../../../culprit-workspace/src/registry/mssql/recipes.rs) bind telemetry registrations to native readers.
+- [The recipes of the host package](../host/src/recipes.rs) bind telemetry registrations to native readers.
 - [`src/read.rs`](src/read.rs): bounded native reads and shutdown ownership.
 - [Portable plan parser](../portable/src/plan/mod.rs) decodes SQL Server plans.
 

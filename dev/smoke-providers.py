@@ -84,19 +84,20 @@ POSTGRES_RELEASE_IMAGES = {**{f"postgres-{release}": f"postgres:{release}" for r
 MYSQL_CATALOG_DATABASE = "CatalogCaseProof"
 MSSQL_EMPTY_CATALOG_TEST = ("indexes::native_tests::configuration_scale::"
                             "owned_index_and_heap_partition_projection_records_small_and_medium_catalog_work")
-MSSQL_DATABASE_COUNTER_TEST = ("registry::mssql::native_captures::state::"
+MSSQL_DATABASE_COUNTER_TEST = ("native_captures::state::"
                                "owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox")
-MSSQL_QUERY_HISTORY_TEST = ("registry::mssql::native_captures::history::"
+MSSQL_QUERY_HISTORY_TEST = ("native_captures::history::"
                             "owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically")
-MSSQL_SCALAR_GRANT_TEST = ("registry::mssql::relational_inputs::scalar_grant::"
+MSSQL_SCALAR_GRANT_TEST = ("relational_inputs::scalar_grant::"
                            "original_scalar_grant_queue_and_unchanged_work_survive_holder_release_and_retained_recovery")
 MSSQL_FULL_TEXT_TESTS = (
-    "registry::mssql::native_captures::full_text::owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population",
-    "registry::mssql::native_captures::full_text::owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background",
+    "native_captures::full_text::owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population",
+    "native_captures::full_text::owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background",
 )
 MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
                      "owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles")
 MSSQL_STOP_MEASUREMENT = "read::native_tests::stops::a_stopped_read_says_how_it_ended"
+MSSQL_HOST = "culprit-mssql-host"
 POSTGRES_HOST = "culprit-postgres-host"
 YUGABYTE_HOST = "culprit-yugabyte-host"
 YUGABYTE_SINGLE_MODULES = ("real_server::native_tests::", "real_server::database_tests::")
@@ -157,16 +158,16 @@ MSSQL_WORKER_STARVATION_TEST = (
     "checks_synthesis::explanations::context_tests::native_worker_starvation::"
     "owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonical_gold_with_quiescent_settlement"
 )
-MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
-MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
-MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
+MSSQL_REFUSED_CONNECTION = "refused_connection::"
+MSSQL_RELATIONAL_INPUT_TESTS = "relational_inputs::"
+MSSQL_NATIVE_CAPTURES = "native_captures::"
 MSSQL_EXPLANATION_TESTS = tuple(f"checks_synthesis::explanations::context_tests::native_{name}::"
                                 for name in ("mssql_late_text", "mssql_output_retention", "parallel_operator",
                                              "serial_tvp"))
 MSSQL_UNSETTLED_TEST = "unsettled::real_server::"
-MSSQL_SCAN_FULL_TEST = "registry::mssql::scan::full_scan::"
+MSSQL_SCAN_FULL_TEST = "scan::full_scan::"
 MSSQL_SCAN_STORAGE_TEST = (
-    "registry::mssql::scan::operations::"
+    "scan::operations::"
     "owned_storage_acquisition_and_operational_source_compose_valid_storage_read"
 )
 MSSQL_STRICT_WRITER = "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources"
@@ -698,10 +699,13 @@ SELECT 1;"""
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "yugabyte" and crate == YUGABYTE_HOST:
             skips.append(YUGABYTE_CLUSTER_MODULE)
-        if self.fixture.engine == "mssql" and crate == "culprit-workspace":
+        if crate == MSSQL_HOST:
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST, MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, AG_SECONDARY_TEST,
-                         MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS)
+                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST,
+                         MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, MSSQL_DATABASE_COUNTER_TEST,
+                         *MSSQL_FULL_TEXT_TESTS)
+        if self.fixture.engine == "mssql" and crate == "culprit-workspace":
+            optional += (AG_SECONDARY_TEST,)
         skips += [module for module in optional if module not in selection]
         with restarts_on_request(self.begin_restart) if RESTART_TEST in selection else nullcontext({}) as restarts:
             run_tests(self.commands, crate, selection, self.test_environment() | restarts | (environment or {}),
@@ -711,8 +715,7 @@ SELECT 1;"""
         if selected_tests:
             for crate, selection in selected_tests:
                 if crate == "culprit-workspace" and self.fixture.engine == "mssql" and (
-                        selection.startswith(("registry::mssql::", "checks_synthesis::", "unsettled::"))
-                        or selection == MSSQL_STRICT_WRITER):
+                        selection.startswith(("checks_synthesis::", "unsettled::"))):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
                     library = crate != "culprit-workspace"
@@ -763,10 +766,10 @@ SELECT 1;"""
         elif fixture.engine == "mssql":
             self.test("culprit-mssql-provider", "statement::tests::live_")
             self.test("culprit-mssql-provider", "interactive_tests::live::")
-            self.test("culprit-workspace", MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
-            self.test("culprit-workspace", MSSQL_NATIVE_CAPTURES, test_features=("mssql-native-tests",))
-            self.test("culprit-workspace", MSSQL_SCAN_FULL_TEST, test_features=("mssql-native-tests",))
-            self.test("culprit-workspace", MSSQL_SCAN_STORAGE_TEST, test_features=("mssql-native-tests",))
+            self.test(MSSQL_HOST, MSSQL_RELATIONAL_INPUT_TESTS)
+            self.test(MSSQL_HOST, MSSQL_NATIVE_CAPTURES)
+            self.test(MSSQL_HOST, MSSQL_SCAN_FULL_TEST)
+            self.test(MSSQL_HOST, MSSQL_SCAN_STORAGE_TEST)
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql-provider", "native_tests::")
             self.test("culprit-mssql-provider", "query_store::reader::native_")
@@ -968,10 +971,10 @@ def selected_mssql_cases(selected_tests, allowed_cases):
 
 MSSQL_DEDICATED_CASES = {
     "mssql-empty-catalog": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_EMPTY_CATALOG_TEST),)),
-    "mssql-database-counters": (Database, (("culprit-workspace", MSSQL_DATABASE_COUNTER_TEST),)),
-    "mssql-query-history": (EmptyCatalogDatabase, (("culprit-workspace", MSSQL_QUERY_HISTORY_TEST),)),
-    "mssql-scalar-grant": (ScalarGrantDatabase, (("culprit-workspace", MSSQL_SCALAR_GRANT_TEST),)),
-    "mssql-fulltext": (FullTextDatabase, tuple(("culprit-workspace", case) for case in MSSQL_FULL_TEXT_TESTS)),
+    "mssql-database-counters": (Database, ((MSSQL_HOST, MSSQL_DATABASE_COUNTER_TEST),)),
+    "mssql-query-history": (EmptyCatalogDatabase, ((MSSQL_HOST, MSSQL_QUERY_HISTORY_TEST),)),
+    "mssql-scalar-grant": (ScalarGrantDatabase, ((MSSQL_HOST, MSSQL_SCALAR_GRANT_TEST),)),
+    "mssql-fulltext": (FullTextDatabase, tuple((MSSQL_HOST, case) for case in MSSQL_FULL_TEXT_TESTS)),
 }
 
 
@@ -1342,15 +1345,15 @@ DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END L
         with AgentDatabase(fixture) as database:
             database.seed()
             database.verify(args.test or [
-                ("culprit-workspace", MSSQL_AGENT_TESTS),
-                ("culprit-workspace", MSSQL_CDC_TESTS),
+                (MSSQL_HOST, MSSQL_AGENT_TESTS),
+                (MSSQL_HOST, MSSQL_CDC_TESTS),
             ])
         count += 1
     if "mssql-hadr" in args.fixtures:
         fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name="mssql-hadr")
         with HadrDatabase(fixture) as database:
             database.seed()
-            database.verify(args.test or [("culprit-workspace", AG_REPLICATION_TEST)])
+            database.verify(args.test or [(MSSQL_HOST, AG_REPLICATION_TEST)])
         count += 1
     if "mssql-replication" in args.fixtures:
         fixture = next(fixture for fixture in FIXTURES if fixture.name == "mssql")

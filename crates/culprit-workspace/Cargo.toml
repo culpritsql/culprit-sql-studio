@@ -17,7 +17,7 @@ default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "au
 # Built-in authentication and cloud composition; embedders can supply the existing interfaces independently.
 auth-aws = ["dep:culprit-auth-aws"]
 auth-azure = ["dep:culprit-auth-azure", "dep:culprit-http", "dep:ureq"]
-mssql = ["dep:culprit-mssql-provider"]
+mssql = ["dep:culprit-mssql-host"]
 postgres = ["dep:culprit-postgres-host", "culprit-native-collector?/postgres"]
 yugabyte = ["dep:culprit-yugabyte-host"]
 mysql = ["dep:culprit-mysql-host"]
@@ -37,11 +37,11 @@ evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-store-registry/eviden
 # Explicit ignored-test fixture only. Normal/default/no-default source and desktop dependencies are unchanged.
 postgres-native-tests = ["collector", "postgres"]
 mysql-native-tests = ["collector", "mysql"]
-mssql-native-tests = ["collector", "mssql", "culprit-mssql-provider/native-test-support"]
+mssql-native-tests = ["collector", "mssql"]
 connection-tls-tests = [
     "postgres",
     "mysql",
-    "mssql", "culprit-mssql-provider/native-test-support",
+    "mssql",
     "clickhouse",
 ]
 analytical-delivery = ["collector", "culprit-native-collector/analytical-delivery", "culprit-store-registry/analytical-delivery"]
@@ -111,7 +111,7 @@ culprit-store-adx = { workspace = true, optional = true, default-features = fals
 culprit-blob-azure = { workspace = true, optional = true, default-features = false }
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
 culprit-store-clickhouse = { workspace = true, optional = true, default-features = false }
-culprit-mssql-provider = { workspace = true, optional = true }
+culprit-mssql-host = { workspace = true, optional = true }
 culprit-postgres-host = { workspace = true, optional = true }
 culprit-clickhouse-host = { workspace = true, optional = true }
 culprit-yugabyte-host = { workspace = true, optional = true }
@@ -153,6 +153,7 @@ culprit-collector-host.workspace = true
 culprit-process = { workspace = true, features = ["test-support"] }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false, features = ["plan-codecs"] }
 culprit-warehouse = { workspace = true, features = ["test-support"] }
+culprit-mssql-host = { workspace = true, features = ["test-support"] }
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }

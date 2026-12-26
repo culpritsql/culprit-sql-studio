@@ -87,6 +87,7 @@ culprit-clickhouse-knowledge = { path = "crates/engines/clickhouse/knowledge" }
 culprit-mssql = { path = "crates/engines/mssql/knowledge" }
 culprit-mysql-knowledge = { path = "crates/engines/mysql/knowledge" }
 culprit-sqlite-knowledge = { path = "crates/engines/sqlite/knowledge" }
+culprit-mssql-host = { path = "crates/engines/mssql/host" }
 culprit-mssql-provider = { path = "crates/engines/mssql/provider" }
 culprit-pgwire = { path = "crates/culprit-pgwire" }
 culprit-pgwire-host = { path = "crates/culprit-pgwire-host" }

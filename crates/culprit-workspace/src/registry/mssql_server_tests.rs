@@ -17,7 +17,7 @@ pub(crate) struct FixtureSource {
 
 impl FixtureSource {
     pub(crate) fn new(endpoint: &SourceEndpoint) -> Self {
-        Self { provider: super::bind_mssql(endpoint.provider()), case: None }
+        Self { provider: culprit_mssql_host::test_support::bind(endpoint.provider()), case: None }
     }
 
     /// Asks about this case with the approval that the collector asks with. Only then does a question keep its session after
@@ -50,7 +50,7 @@ fn invalid_page() -> culprit_model::error::Error {
 
 /// The declared read that answers this request.
 fn recipe(request: &CollectionRequest) -> Result<RecipeDescriptor> {
-    let mut recipes = super::mssql::declaration().recipes.into_iter();
+    let mut recipes = culprit_mssql_host::declaration().recipes.into_iter();
     recipes.find(|recipe| recipe.accepts(request)).ok_or_else(invalid_page)
 }
 

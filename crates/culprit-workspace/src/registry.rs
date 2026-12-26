@@ -2,8 +2,6 @@
 //! feature with the engine's tag.
 
 mod hosts;
-#[cfg(feature = "mssql")]
-pub(crate) mod mssql;
 #[cfg(all(test, feature = "mssql-native-tests"))]
 pub(crate) mod mssql_server_tests;
 #[cfg(all(test, feature = "mysql-native-tests"))]
@@ -22,15 +20,8 @@ use culprit_provider_contract::ProviderDeclaration;
 /// What the package of an engine's adapter says about itself.
 type Declare = fn() -> ProviderDeclaration;
 
-/// An engine whose adapter is still a part of this package. Once the adapter has a package of its own, a line in
-/// engines.toml replaces the row.
-const INSTALLED: &[Declare] = &[
-    #[cfg(feature = "mssql")]
-    mssql::declaration,
-];
-
 fn declared(engine: &EngineId) -> Option<ProviderDeclaration> {
-    hosts::HOSTS.iter().chain(INSTALLED).map(|declare| declare()).find(|declaration| declaration.engine == *engine)
+    hosts::HOSTS.iter().map(|declare| declare()).find(|declaration| declaration.engine == *engine)
 }
 
 /// Every source that a scan of `engine` reads, as the engine declares them in its `DECLARED_READS`. Empty if this build
@@ -123,23 +114,12 @@ pub(crate) fn driver_registration(
     ProviderRegistration::declared(declaration).map_err(DriverSelectionError::Registration)
 }
 
-/// Bind an already constructed SQL Server driver to Workspace's interactive provider contract.
-#[cfg(feature = "mssql")]
-pub fn bind_mssql(driver: culprit_mssql_provider::MssqlProvider) -> Box<dyn Provider> {
-    Box::new(mssql::MssqlBinding(driver))
-}
-
 #[cfg(test)]
 mod tests {
-    use culprit_model::EngineId;
     use culprit_protocol::connection::ConnectionSpec;
 
     use super::*;
     use culprit_model::error::ErrorCode;
-    #[cfg(feature = "mssql")]
-    use culprit_portable_roster::engine_ids;
-    #[cfg(feature = "collector")]
-    use std::sync::Arc;
 
     #[test]
     fn driver_requires_the_admitted_profile_and_wire_owner_to_agree() {
@@ -168,11 +148,6 @@ mod tests {
                 Ok(registration) => {
                     assert!(!sources(engine.clone()).is_empty(), "{engine:?} has no sources");
                     assert!(culprit_protocol::recipes::recipe_catalog_is_valid(registration.telemetry_recipes()));
-                    #[cfg(feature = "mssql")]
-                    if engine == engine_ids::MSSQL {
-                        assert_eq!(registration.telemetry_recipes(), mssql::recipes::declarations());
-                        assert!(!registration.telemetry_recipes().is_empty());
-                    }
                     assert!(
                         !registration.telemetry_recipes().is_empty(),
                         "{engine:?} hides implemented native sources"
@@ -245,18 +220,6 @@ mod tests {
                 .map(|(engine, _)| engine)
                 .collect();
             assert!(owners.len() >= 2, "{dataset:?} registered only by {owners:?}");
-        }
-    }
-
-    #[test]
-    fn every_builtin_registration_uses_its_own_native_dispatch_catalog() {
-        type Catalog = fn() -> Vec<culprit_core::telemetry::RecipeDescriptor>;
-        let catalogs: &[(EngineId, Catalog)] = &[
-            #[cfg(feature = "mssql")]
-            (engine_ids::MSSQL, mssql::recipes::declarations),
-        ];
-        for (engine, catalog) in catalogs {
-            assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");
         }
     }
 
@@ -421,6 +384,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_engine_approves_its_own_readers_and_no_forged_ones() {
+        use culprit_core::telemetry::RecipeAdmission;
+        for owner in culprit_portable_roster::builtin_roster().engines() {
+            let engine = owner.id();
+            let Some(declaration) = declared(&engine) else { continue };
+            let approves = declaration.builtin_safety.is_some();
+            let registration = ProviderRegistration::declared(declaration).unwrap();
+            let mut approved = 0;
+            for recipe in registration.telemetry_recipes() {
+                let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { continue };
+                assert!(registration.verify_builtin_safety(policy).unwrap(), "{engine:?} {}", recipe.id);
+                let mut forged = policy.as_ref().clone();
+                forged.templates_sha256 = culprit_model::plan::digest(b"another-reader");
+                assert!(!registration.verify_builtin_safety(&forged).unwrap(), "{engine:?} {}", recipe.id);
+                approved += 1;
+            }
+            assert_eq!(approved > 0, approves, "{engine:?}");
+        }
+    }
+
     // What a person reads, word for word: its messages come from locales/en.json.
     #[test]
     fn a_spec_without_an_engine_says_how_to_name_one_in_english() {
@@ -488,25 +472,6 @@ mod builtin_safety_tests {
                 assert!(!untrusted.verify_builtin_safety(policy).unwrap());
                 assert!(untrusted.validate_profile(&request, &profile).is_err());
             }
-        }
-        #[cfg(feature = "mssql")]
-        {
-            let mssql = registration(engine_ids::MSSQL).unwrap();
-            let mut admitted = mssql
-                .telemetry_recipes()
-                .iter()
-                .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))
-                .map(|recipe| {
-                    let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { unreachable!() };
-                    assert!(mssql.verify_builtin_safety(policy).unwrap());
-                    let mut forged = policy.as_ref().clone();
-                    forged.templates_sha256 = digest(b"foreign-mssql-reader");
-                    assert!(!mssql.verify_builtin_safety(&forged).unwrap());
-                    recipe.id.as_str()
-                })
-                .collect::<Vec<_>>();
-            admitted.sort_unstable();
-            assert_eq!(admitted, mssql::builtin_safety::BUILTIN_SAFETY_IDS);
         }
     }
 }

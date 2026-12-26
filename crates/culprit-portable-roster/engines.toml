@@ -82,6 +82,7 @@ presentation_rank = 0
 comparison_rank = 1
 sql_syntax = "mssql"
 products = ["mssql"]
+host = true
 
 [engines.knowledge]
 package = "culprit-mssql"
