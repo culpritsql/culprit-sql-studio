@@ -13,7 +13,7 @@ use culprit_checks::blocking::{
     watch_pauses, watched, worth_a_case,
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
-use culprit_protocol::diagnostic_revision::RevisionSignal;
+use culprit_protocol::diagnostic_revision::{RevisionEpisode, RevisionSignal};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     activity::SessionKind,

@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, CountedHistory, CountedSource, DiagnosticAncestryReference, DiagnosticAncestryRole,
-    DiagnosticEvidenceRef, IntervalRecording, QueryIdGeneration, SourcePartition,
+    DiagnosticEvidenceRef, IntervalRecording, QueryIdGeneration, SourcePartition, diagnostic_revision::RevisionEpisode,
 };
 
 /// `None` if this isn't the name of statement counters whose hours can be ranked.
