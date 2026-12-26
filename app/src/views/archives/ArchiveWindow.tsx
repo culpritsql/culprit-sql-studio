@@ -67,7 +67,7 @@ function Finding({ row, incidents, onArtifacts }: { row: WindowPublishedFinding;
     <h4>{text(finding.title)}</h4><p>{text(finding.summary)}</p>
     <p className="muted">{text(row.placement.qualification)}</p>
     <ArchiveCase answer={original.case} onArtifacts={onArtifacts} />
-    <OneByOne told={finding.facts.incidents ?? []} incidents={incidents} />
+    <OneByOne told={finding.facts?.incidents ?? []} incidents={incidents} />
     {onArtifacts && original.inputs.length > 0 && <button type="button" className="btn" onClick={() => onArtifacts({ references: original.inputs, sql: null })}>{t("artifact.ui.open")}</button>}
     {original.unlinked_inputs != null && <p className="muted">{t("window.reader.unlinked_inputs", { n: original.unlinked_inputs, count: count(original.unlinked_inputs) })}</p>}
     {finding.fix && <><h5>{t("ui.archives.action")}</h5><p>{text(finding.fix.summary)}</p>{finding.fix.sql && <pre>{text(finding.fix.sql)}</pre>}</>}

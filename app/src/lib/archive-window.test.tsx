@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { FindingFacts } from "../gen/FindingFacts";
 import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
 import { ArchiveWindow } from "../views/archives/ArchiveWindow";
+import { partial } from "../test/fixtures";
 import { foundByCheck, warehouseWindowCase } from "../test/warehouse-windows";
 import { matchesWindowRequest, nextWindowPage } from "./archive-window";
 import { t } from "./i18n";
@@ -63,7 +65,7 @@ test("a published page renders findings changes retained resolved incidents and 
   // What came back is told once, and each time is the incident that tells it. The page has one of the two.
   const incident = value.incidents.incidents[0]!.entry;
   expect(html).not.toContain(t("ui.window.one_by_one", { n: 2, count: "2", shown: "1" }));
-  finding.finding.facts = { ...finding.finding.facts, incidents: [incident.episode_id, "9".repeat(64)] };
+  finding.finding.facts = partial<FindingFacts>({ ...finding.finding.facts, incidents: [incident.episode_id, "9".repeat(64)] });
   const linked = renderToStaticMarkup(<ArchiveWindow value={value} />);
   expect(linked).toContain(t("ui.window.one_by_one", { n: 2, count: "2", shown: "1" }));
   expect(linked).toMatch(/<li><time [^>]*>[^<]+<\/time> [^<]+<\/li>/);
