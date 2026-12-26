@@ -278,14 +278,14 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     }
     let observation = match selected.metadata {
         None => SourceObservation::focused_blocking(snapshot, Box::new(result), None),
-        Some((focus, _)) => culprit_core::facts::mysql::metadata_lock_context_observation(
+        Some((focus, _)) => SourceObservation::activity_source_read(
             snapshot,
             focus.key()?,
             Box::new(context.clone()),
-            Box::new(MetadataLockContextDescription {
+            MysqlFact::MetadataLockContextScope(Box::new(MetadataLockContextDescription {
                 request: result,
                 cohort: rows.iter().map(|row| row.key.clone()).collect(),
-            }),
+            })),
         ),
     };
     culprit_core::adapter_capture::blocking_frame(

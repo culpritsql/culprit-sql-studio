@@ -14,8 +14,6 @@ use culprit_mysql_knowledge::{
 };
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
-use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
-
 use crate::facts::{
     EngineFact,
     recorded::{RecordedReads, recorded_reads},
@@ -135,20 +133,6 @@ snapshot_field!(Mysql, MysqlFact::ErrorLog(MysqlErrorLogSnapshot) => error_log,
 snapshot_field!(Mysql, MysqlFact::SessionMemorySnapshot(SessionMemorySnapshot) => session_memory,
     set set_session_memory(SessionMemorySnapshot)
 );
-
-pub fn metadata_lock_context_observation(
-    snapshot: ActivitySnapshotDescription,
-    focus_key: String,
-    execution: impl Into<Box<NativeReadContext>>,
-    result: impl Into<Box<MetadataLockContextDescription>>,
-) -> SourceObservation {
-    SourceObservation::activity_source_read(
-        snapshot,
-        focus_key,
-        execution,
-        MysqlFact::MetadataLockContextScope(result.into()),
-    )
-}
 
 impl crate::facts::EngineFact {
     pub fn metadata_lock_context(&self) -> Option<&crate::telemetry::MetadataLockContextDescription> {
