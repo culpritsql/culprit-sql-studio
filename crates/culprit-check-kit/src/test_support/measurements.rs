@@ -172,9 +172,12 @@ impl FixtureScan {
             with(fields)
         };
         let settings = &self.base().fields().settings;
-        scans.extend(settings.iter().enumerate().map(|(at, setting)| {
-            let mut others = settings.clone();
-            others.remove(at);
+        // Two rows that contradict each other are lost together. One of them alone would settle what the scan left open.
+        let is_same = |one: &Setting, other: &Setting| one.name == other.name && one.scope == other.scope;
+        let first_rows =
+            settings.iter().enumerate().filter(|(at, row)| !settings[..*at].iter().any(|r| is_same(r, row)));
+        scans.extend(first_rows.map(|(_, setting)| {
+            let others = settings.iter().filter(|row| !is_same(row, setting)).cloned().collect();
             (format!("{SETTING}{}", setting.name), without_settings(others, SourceState::Partial))
         }));
         if settings.len() > 1 {

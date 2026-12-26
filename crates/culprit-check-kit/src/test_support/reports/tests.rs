@@ -1,5 +1,6 @@
 //! What counts as a try with less evidence.
 use super::{super::ScanFixture, Run, SharedCheck, checks_without_a_scan, findings_prepared};
+use culprit_model::{SourceState, catalog::Setting, coverage::sources};
 use std::cell::Cell;
 
 /// A check that says something only about these scans. The whole one comes first, as number 0.
@@ -39,4 +40,33 @@ fn a_listed_check_that_no_scan_makes_report_is_named() {
     }
     let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), Listed::ALL, &[SharedCheck::Config]);
     assert_eq!(silent, ["silent", "config"]);
+}
+
+/// Without one of them the other would settle what the scan leaves open, and a check would seem to say more with less.
+#[test]
+fn two_rows_of_one_setting_are_lost_together() {
+    let setting = |value: &str, scope: &str| Setting {
+        name: "max_connections".into(),
+        value: value.into(),
+        default_value: None,
+        scope: scope.into(),
+    };
+    let rows = vec![setting("0", "database"), setting("1", "database"), setting("1", "server")];
+    let scan = ScanFixture::healthy().with(|fields| fields.settings = rows).admit();
+    let left: Vec<Vec<String>> = scan
+        .without_each_measurement()
+        .iter()
+        .filter(|(lost, _)| lost == "the setting max_connections")
+        .map(|(_, less)| {
+            let fields = less.base().fields();
+            assert!(
+                !fields
+                    .sources
+                    .iter()
+                    .any(|read| { read.source == sources::SETTINGS && read.state == SourceState::Collected })
+            );
+            fields.settings.iter().map(|setting| format!("{}={}", setting.scope, setting.value)).collect()
+        })
+        .collect();
+    assert_eq!(left, [vec!["server=1".to_owned()], vec!["database=0".to_owned(), "database=1".to_owned()]]);
 }
