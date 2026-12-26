@@ -15,7 +15,7 @@ use culprit_model::{
     },
 };
 use culprit_mssql::query_store::failure::from_runtime;
-use culprit_protocol::RecordedHour;
+use culprit_protocol::{QueryExecutionPopulation, RecordedHour};
 
 /// Each query of the capture that failed is a statement of its own.
 pub fn failing_hour<'a>(
@@ -30,12 +30,17 @@ pub fn failing_hour<'a>(
     let seconds = u32::try_from((until.datetime() - from.datetime()).num_seconds()).unwrap();
     let so_far = (until < end).then(|| ReadPart { from, until: until.clone(), seconds });
     let mut failed: Vec<(NativeQueryIdentity, u32)> = Vec::new();
+    let mut populations = Vec::new();
     for record in records {
         let TelemetryRecord::QueryRuntime(row) = record else { continue };
         let Some(failure) = from_runtime(&source.target.engine(), &source.source, row) else { continue };
         let query =
             NativeQueryIdentity { query_id: failure.query.id.clone(), qualifiers: failure.query.qualifiers.clone() };
         let runs = u32::try_from(row.executions.get()).unwrap();
+        populations.push(match history.population_binding.resolve(&row.key.native.qualifiers).unwrap() {
+            QueryExecutionPopulation::Population(of) => CollectedQueryPopulation::Population { identity: of.clone() },
+            _ => CollectedQueryPopulation::Unpartitioned,
+        });
         match failed.iter_mut().find(|(known, _)| *known == query) {
             Some((_, all)) => *all += runs,
             None => failed.push((query, runs)),
@@ -59,7 +64,9 @@ pub fn failing_hour<'a>(
         }],
     });
     let heavy = heavy.collect();
-    RecordedHour { heavy, ..RecordedHour::new(CollectedQueryPopulation::Unpartitioned, start.clone(), until.min(end)) }
+    let population = populations.pop().unwrap_or(CollectedQueryPopulation::Unpartitioned);
+    assert!(populations.iter().all(|other| *other == population), "an hour is about one group of replicas");
+    RecordedHour { heavy, ..RecordedHour::new(population, start.clone(), until.min(end)) }
 }
 
 /// The incident that such an hour opens, if the queries of only one statement failed in it.
