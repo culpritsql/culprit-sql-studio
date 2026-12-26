@@ -2,7 +2,7 @@
 use super::{Explanation, IncidentJournal, Result};
 use crate::facts::MysqlFact;
 use crate::telemetry::{MysqlAnswer, MysqlPrerequisite};
-use culprit_checks::views::focused_blocking::metadata_queue;
+use culprit_check_kit::presentation::metadata_queue;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::own_explanations::{ExplainsAnswers, Reopened};
 

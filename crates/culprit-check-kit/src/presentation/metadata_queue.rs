@@ -1,5 +1,5 @@
 //! Shared wording of typed native queue evidence; no lock or SQL classification occurs in a consumer.
-use culprit_check_kit::lock_advice::{MetadataTicket, OwnLockResource, QueueSubject, QueueTarget};
+use crate::lock_advice::{MetadataTicket, OwnLockResource, QueueSubject, QueueTarget};
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_model::reports::blocking_explanations::BlockingExplanation;
 use culprit_model::{format, t};
@@ -106,7 +106,7 @@ pub fn report<Resource: OwnLockResource>(evidence: MetadataQueueEvidence<Resourc
     MetadataQueueReport { evidence, summary, explanations, limitations }
 }
 
-pub(super) fn holder_sql() -> Message {
+pub fn holder_sql() -> Message {
     message!("view.metadata_queue.limit.sql")
 }
 

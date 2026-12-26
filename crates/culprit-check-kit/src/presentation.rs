@@ -5,6 +5,7 @@ pub mod activity;
 pub mod entries;
 pub mod mask;
 pub mod memory_participants;
+pub mod metadata_queue;
 pub mod request_labels;
 pub mod statement;
 pub mod text;

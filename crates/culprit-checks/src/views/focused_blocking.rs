@@ -1,6 +1,5 @@
 //! Render admitted native blocking evidence without granting new activity or lock authority.
 mod incident;
-pub mod metadata_queue;
 pub mod output_retention;
 
 use crate::blocking::{came_to_every_end, doubt_heads};

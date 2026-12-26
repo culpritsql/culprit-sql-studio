@@ -1,8 +1,8 @@
 //! Choose the most specific wording justified by the original waiter. The owner
 //! interprets a lock only when a single direct edge connects that waiter and head.
-use super::{FocusedClosure, metadata_queue, output_retention};
+use super::{FocusedClosure, output_retention};
 use crate::blocking::{around_the_waiter, focused_chain, focused_root, lock_start};
-use culprit_check_kit::lock_advice::say_last_request_of_holder;
+use culprit_check_kit::{lock_advice::say_last_request_of_holder, presentation::metadata_queue};
 use culprit_model::{
     ActivityKey, Profile, Result,
     derived_diagnosis::DerivedClaimKind,

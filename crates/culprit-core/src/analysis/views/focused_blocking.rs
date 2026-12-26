@@ -1,6 +1,7 @@
 //! Admit a native closure once before binding graph, maintenance and lock evidence to its owner.
 use crate::{BlockingReport, telemetry::*};
-use culprit_checks::views::focused_blocking::{FocusedClosure, metadata_queue, output_retention};
+use culprit_check_kit::presentation::metadata_queue;
+use culprit_checks::views::focused_blocking::{FocusedClosure, output_retention};
 use culprit_model::{
     Engine, EngineId, Result, Roster, engine_access::EngineAccess, error_detail::CollectionStop, locate_error,
 };
