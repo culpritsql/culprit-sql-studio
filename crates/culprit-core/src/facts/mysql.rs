@@ -11,8 +11,7 @@ use crate::facts::{
     recorded::{RecordedReads, recorded_reads},
 };
 use crate::telemetry::*;
-use crate::{Observation, SnapshotDraft as Snapshot, source_id};
-use culprit_model::error::Result;
+use crate::{Observation, SnapshotDraft as Snapshot};
 use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.

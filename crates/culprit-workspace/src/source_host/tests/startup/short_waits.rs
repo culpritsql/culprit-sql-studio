@@ -240,7 +240,7 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
                 format!("Session {session} waited {waited} s for page {page} in memory ({}).", wait.kind)
             );
             let names_the_table = mechanism.contains("The page belongs to index PK_orders of table dbo.orders.");
-            assert!(names_the_table || database != SHOP, "its follow-up came in time: {mechanism}");
+            assert!(names_the_table || *database != SHOP, "its follow-up came in time: {mechanism}");
             let has_ended = if names_the_table {
                 mechanism.contains("The wait had already ended.")
             } else {

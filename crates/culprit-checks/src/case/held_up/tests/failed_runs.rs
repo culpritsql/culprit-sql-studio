@@ -96,7 +96,7 @@ fn named(failed: &RecordedFailure<'_>, incidents: &[DerivedParticipants]) -> usi
 fn a_statement_that_did_not_get_a_lock_names_who_held_it() {
     let statement = sql("SELECT 60");
     let failed = failure(&statement);
-    let named = answer(&[failed.clone()], &[incident(JUST_BEFORE, "71")]);
+    let named = answer(std::slice::from_ref(&failed), &[incident(JUST_BEFORE, "71")]);
     assert_eq!((holders(&named), named.limitations.len()), (vec!["71"], 0));
     let [(_, claim)] = named.claims.as_slice() else { panic!("{:?}", named.claims) };
     assert_eq!(*claim, message!("view.case.waited_before_failing"));

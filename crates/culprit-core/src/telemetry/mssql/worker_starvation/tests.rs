@@ -113,7 +113,8 @@ fn waits_for_a_worker(row: &crate::Observation) -> bool {
     let owner = point::<ActivityObservation>().context;
     let source = operational_capture(&owner, SnapshotDataset::Operational, row.source.as_str());
     let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded: Recorded::Nothing };
-    let own: Option<&crate::facts::MssqlFact> = row.body.engine_fact().and_then(Option::from);
+    let own: Option<&crate::facts::MssqlFact> =
+        row.body.engine_fact().and_then(culprit_protocol::own_rows::Lends::lend);
     OwnIncidents::extent(&read, &RowView { own, row }).is_some()
 }
 

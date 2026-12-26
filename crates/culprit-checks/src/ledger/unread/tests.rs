@@ -95,7 +95,8 @@ fn another_server_that_took_over_continues_nothing() {
 fn an_index_that_was_read_or_created_again_starts_anew() {
     let start = "2026-03-01T00:00:00Z";
     let recreated = |index: IndexStat| IndexStat { created_at_latest: Some("2026-03-09T12:00:00Z".into()), ..index };
-    let changes: [(&str, fn(IndexStat) -> IndexStat); 4] = [
+    type Change = fn(IndexStat) -> IndexStat;
+    let changes: [(&str, Change); 4] = [
         ("columns", |index| IndexStat { columns: vec!["month".into()], ..index }),
         ("filter", |index| IndexStat { filter: Some("open".into()), ..index }),
         ("kind", |index| IndexStat { kind: "other".into(), ..index }),

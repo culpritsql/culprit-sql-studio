@@ -1,8 +1,9 @@
 use super::bind;
-use culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition;
+use culprit_clickhouse_knowledge::evidence::{ClickHouseAcquisition, ClickHouseQueryResources};
 use culprit_core::{SnapshotDraft, facts::clickhouse::observations};
 use culprit_model::{DatabaseLocation, ResolvedServer, error_detail::CollectionStop, snapshot::SnapshotBase};
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::own_rows::Lends;
 
 fn clickhouse_demo() -> SnapshotDraft {
     serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap()
@@ -27,7 +28,7 @@ fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() 
                 .queries
                 .iter()
                 .filter_map(|(&position, native)| {
-                    let costs = native.costs.as_ref()?.clickhouse()?;
+                    let costs: &ClickHouseQueryResources = native.costs.as_ref()?.lend()?;
                     Some((workload.queries[position].id.clone(), costs.clone()))
                 })
                 .collect();

@@ -3,8 +3,7 @@
 
 use super::*;
 use crate::evidence::NamedWindowQuery;
-use culprit_core::telemetry::CollectedEvidenceMetrics;
-use culprit_protocol::{CollectionTarget, TelemetryStream, derived_diagnosis::RankedAnswer};
+use culprit_protocol::{CollectedEvidenceMetrics, CollectionTarget, TelemetryStream, derived_diagnosis::RankedAnswer};
 
 const DATABASES: u32 = 50;
 /// The name of the connection in every analysis of the database that is asked for.

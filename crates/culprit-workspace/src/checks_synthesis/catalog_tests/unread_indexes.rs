@@ -9,7 +9,6 @@ use culprit_model::{
     ResetMarker, check_evidence::CheckStatus, ledger::EarlierPages, native_counters::CounterNature, t,
 };
 use culprit_mssql_portable::reports::catalog::{MssqlIndexUsage, MssqlIndexUsageCounters};
-use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_protocol::AnalyzedHour;
 use std::ops::RangeInclusive;
 

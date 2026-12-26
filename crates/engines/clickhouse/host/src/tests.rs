@@ -2,7 +2,7 @@ use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, Clickhou
 use culprit_clickhouse_knowledge::{
     evidence::{
         ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent,
-        ClickHouseRequestIdentity,
+        ClickHouseQueryResources, ClickHouseRequestIdentity,
     },
     health::original::ClickHouseOriginalCondition,
 };
@@ -14,8 +14,8 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
-use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
+use culprit_protocol::{own_rows::Lends, recipes::recipe_catalog_is_valid};
 use std::collections::BTreeSet;
 
 use super::*;
@@ -23,6 +23,11 @@ use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Capability, SharedResourceIdentity, SharedResourceKind, WorkloadKind};
 use culprit_portable_roster::engine_ids;
 use culprit_provider_contract::{ProviderReadObservation, SourceProfileAdmission, TelemetryRequest};
+
+/// What ClickHouse measured about the runs of the statement at this place.
+fn own_costs(checked: &culprit_core::Snapshot, position: usize) -> &ClickHouseQueryResources {
+    checked.native().workload.queries[&position].costs.as_ref().unwrap().lend().unwrap()
+}
 
 fn open(spec: &ConnectionSpec) -> Result<ClickHouseBinding> {
     let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::CLICKHOUSE)?;
@@ -346,7 +351,7 @@ async fn disposable_http_source() {
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
     let (position, _) = snapshot.queries().iter().enumerate().find(|(_, q)| q.text.contains("SELECT sum(n)")).unwrap();
     let checked = snapshot.checked_pair().unwrap();
-    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
+    let resources = own_costs(&checked, position);
     assert_eq!(resources.latency_samples, 2);
     let sample = &resources.examples[0];
     let selection = culprit_core::facts::clickhouse::investigation_selection(Box::new(ClickHouseInvestigation {
@@ -443,7 +448,7 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
     let (position, query) =
         queries.iter().enumerate().find(|(_, q)| q.executions == 2.0 && q.text.contains("SELECT sum(n)")).unwrap();
     let checked = snapshot.checked_pair().unwrap();
-    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
+    let resources = own_costs(&checked, position);
     let plan = provider.sampled_execution_plan(target, query).await.unwrap();
     assert_eq!(plan.is_some(), expected);
     if let Some(plan) = plan {
@@ -465,8 +470,7 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
         .enumerate()
         .find(|(_, q)| q.text.contains("countIf") && q.text.contains("fixture-private-value"))
         .unwrap();
-    let _unlogged_resources =
-        checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
+    let _unlogged_resources = own_costs(&checked, position);
     assert!(provider.sampled_execution_plan(target, unlogged).await.unwrap().is_none());
     assert!(restricted.sampled_execution_plan(target, query).await.unwrap().is_none());
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);

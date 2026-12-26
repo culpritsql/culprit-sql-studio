@@ -82,7 +82,7 @@ type Family<Own> = <<Own as OwnConditions<CollectionDescription, Observation>>::
 
 impl<Own> ConditionRules for Of<Own>
 where
-    Own: OwnConditions<CollectionDescription, Observation>,
+    Own: OwnConditions<CollectionDescription, Observation> + 'static,
     EngineFact: Lends<Own>,
     Option<Own::Dataset>: From<NativeDataset>,
     for<'a> Option<&'a Family<Own>>: From<&'a EngineConditionSource>,

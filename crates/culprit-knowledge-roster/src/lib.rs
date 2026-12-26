@@ -1034,7 +1034,7 @@ macro_rules! engine_conditions {
         }
 
         impl $families {
-            fn qualify(self, target: &::culprit_protocol::CollectionTarget, partition: &::culprit_protocol::SourcePartition, source: &str) -> Result<::culprit_model::MeasurementScope, ::culprit_protocol::DiagnosticInputIneligibility> {
+            pub(super) fn qualify(self, target: &::culprit_protocol::CollectionTarget, partition: &::culprit_protocol::SourcePartition, source: &str) -> Result<::culprit_model::MeasurementScope, ::culprit_protocol::DiagnosticInputIneligibility> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), }
             }
 
@@ -1052,16 +1052,16 @@ macro_rules! engine_conditions {
         }
 
         impl $conditions {
-            fn known(&self) -> &dyn ::culprit_check_kit::own_conditions::KnownCondition {
+            pub(super) fn known(&self) -> &dyn ::culprit_check_kit::own_conditions::KnownCondition {
                 match self { Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Mysql(own) => own, Self::Clickhouse(own) => own, }
             }
 
             /// `None` for an entry of a server's log, which the host qualifies.
-            fn family(&self) -> Option<$families> {
+            pub(super) fn family(&self) -> Option<$families> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Postgres(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Mysql(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), }
             }
 
-            fn owner(&self) -> ::culprit_model::EngineId {
+            pub(super) fn owner(&self) -> ::culprit_model::EngineId {
                 match self { Self::Mssql(_) => $crate::mssql::ID, Self::Postgres(_) => $crate::postgres::ID, Self::Mysql(_) => $crate::mysql::ID, Self::Clickhouse(_) => $crate::clickhouse::ID, }
             }
         }

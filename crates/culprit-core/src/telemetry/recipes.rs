@@ -7,7 +7,6 @@ use super::{CollectionSelection, RecordedExecutionFocus, SnapshotInput};
 use super::{ReadWorkMetrics, RecipeCostScope};
 use crate::telemetry::valid_key;
 
-use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::own_recipes::RecipeRules;
 use culprit_protocol::{CollectionSubject, RecipePurpose};

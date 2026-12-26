@@ -139,7 +139,7 @@ fn observe(
             };
             snapshot.sources.extend(unread.map(unsupported));
             let scope = crate::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) };
-            SourceObservation::engine_snapshot(snapshot, scope.into())
+            SourceObservation::engine_snapshot(snapshot, scope)
         }
         None => SourceObservation::plain_snapshot(snapshot),
     };

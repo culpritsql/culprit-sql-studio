@@ -449,7 +449,7 @@ impl Reads {
         for row in &mut self.activity.1 {
             let TelemetryRecord::Activity(row) = row else { panic!("not activity") };
             if row.key.request.is_some() {
-                (row.elapsed_ms, row.wait) = (Some(u64::from(UNKNOWN_RUN_MS).into()), None);
+                (row.elapsed_ms, row.wait) = (Some(culprit_model::Counter::new(UNKNOWN_RUN_MS.into())), None);
             }
         }
         self
