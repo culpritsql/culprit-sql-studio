@@ -45,8 +45,9 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
 
 - Put shared rules in `culprit-checks` and engine-specific rules with their Knowledge owner. A
   `culprit_check_kit::CheckDecl` names applicability, evidence and output roles and supplies localized
-  `CheckText` on demand. Name the check in its owner's `check_list.rs`, register the owner's declaration directly
-  with `check!`, and give the name a row in Core's `check_table!`; without the row Core doesn't compile. If only some
+  `CheckText` on demand. Name the check in its owner's `check_list.rs` and register the owner's declaration directly
+  with `check!`. Give the name of a shared check a row in Core's `check_table!`; without the row Core doesn't compile.
+  List a check that only one engine has in that engine's `own_checks.rs`; a test fails if it's missing. If only some
   engines have the evidence, declare the check `OptIn` and list it in those engines' `analysis_policy.rs`. Identity and
   eligibility must remain stable when the locale changes. Decide typed cases from an admitted `Scan`, set the verdict,
   then word the findings through `Wording`. Give each finding a stable ID, a
