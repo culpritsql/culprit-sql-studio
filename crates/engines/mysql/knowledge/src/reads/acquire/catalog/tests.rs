@@ -445,7 +445,8 @@ fn dictionary_uses_the_physical_namespace_but_statistics_use_the_decoded_schema(
             Ok(vec![warning_count(0)]),
         ]);
         let (schema, keys) = innodb_keys(&mut read, &probe, &mut Coverage::default()).await.unwrap().unwrap();
-        assert_eq!(read.queries[0].1, [Value::from("Case-Shop")]);
+        // One schema for both views: first for the list of its InnoDB tables, then for their partitions.
+        assert_eq!(read.queries[0].1, [Value::from("Case-Shop"), Value::from("Case-Shop")]);
         assert_eq!(read.queries[1].1, [Value::from("case@002dshop")]);
         assert_eq!(schema, "case-shop");
         let (_, values) = statistics_scope(&schema, keys.statistics_keys()).unwrap();
