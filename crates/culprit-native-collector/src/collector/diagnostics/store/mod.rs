@@ -21,6 +21,7 @@ pub(crate) mod journal;
 mod original_history;
 pub(crate) mod retirement;
 mod returning;
+mod room;
 mod runtime;
 mod source_read;
 #[cfg(test)]
@@ -86,6 +87,15 @@ pub(crate) enum Unfit {
     Diagnosis(Error),
     /// Only the steps of these incidents can't. Each of them has one in the diagnosis.
     Incidents(BTreeMap<String, Error>),
+}
+
+/// None if there is no such step.
+fn unfit_steps<'a>(
+    refused: impl Iterator<Item = &'a DiagnosticRevision>,
+    because: impl Fn() -> Error,
+) -> Option<Unfit> {
+    let refused = refused.map(|revision| (revision.episode.id.clone(), because())).collect::<BTreeMap<_, _>>();
+    (!refused.is_empty()).then_some(Unfit::Incidents(refused))
 }
 
 /// Whether the history refuses this step in a test.

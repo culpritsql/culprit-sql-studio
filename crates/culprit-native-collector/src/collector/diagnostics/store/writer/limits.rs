@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::room::local_budget, *};
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{

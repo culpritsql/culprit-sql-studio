@@ -730,7 +730,7 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
         checkpoint.episodes.push(episode);
     }
     let budget = CollectionBudget { page_bytes: 16 * 1024, ..Default::default() };
-    let parts = super::writer::checkpoint_parts(&checkpoint, &budget).unwrap();
+    let parts = super::room::checkpoint_parts(&checkpoint, &budget).unwrap();
     assert!(parts.len() > 1);
     assert!(parts.iter().all(|part| serde_json::to_vec(part).unwrap().len() < budget.page_bytes as usize));
     assert_eq!(DiagnosticCheckpointPart::assemble(parts).unwrap(), checkpoint);
