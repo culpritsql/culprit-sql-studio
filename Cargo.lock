@@ -1392,6 +1392,7 @@ dependencies = [
  "culprit-core",
  "culprit-evidence",
  "culprit-model",
+ "culprit-mssql",
  "culprit-mssql-host",
  "culprit-mssql-portable",
  "culprit-mssql-provider",

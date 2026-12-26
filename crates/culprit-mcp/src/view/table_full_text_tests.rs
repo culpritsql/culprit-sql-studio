@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mssql::own_reports::MssqlReport;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
@@ -35,8 +36,7 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     .unwrap();
     let mut stale = expected.clone();
     stale.entries[0].summary = "STALE_FULL_TEXT_MUST_NOT_RENDER".into();
-    let stale = json!({"engine": "mssql", "report": {"kind": "table_full_text", "body": stale}});
-    report.put_engine_fixture(serde_json::from_value::<culprit_core::EngineReport>(stale).unwrap());
+    report.put_engine_fixture(MssqlReport::TableFullText(Box::new(stale)));
     let output = super::table(&report, &name).unwrap();
     assert_eq!(output["full_text"]["summary"], expected.entries[0].summary);
     assert_eq!(output["full_text"]["qualification"], expected.entries[0].qualification);
