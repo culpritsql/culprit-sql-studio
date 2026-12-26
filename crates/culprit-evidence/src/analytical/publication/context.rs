@@ -75,7 +75,8 @@ pub struct OptionalDimensions {
 }
 
 /// What the publication of an analysis says without its description: the labels, which read it judged, until when that
-/// read lasted, and what it could judge. A view that looks for one analysis among many doesn't open the others for it.
+/// read lasted, what it could judge, and which rules made it when. A view that looks for one analysis among many doesn't
+/// open the others for it.
 /// All are null for a read of a database.
 #[derive(Clone, Debug, Default)]
 pub struct PublishedAnalysis {
@@ -85,6 +86,12 @@ pub struct PublishedAnalysis {
     pub judged_source_id: Value,
     pub judged_read_until: Value,
     pub output_coverage: Value,
+    pub analysis_id: Value,
+    pub recorded_at: Value,
+    pub analyzer: Value,
+    pub rules_version: Value,
+    /// A finding that one of these checks doesn't list isn't there.
+    pub conclusive_checks: Value,
 }
 
 impl PublishedAnalysis {
@@ -99,6 +106,11 @@ impl PublishedAnalysis {
             judged_source_id: json!(judged.capture.source_scope_id),
             judged_read_until: json!(description.judged_read_until),
             output_coverage: json!(description.output_coverage),
+            analysis_id: json!(description.analysis_id),
+            recorded_at: json!(description.recorded_at),
+            analyzer: json!(description.analyzer),
+            rules_version: json!(description.rules_version),
+            conclusive_checks: json!(description.finding_evaluations.conclusive_checks(description.left_out.as_ref())),
         })
     }
 }

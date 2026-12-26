@@ -4165,6 +4165,11 @@ ALTER TABLE CulpritPublishedRangesV1
     ADD COLUMN IF NOT EXISTS JudgedSourceId Nullable(String),
     ADD COLUMN IF NOT EXISTS JudgedReadUntil Nullable(DateTime64(9, 'UTC')),
     ADD COLUMN IF NOT EXISTS OutputCoverage Nullable(String),
+    ADD COLUMN IF NOT EXISTS AnalysisId Nullable(String),
+    ADD COLUMN IF NOT EXISTS RecordedAt Nullable(DateTime64(9, 'UTC')),
+    ADD COLUMN IF NOT EXISTS Analyzer Nullable(String),
+    ADD COLUMN IF NOT EXISTS RulesVersion Nullable(String),
+    ADD COLUMN IF NOT EXISTS ConclusiveChecks Nullable(String),
     ADD COLUMN IF NOT EXISTS ArrivedAt DateTime64(9, 'UTC') DEFAULT now64(9, 'UTC');
 ALTER TABLE CulpritPublishedRangesV1
     UPDATE ArrivedAt=toDateTime64(0, 9, 'UTC') WHERE DeliveredRows=0 AND isNull(JudgedReadUntil)

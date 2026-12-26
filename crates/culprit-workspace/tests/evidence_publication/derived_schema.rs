@@ -17,7 +17,7 @@ use culprit_model::{
 use culprit_protocol::derived_diagnosis::participants::{
     DerivedActor, DerivedParticipant, DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedWhen,
 };
-use culprit_protocol::derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, JUDGED_INPUT};
+use culprit_protocol::derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedDiagnosisDescription, JUDGED_INPUT};
 use culprit_protocol::{NativeRecordIdentity, TelemetryStream};
 use serde_json::{Value, json};
 
@@ -131,15 +131,24 @@ async fn the_publication_of_an_analysis_says_in_columns_what_its_description_say
             ("DatabaseName", &described["display"]["database_name"]),
             ("Environment", &described["display"]["environment"]),
             ("JudgedSourceId", &described["inputs"][usize::from(JUDGED_INPUT)]["capture"]["source_scope_id"]),
+            ("AnalysisId", &described["analysis_id"]),
+            ("RulesVersion", &described["rules_version"]),
         ];
         for (column, said) in of_an_analysis {
             assert_eq!(&row[column], said, "{column}");
         }
         let instant = |value: &Value| value.as_str().map(|at| chrono::DateTime::parse_from_rfc3339(at).unwrap());
         assert_eq!(instant(&row["JudgedReadUntil"]), instant(&described["judged_read_until"]));
-        let coverage = row["OutputCoverage"].as_str().map(|text| serde_json::from_str::<Value>(text).unwrap());
-        assert_eq!(coverage.as_ref().unwrap_or(&Value::Null), &described["output_coverage"]);
+        assert_eq!(instant(&row["RecordedAt"]), instant(&described["recorded_at"]));
+        let list = |column: &str| row[column].as_str().map(|text| serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(list("OutputCoverage").unwrap_or_default(), described["output_coverage"]);
+        assert_eq!(list("Analyzer").unwrap_or_default(), described["analyzer"]);
         let is_analysis = row["SourceName"] == DERIVED_DIAGNOSIS_SOURCE;
+        let conclusive = is_analysis.then(|| {
+            let description: DerivedDiagnosisDescription = serde_json::from_value(described.clone()).unwrap();
+            json!(description.finding_evaluations.conclusive_checks(description.left_out.as_ref()))
+        });
+        assert_eq!(list("ConclusiveChecks"), conclusive, "a view decides by it whether an older finding is gone");
         assert_eq!(!row["JudgedSourceId"].is_null(), is_analysis, "a read of a database judges nothing");
     }
 }

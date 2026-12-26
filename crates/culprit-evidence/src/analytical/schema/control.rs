@@ -60,6 +60,11 @@ columns! {
         judged_source_id => "JudgedSourceId": optional String,
         judged_read_until => "JudgedReadUntil": optional Timestamp,
         output_coverage => "OutputCoverage": optional JsonContainer,
+        analysis_id => "AnalysisId": optional String,
+        recorded_at => "RecordedAt": optional Timestamp,
+        analyzer => "Analyzer": optional JsonContainer,
+        rules_version => "RulesVersion": optional String,
+        conclusive_checks => "ConclusiveChecks": optional JsonContainer,
     }
 }
 

@@ -129,6 +129,11 @@ pub fn input_in<'a, D: EvidenceDomain>(
         judged_source_id: analysis.judged_source_id,
         judged_read_until: analysis.judged_read_until,
         output_coverage: analysis.output_coverage,
+        analysis_id: analysis.analysis_id,
+        recorded_at: analysis.recorded_at,
+        analyzer: analysis.analyzer,
+        rules_version: analysis.rules_version,
+        conclusive_checks: analysis.conclusive_checks,
     }
     .append_to(&mut output)?;
     Ok(output)
