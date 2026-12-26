@@ -21,7 +21,6 @@ pub struct DiagnosticUpdate<Episode, Intent> {
 pub enum RetainedRoute<'a> {
     PairedActivity(&'a DiagnosticCaptureRef),
     AttachContext,
-    QualifyQuestions,
 }
 
 /// A question can need every row of a poll, and not only the row that it is about.

@@ -34,6 +34,7 @@ mod canonical_positions;
 mod client_waits;
 mod compiler_admission;
 mod current_request_work;
+mod further_questions;
 mod investigations;
 mod limits;
 mod log_rate;

@@ -18,11 +18,9 @@ impl MssqlFocusFact for crate::facts::MssqlFact {
             Self::FocusedPageWaitScope { .. } => {
                 Some(FocusedAnalysis::database(page).with_shared_owner().with_retained(RetainedRoute::AttachContext))
             }
-            Self::FocusedCompilationAdmissionScope { .. } => Some(
-                FocusedAnalysis::database(compilation)
-                    .with_shared_owner()
-                    .with_retained(RetainedRoute::QualifyQuestions),
-            ),
+            Self::FocusedCompilationAdmissionScope { .. } => {
+                Some(FocusedAnalysis::database(compilation).with_shared_owner())
+            }
             Self::PageWaitTargetsScope { original_activity: Some(activity), .. } => {
                 Some(FocusedAnalysis::database(tasks).with_retained(RetainedRoute::PairedActivity(activity)))
             }

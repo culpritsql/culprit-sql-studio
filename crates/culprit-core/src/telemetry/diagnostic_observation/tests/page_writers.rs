@@ -198,6 +198,16 @@ fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
     }
 }
 
+/// The incident with the page that was found, and then with those who may have written it.
+pub(super) fn answered() -> (DiagnosticEpisode, DiagnosticEpisode) {
+    let scenario = scenario(2);
+    let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
+    let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row) }];
+    let page = &scenario.mapped.checkpoint;
+    let writers = analyze_diagnostic_page_writers(&source, &input, &rows, page, "2020-01-01T00:04:00Z", None).unwrap();
+    (page.episodes[0].clone(), writers.checkpoint.episodes[0].clone())
+}
+
 fn frame_evidence(baseline: &Baseline, read_complete: bool) -> ActivityFrameEvidence<'_> {
     let rows = baseline
         .2

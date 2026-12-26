@@ -62,13 +62,16 @@ pub(super) fn qualify_questions(
         }
         return source_read::qualify(input, assignment, update);
     }
-    if let Some(route) = input.source.retained_diagnostic_route()
-        && let Some(result) = super::pages::qualify(route, input, assignment, update)
-    {
-        return result;
-    }
-    if input.source.observation.current_request_work_result().is_some() {
-        return source_read::qualify(input, assignment, update);
+    let is_own = input.source.own_scope().is_some();
+    let mut refused = match input.source.retained_diagnostic_route() {
+        Some(route) => super::pages::qualify(route, input, assignment, update)?,
+        None => BTreeSet::new(),
+    };
+    // Whatever an answer found can call for one of the reads that are kept with the incident. The rules for these decide,
+    // and not which question it was.
+    if is_own || input.source.observation.current_request_work_result().is_some() {
+        refused.extend(source_read::qualify(input, assignment, update)?);
+        return Ok(refused);
     }
     let Some(recipes) = &assignment.recipes else {
         return if input.source.observation.activity().is_some() {

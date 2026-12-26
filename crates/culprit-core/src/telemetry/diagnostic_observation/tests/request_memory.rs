@@ -184,6 +184,17 @@ fn captured(
     (source, input, rows)
 }
 
+/// The incident with the grant that its request waited for.
+pub(super) fn answered() -> DiagnosticEpisode {
+    let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
+    let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
+    let records = grant_records(&rows);
+    let rows = super::original_rows(&rows, &records);
+    let update =
+        analyze_diagnostic_memory(&source, &input, &rows, &observed.checkpoint, "2020-01-01T01:00:00Z", None).unwrap();
+    update.checkpoint.episodes[0].clone()
+}
+
 fn grant_records(rows: &[(DiagnosticEvidenceRef, ExecutionGrantObservation)]) -> Vec<TelemetryRecord> {
     rows.iter().map(|(_, grant)| grant_record(grant)).collect()
 }

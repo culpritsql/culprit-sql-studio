@@ -5,7 +5,7 @@ use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate, DiagnosticOriginalRow,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation, SourceReadQuestion,
     StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders, observe_diagnostic_activity,
     observe_diagnostic_page_tasks,
 };
@@ -539,6 +539,10 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
                 &[crate::telemetry::DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
             )
             .unwrap();
+        assert!(episode.leads_on_from().is_none(), "the holder is the last question about a task");
+        for read in SourceReadQuestion::all() {
+            assert!(episode.source_read_focus(read).unwrap().is_none(), "{read:?}");
+        }
         let mut wrong = episode.clone();
         wrong.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
             observation: reference,

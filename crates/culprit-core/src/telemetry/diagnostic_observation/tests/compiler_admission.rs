@@ -1,9 +1,9 @@
 use super::{
     ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload,
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticFocus,
-    DiagnosticLifecycle, ExportedRecord, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, limits::resource_waiters, observe,
-    request_memory,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticLifecycle, ExportedRecord, NativeIdentity, SnapshotDataset, SourceContinuity,
+    SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
+    limits::resource_waiters, observe, request_memory,
 };
 use crate::telemetry::EngineDiagnosis;
 use crate::telemetry::EngineFocus;
@@ -127,6 +127,17 @@ fn captured(
         })
         .collect();
     (source, input, rows)
+}
+
+/// The incident with the gateways that its request waited for.
+pub(super) fn answered() -> DiagnosticEpisode {
+    let (checkpoint, focus) = question();
+    let (source, input, rows) = captured(focus, true);
+    let records = super::operational_records(&rows);
+    let rows = super::original_rows(&rows, &records);
+    let at = "2020-01-01T00:03:00Z";
+    let update = analyze_diagnostic_compilation_admission(&source, &input, &rows, &checkpoint, at, None).unwrap();
+    update.checkpoint.episodes[0].clone()
 }
 
 #[test]

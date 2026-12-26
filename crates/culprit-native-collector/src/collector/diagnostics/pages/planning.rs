@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::diagnostics::planning::{declared_issue, reason_after_poll, rebuild_revisions, source_read};
+use crate::collector::diagnostics::planning::{declared_issue, reason_after_poll, rebuild_revisions};
 use culprit_core::telemetry::PageWaitWriterFocus;
 use culprit_model::locate_error;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
@@ -13,15 +13,11 @@ pub(in crate::collector::diagnostics) fn qualify(
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
-) -> Option<Result<BTreeSet<DiagnosisRefusal>>> {
+) -> Result<BTreeSet<DiagnosisRefusal>> {
+    let Some(recipes) = assignment.recipes.as_deref() else { return Ok(BTreeSet::new()) };
     match route {
-        RetainedRoute::QualifyQuestions => Some(source_read::qualify(input, assignment, update)),
-        RetainedRoute::AttachContext => {
-            Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
-        }
-        RetainedRoute::PairedActivity(_) => {
-            Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update))
-        }
+        RetainedRoute::AttachContext => qualify_writer_question(input, assignment, recipes, update),
+        RetainedRoute::PairedActivity(_) => qualify_task_questions(input, assignment, recipes, update),
     }
 }
 
