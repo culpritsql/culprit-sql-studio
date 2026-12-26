@@ -43,6 +43,9 @@ This version is about one question: something is wrong with a database, so who i
 - **One query for the warehouse.** `PilotAnswers` returns the incidents and findings of a database and a time, the worst first, with the SQL and who is responsible. An alert can print `SeenFrom`, the time since when an incident goes on.
 - **Each cause once.** The findings list has one row for a cause, not one for every hour in which it was found again.
 - **The time at which it happened.** An answer about an hour is found under that hour, even if the collector read it much later. Until now, it was found only under the time of the read. If the server's time isn't known, the answer says so.
+- **Alerts after an outage.** The alerts of the warehouse go by when something arrived, and no longer by when it happened. What an outage held back is told when it arrives, with the time it is about, and an incident that is over by then says so. The ten worst come one by one, with the number of the others. Analyzing a read again raises nothing.
+- **Late reads.** The status, the fleet view and the alarm know how often each source is read. An alarm now means that a read is late by its own rhythm, and it names the source. Until now, a database with an hourly read looked late most of the time.
+- **Large archives.** The status and the fleet view of the warehouse take a fraction of the time that they took.
 
 ### Fixes
 
@@ -60,7 +63,7 @@ This version is about one question: something is wrong with a database, so who i
 ### Before upgrading
 
 - **Drain every collector before you change the warehouse.** Start each one that writes to this warehouse with the old version and `--delivery-only`, and wait until nothing is pending. The old version can't deliver after the change, and the new one can't read what the old one still has. [Move a collector to 0.7.4](https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md#move-a-collector-to-074) has the steps and commands.
-- **Then update the warehouse.** Four tables change, and the functions and views have to be replaced. The collector sends nothing until all of it is there. Generate your query helpers again as well. After that they show only what 0.7.4 writes; older rows stay in the tables.
+- **Then update the warehouse.** Six tables change, and the functions and views have to be replaced. The collector sends nothing until all of it is there. Generate your query helpers again as well, and import the Grafana alerts again. After that they show only what 0.7.4 writes; older rows stay in the tables.
 - **Changed columns.** `AffectedQueries`, `CulpritQueries`, `CandidateQueries`, `Mechanism` and `Caller` of incidents and `OriginalQuery` and `EstablishedCause` of findings are no longer filled. Use `Participants`, `ResponsibleParts`, `Headline` and `Sql` in your own queries and dashboards.
 - **Collector.** Start it with an unused `persistence.generation` and a fresh recovery prefix. An incident that is open at that time starts as a new one.
 - **Saved work.** This version can't open scans, captures or collector state from earlier versions. Scan again after the upgrade.
