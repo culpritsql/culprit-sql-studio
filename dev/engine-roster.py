@@ -49,6 +49,7 @@ class Knowledge:
     datasets: Datasets | None
     histories: bool
     signal: str | None
+    gauge: str | None
 
 
 @dataclass(frozen=True)
@@ -129,13 +130,13 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
-    prepared, signal = row.get("prepared"), row.get("signal")
+    prepared, signal, gauge = row.get("prepared"), row.get("signal"), row.get("gauge")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
-    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal)):
+    for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge)):
         if field in row and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
     for field in ("over", "answers"):
@@ -152,7 +153,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
-                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal)
+                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge)
 
 
 def parse_owner(row: object) -> Owner:
@@ -1153,6 +1154,60 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def gauges() -> list[str]:
+        """The numbers of each engine's replication that grow while a replica falls behind. What they mean is its owner's."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.gauge}")
+                  for owner in owners if owner.knowledge.gauge]
+        shared, own = "::culprit_protocol::replication_pressure::ReplicationMeasurement", "::culprit_check_kit::replication::OwnGauge"
+        words = "::culprit_model::i18n"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {call.replace('{variant}', variant)}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+
+        return [
+            "",
+            "/// Declare the closed union of the numbers with which an engine shows that a replica falls behind.",
+            "#[macro_export]",
+            "macro_rules! engine_gauges {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident found in $families:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in having),
+            "        }",
+            "",
+            f"        impl {shared} for $union {{",
+            *answer("accepts_identity(self, identity: &::culprit_protocol::NativeRecordIdentity) -> bool", f"{shared}::accepts_identity(own, identity)"),
+            *answer("accepts_empty_subject(self) -> bool", f"{shared}::accepts_empty_subject(own)"),
+            *answer("minimum_growth(self) -> u64", f"{shared}::minimum_growth(own)"),
+            *answer(f"change(self, subject: &str, before: u64, after: u64) -> {words}::Message", f"{shared}::change(own, subject, before, after)"),
+            *answer(f"verification(self) -> {words}::Message", f"{shared}::verification(own)"),
+            *answer("responsible(self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility", f"{shared}::responsible(own)"),
+            "        }",
+            "",
+            f"        impl {own} for $union {{",
+            "            type Family = $families;",
+            "",
+            *answer("incident_family(self) -> $families", f"$families::{{variant}}({own}::incident_family(own))"),
+            *answer("incident_limit(self) -> ::culprit_check_kit::incident_limit::IncidentLimit", f"{own}::incident_limit(own)"),
+            *answer(f"typed_value(self, value: u64) -> {words}::MessageValue", f"{own}::typed_value(own, value)"),
+            "            fn of_channel(measurement: &::culprit_check_kit::replication::ChannelMeasurement) -> Option<(Self, u64)> {",
+            *(f"                if let Some((own, value)) = <{path} as {own}>::of_channel(measurement) {{ return Some((Self::{variant}(own), value)) }}" for variant, path in having),
+            "                None",
+            "            }",
+            "        }",
+            *(line for variant, path in having for line in (
+                "",
+                f"        impl From<{path}> for $union {{",
+                f"            fn from(own: {path}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+            )),
+            "    };",
+            "}",
+        ]
+
     arm(EVERY, owners, False)
     for group, doc in manifest.answer_groups.items():
         lines.append(f"    // {doc}")
@@ -1182,6 +1237,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
     lines.extend(captures())
     if any(owner.knowledge.signal for owner in owners):
         lines.extend(signals())
+    if any(owner.knowledge.gauge for owner in owners):
+        lines.extend(gauges())
     return "\n".join([*lines, ""])
 
 

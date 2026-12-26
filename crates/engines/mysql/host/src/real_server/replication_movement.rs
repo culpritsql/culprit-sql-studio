@@ -5,10 +5,10 @@ use super::{
     retained,
 };
 use culprit_admission::SourceGate;
-use culprit_core::telemetry::MysqlReplicationGauge;
 use culprit_core::telemetry::*;
 use culprit_model::time::SourceContinuity;
 use culprit_mysql_knowledge::reads::Flavor;
+use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_mysql_provider::native_test_support as support;
 use culprit_native_collector::collector::capture::collect_once;
 use culprit_protocol::replication_pressure::ReplicationSource;

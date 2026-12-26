@@ -1,7 +1,6 @@
 use super::ReplicationGauge;
 use crate::telemetry::{CollectionDescription, ReplicationFact, ReplicationObservation};
-use crate::telemetry::{MysqlReplicationGauge, PostgresReplicationGauge};
-use culprit_check_kit::replication::{ChannelMeasurement, ChannelObservation};
+use culprit_check_kit::replication::{ChannelObservation, OwnGauge};
 use culprit_model::ObservationBounds;
 use culprit_model::native_counters::CounterNature;
 use culprit_protocol::replication_pressure::ReplicationGaugeSample;
@@ -46,14 +45,6 @@ pub(super) fn sample(
         bounds,
         gauge: &gauge,
     })?;
-    let (gauge, value) = match reading.measurement {
-        ChannelMeasurement::RetainedWalBytes(value) => {
-            (ReplicationGauge::Postgres(PostgresReplicationGauge::RetainedWal), value)
-        }
-        ChannelMeasurement::SenderReplayBytes(value) => {
-            (ReplicationGauge::Postgres(PostgresReplicationGauge::SenderReplayBytes), value)
-        }
-        ChannelMeasurement::LagSeconds(value) => (ReplicationGauge::Mysql(MysqlReplicationGauge::ChannelLag), value),
-    };
+    let (gauge, value) = ReplicationGauge::of_channel(&reading.measurement)?;
     Some(ReplicationGaugeSample { gauge, value, binding: reading.binding, subject: reading.subject })
 }

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::telemetry::StorageWaitObservation;
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
+use culprit_check_kit::replication::OwnGauge;
 use culprit_model::MeasurementScope;
 use culprit_mssql::diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily};
 use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
@@ -129,7 +130,7 @@ impl ProviderIncident {
             Self::Mysql(incident) => ProviderIncidentSource::Mysql(incident.family()),
             Self::Mssql(incident) => ProviderIncidentSource::Mssql(incident.family()),
             Self::Yugabyte(_) => ProviderIncidentSource::YsqlOperational,
-            Self::ReplicationPressure { trigger } => trigger.gauge.incident_source(),
+            Self::ReplicationPressure { trigger } => trigger.gauge.incident_family(),
         }
     }
 

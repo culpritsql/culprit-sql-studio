@@ -224,7 +224,7 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual("None::<::std::convert::Infallible>" in place, owner.knowledge.datasets is None, owner.tag)
 
     def test_only_an_engine_with_a_signal_of_its_own_has_a_place_among_them(self):
-        signals = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_signals")[1]
+        signals = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_signals")[1].split("macro_rules!")[0]
         having = {owner.variant: owner.knowledge.signal for owner in self.manifest.owners if owner.knowledge.signal}
         self.assertTrue(having)
         for owner in self.manifest.owners:
@@ -291,6 +291,15 @@ class EngineRosterTests(unittest.TestCase):
             row["knowledge"]["histories"] = False
         self.assertNotIn("engine_histories", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
+    def test_every_engine_with_a_gauge_answers_for_it(self):
+        text = roster.render_knowledge_union(self.manifest)
+        gauges = text.split("macro_rules! engine_gauges")[1].split("macro_rules!")[0]
+        for owner in self.manifest.owners:
+            path = f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.gauge}"
+            self.assertEqual(f"{owner.variant}({path})," in gauges, owner.knowledge.gauge is not None, owner.tag)
+            channel = f"if let Some((own, value)) = <{path} as ::culprit_check_kit::replication::OwnGauge>::of_channel"
+            self.assertEqual(gauges.count(channel), 1 if owner.knowledge.gauge else 0, owner.tag)
+
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (
             ({"package": "culprit-core"}, "must name the engine's own package"),
@@ -304,6 +313,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"datasets": {"dataset": "dataset::MssqlDataset"}}, "datasets must be the paths of two Rust types"),
             ({"histories": 2}, "histories must say whether"),
             ({"signal": "signal()"}, "must be the path of a Rust type"),
+            ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),
             ({"limit": 5}, "knowledge must declare"),
         )
         for change, message in cases:

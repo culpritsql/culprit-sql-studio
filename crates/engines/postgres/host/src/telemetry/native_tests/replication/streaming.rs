@@ -1,8 +1,8 @@
 use super::support::*;
-use culprit_core::telemetry::PostgresReplicationGauge;
 use culprit_core::telemetry::*;
 use culprit_model::resources::ReplicaRole;
 use culprit_model::{native_counters::counter_number, replication::NativeReplicationSample};
+use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
 use culprit_protocol::replication_pressure::ReplicationSource;
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, time::Duration};

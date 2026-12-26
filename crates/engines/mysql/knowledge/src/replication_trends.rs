@@ -1,11 +1,15 @@
 //! Native replication gauges and their original measurement bindings.
 use crate::{capture_dataset::MysqlCaptureDataset, resource_discovery::InstanceRead};
-use culprit_check_kit::incident_limit::IncidentLimit;
+use culprit_check_kit::{
+    incident_limit::IncidentLimit,
+    replication::{ChannelMeasurement, OwnGauge},
+};
 use culprit_model::Counter;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
 use culprit_protocol::DatasetFields;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::replication_pressure::ReplicationMeasurement;
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
     StateSnapshotDescription,
@@ -50,57 +54,33 @@ pub enum MysqlReplicationGauge {
     GaleraSendQueue,
 }
 
-impl MysqlReplicationGauge {
-    pub fn incident_limit(self) -> IncidentLimit {
-        match self {
-            Self::ChannelLag
-            | Self::CertificationQueue
-            | Self::ApplierQueue
-            | Self::GaleraReceiveQueue
-            | Self::GaleraSendQueue => IncidentLimit::Decided("it grew in three reads in a row"),
-        }
-    }
-
-    pub fn incident_family(self) -> incidents::MysqlIncidentFamily {
-        match self {
-            Self::ChannelLag => incidents::MysqlIncidentFamily::Channels,
-            Self::CertificationQueue | Self::ApplierQueue => incidents::MysqlIncidentFamily::Group,
-            Self::GaleraReceiveQueue | Self::GaleraSendQueue => incidents::MysqlIncidentFamily::Galera,
+impl ReplicationMeasurement for MysqlReplicationGauge {
+    fn accepts_identity(self, key: &NativeRecordIdentity) -> bool {
+        match (self, key) {
+            (Self::ChannelLag, NativeRecordIdentity::Replication { source, .. }) => source == CHANNEL_SOURCE,
+            (Self::CertificationQueue | Self::ApplierQueue, NativeRecordIdentity::Operational { source, .. }) => {
+                source == MYSQL_GROUP_STATISTICS_SOURCE
+            }
+            (Self::GaleraReceiveQueue | Self::GaleraSendQueue, NativeRecordIdentity::Operational { source, .. }) => {
+                source == MARIADB_GALERA_SOURCE
+            }
+            _ => false,
         }
     }
 
     /// The default channel has an explicitly empty name.
-    pub fn accepts_empty_subject(self) -> bool {
+    fn accepts_empty_subject(self) -> bool {
         self == Self::ChannelLag
     }
 
-    pub fn minimum_growth(self) -> u64 {
+    fn minimum_growth(self) -> u64 {
         match self {
             Self::ChannelLag => 30,
             Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => 100,
         }
     }
 
-    pub fn verification(self) -> Message {
-        match self {
-            Self::ChannelLag => culprit_model::message!("incident.trend.channel.verify"),
-            Self::CertificationQueue | Self::ApplierQueue => culprit_model::message!("incident.trend.group.verify"),
-            Self::GaleraReceiveQueue | Self::GaleraSendQueue => culprit_model::message!("incident.trend.galera.verify"),
-        }
-    }
-
-    /// Who or what can hold up the replica, and what shows that.
-    pub fn responsible(self) -> Responsibility {
-        match self {
-            Self::ChannelLag
-            | Self::CertificationQueue
-            | Self::ApplierQueue
-            | Self::GaleraReceiveQueue
-            | Self::GaleraSendQueue => culprit_check_kit::who::REPLICA,
-        }
-    }
-
-    pub fn change(self, subject: &str, before: u64, after: u64) -> Message {
+    fn change(self, subject: &str, before: u64, after: u64) -> Message {
         let before = self.typed_value(before);
         let after = self.typed_value(after);
         match self {
@@ -127,7 +107,48 @@ impl MysqlReplicationGauge {
         }
     }
 
-    pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
+    fn verification(self) -> Message {
+        match self {
+            Self::ChannelLag => culprit_model::message!("incident.trend.channel.verify"),
+            Self::CertificationQueue | Self::ApplierQueue => culprit_model::message!("incident.trend.group.verify"),
+            Self::GaleraReceiveQueue | Self::GaleraSendQueue => culprit_model::message!("incident.trend.galera.verify"),
+        }
+    }
+
+    /// Who or what can hold up the replica, and what shows that.
+    fn responsible(self) -> Responsibility {
+        match self {
+            Self::ChannelLag
+            | Self::CertificationQueue
+            | Self::ApplierQueue
+            | Self::GaleraReceiveQueue
+            | Self::GaleraSendQueue => culprit_check_kit::who::REPLICA,
+        }
+    }
+}
+
+impl OwnGauge for MysqlReplicationGauge {
+    type Family = incidents::MysqlIncidentFamily;
+
+    fn incident_family(self) -> incidents::MysqlIncidentFamily {
+        match self {
+            Self::ChannelLag => incidents::MysqlIncidentFamily::Channels,
+            Self::CertificationQueue | Self::ApplierQueue => incidents::MysqlIncidentFamily::Group,
+            Self::GaleraReceiveQueue | Self::GaleraSendQueue => incidents::MysqlIncidentFamily::Galera,
+        }
+    }
+
+    fn incident_limit(self) -> IncidentLimit {
+        match self {
+            Self::ChannelLag
+            | Self::CertificationQueue
+            | Self::ApplierQueue
+            | Self::GaleraReceiveQueue
+            | Self::GaleraSendQueue => IncidentLimit::Decided("it grew in three reads in a row"),
+        }
+    }
+
+    fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
         match self {
             Self::ChannelLag => culprit_model::i18n::MessageValue::Duration(value as f64 * 1000.),
             Self::CertificationQueue | Self::ApplierQueue | Self::GaleraReceiveQueue | Self::GaleraSendQueue => {
@@ -136,16 +157,10 @@ impl MysqlReplicationGauge {
         }
     }
 
-    pub fn accepts_identity(self, key: &NativeRecordIdentity) -> bool {
-        match (self, key) {
-            (Self::ChannelLag, NativeRecordIdentity::Replication { source, .. }) => source == CHANNEL_SOURCE,
-            (Self::CertificationQueue | Self::ApplierQueue, NativeRecordIdentity::Operational { source, .. }) => {
-                source == MYSQL_GROUP_STATISTICS_SOURCE
-            }
-            (Self::GaleraReceiveQueue | Self::GaleraSendQueue, NativeRecordIdentity::Operational { source, .. }) => {
-                source == MARIADB_GALERA_SOURCE
-            }
-            _ => false,
+    fn of_channel(measurement: &ChannelMeasurement) -> Option<(Self, u64)> {
+        match *measurement {
+            ChannelMeasurement::LagSeconds(seconds) => Some((Self::ChannelLag, seconds)),
+            ChannelMeasurement::RetainedWalBytes(_) | ChannelMeasurement::SenderReplayBytes(_) => None,
         }
     }
 }

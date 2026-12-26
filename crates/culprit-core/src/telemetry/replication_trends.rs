@@ -4,70 +4,22 @@ use super::{
     TelemetryRecord,
 };
 use crate::telemetry::{ProviderIncidentSource, counter_history::CounterReadings};
-use culprit_check_kit::incident_limit::IncidentLimit;
-pub use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
-use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
-pub use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::replication_pressure::{
     ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
 };
-use culprit_protocol::{
-    NativeReadContext, NativeRecordIdentity, TelemetryStream, replication_pressure::ReplicationMeasurement,
-};
+use culprit_protocol::{NativeReadContext, TelemetryStream};
 mod channels;
 mod member_history;
 pub(in crate::telemetry) use member_history::member_readings;
 pub type ReplicationPressureTrigger =
     culprit_protocol::replication_pressure::ReplicationPressureTrigger<ReplicationGauge>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[ts(export)]
-#[serde(untagged)]
-#[derive(culprit_model::EngineOwners)]
-pub enum ReplicationGauge {
-    Postgres(PostgresReplicationGauge),
-    Mysql(MysqlReplicationGauge),
-}
-macro_rules! ask_its_owner {
-    ($gauge:expr, $native:ident => $answer:expr) => {
-        match $gauge {
-            ReplicationGauge::Postgres($native) => $answer,
-            ReplicationGauge::Mysql($native) => $answer,
-        }
-    };
-}
-
-impl ReplicationGauge {
-    /// How far behind is worth an incident, as its owner says it.
-    pub(in crate::telemetry) fn incident_limit(self) -> IncidentLimit {
-        ask_its_owner!(self, gauge => gauge.incident_limit())
-    }
-}
-impl ReplicationMeasurement for ReplicationGauge {
-    fn accepts_identity(self, identity: &NativeRecordIdentity) -> bool {
-        ask_its_owner!(self, gauge => gauge.accepts_identity(identity))
-    }
-    fn accepts_empty_subject(self) -> bool {
-        matches!(self, Self::Mysql(gauge) if gauge.accepts_empty_subject())
-    }
-    fn minimum_growth(self) -> u64 {
-        ask_its_owner!(self, gauge => gauge.minimum_growth())
-    }
-    fn verification(self) -> culprit_model::i18n::Message {
-        ask_its_owner!(self, gauge => gauge.verification())
-    }
-    fn responsible(self) -> Responsibility {
-        ask_its_owner!(self, gauge => gauge.responsible())
-    }
-    fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
-        ask_its_owner!(self, gauge => gauge.change(subject, before, after))
-    }
-}
-impl ReplicationGauge {
-    pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
-        ask_its_owner!(self, gauge => gauge.typed_value(value))
-    }
+culprit_knowledge_roster::engine_gauges! {
+    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    #[ts(export)]
+    #[serde(untagged)]
+    #[derive(culprit_model::EngineOwners)]
+    pub enum ReplicationGauge found in ProviderIncidentSource
 }
 
 impl ReplicationSource for CollectionDescription {
@@ -130,7 +82,7 @@ impl ReplicationSource for CollectionDescription {
                         .into_iter()
                         .map(|sample| ReplicationGaugeSample {
                             binding: sample.binding,
-                            gauge: ReplicationGauge::Mysql(sample.gauge),
+                            gauge: sample.gauge.into(),
                             subject: sample.subject,
                             value: sample.value,
                         })
@@ -149,14 +101,5 @@ impl ReplicationMemberSource for CollectionDescription {
         rows: &[culprit_protocol::DiagnosticOriginalRow<'_, TelemetryRecord>],
     ) -> Option<Self::LocalCounters> {
         member_readings(self, rows)
-    }
-}
-
-impl ReplicationGauge {
-    pub fn incident_source(self) -> ProviderIncidentSource {
-        match self {
-            Self::Postgres(_) => ProviderIncidentSource::Postgres(PostgresIncidentFamily::Slots),
-            Self::Mysql(gauge) => ProviderIncidentSource::Mysql(gauge.incident_family()),
-        }
     }
 }

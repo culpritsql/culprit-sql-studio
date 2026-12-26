@@ -1,14 +1,15 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MysqlReplicationGauge;
 use culprit_model::Counter;
 use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
+use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_protocol::{
     counter_history::HistoryBoundary,
     replication_pressure::{
-        ReplicationReadings, ReplicationSource, replication_history, replication_scope_complete, replication_series,
+        ReplicationMeasurement, ReplicationReadings, ReplicationSource, replication_history,
+        replication_scope_complete, replication_series,
     },
 };
 

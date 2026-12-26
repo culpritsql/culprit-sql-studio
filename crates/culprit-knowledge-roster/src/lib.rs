@@ -774,3 +774,67 @@ macro_rules! engine_signals {
         }
     };
 }
+
+/// Declare the closed union of the numbers with which an engine shows that a replica falls behind.
+#[macro_export]
+macro_rules! engine_gauges {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident found in $families:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Postgres($crate::postgres::replication::PostgresReplicationGauge),
+            Mysql($crate::mysql::replication_trends::MysqlReplicationGauge),
+        }
+
+        impl ::culprit_protocol::replication_pressure::ReplicationMeasurement for $union {
+            fn accepts_identity(self, identity: &::culprit_protocol::NativeRecordIdentity) -> bool {
+                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_identity(own, identity), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_identity(own, identity), }
+            }
+            fn accepts_empty_subject(self) -> bool {
+                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_empty_subject(own), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::accepts_empty_subject(own), }
+            }
+            fn minimum_growth(self) -> u64 {
+                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::minimum_growth(own), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::minimum_growth(own), }
+            }
+            fn change(self, subject: &str, before: u64, after: u64) -> ::culprit_model::i18n::Message {
+                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::change(own, subject, before, after), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::change(own, subject, before, after), }
+            }
+            fn verification(self) -> ::culprit_model::i18n::Message {
+                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::verification(own), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::verification(own), }
+            }
+            fn responsible(self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+                match self { Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::responsible(own), Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::responsible(own), }
+            }
+        }
+
+        impl ::culprit_check_kit::replication::OwnGauge for $union {
+            type Family = $families;
+
+            fn incident_family(self) -> $families {
+                match self { Self::Postgres(own) => $families::Postgres(::culprit_check_kit::replication::OwnGauge::incident_family(own)), Self::Mysql(own) => $families::Mysql(::culprit_check_kit::replication::OwnGauge::incident_family(own)), }
+            }
+            fn incident_limit(self) -> ::culprit_check_kit::incident_limit::IncidentLimit {
+                match self { Self::Postgres(own) => ::culprit_check_kit::replication::OwnGauge::incident_limit(own), Self::Mysql(own) => ::culprit_check_kit::replication::OwnGauge::incident_limit(own), }
+            }
+            fn typed_value(self, value: u64) -> ::culprit_model::i18n::MessageValue {
+                match self { Self::Postgres(own) => ::culprit_check_kit::replication::OwnGauge::typed_value(own, value), Self::Mysql(own) => ::culprit_check_kit::replication::OwnGauge::typed_value(own, value), }
+            }
+            fn of_channel(measurement: &::culprit_check_kit::replication::ChannelMeasurement) -> Option<(Self, u64)> {
+                if let Some((own, value)) = <$crate::postgres::replication::PostgresReplicationGauge as ::culprit_check_kit::replication::OwnGauge>::of_channel(measurement) { return Some((Self::Postgres(own), value)) }
+                if let Some((own, value)) = <$crate::mysql::replication_trends::MysqlReplicationGauge as ::culprit_check_kit::replication::OwnGauge>::of_channel(measurement) { return Some((Self::Mysql(own), value)) }
+                None
+            }
+        }
+
+        impl From<$crate::postgres::replication::PostgresReplicationGauge> for $union {
+            fn from(own: $crate::postgres::replication::PostgresReplicationGauge) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        impl From<$crate::mysql::replication_trends::MysqlReplicationGauge> for $union {
+            fn from(own: $crate::mysql::replication_trends::MysqlReplicationGauge) -> Self {
+                Self::Mysql(own)
+            }
+        }
+    };
+}

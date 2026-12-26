@@ -3,7 +3,6 @@ use crate::capture_fixtures::galera::GaleraCase;
 use crate::capture_fixtures::galera::galera_evidence;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
 use crate::capture_fixtures::group_replication::group_replication_evidence;
-use culprit_core::telemetry::{MysqlReplicationGauge, PostgresReplicationGauge};
 use culprit_model::Counter;
 use culprit_model::resources::REPLICA_BEHIND_BYTES;
 use culprit_model::{
@@ -13,6 +12,8 @@ use culprit_model::{
     replication::NativeReplicationSample,
 };
 use culprit_mysql_knowledge::group_replication::MysqlGroupReplicationPoint;
+use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
+use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
 use culprit_protocol::DiagnosticLifecycle;
 
 fn timestamps(index: u32) -> (String, String) {

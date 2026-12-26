@@ -3,7 +3,10 @@ use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalCondition,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, SourceReadStageState, shared_answer,
 };
-use culprit_check_kit::own_signals::{OwnSignal, SignalName};
+use culprit_check_kit::{
+    own_signals::{OwnSignal, SignalName},
+    replication::OwnGauge,
+};
 use culprit_checks::{
     views::incident_history::{Guidance, NativeLinks, ReportedEpisode},
     work_share::incident,

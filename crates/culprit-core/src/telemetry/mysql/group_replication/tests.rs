@@ -1,5 +1,4 @@
 use super::{CollectionDescription, group_point_fits_source, group_replication_context};
-use crate::telemetry::MysqlReplicationGauge;
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ReplicationGauge,
@@ -16,6 +15,7 @@ use culprit_mysql_knowledge::group_replication::{
 use culprit_mysql_knowledge::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
+use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_protocol::replication_pressure::ReplicationSource;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MysqlGroupReplicationPoint {
