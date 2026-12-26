@@ -230,12 +230,17 @@ pub struct RecordedReplicationMember<'a> {
 }
 
 enum ReplicationMemberPoint<'a> {
-    Group { point: &'a MysqlGroupReplicationPoint, local_statistics: bool },
+    Group { point: &'a MysqlGroupReplicationPoint, local_statistics: bool, members: Option<u32> },
     Galera(&'a MariadbGaleraPoint),
 }
 
 pub enum ReplicationMemberFailure<'a> {
-    Group { member: &'a str, failure: GroupMemberFailure },
+    /// `members` is how many the whole list has, with this one. `None` if the read doesn't have all of it.
+    Group {
+        member: &'a str,
+        failure: GroupMemberFailure,
+        members: Option<u32>,
+    },
     Galera(GaleraFailure),
 }
 
@@ -292,6 +297,14 @@ impl ReplicationCaptureScope<'_> {
             && point.fits_capture(metadata, &context.observed_from, &context.observed_until)
     }
 
+    /// How many members the group has, whatever their state is. A server that left its group only lists itself, and
+    /// that says nothing about the group.
+    fn listed_members(&self) -> Option<u32> {
+        let Self::Group(_, coverage) = self else { return None };
+        let list = coverage.iter().find(|read| read.source == crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE)?;
+        (list.fully_observed() && list.records > 1).then_some(list.records)
+    }
+
     pub fn accepts_galera_point(&self, context: &NativeReadContext, point: &MariadbGaleraPoint) -> bool {
         let Self::Galera(metadata, coverage) = self else { return false };
         point.matches_capture(context, metadata, coverage)
@@ -311,6 +324,7 @@ impl ReplicationCaptureScope<'_> {
                         (CollectionTarget::Shared(observer), MysqlGroupReplicationPoint::Statistics(stats))
                             if observer.native.id == stats.member_id
                                 && observer.namespace.qualifiers.get("server_uuid") == Some(&stats.member_id)),
+                members: self.listed_members(),
             },
             canonical_key: point.key().as_deref().is_ok_and(|expected| key == expected),
         })
@@ -352,6 +366,7 @@ impl<'a> RecordedReplicationMember<'a> {
             ReplicationMemberPoint::Group {
                 point: MysqlGroupReplicationPoint::Statistics(stats),
                 local_statistics: true,
+                ..
             } => member_history::group_reading(stats, reference),
             ReplicationMemberPoint::Galera(point) => member_history::galera_reading(point, reference),
             ReplicationMemberPoint::Group { .. } => None,
@@ -363,10 +378,11 @@ impl<'a> RecordedReplicationMember<'a> {
             return None;
         }
         match self.point {
-            ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), .. } => {
+            ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), members, .. } => {
                 Some(ReplicationMemberFailure::Group {
                     member: &member.member_id,
                     failure: incidents::group_failure(member)?,
+                    members,
                 })
             }
             ReplicationMemberPoint::Galera(point) => {

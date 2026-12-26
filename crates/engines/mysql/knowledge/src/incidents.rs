@@ -317,6 +317,14 @@ impl GroupMemberFailure {
     }
 }
 
+/// A group takes out a member that it can't reach for a few seconds, and then no server lists it. A server that left
+/// its group itself doesn't list the others any more.
+pub fn member_left_out(member: &str, members: Option<u32>) -> Vec<Message> {
+    let whole =
+        |members| message!("incident.mysql.group.whole_again", members = MessageValue::Count(f64::from(members)));
+    [message!("incident.mysql.group.left_out", member = member)].into_iter().chain(members.map(whole)).collect()
+}
+
 pub fn group_failure(member: &MysqlGroupMember) -> Option<GroupMemberFailure> {
     match member.state.as_str() {
         "ERROR" => Some(GroupMemberFailure::Error),

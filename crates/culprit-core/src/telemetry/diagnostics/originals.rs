@@ -18,8 +18,8 @@ use culprit_model::{
 };
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{
-    AfterRestart, IncidentRecovery, Moment, OldMoment, OriginalAcquisition, RecoveryInventory, RevisionEpisode,
-    WorkRow, episode_id,
+    AfterRestart, IncidentRecovery, Moment, NativeIncident, OldMoment, OriginalAcquisition, RecoveryInventory,
+    RevisionEpisode, WorkRow, episode_id,
 };
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
@@ -407,14 +407,19 @@ pub(in crate::telemetry) fn scope(source: &CollectionDescription) -> Result<Diag
     scope.is_valid().then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 impl DiagnosticSignal {
-    /// The statement that an engine's incident names.
-    pub fn incident_statement(&self) -> Option<&culprit_model::NativeQueryIdentity> {
+    /// An incident that only its own engine knows.
+    pub(crate) fn native_incident(&self) -> Option<&dyn NativeIncident> {
         match self {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
-                incident.native().statement()
+                Some(incident.native())
             }
             _ => None,
         }
+    }
+
+    /// The statement that an engine's incident names.
+    pub fn incident_statement(&self) -> Option<&culprit_model::NativeQueryIdentity> {
+        self.native_incident()?.statement()
     }
 
     /// What opened the incident of a statement.

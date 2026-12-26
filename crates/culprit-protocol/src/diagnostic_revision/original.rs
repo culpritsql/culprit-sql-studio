@@ -39,6 +39,13 @@ impl OriginalAcquisition {
         Ok(())
     }
 
+    /// The row shows a trouble, which can be another one than before.
+    pub(super) fn observe_trouble(&mut self, reference: &DiagnosticEvidenceRef) {
+        if let Self::Snapshot(inventory) = self {
+            inventory.troubled.insert(reference.native_key.clone());
+        }
+    }
+
     /// The row shows neither a trouble nor that one is over.
     pub(super) fn observe_undecided(&mut self, reference: &DiagnosticEvidenceRef) {
         if let Self::Snapshot(inventory) = self {
@@ -57,6 +64,7 @@ pub struct RecoveryInventory {
     partial: BTreeMap<String, ReadLacks>,
     declared: usize,
     healthy: HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
+    troubled: HashSet<NativeRecordIdentity>,
     /// What still has a row, but none that can tell.
     undecided: HashSet<NativeRecordIdentity>,
     cleared_source: Option<String>,
@@ -84,6 +92,7 @@ impl RecoveryInventory {
             partial,
             declared: snapshot.sources.len(),
             healthy: HashMap::new(),
+            troubled: HashSet::new(),
             undecided: HashSet::new(),
             cleared_source: None,
             server_started_at: snapshot.server_started_at().cloned(),
@@ -126,7 +135,7 @@ impl RecoveryInventory {
             RecoveryBasis::Listed(subject) => self
                 .shown_healthy(input, subject)
                 .unwrap_or_else(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
-            RecoveryBasis::Population { .. } if self.population_recovered(key) => {
+            RecoveryBasis::Population { whole_at, .. } if self.population_recovered(key, whole_at) => {
                 DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }
             }
             _ => return None,
@@ -147,10 +156,14 @@ impl RecoveryInventory {
         })
     }
 
-    fn population_recovered(&self, key: &NativeRecordIdentity) -> bool {
-        self.healthy.contains_key(key)
-            || matches!(key, NativeRecordIdentity::Operational { source, .. }
-                if self.cleared_source.as_ref() == Some(source))
+    fn population_recovered(&self, key: &NativeRecordIdentity, whole_at: Option<u32>) -> bool {
+        if self.healthy.contains_key(key) {
+            return true;
+        }
+        let NativeRecordIdentity::Operational { source, .. } = key else { return false };
+        let of_source = |row: &&NativeRecordIdentity| row.is_operational_from(source);
+        self.cleared_source.as_ref() == Some(source)
+            || whole_at.is_some_and(|whole| self.healthy.keys().filter(of_source).count() >= whole as usize)
     }
 
     /// Without one and the same run of the server, nothing but the time says which of two reads was the later one.
@@ -184,7 +197,9 @@ impl RecoveryInventory {
             return Some(lacks.clone());
         }
         self.complete.get(source)?;
-        let has_row = self.undecided.contains(key) || self.population_recovered(key);
+        let has_row = [&self.undecided, &self.troubled].iter().any(|rows| rows.contains(key))
+            || self.healthy.contains_key(key)
+            || self.cleared_source.as_ref() == Some(source);
         match history.signal.recovery_basis() {
             RecoveryBasis::Compared => is_compared.then_some(ReadLacks::Comparison),
             RecoveryBasis::Population { .. } | RecoveryBasis::Subject(_) | RecoveryBasis::Replication(_) => {
@@ -222,7 +237,7 @@ impl RecoveryInventory {
         }
         let Some(state) = self.complete.get(source) else { return false };
         match (proof, history.signal.recovery_basis()) {
-            (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Population { quiet_for }) => {
+            (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Population { quiet_for, .. }) => {
                 read_afterwards() && (self.until.datetime() - last_seen).to_std().unwrap_or_default() >= quiet_for
             }
             (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Listed(_)) => read_afterwards(),

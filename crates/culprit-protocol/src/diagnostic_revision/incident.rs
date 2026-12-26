@@ -91,6 +91,17 @@ pub trait NativeIncident {
         None
     }
 
+    /// So many healthy rows in its source mean that nothing is missing any more, such as the members of a group.
+    /// Whoever takes the place of what failed has a row of its own. `None` if only the row of the incident counts.
+    fn whole_at(&self) -> Option<u32> {
+        None
+    }
+
+    /// What it means if the server no longer lists the row of this incident. Empty if nobody can say more than that.
+    fn unlisted(&self) -> Vec<Message> {
+        Vec::new()
+    }
+
     /// The statement that it is about. Its record can have others too.
     fn statement(&self) -> Option<&NativeQueryIdentity> {
         None

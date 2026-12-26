@@ -136,6 +136,13 @@ impl NativeIncident for MssqlDiagnosticIncident {
         }
     }
 
+    fn unlisted(&self) -> Vec<Message> {
+        match self {
+            Self::MovementSuspended { .. } => vec![message!("incident.native.ag.left_out")],
+            Self::AgentJobFailed { .. } => Vec::new(),
+        }
+    }
+
     fn trigger(&self) -> Trigger {
         Trigger::Own(self.own_trigger())
     }

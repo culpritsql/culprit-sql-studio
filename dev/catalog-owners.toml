@@ -284,6 +284,7 @@ keys = [
   "evidence.query_spills_cached",
   "evidence.query_spills_counter",
   "evidence.statement_grants_historical",
+  "incident.native.ag.left_out",
   "incident.native.ag.reason",
   "incident.native.agent.failure",
   "model.absence.plan_recovery_unproven",

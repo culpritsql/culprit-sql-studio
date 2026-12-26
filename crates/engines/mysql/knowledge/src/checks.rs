@@ -47,6 +47,8 @@ pub enum ClusterCase {
     PausedOnce(ClusterHealth, f64),
     /// These members of a group aren't online.
     Absent(Vec<GroupMember>),
+    /// All of so many members are online, and the group can't lose one.
+    NoneToSpare(u32),
 }
 
 /// A member that joins a group, or comes back to it, is in this state until it has caught up.
@@ -59,7 +61,7 @@ impl ClusterCase {
             Self::Absent(members) if members.iter().any(|member| member.state != JOINING) => {
                 (Severity::Medium, Actionability::NeedsAttention)
             }
-            Self::PausesNow(..) => (Severity::Low, Actionability::NeedsAttention),
+            Self::PausesNow(..) | Self::NoneToSpare(_) => (Severity::Low, Actionability::NeedsAttention),
             Self::Absent(_) | Self::PausedOnce(..) => (Severity::Low, Actionability::Information),
         }
     }
@@ -69,7 +71,7 @@ impl ClusterCase {
             Self::PausesNow(_, pause) => Some(pause.share),
             Self::PausedOnce(_, share) => Some(*share),
             Self::OutOfService(health) => measured_share(health),
-            Self::Absent(_) => None,
+            Self::Absent(_) | Self::NoneToSpare(_) => None,
         }
     }
 }
@@ -81,7 +83,10 @@ fn measured_share(health: &ClusterHealth) -> Option<f64> {
 
 fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterCase> {
     if let Some(members) = health.absent_members {
-        return (!members.is_empty()).then_some(ClusterCase::Absent(members));
+        return match health.none_to_spare {
+            _ if !members.is_empty() => Some(ClusterCase::Absent(members)),
+            small => small.map(ClusterCase::NoneToSpare),
+        };
     }
     if health.out_of_service() {
         return Some(ClusterCase::OutOfService(health));
@@ -199,6 +204,7 @@ fn cluster_health_words(case: &ClusterCase) -> Words {
             t!("check.cluster_health.impact.flow_control"),
         ),
         ClusterCase::Absent(members) => return absent_words(members),
+        ClusterCase::NoneToSpare(members) => return small_group_words(*members),
     };
     Words {
         title,
@@ -251,6 +257,20 @@ fn absent_words(members: &[GroupMember]) -> Words {
         impact_label: t!("check.cluster_health.impact.absent", n = members.len(), count = &count),
         fix: Some(Fix { summary: t!("check.cluster_health.fix_absent"), sql: None, cost: None }),
         verify: vec![t!("check.cluster_health.verify_absent")],
+        ..Words::default()
+    }
+}
+
+fn small_group_words(members: u32) -> Words {
+    let count = format::count(f64::from(members));
+    let summary =
+        [t!("check.cluster_health.summary.none_to_spare", n = members), t!("check.cluster_health.summary.who_left")];
+    Words {
+        title: t!("check.cluster_health.title.none_to_spare", n = members, count = &count),
+        summary: summary.join(" "),
+        impact_label: t!("check.cluster_health.impact.none_to_spare"),
+        fix: Some(Fix { summary: t!("check.cluster_health.fix_none_to_spare"), sql: None, cost: None }),
+        verify: vec![t!("check.cluster_health.verify_none_to_spare")],
         ..Words::default()
     }
 }

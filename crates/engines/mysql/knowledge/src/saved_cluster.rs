@@ -19,6 +19,12 @@ pub struct Lasting {
     pub unconfirmed: bool,
 }
 
+impl Lasting {
+    pub fn is_too_small(&self) -> bool {
+        self.health.as_ref().is_some_and(|health| health.none_to_spare.is_some())
+    }
+}
+
 pub fn missing_confirmation() -> LocalizedText {
     message!("check.cluster_health.unconfirmed").into()
 }
@@ -58,9 +64,21 @@ pub fn of_group(now: &[&MysqlGroupMember], before: Option<&[&MysqlGroupMember]>)
         .filter(|member| was_absent(member))
         .map(|member| GroupMember { id: member.member_id.clone(), state: member.state.clone() })
         .collect();
-    let unconfirmed = lasting.len() < absent.len();
-    let health = ClusterHealth { absent_members: Some(lasting), ..Default::default() };
+    // A member that isn't online comes first: once it's back, the group may be large enough.
+    let is_small = absent.is_empty() && can_lose(now.len()) == 0;
+    let was_small = before.is_some_and(|before| can_lose(before.len()) == 0);
+    let unconfirmed = lasting.len() < absent.len() || is_small && !was_small;
+    let health = ClusterHealth {
+        absent_members: Some(lasting),
+        none_to_spare: (is_small && was_small).then(|| u32::try_from(now.len()).ok()).flatten(),
+        ..Default::default()
+    };
     Lasting { health: Some(health), unconfirmed }
+}
+
+/// How many members can fail before the others are no majority any more. Then the group takes no more writes.
+fn can_lose(members: usize) -> usize {
+    members.saturating_sub(1) / 2
 }
 
 #[cfg(test)]
@@ -156,9 +174,31 @@ mod tests {
         assert_eq!(judge(&[("a", "ONLINE"), ("b", "ERROR")], None), (nothing.clone(), true));
         assert_eq!(judge(&[("b", "ERROR")], Some(&[("b", "ONLINE")])), (nothing.clone(), true));
         assert_eq!(judge(&[("b", "ERROR")], Some(&[("a", "ERROR")])), (nothing.clone(), true));
-        assert_eq!(judge(&[("b", "ONLINE")], Some(&[("b", "ERROR")])), (nothing.clone(), false));
-        assert_eq!(judge(&[("b", "ONLINE")], None), (nothing, false));
+        let whole = [("a", "ONLINE"), ("b", "ONLINE"), ("c", "ONLINE")];
+        assert_eq!(judge(&whole, Some(&[("b", "ERROR")])), (nothing.clone(), false));
+        assert_eq!(judge(&whole, None), (nothing, false));
         // It counts from the first state that isn't online, and the finding names the present one.
         assert_eq!(judge(&[("b", "ERROR")], Some(&[("b", "UNREACHABLE")])), (vec!["b ERROR".to_owned()], false));
+    }
+
+    /// The others take a member that failed off the list, and then only the size of the group shows it.
+    #[test]
+    fn a_group_that_can_lose_nobody_is_said_after_two_captures() {
+        let judge = |now: &[&str], before: Option<usize>| {
+            let online = |many: usize| vec![member("m", "ONLINE"); many];
+            let (now, before) = (now.iter().map(|state| member("m", state)).collect::<Vec<_>>(), before.map(online));
+            let before: Option<Vec<_>> = before.as_ref().map(|before| before.iter().collect());
+            let found = of_group(&now.iter().collect::<Vec<_>>(), before.as_deref());
+            (found.health.unwrap().none_to_spare, found.unconfirmed)
+        };
+        assert_eq!(judge(&["ONLINE"; 2], Some(2)), (Some(2), false));
+        assert_eq!(judge(&["ONLINE"; 1], Some(2)), (Some(1), false));
+        assert_eq!(judge(&["ONLINE"; 2], Some(3)), (None, true), "a member that starts again is off the list, too");
+        assert_eq!(judge(&["ONLINE"; 2], None), (None, true));
+        for many in [3, 4, 5, 9] {
+            assert_eq!(judge(&vec!["ONLINE"; many], Some(2)), (None, false), "{many} members can lose one");
+        }
+        assert_eq!(judge(&["ONLINE", "ERROR"], Some(2)).0, None, "the one that failed is what has to be said");
+        assert_eq!([0, 1, 2, 3, 4, 5, 7].map(can_lose), [0, 0, 0, 1, 1, 2, 3]);
     }
 }

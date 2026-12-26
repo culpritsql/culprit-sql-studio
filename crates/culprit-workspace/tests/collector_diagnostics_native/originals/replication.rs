@@ -432,6 +432,7 @@ fn assert_scoped_counter_history(namespace: &str, [first, previous, current]: [C
 
 mod conflicts;
 mod error_intervals;
+mod group_members;
 mod innodb;
 mod mysql_admission;
 mod pressure_providers;

@@ -241,6 +241,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 OriginalState::Healthy => acquisition.observe_healthy(row.reference)?,
                 // A moment without its time could never be told from the next one.
                 OriginalState::Signal(signal) if !signal.is_moment() => {
+                    acquisition.observe_trouble(row.reference);
                     found.entry(signal.key()?).or_default().rows.push((signal, row));
                 }
                 OriginalState::Happened(signal, moment) if signal.is_moment() && moment.is_valid() => {

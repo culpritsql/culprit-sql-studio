@@ -1,5 +1,6 @@
 //! When nobody can follow an incident to its end: its steps keep breaking a rule of Culprit itself, nobody reads its
 //! database any more, or no read can show whether the trouble is over.
+use crate::views::incident_history::ReportedEpisode;
 use culprit_model::{
     UtcInstant,
     i18n::{Message, MessageValue},
@@ -7,7 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticLifecycle,
-    diagnostic_revision::{EarlierIncident, EpisodeHistory, NotFollowed, ReadLacks, UnseenEnd},
+    diagnostic_revision::{EarlierIncident, NotFollowed, ReadLacks, UnseenEnd},
 };
 use std::time::Duration;
 
@@ -36,15 +37,21 @@ pub fn stops(refused: u32, earlier: Option<&EarlierIncident>, now: &UtcInstant) 
 
 /// Why nobody knows whether the trouble is over, and what becomes of the incident. Empty if a read shows the trouble,
 /// or that it's over.
-pub fn open_end<Source, Signal, Report, Stages>(
-    history: &EpisodeHistory<Source, Signal, Report, Stages>,
-) -> Vec<Message> {
+pub fn open_end<Episode: ReportedEpisode>(episode: &Episode) -> Vec<Message> {
+    let history = episode.history();
     let last = &history.last_seen_at;
     if let Some(ended) = &history.not_followed {
         return vec![not_followed(ended, last)];
     }
     match (&history.unseen_end, history.lifecycle) {
-        (Some(unseen), _) => vec![end_is_unseen(&unseen.why), what_follows(unseen, last)],
+        (Some(unseen), _) => {
+            let mut said = if unseen.why == ReadLacks::Row { episode.unlisted() } else { vec![] };
+            if said.is_empty() {
+                said.push(end_is_unseen(&unseen.why));
+            }
+            said.push(what_follows(unseen, last));
+            said
+        }
         (None, DiagnosticLifecycle::NoLongerObserved) => {
             vec![message!("view.incident_history.no_longer_observed", last = time(last))]
         }

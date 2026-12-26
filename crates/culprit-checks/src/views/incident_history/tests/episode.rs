@@ -126,8 +126,11 @@ impl ReadFocus<Never> for Never {
 }
 
 /// A session that waits.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(super) struct Waits;
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub(super) struct Waits {
+    /// What its engine knows if the server no longer lists the session.
+    pub(super) unlisted: Vec<Message>,
+}
 
 impl DiagnosticReferences for Waits {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -137,7 +140,7 @@ impl DiagnosticReferences for Waits {
 impl RevisionSignal for Waits {
     type Gauge = Never;
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
-        RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO }
+        RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO, whole_at: None }
     }
     fn after_restart(&self) -> Option<AfterRestart> {
         Some(AfterRestart::Over)
@@ -265,6 +268,9 @@ impl RevisionEpisode for Episode {
     }
 }
 impl ReportedEpisode for Episode {
+    fn unlisted(&self) -> Vec<Message> {
+        self.0.signal.unlisted.clone()
+    }
     fn native_links(&self) -> NativeLinks<'_> {
         NativeLinks { baselines: Vec::new(), replication: None, reused: Vec::new(), followups: Vec::new() }
     }
@@ -336,7 +342,7 @@ pub(super) fn opened() -> Revision {
         native_epoch: Some("started".into()),
         only_writer: false,
     };
-    let history = EpisodeHistory::start(scope, Waits, at(0), waiting_in("first")).unwrap();
+    let history = EpisodeHistory::start(scope, Waits::default(), at(0), waiting_in("first")).unwrap();
     DiagnosticRevision::between(None, Episode(history), at(1).as_str()).unwrap().unwrap()
 }
 

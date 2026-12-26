@@ -279,6 +279,25 @@ fn an_incident_whose_end_no_read_can_show_says_why_and_what_follows() {
     assert!(unread.iter().any(|reason| reason.contains("Culprit doesn't read this database any more")), "{unread:?}");
 }
 
+/// An engine can know what it means that its server no longer lists the subject. No other reason has to do with that.
+#[test]
+fn an_engine_explains_a_row_that_its_server_no_longer_lists() {
+    let known = message!("view.incident_history.no_longer_observed", last = "the engine's own words");
+    let said = |why| {
+        let revision = after(&opened(), |history| {
+            history.signal.unlisted = vec![known.clone()];
+            history.lifecycle = DiagnosticLifecycle::Uncertain;
+            history.unseen_end = Some(UnseenEnd { since: at(1), until: None, why });
+        });
+        let reasons = imported(&revision, true).entries.remove(0).reasons;
+        let begins = |words: &str| reasons.iter().any(|reason| reason.to_string().starts_with(words));
+        assert!(begins("The trouble was last seen at"), "{reasons:?}");
+        (reasons.contains(&known.clone().into()), begins("The last read no longer lists"))
+    };
+    assert_eq!(said(ReadLacks::Row), (true, false));
+    assert_eq!(said(ReadLacks::Part), (false, false));
+}
+
 /// A refused question names the right that it needs. A failure of any other kind doesn't.
 #[test]
 fn a_question_that_the_login_may_not_ask_names_the_missing_right() {

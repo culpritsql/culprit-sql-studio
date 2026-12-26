@@ -222,7 +222,7 @@ impl RevisionSignal for Signal {
     type Gauge = Never;
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
         match self {
-            Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO },
+            Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO, whole_at: Some(3) },
             Self::OneCapture | Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
             Self::Listed => RecoveryBasis::Listed(&TASK),
             Self::Compared => RecoveryBasis::Compared,

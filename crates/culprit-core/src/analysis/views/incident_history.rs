@@ -16,11 +16,17 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::{
-    ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, diagnostic_revision::Recurrence,
+    ActivityCondition, DiagnosticLifecycle,
+    collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_revision::{NativeIncident, Recurrence},
 };
 mod mssql;
 
 impl ReportedEpisode for DiagnosticEpisode {
+    fn unlisted(&self) -> Vec<Message> {
+        self.signal.native_incident().map(NativeIncident::unlisted).unwrap_or_default()
+    }
+
     fn native_links(&self) -> NativeLinks<'_> {
         let reused = self
             .source_reads

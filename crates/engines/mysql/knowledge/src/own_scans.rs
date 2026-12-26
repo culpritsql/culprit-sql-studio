@@ -183,9 +183,11 @@ where
     let before = capture.before.as_ref().filter(|before| before.complete);
     let before = before.map(|before| before.rows.iter().copied().filter_map(member).collect::<Vec<_>>());
     let lasting = (!now.is_empty()).then(|| saved_cluster::of_group(&now, before.as_deref()));
+    let is_small = lasting.as_ref().is_some_and(Lasting::is_too_small);
     let mut parts = judged::<_, _, Row>(capture, MYSQL_GROUP_MEMBERS_SOURCE, now.len(), lasting)?;
-    let absent = members.iter().filter(|(_, member)| !group_recovered(member));
-    parts.about_the_server.extend(absent.map(|(position, _)| *position));
+    // How many there are is what the rows of a small group show.
+    let shows = |member| is_small || !group_recovered(member);
+    parts.about_the_server.extend(members.iter().filter(|(_, member)| shows(member)).map(|(position, _)| *position));
     Ok(parts)
 }
 

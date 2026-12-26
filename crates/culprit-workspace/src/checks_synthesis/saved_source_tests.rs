@@ -801,7 +801,7 @@ fn restarted(case: crate::capture_fixtures::galera::GaleraCase) -> Capture {
 async fn a_cluster_is_reported_only_when_two_captures_in_a_row_show_the_same_trouble() {
     use crate::capture_fixtures::{
         galera::{GaleraCase, galera_evidence},
-        group_replication::{GroupReplicationCase, group_replication_evidence},
+        group_replication::{GroupReplicationCase, group_members_evidence, group_replication_evidence},
     };
     let judged = async |before, now| judged_after("cluster-health", before, now).await;
     let unconfirmed = (vec![], CheckStatus::InsufficientEvidence, t!("check.cluster_health.unconfirmed"));
@@ -823,11 +823,26 @@ async fn a_cluster_is_reported_only_when_two_captures_in_a_row_show_the_same_tro
     assert_eq!((found.len(), status), (0, CheckStatus::NotApplicable));
 
     let group = group_replication_evidence;
+    let online = |ids: &[&str]| group_members_evidence(&ids.iter().map(|id| (*id, "ONLINE")).collect::<Vec<_>>());
+    let three = || online(&["a", "b", "c"]);
     assert_eq!(judged(None, group(GroupReplicationCase::MemberError)).await, unconfirmed);
-    let online = || group(GroupReplicationCase::OnlineZero);
-    assert_eq!(judged(Some(online()), group(GroupReplicationCase::MemberError)).await, unconfirmed);
-    assert_eq!(judged(Some(group(GroupReplicationCase::MemberError)), online()).await, healthy);
-    assert_eq!(judged(None, online()).await, healthy);
+    assert_eq!(judged(Some(three()), group(GroupReplicationCase::MemberError)).await, unconfirmed);
+    assert_eq!(judged(Some(group(GroupReplicationCase::MemberError)), three()).await, healthy);
+    assert_eq!(judged(None, three()).await, healthy);
+    // The group took a member out, and no list has it any more. What stays is that it can't lose another one.
+    let two = || online(&["a", "b"]);
+    assert_eq!(judged(Some(three()), two()).await, unconfirmed, "it may be back after a restart");
+    let (found, status, _) = judged(Some(two()), two()).await;
+    assert_eq!(
+        (found.as_slice(), status),
+        (&["The replication group has only 2 members".to_owned()][..], CheckStatus::Findings)
+    );
+    let (found, ..) = judged(Some(two()), online(&["a"])).await;
+    assert_eq!(found, ["The replication group has only one member"]);
+    // A server without a group lists nobody, or only itself and that it doesn't take part.
+    for alone in [group(GroupReplicationCase::Disabled), group(GroupReplicationCase::Empty)] {
+        assert!(judged(Some(alone.clone()), alone).await.0.is_empty());
+    }
     let lasting = async |case| judged(Some(group(case)), group(case)).await.0;
     assert_eq!(lasting(GroupReplicationCase::Unreachable).await, ["One member of the replication group isn't online"]);
     assert_eq!(lasting(GroupReplicationCase::Recovering).await, ["One member is still joining the replication group"]);

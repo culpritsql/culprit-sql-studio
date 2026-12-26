@@ -180,6 +180,8 @@ pub enum RecoveryBasis<'a, Gauge> {
     /// A complete read of its scope no longer has it, and nothing was seen of it for so long before that read.
     Population {
         quiet_for: Duration,
+        /// See [`super::NativeIncident::whole_at`].
+        whole_at: Option<u32>,
     },
     Subject(&'a NativeRecordIdentity),
     /// A complete read has a healthy row of it, or no longer has any.

@@ -2866,6 +2866,12 @@ hour ends the same way.
 
 If the trouble shows up later, it's a new incident. For a day after the end, the new one names the one before it.
 
+A MySQL replication group takes a member off its list a few seconds after the others lost it, so its incident can't
+wait for that row. It ends as `resolved` when the same member is `ONLINE` again, or when as many members are `ONLINE` as
+the list had with the failed one. Until then the incident says that the group runs without the member. If nobody brings
+it back or replaces it, the incident ends after the hour like any other. The `cluster-health` check still reports a
+group that can't lose a member, for as long as it has only one or two.
+
 ### Finite questions from retained signals
 
 Retained non-session signals use the same scheduler, source admission, capture and offline answer worker:

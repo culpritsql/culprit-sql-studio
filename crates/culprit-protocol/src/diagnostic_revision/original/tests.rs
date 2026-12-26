@@ -18,6 +18,7 @@ fn read(from: u32, until: u32) -> RecoveryInventory {
         partial: BTreeMap::new(),
         declared: 1,
         healthy: HashMap::new(),
+        troubled: HashSet::new(),
         undecided: HashSet::new(),
         cleared_source: None,
         server_started_at: None,
@@ -94,6 +95,9 @@ fn a_read_says_what_it_lacks_only_if_it_looked_for_the_trouble() {
     let mut undecided = read(5, 6);
     undecided.undecided.insert(TASK.clone());
     assert_eq!(lacks(&undecided, &waits, false), None, "its row is still there");
+    let mut troubled = read(5, 6);
+    troubled.troubled.insert(TASK.clone());
+    assert_eq!(lacks(&troubled, &waits, false), None, "its row shows another trouble");
 
     let right = ReadLacks::Right { right: culprit_model::coverage::MissingRight::NotKnown };
     for why in [ReadLacks::Part, right] {
@@ -112,4 +116,27 @@ fn a_read_says_what_it_lacks_only_if_it_looked_for_the_trouble() {
     let mut seen_since = waits.clone();
     seen_since.last_seen_at = at(7);
     assert_eq!(lacks(&read(5, 6), &seen_since, false), None, "an older read came later");
+}
+
+/// A new member has a name of its own, so the one that failed never comes back.
+#[test]
+fn whoever_takes_the_place_of_what_failed_ends_its_incident() {
+    let [failed, compared] = [Signal::Waits, Signal::Compared].map(|signal| {
+        let mut open = incident(signal);
+        open.scope.native_epoch = Some("the same process".into());
+        open
+    });
+    let read_with = |healthy: &[&str], source: &str| {
+        let row = |name: &&str| NativeRecordIdentity::Operational { source: source.into(), key: (*name).into() };
+        let healthy = healthy.iter().map(|name| (row(name), evidence(name))).collect();
+        RecoveryInventory { healthy, ..read(5, 6) }
+    };
+    let is_over = |read: &RecoveryInventory, open| proof(read, open).is_some();
+    assert!(!is_over(&read_with(&["second", "third"], "waits"), &failed), "two of three");
+    assert!(is_over(&read_with(&["second", "third", "new"], "waits"), &failed));
+    assert!(!is_over(&read_with(&["second", "third", "new"], "another source"), &failed));
+    assert!(!is_over(&read_with(&["second", "third", "new"], "waits"), &compared));
+    let mut partial = read_with(&["second", "third", "new"], "waits");
+    partial.complete.clear();
+    assert!(!is_over(&partial, &failed), "nobody knows if these are all");
 }

@@ -50,7 +50,17 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
 }
 
 pub(super) fn group(index: u32, queue: u64) -> Frame {
-    let (mut source, mut records) = group_replication_evidence(GroupReplicationCase::Queued);
+    let (source, records) = group_replication_evidence(GroupReplicationCase::Queued);
+    group_at(index, source, records, Some(queue))
+}
+
+/// This read of a group at another time, with this queue on its server if there is one.
+pub(super) fn group_at(
+    index: u32,
+    mut source: CollectionDescription,
+    mut records: Vec<TelemetryRecord>,
+    queue: Option<u64>,
+) -> Frame {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
@@ -76,8 +86,9 @@ pub(super) fn group(index: u32, queue: u64) -> Frame {
             MysqlGroupReplicationPoint::Member(member) => member.observed_at.clone_from(&metadata.observed_at),
             MysqlGroupReplicationPoint::Statistics(stats) => {
                 stats.observed_at.clone_from(&metadata.observed_at);
-                stats.applier_queue = Some(Counter::new(queue));
-                stats.certification_queue = Some(Counter::new(queue));
+                if let Some(queue) = queue.map(Counter::new) {
+                    (stats.applier_queue, stats.certification_queue) = (Some(queue), Some(queue));
+                }
             }
         }
     }

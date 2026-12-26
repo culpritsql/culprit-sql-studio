@@ -325,6 +325,22 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
         (Severity::Medium, Actionability::NeedsAttention)
     );
 
+    let group = |members: Option<u32>| crate::galera::ClusterHealth {
+        absent_members: Some(vec![]),
+        none_to_spare: members,
+        ..Default::default()
+    };
+    assert!(checks::cluster_check_words(&group(None)).is_none());
+    for (members, title, loss) in [
+        (1, "The replication group has only one member", "If this server fails, no other member takes over."),
+        (2, "The replication group has only 2 members", "If one of them fails, the rest is no majority"),
+    ] {
+        let (words, severity, actionability) = checks::cluster_check_words(&group(Some(members))).unwrap();
+        assert_eq!((words.title.as_str(), severity), (title, Severity::Low));
+        assert_eq!(actionability, Actionability::NeedsAttention);
+        assert!(words.summary.starts_with(loss), "{}", words.summary);
+    }
+
     let query = checks::LockQuery {
         id: "q".into(),
         handle: culprit_check_kit::statement_handle::Handle::Query,

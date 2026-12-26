@@ -285,3 +285,44 @@ fn a_row_counts_under_its_own_key_and_its_counters_only_for_the_server_that_was_
     assert_eq!(another, (2, false), "it falls behind as well, but another server counts it");
     assert_eq!(of_member("aaaaaaaa-0000-4000-8000-000000000001"), (2, true));
 }
+
+/// The incident about a member remembers how many the group had, so that a new member in its place can end it.
+#[test]
+fn a_failed_member_knows_how_many_the_group_had() {
+    use crate::{diagnostic_incident::MysqlDiagnosticIncident as Incident, group_replication::MysqlGroupMember};
+    use culprit_protocol::diagnostic_revision::NativeIncident;
+
+    let failed = MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
+        group_id: "group-native".into(),
+        member_id: "remote-member".into(),
+        channel: "group_replication_applier".into(),
+        observed_at: "2020-01-01T00:00:00.5Z".into(),
+        state: "UNREACHABLE".into(),
+        role: None,
+        version: None,
+    }));
+    let incident = |listed: StateSourceCoverage| {
+        let mut saved = group();
+        saved.read.snapshot.records = listed.records + 1;
+        saved.read.snapshot.sources[0] = listed;
+        let (scope, context) = saved.bound().unwrap();
+        let member = scope.group(&context, &failed, failed.source(), &failed.key().unwrap()).unwrap();
+        Incident::from_failure(member.failure().unwrap())
+    };
+    let list = |members| StateSourceCoverage::observed(MYSQL_GROUP_MEMBERS_SOURCE.into(), members, true);
+    let of_three = incident(list(3));
+    assert_eq!(of_three.whole_at(), Some(3));
+    assert_eq!(of_three.unlisted().len(), 2);
+    assert_eq!(
+        incident(list(2)).happens_to(),
+        of_three.happens_to(),
+        "the group got smaller, and it's still that member"
+    );
+
+    let part = StateSourceCoverage::observed(MYSQL_GROUP_MEMBERS_SOURCE.into(), 3, false);
+    for unknown in [incident(list(1)), incident(part)] {
+        assert!(unknown.is_valid());
+        assert_eq!(unknown.whole_at(), None);
+        assert_eq!(unknown.unlisted().len(), 1, "it says that the member is gone, and no number");
+    }
+}

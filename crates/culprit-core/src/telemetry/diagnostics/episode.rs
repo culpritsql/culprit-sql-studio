@@ -12,8 +12,8 @@ use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
-    AfterRestart, EpisodeHistory, IncidentRecovery, OldMoment, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin,
-    RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
+    AfterRestart, EpisodeHistory, IncidentRecovery, NativeIncident, OldMoment, OriginalSpan, RecoveryBasis, Recurrence,
+    ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
 };
 use culprit_protocol::own_focus::{AskingIncident, OwnAnswer};
 
@@ -45,7 +45,10 @@ impl RevisionSignal for DiagnosticSignal {
                 Self::OriginalObservation { condition, .. } => Some(condition.incident_limit()),
                 _ => None,
             };
-            RecoveryBasis::Population { quiet_for: original.map(quiet_before_the_end).unwrap_or_default() }
+            RecoveryBasis::Population {
+                quiet_for: original.map(quiet_before_the_end).unwrap_or_default(),
+                whole_at: self.native_incident().and_then(NativeIncident::whole_at),
+            }
         }
     }
 

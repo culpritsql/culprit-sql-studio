@@ -35,7 +35,7 @@ use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryRange,
     activity::ChainRead,
     derived_diagnosis::{participants::DerivedParticipants, responsibility::Responsibility},
-    diagnostic_revision::{Recurrence, RevisionEpisode, RevisionEvidence},
+    diagnostic_revision::{Recurrence, RevisionEvidence},
     reports::incident_history_report::IncidentHistoryEvidence,
 };
 
@@ -551,7 +551,7 @@ struct SeenInPoll {
 
 /// The trouble may still be there, so the answer keeps what to do about it. But nobody has seen how it went on.
 fn say_if_the_end_is_unseen(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
-    for said in culprit_checks::following::open_end(episode.history()) {
+    for said in culprit_checks::following::open_end(episode) {
         case.add_limitation(said);
     }
 }

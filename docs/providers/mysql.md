@@ -111,6 +111,8 @@ To keep routine scans lightweight, deeper `performance_schema` and cluster inspe
 
 When the Group Replication recipe is scheduled, two complete captures can identify transactions originating on the reporting member that the group rolled back. Culprit compares the local rollback counter on the same member, channel and view. A peer can report the same certification conflicts with a delay. The incident keeps both original readings and identifies the member whose local transactions rolled back.
 
+A member in the state `ERROR` or `UNREACHABLE` opens an incident. A group takes such a member off its list after a few seconds, and then the incident says that the group runs without it. It is over when that member is `ONLINE` again, or when the group has as many `ONLINE` members as the list had with it. The check `cluster-health` also reports a group with one or two members, if two saved captures in a row show it: such a group stops taking writes, or is gone, when it loses one more.
+
 When a stopped MySQL receiver using GTID auto-positioning reports that its source has purged required transactions, Replication and the archived channel investigation identify the cause and the recovery options. Culprit recognizes the native English diagnostic used by MySQL 5.7 and 8.x in the existing channel status read. Other diagnostics retain the reported thread state and numeric error. Raw error messages and transaction sets stay out of the capture. On the source, the native error-log warning `MY-011809` records that a replica requested purged transactions. [MySQL GTID auto-positioning](https://dev.mysql.com/doc/refman/8.4/en/replication-gtids-auto-positioning.html)
 
 ## Schema and indexes

@@ -53,9 +53,17 @@ pub enum MysqlDiagnosticIncident {
     GaleraDisconnected,
     GroupMemberUnreachable {
         member: String,
+        /// How many members the group had, with this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        members: Option<u32>,
     },
     GroupMemberError {
         member: String,
+        /// How many members the group had, with this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        members: Option<u32>,
     },
 }
 
@@ -98,11 +106,11 @@ impl MysqlDiagnosticIncident {
         match failure {
             ReplicationMemberFailure::Galera(GaleraFailure::NonPrimary) => Self::GaleraNonPrimary,
             ReplicationMemberFailure::Galera(GaleraFailure::Disconnected) => Self::GaleraDisconnected,
-            ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Error } => {
-                Self::GroupMemberError { member: member.into() }
+            ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Error, members } => {
+                Self::GroupMemberError { member: member.into(), members }
             }
-            ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Unreachable } => {
-                Self::GroupMemberUnreachable { member: member.into() }
+            ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Unreachable, members } => {
+                Self::GroupMemberUnreachable { member: member.into(), members }
             }
         }
     }
@@ -159,7 +167,9 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::ConnectionRefusals { interval } => interval.increase().is_some(),
             Self::ReplicationMemberChange { interval } => interval.is_valid(),
             Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
-            Self::GroupMemberError { member } | Self::GroupMemberUnreachable { member } => valid_key(member),
+            Self::GroupMemberError { member, members } | Self::GroupMemberUnreachable { member, members } => {
+                valid_key(member) && members.is_none_or(|members| members > 1)
+            }
         }
     }
 
@@ -214,7 +224,8 @@ impl NativeIncident for MysqlDiagnosticIncident {
         }
     }
 
-    /// What a column has left changes with each row that is inserted, and counters change all the time.
+    /// What a column has left changes with each row that is inserted, counters change all the time, and a group gets
+    /// and loses members.
     #[deny(clippy::wildcard_enum_match_arm)]
     fn happens_to(&self) -> Option<Vec<&str>> {
         match self {
@@ -228,12 +239,28 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::ReplicationMemberChange { interval } => {
                 Some(vec![interval.condition.name(), interval.after.member.name()])
             }
+            Self::GroupMemberUnreachable { member, .. } | Self::GroupMemberError { member, .. } => Some(vec![member]),
             Self::ChannelStopped(_)
             | Self::ThreadPoolGroupStalled { .. }
             | Self::GaleraNonPrimary
-            | Self::GaleraDisconnected
-            | Self::GroupMemberUnreachable { .. }
-            | Self::GroupMemberError { .. } => None,
+            | Self::GaleraDisconnected => None,
+        }
+    }
+
+    /// A new member has an ID of its own, so the one that failed never comes back when somebody replaces it.
+    fn whole_at(&self) -> Option<u32> {
+        match self {
+            Self::GroupMemberUnreachable { members, .. } | Self::GroupMemberError { members, .. } => *members,
+            _ => None,
+        }
+    }
+
+    fn unlisted(&self) -> Vec<Message> {
+        match self {
+            Self::GroupMemberUnreachable { member, members } | Self::GroupMemberError { member, members } => {
+                crate::incidents::member_left_out(member, *members)
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -302,8 +329,8 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::ReplicationMemberChange { interval } => interval.title(),
             Self::GaleraNonPrimary => GaleraFailure::NonPrimary.title(),
             Self::GaleraDisconnected => GaleraFailure::Disconnected.title(),
-            Self::GroupMemberUnreachable { member } => GroupMemberFailure::Unreachable.title(member),
-            Self::GroupMemberError { member } => GroupMemberFailure::Error.title(member),
+            Self::GroupMemberUnreachable { member, .. } => GroupMemberFailure::Unreachable.title(member),
+            Self::GroupMemberError { member, .. } => GroupMemberFailure::Error.title(member),
         }
     }
 

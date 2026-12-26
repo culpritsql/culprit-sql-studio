@@ -26,6 +26,8 @@ use culprit_protocol::{
 pub trait ReportedEpisode: RevisionEpisode<Intent: PartialEq> {
     fn native_links(&self) -> NativeLinks<'_>;
     fn native_guidance(&self) -> Guidance;
+    /// What it means if the server no longer lists what the incident is about. Empty if its engine has nothing to say.
+    fn unlisted(&self) -> Vec<Message>;
     /// What the login needs before the source answers this question. A source read says it at its own stage instead.
     fn missing_right(question: &Self::Intent) -> Option<Message>;
     /// What a follow-up found, if only the history says it. The number is unknown if the read didn't see everything.
@@ -345,7 +347,7 @@ fn recorded_reasons<E: ReportedEpisode>(
     predecessor_selected: bool,
 ) -> Vec<Message> {
     let episode = revision.episode.history();
-    reasons.extend(following::open_end(episode));
+    reasons.extend(following::open_end(&revision.episode));
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }

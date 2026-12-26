@@ -4,7 +4,9 @@ use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
 use culprit_check_kit::own_signals::OwnSignal;
 use culprit_model::i18n::Message;
 use culprit_protocol::{
-    DiagnosticEvidenceRef, NativeRecordIdentity, diagnostic_revision::RevisionEpisode, own_focus::SeenByRead,
+    DiagnosticEvidenceRef, NativeRecordIdentity,
+    diagnostic_revision::{NativeIncident, RevisionEpisode},
+    own_focus::SeenByRead,
 };
 
 impl DiagnosticSignal {
@@ -34,13 +36,10 @@ impl DiagnosticSignal {
     }
     pub fn recorded_details(&self) -> Vec<Message> {
         match self {
-            Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
-                incident.native().recorded_details()
-            }
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { opened }, .. } => {
                 culprit_checks::work_share::incident::details(opened)
             }
-            _ => Vec::new(),
+            _ => self.native_incident().map(NativeIncident::recorded_details).unwrap_or_default(),
         }
     }
 

@@ -112,6 +112,11 @@ pub struct ClusterHealth {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub absent_members: Option<Vec<GroupMember>>,
+    /// How many members such a group has, if all of them are online and it can't lose one, in two saved captures in a
+    /// row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub none_to_spare: Option<u32>,
 }
 
 impl ClusterHealth {
@@ -206,8 +211,7 @@ impl Status {
             primary_component: self.text("wsrep_cluster_status").map(|value| value.eq_ignore_ascii_case("Primary")),
             local_state: self.text("wsrep_local_state_comment").map(str::to_owned),
             flow_control_paused: self.fraction()?.as_deref().map(str::parse).transpose().map_err(|_| invalid())?,
-            recent_pause: None,
-            absent_members: None,
+            ..ClusterHealth::default()
         })
     }
 
