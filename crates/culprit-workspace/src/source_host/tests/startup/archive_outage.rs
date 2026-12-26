@@ -1,6 +1,6 @@
 //! How long the archive can be away, at the load of a real shard: five databases in three pools, 115 schedules.
 
-use super::shard::{Accepted, Reads, Shard, found_no_slot, schedule};
+use super::shard::{Accepted, Reads, Shard, found_no_slot, schedule, until};
 use super::*;
 use culprit_core::evidence::settled_diagnostic_parent;
 use culprit_protocol::{CollectionStatus, OutboxCaptureState};
@@ -16,8 +16,10 @@ const SCHEDULES: usize = 23;
 /// A poll is due every minute and may start this much later.
 const LONGEST_GAP: Duration = Duration::from_secs(75);
 const STEP: Duration = Duration::from_secs(15);
-/// Four times what these schedules bring, so a queue of any length empties in less than its outage took.
-const ENOUGH_PER_SECOND: f64 = 5.8;
+const COLLECTED_PER_SECOND: f64 = 1.45;
+/// So a queue of any length empties in less than its outage took.
+const ENOUGH_PER_SECOND: f64 = 4.0 * COLLECTED_PER_SECOND;
+const SOON: Duration = Duration::from_millis(50);
 
 fn schedules(reads: &Reads) -> Vec<FleetSchedule> {
     let mut schedules = vec![
@@ -103,6 +105,11 @@ impl Shard<Log> {
         Outbox::inspect(&self.config.state.join("outbox"), 1, None).await.unwrap().captures
     }
 
+    /// Three times what the schedules need to fill the queue. It has to be full, and empty again, within this time.
+    fn at_most(&self) -> Duration {
+        Duration::from_secs_f64(3.0 * f64::from(self.config.limits.max_captures) / COLLECTED_PER_SECOND)
+    }
+
     /// Asked before a run ends, because that cancels the read in progress.
     fn assert_nothing_unexpected(&self) {
         let unexpected = self.log.unexpected.lock().unwrap();
@@ -118,9 +125,8 @@ impl Shard<Log> {
         assert!(self.log.longest_gap(usual) <= LONGEST_GAP, "too much for one shard");
         self.archive.answers(false);
         let gone = Instant::now();
-        while self.log.longest_gap(gone) <= LONGEST_GAP {
-            tokio::time::sleep(STEP).await;
-        }
+        let too_late = async || self.log.longest_gap(gone) > LONGEST_GAP;
+        until(&self.config, "a full queue holds back a poll", (self.at_most(), STEP), too_late).await;
         self.assert_nothing_unexpected();
         // Up to the last sample before the gap.
         gone.elapsed().saturating_sub(LONGEST_GAP)
@@ -131,9 +137,8 @@ impl Shard<Log> {
         const CAPTURES: u64 = 200;
         let known = self.archive.commits();
         let more_than = async |captures| {
-            while self.archive.commits() <= captures {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
+            let taken = async || self.archive.commits() > captures;
+            until(&self.config, "the archive takes captures again", (self.at_most(), SOON), taken).await;
         };
         more_than(known).await;
         let first = Instant::now();
@@ -148,18 +153,15 @@ impl Shard<Log> {
         let speed = self.archived_per_second().await;
         println!("the archive takes {speed:.1} captures a second");
         assert!(speed >= ENOUGH_PER_SECOND, "only {speed:.1} captures a second");
-        while self.captures().await > 40 {
-            assert!(back.elapsed() < Duration::from_secs(4 * 3_600), "{} captures are left", self.captures().await);
-            tokio::time::sleep(STEP).await;
-        }
+        let nearly_empty = async || self.captures().await <= 40;
+        until(&self.config, "the queue is nearly empty", (self.at_most(), STEP), nearly_empty).await;
         let empty = Instant::now();
         tokio::time::sleep(Duration::from_secs(300)).await;
         assert!(self.log.longest_gap(empty) <= LONGEST_GAP, "polls have to be on time again");
         // The run ends with a sample that is still on its way to the archive.
         let known = self.log.accepted("one");
-        while self.log.accepted("one") == known {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        let sampled = async || self.log.accepted("one") > known;
+        until(&self.config, "another sample", (LONGEST_GAP, SOON), sampled).await;
         self.assert_nothing_unexpected();
         empty - back
     }

@@ -589,8 +589,64 @@ pub(super) trait Accepted: ServiceReporter {
     fn accepted(&self, database: &str) -> usize;
 }
 
+/// What the queue still has, and who still needs it.
+async fn still_queued(config: &CollectorConfig) -> String {
+    let queue = match Outbox::inspect(&config.state.join("outbox"), 1, None).await {
+        Ok(queue) => queue,
+        Err(error) => return format!("nobody can read the queue: {error:?}"),
+    };
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let journal = rusqlite::Connection::open_with_flags(config.state.join("outbox/journal.sqlite3"), flags).unwrap();
+    let every_capture = "SELECT c.state||' '||c.collection||' '||iif(c.archive_range IS NULL,'not ','')||'archived '||
+        ifnull(c.problem,''),group_concat(p.owner) FROM captures c LEFT JOIN diagnostic_pins p USING(observation_id)
+        GROUP BY c.observation_id";
+    let mut captures = journal.prepare(every_capture).unwrap();
+    let captures = captures.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)));
+    let mut kinds = BTreeMap::<_, u32>::new();
+    for (capture, owners) in captures.unwrap().map(std::result::Result::unwrap) {
+        // Behind the last colon is only one owner of that kind.
+        let kind = |owner: &str| owner.rsplit_once(':').map_or(owner, |(kind, _)| kind).to_owned();
+        let owners = owners.iter().flat_map(|owners| owners.split(',')).map(kind).collect::<BTreeSet<_>>();
+        *kinds.entry((capture, owners)).or_default() += 1;
+    }
+    let waiting = super::full_queue::undiagnosed(&config.state);
+    let (captures, unarchived, failed) = (queue.captures, queue.unarchived, queue.failed_work);
+    format!(
+        "the queue has {captures} captures, {unarchived} not in the archive, {waiting} without a diagnosis\n\
+         what each kind waits for: {kinds:#?}\nfailed work: {failed:?}"
+    )
+}
+
+/// The clock jumps to the next timer, so a wait for something that never comes would go on for ever.
+pub(super) async fn until(
+    config: &CollectorConfig,
+    what: &str,
+    (within, look): (Duration, Duration),
+    reached: impl AsyncFn() -> bool,
+) {
+    let began = Instant::now();
+    while !reached().await {
+        assert!(began.elapsed() < within, "after {within:?} still not: {what}; {}", still_queued(config).await);
+        tokio::time::sleep(look).await;
+    }
+}
+
+/// Longer than any script but that of a simulated day.
+const LONGEST_SCRIPT: Duration = Duration::from_secs(8 * 3_600);
+
 /// The collector runs while the test does this. A run that takes no sample of a database shows nothing about it.
 pub(super) async fn during<T>(
+    runtime: &CollectorRuntime,
+    config: &CollectorConfig,
+    log: &impl Accepted,
+    script: impl Future<Output = T>,
+) -> T {
+    during_at_most(LONGEST_SCRIPT, runtime, config, log, script).await
+}
+
+/// The same for a script that may last this long.
+pub(super) async fn during_at_most<T>(
+    longest: Duration,
     runtime: &CollectorRuntime,
     config: &CollectorConfig,
     log: &impl Accepted,
@@ -604,8 +660,9 @@ pub(super) async fn during<T>(
     let result = tokio::select! {
         biased;
         result = &mut run => panic!("the collector stopped: {result:?}"),
-        result = script => result,
+        result = tokio::time::timeout(longest, script) => result,
     };
+    let Ok(result) = result else { panic!("the script has no end after {longest:?}; {}", still_queued(config).await) };
     cancellation.cancel();
     run.await.unwrap();
     let after = accepted();

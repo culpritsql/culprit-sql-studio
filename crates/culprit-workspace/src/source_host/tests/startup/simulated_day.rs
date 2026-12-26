@@ -197,7 +197,7 @@ async fn live(hours: Hours) -> Lived {
                 }
             }
         };
-        shard::during(&runtime, &config, &diary, part).await;
+        shard::during_at_most(length + HOUR, &runtime, &config, &diary, part).await;
         // Only what the stop cancelled.
         diary.unexpected.lock().unwrap().clear();
     }
