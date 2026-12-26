@@ -219,13 +219,14 @@ impl Session {
         })
     }
 
+    /// The table can hold up to 1,048,576 digests. That's more than any read lists.
     fn digests(&self) -> Vec<Rec> {
         let columns = workload::known_digest_columns().into_iter();
         let amounts = columns.filter(|name| name.starts_with("SUM_") || name == "COUNT_STAR");
         let mut row: Vec<_> = amounts.map(|name| (name, "7".into())).collect();
         row.extend((0..5).map(|kind| (format!("w{kind}"), 7u64.into())));
         row.extend([
-            ("statements".into(), if self.host.many_digests { 5_001u32 } else { 1 }.into()),
+            ("statements".into(), if self.host.many_digests { 1_048_576u32 } else { 1 }.into()),
             ("calls".into(), 0u64.into()),
             ("counted_since_us".into(), FIRST_SEEN_US.into()),
             ("first_seen_us".into(), FIRST_SEEN_US.into()),

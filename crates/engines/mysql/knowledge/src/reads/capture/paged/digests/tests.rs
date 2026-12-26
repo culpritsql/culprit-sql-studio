@@ -340,13 +340,13 @@ fn a_server_that_cannot_rank_lists_the_longest_ones_and_says_that_it_is_a_part()
 
 #[test]
 fn definitions_come_from_the_same_choice_and_nobody_remembers_them() {
-    let mut server = Server::with(4);
+    let mut server = Server::with(5);
     let mut read = open(&mut server, Recipe::Definitions, None);
     assert!(matches!(read.list(), DigestList::Above(_)));
-    assert_eq!(read.row_limit(), 3, "one record has one text");
-    read.count(&[server.row(1), server.row(2), server.row(3)]).unwrap();
+    assert_eq!(read.row_limit(), 4, "one record has one text");
+    read.count(&[server.row(1), server.row(2), server.row(3), server.row(4)]).unwrap();
     let closing = complete(layout().overview(&mut server, "shop")).unwrap();
-    assert_eq!(read.part(&closing), Some(SourcePart::Costliest(CostliestPart { read: 3, of: 4 })));
+    assert_eq!(read.part(&closing), Some(SourcePart::Costliest(CostliestPart { read: 4, of: 5 })));
     assert!(read.remembered(metadata(&server)).is_none());
 }
 
