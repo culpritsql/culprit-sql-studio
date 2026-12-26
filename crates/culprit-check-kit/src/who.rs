@@ -93,10 +93,10 @@ pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
 };
 
 /// The history of a statement says that its runs were stopped or failed. It has no error, so it can name a session that held
-/// the statement up in that time, and nothing confirms that this is why the runs failed.
+/// the statement up in that time, and nothing confirms that this is why the runs failed. The work of the statement itself
+/// doesn't explain it either.
 pub const STOPPED_STATEMENT: Responsibility = Responsibility::OneOf {
     who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::HeadBlocker),
         Suspect::Session(Role::LastKnownBlocker),

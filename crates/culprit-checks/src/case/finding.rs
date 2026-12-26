@@ -17,6 +17,7 @@ use culprit_model::{
     serialization::json_size,
     workload::{
         family::{FamilyBasis, RecordedWork, StatementFamily},
+        heavy::HeavyStatement,
         share::{CallPattern, WorkMeasure},
     },
 };
@@ -110,13 +111,14 @@ pub fn of_finding<Facts>(
 }
 
 /// Adds the statement whose work opened an incident. It gets the role and the proof that it has in the finding of its hour.
-/// `rule` is what the incident declared.
+/// If runs of it failed, it had the trouble, and its own work doesn't show what ended them. `rule` is what the incident
+/// declared.
 pub fn of_recorded_work(
     mut said: IncidentExplanation,
+    opened: &HeavyStatement,
     mut recorded: FindingStatement,
     text: Option<DefinedQuery>,
     measured: DiagnosticEvidenceRef,
-    looked_at: &DerivedWhen,
     rule: Responsibility,
     seen: &[SeenWait],
 ) -> Result<IncidentExplanation> {
@@ -124,7 +126,9 @@ pub fn of_recorded_work(
     let held_up = who_held_up(Some(&recorded), waited_for_locks(&recorded), text.as_ref(), seen);
     let mut case = Case::default();
     case.merge(std::mem::take(&mut said.participants))?;
-    case.add(measured_statement(&recorded, !did_the_work(&recorded), text, measured, looked_at)?)?;
+    let had_the_trouble = opened.is_about_failures() || !did_the_work(&recorded);
+    let looked_at = DerivedWhen::look(opened.hour.canonical());
+    case.add(measured_statement(&recorded, had_the_trouble, text, measured, &looked_at)?)?;
     let (case, who_held_it_up) = held_up.add_to(case, rule)?;
     if let Some(sentence) = who_held_it_up {
         said.claim(DerivedClaimKind::Observed, sentence);
@@ -194,11 +198,11 @@ fn is_held_up(class: WaitClass) -> bool {
     }
 }
 
-/// The statement with every query that its source recorded for it. If it mostly waited, somebody else held it up, and a
-/// measurement of the statement can't say who.
+/// The statement with every query that its source recorded for it. If it only had the trouble, because it mostly waited or
+/// because its runs failed, a measurement of the statement can't say who or what is responsible.
 fn measured_statement(
     recorded: &FindingStatement,
-    waited: bool,
+    had_the_trouble: bool,
     text: Option<DefinedQuery>,
     measured: DiagnosticEvidenceRef,
     looked_at: &DerivedWhen,
@@ -211,7 +215,7 @@ fn measured_statement(
     let history = DerivedHistoryMatch::Recorded { family: Box::new(family.clone()), evidence: evidence.clone() };
     let statement =
         DerivedStatement { identity: Some(identity.clone()), history: Some(history), ..DerivedStatement::new(sql) };
-    let (role, known) = if waited {
+    let (role, known) = if had_the_trouble {
         (Role::Affected, Statement::Suffered { statement })
     } else {
         let known = match family.basis {
@@ -252,14 +256,14 @@ fn recorded_time(family: &StatementFamily) -> Option<DerivedWhen> {
 fn found_by_check(
     text: DefinedQuery,
     measured: Option<DiagnosticEvidenceRef>,
-    waited: bool,
+    had_the_trouble: bool,
     looked_at: &DerivedWhen,
 ) -> DerivedParticipant {
     let mut evidence: Vec<_> = measured.into_iter().collect();
     let identity = known_as(&text);
     let sql = add_definition(Some(text), &mut evidence);
     let statement = DerivedStatement { identity: Some(identity), ..DerivedStatement::new(sql) };
-    let (role, known) = if waited {
+    let (role, known) = if had_the_trouble {
         (Role::Affected, Statement::Suffered { statement })
     } else {
         let support = reason(DerivedStatementSupport::FoundByCheck, looked_at);

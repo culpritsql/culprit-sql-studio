@@ -2,6 +2,7 @@ use super::{has_room_for, of_finding, of_recorded_work};
 use crate::{
     blocking::made_up_engine::{self, ANYBODY},
     case::{CaseExplanation, JudgedExplanation, Originals, Role, Status, words},
+    query_family::recorded::TEXT_RULES,
     work_share::{WorkShareDiagnosis, room::make_room},
 };
 use culprit_check_kit::{
@@ -9,14 +10,15 @@ use culprit_check_kit::{
     test_support::{ScanFixture, findings, unworded_finding},
 };
 use culprit_model::{
-    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, WaitClass,
+    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant, WaitClass,
     derived_diagnosis::DerivedClaimKind,
     finding::{Confidence, Finding, FindingLockWait, Subject, SubjectKind},
     i18n::Message,
     plan::{DefinitionPayload, digest},
     workload::{
         RecordedTotals, RecordedWaits,
-        family::{RecordedWork, StatementFamily},
+        family::{RecordedWork, StatementFamily, WorkExtent},
+        heavy::{HeavyMeasure, HeavyStatement, HeavyWork},
         share::{RecordedShare, WorkMeasure},
     },
 };
@@ -414,14 +416,49 @@ fn the_score_of_a_finding_keeps_to_the_scale_of_all_answers() {
     assert_eq!(score(f64::NAN), 0.0);
 }
 
-fn incident_of(finding: &Finding) -> JudgedExplanation {
+/// The incident that this kind of work opened in the hour of the finding.
+fn incident_about(measure: HeavyMeasure, finding: &Finding) -> JudgedExplanation {
     let recorded = finding.facts.recorded_statement.as_deref().unwrap().clone();
+    let work = HeavyWork {
+        measure,
+        own: 1_368,
+        whole: 2_485,
+        extent: WorkExtent::Exact,
+        highest_before: 0,
+        hours_read: 24,
+        last: None,
+        is_unusual: true,
+    };
+    let opened = HeavyStatement {
+        statement: recorded.statement.id.clone(),
+        text_rules: TEXT_RULES,
+        hour: UtcInstant::parse("2026-11-13T10:00:00Z").unwrap(),
+        so_far: None,
+        queries: vec![definition("41").identity],
+        work: vec![work],
+    };
     let said = IncidentExplanation::default();
     let mut incident = CaseExplanation::default();
     incident
-        .add(of_recorded_work(said, recorded, Some(definition("41")), measured(), &hour(), ANYBODY, &[]).unwrap())
+        .add(of_recorded_work(said, &opened, recorded, Some(definition("41")), measured(), ANYBODY, &[]).unwrap())
         .unwrap();
     incident.judge(ANYBODY)
+}
+
+fn incident_of(finding: &Finding) -> JudgedExplanation {
+    incident_about(HeavyMeasure::Elapsed, finding)
+}
+
+/// The history counts the runs that failed and doesn't say why. The largest part of the hour's work doesn't say it either.
+#[test]
+fn an_incident_about_failed_runs_shows_the_statement_and_never_blames_it() {
+    let finding = insert(|_| {});
+    let judged = incident_about(HeavyMeasure::FailedRuns, &finding);
+    assert_eq!(judged.verdict.status, Status::Unestablished);
+    let [one] = judged.explanation.participants.entries.as_slice() else { panic!("one statement") };
+    assert_eq!(one.all_roles(), [Role::Affected].into());
+    assert!(matches!(one.statements.as_slice(), [Statement::Suffered { statement }] if statement.sql.is_available()));
+    assert_eq!(incident_of(&finding).verdict.status, Status::StatementConfirmed, "its time is its own work");
 }
 
 #[test]

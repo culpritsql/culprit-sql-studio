@@ -130,8 +130,7 @@ pub(super) fn of_hour(
     };
     let Some((statement, FindingEvidence { text, measured: Some(measured), .. })) = found else { return Ok(said) };
     let seen = recognized(recorded.original, engine.owner(), polls)?;
-    let looked_at = DerivedWhen::look(opened.hour.canonical());
-    case::of_recorded_work(said, statement, text, measured, &looked_at, rule, &seen)
+    case::of_recorded_work(said, opened, statement, text, measured, rule, &seen)
 }
 
 impl Recorded<'_> {
