@@ -26,7 +26,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[1]
 UNNOTICED = "UNNOTICED"
 OWN_TESTS = "\n#[cfg(test)]\n"
-PINNED_VALUE = re.compile(r' *"[0-9a-f]{64}",?| *assert_eq!\(\w+\.len\(\), \d+\);')
+PINNED_COUNT = re.compile(r" *assert_eq!\(\w+\.len\(\), \d+\);")
 PYTHON = (sys.executable, "-B")
 
 FAST = {
@@ -79,7 +79,7 @@ def copy_checkout(source, target):
 def with_line(text, step):
     """Add the step's lines after its anchor, looking only inside the block that `within` opens.
 
-    A step without a line to insert stands for a digest or a count to replace: it has to follow the anchor, and stays as
+    A step without a line to insert stands for a count to replace: it has to follow the anchor, and stays as
     it is."""
     lines = text.split("\n")
 
@@ -102,8 +102,8 @@ def with_line(text, step):
     at = only(step["after"], start, end) + 1
     if "insert" in step:
         lines.insert(at, step["insert"])
-    elif not PINNED_VALUE.fullmatch("".join(lines[at:at + 1])):
-        raise moved(step["after"], ", followed by a digest or a count")
+    elif not PINNED_COUNT.fullmatch("".join(lines[at:at + 1])):
+        raise moved(step["after"], ", followed by a count")
     return "\n".join(lines)
 
 

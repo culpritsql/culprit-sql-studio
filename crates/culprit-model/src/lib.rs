@@ -240,6 +240,10 @@ fn invalid_source() -> Error {
     Error::invalid(t!("collection.invalid_source"))
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod json_changes;
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod lookup_observer;

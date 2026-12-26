@@ -3,6 +3,7 @@
 use super::*;
 use culprit_core::evidence::{EvidenceCapture, EvidenceCaptureMetadata, NativeRange};
 use culprit_evidence::delivery::{evidence::RowReceipt, recovery::RecoveryRead};
+use culprit_model::json_changes::json_changes;
 use culprit_protocol::{EvidenceGap, EvidenceGapReason};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -173,26 +174,7 @@ fn pages<'a>(rows: impl Iterator<Item = &'a Vec<&'a [Value]>>) -> Vec<Vec<Vec<Va
 /// What was changed, for the message of a failure.
 fn changes(schema: &dyn RowProjection, was: &[Value], is: &[Value], found: &mut Vec<String>) {
     for ((column, was), is) in schema.columns().iter().zip(was).zip(is) {
-        differences(&column.name, was, is, found);
-    }
-}
-
-fn differences(at: &str, was: &Value, is: &Value, found: &mut Vec<String>) {
-    // Some columns hold their value as JSON in a text.
-    let parsed = |value: &Value| value.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok());
-    if let Some((was, is)) = parsed(was).zip(parsed(is)) {
-        return differences(at, &was, &is, found);
-    }
-    match (was, is) {
-        _ if was == is => {}
-        (Value::Object(was), Value::Object(is)) if was.keys().eq(is.keys()) => {
-            was.iter().for_each(|(key, was)| differences(&format!("{at}/{key}"), was, &is[key], found));
-        }
-        (Value::Array(was), Value::Array(is)) if was.len() == is.len() => {
-            let pairs = was.iter().zip(is).enumerate();
-            pairs.for_each(|(index, (was, is))| differences(&format!("{at}/{index}"), was, is, found));
-        }
-        _ => found.push(format!("{at} was {was} and is {is}")),
+        found.extend(json_changes(&column.name, was, is));
     }
 }
 

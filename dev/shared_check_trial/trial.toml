@@ -49,13 +49,6 @@ after = "    untrusted-constraint       mssql postgres yugabyte"
 insert = "    trial-often-run            mssql postgres yugabyte mysql sqlite clickhouse"
 pinned = "Core's every_check_runs_on_the_engines_in_the_table"
 
-# Any new check changes these digests of a report. The test prints the new ones to paste, and counts as one edit.
-[[step]]
-name = "report-digests"
-file = "crates/culprit-core/src/analysis/pipeline/owner_output_tests.rs"
-after = "        ["
-pinned = "Core's admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines"
-
 [[step]]
 name = "message-owner"
 file = "dev/catalog-owners.toml"

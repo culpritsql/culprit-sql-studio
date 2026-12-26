@@ -2,6 +2,7 @@ use super::{Arc, Check, Finding, Pipeline, Refine, Report};
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::CheckEngines;
 use culprit_model::finding::{Category, CheckInfo, OriginalRow};
+use culprit_model::json_changes::json_changes;
 use culprit_model::{
     CaptureIdentity,
     engine_access::{CheckPlans, EngineAccess},
@@ -201,14 +202,15 @@ fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
 
 #[test]
 fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines() {
-    let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
+    const SAVED: &str = include_str!("../../../../../fixtures/pg-demo.report.json");
+    let report: Report = serde_json::from_str(SAVED).unwrap();
     let input = report.analysis_input();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&input.server.engine).unwrap();
     let pipeline = Pipeline::builtin();
-    let mut admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
+    let admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
     let revision = option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA"));
-    let analyzer = &mut admitted.provenance.analyzer;
+    let analyzer = &admitted.provenance.analyzer;
     assert_eq!(analyzer.component, "culprit-checks");
     assert_eq!(analyzer.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));
@@ -216,9 +218,6 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     let assessment = admitted.summary.workload_assessment.as_ref().expect("assessed workload");
     assert_eq!(assessment.statements.len(), 19);
     assert!(assessment.per_day.is_none(), "a short observation cannot establish daily rates");
-    // Both build fields are checked above. Keep the content digests stable across releases.
-    analyzer.version = Some("test-version".into());
-    analyzer.revision = None;
     // The old joined display key could not distinguish periods inside identifiers.
     // These five accesses must retain catalog spelling, query order and operators on replay.
     assert_eq!(admitted.summary.index_usage.len(), 5);
@@ -235,16 +234,21 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
             [culprit_model::finding::CatalogObjectRef::Table { schema: schema.to_owned(), table: table.to_owned() }]
         );
     }
-    // Pin presentation independently from the storage layout of the advice parts.
+    // The demo's two reports are this replay, as it's saved and as it's presented. The command line made them.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
-    let digests =
-        [serde_json::to_vec(&admitted).unwrap(), presented.into_bytes()].map(|text| culprit_model::plan::digest(&text));
-    assert_eq!(
-        digests,
-        [
-            "29361637781881a22939f1fb045708cec3398a40b31254d7e93f29b9e30d49b6",
-            "b6deb92011cb5a827ffa06c33e7c7af664186b83a4bd3fbb90cf36ea514fa9f9",
-        ]
-    );
+    for (name, saved, replayed) in [
+        ("pg-demo", SAVED, serde_json::to_string(&admitted).unwrap()),
+        ("demo/pg-demo", include_str!("../../../../../fixtures/demo/pg-demo.report.json"), presented),
+    ] {
+        let [saved, replayed] = [saved, &replayed].map(|text| {
+            let mut report: serde_json::Value = serde_json::from_str(text).unwrap();
+            // The analyzer is checked above. What else the command line writes about a report's origin isn't Core's.
+            let pipeline = report["provenance"]["pipeline"].take();
+            report["provenance"] = pipeline;
+            report
+        });
+        let changes = json_changes(name, &saved, &replayed).join("\n");
+        assert!(saved == replayed, "If this change is wanted, dev/refresh-demo.py records it:\n{changes}");
+    }
 }
