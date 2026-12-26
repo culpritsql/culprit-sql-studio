@@ -8,28 +8,11 @@ use crate::telemetry::{
 use culprit_model::error::Result;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::{query_store::failure, source_read::prerequisite::selection::ReadTrigger};
-use culprit_protocol::{
-    ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
-};
+use culprit_protocol::{ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, QueryIdGeneration};
 
 impl SourceReadPrerequisite {
     pub fn compilation_admission(&self) -> Option<&DiagnosticEvidenceRef> {
         if let Self::Mssql(proof) = self { proof.compilation_admission() } else { None }
-    }
-}
-
-impl CollectionDescription {
-    pub(in crate::telemetry::source_read) fn mssql_prerequisite_context(
-        &self,
-        prerequisite: &MssqlPrerequisite,
-    ) -> Result<NativeReadContext> {
-        match prerequisite {
-            MssqlPrerequisite::ObservedQueryHistoryFailure { .. }
-            | MssqlPrerequisite::ObservedWorkerQueue
-            | MssqlPrerequisite::ObservedStatements { .. } => self.source_read_context(),
-            MssqlPrerequisite::ObservedCleanupBoundary { .. } => self.snapshot_read_context(),
-            _ => self.activity_read_context(),
-        }
     }
 }
 

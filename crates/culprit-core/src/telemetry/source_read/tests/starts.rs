@@ -2,7 +2,8 @@
 //! when the database has changed its role since.
 use super::{
     CollectionDescription, MssqlPrerequisite, NativeDataset, SourceContinuity, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, original,
+    SourceReadExecutionScope, SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription,
+    StateSourceCoverage, original,
 };
 use crate::telemetry::native_read_context::tests::read_context;
 use culprit_model::{NativeActivityIdentity, NativeQueryIdentity, time::TelemetryInterval};
@@ -106,8 +107,9 @@ fn every_question_is_refused_when_the_capture_that_it_begins_with_says_another_r
             assert!(matches!(starts(*question), [Start::Poll]), "{question:?}");
             continue;
         };
+        let prerequisite = SourceReadPrerequisite::Mssql(prerequisite);
         for start in starts(*question).iter().filter(|start| !matches!(start, Start::Poll)) {
-            let first = source(start).mssql_prerequisite_context(&prerequisite).unwrap();
+            let first = prerequisite.original_context(&source(start)).unwrap();
             let asked_of = |writable| {
                 let mut now = read_context();
                 now.database_writable = Some(writable);

@@ -1,7 +1,6 @@
 use crate::telemetry::ActivityObservation;
 
 mod followups;
-mod transaction_metadata;
 mod transaction_metadata_continuation;
 
 pub type TransactionMetadataContinuation =

@@ -2,9 +2,9 @@
 
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, DiagnosticEvidenceRef, ExportedRecord,
-    IncidentJournal, Result, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStages, invalid,
+    IncidentJournal, Result, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, VerifiedRead, invalid,
 };
-use crate::telemetry::source_read::answer::{SourceReadOriginals, response::SourceReadResponse};
+use crate::facts::EngineFact;
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticOriginalRow, DiagnosticSignal, RequestFocusPolicy, TelemetryRecord,
 };
@@ -13,8 +13,8 @@ pub use culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryAnswer;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, TelemetryStream,
     own_followups::{
-        FollowupRecord, Nomination, OwnAnswer, OwnAnswers, OwnFollowups, OwnProof, ReadResponse, RecordedAnswer,
-        RecordedProof, StartsFrom,
+        FollowupRecord, FreshRead, Nomination, OwnAnswers, OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof,
+        StartsFrom,
     },
     secondary_recovery::{SecondaryReader, SecondaryRecovery},
     source_read::{FollowupOrigin, SeenWork},
@@ -52,16 +52,85 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
     }
 
     fn asked(_: &Self::Proof) {}
+
+    fn original_context(_: &Self::Proof, original: &CollectionDescription) -> Result<NativeReadContext> {
+        original.activity_read_context()
+    }
+
+    fn matches_original(
+        proof: &Self::Proof,
+        (basis, _): (&DiagnosticEvidenceRef, &CollectionTarget),
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> bool {
+        record.activity().is_some_and(|original| proof.request.matches_parent(source, original, basis))
+    }
+
+    fn matches_input(
+        _: &Self::Proof,
+        _: (&DiagnosticEvidenceRef, &CollectionDescription, &TelemetryRecord),
+        _: &CollectionDescription,
+        _: &[DiagnosticOriginalRow<'_>],
+    ) -> bool {
+        false
+    }
+
+    fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, episode: &DiagnosticEpisode) -> bool {
+        *basis == episode.first
+            && is_long_running(episode)
+            && proof.request.parent == episode.first
+            && proof.request.is_readable_secondary_recovery_focus()
+            && episode.matches_recorded_request_origin(&proof.request)
+    }
+
+    fn matches_scope(_: &Self::Proof, _: &EngineFact) -> bool {
+        false
+    }
+
+    fn keeps(_: &Self::Proof, _: &TelemetryRecord) -> bool {
+        true
+    }
 }
 
 impl OwnAnswers<IncidentJournal> for SecondaryRecovery {
     type Answer = Box<ReadableSecondaryRecoveryAnswer>;
 
-    fn answer((): (), proof: &Self::Proof, originals: SourceReadOriginals<'_>) -> Result<Self::Answer> {
-        originals.response.readable_secondary_recovery_answer(&proof.request).map(Box::new)
+    fn answer((): (), proof: &Self::Proof, read: FreshRead<'_, IncidentJournal>) -> Result<Self::Answer> {
+        recovery_answer(read.read, &proof.request).map(Box::new)
     }
 
     fn answered(_: &Self::Answer) {}
+
+    fn matches_participant(_: &Self::Answer, _: &Self::Proof) -> bool {
+        true
+    }
+
+    fn verify_reopened(answer: &Self::Answer, proof: &Self::Proof, read: VerifiedRead<'_>, _: bool) -> Result<()> {
+        let matches = if read.rows.missing_singleton() {
+            answer.observation.is_some()
+        } else {
+            recovery_answer(read, &proof.request)? == **answer
+        };
+        matches.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
+    fn continues(
+        (): (),
+        _: &[(&Self::Proof, &Self::Answer)],
+        _: &DiagnosticEpisode,
+        _: &CollectionDescription,
+        _: (&DiagnosticEvidenceRef, &ExportedRecord),
+    ) -> Result<Option<Nomination<Self::Proof>>> {
+        Ok(None)
+    }
+
+    fn follows(_: &Self::Proof, _: &[(&Self::Proof, &Self::Answer)]) -> bool {
+        true
+    }
+
+    fn is_due(_: &Self::Proof, _: &[(&Self::Proof, &Self::Answer)], _: u32) -> bool {
+        true
+    }
 }
 
 impl RecordedProof<IncidentJournal> for SecondaryReader<ActivityObservation> {
@@ -100,54 +169,6 @@ impl RecordedProof<IncidentJournal> for SecondaryReader<ActivityObservation> {
     }
 }
 
-impl OwnProof<IncidentJournal> for SecondaryReader<ActivityObservation> {
-    fn original_context(&self, original: &CollectionDescription) -> Result<NativeReadContext> {
-        original.activity_read_context()
-    }
-
-    fn matches_original(
-        &self,
-        (basis, _): (&DiagnosticEvidenceRef, &CollectionTarget),
-        source: &CollectionDescription,
-        record: &TelemetryRecord,
-    ) -> bool {
-        record.activity().is_some_and(|original| self.request.matches_parent(source, original, basis))
-    }
-
-    fn matches_input(
-        &self,
-        _: (&DiagnosticEvidenceRef, &CollectionDescription, &TelemetryRecord),
-        _: &CollectionDescription,
-        _: &[DiagnosticOriginalRow<'_>],
-    ) -> bool {
-        false
-    }
-
-    fn fits_incident(&self, basis: &DiagnosticEvidenceRef, episode: &DiagnosticEpisode) -> bool {
-        *basis == episode.first
-            && is_long_running(episode)
-            && self.request.parent == episode.first
-            && self.request.is_readable_secondary_recovery_focus()
-            && episode.matches_recorded_request_origin(&self.request)
-    }
-
-    fn follows(&self, _: &SourceReadStages) -> bool {
-        true
-    }
-
-    fn is_due(&self, _: &DiagnosticEpisode, _: u32) -> bool {
-        true
-    }
-
-    fn matches_scope(&self, _: &crate::facts::EngineFact) -> bool {
-        false
-    }
-
-    fn keeps(&self, _: &TelemetryRecord) -> bool {
-        true
-    }
-}
-
 impl RecordedAnswer<IncidentJournal> for ReadableSecondaryRecoveryAnswer {
     fn is_valid(&self) -> bool {
         recovery_answer_is_valid(self)
@@ -178,23 +199,6 @@ impl RecordedAnswer<IncidentJournal> for ReadableSecondaryRecoveryAnswer {
     }
 }
 
-impl OwnAnswer<IncidentJournal> for ReadableSecondaryRecoveryAnswer {
-    type Proof = SecondaryReader<ActivityObservation>;
-
-    fn matches_participant(&self, _: &Self::Proof) -> bool {
-        true
-    }
-
-    fn verify_reopened(&self, proof: &Self::Proof, response: SourceReadResponse<'_>, _: bool) -> Result<()> {
-        let matches = if response.rows.missing_singleton() {
-            self.observation.is_some()
-        } else {
-            response.readable_secondary_recovery_answer(&proof.request)? == *self
-        };
-        matches.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
-    }
-}
-
 impl SourceReadFocus {
     pub fn readable_secondary_request(&self) -> Option<&ActivityRequestFocus> {
         match &self.prerequisite {
@@ -219,35 +223,29 @@ pub(crate) fn recovery_answer_matches_observation(
     row.body.engine_fact().is_some_and(|fact| fact.matches_readable_secondary_recovery_answer(answer))
 }
 
-impl SourceReadResponse<'_> {
-    fn readable_secondary_recovery_answer(
-        self,
-        request: &ActivityRequestFocus,
-    ) -> Result<ReadableSecondaryRecoveryAnswer> {
-        let observation = match self.optional_point()? {
-            Some((receipt, point)) => {
-                let crate::ObservationBody::Engine(fact) = &point.body else {
-                    return Err(culprit_model::locate_error!(invalid()));
-                };
-                if !fact.fits_readable_secondary_recovery_request(request, self.rows.source()) {
-                    return Err(culprit_model::locate_error!(invalid()));
-                }
-                Some(receipt.clone())
+fn recovery_answer(read: VerifiedRead<'_>, request: &ActivityRequestFocus) -> Result<ReadableSecondaryRecoveryAnswer> {
+    let source = read.rows.source();
+    let observation = match read.rows.optional_record()? {
+        Some(row) => {
+            let fact = row.record.own_fact();
+            if !fact.is_some_and(|fact| fact.fits_readable_secondary_recovery_request(request, source)) {
+                return Err(culprit_model::locate_error!(invalid()));
             }
-            None => None,
-        };
-        let read = self.receipts;
-        let answer = ReadableSecondaryRecoveryAnswer {
-            basis: read.basis,
-            basis_context: read.basis_context,
-            result: read.result,
-            result_context: read.result_context,
-            source_state: read.source_state,
-            observation,
-        };
-        if !recovery_answer_is_valid(&answer) {
-            return Err(culprit_model::locate_error!(invalid()));
+            Some(row.reference.clone())
         }
-        Ok(answer)
+        None => None,
+    };
+    let read = read.receipts;
+    let answer = ReadableSecondaryRecoveryAnswer {
+        basis: read.basis,
+        basis_context: read.basis_context,
+        result: read.result,
+        result_context: read.result_context,
+        source_state: read.source_state,
+        observation,
+    };
+    if !recovery_answer_is_valid(&answer) {
+        return Err(culprit_model::locate_error!(invalid()));
     }
+    Ok(answer)
 }

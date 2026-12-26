@@ -1,19 +1,24 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
 use super::{CurrentExecutionPrerequisite, MssqlPrerequisite};
-use crate::facts::native_fact;
-use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
+use crate::facts::MssqlFact;
+use crate::telemetry::source_read::{VerifiedRead, invalid};
 use crate::telemetry::{SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
 use culprit_model::error::Result;
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
-impl SourceReadResponse<'_> {
-    pub(super) fn current_execution_profile(self, proof: &MssqlPrerequisite) -> Result<CurrentExecutionProfileAnswer> {
-        let proof = proof.execution().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let (reference, point) =
-            self.single_fact(|body| native_fact!(body, Mssql(MssqlFact::MssqlCurrentExecutionProfile)))?;
-        CurrentExecutionProfileAnswer::from_point(self.receipts, proof, reference, point)
-    }
+pub(super) fn current_execution_profile(
+    read: VerifiedRead<'_>,
+    proof: &MssqlPrerequisite,
+) -> Result<CurrentExecutionProfileAnswer> {
+    let proof = proof.execution().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    let (reference, point) =
+        read.single_fact(
+            |fact| {
+                if let MssqlFact::MssqlCurrentExecutionProfile(point) = fact { Some(point) } else { None }
+            },
+        )?;
+    CurrentExecutionProfileAnswer::from_point(read.receipts, proof, reference, point)
 }
 
 impl SourceReadFocus {

@@ -2,7 +2,7 @@
 use crate::blocking::MetadataQueueEvidence;
 use crate::facts::EngineFact;
 use crate::telemetry::MetadataLockContextReceipt;
-use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
+use crate::telemetry::source_read::{VerifiedRead, invalid};
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
     CollectionDescription, MetadataLockContextDescription, SourceObservation, SourceReadFocus, SourceReadPrerequisite,
@@ -43,49 +43,47 @@ impl MetadataLockScope<ActivityObservation> for EngineFact {
 pub type MetadataLockContextAnswer =
     culprit_mysql_knowledge::source_question::MetadataLockContextAnswer<MetadataQueueEvidence>;
 
-impl SourceReadResponse<'_> {
-    pub(super) fn matches_metadata_lock(self, answer: &MetadataLockContextAnswer, complete: bool) -> Result<bool> {
-        if self.rows.declared() as usize != answer.observations.len() {
+pub(super) fn matches(read: VerifiedRead<'_>, answer: &MetadataLockContextAnswer, complete: bool) -> Result<bool> {
+    if read.rows.declared() as usize != answer.observations.len() {
+        return Ok(false);
+    }
+    if complete {
+        return Ok(self::answer(read)? == *answer);
+    }
+    // A sparse read still proves the header count and its visible ordinals.
+    for row in read.rows.verified() {
+        let row = row?;
+        if !matches!(row.record, TelemetryRecord::Activity(_)) || !answer.matches_sparse_ordinal(row.reference) {
             return Ok(false);
         }
-        if complete {
-            return Ok(self.metadata_lock_answer()? == *answer);
-        }
-        // A sparse read still proves the header count and its visible ordinals.
-        for row in self.rows.verified() {
-            let row = row?;
-            if !matches!(row.record, TelemetryRecord::Activity(_)) || !answer.matches_sparse_ordinal(row.reference) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
+    Ok(true)
+}
 
-    pub(super) fn metadata_lock_answer(self) -> Result<MetadataLockContextAnswer> {
-        let declared = self.rows.declared();
-        let source = self.rows.source();
-        let Some((_, _, result)) = source.metadata_lock_context() else {
+pub(super) fn answer(read: VerifiedRead<'_>) -> Result<MetadataLockContextAnswer> {
+    let declared = read.rows.declared();
+    let source = read.rows.source();
+    let Some((_, _, result)) = source.metadata_lock_context() else {
+        return Err(culprit_model::locate_error!(invalid()));
+    };
+    let mut borrowed = Vec::new();
+    let mut observations = Vec::new();
+    for row in read.rows.verified() {
+        let row = row?;
+        let TelemetryRecord::Activity(observation) = row.record else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        let mut borrowed = Vec::new();
-        let mut observations = Vec::new();
-        for row in self.rows.verified() {
-            let row = row?;
-            let TelemetryRecord::Activity(observation) = row.record else {
-                return Err(culprit_model::locate_error!(invalid()));
-            };
-            observations.push(row.reference.clone());
-            borrowed.push(ActivityFrameRow { observation, reference: Some(row.reference) });
-        }
-        let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
-        if !result.accepts_frame(&frame) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        MetadataLockContextAnswer::from_receipts(
-            self.receipts,
-            declared,
-            observations,
-            crate::blocking::metadata_queue(&frame)?,
-        )
+        observations.push(row.reference.clone());
+        borrowed.push(ActivityFrameRow { observation, reference: Some(row.reference) });
     }
+    let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
+    if !result.accepts_frame(&frame) {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    MetadataLockContextAnswer::from_receipts(
+        read.receipts,
+        declared,
+        observations,
+        crate::blocking::metadata_queue(&frame)?,
+    )
 }

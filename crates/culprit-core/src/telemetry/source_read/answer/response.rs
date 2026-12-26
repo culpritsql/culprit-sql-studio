@@ -1,16 +1,10 @@
 //! Bind reopened native rows to the same receipt and source checks used by live reads.
-use crate::telemetry::source_read::{SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, invalid};
-use crate::telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord};
-use culprit_model::Result;
-use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow, RequiredRows, ResponseRows,
-    source_read::SnapshotReceipts,
+use crate::telemetry::source_read::{
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, VerifiedRead, invalid,
 };
-
-pub struct SourceReadResponse<'a> {
-    pub receipts: SnapshotReceipts,
-    pub rows: ResponseRows<'a, TelemetryRecord>,
-}
+use crate::telemetry::{CollectionDescription, ExportedRecord, SourceObservation};
+use culprit_model::Result;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, RequiredRows};
 
 impl SourceReadFocus {
     pub(super) fn read_result<'a>(
@@ -20,7 +14,7 @@ impl SourceReadFocus {
         source: &'a CollectionDescription,
         capture: &DiagnosticCaptureRef,
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
-    ) -> Result<SourceReadResponse<'a>> {
+    ) -> Result<VerifiedRead<'a>> {
         let header = source.observation.source_read_header().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let execution = SourceReadExecutionScope::from_context(self.question, &header.execution)?;
         let basis_context = self
@@ -42,11 +36,11 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
         complete: bool,
-    ) -> Result<SourceReadResponse<'a>> {
+    ) -> Result<VerifiedRead<'a>> {
         let required = if complete && !self.selects_result_rows() { RequiredRows::All } else { RequiredRows::Subset };
         let (receipts, rows) =
             SourceObservation::response_records(source, self, basis_context, capture, rows, required)?;
-        Ok(SourceReadResponse { receipts, rows })
+        Ok(VerifiedRead { receipts, rows })
     }
 }
 
@@ -62,67 +56,8 @@ impl SourceReadAnswer {
         complete: bool,
     ) -> Result<()> {
         let answer = self.own();
-        let response = focus.response_rows(answer.original().1.clone(), source, answer.result(), rows, complete)?;
-        let compared = self.compared_with(&focus.prerequisite, response, complete);
+        let read = focus.response_rows(answer.original().1.clone(), source, answer.result(), rows, complete)?;
+        let compared = self.compared_with(&focus.prerequisite, read, complete);
         compared.unwrap_or_else(|| Err(culprit_model::locate_error!(invalid())))
-    }
-}
-
-impl<'a> SourceReadResponse<'a> {
-    fn operational(
-        row: DiagnosticOriginalRow<'a, TelemetryRecord>,
-    ) -> Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)> {
-        let TelemetryRecord::Operational(point) = row.record else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        Ok((row.reference, point))
-    }
-
-    pub fn optional_point(&self) -> Result<Option<(&'a DiagnosticEvidenceRef, &'a crate::Observation)>> {
-        self.rows.optional_record()?.map(Self::operational).transpose()
-    }
-
-    pub fn single_point(&self) -> Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)> {
-        self.optional_point()?.ok_or_else(|| culprit_model::locate_error!(invalid()))
-    }
-
-    pub fn points(&self) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)>> + '_ {
-        self.rows.verified().map(|row| row.and_then(Self::operational))
-    }
-
-    /// The only row, as the kind of fact that the question asks for.
-    pub fn single_fact<T>(
-        &self,
-        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
-    ) -> Result<(&'a DiagnosticEvidenceRef, &'a T)> {
-        self.single_point().and_then(|point| Self::fact(point, &select))
-    }
-
-    /// Every row as the kind of fact that the question asks for. A row of another kind refuses the answer.
-    pub fn facts<T: 'a>(
-        &self,
-        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
-    ) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a T)>> {
-        self.points().map(move |point| Self::fact(point?, &select))
-    }
-
-    /// The same for an answer that holds a limited number of rows.
-    pub fn facts_up_to<T: 'a>(
-        &self,
-        most: usize,
-        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
-    ) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a T)>> {
-        if self.rows.declared() as usize > most {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.facts(select).collect()
-    }
-
-    fn fact<T>(
-        (reference, point): (&'a DiagnosticEvidenceRef, &'a crate::Observation),
-        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
-    ) -> Result<(&'a DiagnosticEvidenceRef, &'a T)> {
-        let fact = select(&point.body).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        Ok((reference, fact))
     }
 }

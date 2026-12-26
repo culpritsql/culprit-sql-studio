@@ -54,14 +54,19 @@ impl SelectedRead for SourceReadFocus {
     }
 
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool {
-        self.is_valid() && self.prerequisite.own().matches_scope(scope)
+        self.is_valid() && self.prerequisite.matches_scope(scope)
     }
+}
+
+/// What an incident found out so far, the oldest answer first. The generated list hands each engine only its own.
+pub(super) fn answered(stages: &SourceReadStages) -> Vec<(&SourceReadPrerequisite, &SourceReadAnswer)> {
+    stages.answers().map(|(focus, answer)| (&focus.prerequisite, answer)).collect()
 }
 
 impl SourceReadFocus {
     /// Whether enough time has passed since the answer that this question continues.
     pub fn continuation_due(&self, episode: &DiagnosticEpisode, cooldown_seconds: u32) -> bool {
-        self.prerequisite.own().is_due(episode, cooldown_seconds)
+        self.prerequisite.is_due(&answered(&episode.source_reads), cooldown_seconds)
     }
 
     /// It has an answer only while the trouble lasts, and nobody has asked it about this incident.
@@ -105,7 +110,7 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
     }
 
     fn follows(&self, stages: &SourceReadStages) -> bool {
-        self.prerequisite.own().follows(stages)
+        self.prerequisite.follows(&answered(stages))
     }
 
     fn accepts_answer(&self, answer: &SourceReadAnswer) -> bool {
@@ -125,6 +130,6 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
     }
 
     fn matches_prerequisite(&self, episode: &DiagnosticEpisode) -> bool {
-        self.prerequisite.own().fits_incident(&self.basis, episode)
+        self.prerequisite.fits_incident(&self.basis, episode) && self.follows(&episode.source_reads)
     }
 }

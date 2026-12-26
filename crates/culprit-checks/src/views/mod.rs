@@ -19,6 +19,8 @@ mod focused_request;
 pub mod history_diff;
 pub mod incident_history;
 pub mod jobs;
+#[cfg(test)]
+mod made_up_followups;
 pub mod maintenance;
 pub mod maintenance_progress;
 pub mod replication;

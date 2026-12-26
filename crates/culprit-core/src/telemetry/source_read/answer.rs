@@ -5,7 +5,7 @@ use super::{
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
 use culprit_model::i18n::Message;
-use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{DiagnosticCaptureRef, own_followups::FreshRead};
 
 pub(super) mod response;
 
@@ -105,16 +105,9 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<SourceReadAnswer> {
-        let response = self.read_result(original_source, original, source, capture, rows)?;
-        let originals = SourceReadOriginals { original_source, original: &original.record, response };
-        let answer = self.question.answer(&self.prerequisite, originals);
+        let read = self.read_result(original_source, original, source, capture, rows)?;
+        let read = FreshRead { source: original_source, original: &original.record, read };
+        let answer = self.question.answer(&self.prerequisite, read);
         answer.unwrap_or_else(|| Err(culprit_model::locate_error!(invalid())))
     }
-}
-
-/// A verified parent and the exact result rows supplied to the selected native reader.
-pub struct SourceReadOriginals<'a> {
-    pub(super) original_source: &'a CollectionDescription,
-    pub(super) original: &'a crate::telemetry::TelemetryRecord,
-    pub(super) response: response::SourceReadResponse<'a>,
 }

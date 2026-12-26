@@ -8,8 +8,8 @@ use culprit_protocol::{
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     blocking::queue::MetadataQueueEvidence,
     own_followups::{
-        FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, Nomination, OwnFollowups, OwnProof,
-        ReadResponse, RecordedAnswer, RecordedProof, StartsFrom,
+        FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, Nomination, OwnFollowups, ReadResponse,
+        RecordedAnswer, RecordedProof, StartsFrom,
     },
     source_read::{FollowupOrigin, SeenWork},
 };
@@ -21,7 +21,7 @@ pub trait MetadataLockScope<Row> {
 
 type Proof<N, L> = MysqlPrerequisite<ActivityRequestFocus<RequestPoint<N, L>>>;
 
-impl<Host, N: RequestSession, L: ActivityLock> OwnFollowups<Host> for MysqlFact<(), (), ()>
+impl<Host, N: RequestSession, L: ActivityLock, Row, Read, Focus> OwnFollowups<Host> for MysqlFact<Row, Read, Focus>
 where
     Host: FollowupHost<Activity = RequestPoint<N, L>, Fact: MetadataLockScope<RequestPoint<N, L>>>,
     RequestPoint<N, L>: Clone + PartialEq,
@@ -57,6 +57,44 @@ where
         match proof {
             MysqlPrerequisite::ObservedMetadataLockWait { .. } => MysqlQuestion::MetadataLockContext,
         }
+    }
+
+    fn original_context(_: &Self::Proof, original: &Host::Capture) -> Result<NativeReadContext> {
+        original.activity_read_context()
+    }
+
+    fn matches_original(
+        proof: &Self::Proof,
+        (basis, _): (&DiagnosticEvidenceRef, &CollectionTarget),
+        source: &Host::Capture,
+        record: &Host::Record,
+    ) -> bool {
+        record.activity().is_some_and(|original| proof.request().matches_parent(source, original, basis))
+    }
+
+    fn matches_input(
+        _: &Self::Proof,
+        _: (&DiagnosticEvidenceRef, &Host::Capture, &Host::Record),
+        _: &Host::Capture,
+        _: &[DiagnosticOriginalRow<'_, Host::Record>],
+    ) -> bool {
+        false
+    }
+
+    fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
+        let request = proof.request();
+        basis == incident.first()
+            && incident.lock_wait() == Some(&request.original.key)
+            && request.is_metadata_lock_focus()
+            && incident.is_about(request)
+    }
+
+    fn matches_scope(proof: &Self::Proof, scope: &Host::Fact) -> bool {
+        scope.locked_request() == Some(proof.request())
+    }
+
+    fn keeps(_: &Self::Proof, _: &Host::Record) -> bool {
+        true
     }
 }
 
@@ -97,58 +135,6 @@ where
 
     fn history(&self) -> Vec<Message> {
         Vec::new()
-    }
-}
-
-impl<Host, N: RequestSession, L: ActivityLock> OwnProof<Host> for Proof<N, L>
-where
-    Host: FollowupHost<Activity = RequestPoint<N, L>, Fact: MetadataLockScope<RequestPoint<N, L>>>,
-    RequestPoint<N, L>: Clone + PartialEq,
-{
-    fn original_context(&self, original: &Host::Capture) -> Result<NativeReadContext> {
-        original.activity_read_context()
-    }
-
-    fn matches_original(
-        &self,
-        (basis, _): (&DiagnosticEvidenceRef, &CollectionTarget),
-        source: &Host::Capture,
-        record: &Host::Record,
-    ) -> bool {
-        record.activity().is_some_and(|original| self.request().matches_parent(source, original, basis))
-    }
-
-    fn matches_input(
-        &self,
-        _: (&DiagnosticEvidenceRef, &Host::Capture, &Host::Record),
-        _: &Host::Capture,
-        _: &[DiagnosticOriginalRow<'_, Host::Record>],
-    ) -> bool {
-        false
-    }
-
-    fn fits_incident(&self, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
-        let request = self.request();
-        basis == incident.first()
-            && incident.lock_wait() == Some(&request.original.key)
-            && request.is_metadata_lock_focus()
-            && incident.is_about(request)
-    }
-
-    fn follows(&self, _: &Host::Stages) -> bool {
-        true
-    }
-
-    fn is_due(&self, _: &Host::Incident, _: u32) -> bool {
-        true
-    }
-
-    fn matches_scope(&self, scope: &Host::Fact) -> bool {
-        scope.locked_request() == Some(self.request())
-    }
-
-    fn keeps(&self, _: &Host::Record) -> bool {
-        true
     }
 }
 

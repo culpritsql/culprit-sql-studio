@@ -1,6 +1,7 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
-use crate::telemetry::{ActivityObservation, CollectionDescription, SourceReadQuestion};
+use crate::telemetry::{ActivityObservation, CollectionDescription};
 use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_protocol::own_followups::AnswersQuestion;
 
 pub type PostgresSubtransactionCache =
     culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<ActivityObservation>;
@@ -8,11 +9,8 @@ pub type PostgresTransactionMetadata =
     culprit_postgres_knowledge::transaction_metadata::PostgresTransactionMetadata<ActivityObservation>;
 
 pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, source: &CollectionDescription) -> bool {
-    crate::telemetry::SourceObservation::bound_read_point(
-        source,
-        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
-    )
-    .is_some_and(|(execution, state)| source.target == execution.target && point.matches_result(execution, state))
+    let read = source.answered_read(PostgresQuestion::TransactionMetadata);
+    read.is_some_and(|(execution, state)| point.matches_result(execution, state))
 }
 
 impl crate::Observation {

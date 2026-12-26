@@ -1,7 +1,8 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::MssqlPrerequisite;
+use crate::facts::MssqlFact;
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
+use crate::telemetry::source_read::{VerifiedRead, invalid};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, ExecutionGrantObservation, ExportedRecord,
     SourceReadFocus, SourceReadPrerequisite,
@@ -9,7 +10,10 @@ use crate::telemetry::{
 use culprit_model::error::Result;
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
-use culprit_protocol::{DiagnosticEvidenceRef, own_followups::Nomination};
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    own_followups::{AnswerFact, Nomination},
+};
 
 impl SourceReadFocus {
     pub fn output_request(&self) -> Option<&ActivityRequestFocus> {
@@ -33,16 +37,14 @@ impl DiagnosticEpisode {
     }
 }
 
-impl SourceReadResponse<'_> {
-    pub(super) fn output_grant(self, proof: &MssqlPrerequisite) -> Result<OutputGrantRetentionAnswer> {
-        let request = proof.output_wait_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let grants = self.grant_rows()?;
-        OutputGrantRetentionAnswer::from_grants(self.receipts, request, &grants)
-    }
+pub(super) fn output_grant(read: VerifiedRead<'_>, proof: &MssqlPrerequisite) -> Result<OutputGrantRetentionAnswer> {
+    let request = proof.output_wait_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    let grants = grant_rows(&read)?;
+    OutputGrantRetentionAnswer::from_grants(read.receipts, request, &grants)
 }
 
-impl<'a> SourceReadResponse<'a> {
-    pub(super) fn grant_rows(&self) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>> {
-        self.facts_up_to(MAX_REQUEST_MEMORY_OBSERVATIONS, crate::ObservationBody::execution_grant)
-    }
+pub(super) fn grant_rows<'a>(read: &VerifiedRead<'a>) -> Result<Vec<AnswerFact<'a, ExecutionGrantObservation>>> {
+    read.facts_up_to(MAX_REQUEST_MEMORY_OBSERVATIONS, |fact| {
+        if let MssqlFact::ExecutionGrant(grant) = fact { Some(grant) } else { None }
+    })
 }

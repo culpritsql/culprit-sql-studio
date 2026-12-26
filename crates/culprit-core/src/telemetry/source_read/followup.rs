@@ -2,6 +2,7 @@
 //! locates a candidate only. Admission still authenticates the complete export.
 use super::{
     CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadQuestion, invalid,
+    stage::answered,
 };
 use crate::telemetry::DiagnosticEpisode;
 use culprit_protocol::source_read::FollowupOrigin;
@@ -34,7 +35,14 @@ impl SourceReadFocus {
         if reference != expected {
             return Ok(None);
         }
-        let Some(found) = question.from_input(origin, episode, source, (reference, row))? else { return Ok(None) };
+        let row = (reference, row);
+        let found = match origin {
+            FollowupOrigin::Continuation => {
+                question.continues(&answered(&episode.source_reads), episode, source, row)?
+            }
+            FollowupOrigin::First | FollowupOrigin::Report(_) => question.from_input(origin, episode, source, row)?,
+        };
+        let Some(found) = found else { return Ok(None) };
         let focus = Self { basis: Box::new(found.basis), target: found.target, question, prerequisite: found.proof };
         focus.is_valid().then_some(Some(focus)).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }

@@ -51,6 +51,12 @@ pub trait Lends<Own> {
     fn lend(&self) -> Option<&Own>;
 }
 
+/// The full type of an engine's facts in the host's union. A list of the engines can only name it with `()` for each type
+/// that the host fills in, and that's what `Named` is.
+pub trait Holds<Named> {
+    type Own;
+}
+
 pub trait LendsMut<Own>: Lends<Own> {
     fn lend_mut(&mut self) -> Option<&mut Own>;
 }

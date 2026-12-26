@@ -1,0 +1,349 @@
+//! An engine that exists only here asks the same question twice, and the second time needs its first answer. It's written
+//! as an engine's knowledge is: for every host that lends it its own facts and signals, and without naming one.
+use super::activity_fixture::{Point, Record, Source, receipts, running, source};
+use culprit_model::{ActivityKey, Result, error_detail::CollectionStop, i18n::Message};
+use culprit_protocol::{
+    CaptureExport, CollectionTarget, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow,
+    ExportedRecord, NativeReadContext,
+    activity::ActivityRequestFocus,
+    own_datasets::OwnQuestions,
+    own_followups::{
+        FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, FreshRead, Nomination, OwnAnswers,
+        OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof, ShowsSignal, StartsFrom, VerifiedRead,
+    },
+    own_rows::{FactOwner, Lends, MemberReads},
+    secondary_recovery::SecondaryRecovery,
+    source_read::{FollowupOrigin, QuestionDefinition},
+};
+use std::convert::Infallible;
+
+/// The host fills in its own row, so the engine never knows it.
+enum OwnFact<Row> {
+    Watched(Row),
+}
+
+struct OwnWait;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Proof {
+    Wait,
+    Again { after: u32 },
+}
+
+struct Answer {
+    seconds: u32,
+}
+
+impl<Row> FactOwner for OwnFact<Row> {
+    type Dataset = Infallible;
+    type Question = ();
+    const MEMBER_READS: Option<MemberReads<Infallible>> = None;
+}
+
+impl<Row> OwnQuestions for OwnFact<Row> {
+    const QUESTIONS: &'static [()] = &[()];
+
+    fn definition((): ()) -> QuestionDefinition<DatasetFields<Infallible>> {
+        SecondaryRecovery::definition(())
+    }
+
+    fn admit_before((): ()) -> Option<()> {
+        None
+    }
+
+    fn history_reuse((): ()) -> Option<(Message, [Message; 2])> {
+        None
+    }
+}
+
+impl<Host: FollowupHost> RecordedProof<Host> for Proof {
+    fn justifies(&self, _: &DiagnosticEvidenceRef, _: &CollectionTarget) -> bool {
+        true
+    }
+
+    fn starts_from(&self) -> StartsFrom {
+        if *self == Self::Wait { StartsFrom::First } else { StartsFrom::Continuation }
+    }
+
+    fn request(&self) -> Option<&ActivityRequestFocus<Host::Activity>> {
+        None
+    }
+
+    fn output_wait(&self) -> Option<&ActivityRequestFocus<Host::Activity>> {
+        None
+    }
+
+    fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
+        vec![]
+    }
+
+    fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
+        None
+    }
+
+    fn selects_rows(&self) -> bool {
+        false
+    }
+
+    fn history(&self) -> Vec<Message> {
+        vec![]
+    }
+}
+
+impl<Host: FollowupHost> RecordedAnswer<Host> for Answer {
+    fn is_valid(&self) -> bool {
+        true
+    }
+
+    fn original(&self) -> (&DiagnosticEvidenceRef, &NativeReadContext) {
+        unreachable!("no test saves the answer")
+    }
+
+    fn result(&self) -> &DiagnosticCaptureRef {
+        unreachable!("no test saves the answer")
+    }
+
+    fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
+        vec![]
+    }
+
+    fn response(&self) -> ReadResponse<'_> {
+        unreachable!("no test saves the answer")
+    }
+
+    fn next_step(&self) -> Option<Message> {
+        None
+    }
+
+    fn history(&self) -> Vec<Message> {
+        vec![]
+    }
+}
+
+impl<Host, Row: PartialEq> OwnFollowups<Host> for OwnFact<Row>
+where
+    Host: FollowupHost<Activity = Row, Fact: Lends<Self>, Incident: ShowsSignal<OwnWait>>,
+{
+    type Proof = Proof;
+
+    fn awaited(_: &Host::Incident) -> Option<()> {
+        None
+    }
+
+    fn nominate((): (), incident: &Host::Incident) -> Option<Proof> {
+        incident.own_signal().filter(|_| incident.is_unanswered()).map(|OwnWait| Proof::Wait)
+    }
+
+    fn origin((): (), _: &Host::Incident) -> Option<FollowupOrigin<'_>> {
+        Some(FollowupOrigin::Continuation)
+    }
+
+    fn from_input(
+        (): (),
+        _: FollowupOrigin<'_>,
+        _: &Host::Incident,
+        _: &Host::Capture,
+        _: (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
+    ) -> Result<Option<Nomination<Proof>>> {
+        Ok(None)
+    }
+
+    fn asked(_: &Proof) {}
+
+    fn original_context(_: &Proof, original: &Host::Capture) -> Result<NativeReadContext> {
+        original.activity_read_context()
+    }
+
+    /// The host's own fact lends the engine its part, and the row in it is the host's.
+    fn matches_original(
+        _: &Proof,
+        _: (&DiagnosticEvidenceRef, &CollectionTarget),
+        _: &Host::Capture,
+        record: &Host::Record,
+    ) -> bool {
+        let watched = record.own_fact().and_then(|fact| fact.lend()).map(|OwnFact::Watched(row)| row);
+        watched.is_some_and(|row: &Row| record.activity() == Some(row))
+    }
+
+    fn matches_input(
+        _: &Proof,
+        _: (&DiagnosticEvidenceRef, &Host::Capture, &Host::Record),
+        _: &Host::Capture,
+        _: &[DiagnosticOriginalRow<'_, Host::Record>],
+    ) -> bool {
+        false
+    }
+
+    fn fits_incident(_: &Proof, _: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
+        incident.own_signal().is_some()
+    }
+
+    fn matches_scope(_: &Proof, _: &Host::Fact) -> bool {
+        false
+    }
+
+    fn keeps(_: &Proof, _: &Host::Record) -> bool {
+        true
+    }
+}
+
+impl<Host, Row: PartialEq> OwnAnswers<Host> for OwnFact<Row>
+where
+    Host: FollowupHost<Activity = Row, Fact: Lends<Self>, Incident: ShowsSignal<OwnWait>>,
+{
+    type Answer = Answer;
+
+    fn answer((): (), _: &Proof, read: FreshRead<'_, Host>) -> Result<Answer> {
+        Ok(Answer { seconds: read.read.rows.declared() })
+    }
+
+    fn answered(_: &Answer) {}
+
+    fn matches_participant(_: &Answer, _: &Proof) -> bool {
+        true
+    }
+
+    fn verify_reopened(answer: &Answer, _: &Proof, read: VerifiedRead<'_, Host>, _: bool) -> Result<()> {
+        let same = read.rows.declared() == answer.seconds;
+        same.then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
+
+    fn continues(
+        (): (),
+        earlier: &[(&Proof, &Answer)],
+        _: &Host::Incident,
+        _: &Host::Capture,
+        (reference, _): (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
+    ) -> Result<Option<Nomination<Proof>>> {
+        Ok(earlier.first().map(|(_, first)| Nomination {
+            basis: reference.clone(),
+            target: source(1).target,
+            proof: Proof::Again { after: first.seconds },
+        }))
+    }
+
+    fn follows(proof: &Proof, earlier: &[(&Proof, &Answer)]) -> bool {
+        match proof {
+            Proof::Wait => true,
+            Proof::Again { after } => earlier.first().is_some_and(|(_, first)| first.seconds == *after),
+        }
+    }
+
+    fn is_due(_: &Proof, earlier: &[(&Proof, &Answer)], cooldown_seconds: u32) -> bool {
+        earlier.first().is_none_or(|(_, first)| first.seconds >= cooldown_seconds)
+    }
+}
+
+struct Journal;
+
+/// The host's union. The second variant is another engine's.
+enum Fact {
+    MadeUp(OwnFact<Point>),
+    #[expect(dead_code, reason = "The engine under test never sees it")]
+    Another,
+}
+
+struct Incident {
+    first: DiagnosticEvidenceRef,
+    waits: Option<OwnWait>,
+    is_answered: bool,
+}
+
+impl FollowupHost for Journal {
+    type Activity = Point;
+    type Capture = Source;
+    type Record = Record;
+    type Fact = Fact;
+    type Incident = Incident;
+}
+
+impl Lends<OwnFact<Point>> for Fact {
+    fn lend(&self) -> Option<&OwnFact<Point>> {
+        if let Self::MadeUp(fact) = self { Some(fact) } else { None }
+    }
+}
+
+impl ShowsSignal<OwnWait> for Incident {
+    fn own_signal(&self) -> Option<&OwnWait> {
+        self.waits.as_ref()
+    }
+}
+
+impl FollowupCapture for Source {
+    fn activity_read_context(&self) -> Result<NativeReadContext> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+}
+
+impl FollowupRecord<Point, Fact> for Record {
+    fn activity(&self) -> Option<&Point> {
+        None
+    }
+
+    fn own_fact(&self) -> Option<&Fact> {
+        None
+    }
+}
+
+impl FollowupIncident<Journal> for Incident {
+    fn first(&self) -> &DiagnosticEvidenceRef {
+        &self.first
+    }
+
+    fn lock_wait(&self) -> Option<&ActivityKey> {
+        None
+    }
+
+    fn is_unanswered(&self) -> bool {
+        !self.is_answered
+    }
+
+    fn is_about(&self, _: &ActivityRequestFocus<Point>) -> bool {
+        false
+    }
+
+    fn request_in(
+        &self,
+        _: &Source,
+        _: (&DiagnosticEvidenceRef, &ExportedRecord<Record>),
+    ) -> Result<Option<ActivityRequestFocus<Point>>> {
+        Ok(None)
+    }
+}
+
+type Own = OwnFact<Point>;
+
+fn incident() -> Incident {
+    Incident { first: receipts(&source(1), &[running("7")]).remove(0), waits: Some(OwnWait), is_answered: false }
+}
+
+#[test]
+fn a_question_that_goes_on_from_an_answer_needs_that_answer() {
+    let (capture, incident) = (source(1), incident());
+    let row = Record::export(&capture, &super::activity_fixture::capture("read"), running("7").into()).unwrap();
+    let again = |earlier: &[(&Proof, &Answer)]| {
+        let found = <Own as OwnAnswers<Journal>>::continues((), earlier, &incident, &capture, (&incident.first, &row));
+        found.unwrap().map(|found| found.proof)
+    };
+    let first = Answer { seconds: 30 };
+    let answered = [(&Proof::Wait, &first)];
+    assert_eq!(again(&[]), None);
+    let next = again(&answered).unwrap();
+    assert_eq!(next, Proof::Again { after: 30 });
+
+    let follows = |proof: &Proof, earlier: &[(&Proof, &Answer)]| <Own as OwnAnswers<Journal>>::follows(proof, earlier);
+    assert!(follows(&Proof::Wait, &[]) && follows(&next, &answered));
+    assert!(!follows(&next, &[]), "without the answer that it goes on from");
+    assert!(!follows(&next, &[(&Proof::Wait, &Answer { seconds: 31 })]), "after another answer");
+
+    let is_due = |cooldown| <Own as OwnAnswers<Journal>>::is_due(&next, &answered, cooldown);
+    assert!(is_due(30) && !is_due(31));
+}
+
+#[test]
+fn an_engine_asks_only_about_its_own_signal_and_until_it_has_an_answer() {
+    let nominate = |incident: &Incident| <Own as OwnFollowups<Journal>>::nominate((), incident);
+    assert_eq!(nominate(&incident()), Some(Proof::Wait));
+    assert_eq!(nominate(&Incident { is_answered: true, ..incident() }), None);
+    assert_eq!(nominate(&Incident { waits: None, ..incident() }), None);
+}

@@ -1,12 +1,17 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEpisode, DiagnosticSignal,
-    Error, ExportedRecord, RequestFocusPolicy, Result, Serialize, TS, TelemetryRecord,
+    EngineSignal, Error, ExportedRecord, ObjectDefinitionFact, RequestFocusPolicy, Result, Serialize,
+    SourceObservation, TS, TelemetryRecord,
 };
-use culprit_model::{ActivityKey, error_detail::CollectionStop, i18n::Message};
+use crate::facts::EngineFact;
+use culprit_model::{ActivityKey, SourceState, error_detail::CollectionStop, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext,
-    own_followups::{FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, StartsFrom},
+    own_followups::{
+        AnswersQuestion, FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, ShowsSignal, StartsFrom,
+    },
+    own_rows::Lends,
     secondary_recovery::SecondaryRecovery,
 };
 
@@ -47,12 +52,12 @@ impl FollowupHost for IncidentJournal {
     type Activity = ActivityObservation;
     type Capture = CollectionDescription;
     type Record = TelemetryRecord;
-    type Fact = crate::facts::EngineFact;
+    type Fact = EngineFact;
     type Incident = DiagnosticEpisode;
-    type Stages = SourceReadStages;
-    type Originals<'a> = answer::SourceReadOriginals<'a>;
-    type Response<'a> = answer::response::SourceReadResponse<'a>;
 }
+
+pub(in crate::telemetry::source_read) type VerifiedRead<'a> =
+    culprit_protocol::own_followups::VerifiedRead<'a, IncidentJournal>;
 
 impl FollowupCapture for CollectionDescription {
     fn activity_read_context(&self) -> Result<NativeReadContext> {
@@ -60,9 +65,39 @@ impl FollowupCapture for CollectionDescription {
     }
 }
 
-impl FollowupRecord<ActivityObservation> for TelemetryRecord {
+impl<Own> AnswersQuestion<Own> for CollectionDescription
+where
+    SourceReadQuestion: From<Own>,
+{
+    fn answered_read(&self, question: Own) -> Option<(&NativeReadContext, SourceState)> {
+        let read = SourceObservation::bound_read_point(self, question.into());
+        read.filter(|(context, _)| context.target == self.target)
+    }
+}
+
+impl FollowupRecord<ActivityObservation, EngineFact> for TelemetryRecord {
     fn activity(&self) -> Option<&ActivityObservation> {
         if let Self::Activity(observation) = self { Some(observation) } else { None }
+    }
+
+    fn own_fact(&self) -> Option<&EngineFact> {
+        match self {
+            Self::Operational(row) => row.body.engine_fact(),
+            Self::ObjectDefinition(row) => match &row.fact {
+                ObjectDefinitionFact::Engine(fact) => Some(fact),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+impl<Own> ShowsSignal<Own> for DiagnosticEpisode
+where
+    EngineSignal: Lends<Own>,
+{
+    fn own_signal(&self) -> Option<&Own> {
+        if let DiagnosticSignal::Engine(signal) = &self.signal { signal.lend() } else { None }
     }
 }
 
@@ -73,6 +108,10 @@ impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
 
     fn lock_wait(&self) -> Option<&ActivityKey> {
         if let DiagnosticSignal::LockWait { key, .. } = &self.signal { Some(key) } else { None }
+    }
+
+    fn is_unanswered(&self) -> bool {
+        self.report.is_none()
     }
 
     fn is_about(&self, request: &ActivityRequestFocus) -> bool {
@@ -202,24 +241,24 @@ impl SourceReadFocus {
         rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
     ) -> bool {
         self.matches_original(original_source, original_row)
-            && self.prerequisite.own().matches_input((&self.basis, original_source, &original_row.record), source, rows)
+            && self.prerequisite.matches_input((&self.basis, original_source, &original_row.record), source, rows)
     }
     /// The existing canonical reader verifies every original row and byte before retaining this selection.
     /// Query-number candidates include changed incarnations, which the answer must explicitly refuse.
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {
-        self.prerequisite.own().keeps(record)
+        self.prerequisite.keeps(record)
     }
     pub fn selects_result_rows(&self) -> bool {
         self.prerequisite.own().selects_rows()
     }
     pub fn original_context(&self, source: &CollectionDescription) -> Result<NativeReadContext> {
-        self.prerequisite.own().original_context(source)
+        self.prerequisite.original_context(source)
     }
     /// Bind the exact original row without classifying its native wait.
     pub fn matches_original_structure(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
         self.is_valid()
             && self.target.same_resource(&source.target)
-            && self.prerequisite.own().matches_original((&self.basis, &self.target), source, &row.record)
+            && self.prerequisite.matches_original((&self.basis, &self.target), source, &row.record)
             && self.basis.validate_export(source, row).is_ok()
     }
 

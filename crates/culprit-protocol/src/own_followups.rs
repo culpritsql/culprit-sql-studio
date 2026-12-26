@@ -2,34 +2,34 @@
 //!
 //! The host keeps the journal of the incidents, authenticates every capture and plans the reads. It never looks into a
 //! proof or an answer itself, and an engine never builds the host's focus. [`RecordedProof`] and [`RecordedAnswer`] say
-//! what follows from the saved value alone. The other traits get the host's own types, which [`FollowupHost`] names. An
-//! engine that needs no more from them than the traits here say is implemented next to its knowledge, for every host.
+//! what follows from the saved value alone. [`OwnFollowups`] and [`OwnAnswers`] get the host's own types, which
+//! [`FollowupHost`] names. An engine implements both for its facts, next to its knowledge and for every host. It asks for
+//! what it needs from the host in its `where` clause: `Host::Fact: Lends<Self>` for its own fact in a record,
+//! [`AnswersQuestion`] for the read behind a capture and [`ShowsSignal`] for its own signal in an incident.
+//!
 //! The unions of the proofs and of the answers come from the generated list. One question can belong to several engines.
 //! Its shared owner implements the same traits.
 
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
-    NativeReadContext,
+    NativeReadContext, ResponseRows, RetainedRecord,
     activity::{ActivityFocusSource, ActivityRequestFocus},
+    invalid_page,
     own_datasets::OwnQuestions,
-    source_read::FollowupOrigin,
+    own_rows::Lends,
+    source_read::{FollowupOrigin, SnapshotReceipts},
 };
 use culprit_model::{ActivityKey, Result, SourceState, i18n::Message};
 
 /// The host's types that a follow-up is bound to.
 pub trait FollowupHost: Sized + 'static {
     /// A request as a poll saw it.
-    type Activity;
-    type Capture: FollowupCapture;
-    type Record: FollowupRecord<Self::Activity>;
+    type Activity: 'static;
+    type Capture: FollowupCapture + 'static;
+    type Record: FollowupRecord<Self::Activity, Self::Fact> + RetainedRecord<Source = Self::Capture> + 'static;
     /// The union of the facts that only one engine has.
-    type Fact;
+    type Fact: 'static;
     type Incident: FollowupIncident<Self>;
-    /// The questions that an incident has already asked.
-    type Stages;
-    /// The authenticated original row together with the rows of the answer.
-    type Originals<'a>;
-    type Response<'a>;
 }
 
 pub trait FollowupCapture: ActivityFocusSource {
@@ -37,8 +37,23 @@ pub trait FollowupCapture: ActivityFocusSource {
     fn activity_read_context(&self) -> Result<NativeReadContext>;
 }
 
-pub trait FollowupRecord<Activity> {
+/// A capture that can be the answer to one engine's questions.
+pub trait AnswersQuestion<Question> {
+    /// Where and when the question was answered, and how far that read got. `None` if the capture answers something else,
+    /// or if it isn't about exactly one row.
+    fn answered_read(&self, question: Question) -> Option<(&NativeReadContext, SourceState)>;
+}
+
+pub trait FollowupRecord<Activity, Fact> {
     fn activity(&self) -> Option<&Activity>;
+
+    /// What only one engine knows, whether the record is an observation or a definition.
+    fn own_fact(&self) -> Option<&Fact>;
+}
+
+/// An incident that can be about a signal that only one engine has.
+pub trait ShowsSignal<Signal> {
+    fn own_signal(&self) -> Option<&Signal>;
 }
 
 pub trait FollowupIncident<Host: FollowupHost> {
@@ -47,6 +62,9 @@ pub trait FollowupIncident<Host: FollowupHost> {
 
     /// The request that waits for a lock, if the incident is about one.
     fn lock_wait(&self) -> Option<&ActivityKey>;
+
+    /// Whether nothing has answered its general question yet.
+    fn is_unanswered(&self) -> bool;
 
     /// Whether the incident is about this request, at the place and time that it recorded.
     fn is_about(&self, request: &ActivityRequestFocus<Host::Activity>) -> bool;
@@ -90,48 +108,11 @@ pub trait RecordedProof<Host: FollowupHost> {
     /// The row of an earlier answer that nominated the question.
     fn observation(&self) -> Option<&DiagnosticEvidenceRef>;
 
-    /// Whether the answer needs only some rows of its capture. [`OwnProof::keeps`] says which.
+    /// Whether the answer needs only some rows of its capture. [`OwnFollowups::keeps`] says which.
     fn selects_rows(&self) -> bool;
 
     /// What a report says about the reason for the question.
     fn history(&self) -> Vec<Message>;
-}
-
-/// How a proof, which was recorded before anybody asked, fits the host's captures and incidents.
-pub trait OwnProof<Host: FollowupHost>: RecordedProof<Host> {
-    /// Where and when the capture of the original row ran.
-    fn original_context(&self, original: &Host::Capture) -> Result<NativeReadContext>;
-
-    /// Whether this record is the original that the question starts from. `original` names its receipt and the target.
-    fn matches_original(
-        &self,
-        original: (&DiagnosticEvidenceRef, &CollectionTarget),
-        source: &Host::Capture,
-        record: &Host::Record,
-    ) -> bool;
-
-    /// Whether the rows of the earlier answer still say what nominated the question. The host has compared the original
-    /// row first.
-    fn matches_input(
-        &self,
-        original: (&DiagnosticEvidenceRef, &Host::Capture, &Host::Record),
-        source: &Host::Capture,
-        rows: &[DiagnosticOriginalRow<'_, Host::Record>],
-    ) -> bool;
-
-    /// Whether the incident still calls for the question, and `basis` is the right row of it to start from.
-    fn fits_incident(&self, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool;
-
-    /// Whether the earlier questions of the incident allow this one.
-    fn follows(&self, stages: &Host::Stages) -> bool;
-
-    /// Whether enough time has passed since the answer that it continues.
-    fn is_due(&self, incident: &Host::Incident, cooldown_seconds: u32) -> bool;
-
-    /// Whether the scope that the read recorded names the same request.
-    fn matches_scope(&self, scope: &Host::Fact) -> bool;
-
-    fn keeps(&self, record: &Host::Record) -> bool;
 }
 
 /// What an answer says about the read that it comes from.
@@ -161,17 +142,6 @@ pub trait RecordedAnswer<Host: FollowupHost> {
 
     /// What a report says about it.
     fn history(&self) -> Vec<Message>;
-}
-
-/// How an answer fits the question and the rows that can still be read.
-pub trait OwnAnswer<Host: FollowupHost>: RecordedAnswer<Host> {
-    type Proof;
-
-    /// Whether it is about the request, the query or the transaction that the proof names.
-    fn matches_participant(&self, proof: &Self::Proof) -> bool;
-
-    /// Compares it with the rows that can still be read. `complete` says whether these are all of them.
-    fn verify_reopened(&self, proof: &Self::Proof, response: Host::Response<'_>, complete: bool) -> Result<()>;
 }
 
 impl<Host: FollowupHost, Answer: RecordedAnswer<Host>> RecordedAnswer<Host> for Box<Answer> {
@@ -204,15 +174,81 @@ impl<Host: FollowupHost, Answer: RecordedAnswer<Host>> RecordedAnswer<Host> for 
     }
 }
 
-impl<Host: FollowupHost, Answer: OwnAnswer<Host>> OwnAnswer<Host> for Box<Answer> {
-    type Proof = Answer::Proof;
+/// The verified rows of an answer, with the receipts that a saved answer keeps.
+pub struct VerifiedRead<'a, Host: FollowupHost> {
+    pub receipts: SnapshotReceipts,
+    pub rows: ResponseRows<'a, Host::Record>,
+}
 
-    fn matches_participant(&self, proof: &Self::Proof) -> bool {
-        self.as_ref().matches_participant(proof)
+/// A read that has just answered a question, together with the original row that the question started from.
+pub struct FreshRead<'a, Host: FollowupHost> {
+    /// The capture of the original row.
+    pub source: &'a Host::Capture,
+    pub original: &'a Host::Record,
+    pub read: VerifiedRead<'a, Host>,
+}
+
+/// One row of an answer, as the kind of fact that its question asks for.
+pub type AnswerFact<'a, Kind> = (&'a DiagnosticEvidenceRef, &'a Kind);
+
+impl<'a, Host: FollowupHost> VerifiedRead<'a, Host> {
+    /// The only row, or `None` if the read found nothing. A row of another kind refuses the answer.
+    pub fn optional_fact<Own: 'a, Kind: 'a>(
+        &self,
+        select: impl Fn(&'a Own) -> Option<&'a Kind>,
+    ) -> Result<Option<AnswerFact<'a, Kind>>>
+    where
+        Host::Fact: Lends<Own>,
+    {
+        self.rows.optional_record()?.map(|row| Self::fact(row, &select)).transpose()
     }
 
-    fn verify_reopened(&self, proof: &Self::Proof, response: Host::Response<'_>, complete: bool) -> Result<()> {
-        self.as_ref().verify_reopened(proof, response, complete)
+    /// The only row. An answer without one is refused, too.
+    pub fn single_fact<Own: 'a, Kind: 'a>(
+        &self,
+        select: impl Fn(&'a Own) -> Option<&'a Kind>,
+    ) -> Result<AnswerFact<'a, Kind>>
+    where
+        Host::Fact: Lends<Own>,
+    {
+        self.optional_fact(select)?.ok_or_else(|| culprit_model::locate_error!(invalid_page()))
+    }
+
+    /// Every row. One of another kind refuses the answer.
+    pub fn facts<Own: 'a, Kind: 'a>(
+        &self,
+        select: impl Fn(&'a Own) -> Option<&'a Kind>,
+    ) -> impl Iterator<Item = Result<AnswerFact<'a, Kind>>>
+    where
+        Host::Fact: Lends<Own>,
+    {
+        self.rows.verified().map(move |row| Self::fact(row?, &select))
+    }
+
+    /// The same for an answer that holds a limited number of rows.
+    pub fn facts_up_to<Own: 'a, Kind: 'a>(
+        &self,
+        most: usize,
+        select: impl Fn(&'a Own) -> Option<&'a Kind>,
+    ) -> Result<Vec<AnswerFact<'a, Kind>>>
+    where
+        Host::Fact: Lends<Own>,
+    {
+        if self.rows.declared() as usize > most {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        self.facts(select).collect()
+    }
+
+    fn fact<Own: 'a, Kind: 'a>(
+        row: DiagnosticOriginalRow<'a, Host::Record>,
+        select: impl Fn(&'a Own) -> Option<&'a Kind>,
+    ) -> Result<AnswerFact<'a, Kind>>
+    where
+        Host::Fact: Lends<Own>,
+    {
+        let fact = row.record.own_fact().and_then(|fact| fact.lend()).and_then(select);
+        fact.map(|fact| (row.reference, fact)).ok_or_else(|| culprit_model::locate_error!(invalid_page()))
     }
 }
 
@@ -237,9 +273,9 @@ impl<Proof> Nomination<Proof> {
     }
 }
 
-/// How the questions of one owner come about.
+/// How the questions of one owner come about, and whether what justified one still holds.
 pub trait OwnFollowups<Host: FollowupHost>: OwnQuestions {
-    type Proof: OwnProof<Host>;
+    type Proof: RecordedProof<Host>;
 
     /// The question that the signal of an incident calls for, before anybody has enrolled it.
     fn awaited(incident: &Host::Incident) -> Option<Self::Question>;
@@ -250,7 +286,8 @@ pub trait OwnFollowups<Host: FollowupHost>: OwnQuestions {
     /// Which recorded row could justify the question now.
     fn origin(question: Self::Question, incident: &Host::Incident) -> Option<FollowupOrigin<'_>>;
 
-    /// The proof from the row that [`Self::origin`] named. `None` if the row doesn't justify the question.
+    /// The proof from the row that [`Self::origin`] named. `None` if the row doesn't justify the question. A row that
+    /// continues an earlier answer goes to [`OwnAnswers::continues`] instead.
     fn from_input(
         question: Self::Question,
         origin: FollowupOrigin<'_>,
@@ -261,16 +298,74 @@ pub trait OwnFollowups<Host: FollowupHost>: OwnQuestions {
 
     /// Which of its questions the proof justifies.
     fn asked(proof: &Self::Proof) -> Self::Question;
+
+    /// Where and when the capture of the original row ran.
+    fn original_context(proof: &Self::Proof, original: &Host::Capture) -> Result<NativeReadContext>;
+
+    /// Whether this record is the original that the question starts from. `original` names its receipt and the target.
+    fn matches_original(
+        proof: &Self::Proof,
+        original: (&DiagnosticEvidenceRef, &CollectionTarget),
+        source: &Host::Capture,
+        record: &Host::Record,
+    ) -> bool;
+
+    /// Whether the rows of the earlier answer still say what nominated the question. The host has compared the original
+    /// row first.
+    fn matches_input(
+        proof: &Self::Proof,
+        original: (&DiagnosticEvidenceRef, &Host::Capture, &Host::Record),
+        source: &Host::Capture,
+        rows: &[DiagnosticOriginalRow<'_, Host::Record>],
+    ) -> bool;
+
+    /// Whether the incident still calls for the question, and `basis` is the right row of it to start from. What the
+    /// incident found out since then is [`OwnAnswers::follows`]'s to judge.
+    fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool;
+
+    /// Whether the scope that the read recorded names the same request.
+    fn matches_scope(proof: &Self::Proof, scope: &Host::Fact) -> bool;
+
+    /// Whether the answer needs this record of its capture.
+    fn keeps(proof: &Self::Proof, record: &Host::Record) -> bool;
 }
 
-/// How the questions of one owner get their answers.
+/// How the questions of one owner get their answers, and what an earlier answer allows. The host hands an owner only its
+/// own answers to the same incident, the oldest first.
 pub trait OwnAnswers<Host: FollowupHost>: OwnFollowups<Host> {
-    type Answer: OwnAnswer<Host, Proof = Self::Proof>;
+    type Answer: RecordedAnswer<Host>;
 
-    fn answer(question: Self::Question, proof: &Self::Proof, originals: Host::Originals<'_>) -> Result<Self::Answer>;
+    fn answer(question: Self::Question, proof: &Self::Proof, read: FreshRead<'_, Host>) -> Result<Self::Answer>;
 
     /// Which of its questions the answer belongs to.
     fn answered(answer: &Self::Answer) -> Self::Question;
+
+    /// Whether the answer is about the request, the query or the transaction that the proof names.
+    fn matches_participant(answer: &Self::Answer, proof: &Self::Proof) -> bool;
+
+    /// Compares the answer with the rows that can still be read. `complete` says whether these are all of them.
+    fn verify_reopened(
+        answer: &Self::Answer,
+        proof: &Self::Proof,
+        read: VerifiedRead<'_, Host>,
+        complete: bool,
+    ) -> Result<()>;
+
+    /// The proof for asking the same question again, from a later row of the incident. `None` if the row or the earlier
+    /// answers don't call for it.
+    fn continues(
+        question: Self::Question,
+        earlier: &[(&Self::Proof, &Self::Answer)],
+        incident: &Host::Incident,
+        source: &Host::Capture,
+        row: (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
+    ) -> Result<Option<Nomination<Self::Proof>>>;
+
+    /// Whether the earlier answers allow the question.
+    fn follows(proof: &Self::Proof, earlier: &[(&Self::Proof, &Self::Answer)]) -> bool;
+
+    /// Whether enough time has passed since the answer that it continues.
+    fn is_due(proof: &Self::Proof, earlier: &[(&Self::Proof, &Self::Answer)], cooldown_seconds: u32) -> bool;
 }
 
 /// Declares the answers of one engine, each with the question that it belongs to. The rest of [`RecordedAnswer`]

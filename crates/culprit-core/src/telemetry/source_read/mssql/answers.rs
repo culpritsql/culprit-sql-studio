@@ -1,80 +1,103 @@
 //! Read SQL Server's answers from their verified rows, and compare a saved one with the rows that are left.
-use super::MssqlPrerequisite;
-use super::database_followup::{compilation, component};
+use super::{
+    MssqlPrerequisite,
+    database_followup::{compilation, component, log_rate, recent_compilations},
+    execution_profile::current_execution_profile,
+    output_grant::{grant_rows, output_grant},
+    query_compilation::{compilation_candidates, query_compilation},
+    relational_input::{definitions, relational_input, statement_definitions},
+    temporary::{task_rows, temporary_resources},
+    workers::worker_starvation,
+};
+use crate::facts::MssqlFact;
 use crate::telemetry::source_read::{
-    IncidentJournal,
-    answer::{SourceReadOriginals, response::SourceReadResponse},
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, IncidentJournal, VerifiedRead,
     invalid,
 };
 use culprit_model::{Result, locate_error};
-use culprit_mssql::{facts::MssqlFact, source_read::MssqlAnswer};
+use culprit_mssql::source_read::MssqlAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::own_followups::{OwnAnswer, OwnAnswers};
+use culprit_protocol::own_followups::{FreshRead, Nomination, OwnAnswers};
 
-impl OwnAnswers<IncidentJournal> for MssqlFact<(), (), ()> {
+impl OwnAnswers<IncidentJournal> for MssqlFact {
     type Answer = MssqlAnswer;
 
     fn answer(
         question: MssqlQuestion,
         proof: &MssqlPrerequisite,
-        SourceReadOriginals { original_source, original, response }: SourceReadOriginals<'_>,
+        fresh: FreshRead<'_, IncidentJournal>,
     ) -> Result<MssqlAnswer> {
+        let recent = proof.compilation_admission().is_some();
         Ok(match question {
-            MssqlQuestion::TemporarySpaceContributors => response.temporary_resources(original)?.into(),
-            MssqlQuestion::CompilationHistory if proof.compilation_admission().is_some() => {
-                response.recent_compilations()?.into()
-            }
-            MssqlQuestion::CompilationHistory => response.query_compilation(proof, original_source, original)?.into(),
-            MssqlQuestion::HyperscaleLogComponents => response.log_rate()?.into(),
-            MssqlQuestion::WorkerStarvation => response.worker_starvation()?.into(),
-            MssqlQuestion::RelationalInputContext => response.relational_input(proof)?.into(),
-            MssqlQuestion::CurrentExecutionProfile => response.current_execution_profile(proof)?.into(),
-            MssqlQuestion::OutputGrantRetention => response.output_grant(proof)?.into(),
-            MssqlQuestion::StatementDefinitions => response.statement_definitions(proof)?.into(),
+            MssqlQuestion::TemporarySpaceContributors => temporary_resources(fresh)?.into(),
+            MssqlQuestion::CompilationHistory if recent => recent_compilations(fresh.read)?.into(),
+            MssqlQuestion::CompilationHistory => query_compilation(fresh, proof)?.into(),
+            MssqlQuestion::HyperscaleLogComponents => log_rate(fresh.read)?.into(),
+            MssqlQuestion::WorkerStarvation => worker_starvation(fresh.read)?.into(),
+            MssqlQuestion::RelationalInputContext => relational_input(fresh.read, proof)?.into(),
+            MssqlQuestion::CurrentExecutionProfile => current_execution_profile(fresh.read, proof)?.into(),
+            MssqlQuestion::OutputGrantRetention => output_grant(fresh.read, proof)?.into(),
+            MssqlQuestion::StatementDefinitions => statement_definitions(fresh.read, proof)?.into(),
         })
     }
 
     fn answered(answer: &MssqlAnswer) -> MssqlQuestion {
         answer.question()
     }
-}
 
-impl OwnAnswer<IncidentJournal> for MssqlAnswer {
-    type Proof = MssqlPrerequisite;
-
-    fn matches_participant(&self, proof: &MssqlPrerequisite) -> bool {
-        self.belongs_to(proof)
+    fn matches_participant(answer: &MssqlAnswer, proof: &MssqlPrerequisite) -> bool {
+        answer.belongs_to(proof)
     }
 
     fn verify_reopened(
-        &self,
+        answer: &MssqlAnswer,
         proof: &MssqlPrerequisite,
-        response: SourceReadResponse<'_>,
+        read: VerifiedRead<'_>,
         complete: bool,
     ) -> Result<()> {
-        let matches = match self {
-            Self::QueryCompilation(answer) => {
-                return answer.verify_selection(response.rows.declared(), complete, response.compilation_candidates());
+        let declared = read.rows.declared();
+        let missing = read.rows.missing_singleton();
+        let matches = match answer {
+            MssqlAnswer::QueryCompilation(answer) => {
+                return answer.verify_selection(declared, complete, compilation_candidates(&read));
             }
-            Self::RecentCompilations(answer) => return answer.verify_selection(complete, response.facts(compilation)),
-            Self::LogRate(answer) => return answer.verify_selection(complete, response.facts(component)),
-            Self::StatementDefinitions(answer) => return answer.verify_selection(complete, response.definitions()),
-            Self::TemporaryResources(answer) => {
-                return answer.verify_selection(response.rows.declared(), complete, &response.task_rows()?);
+            MssqlAnswer::RecentCompilations(answer) => {
+                return answer.verify_selection(complete, read.facts(compilation));
             }
-            Self::OutputGrantRetention(answer) => {
+            MssqlAnswer::LogRate(answer) => return answer.verify_selection(complete, read.facts(component)),
+            MssqlAnswer::StatementDefinitions(answer) => return answer.verify_selection(complete, definitions(&read)),
+            MssqlAnswer::TemporaryResources(answer) => {
+                return answer.verify_selection(declared, complete, &task_rows(&read)?);
+            }
+            MssqlAnswer::OutputGrantRetention(answer) => {
                 let request = proof.output_wait_request().ok_or_else(|| locate_error!(invalid()))?;
-                answer.verify_selection(request, response.rows.declared(), complete, &response.grant_rows()?)?;
+                answer.verify_selection(request, declared, complete, &grant_rows(&read)?)?;
                 return Ok(());
             }
-            Self::RelationalInputs(answer) if response.rows.missing_singleton() => {
-                answer.selection.expects_definition()
-            }
-            Self::WorkerStarvation(_) | Self::CurrentExecutionProfile(_) if response.rows.missing_singleton() => true,
-            Self::RelationalInputs(answer) => response.relational_input(proof)? == **answer,
-            Self::WorkerStarvation(answer) => response.worker_starvation()? == **answer,
-            Self::CurrentExecutionProfile(answer) => response.current_execution_profile(proof)? == **answer,
+            MssqlAnswer::RelationalInputs(answer) if missing => answer.selection.expects_definition(),
+            MssqlAnswer::WorkerStarvation(_) | MssqlAnswer::CurrentExecutionProfile(_) if missing => true,
+            MssqlAnswer::RelationalInputs(answer) => relational_input(read, proof)? == **answer,
+            MssqlAnswer::WorkerStarvation(answer) => worker_starvation(read)? == **answer,
+            MssqlAnswer::CurrentExecutionProfile(answer) => current_execution_profile(read, proof)? == **answer,
         };
         matches.then_some(()).ok_or_else(|| locate_error!(invalid()))
+    }
+
+    fn continues(
+        _: MssqlQuestion,
+        _: &[(&MssqlPrerequisite, &MssqlAnswer)],
+        _: &DiagnosticEpisode,
+        _: &CollectionDescription,
+        _: (&DiagnosticEvidenceRef, &ExportedRecord),
+    ) -> Result<Option<Nomination<MssqlPrerequisite>>> {
+        Err(locate_error!(invalid()))
+    }
+
+    fn follows(_: &MssqlPrerequisite, _: &[(&MssqlPrerequisite, &MssqlAnswer)]) -> bool {
+        true
+    }
+
+    fn is_due(_: &MssqlPrerequisite, _: &[(&MssqlPrerequisite, &MssqlAnswer)], _: u32) -> bool {
+        true
     }
 }

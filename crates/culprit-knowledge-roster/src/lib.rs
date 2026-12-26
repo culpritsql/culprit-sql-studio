@@ -93,6 +93,10 @@ macro_rules! engine_facts {
             }
         }
 
+        impl ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>> for $union {
+            type Own = $crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>;
+        }
+
         impl From<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
             fn from(fact: $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>) -> Self {
                 Self::Postgres(fact)
@@ -109,6 +113,10 @@ macro_rules! engine_facts {
             fn lend_mut(&mut self) -> Option<&mut $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> {
                 if let Self::Postgres(fact) = self { Some(fact) } else { None }
             }
+        }
+
+        impl ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>> for $union {
+            type Own = $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>;
         }
 
         impl From<$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> for $union {
@@ -129,6 +137,10 @@ macro_rules! engine_facts {
             }
         }
 
+        impl ::culprit_protocol::own_rows::Holds<$crate::yugabyte::evidence::YugabyteFact<()>> for $union {
+            type Own = $crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>;
+        }
+
         impl From<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
             fn from(fact: $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>) -> Self {
                 Self::Mysql(fact)
@@ -145,6 +157,10 @@ macro_rules! engine_facts {
             fn lend_mut(&mut self) -> Option<&mut $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> {
                 if let Self::Mysql(fact) = self { Some(fact) } else { None }
             }
+        }
+
+        impl ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>> for $union {
+            type Own = $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>;
         }
 
         impl From<$crate::sqlite::evidence::SqliteFact> for $union {
@@ -165,6 +181,10 @@ macro_rules! engine_facts {
             }
         }
 
+        impl ::culprit_protocol::own_rows::Holds<$crate::sqlite::evidence::SqliteFact> for $union {
+            type Own = $crate::sqlite::evidence::SqliteFact;
+        }
+
         impl From<$crate::clickhouse::evidence::ClickhouseFact> for $union {
             fn from(fact: $crate::clickhouse::evidence::ClickhouseFact) -> Self {
                 Self::Clickhouse(fact)
@@ -181,6 +201,10 @@ macro_rules! engine_facts {
             fn lend_mut(&mut self) -> Option<&mut $crate::clickhouse::evidence::ClickhouseFact> {
                 if let Self::Clickhouse(fact) = self { Some(fact) } else { None }
             }
+        }
+
+        impl ::culprit_protocol::own_rows::Holds<$crate::clickhouse::evidence::ClickhouseFact> for $union {
+            type Own = $crate::clickhouse::evidence::ClickhouseFact;
         }
     };
 }
@@ -716,9 +740,9 @@ macro_rules! engine_followups {
         $(#[$proof_meta])*
         $proof_vis enum $proofs {
             $($proof($(#[$proof_field])* <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),)*
-            Mssql(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
-            Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
-            Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
+            Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
+            Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
+            Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::Proof),
         }
 
         impl $proofs {
@@ -726,7 +750,7 @@ macro_rules! engine_followups {
                 match self { $(Self::$proof(_) => None,)* Self::Mssql(_) => Some($crate::mssql::ID), Self::Postgres(_) => Some($crate::postgres::ID), Self::Mysql(_) => Some($crate::mysql::ID), }
             }
 
-            fn own(&self) -> &dyn ::culprit_protocol::own_followups::OwnProof<$host> {
+            fn own(&self) -> &dyn ::culprit_protocol::own_followups::RecordedProof<$host> {
                 match self { $(Self::$proof(own) => own,)* Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Mysql(own) => own, }
             }
         }
@@ -734,9 +758,9 @@ macro_rules! engine_followups {
         $(#[$answer_meta])*
         $answer_vis enum $answers {
             $($answer(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),)*
-            Mssql(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
-            Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
-            Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
+            Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
+            Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
+            Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::Answer),
         }
 
         impl $answers {
@@ -753,18 +777,18 @@ macro_rules! engine_followups {
             /// The question that the signal of an incident calls for, before anybody has enrolled it.
             fn awaited(incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident, engine: &::culprit_model::EngineId) -> Option<Self> {
                 $(if let Some(()) = <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident) { return Some(Self::$question) })*
-                if *engine == $crate::mssql::ID { return <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Mssql) }
-                if *engine == $crate::postgres::ID { return <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Postgres) }
-                if *engine == $crate::mysql::ID { return <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Mysql) }
+                if *engine == $crate::mssql::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Mssql) }
+                if *engine == $crate::postgres::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Postgres) }
+                if *engine == $crate::mysql::ID { return <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::awaited(incident).map(Self::Mysql) }
                 None
             }
 
             fn nominate(self, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> Option<$proofs> {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate((), incident).map($proofs::$proof),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mssql), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Postgres), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mysql), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate((), incident).map($proofs::$proof),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mssql), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Postgres), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominate(own, incident).map($proofs::Mysql), }
             }
 
             fn origin(self, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> Option<::culprit_protocol::source_read::FollowupOrigin<'_>> {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin((), incident),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin((), incident),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::origin(own, incident), }
             }
 
             fn from_input(
@@ -774,29 +798,73 @@ macro_rules! engine_followups {
                 source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture,
                 row: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::ExportedRecord<<$host as ::culprit_protocol::own_followups::FollowupHost>::Record>),
             ) -> ::culprit_model::Result<Option<::culprit_protocol::own_followups::Nomination<$proofs>>> {
-                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input((), origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::$proof))),)* Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mssql))), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Postgres))), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mysql))), }
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input((), origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::$proof))),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mssql))), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Postgres))), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::from_input(own, origin, incident, source, row).map(|found| found.map(|own| own.map($proofs::Mysql))), }
             }
 
             fn asked(proof: &$proofs) -> Self {
-                match proof { $($proofs::$proof(_) => Self::$question,)* $proofs::Mssql(own) => Self::Mssql(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), $proofs::Postgres(own) => Self::Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), $proofs::Mysql(own) => Self::Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), }
+                match proof { $($proofs::$proof(_) => Self::$question,)* $proofs::Mssql(own) => Self::Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), $proofs::Postgres(own) => Self::Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), $proofs::Mysql(own) => Self::Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::asked(own)), }
             }
 
-            fn answer(self, proof: &$proofs, originals: <$host as ::culprit_protocol::own_followups::FollowupHost>::Originals<'_>) -> Option<::culprit_model::Result<$answers>> {
-                match (self, proof) { $((Self::$question, $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer((), proof, originals).map($answers::$answer)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, originals).map($answers::Mssql)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, originals).map($answers::Postgres)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, originals).map($answers::Mysql)), _ => None }
+            fn continues(
+                self,
+                answered: &[(&$proofs, &$answers)],
+                incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident,
+                source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture,
+                row: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::ExportedRecord<<$host as ::culprit_protocol::own_followups::FollowupHost>::Record>),
+            ) -> ::culprit_model::Result<Option<::culprit_protocol::own_followups::Nomination<$proofs>>> {
+                match self { $(Self::$question => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues((), &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::$proof))),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Mssql))), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Postgres))), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::continues(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), incident, source, row).map(|found| found.map(|own| own.map($proofs::Mysql))), }
+            }
+
+            fn answer(self, proof: &$proofs, read: ::culprit_protocol::own_followups::FreshRead<'_, $host>) -> Option<::culprit_model::Result<$answers>> {
+                match (self, proof) { $((Self::$question, $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer((), proof, read).map($answers::$answer)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Mssql)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Postgres)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answer(own, proof, read).map($answers::Mysql)), _ => None }
             }
 
             fn answered(answer: &$answers) -> Self {
-                match answer { $($answers::$answer(_) => Self::$question,)* $answers::Mssql(own) => Self::Mssql(<$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), $answers::Postgres(own) => Self::Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), $answers::Mysql(own) => Self::Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), }
+                match answer { $($answers::$answer(_) => Self::$question,)* $answers::Mssql(own) => Self::Mssql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), $answers::Postgres(own) => Self::Postgres(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), $answers::Mysql(own) => Self::Mysql(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::answered(own)), }
+            }
+        }
+
+        impl $proofs {
+            fn original_context(&self, original: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture) -> ::culprit_model::Result<::culprit_protocol::NativeReadContext> {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::original_context(own, original),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::original_context(own, original), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::original_context(own, original), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::original_context(own, original), }
+            }
+
+            fn matches_original(&self, original: (&::culprit_protocol::DiagnosticEvidenceRef, &::culprit_protocol::CollectionTarget), source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture, record: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Record) -> bool {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_original(own, original, source, record), }
+            }
+
+            fn matches_input(&self, original: (&::culprit_protocol::DiagnosticEvidenceRef, &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture, &<$host as ::culprit_protocol::own_followups::FollowupHost>::Record), source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture, rows: &[::culprit_protocol::DiagnosticOriginalRow<'_, <$host as ::culprit_protocol::own_followups::FollowupHost>::Record>]) -> bool {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), }
+            }
+
+            fn fits_incident(&self, basis: &::culprit_protocol::DiagnosticEvidenceRef, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> bool {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), }
+            }
+
+            fn matches_scope(&self, scope: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact) -> bool {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_scope(own, scope), }
+            }
+
+            fn keeps(&self, record: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Record) -> bool {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::keeps(own, record), }
+            }
+
+            fn follows(&self, answered: &[(&$proofs, &$answers)]) -> bool {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::follows(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>()), }
+            }
+
+            fn is_due(&self, answered: &[(&$proofs, &$answers)], cooldown_seconds: u32) -> bool {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::$proof(proof), $answers::$answer(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Mssql(proof), $answers::Mssql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Postgres(proof), $answers::Postgres(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::is_due(own, &answered.iter().filter_map(|one| match one { ($proofs::Mysql(proof), $answers::Mysql(answer)) => Some((proof, answer)), _ => None }).collect::<Vec<_>>(), cooldown_seconds), }
             }
         }
 
         impl $answers {
             fn belongs_to(&self, proof: &$proofs) -> bool {
-                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::matches_participant(own, proof)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::matches_participant(own, proof)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::matches_participant(own, proof)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::matches_participant(own, proof)), _ => None }.unwrap_or(false)
+                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::matches_participant(own, proof)), _ => None }.unwrap_or(false)
             }
 
-            fn compared_with(&self, proof: &$proofs, response: <$host as ::culprit_protocol::own_followups::FollowupHost>::Response<'_>, complete: bool) -> Option<::culprit_model::Result<()>> {
-                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(::culprit_protocol::own_followups::OwnAnswer::<$host>::verify_reopened(own, proof, response, complete)), _ => None }
+            fn compared_with(&self, proof: &$proofs, read: ::culprit_protocol::own_followups::VerifiedRead<'_, $host>, complete: bool) -> Option<::culprit_model::Result<()>> {
+                match (self, proof) { $((Self::$answer(own), $proofs::$proof(proof)) => Some(<$owner as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)),)* (Self::Mssql(own), $proofs::Mssql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), (Self::Postgres(own), $proofs::Postgres(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), (Self::Mysql(own), $proofs::Mysql(proof)) => Some(<<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnAnswers<$host>>::verify_reopened(own, proof, read, complete)), _ => None }
             }
         }
     };
@@ -1597,6 +1665,18 @@ macro_rules! engine_signals {
             }
             fn general_question(&self) -> ::culprit_check_kit::own_signals::GeneralQuestion {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::diagnostic_signal::MssqlDiagnosticSignal> {
+                if let Self::Mssql(own) = self { Some(own) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::diagnostic_signal::PostgresDiagnosticSignal> {
+                if let Self::Postgres(own) = self { Some(own) } else { None }
             }
         }
 
