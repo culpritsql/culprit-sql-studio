@@ -193,10 +193,7 @@ impl<'a> IncidentExplanations<'a> {
         if !polls.into_iter().all(|row| self.is_its_own(episode, row)) {
             return Ok(Default::default());
         }
-        let now = match self.taking_part(episode, &episode.latest, roster, Texts::default()) {
-            Err(error) if is_refusal(&error) => None,
-            now => now?.map(|(now, _)| now),
-        };
+        let now = self.seen_later(episode, &episode.latest, roster)?;
         let holds = |last: &&DerivedIncident| still_holds(&last.case.participants, now.as_ref());
         let earlier = self.last_answer(episode).filter(holds);
         let mut case = match earlier {
@@ -209,6 +206,7 @@ impl<'a> IncidentExplanations<'a> {
         let (opening, hit_most_often) = self.opening(episode, roster, Texts::default())?;
         case.add(opening)?;
         hit_most_often.into_iter().for_each(|sentence| case.claim(DerivedClaimKind::Observed, sentence));
+        now.iter().for_each(|now| case.seen_later(now));
         Ok((case, earlier))
     }
 
@@ -348,6 +346,9 @@ impl<'a> IncidentExplanations<'a> {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
         self.add_later_history(episode, roster, &mut case)?;
+        for poll in episode.peak.iter().chain([&episode.latest]).filter(|poll| *poll != opened_in(episode)) {
+            self.seen_later(episode, poll, roster)?.iter().for_each(|seen| case.seen_later(seen));
+        }
         say_if_unobserved(episode, &mut case);
         Ok(case.judge(episode.signal.responsible()))
     }
@@ -388,6 +389,19 @@ impl<'a> IncidentExplanations<'a> {
             opening.participants.add(measured)?;
         }
         Ok((opening, hit_most_often))
+    }
+
+    /// Everybody whom a later poll of the incident saw. `None` if it is gone, or if it is about another request.
+    fn seen_later(
+        &self,
+        episode: &DiagnosticEpisode,
+        poll: &DiagnosticEvidenceRef,
+        roster: &Roster,
+    ) -> Result<Option<DerivedParticipants>> {
+        match self.taking_part(episode, poll, roster, Texts::default()) {
+            Err(error) if is_refusal(&error) => Ok(None),
+            seen => Ok(seen?.map(|(seen, _)| seen)),
+        }
     }
 
     /// Everybody whom this poll saw. No other request can stand in for the one of the incident.

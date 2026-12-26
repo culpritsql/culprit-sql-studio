@@ -37,8 +37,15 @@ async fn poll(between: bool, texts: bool) -> EvidenceCapture {
 }
 
 async fn poll_with(between: bool, change: impl Fn(&mut ActivityObservation)) -> EvidenceCapture {
+    poll_at(None, between, change).await
+}
+
+async fn poll_at(later: Option<&str>, between: bool, change: impl Fn(&mut ActivityObservation)) -> EvidenceCapture {
     let (mut source, mut rows) = captures::activity();
-    let snapshot = source.observation.activity().unwrap().clone();
+    let mut snapshot = source.observation.activity().unwrap().clone();
+    if let Some(later) = later {
+        (snapshot.at, snapshot.observed_until) = (later.into(), later.into());
+    }
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
             engine: source.target.engine(),
@@ -70,7 +77,8 @@ async fn poll_with(between: bool, change: impl Fn(&mut ActivityObservation)) -> 
         waits_for(middle, &blocker.key.session);
     }
     [waiter, middle, blocker].into_iter().for_each(|row| change(row));
-    ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await
+    let sequence = if later.is_some() { 2 } else { 1 };
+    ReadOnlyFixture::capture_selected(source, rows, sequence, &at, &[EvidenceFamily::ActivityObservations]).await
 }
 
 /// The incident that the row at this position opened.
@@ -181,6 +189,29 @@ async fn the_first_poll_alone_names_everybody_in_the_chain_and_who_waited_for_wh
         DerivedAttributionStatus::ActorOnly,
         "the session is known, and none of its statements is blamed"
     );
+}
+
+/// The questions about a wait come within seconds, and the wait can go on for long. Only a later poll shows that.
+#[tokio::test]
+async fn an_incident_says_how_long_the_wait_had_gone_on_when_it_was_seen_last() {
+    let first = idle_transaction(false).await;
+    let first = first.verified_original().unwrap();
+    let mut episode = opened(&first, 0, activity(ActivityCondition::Blocked));
+    let later = poll_at(Some("2020-01-01T12:05:00.000100000Z"), false, |row| {
+        if let Some(wait) = &mut row.wait {
+            wait.elapsed_ms = Some(Counter::new(300_000));
+        }
+    });
+    let later = later.await;
+    let later = later.verified_original().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut headline = |episode: &DiagnosticEpisode| {
+        let answer = IncidentExplanations::new(&[&first, &later]).for_episode_in(episode, &roster).unwrap();
+        answer.verdict.headline.unwrap().render()
+    };
+    assert_eq!(headline(&episode), "Session 64 kept 1 request waiting. The longest had waited 40.0 s.");
+    episode.latest = later.reference(0).unwrap();
+    assert_eq!(headline(&episode), "Session 64 kept 1 request waiting. The longest had waited 5 min.");
 }
 
 /// The rows of a poll can arrive in any order. Each session keeps its own statement, its own client and its own row.

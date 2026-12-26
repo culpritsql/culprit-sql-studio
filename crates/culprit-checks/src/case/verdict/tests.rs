@@ -35,7 +35,7 @@ fn waited(session: &str, at: &str, elapsed_ms: Option<u64>) -> DerivedParticipan
 
 /// How many waited at once, the longest wait, and the score.
 fn cost(case: &Case) -> (Option<u32>, Option<u64>, f64) {
-    let found = Waits::of(&case.participants, Default::default(), None).impact;
+    let found = Waits::of(&case.participants, Default::default(), None, &[]).impact;
     let waiting = found.waiting.as_ref();
     (waiting.map(|one| one.requests), waiting.and_then(|one| one.longest_ms).map(Counter::get), found.score.round())
 }
@@ -90,7 +90,7 @@ fn the_moment_with_most_waiters_is_told_and_the_worst_one_is_scored() {
     let mut entry = waited("75", FIRST, Some(1_000));
     entry.sightings.extend(waited("75", LATER, Some(12_000)).sightings);
     let crowd = case([entry, waited("76", FIRST, Some(500))]);
-    let found = Waits::of(&crowd.participants, Default::default(), None).impact;
+    let found = Waits::of(&crowd.participants, Default::default(), None, &[]).impact;
     let waiting = found.waiting.unwrap();
     assert_eq!((waiting.observed_at.as_str(), waiting.requests), (FIRST, 2));
     assert_eq!((waiting.longest_ms, found.score.round()), (Some(Counter::new(12_000)), 20.0));
@@ -201,6 +201,20 @@ fn the_headline_names_who_kept_others_waiting_and_how_long() {
     let holder = case([seen("61", Role::Holder, FIRST, Some(false))]).judge(ANYBODY);
     assert_eq!(headline(&holder).unwrap(), "Others waited for Session 61.");
     assert_eq!(headline(&case([affected("75")]).judge(ANYBODY)), None);
+}
+
+/// The statement is proven for the first look, and that one is named first. The wait went on after it.
+#[test]
+fn the_longest_wait_of_all_looks_is_told_and_never_that_of_somebody_else() {
+    let two_looks = |later_head: &str| {
+        let mut blocked =
+            case([with(head("61"), responsible(native("s"), OWN_TRANSACTION)), waited("75", FIRST, Some(4_000))]);
+        blocked.merge(case([seen(later_head, Role::HeadBlocker, LATER, Some(false))]).participants).unwrap();
+        blocked.merge(case([waited("75", LATER, Some(300_000))]).participants).unwrap();
+        headline(&blocked.judge(ANYBODY)).unwrap()
+    };
+    assert_eq!(two_looks("61"), "Session 61 kept 1 request waiting. The longest had waited 5 min.");
+    assert_eq!(two_looks("62"), "Session 61 kept 1 request waiting. The longest had waited 4.0 s.");
 }
 
 #[test]

@@ -38,6 +38,7 @@ mod looks;
 mod merge;
 mod ring;
 pub mod scan;
+mod still_waiting;
 #[cfg(test)]
 mod tests;
 mod verdict;
@@ -56,6 +57,7 @@ pub struct Case {
     /// The participants about whom two readings disagree.
     disagreements: Vec<String>,
     before: Option<Before>,
+    still_waiting: Vec<still_waiting::StillWaiting>,
     /// Of the statement that the case is about, in the newest hour that was measured.
     shares: Vec<RecordedShare>,
     /// The same over the last day.
@@ -142,7 +144,7 @@ impl Case {
         // What it cost doesn't depend on how much of it can be saved.
         let before = self.before.as_ref().map(|before| &before.impact);
         let shares = [&mut self.shares, &mut self.over_day].map(std::mem::take);
-        let waits = verdict::Waits::of(&self.participants, shares, before);
+        let waits = verdict::Waits::of(&self.participants, shares, before, &self.still_waiting);
         limitations.extend(self.limit());
         // The wait that connected a proof with another look can be one of those that had to go.
         self.drop_what_counts_for_nothing();
