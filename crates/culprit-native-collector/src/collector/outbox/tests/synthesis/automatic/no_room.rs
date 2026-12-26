@@ -42,7 +42,7 @@ fn had_no_room(part: CasePart<'_>) -> String {
 }
 
 fn says(incident: &DerivedIncident, sentence: &str) -> bool {
-    incident.entry.reasons.iter().any(|reason| reason.text() == sentence)
+    incident.entry.reasons.iter().any(|reason| reason.as_str() == sentence)
 }
 
 #[tokio::test]
