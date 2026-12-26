@@ -23,7 +23,7 @@ use culprit_protocol::{
     activity::{ActivityLock, NativeSessionDetails, RequestPoint},
     derived_diagnosis::{
         explanation::IncidentExplanation,
-        participants::{DerivedParticipant, DerivedStatementSupport},
+        participants::{DerivedHolding, DerivedParticipant, DerivedStatementSupport},
     },
 };
 
@@ -197,9 +197,9 @@ impl<N: NativeSessionDetails, L: ActivityLock> TaskSpaceObservation<RequestPoint
             match entry.activity {
                 TaskAllocationActivity::UserObjects
                 | TaskAllocationActivity::InternalObjects
-                | TaskAllocationActivity::Mixed => {
-                    seen(Role::Contributor).supported(&DerivedStatementSupport::HeldScarceResource)
-                }
+                | TaskAllocationActivity::Mixed => seen(Role::Contributor)
+                    .holding(DerivedHolding::NotMeasured)
+                    .supported(&DerivedStatementSupport::HeldScarceResource),
                 TaskAllocationActivity::NoRecordedActivity | TaskAllocationActivity::Unknown => seen(Role::Context),
             }
         }))

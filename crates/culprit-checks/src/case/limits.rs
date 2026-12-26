@@ -1,5 +1,5 @@
 //! Who and what has to go if a case is too large. It is counted, and the way from the head to who waited longest stays.
-use super::{Case, DerivedParticipant, DerivedWaitEdge, Role, Statement, looks};
+use super::{Case, DerivedParticipant, DerivedWaitEdge, Role, Statement, holders::most_held, looks};
 use culprit_model::{
     Counter,
     i18n::{Message, MessageValue},
@@ -68,8 +68,9 @@ impl Case {
     }
 
     /// The lowest stays longest: the ends of the chains and who waited longest, then who blocks an affected session
-    /// directly, then the rest of the way. Equals keep the order in which they were added.
-    fn rank(&self, entry: &DerivedParticipant) -> (u8, Reverse<u64>) {
+    /// directly, then the rest of the way. Of two ends, the one that had more of what ran short comes first, and then the one
+    /// that waited longer. Equals keep the order in which they were added.
+    fn rank(&self, entry: &DerivedParticipant) -> (u8, Reverse<Option<Counter>>, Reverse<u64>) {
         let case = &self.participants;
         let affected = |entry: &&DerivedParticipant| entry.is(Role::Affected);
         let longest = case.entries.iter().filter(affected).min_by_key(|entry| Reverse(self.waited_ms(entry)));
@@ -81,7 +82,8 @@ impl Case {
             matches!(known, Statement::Responsible { .. } | Statement::Disputed { .. } | Statement::Supported { .. })
         }) || !entry.narrowed.is_empty();
         let is_end = [Role::HeadBlocker, Role::LastKnownBlocker, Role::Holder].iter().any(|role| entry.is(*role));
-        let group = if is_end || longest.is_some_and(|longest| longest.id() == entry.id()) {
+        let waited_longest = longest.is_some_and(|longest| longest.id() == entry.id());
+        let group = if is_end || waited_longest {
             0
         } else if blocks_affected {
             1
@@ -94,7 +96,9 @@ impl Case {
         } else {
             5
         };
-        (group, Reverse(self.waited_ms(entry)))
+        // However many holders there are, the case is about the one who waited. So it stays beside the largest of them.
+        let held = if waited_longest { case.entries.iter().filter_map(most_held).max() } else { most_held(entry) };
+        (group, Reverse(held), Reverse(self.waited_ms(entry)))
     }
 
     fn waited_ms(&self, entry: &DerivedParticipant) -> u64 {

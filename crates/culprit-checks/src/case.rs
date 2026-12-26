@@ -33,6 +33,7 @@ mod explanation;
 mod finding;
 mod held_up;
 mod history;
+mod holders;
 mod hour;
 mod limits;
 pub mod live;
@@ -139,6 +140,7 @@ impl Case {
         let mut limitations = Vec::new();
         self.keep_declared(rule);
         self.settle();
+        self.set_small_holders_apart();
         self.drop_what_counts_for_nothing();
         if !self.disagreements.is_empty() {
             let who = self.disagreements.join(", ");

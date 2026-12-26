@@ -63,7 +63,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
     use culprit_protocol::derived_diagnosis::DerivedCase;
     use culprit_protocol::{
         IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream, batch_id,
-        derived_diagnosis::participants::DerivedStatementSupport,
+        derived_diagnosis::participants::{DerivedHolding, DerivedStatementSupport},
         reports::incident_history_report::IncidentHistoryReport,
     };
     let samples: serde_json::Value =
@@ -91,7 +91,8 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
     holder.client_library = Some("native-library".into());
     holder.client_process_id = Some("4294967296".into());
     let mut case = culprit_checks::case::Case::default();
-    case.add(holder.supported(&DerivedStatementSupport::HeldScarceResource)).unwrap();
+    case.add(holder.holding(DerivedHolding::NotMeasured).supported(&DerivedStatementSupport::HeldScarceResource))
+        .unwrap();
     let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
     let incident = DerivedIncident {
         engine: culprit_portable_roster::engine_ids::MSSQL,

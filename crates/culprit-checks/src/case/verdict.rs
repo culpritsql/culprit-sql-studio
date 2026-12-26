@@ -1,8 +1,8 @@
 //! What a reader sees of a case first: who is responsible, how sure that is, and how much it cost. None of it depends on
 //! a hypothesis.
 use super::{
-    Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, looks::waiters, still_waiting::StillWaiting,
-    words,
+    Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, holders::held_at, looks::waiters,
+    still_waiting::StillWaiting, words,
 };
 use culprit_check_kit::{severity_score, share_score};
 use culprit_model::{
@@ -21,7 +21,7 @@ use culprit_protocol::{
     blocking::{Contended, KnownClient},
     derived_diagnosis::{
         CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting,
-        participants::{DerivedParticipants, DerivedStatementIdentity},
+        participants::{DerivedParticipants, DerivedStatementIdentity, HeldAmount},
         responsibility::Responsibility,
     },
 };
@@ -97,6 +97,7 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
         (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
         _ => vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))],
     };
+    reasons.extend(case.participants.small_holders.as_ref().map(words::small_holders));
     for End { entry, when, known, .. } in &ends {
         for reason in case.edges_to(entry, when).filter_map(|edge| words::concluded(edge.basis, words::who(entry))) {
             if !reasons.contains(&reason) {
@@ -342,6 +343,7 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         }
     };
     let mut said = vec![kept_waiting];
+    said.extend(held_by(&named, first.when).map(|held| words::part_held(&held, named.len())));
     if ends.iter().filter(is_named).any(|end| end.is_only_candidate) {
         said.push(message!("core.blocking.headline.likely"));
     }
@@ -393,6 +395,15 @@ fn host_of<'p>(entry: &'p DerivedParticipant, client: &KnownClient) -> Option<&'
         KnownClient::Statement { id } => runs(id),
     };
     known.host.as_deref().filter(|host| is_own && !host.is_empty())
+}
+
+/// What they had together of what ran short at that look. `None` if that isn't known of each of them.
+fn held_by(named: &[&DerivedParticipant], when: &DerivedWhen) -> Option<HeldAmount> {
+    let DerivedWhen::Look { at } = when else { return None };
+    let held = named.iter().map(|entry| held_at(entry, at)).collect::<Option<Vec<_>>>()?;
+    let first = held.first().filter(|first| held.iter().all(|held| held.unit == first.unit))?;
+    let together = held.iter().map(|held| held.amount.get()).fold(0, u64::saturating_add);
+    Some(HeldAmount::new(Counter::new(together), first.total, first.unit))
 }
 
 fn names(entries: &[&DerivedParticipant]) -> Message {

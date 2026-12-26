@@ -28,6 +28,8 @@ import type { DerivedWaitEdge } from "../gen/DerivedWaitEdge";
 import type { DerivedWaiting } from "../gen/DerivedWaiting";
 import type { DerivedWhen } from "../gen/DerivedWhen";
 import type { KnownClient } from "../gen/KnownClient";
+import type { HeldAmount } from "../gen/HeldAmount";
+import type { HeldUnit } from "../gen/HeldUnit";
 import type { RecordedShare } from "../gen/RecordedShare";
 import type { ResponsiblePart } from "../gen/ResponsiblePart";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
@@ -300,6 +302,14 @@ export function partInCase({ roles, unseen }: DerivedParticipant): string {
   return [...parts, ...(unseen ? [unseenWords(unseen)] : [])].join(" ");
 }
 
+const heldAmount: Record<HeldUnit, (amount: number) => string> = { bytes };
+
+function partHeld({ amount, total, unit }: HeldAmount): string {
+  const said = heldAmount[unit];
+  return total == null ? t("view.case.held.part", { n: 1, amount: said(Number(amount)) })
+    : t("view.case.held.part_of", { n: 1, amount: said(Number(amount)), total: said(Number(total)) });
+}
+
 export function sightingWords(seen: DerivedSighting): string {
   const words = [t(seen.state ? STATE[seen.state] : "view.case.seen.unknown", { at: seen.observed_at })];
   if (seen.database != null) words.push(t("view.case.seen.database", { database: name(seen.database) }));
@@ -311,8 +321,12 @@ export function sightingWords(seen: DerivedSighting): string {
   for (const resource of seen.wait?.resources ?? []) {
     words.push(t("view.case.seen.resource", { resource: name(resource.native.id) }));
   }
+  const held = seen.held?.kind === "measured" ? seen.held.data : null;
+  if (held) words.push(partHeld(held));
   const reserved = Number(seen.reserved_memory_bytes ?? 0);
-  if (reserved > 0) words.push(t("view.case.seen.reserved_memory", { size: bytes(reserved) }));
+  // The same amount needn't be said twice.
+  const isSaid = held?.unit === "bytes" && Number(held.amount) === reserved;
+  if (reserved > 0 && !isSaid) words.push(t("view.case.seen.reserved_memory", { size: bytes(reserved) }));
   const log = Number(seen.transaction?.log_bytes ?? 0);
   if (log > 0) words.push(t("view.case.seen.transaction_log", { size: bytes(log) }));
   if (seen.waiters && seen.waiters.at_least > 0) {

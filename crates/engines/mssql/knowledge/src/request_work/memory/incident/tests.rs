@@ -1,7 +1,7 @@
 //! Which holder of query memory is blamed for a request that waits for it.
 use super::*;
 use crate::{
-    request_work::memory::{ExecutionGrantState, NativeExecutionGrant},
+    request_work::memory::{ExecutionGrantResourceObservation, ExecutionGrantState, NativeExecutionGrant},
     test_support::{
         page_waits::reference,
         request_memory::{access, associated, context, observation},
@@ -63,6 +63,33 @@ fn only_the_session_whose_client_reads_slowly_keeps_the_memory_and_every_other_o
     let incident = explain(&waiter, &[waiter.clone(), slow_client, running]);
     assert_eq!(sessions(&incident, Role::Holder), ["42"]);
     assert_eq!(sessions(&incident, Role::Contributor), ["42", "43"]);
+}
+
+/// Of all that the semaphore gave out or could still give. A whole that is smaller than one of its parts was read at
+/// another moment.
+#[test]
+fn a_holder_says_how_much_of_the_memory_the_server_reserved_for_it() {
+    let waiter = grant("41", ExecutionGrantState::Waiting);
+    let held = |granted: u64, whole: Option<(&str, u64)>| {
+        let mut holder = grant("43", ExecutionGrantState::Granted);
+        holder.granted_kibibytes = Some(Counter::new(granted));
+        holder.resource_observation = whole.map(|(free, given)| ExecutionGrantResourceObservation {
+            available_kibibytes: Some(free.into()),
+            granted_kibibytes: Some(Counter::new(given)),
+            grantee_count: None,
+            waiter_count: None,
+        });
+        let incident = explain(&waiter, &[waiter.clone(), holder]);
+        let [entry] = &incident.participants.entries[..] else { panic!("{incident:?}") };
+        let held = entry.sightings[0].held.as_ref().unwrap().measured().unwrap().clone();
+        assert_eq!(held.unit, HeldUnit::Bytes);
+        (held.amount.get() / 1024, held.total.map(|total| total.get() / 1024))
+    };
+    assert_eq!(held(319_424, Some(("0", 1_069_704))), (319_424, Some(1_069_704)));
+    assert_eq!(held(100, Some(("50", 100))), (100, Some(150)));
+    assert_eq!(held(100, Some(("-20", 130))), (100, Some(110)));
+    assert_eq!(held(100, Some(("0", 99))), (100, None));
+    assert_eq!(held(100, None), (100, None));
 }
 
 /// The memory belongs to the request. Its current statement is a candidate only if the server gave the memory to it.

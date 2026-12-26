@@ -24,11 +24,11 @@ use culprit_protocol::{
     derived_diagnosis::{
         DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
         participants::{
-            DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
+            DerivedActor, DerivedHistoryMatch, DerivedHolding, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
             DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation, DerivedSharedWait,
-            DerivedSighting, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
-            DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen,
-            ResponsiblePart,
+            DerivedSighting, DerivedSmallHolders, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
+            DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen, HeldAmount,
+            HeldUnit, ResponsiblePart,
         },
     },
 };
@@ -247,7 +247,11 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
         let resources = wait.resources.iter().map(|resource| MessageValue::name(&resource.native.id));
         words.extend(resources.map(|resource| message!("view.case.seen.resource", resource = resource)));
     }
-    if let Some(reserved) = seen.reserved_memory_bytes.filter(|reserved| reserved.get() > 0) {
+    let held = seen.held.as_ref().and_then(DerivedHolding::measured);
+    words.extend(held.map(|held| part_held(held, 1)));
+    // The same amount needn't be said twice.
+    let is_said = |bytes: &Counter| held.is_some_and(|held| held.unit == HeldUnit::Bytes && held.amount == *bytes);
+    if let Some(reserved) = seen.reserved_memory_bytes.filter(|reserved| reserved.get() > 0 && !is_said(reserved)) {
         words.push(message!("view.case.seen.reserved_memory", size = MessageValue::Bytes(reserved.get() as f64)));
     }
     let log = seen.transaction.as_ref().and_then(|transaction| transaction.log_bytes);
@@ -256,6 +260,40 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
     }
     words.extend(seen.waiters.filter(|waiters| waiters.at_least > 0).map(waited_for));
     words
+}
+
+fn held(amount: Counter, unit: HeldUnit) -> MessageValue {
+    match unit {
+        HeldUnit::Bytes => MessageValue::Bytes(amount.get() as f64),
+    }
+}
+
+/// What one or several of them had of what ran short.
+pub(super) fn part_held(part: &HeldAmount, holders: usize) -> Message {
+    let amount = held(part.amount, part.unit);
+    match part.total {
+        Some(total) => {
+            message!("view.case.held.part_of", n = holders, amount = amount, total = held(total, part.unit))
+        }
+        None => message!("view.case.held.part", n = holders, amount = amount),
+    }
+}
+
+/// The many who had only little, in one line.
+pub(super) fn small_holders(line: &DerivedSmallHolders) -> Message {
+    let at = MessageValue::Timestamp(line.observed_at.clone());
+    let (n, count) = (line.holders, MessageValue::Count(f64::from(line.holders)));
+    let most = held(line.most_each, line.together.unit);
+    match line.together.ratio() {
+        Some(ratio) => {
+            let share = MessageValue::Percent(ratio);
+            message!("view.case.held.small_ones_of", at = at, n = n, count = count, most = most, share = share)
+        }
+        None => {
+            let together = held(line.together.amount, line.together.unit);
+            message!("view.case.held.small_ones", at = at, n = n, count = count, most = most, together = together)
+        }
+    }
 }
 
 /// How many waited for it, as the server counts them.

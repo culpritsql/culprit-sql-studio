@@ -14,8 +14,9 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
     activity::CountedWaiters,
     derived_diagnosis::participants::{
-        DerivedEarlierText, DerivedHistoryPlan, DerivedReason, DerivedSightingWait, DerivedStatement,
-        DerivedStatementIdentity, DerivedTransaction, DerivedWaitCount, ResponsibleStatement,
+        DerivedEarlierText, DerivedHistoryPlan, DerivedHolding, DerivedReason, DerivedSightingWait,
+        DerivedSmallHolders, DerivedStatement, DerivedStatementIdentity, DerivedTransaction, DerivedWaitCount,
+        HeldAmount, HeldUnit, ResponsibleStatement,
     },
 };
 use std::collections::BTreeSet;
@@ -341,6 +342,7 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
         last_request_ended_ms: None,
         logged_in_ms: None,
         reserved_memory_bytes: None,
+        held: None,
         wait: None,
         waiters: None,
         transaction: Some(DerivedTransaction {
@@ -368,6 +370,20 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
     assert!(!said_of(&seen).contains("memory"), "{}", said_of(&seen));
     seen.reserved_memory_bytes = Some(Counter::new(3 * 1_048_576));
     assert!(said_of(&seen).contains("3.0 MB of memory reserved"), "{}", said_of(&seen));
+    let mut held = |held| {
+        seen.held = held;
+        said_of(&seen)
+    };
+    let part = |megabytes: u64, total: Option<u64>| {
+        let bytes = |megabytes| Counter::new(megabytes * 1_048_576);
+        Some(DerivedHolding::Measured(HeldAmount::new(bytes(megabytes), total.map(bytes), HeldUnit::Bytes)))
+    };
+    let both = held(part(2, Some(8)));
+    assert!(both.contains("It held 2.0 MB of 8.0 MB.") && both.contains("3.0 MB of memory reserved"), "{both}");
+    assert!(held(part(2, None)).contains("It held 2.0 MB of what ran short."));
+    let same = held(part(3, Some(8)));
+    assert!(same.contains("It held 3.0 MB of 8.0 MB.") && !same.contains("reserved"), "one amount, said once: {same}");
+    assert!(!held(Some(DerivedHolding::NotMeasured)).contains("held"));
     let mut wrote = |bytes| {
         seen.transaction.as_mut().unwrap().log_bytes = Some(Counter::new(bytes));
         said_of(&seen)
@@ -388,6 +404,20 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
     assert!(said_of(&seen).contains("PAGE_LATCH") && !said_of(&seen).contains("4.2"));
     seen.wait.as_mut().unwrap().wait_type = None;
     assert!(said_of(&seen).contains("2:1:128") && !said_of(&seen).contains("PAGE_LATCH"));
+}
+
+#[test]
+fn the_small_holders_are_one_line_with_or_without_the_whole() {
+    let line = |holders, total: Option<u64>| {
+        let bytes = |megabytes| Counter::new(megabytes * 1_048_576);
+        let together = HeldAmount::new(bytes(2 * u64::from(holders)), total.map(bytes), HeldUnit::Bytes);
+        let line = DerivedSmallHolders { observed_at: AT.into(), holders, most_each: bytes(2), together };
+        said(&[small_holders(&line)])
+    };
+    let of_all = line(135, Some(1_000));
+    assert!(of_all.contains(AT) && of_all.contains("135 other requests held 2.0 MB each at most, 27"), "{of_all}");
+    assert!(line(135, None).contains("135 other requests held 2.0 MB each at most, 270"), "{}", line(135, None));
+    assert!(line(1, Some(1_000)).contains("1 other request held 2.0 MB, "), "{}", line(1, Some(1_000)));
 }
 
 /// The count is one of the whole cluster, and the names are those of one node. Nobody may add them up.

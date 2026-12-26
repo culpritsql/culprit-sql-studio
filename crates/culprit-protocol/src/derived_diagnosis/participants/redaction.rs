@@ -21,10 +21,11 @@ impl DerivedParticipants {
             omitted_entries,
             omitted_edges,
             omitted_shared_waits,
+            small_holders,
             omits_looks,
             shortens_texts,
         } = self;
-        public((omitted_entries, omitted_edges, omitted_shared_waits, omits_looks, shortens_texts));
+        public((omitted_entries, omitted_edges, omitted_shared_waits, small_holders, omits_looks, shortens_texts));
         entries.iter_mut().for_each(|entry| entry.redact(grammar));
         edges.iter_mut().for_each(|edge| edge.redact(grammar));
         shared_waits.iter_mut().for_each(|wait| wait.redact(grammar));
@@ -108,6 +109,7 @@ impl DerivedSighting {
             last_request_ended_ms,
             logged_in_ms,
             reserved_memory_bytes,
+            held,
             wait,
             waiters,
             transaction,
@@ -120,6 +122,7 @@ impl DerivedSighting {
             last_request_ended_ms,
             logged_in_ms,
             reserved_memory_bytes,
+            held,
             waiters,
         ));
         if let Some(DerivedSightingWait { wait_type, resources, elapsed_ms }) = wait {

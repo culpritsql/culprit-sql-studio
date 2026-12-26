@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use ts_rs::TS;
 
+mod holding;
 mod limits;
 mod parts;
 mod redaction;
@@ -39,6 +40,7 @@ mod statements;
 #[cfg(test)]
 mod tests;
 
+pub use holding::{DerivedHolding, DerivedSmallHolders, HeldAmount, HeldUnit};
 pub use limits::{
     MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     has_room_for_text,
@@ -73,6 +75,8 @@ pub struct DerivedParticipants {
     pub omitted_entries: u32,
     pub omitted_edges: u32,
     pub omitted_shared_waits: u32,
+    /// The latest look at those who had only little of what ran short. Some of them can be listed too.
+    pub small_holders: Option<DerivedSmallHolders>,
     /// Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
     /// stay.
     pub omits_looks: bool,
@@ -149,6 +153,8 @@ pub struct DerivedSighting {
     pub logged_in_ms: Option<Counter>,
     /// The memory that the server had set aside for its statement. How much of it the statement used isn't in here.
     pub reserved_memory_bytes: Option<Counter>,
+    /// The part that it had of what ran short. `None` if nothing says that it had any.
+    pub held: Option<DerivedHolding>,
     /// What it waited for, with or without somebody who held it.
     pub wait: Option<DerivedSightingWait>,
     /// How many waited for it, if the server counted them. Not each of them has to be a participant.
@@ -363,6 +369,7 @@ impl DerivedParticipant {
             last_request_ended_ms: row.session_context.as_ref().and_then(|session| session.last_request_end_age_ms),
             logged_in_ms: row.session_context.as_ref().and_then(|session| session.login_age_ms),
             reserved_memory_bytes: row.session_context.reserved_memory(),
+            held: None,
             wait: row.request_wait().map(|wait| DerivedSightingWait {
                 wait_type: text(wait.native_type.as_ref()),
                 resources: wait.identified_resources.clone(),
@@ -590,6 +597,7 @@ impl DerivedParticipant {
             && self.actor.as_ref().is_none_or(DerivedActor::is_valid)
             && self.sightings.iter().all(|seen| seen.is_valid() && self.is_in(&seen.evidence))
             && (self.unseen.is_none() || self.is_only_named())
+            && self.says_how_much_it_held()
             && self.statements.iter().all(|known| known.is_valid() && self.has_rivals_of(known))
             && self.narrowed.iter().all(DerivedNarrowing::is_valid)
             && self.unproven.iter().all(DerivedUnprovenAt::is_valid)
@@ -616,6 +624,7 @@ impl DerivedSighting {
             last_request_ended_ms: None,
             logged_in_ms: None,
             reserved_memory_bytes: None,
+            held: None,
             wait: None,
             waiters: None,
             transaction: None,
@@ -630,6 +639,7 @@ impl DerivedSighting {
                 wait.wait_type.as_deref().is_none_or(bounded)
                     && wait.resources.iter().all(ObservedWaitResource::is_valid)
             })
+            && self.held.as_ref().is_none_or(DerivedHolding::is_valid)
             && self.transaction.as_ref().is_none_or(|transaction| transaction.id.as_deref().is_none_or(bounded))
             && self.evidence.is_valid()
     }
@@ -782,6 +792,7 @@ impl DerivedParticipants {
             && self.entries.iter().all(|entry| bounded(&entry.id) && entry.is_valid())
             && self.edges.iter().all(|edge| edge.is_valid() && self.has_ends_of(edge) && self.shows(edge))
             && self.shared_waits.iter().all(DerivedSharedWait::is_valid)
+            && self.small_holders.as_ref().is_none_or(DerivedSmallHolders::is_valid)
             && self.parts.iter().all(|part| self.has_worker_of(part))
     }
 

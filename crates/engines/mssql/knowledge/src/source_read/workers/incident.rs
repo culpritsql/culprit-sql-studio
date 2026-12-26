@@ -13,8 +13,8 @@ use culprit_protocol::{
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{
-            DerivedActor, DerivedParticipant, DerivedParticipants, DerivedStatementSupport, DerivedWaitBlocker,
-            DerivedWaitEdge, DerivedWhen,
+            DerivedActor, DerivedHolding, DerivedParticipant, DerivedParticipants, DerivedStatementSupport,
+            DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen,
         },
     },
 };
@@ -90,7 +90,9 @@ impl<N: NativeSessionDetails, L: ActivityLock> Pool<'_, N, L> {
                 && request.waiting_on_lock != Some(true)
                 && !evidence.affected_requests.contains(key);
             taken.add(if has_workers {
-                self.seen(request, Role::Contributor).supported(&DerivedStatementSupport::HeldScarceResource)
+                self.seen(request, Role::Contributor)
+                    .holding(DerivedHolding::NotMeasured)
+                    .supported(&DerivedStatementSupport::HeldScarceResource)
             } else {
                 self.seen(request, Role::Context)
             })?;

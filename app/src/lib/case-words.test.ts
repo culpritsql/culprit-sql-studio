@@ -7,6 +7,7 @@ import type { RecordedShare } from "../gen/RecordedShare";
 import type { SwitchOn } from "../gen/SwitchOn";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
 import { gapWords, impactWords, partInCase, sharedWaitWords, sightingWords, statementWords, waitWords } from "./case-words";
+import { bytes } from "./format";
 
 const participant = (): DerivedParticipant => structuredClone(warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!);
 
@@ -68,7 +69,7 @@ test("a session on another node is named with its node", () => {
 test("a count of everybody who waited says that not all of them are named", () => {
   const seen: DerivedSighting = {
     observed_at: "2026-11-22T10:00:00Z", waited: false, state: "idle-in-transaction", native_state: null, command: null, database: "shop",
-    elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, reserved_memory_bytes: null, wait: null, waiters: null,
+    elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, reserved_memory_bytes: null, held: null, wait: null, waiters: null,
     transaction: null, evidence: participant().evidence[0]!,
   };
   const nothing = sightingWords(seen);
@@ -76,6 +77,20 @@ test("a count of everybody who waited says that not all of them are named", () =
   const timed = sightingWords({ ...seen, waiters: { at_least: 14, longest_ms: "40000" } });
   expect(timed).toContain("At least 14 requests in the whole cluster waited for it. The longest had waited 40");
   expect(sightingWords({ ...seen, waiters: { at_least: 1, longest_ms: null } })).not.toContain("longest");
+});
+
+test("a moment says how much of what ran short the session held", () => {
+  const seen = (held: DerivedSighting["held"], reserved: string | null = null): DerivedSighting => ({
+    observed_at: "2026-11-22T10:00:00Z", waited: false, state: "running", native_state: null, command: null, database: null,
+    elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, reserved_memory_bytes: reserved, held,
+    wait: null, waiters: null, transaction: null, evidence: participant().evidence[0]!,
+  });
+  const part = (total: string | null): DerivedSighting["held"] => ({ kind: "measured", data: { amount: "2097152", total, unit: "bytes" } });
+  expect(sightingWords(seen(part("8388608")))).toContain(`It held ${bytes(2_097_152)} of ${bytes(8_388_608)}.`);
+  expect(sightingWords(seen(part(null)))).toContain("of what ran short");
+  expect(sightingWords(seen({ kind: "not-measured" }))).toBe(sightingWords(seen(null)));
+  expect(sightingWords(seen(part("8388608"), "2097152"))).not.toContain("reserved");
+  expect(sightingWords(seen(part("8388608"), "1048576"))).toContain("reserved");
 });
 
 test("a blocker that follows from the others is told as such", () => {

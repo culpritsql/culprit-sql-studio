@@ -203,6 +203,7 @@
         "omitted_entries": 0,
         "omitted_edges": 0,
         "omitted_shared_waits": 0,
+        "small_holders": null,
         "omits_looks": false,
         "shortens_texts": false
       }

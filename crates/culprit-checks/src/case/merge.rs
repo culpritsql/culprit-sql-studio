@@ -4,7 +4,7 @@ use super::{
     Case, DerivedActor, DerivedParticipant, DerivedParticipants, DerivedWaitEdge, ResponsiblePart, Role, Statement,
     fits_its_roles, heads_waited_for_nobody,
     history::{found_another, strengthen},
-    invalid, may_be_head, ring, waited_at,
+    holders, invalid, may_be_head, ring, waited_at,
 };
 use culprit_model::{
     Result,
@@ -65,6 +65,9 @@ impl Case {
         case.omitted_shared_waits = case.omitted_shared_waits.max(later.omitted_shared_waits);
         case.omits_looks |= later.omits_looks;
         case.shortens_texts |= later.shortens_texts;
+        if let Some(line) = later.small_holders {
+            self.keep_small_holders(line);
+        }
         Ok(())
     }
 
@@ -343,6 +346,7 @@ fn absorb_sighting(known: &mut DerivedSighting, later: DerivedSighting) {
     known.last_request_ended_ms = known.last_request_ended_ms.max(later.last_request_ended_ms);
     known.logged_in_ms = known.logged_in_ms.max(later.logged_in_ms);
     known.reserved_memory_bytes = known.reserved_memory_bytes.max(later.reserved_memory_bytes);
+    known.held = holders::more_of(known.held.take(), later.held);
     match (&mut known.wait, later.wait) {
         (Some(known), Some(later)) => {
             fill(&mut known.wait_type, later.wait_type);

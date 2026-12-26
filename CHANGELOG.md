@@ -61,7 +61,7 @@ This version is about one question: something is wrong with a database, so who i
 - **ClickHouse.** Your own statements have limits of their own, and leaving one stops it on the server.
 - **Tempdb space of running tasks.** On SQL Server, `culprit scan --collect-task-space` now prints this section too, and the Markdown report has it. Until now, only the app and the JSON showed it.
 - **SQLite.** A scan lists the rows that break a foreign key.
-- **Who holds query memory.** On SQL Server, the session that held the memory, or one that waited for it, was sometimes missing from the answer, at random. Culprit now names it.
+- **Who holds query memory.** On SQL Server, the session that held the memory, or one that waited for it, was sometimes missing from the answer, at random. Culprit now names it. It also says how much each session held, puts the one with the most first, and sums up many small ones in one line instead of blaming them.
 - **Temporary tables.** A read of a table called `#open` or `#update` isn't refused any more.
 - **A collector that is behind.** It only compared its last capture of the settings with the one before, so nobody learned of a change in between. Now it compares each capture. If it had no room to keep the earlier one, the report says so.
 - **One changed table.** On SQL Server, a table that somebody changed between two reads of the collector silenced the checks of all indexes in the database, also after a new index or a rebuild. Now only this table is left out until the next reads.

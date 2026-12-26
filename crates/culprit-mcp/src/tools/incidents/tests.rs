@@ -24,8 +24,9 @@ use culprit_protocol::{
     derived_diagnosis::{
         DerivedCase, DerivedClaim,
         participants::{
-            DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedSighting, DerivedSightingWait,
-            DerivedStatement, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen,
+            DerivedActor, DerivedHolding, DerivedParticipant, DerivedParticipantStatement, DerivedSighting,
+            DerivedSightingWait, DerivedStatement, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge,
+            DerivedWhen,
         },
     },
     reports::incident_history_report::IncidentHistoryReport,
@@ -259,7 +260,8 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
     );
     let mut case = culprit_checks::case::Case::default();
     let holder = session("61", Role::Holder, original.clone());
-    case.add(holder.supported(&DerivedStatementSupport::HeldScarceResource)).unwrap();
+    case.add(holder.holding(DerivedHolding::NotMeasured).supported(&DerivedStatementSupport::HeldScarceResource))
+        .unwrap();
     let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
     IncidentReadReport {
         database: database.clone(),
@@ -948,6 +950,7 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
         last_request_ended_ms: None,
         logged_in_ms: None,
         reserved_memory_bytes: None,
+        held: None,
         wait: Some(DerivedSightingWait {
             wait_type: Some("PAGELATCH_EX".into()),
             resources: vec![ObservedWaitResource {

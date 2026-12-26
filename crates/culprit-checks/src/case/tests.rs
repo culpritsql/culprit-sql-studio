@@ -18,12 +18,12 @@ use culprit_protocol::{
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{
-            DerivedActor, DerivedEarlierText, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing,
-            DerivedPartProof, DerivedParticipant, DerivedParticipants, DerivedReason, DerivedRelation, DerivedRolesAt,
-            DerivedSharedWait, DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedStatementIdentity,
-            DerivedStatementProof, DerivedStatementSupport, DerivedTransaction, DerivedUnproven, DerivedUnprovenAt,
-            DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS,
-            ResponsiblePart, ResponsibleStatement,
+            DerivedActor, DerivedEarlierText, DerivedHistoryMatch, DerivedHistoryPlan, DerivedHolding,
+            DerivedNarrowing, DerivedPartProof, DerivedParticipant, DerivedParticipants, DerivedReason,
+            DerivedRelation, DerivedRolesAt, DerivedSharedWait, DerivedSighting, DerivedSightingWait, DerivedStatement,
+            DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedTransaction,
+            DerivedUnproven, DerivedUnprovenAt, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge,
+            DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, ResponsiblePart, ResponsibleStatement,
         },
     },
 };
@@ -543,6 +543,7 @@ fn sighting() -> DerivedSighting {
         last_request_ended_ms: Some(Counter::new(5)),
         logged_in_ms: Some(Counter::new(5)),
         reserved_memory_bytes: Some(Counter::new(5)),
+        held: None,
         wait: Some(DerivedSightingWait {
             wait_type: Some("LOCK".into()),
             resources: vec![page("7")],
@@ -579,6 +580,7 @@ fn a_reading_of_the_same_moment_fills_what_the_first_did_not_know() {
         last_request_ended_ms: None,
         logged_in_ms: None,
         reserved_memory_bytes: None,
+        held: None,
         wait: None,
         waiters: None,
         transaction: None,
@@ -808,7 +810,7 @@ fn a_statement_keeps_the_strongest_match_and_every_reason() {
     let mut known = case([with(head("61"), found(family))]);
     let later = Some(exact("41", "7", DerivedPlanLink::Historical));
     let later = supported_by("s", DerivedStatementSupport::HeldScarceResource, later);
-    merged(&mut known, case([with(head("61"), later)]));
+    merged(&mut known, case([with(head("61").holding(DerivedHolding::NotMeasured), later)]));
     merged(&mut known, case([with(head("61"), found(exact("41", "7", DerivedPlanLink::Running)))]));
     merged(&mut known, case([with(head("61"), found(exact("41", "7", DerivedPlanLink::Historical)))]));
     let weaker =

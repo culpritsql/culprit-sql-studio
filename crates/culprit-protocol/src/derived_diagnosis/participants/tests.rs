@@ -61,8 +61,8 @@ impl NativeSessionDetails for Details {
     fn hide_for_sharing(&mut self) {}
 }
 
-const FIRST: &str = "2027-01-10T08:00:00Z";
-const LATER: &str = "2027-01-10T08:01:00Z";
+pub(super) const FIRST: &str = "2027-01-10T08:00:00Z";
+pub(super) const LATER: &str = "2027-01-10T08:01:00Z";
 
 fn key(session: &str) -> ActivityKey {
     let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
@@ -138,7 +138,7 @@ fn row(session: &str) -> Row {
     }
 }
 
-fn seen(session: &str, role: Role, at: &str, waited: Option<bool>) -> DerivedParticipant {
+pub(super) fn seen(session: &str, role: Role, at: &str, waited: Option<bool>) -> DerivedParticipant {
     DerivedParticipant::from_activity(&row(session), [role], at, waited, receipt(session))
 }
 
@@ -169,7 +169,7 @@ fn edge(waiter: &str, blocker: &str, elapsed_ms: u64) -> DerivedWaitEdge {
     }
 }
 
-fn case(entries: impl IntoIterator<Item = DerivedParticipant>) -> DerivedParticipants {
+pub(super) fn case(entries: impl IntoIterator<Item = DerivedParticipant>) -> DerivedParticipants {
     let mut case = DerivedParticipants::default();
     for entry in entries {
         case.add(entry).unwrap();
@@ -231,7 +231,7 @@ fn exact(id: &str, plan: &str, link: DerivedPlanLink) -> DerivedHistoryMatch {
     }
 }
 
-fn read_back(case: &DerivedParticipants) -> DerivedParticipants {
+pub(super) fn read_back(case: &DerivedParticipants) -> DerivedParticipants {
     serde_json::from_value(serde_json::to_value(case).unwrap()).unwrap()
 }
 
