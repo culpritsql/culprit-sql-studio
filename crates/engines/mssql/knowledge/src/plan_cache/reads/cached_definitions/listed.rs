@@ -62,6 +62,7 @@ pub fn parameter(statements: &[CachedStatementLocator]) -> SqlParameter {
     for (ordinal, statement) in statements.iter().enumerate() {
         let CachedStatementLocator { plan_handle, sql_handle, statement_start_bytes, statement_end_bytes, .. } =
             statement;
+        let (plan_handle, sql_handle) = (plan_handle.for_the_server(), sql_handle.for_the_server());
         selectors.push_str(&format!(
             "<statement ordinal=\"{ordinal}\" plan=\"{plan_handle}\" sql=\"{sql_handle}\" begin=\"{statement_start_bytes}\" \
              end=\"{statement_end_bytes}\"/>"
