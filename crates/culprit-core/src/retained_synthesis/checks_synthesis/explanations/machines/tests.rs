@@ -13,7 +13,7 @@ use crate::{
     },
     test_support::captures::{
         ReadOnlyFixture,
-        yugabyte_nodes::{NODE, Node, OTHER_NODE, node_reading},
+        yugabyte_nodes::{NODE, Node, node_reading},
     },
 };
 use culprit_checks::case::{CasePart, JudgedExplanation, machines::not_read};
@@ -23,9 +23,8 @@ use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
 };
 use culprit_protocol::{StateSnapshotDescription, derived_diagnosis::DerivedMachines};
-use culprit_yugabyte_knowledge::{
-    evidence::YB_SERVERS_METRICS_SOURCE,
-    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence},
+use culprit_yugabyte_knowledge::storage_wait::{
+    YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence,
 };
 
 const GB: u64 = 1 << 30;
@@ -161,16 +160,13 @@ async fn what_the_nodes_had_left_outlives_the_loss_of_its_read_and_not_what_was_
     }
 }
 
-/// It counts more nodes than it read. Nobody has refused it before.
+/// It has the rows of two nodes and says that it read one. Nobody has refused it before.
 #[tokio::test]
 async fn a_read_of_the_nodes_that_contradicts_itself_costs_only_what_it_says() {
-    let (mut source, rows) = node_reading(BEFORE, Ok(&[Node(NODE, GB, 0.5), Node(OTHER_NODE, GB, 0.5)]));
-    let snapshot = source.observation.snapshot().unwrap().clone();
-    let of = |name: &str| StateSourceCoverage::collected(name.into(), 1);
-    let sources = vec![of(YB_SERVERS_METRICS_SOURCE), of("another-read")];
-    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription { sources, ..snapshot });
-    let captures = [request_waits().await, captured(2, (source, rows)).await];
-    let [opened, wrong] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let captures = [request_waits().await, nodes(2, BEFORE, 1).await];
+    let [opened, mut wrong] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let another = wrong.rows[0].clone();
+    wrong.rows.push(another);
     let episode = incident(&opened);
     let roster = culprit_portable_roster::builtin_roster();
     let explained = |local: &[&NativeProjection<'_>]| {
