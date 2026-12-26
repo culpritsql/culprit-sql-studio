@@ -564,6 +564,15 @@ impl Fixture {
         self.objects.readonly.store(true, Ordering::SeqCst);
         range
     }
+    /// As it is once every capture is published and has its diagnosis. The archive's root lists those that still wait,
+    /// and each original that is read opens the root.
+    pub(in crate::evidence::tests) fn settle(&self) {
+        let mut entries = self.objects.entries.lock().unwrap();
+        let (bytes, _) = entries.get_mut(culprit_evidence::delivery::object_store::state::ROOT_KEY).unwrap();
+        let mut root: Value = serde_json::from_slice(bytes).unwrap();
+        root["pending"] = serde_json::to_value(culprit_evidence::delivery::pending::PendingRanges::default()).unwrap();
+        *bytes = serde_json::to_vec(&root).unwrap();
+    }
     pub(in crate::evidence::tests) fn rows_for(
         &self,
         range: &CommittedRange,

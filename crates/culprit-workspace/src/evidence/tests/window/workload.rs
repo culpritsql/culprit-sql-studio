@@ -1,12 +1,10 @@
 //! The workload of a window, read out of an archive that has more about it than one allowance pays for.
 use super::*;
 use crate::capture_fixtures::{
-    blocking::{BlockingCase, blocking_evidence},
-    settings_findings::{SettingsFindingCase, settings_finding_evidence},
     window::{case, window},
+    window_parts::{look, settings},
 };
-use culprit_model::{MeasurementScope, coverage::StateSourceCoverage};
-use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, CollectionTarget, SourcePartition};
+use culprit_protocol::CollectionTarget;
 
 const EPOCH: Option<&str> = Some("window-original-epoch");
 const STATEMENTS: &str = "running-statements";
@@ -16,39 +14,9 @@ fn database() -> CollectionTarget {
     case(6, EPOCH).0.target
 }
 
-/// What one look at the running statements saw. It needs a query for its publication, one for the audit, and one for its
-/// rows.
-fn look(name: &str, at: &str, saw_something: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (template, mut rows) = blocking_evidence(BlockingCase::Matched);
-    if !saw_something {
-        rows.clear();
-    }
-    let seen = rows.len() as u32;
-    let observation = SourceObservation::plain_activity(ActivitySnapshotDescription {
-        epoch: Some("statements".into()),
-        database_writable: Some(true),
-        observed_from: at.into(),
-        observed_until: at.into(),
-        at: at.into(),
-        scope: MeasurementScope::Database,
-        population: ActivityPopulation::ClientBackends,
-        native_rows: seen,
-        counted: Default::default(),
-        observations: seen,
-        coverage: StateSourceCoverage::collected(template.source.clone(), seen),
-    });
-    let source = CollectionDescription {
-        target: database(),
-        partition: SourcePartition::Target,
-        source: name.into(),
-        observation,
-        ..template
-    };
-    (source, rows)
-}
-
+/// It needs a query for its publication, one for the audit, and one for its rows.
 async fn append_look(fixture: &Fixture, name: &str, at: &str, saw_something: bool, sequence: u64) -> String {
-    let (source, rows) = look(name, at, saw_something);
+    let (source, rows) = look(database(), name, at, saw_something);
     fixture.append_capture(source, rows, sequence).await.manifest().capture.observation_id.clone()
 }
 
@@ -105,12 +73,13 @@ async fn what_an_archive_has_of_other_hours_costs_the_workload_of_a_window_nothi
             let at = format!("2020-01-01T{:02}:{:02}:00Z", 9 + minute / 60, minute % 60);
             append_look(&fixture, STATEMENTS, &at, true, 100_200 + u64::from(minute)).await;
         }
+        fixture.settle();
         let report = workload(&fixture, &request, 128).await;
         assert!(!is_cut(&report), "{:?}", report.gaps);
         let work = &report.archive_work;
         (report.originals.len(), work.queries, work.selected_rows, work.proof_bytes)
     };
-    let few = read(2).await;
+    let few = read(10).await;
     assert_eq!(few.0, 2, "one history and one look");
     assert_eq!(few, read(90).await);
 }
@@ -118,18 +87,14 @@ async fn what_an_archive_has_of_other_hours_costs_the_workload_of_a_window_nothi
 #[tokio::test]
 async fn a_history_comes_with_the_settings_that_were_known_when_it_was_read() {
     let (fixture, request) = fixture().await;
-    let settings = async |case, collected: [&str; 2], sequence| {
-        let (mut source, rows) = settings_finding_evidence(case);
-        source.target = database();
-        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
-        [snapshot.observed_from, snapshot.observed_until] = collected.map(String::from);
+    let append = async |collected: [&str; 2], sequence| {
+        let (source, rows) = settings(database(), collected);
         fixture.append_collected(source, rows, sequence, collected).await.manifest().capture.observation_id.clone()
     };
     // The history was read at noon.
-    let older = settings(SettingsFindingCase::Enabled, ["2020-01-01T04:00:00Z", "2020-01-01T04:00:01Z"], 100_100).await;
-    let known =
-        settings(SettingsFindingCase::Disabled, ["2020-01-01T05:00:00Z", "2020-01-01T05:00:01Z"], 100_101).await;
-    let later = settings(SettingsFindingCase::Enabled, ["2020-01-01T13:00:00Z", "2020-01-01T13:00:01Z"], 100_102).await;
+    let older = append(["2020-01-01T04:00:00Z", "2020-01-01T04:00:01Z"], 100_100).await;
+    let known = append(["2020-01-01T05:00:00Z", "2020-01-01T05:00:01Z"], 100_101).await;
+    let later = append(["2020-01-01T13:00:00Z", "2020-01-01T13:00:01Z"], 100_102).await;
     let report = workload(&fixture, &request, 128).await;
     assert!(!is_cut(&report), "{:?}", report.gaps);
     assert_eq!([&older, &known, &later].map(|capture| has(&report, capture)), [false, true, false]);

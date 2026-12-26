@@ -2,8 +2,8 @@ use super::{ArrivedInterval, WindowArrival, decode};
 use crate::analytical::evidence::CountedWindow;
 use culprit_model::{UtcInstant, plan::digest};
 use culprit_protocol::{
-    IncidentDatabaseSelector, PublishedResourceSelector, PublishedResourceWindow,
-    WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
+    IncidentDatabaseSelector, PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowGap,
+    WarehouseWindowQuery, WarehouseWindowView,
 };
 use serde_json::json;
 
@@ -117,9 +117,7 @@ fn only_a_read_that_answers_from_analyses_speaks_about_them() {
 #[test]
 fn the_row_of_a_warehouse_is_read_strictly() {
     let hour = |from: &str, until: &str| json!([from, until, "2026-12-26T11:05:20.123456789Z"]).to_string();
-    let row = |newest: &str, held: &[String]| {
-        vec![json!(1), json!(2), json!(newest), json!(json!(held).to_string())]
-    };
+    let row = |newest: &str, held: &[String]| vec![json!(1), json!(2), json!(newest), json!(json!(held).to_string())];
     let older = hour("2026-12-26T09:00:00.0000000Z", "2026-12-26T10:00:00.0000000Z");
     let newer = hour("2026-12-26T10:00:00.0000000Z", "2026-12-26T11:00:00.0000000Z");
     let arrival = decode(&row("2026-12-26T11:14:34.8364837Z", &[older, newer])).unwrap();

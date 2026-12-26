@@ -201,14 +201,11 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
 
 /// The same poll with and without rows and twice at one time, and catalogs of two kinds.
 fn polls_and_catalogs(target: &culprit_protocol::CollectionTarget) -> Vec<IntervalRead> {
-    use crate::capture_fixtures::{
-        mssql_schema_catalogs::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence},
-        storage::{StorageCase, storage_evidence},
-    };
-    let polls = [StorageCase::Exact, StorageCase::Denied, StorageCase::Exact].map(storage_evidence);
-    let captures = polls.into_iter().chain(mssql_schema_catalog_evidence(MssqlSchemaCatalogCase::Exact));
-    let read = |(number, (mut source, records)): (usize, (CollectionDescription, Vec<_>))| {
-        source.target = target.clone();
+    use crate::capture_fixtures::window_parts::{look, no_tables, settings};
+    let polls = [true, false, true].map(|saw| look(target.clone(), "running-statements", "2020-01-01T10:00:00Z", saw));
+    let read = ["2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z"];
+    let captures = polls.into_iter().chain([settings(target.clone(), read), no_tables(target.clone(), read)]);
+    let read = |(number, (source, records)): (usize, (CollectionDescription, Vec<_>))| {
         let revision = culprit_model::CaptureRevision {
             outbox_id: "polls".into(),
             owner_epoch: "1".into(),

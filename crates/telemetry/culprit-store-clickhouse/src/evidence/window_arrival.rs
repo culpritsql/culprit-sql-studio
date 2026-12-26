@@ -48,13 +48,8 @@ pub(super) async fn read(
             ("$RECENT", RECENT_INTERVALS.to_string()),
         ],
     )?;
-    let columns = [
-        ("Unanalyzed", "UInt64"),
-        ("Captures", "UInt64"),
-        ("NewestAt", "String"),
-        ("History", "String"),
-    ]
-    .map(|(name, kind)| Column { name: name.into(), kind: kind.into() });
+    let columns = [("Unanalyzed", "UInt64"), ("Captures", "UInt64"), ("NewestAt", "String"), ("History", "String")]
+        .map(|(name, kind)| Column { name: name.into(), kind: kind.into() });
     let request = QueryRequest { text, parameters, columns: columns.into(), row_limit: 1, byte_limit };
     let table = store.query.query(request).await?;
     Ok(AnalyticalReadPage { rows: table.rows, response_bytes: table.response_bytes })

@@ -41,14 +41,9 @@ pub(super) async fn read(
             ("$RECENT", RECENT_INTERVALS.to_string()),
         ],
     )?;
-    let columns: Vec<_> = [
-        ("Unanalyzed", "long"),
-        ("Captures", "long"),
-        ("NewestAt", "string"),
-        ("History", "string"),
-    ]
-    .map(|(name, kind)| Column { column_name: name.into(), column_type: kind.into() })
-    .into();
+    let columns: Vec<_> = [("Unanalyzed", "long"), ("Captures", "long"), ("NewestAt", "string"), ("History", "string")]
+        .map(|(name, kind)| Column { column_name: name.into(), column_type: kind.into() })
+        .into();
     let request = QueryRequest {
         text: format!(
             "declare query_parameters(pContract:string,pSchema:string,pRecovery:string,pDatabase:string,pAsOf:datetime,pFrom:datetime,pUntil:datetime,pHistory:string,pAnalysis:string);\n{query}"
