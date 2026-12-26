@@ -2,11 +2,11 @@
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    Candidate, OpenCase, OpenRuns, SameWork, SharedWait, TwoPolls, WaitCase, Waiting, Waits, asks_about_another_run,
-    asks_again, is_same_trouble, may_ask_again, names_the_first, nobody_waits_for, same_work, seen_again, shared_waits,
-    too_long_again, worth_opening,
+    Candidate, ListedSessions, OpenCase, OpenRuns, SameWork, SharedWait, TwoPolls, WaitCase, Waiting, Waits,
+    asks_about_another_run, asks_again, is_same_trouble, may_ask_again, names_the_first, nobody_waits_for, same_work,
+    seen_again, shared_waits, too_long_again, worth_opening,
 };
-use culprit_model::{ActivityKey, UtcInstant};
+use culprit_model::{ActivityKey, MeasurementScope, UtcInstant};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity,
     activity::SessionKind,
@@ -19,8 +19,9 @@ pub(in crate::telemetry) type LockWaits<'a> = Waits<'a, ActivityObservation>;
 
 pub(in crate::telemetry) fn lock_waits<'a>(frame: &ActivityFrameEvidence<'a>) -> LockWaits<'a> {
     let waits = Waits::for_locks(frame.index(), frame.sees_all(SessionKind::WaitsForLock));
-    let sees_every_holder = frame.sees_all(SessionKind::Runs) && frame.sees_all(SessionKind::IdleInTransaction);
-    waits.with_counts(frame.index(), sees_every_holder)
+    let every_holder = frame.sees_all(SessionKind::Runs) && frame.sees_all(SessionKind::IdleInTransaction);
+    let of_one_node = frame.native().scope == MeasurementScope::Node;
+    waits.with_counts(frame.index(), ListedSessions { every_holder, of_one_node })
 }
 
 /// What each case is about, and the request that shows it in this poll.

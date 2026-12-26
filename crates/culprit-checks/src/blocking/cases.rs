@@ -1,5 +1,5 @@
 //! One case for everybody who waits behind the same session, whoever of them a read sees.
-use super::waits::{WaitEdge, WaitGroup, Waits, is_still, waited_ms, waits_for_lock};
+use super::waits::{Counts, WaitEdge, WaitGroup, Waits, is_still, waited_ms, waits_for_lock};
 use culprit_model::ActivityKey;
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner,
@@ -48,11 +48,18 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
     ///
     /// Of a session out of sight the server says only the number, and another session can have the same one by now. So
     /// only those count who already waited when the case was shown last. Whoever waits for a session that the server has
-    /// counted for is in that number, also if the read doesn't know for whom somebody else waits.
+    /// counted for is in that number, also if the read doesn't know for whom somebody else waits. If somebody can wait on a
+    /// node that this read doesn't have, only the count of the head itself excludes that.
     pub fn exclude<Id>(&self, case: &OpenCase<'_, Id>) -> bool {
         let Some(head) = case.head else { return false };
-        if self.counted && head.owner.session().is_some() {
-            return !self.groups.iter().flat_map(WaitGroup::blockers).any(|now| is_still(head, now));
+        if let Some(session) = head.owner.session() {
+            match &self.counts {
+                Counts::OfEverybody => {
+                    return !self.groups.iter().flat_map(WaitGroup::blockers).any(|now| is_still(head, now));
+                }
+                Counts::NobodyWaitsFor(sessions) if !sessions.contains(&session) => return false,
+                Counts::NobodyWaitsFor(_) | Counts::NotNeeded => {}
+            }
         }
         let may_go_on = |group: &WaitGroup<'_, ActivityPoint<S, L>>| match head.number() {
             Some(number) => group.edges.iter().any(|edge| {

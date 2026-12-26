@@ -9,7 +9,9 @@ use crate::telemetry::{
     activity::tests::native_session_context,
 };
 use culprit_checks::blocking::remember_texts;
-use culprit_model::{ActivityKey, Counter, EngineId, NativeActivityIdentity, plan::DefinitionPayload};
+use culprit_model::{
+    ActivityKey, Counter, EngineId, MeasurementScope, NativeActivityIdentity, plan::DefinitionPayload,
+};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::{
@@ -352,6 +354,63 @@ fn nobody_waits_any_more_for_a_session_that_is_gone_from_a_poll_with_everybody_w
     assert_eq!(after(Some(0), Some(2)), Uncertain, "the poll left out one with a transaction open");
     assert_eq!(after(Some(1), Some(1)), Uncertain, "or one that runs something");
     assert_eq!(after(None, Some(1)), Uncertain, "nobody counted them");
+}
+
+/// The poll has the requests of one node. Those that wait on the others are only in the count of the session.
+#[test]
+fn an_incident_goes_on_while_somebody_waits_on_another_node_for_a_session_that_the_poll_left_out() {
+    use DiagnosticLifecycle::{Active, Resolved, Uncertain};
+    let poll = |minute, rows, complete| {
+        let mut poll = frame_for(minute, rows, complete, YUGABYTE, 5433);
+        let SourceObservation::Activity { snapshot, .. } = &mut poll.0.observation else { panic!("a poll") };
+        snapshot.scope = MeasurementScope::Node;
+        poll
+    };
+    let holder = |waiters| counted(idle("51", ""), waiters, 40_000);
+    let named = counted(
+        waiter(
+            "60",
+            Some(ActivityWaitOwner::Session {
+                id: "51".into(),
+                generation: Some("2020-01-01T11:50:00.000001Z".into()),
+            }),
+            5_000,
+        ),
+        0,
+        0,
+    );
+    // The first poll sees somebody of its own node, or only the count.
+    for rows in [vec![holder(14)], vec![holder(14), named]] {
+        let first = observe(&poll(1, rows, true), None);
+        let id = &only(&first.checkpoint.episodes).id;
+        let after = |poll: Poll, before: &DiagnosticCheckpoint| {
+            let next = observe(&poll, Some(before));
+            let case = next.revisions.iter().find(|revision| revision.episode.id == *id);
+            (case.map(|revision| revision.episode.lifecycle), next.checkpoint)
+        };
+        let all = CountedSessions {
+            waiting: Some(0),
+            running: Some(0),
+            idle_in_transaction: Some(2),
+            ..CountedSessions::default()
+        };
+        let other = || vec![counted(idle("52", ""), 0, 0)];
+        let (left_out, before) = after(stopped_at_its_limit(poll(3, other(), false), all), &first.checkpoint);
+        assert_eq!(left_out, Some(Uncertain));
+        let (again, before) = after(poll(4, vec![holder(14)], true), &before);
+        assert_eq!((again, &only(&before.episodes).id), (Some(Active), id), "it was the same incident all the time");
+        assert_eq!(after(poll(5, vec![holder(0)], true), &before).0, Some(Resolved));
+
+        // Another node didn't answer, so the server counted for nobody.
+        let mut uncounted = holder(0);
+        let Some(SessionNativeContext::Postgres(sample)) =
+            uncounted.session_context.as_mut().and_then(|context| context.native.as_deref_mut())
+        else {
+            panic!("a session of this engine")
+        };
+        sample.waiters = None;
+        assert_eq!(after(poll(3, vec![uncounted], true), &first.checkpoint).0, Some(Uncertain));
+    }
 }
 
 /// The samples of the session history show the same waits, and they open no incident of their own for these.

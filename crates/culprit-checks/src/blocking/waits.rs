@@ -3,7 +3,9 @@
 //! The rows of one read are enough for it. It blames nobody: the end of a chain is whoever others wait for and who
 //! waits for nobody itself.
 use super::last_request::lock_start;
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::WaitResourceKind};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, wait_resources::WaitResourceKind,
+};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner,
     activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
@@ -17,8 +19,26 @@ pub struct Waits<'a, Row> {
     pub(super) groups: Vec<WaitGroup<'a, Row>>,
     /// The read saw every session and what each of them waited for, so a missing wait is known to be none.
     pub(super) complete: bool,
-    /// The read saw every session that others can wait for, and the server counted who does. See `with_counts`.
-    pub(super) counted: bool,
+    pub(super) counts: Counts,
+}
+
+/// Which sessions a read has.
+#[derive(Clone, Copy)]
+pub struct ListedSessions {
+    /// Everybody who runs something or has a transaction open.
+    pub every_holder: bool,
+    /// Those of one node of a cluster. Requests on the other nodes can wait for them.
+    pub of_one_node: bool,
+}
+
+/// What shows that nobody waits for a session any more.
+pub(super) enum Counts {
+    /// The list of those who wait. It has the requests of the whole server.
+    NotNeeded,
+    /// Also the server's count, which covers all nodes. It says so of these sessions, and the read can lack others.
+    NobodyWaitsFor(BTreeSet<NativeActivityIdentity>),
+    /// The count alone. The read has one for every session that others can wait for.
+    OfEverybody,
 }
 
 /// Everybody who is connected by waits: each waits for another one of them, or is waited for, or waits for the same lock
@@ -49,21 +69,28 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
         let mut groups = groups(index, sees_every_waiter, waits_for_lock);
         groups.retain(|group| group.shown_by().is_some());
         let complete = sees_every_waiter && index.by_key().values().all(|row| known(row));
-        Self { groups, complete, counted: false }
+        Self { groups, complete, counts: Counts::NotNeeded }
     }
 
-    /// Also use how many wait for each session, if the server has counted that for all of them. `sees_every_holder`
-    /// says that the read has everybody who runs something or has a transaction open. So nobody waits for a session
-    /// that it doesn't have.
-    pub fn with_counts(self, index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_holder: bool) -> Self {
-        let counted = sees_every_holder && index.by_key().values().all(|row| row.counted_waiters().is_some());
-        Self { counted, ..self }
+    /// Also use how many wait for each session, if the server has counted that. If everybody whom others can wait for has a
+    /// count, nobody waits for a session that the read doesn't have.
+    pub fn with_counts(self, index: &ActivityIndex<'a, ActivityPoint<S, L>>, listed: ListedSessions) -> Self {
+        let counted = || index.by_key().values().map(|row| (row, row.counted_waiters()));
+        let counts = if listed.every_holder && counted().all(|(_, waiters)| waiters.is_some()) {
+            Counts::OfEverybody
+        } else if listed.of_one_node || counted().any(|(_, waiters)| waiters.is_some()) {
+            let nobody = counted().filter(|(_, waiters)| waiters.is_some_and(|waiters| waiters.at_least == 0));
+            Counts::NobodyWaitsFor(nobody.map(|(row, _)| row.key.session.clone()).collect())
+        } else {
+            Counts::NotNeeded
+        };
+        Self { counts, ..self }
     }
 
     /// Everybody whom somebody else kept waiting, for a lock or for something else.
     pub fn for_anything(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_waiter: bool) -> Self {
         let waits = |row: &ActivityPoint<S, L>| waits_for_lock(row) || others(row).next().is_some();
-        Self { groups: groups(index, sees_every_waiter, waits), complete: sees_every_waiter, counted: false }
+        Self { groups: groups(index, sees_every_waiter, waits), complete: sees_every_waiter, counts: Counts::NotNeeded }
     }
 
     /// Where this request or session stands. A session that neither waits nor is waited for has no place.

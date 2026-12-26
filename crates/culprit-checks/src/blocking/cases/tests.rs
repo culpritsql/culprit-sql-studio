@@ -2,7 +2,7 @@ use super::*;
 use crate::blocking::made_up_engine::{
     Point, idle_session, in_transaction, index, request, session_owner, waited_for, waits_on,
 };
-use crate::blocking::stopped_waiting;
+use crate::blocking::{ListedSessions, stopped_waiting};
 use culprit_model::{ActivityScopeBasis, Counter, MaintenanceKind, StatementMaintenance};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner, collector_fleet::ActivityPolicy,
@@ -296,7 +296,8 @@ fn a_count_for_every_session_ends_a_case_beside_somebody_who_waits_for_nobody_kn
     // The read can have everybody who waits and still not have every session.
     let ends = |rows: &[Point], every_session: bool, case: &OpenCase<'_, &Case>| {
         let index = index(rows);
-        Waits::for_locks(&index, true).with_counts(&index, every_session).exclude(case)
+        let listed = ListedSessions { every_holder: every_session, of_one_node: false };
+        Waits::for_locks(&index, true).with_counts(&index, listed).exclude(case)
     };
     let ended = |rows: &[Point], every_session: bool| ends(rows, every_session, &case);
     assert!(ended(&rows(Some(0), Some(0)), true));
@@ -311,6 +312,25 @@ fn a_count_for_every_session_ends_a_case_beside_somebody_who_waits_for_nobody_kn
     let head = WaitHead { owner, transaction: None };
     let elsewhere = OpenCase { head: Some(&head), last_shown_by: None, ..open(only(&first)) };
     assert!(!ends(&rows(Some(0), Some(0)), true, &elsewhere));
+}
+
+/// The server counts on all of its nodes who waits for a session, and the read has the requests of one node.
+#[test]
+fn a_read_without_the_count_of_the_head_ends_no_case_although_nobody_waits_on_its_node() {
+    let counted = read(&[waited_for(idle("51", "9001"), 14, 40_000)], &[]);
+    let named = read(&[behind("60", "51"), waited_for(idle("51", "9001"), 1, 1_000)], &[]);
+    let ends = |rows: &[Point], of_one_node: bool, case: &OpenCase<'_, &Case>| {
+        let index = index(rows);
+        let listed = ListedSessions { every_holder: false, of_one_node };
+        Waits::for_locks(&index, true).with_counts(&index, listed).exclude(case)
+    };
+    for first in [&counted, &named] {
+        let case = open(only(first));
+        assert!(!ends(&[waited_for(idle("52", "9002"), 0, 0)], true, &case), "the read left out session 51");
+        assert!(ends(&[waited_for(idle("51", "9001"), 0, 0)], true, &case), "nobody waits behind it on any node");
+        assert!(!ends(&[idle("51", "9001")], true, &case), "a node didn't answer, so nobody has counted");
+        assert!(ends(&[idle("51", "9001")], false, &case), "a server without other nodes lists everybody who waits");
+    }
 }
 
 #[test]
