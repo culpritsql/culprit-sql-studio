@@ -446,6 +446,15 @@ async fn give_up<T>(running: &tokio::task::JoinHandle<T>) {
     tokio::time::resume();
 }
 
+/// Let a statement's limit pass. On a busy machine it needs a while to reach the server, so its limit is over only then.
+async fn pass_the_limit(server: &Arc<Server>, limit: Duration) {
+    let asked = server.clone();
+    tokio::task::spawn_blocking(move || asked.wait(|seen| statements(seen).next().is_some())).await.unwrap();
+    tokio::time::pause();
+    tokio::time::advance(limit).await;
+    tokio::time::resume();
+}
+
 #[tokio::test]
 async fn a_login_that_may_not_stop_its_statement_learns_that_it_may_still_run() {
     const LIMIT: Duration = Duration::from_secs(60);
@@ -455,12 +464,7 @@ async fn a_login_that_may_not_stop_its_statement_learns_that_it_may_still_run() 
         let result = execution::run(&provider.client, &sql, 10, LIMIT).await;
         (result.err().unwrap(), provider.source_shutdown())
     });
-    // On a busy machine the statement needs a while to reach the server. Its limit is over only after that.
-    let asked = server.clone();
-    tokio::task::spawn_blocking(move || asked.wait(|seen| statements(seen).next().is_some())).await.unwrap();
-    tokio::time::pause();
-    tokio::time::advance(LIMIT).await;
-    tokio::time::resume();
+    pass_the_limit(&server, LIMIT).await;
     let asked = server.clone();
     tokio::task::spawn_blocking(move || asked.wait(|seen| stops(seen).next().is_some())).await.unwrap();
     give_up(&running).await;
@@ -480,10 +484,13 @@ async fn a_read_of_culprit_s_own_is_stopped_in_the_same_way() {
         server.wait_for_stop(id);
         refuse(socket, id, 394);
     });
-    let budget = CollectionBudget { total_timeout_ms: 200, statement_timeout_ms: 5000, ..Default::default() };
+    let budget = CollectionBudget { total_timeout_ms: 60_000, statement_timeout_ms: 90_000, ..Default::default() };
     let client = provider.client.with_budget(&budget, None).unwrap();
-    let read = client.dispatch(format!("/* culprit */ SELECT id FROM {TABLE}"), vec![], QueryOutput::Native).await;
-    assert_eq!(CollectionStop::from_error(&read.unwrap_err()), CollectionStop::TimedOut);
+    let read = tokio::spawn(async move {
+        client.dispatch(format!("/* culprit */ SELECT id FROM {TABLE}"), vec![], QueryOutput::Native).await
+    });
+    pass_the_limit(&server, Duration::from_secs(60)).await;
+    assert_eq!(CollectionStop::from_error(&read.await.unwrap().unwrap_err()), CollectionStop::TimedOut);
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
     let seen = server.seen.lock().unwrap();
     let stop = seen.requests.iter().find(|request| request.contains("KILL QUERY")).unwrap();
