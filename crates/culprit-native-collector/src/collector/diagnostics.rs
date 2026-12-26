@@ -3,6 +3,7 @@ use culprit_protocol::recipes::recipe_catalog_is_valid;
 mod heavy_statements;
 pub(crate) use heavy_statements::follow_hour;
 mod long_runs;
+mod one_at_a_time;
 mod original_history;
 mod planning;
 pub(crate) use planning::continuation_due;

@@ -2,81 +2,59 @@
 //! of them open, go on or end.
 use super::*;
 use super::{
+    one_at_a_time::{Waiting, do_next},
     store::Rejected,
-    transition::{Refused, report},
+    transition::Refused,
 };
 use crate::collector::{
     ledger::SavedPages,
-    outbox::{Files, records::diagnostics as stored},
+    outbox::{
+        Files,
+        records::diagnostics as stored,
+        repository::{CaptureTx, JournalRead},
+    },
 };
 use culprit_checks::ledger::{self as rules, Ledger};
-use culprit_collector::failing::{Failed, Stage, is_its_own};
+use culprit_collector::failing::Stage;
 use culprit_core::telemetry::{HeavyStatementEvidence, can_change_incidents};
 use culprit_model::ledger::UtcHour;
 use std::sync::Arc;
 
-/// False when no hour waits. The oldest one goes first, and only one at a time, because its capture is read again. One
-/// that fails holds up the later hours of its database, and no other. The policies say which questions a new incident may
-/// ask.
+/// False when no hour waits. The oldest one goes first. The policies say which questions a new incident may ask.
 pub(crate) async fn follow_hour(outbox: &mut Outbox, policies: &Arc<DiagnosticPolicies>) -> Result<bool> {
-    let resting = outbox.records().waiting_groups(Stage::Hours);
-    let undiagnosed = outbox.returning().undiagnosed();
-    let find = move |files: &mut Files| {
-        files.finish_leftovers()?;
-        next_hour(files, resting, &undiagnosed)
-    };
-    let Some(waiting) = outbox.files.run(|| find).await? else { return Ok(false) };
-    let (piece, connection) = (waiting.piece(), waiting.connection.clone());
-    let (hour, policies) = (waiting.clone(), policies.clone());
-    let at = culprit_collector::clock::now().to_rfc3339();
-    match outbox.files.run(|| move |files| follow(files, &policies, &hour, &at)).await {
-        Ok(refused) => {
-            for refused in refused {
-                report(outbox, Some(refused));
-            }
-            outbox.records().went_well(Stage::Hours, &piece).await?;
-        }
-        Err(error) if is_its_own(&error) => {
-            let failed =
-                Failed { connection: Some(&connection), group: Some(&connection), ..Failed::new(Stage::Hours, &piece) };
-            // The incidents of its statements stay as they were.
-            if outbox.records().failed(failed, &error).await?.is_given_up() {
-                outbox.files.run(|| move |files| finish(files, &waiting)).await?;
-            }
-        }
-        Err(error) => return Err(error),
+    do_next::<stored::WaitingHour>(outbox, policies).await
+}
+
+impl Waiting for stored::WaitingHour {
+    const STAGE: Stage = Stage::Hours;
+
+    fn next(conn: &JournalRead<'_>, resting: &[String]) -> Result<Option<Self>> {
+        stored::next_hour(conn, DIAGNOSTIC_CONTROLLER_VERSION, resting)
     }
-    Ok(true)
-}
 
-/// The incidents of a database go on from its last diagnosis, so without that its hours wait.
-fn next_hour(files: &Files, mut resting: Vec<String>, undiagnosed: &[String]) -> Result<Option<stored::WaitingHour>> {
-    loop {
-        let next = files.journal.with_conn(|conn| stored::next_hour(conn, DIAGNOSTIC_CONTROLLER_VERSION, &resting))?;
-        let Some(hour) = next else { return Ok(None) };
-        let target = files.diagnostic_source(&hour.observation_id).and_then(|source| source.target.telemetry_id());
-        // Nobody knows whose hour it is if this fails. Then its own turn says so.
-        if !target.is_ok_and(|target| undiagnosed.contains(&target)) {
-            return Ok(Some(hour));
-        }
-        resting.push(hour.connection);
+    fn piece(&self) -> String {
+        Self::piece(self)
     }
-}
 
-fn follow(
-    files: &mut Files,
-    policies: &DiagnosticPolicies,
-    waiting: &stored::WaitingHour,
-    analyzed_at: &str,
-) -> Result<Vec<Refused>> {
-    let refused = change_incidents(files, policies, waiting, analyzed_at)?;
-    // After a crash before this, the step is found by its ID.
-    finish(files, waiting)?;
-    Ok(refused)
-}
+    fn connection(&self) -> &str {
+        &self.connection
+    }
 
-fn finish(files: &mut Files, waiting: &stored::WaitingHour) -> Result<()> {
-    files.journal.with_accounted_tx(|tx| stored::remove_hour(tx, waiting))
+    fn observation_id(&self) -> &str {
+        &self.observation_id
+    }
+
+    fn work(&self, files: &mut Files, policies: &DiagnosticPolicies, analyzed_at: &str) -> Result<Vec<Refused>> {
+        let refused = change_incidents(files, policies, self, analyzed_at)?;
+        // After a crash before this, the step is found by its ID.
+        files.journal.with_accounted_tx(|tx| stored::remove_hour(tx, self))?;
+        Ok(refused)
+    }
+
+    /// The incidents of its statements stay as they were.
+    fn give_up(&self, tx: &CaptureTx<'_>) -> Result<()> {
+        stored::remove_hour(tx, self)
+    }
 }
 
 fn change_incidents(
