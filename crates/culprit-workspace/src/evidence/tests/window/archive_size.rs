@@ -53,6 +53,7 @@ async fn fleet(analyses_of_each: u32) -> (Fixture, WarehouseWindowQuery) {
         if database > 0 {
             let CollectionTarget::Database(route) = &mut observed.target else { panic!("a database") };
             route.database = format!("orders_{database}");
+            route.incarnation = Some(format!("the epoch of orders_{database}"));
             alias = format!("orders {database}");
         }
         let looked_at = match analysis % 2 {

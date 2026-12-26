@@ -233,6 +233,7 @@ impl<F: FixtureBinding> Recovery<F> {
         export: impl Fn(&Source<F>, &CaptureIdentity, Row<F>) -> Result<ExportedRecord<Row<F>>>,
     ) -> Result<Self> {
         let contract = Contract::new("pipeline".into(), "shard-0".into(), destination.into(), schema.into())?;
+        let advances = F::Domain::file_feed_advance(&source)?.into_iter().collect();
         // Real manifest bytes are exercised by the collector's sealed-manifest fixtures.
         let mut manifest = RangeManifest::<F::Domain> {
             capture_manifest_sha256: digest(b"fixture-manifest"),
@@ -248,7 +249,7 @@ impl<F: FixtureBinding> Recovery<F> {
             source_queries: 0,
             read_metrics: None,
             batches: Vec::new(),
-            advances: Vec::new(),
+            advances,
         };
         let streams = F::Domain::streams(&manifest.source);
         let mut objects = BTreeMap::new();
