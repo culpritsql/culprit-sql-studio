@@ -80,9 +80,9 @@ impl Summary {
         Ok(Self {
             population: Population::from_row(row)?,
             plan_id: if by_plan { Some(integer(row, "plan_id")?.to_string()) } else { None },
-            category_id: crate::row::narrow(integer(row, "wait_category")?)?,
+            category_id: crate::row::code(row, "wait_category")?,
             category: text(row, "wait_category_desc")?,
-            total_ms: crate::row::narrow(integer(row, "wait_ms")?)?,
+            total_ms: crate::row::code(row, "wait_ms")?,
         })
     }
 }

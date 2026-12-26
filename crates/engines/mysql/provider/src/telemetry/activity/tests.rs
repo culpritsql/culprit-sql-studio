@@ -5,6 +5,8 @@ use crate::{
     rows::Rec,
 };
 use culprit_mysql_knowledge::activity::MysqlActivityPoint;
+#[cfg(test)]
+use culprit_mysql_knowledge::reads::capture::profile::measured;
 use culprit_protocol::connection::ConnectionSpec;
 #[cfg(test)]
 use culprit_protocol::{CollectionReadFields, SourcePartition};
@@ -36,6 +38,7 @@ pub(in crate::telemetry) fn context(at: &str, server: u64) -> Result<Vec<Rec>> {
         ("login", "reader@%".into()),
         ("performance_schema", 1u64.into()),
         ("read_only", 0u64.into()),
+        ("innodb_read_only", 0u64.into()),
         ("observed_at", at.into()),
     ])])
 }
@@ -260,7 +263,9 @@ fn admitted(reader: &mut ActivityReader<Read>) {
             context.has_qualified_local_owner() && context.database_writable == Some(true)
         },
     }));
-    reader.connector = Arc::new(reader.connector.with_profile(NativeProfile::builtin(guard, || Ok(true))));
+    reader.connector = Arc::new(
+        reader.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+    );
 }
 
 #[cfg(test)]
@@ -297,7 +302,7 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
                 Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", crate::rows::Value::Null)])]);
         } else {
             let (field, value) = match case {
-                "unsupported-version" => ("version", "8.0.42".into()),
+                "unsupported-version" => ("version", "5.7.44".into()),
                 "readonly" => ("read_only", 1u64.into()),
                 "missing-role" => ("read_only", crate::rows::Value::Null),
                 _ => unreachable!(),
@@ -315,6 +320,52 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
         );
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
+    use culprit_model::error::SourceRefusal;
+    // The reply of the server that says it, and what it says there.
+    for (index, field, value, reason) in [
+        (0, "performance_schema", 0u64, SourceRefusal::switched_off("performance_schema")),
+        (0, "read_only", 1, SourceRefusal::ReadOnly),
+        (0, "innodb_read_only", 1, SourceRefusal::ReadOnly),
+    ] {
+        let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
+        let row = reader.io.replies[index].as_mut().unwrap().remove(0);
+        reader.io.replies[index] = Ok(vec![row.with_fields(&[(field, value.into())])]);
+        if field == "performance_schema" {
+            // Then nobody asks when the server started.
+            reader.io.replies.remove(1);
+        }
+        admitted(&mut reader);
+        let refused = reader.observe().await.err().unwrap();
+        assert_eq!(refused.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()), Some(&reason));
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable, "only this read rests");
+        assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("FROM performance_schema.threads")));
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_login_without_process_keeps_its_poll_and_is_told_that_row_locks_are_unknown() {
+    let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
+    for index in [2, 7] {
+        reader.io.replies[index] =
+            Ok(vec![visibility().unwrap().remove(0).with_fields(&[("process_wide", 0u64.into())])]);
+    }
+    admitted(&mut reader);
+    let frame = observe_frame(&mut reader).await;
+    assert_eq!(frame.rows.len(), 2);
+    assert!(frame.rows.iter().all(|row| row.waiting_on_lock.is_none() && row.open_transactions.is_none()));
+    let coverage = &frame.snapshot.coverage;
+    assert_eq!(coverage.error_code, Some(culprit_model::ErrorCode::PermissionDenied));
+    assert_eq!(coverage.missing_right, Some(culprit_model::MissingRight::Named { rights: vec!["PROCESS".into()] }));
+    assert!(!coverage.complete_scope);
+    assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("INNODB_TRX")), "the server refuses it");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[test]

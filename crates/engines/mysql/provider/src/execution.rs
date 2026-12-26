@@ -60,9 +60,9 @@ async fn live_from(reader: &mut impl OwnedRead, host: &impl SessionHost, product
     let result = async {
         let now = pressure::observed_at(reader).await?;
         let rows = live_rows(reader, host.target(), production, host.flavor()).await?;
-        let blocking = deadlocks::blocking_evidence(reader).await;
+        let mut blocking = deadlocks::blocking_evidence(reader).await;
         let owner = host.owner();
-        let latest = deadlocks::last_statements(reader, owner.grammar()).await;
+        let latest = deadlocks::last_statements(reader, owner.grammar(), &mut blocking.notes).await;
         Ok(rows.project(now, blocking, latest, owner.grammar()))
     }
     .await;
@@ -126,8 +126,9 @@ mod tests {
         for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
             let clock = Rec::from_values(vec![("now", Value::from(now))]);
             let mut replies = vec![Ok(vec![clock]), Ok(vec![])];
-            // No version row, no metadata waits or instrument information.
-            replies.extend([Ok(vec![]), Ok(vec![]), Ok(vec![])]);
+            // Nobody waits for a row or a table, and nothing is known about the instrument.
+            let version = Rec::from_values(vec![("version", Value::from("8.4.6"))]);
+            replies.extend([Ok(vec![version]), Ok(vec![]), Ok(vec![]), Ok(vec![])]);
             replies.extend(LAST_STATEMENTS_SQLS.map(|_| Ok(vec![])));
             let mut io = Read::with(replies);
             io.shutdown = Some(shutdown);

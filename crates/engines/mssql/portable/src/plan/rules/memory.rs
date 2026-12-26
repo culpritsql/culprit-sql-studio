@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::i18n::recipe;
+use culprit_model::plan_facts::{PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackState};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -11,10 +12,7 @@ const LARGE_GRANT_KIB: f64 = 1024.0 * 1024.0;
 const MIN_GRANT_WAIT_MS: f64 = 100.0;
 
 pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
-    let feedback = culprit_model::plan_facts::PlanMemoryGrantFeedback::disabled_for(cx.plan, || {
-        cx.policy.supports_memory_grant_feedback()
-    });
-    let Some(feedback) = feedback else {
+    let Some(feedback) = disabled_feedback(cx.plan) else {
         return Vec::new();
     };
     let mut concern =
@@ -31,6 +29,18 @@ pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
     concern.fix = message!("insight.memory_grant_feedback.fix");
     concern.verify = message!("insight.memory_grant_feedback.verify");
     vec![concern]
+}
+
+/// SQL Server's own verdict that it gave up adjusting the grant of this plan. It counts only if the plan ran: a saved
+/// property, a version, or counters of another statement in the batch don't show that.
+pub(in crate::plan) fn disabled_feedback(plan: &PortablePlan) -> Option<&PlanMemoryGrantFeedback> {
+    let feedback = plan.facts().memory_grant_feedback.as_ref()?;
+    (plan.kind == PlanKind::Actual
+        && feedback.is_valid()
+        && feedback.runtime_observed
+        && feedback.state == PlanMemoryGrantFeedbackState::DisabledUnstable
+        && plan.nodes().iter().any(|node| node.has_run()))
+    .then_some(feedback)
 }
 
 pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {

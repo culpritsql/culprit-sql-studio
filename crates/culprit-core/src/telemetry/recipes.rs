@@ -7,9 +7,10 @@ use super::{CollectionSelection, RecordedExecutionFocus, SnapshotInput};
 use super::{ReadWorkMetrics, RecipeCostScope};
 use crate::telemetry::valid_key;
 
-use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
-use culprit_protocol::recipes::RecipeSelection;
+use culprit_protocol::collector_diagnostics::WholePoll;
+use culprit_protocol::own_recipes::RecipeRules;
 use culprit_protocol::{CollectionSubject, RecipePurpose};
+use culprit_protocol::{collection_selection::SelectionTarget, recipes::RecipeSelection};
 
 pub type RecipeCostReceipt =
     culprit_protocol::recipes::RecipeCostReceipt<RecipeSelector, RecipeCostScope, ReadWorkMetrics>;
@@ -20,33 +21,17 @@ pub type BuiltinRecipeSafety = culprit_protocol::recipes::BuiltinRecipeSafety<Re
 pub type RecipeExecutionAdmission =
     culprit_protocol::recipes::RecipeExecutionAdmission<RecipeSelector, RecipeCostScope, ReadWorkMetrics>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-pub enum FocusedRecipeKind {
-    Blocking,
-    MaintenanceProgress,
-    CurrentRequestWork,
-    RecordedExecution,
-    #[serde(untagged)]
-    Mssql(MssqlFocusedRecipeKind),
-}
-
-impl FocusedRecipeKind {
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
-            Self::Blocking | Self::MaintenanceProgress | Self::CurrentRequestWork | Self::RecordedExecution => None,
-        }
-    }
-
-    pub const fn allows_cost_receipt(self) -> bool {
-        match self {
-            Self::Blocking | Self::CurrentRequestWork => true,
-            Self::MaintenanceProgress | Self::RecordedExecution => false,
-            Self::Mssql(kind) => culprit_mssql::focused_recipe::rules(kind).cost_receipt,
-        }
+culprit_knowledge_roster::engine_recipes! {
+    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+    #[serde(rename_all = "kebab-case")]
+    #[derive(culprit_model::EngineOwners)]
+    #[engine_owners(owner = Self::owner)]
+    pub enum FocusedRecipeKind { Blocking, MaintenanceProgress, CurrentRequestWork, RecordedExecution, }
+    ruled by {
+        Blocking => RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: Some(WholePoll::Latest) },
+        MaintenanceProgress => RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
+        CurrentRequestWork => RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: None },
+        RecordedExecution => RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
     }
 }
 
@@ -84,7 +69,7 @@ impl RecipeSelector {
 
     fn for_selection(selection: &CollectionSelection) -> Option<Self> {
         match selection {
-            CollectionSelection::Activity { focus: Some(_) } => Some(Self::Focused(FocusedRecipeKind::Blocking)),
+            CollectionSelection::Activity { focus: Some(_), .. } => Some(Self::Focused(FocusedRecipeKind::Blocking)),
             CollectionSelection::SourceRead { focus, .. } => Some(focus.question.selector()),
             CollectionSelection::Snapshot { dataset, input: Some(input) } => match input {
                 SnapshotInput::Source(source) => {
@@ -165,7 +150,7 @@ impl RecipeSelection for RecipeSelector {
             }
             (RecipePurpose::Baseline, _) => false,
             (RecipePurpose::Investigation, RecipeCostScope::NativeRead(execution)) => self.matches_execution(execution),
-            (RecipePurpose::Investigation, _) => matches!(self,Self::Focused(kind) if kind.allows_cost_receipt()),
+            (RecipePurpose::Investigation, _) => matches!(self,Self::Focused(kind) if kind.rules().cost_receipt),
         };
         accepted.then(|| scope.subject())
     }
@@ -177,6 +162,6 @@ impl RecipeSelector {
     }
 
     pub(super) fn permits_shared_execution(&self) -> bool {
-        matches!(self, Self::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::rules(*kind).shared_execution)
+        matches!(self, Self::Focused(kind) if kind.rules().shared_execution)
     }
 }

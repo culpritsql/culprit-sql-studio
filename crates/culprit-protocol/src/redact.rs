@@ -4,11 +4,15 @@ use culprit_model::redact::{redact_counter_set, redact_identity, redact_resource
 use culprit_model::resources::{ConnectionOutcomeObservation, ConnectionOutcomeProfile};
 use culprit_model::time::canonical_time;
 use culprit_model::{
-    DatabaseIdentity, REDACTED_PLACEHOLDER, Result, StateSourceCoverage, error_detail::CollectionStop, hide_secrets,
+    DatabaseIdentity, GrammarProfile, NativeQueryIdentity, REDACTED_PLACEHOLDER, Result, SourceOutcome,
+    StateSourceCoverage, error_detail::CollectionStop, hide_secrets,
 };
 
 use crate::connection_outcomes::ConnectionOutcomeRead;
-use crate::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition, StatementCounterSample};
+use crate::{
+    CollectionTarget, NativeReadContext, ObservationReadContext, ShownStatements, SourcePartition,
+    StatementCounterSample,
+};
 
 /// Native policy decides whether the original receipt can be shared. The
 /// composing snapshot records omissions in the same order as acquisition.
@@ -53,8 +57,21 @@ pub fn redact_statement_counter_sample(sample: &mut StatementCounterSample) -> R
     if let Some(member) = &mut sample.member {
         redact_resource_identity(member);
     }
-    hide_secrets(std::iter::once(&mut sample.identity.query_id).chain(sample.identity.qualifiers.values_mut()));
+    redact_statement_identity(&mut sample.identity);
     sample.key()
+}
+
+fn redact_statement_identity(identity: &mut NativeQueryIdentity) {
+    hide_secrets(std::iter::once(&mut identity.query_id).chain(identity.qualifiers.values_mut()));
+}
+
+/// The SQL that comes with counters. Its statements keep the same names as the counters in the shared copy.
+pub fn redact_shown_statements(shown: &mut ShownStatements, grammar: &GrammarProfile) {
+    shown.redact(grammar);
+    for definition in &mut shown.definitions {
+        redact_statement_identity(&mut definition.identity);
+        hide_secrets(definition.context.values_mut());
+    }
 }
 
 /// Shares native connection counters. Only a property that the engine's profile declares shows its value.
@@ -121,6 +138,8 @@ fn public_connection_property(
 pub trait ShareRows {
     type Row;
     fn observation(&mut self, row: &mut Self::Row);
+    /// The name of a source, and why it has no answer.
+    fn outcome(&mut self, source: &mut SourceOutcome);
 }
 
 pub fn redact_wait_counters<Authority: crate::wait_semantics::snapshot::WaitCounterAuthority>(
@@ -148,7 +167,7 @@ pub fn redact_wait_counters<Authority: crate::wait_semantics::snapshot::WaitCoun
 pub fn redact_statement_work<Row: crate::StatementObservation>(
     mut read: Box<crate::StatementCounterSnapshot<Row>>,
     rows: &mut impl ShareRows<Row = Row>,
-    mut sample_mut: impl FnMut(&mut Row) -> Option<(&mut String, &mut StatementCounterSample)>,
+    mut samples_mut: impl FnMut(&mut Row) -> Option<(&mut String, &mut [StatementCounterSample])>,
 ) -> Result<Box<crate::StatementCounterSnapshot<Row>>> {
     if !read.is_valid_read(false) {
         return Err(CollectionStop::InvalidPage.error());
@@ -160,10 +179,15 @@ pub fn redact_statement_work<Row: crate::StatementObservation>(
     read.coverage.source.clone_from(&read.source);
     for row in &mut read.observations {
         rows.observation(row);
-        let Some((key, sample)) = sample_mut(row) else {
+        let Some((key, samples)) = samples_mut(row) else {
             return Err(CollectionStop::InvalidPage.error());
         };
-        *key = redact_statement_counter_sample(sample)?;
+        for (place, sample) in samples.iter_mut().enumerate() {
+            let own = redact_statement_counter_sample(sample)?;
+            if place == 0 {
+                *key = own;
+            }
+        }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
 }

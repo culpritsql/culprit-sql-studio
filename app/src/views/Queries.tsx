@@ -36,6 +36,7 @@ import { toast, useStore } from "../lib/store";
 import { compareSince, openFinding, openQuery } from "../lib/navigation";
 import { type DetailTab, initialQueryPlanId, rememberedTab, rememberQueryTab } from "../lib/query-tabs";
 import { tabListKeys } from "../lib/keys";
+import { largestKnownFirst } from "../lib/known-order";
 import { slot, withElements } from "../lib/message-parts";
 import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
 import "./queries.css";
@@ -148,11 +149,11 @@ function QueryCell({ q }: { q: QueryStat }) {
   );
 }
 
-/** A column's value for sorting: share, runs and average as the report states them (`figures`: over Culprit's scans
- * where they measured the statement). */
-function value(entry: QueryEntry, key: SortKey): number {
+/** A column's value for sorting, null where nobody measured it: share, runs and average as the report states them
+ * (`figures`: over Culprit's scans where they measured the statement). */
+function value(entry: QueryEntry, key: SortKey): number | null {
   const q = entry.query;
-  if (isResourceMeasure(key)) return resourceValue(q, key) ?? -1;
+  if (isResourceMeasure(key)) return resourceValue(q, key);
   switch (key) {
     case "share":
       return entry.figures.share;
@@ -161,12 +162,17 @@ function value(entry: QueryEntry, key: SortKey): number {
     case "avg":
       return entry.figures.mean;
     case "max":
-      return q.max_time_ms ?? 0;
+      return q.max_time_ms;
     case "rows":
-      return entry.figures.rowsPerRun ?? 0;
+      return entry.figures.rowsPerRun;
     case "reads":
-      return readsPerRun(q, entry.figures) ?? 0;
+      return readsPerRun(q, entry.figures);
   }
+}
+
+/** The rows of the table by one column, largest first. */
+export function sortedBy(entries: QueryEntry[], key: SortKey): QueryEntry[] {
+  return [...entries].sort((a, b) => largestKnownFirst(value(a, key), value(b, key)));
 }
 
 /** The measure column's header: sorts by the shown measure; the chevron picks another. */
@@ -218,8 +224,7 @@ export default function Queries({ report }: { report: Report }) {
   const showTrend = useMemo(() => entries.some(({ query }) => hasSparkline(query, workload?.timeline)), [entries, workload]);
   const rows = useMemo(() => {
     const q = deferredFilter.trim().toLowerCase();
-    return entries.filter((entry) => !q || entry.search.includes(q))
-      .sort((a, b) => value(b, sort) - value(a, sort));
+    return sortedBy(entries.filter((entry) => !q || entry.search.includes(q)), sort);
   }, [entries, sort, deferredFilter]);
 
   // Filtering can hide an ambiguous peer but cannot make the remaining ID safe for a plan request.
@@ -567,7 +572,7 @@ export function PlanVariants({ report, query, planId, onChoose }: { report: Repo
           </span>
           <span className="v-stats">
             {withElements(t("ui.queries.variant_stats", { duration: slot(0), n: v.executions, runs: count(v.executions) }), [
-              <b key="avg" className={slowerPlan(report, query.id, v.id) ? "slow" : ""}>{duration(v.mean_time_ms)}</b>,
+              <b key="avg" className={slowerPlan(report, query.id, v.id) ? "slow" : ""}>{duration(planMean(v))}</b>,
             ])}
             <VariantSeen variant={v} />
           </span>
@@ -578,6 +583,21 @@ export function PlanVariants({ report, query, planId, onChoose }: { report: Repo
       )}
     </div>
   );
+}
+
+/** A plan's average run. A plan without a counted run has none, and the 0 in its place measured nothing. */
+function planMean(plan: PlanVariant | undefined): number | null {
+  return plan && plan.executions > 0 ? plan.mean_time_ms : null;
+}
+
+/** Two of a statement's plans, the comparison's baseline first. That is the faster one, so the comparison reads "the
+ * slow plan does X where the fast one does Y". Without two measured averages neither is the faster one, and the plan
+ * that ran most is the baseline. The first plan named wins a tie. */
+export function comparisonOrder(variants: PlanVariant[], first: string, second: string): [string, string] {
+  const plan = (id: string) => variants.find((v) => v.id === id);
+  const [a, b] = [planMean(plan(first)), planMean(plan(second))];
+  const swap = a != null && b != null ? a > b : largestKnownFirst(plan(first)?.executions, plan(second)?.executions) > 0;
+  return swap ? [second, first] : [first, second];
 }
 
 /** Every plan the engine kept for the query, its numbers, and the selected one drawn as a diagram or a tree. */
@@ -664,7 +684,7 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
     return undefined;
   };
 
-  /** The dominant plan next to the selected one (or the runner-up when the dominant one is selected), faster one first. */
+  /** The dominant plan next to the selected one, or the runner-up when the dominant one is selected (`comparisonOrder`). */
   const compareVariants = async () => {
     const other = planId && planId !== dominant ? planId : variants[1]?.id;
     if (!dominant || !other) return;
@@ -675,14 +695,11 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
       const client = await api();
       const load = (id: string) =>
         id === query.plan_history?.captured_plan_id && query.plan_history.captured_plan ? Promise.resolve(query.plan_history.captured_plan) : id === capturedId && query.plan ? Promise.resolve(query.plan) : state.status === "ready" && id === planId ? Promise.resolve(state.plan) : client.queryPlan(connection, query.id, id, report.snapshot.id, true);
-      const [first, second] = await Promise.all([load(dominant), load(other)]);
+      const order = comparisonOrder(variants, dominant, other);
+      const [first, second] = await Promise.all([load(order[0]), load(order[1])]);
       if (!mounted.current) return;
-      // The faster plan is the baseline, so the comparison reads "the slow plan does X where the fast one does Y".
-      const speed = (id: string) => variants.find((v) => v.id === id)?.mean_time_ms ?? 0;
-      const a = { plan: first, name: nameOf(dominant), origin, source: planOrigin(dominant), comparisonSource: comparisonOrigin(first), query: query.plan_history?.kind === "cache" ? undefined : { ...query, plan_id: dominant } };
-      const b = { plan: second, name: nameOf(other), origin, source: planOrigin(other), comparisonSource: comparisonOrigin(second), query: query.plan_history?.kind === "cache" ? undefined : { ...query, plan_id: other } };
-      if (speed(dominant) <= speed(other)) compare(a, b);
-      else compare(b, a);
+      const side = (id: string, plan: Plan) => ({ plan, name: nameOf(id), origin, source: planOrigin(id), comparisonSource: comparisonOrigin(plan), query: query.plan_history?.kind === "cache" ? undefined : { ...query, plan_id: id } });
+      compare(side(order[0], first), side(order[1], second));
     } catch (e) {
       const { error, nativeDetail } = operationError(e);
       toast(error.message);

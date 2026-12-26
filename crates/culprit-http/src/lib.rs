@@ -17,6 +17,10 @@ use ureq::{
     http::{Method, Request, Response, Uri, header},
     middleware::{Middleware, MiddlewareNext},
     tls::{Certificate, RootCerts, TlsConfig},
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{ConnectionDetails, Connector, DefaultConnector, NextTimeout},
+    },
 };
 
 /// Upper bound applied to TCP/TLS connection establishment unless a caller sets a shorter global timeout.
@@ -48,6 +52,7 @@ pub struct HttpClientOptions {
     global_timeout: Option<Duration>,
     user_agent: Option<&'static str>,
     root_certs: Option<Arc<Vec<Certificate<'static>>>>,
+    marks_unsent: bool,
 }
 
 impl HttpClientOptions {
@@ -61,6 +66,7 @@ impl HttpClientOptions {
             global_timeout: Some(timeout),
             user_agent: None,
             root_certs: None,
+            marks_unsent: false,
         }
     }
 
@@ -99,6 +105,12 @@ impl HttpClientOptions {
     /// Replace the default WebPKI root store with an explicit set of trusted CA certificates.
     pub fn root_certs(mut self, certs: Arc<Vec<Certificate<'static>>>) -> Self {
         self.root_certs = Some(certs);
+        self
+    }
+
+    /// Mark the error of a request that never left, so that [`take_unsent`] can tell it from a lost reply.
+    pub fn marks_unsent(mut self) -> Self {
+        self.marks_unsent = true;
         self
     }
 
@@ -149,7 +161,67 @@ impl HttpClientOptions {
                 global_timeout: self.global_timeout,
             });
         }
+        if self.marks_unsent {
+            let connector = BeforeSending(DefaultConnector::default());
+            return Agent::with_parts(outer.build(), connector, BeforeSending(DefaultResolver::default()));
+        }
         outer.build().into()
+    }
+}
+
+/// The error of a request that never left: its host wasn't found, didn't accept the connection or failed the TLS
+/// handshake. Where it failed is the proof. The kind of the error isn't, because a lost reply can have the same one.
+#[derive(Debug)]
+struct Unsent(ureq::Error);
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(safe_error_reason(&self.0))
+    }
+}
+
+impl std::error::Error for Unsent {}
+
+/// Whether the request never left, and the error itself. Only an agent built with
+/// [`HttpClientOptions::marks_unsent`] knows. For any other, the answer is `false`.
+pub fn take_unsent(error: ureq::Error) -> (bool, ureq::Error) {
+    match error {
+        ureq::Error::Other(other) => match other.downcast::<Unsent>() {
+            Ok(unsent) => (true, unsent.0),
+            Err(other) => (false, ureq::Error::Other(other)),
+        },
+        error => (false, error),
+    }
+}
+
+/// Everything ureq does before it writes a request goes through its resolver and its connector.
+#[derive(Debug)]
+struct BeforeSending<T>(T);
+
+fn unsent(error: ureq::Error) -> ureq::Error {
+    ureq::Error::Other(Box::new(Unsent(error)))
+}
+
+impl<T: Resolver> Resolver for BeforeSending<T> {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &ureq::config::Config,
+        timeout: NextTimeout,
+    ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
+        self.0.resolve(uri, config, timeout).map_err(unsent)
+    }
+}
+
+impl<T: Connector> Connector for BeforeSending<T> {
+    type Out = T::Out;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<()>,
+    ) -> std::result::Result<Option<Self::Out>, ureq::Error> {
+        self.0.connect(details, chained).map_err(unsent)
     }
 }
 
@@ -438,7 +510,7 @@ pub fn read_bounded_string(
 mod tests {
     use crate::{
         DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_string,
-        rejection_class,
+        rejection_class, take_unsent,
     };
     use chrono::{DateTime, Utc};
     use culprit_model::error::{FailureClass, HttpFailure};
@@ -535,6 +607,39 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
             let _ = tls.flush();
             Some(head)
         })
+    }
+
+    /// Accept one connection, read what comes first and close it after `reply`.
+    fn answer_once(reply: &'static str) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let _ = tcp.read(&mut [0u8; 4096]);
+            let _ = tcp.write_all(reply.as_bytes());
+        });
+        port
+    }
+
+    #[test]
+    fn a_request_that_never_left_differs_from_a_lost_reply() {
+        let marking = HttpClientOptions::direct(Duration::from_secs(5)).https_only(false).marks_unsent().build();
+        let send = |agent: &ureq::Agent, address: String| take_unsent(agent.post(address).send("x").unwrap_err());
+        let refused = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        for (address, why) in [
+            // RFC 6761 keeps this ending free of hosts.
+            ("http://culprit-fixture.invalid:1/".to_owned(), "nobody has this name"),
+            (format!("http://127.0.0.1:{refused}/"), "nobody listens"),
+            (format!("https://127.0.0.1:{}/", answer_once("HTTP/1.1 400 Bad Request\r\n\r\n")), "it doesn't speak TLS"),
+        ] {
+            assert!(send(&marking, address).0, "{why}");
+        }
+        let (unsent, error) = send(&marking, format!("http://127.0.0.1:{}/", answer_once("")));
+        assert!(!unsent, "the request arrived: {error}");
+        let plain = direct_agent(false, Duration::from_secs(5));
+        let (unsent, error) = send(&plain, format!("http://127.0.0.1:{refused}/"));
+        assert!(!unsent, "this agent doesn't tell");
+        assert_eq!(crate::safe_error_reason(&error), "connection refused");
     }
 
     #[test]

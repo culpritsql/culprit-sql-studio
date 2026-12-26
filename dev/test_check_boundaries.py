@@ -520,7 +520,7 @@ class BrowserWorkflowInputTests(unittest.TestCase):
 
 
 class DependencyBoundaryTests(unittest.TestCase):
-    def foundation_graphs(self, dependencies, consumers=()):
+    def foundation_graphs(self, dependencies, consumers=None):
         def resolved(command, **_):
             self.assertIn("--all-features", command)
             self.assertEqual(command[command.index("--target") + 1], "all")
@@ -528,7 +528,8 @@ class DependencyBoundaryTests(unittest.TestCase):
                 self.assertEqual(command[command.index("--edges") + 1], "normal,build")
                 self.assertIn("--workspace", command)
                 self.assertEqual(command[command.index("--depth") + 1], "1")
-                packages = ("culprit-mssql", *consumers)
+                package = command[command.index("--invert") + 1]
+                packages = (package, *(consumers or {}).get(package, ()))
             else:
                 package = command[command.index("--package") + 1]
                 edges = command[command.index("--edges") + 1]
@@ -597,12 +598,16 @@ class DependencyBoundaryTests(unittest.TestCase):
                 self.assert_foundation_dependency_rejected("culprit-mssql", dependency)
 
     def test_foundation_knowledge_refuses_other_direct_consumers(self):
-        allowed = ("culprit-core", "culprit-mssql-provider")
+        roster = BOUNDARIES.KNOWLEDGE_ROSTER
+        allowed = {"culprit-mssql": ("culprit-core", roster, "culprit-mssql-provider"), roster: ("culprit-core",)}
         with self.foundation_graphs({}, allowed), redirect_stdout(StringIO()):
             BOUNDARIES.verify_foundation_dependencies()
-        with self.foundation_graphs({}, (*allowed, "culprit-checks")), redirect_stdout(StringIO()):
-            with self.assertRaisesRegex(RuntimeError, "culprit-mssql has forbidden direct normal/build consumers: culprit-checks"):
-                BOUNDARIES.verify_foundation_dependencies()
+        for package, direct in allowed.items():
+            planted = {**allowed, package: (*direct, "culprit-checks")}
+            refused = f"{package} has forbidden direct normal/build consumers: culprit-checks"
+            with self.subTest(package=package), self.foundation_graphs({}, planted), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(RuntimeError, refused):
+                    BOUNDARIES.verify_foundation_dependencies()
 
     def test_foundations_allow_the_lower_layers(self):
         graphs = {
@@ -1389,6 +1394,35 @@ class FinalArchitectureTests(unittest.TestCase):
                     BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
                 del workspace.packages[consumer]
 
+    def test_only_a_host_package_joins_an_engine_to_core(self):
+        workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+        rules = list(BOUNDARIES.final_knowledge_rules(BOUNDARIES.ROOT))
+        contract, host = BOUNDARIES.PROVIDER_CONTRACT, "culprit-sqlite-host"
+        planted = (
+            (host, "culprit-mysql-knowledge", f"{host} depends on culprit-mysql-knowledge, a package of another engine"),
+            (host, "culprit-postgres-family-portable", "a package of another engine"),
+            ("culprit-sqlite-provider", "culprit-core", "only an engine's host package may do"),
+            ("culprit-sqlite-knowledge", contract, "only an engine's host package may do"),
+            (contract, "culprit-sqlite-portable", "it may name no engine"),
+            ("culprit-cli", host, f"culprit-cli directly depends on {host}"),
+            ("culprit-workspace", "culprit-sqlite-provider", "culprit-workspace directly depends on culprit-sqlite-provider"),
+            ("culprit-native-collector", contract, f"culprit-native-collector directly depends on {contract}"),
+            ("culprit-app", host, r"culprit-app \[dev-dependencies.planted\]: only the tests of"),
+            ("culprit-mcp", host, r"culprit-mcp \[dev-dependencies.planted\]: only the tests of"),
+        )
+        for package, dependency, message in planted:
+            developing = package in {host, "culprit-app", "culprit-mcp"}
+            entries = workspace.packages[package].setdefault("dev-dependencies" if developing else "dependencies", {})
+            BOUNDARIES.verify_host_packages(workspace)
+            entries["planted"] = {"package": dependency, "features": ["test-support"] if package == "culprit-app" else []}
+            with self.subTest(package=package, dependency=dependency), self.assertRaisesRegex(RuntimeError, message):
+                BOUNDARIES.verify_host_packages(workspace)
+                BOUNDARIES.verify_direct_owner_dependencies(workspace, rules)
+            del entries["planted"]
+        del workspace.manifests[host]
+        with self.assertRaisesRegex(RuntimeError, f"disagree about {host}"):
+            BOUNDARIES.verify_host_packages(workspace)
+
     def test_live_provider_execution_stops_at_native_applications(self):
         workspace = self.fixture()
         workspace.packages.update({
@@ -1836,6 +1870,114 @@ class PlanManifestBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "forbidden build dependencies: culprit-core"):
                     BOUNDARIES.verify(package, BOUNDARIES.ALL_FEATURES, BOUNDARIES.PORTABLE_FORBIDDEN,
                                       target="all", allowed_workspace=allowed)
+
+
+class ReaderScopeTests(unittest.TestCase):
+    def verify(self, crate, source):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / "crates" / crate / "src/lib.rs"
+            file.parent.mkdir(parents=True)
+            (root / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "{crate}"\n')
+            file.write_text(source)
+            BOUNDARIES.verify_reader_scopes(root, BOUNDARIES.RustSources(root))
+
+    def test_only_a_surface_writes_for_a_reader(self):
+        for source in (
+            "fn f() { with_presentation(target, || save(&row)); }",
+            "fn f() { culprit_model::advice_sql::with_roster_presentation(&roster, access, || save(&row)); }",
+            "use culprit_model::advice_sql::for_any_reader as written;",
+            "fn f() { let row = present_json_value(&row, target)?; }",
+        ):
+            for crate in ("culprit-collector", "culprit-evidence", "culprit-core"):
+                with self.subTest(crate=crate, source=source), self.assertRaisesRegex(RuntimeError, "writes for a reader"):
+                    self.verify(crate, source)
+            self.verify("culprit-mcp", source)
+
+    def test_a_store_writes_the_whole_record_and_may_test_what_a_reader_gets(self):
+        self.verify("culprit-collector", "fn f() { for_the_store(|| save(&row)) }")
+        self.verify("culprit-collector", "#[cfg(test)] mod tests { fn f() { for_any_reader(|| save(&row)); } }")
+
+
+class OriginalDigestTests(unittest.TestCase):
+    def verify(self, source):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / "crates/culprit-protocol/src/lib.rs"
+            file.parent.mkdir(parents=True)
+            (root / "crates/culprit-protocol/Cargo.toml").write_text('[package]\nname = "culprit-protocol"\n')
+            file.write_text(source)
+            return BOUNDARIES.verify_original_digests(root, BOUNDARIES.RustSources(root))
+
+    def test_a_written_digest_has_the_type_that_withholds_itself_or_a_reason(self):
+        for field in ("pub row_sha256: String", "pub text_md5: Option<String>", "plan_fingerprint: culprit_model::Digest",
+                      "sha256: &'a str"):
+            for source in (f"#[derive(Clone, Serialize)]\npub struct Row<'a> {{ pub id: String, {field} }}",
+                           f"#[derive(Serialize, TS)]\n#[serde(tag = \"kind\")]\nenum Row {{ Known {{ {field}, }}, Gone }}"):
+                with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "OriginalDigest"):
+                    self.verify(source)
+        self.verify("#[derive(Serialize)]\npub struct Row { pub row_sha256: Option<OriginalDigest> }")
+        self.verify("pub struct Row { pub row_sha256: String }")
+        self.verify("#[derive(Serialize)]\npub struct Row { pub id: String }\nfn of(row_sha256: String) {}")
+
+    def test_a_reason_goes_with_its_field(self):
+        gone = self.verify("#[derive(Serialize)]\npub struct WorkName { pub sha256: Digest }")
+        self.assertNotIn("WorkName.sha256", gone)
+        self.assertIn("RowReceipt.payload_digest", gone)
+
+
+class VerdictOwnerTests(unittest.TestCase):
+    def verify(self, crate, source, path="src/lib.rs"):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / "crates" / crate / path
+            file.parent.mkdir(parents=True)
+            (root / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "{crate}"\n')
+            if path != "src/lib.rs":
+                (root / "crates" / crate / "src/lib.rs").write_text(f"mod {file.stem};")
+            file.write_text(source)
+            BOUNDARIES.verify_verdict_owner(root, BOUNDARIES.RustSources(root))
+
+    def test_only_the_checks_decide_how_much_is_known(self):
+        made = "fn f() { let v = CaseVerdict { status, headline, confidence, impact }; }"
+        for source in (
+            made,
+            "use culprit_protocol::derived_diagnosis::CaseVerdict as Decision;",
+            "fn f(case: &mut DerivedCase) { case.status = DerivedAttributionStatus::StatementConfirmed; }",
+            "use culprit_model::derived_diagnosis::DerivedAttributionStatus::*;",
+            "use culprit_model::derived_diagnosis::DerivedAttributionStatus as Status;",
+            "use culprit_model::derived_diagnosis::{DerivedAttributionStatus as Status, DerivedClaimKind};",
+        ):
+            for crate in ("culprit-mssql", "culprit-core"):
+                with self.subTest(crate=crate, source=source), self.assertRaisesRegex(RuntimeError, "only culprit-checks"):
+                    self.verify(crate, source)
+            self.verify("culprit-checks", source)
+            self.verify("culprit-core", f"#[cfg(test)] mod tests {{ {source} }}")
+
+    def test_nobody_who_shows_a_case_builds_one(self):
+        for source in (
+            "fn f(live: &Read) { culprit_checks::case::live::answer(live); }",
+            "use culprit_checks::case::scan::ScanRows;",
+            "use culprit_checks::case::Case;",
+            "fn f(case: Known) { let answer = case.judge(); }",
+            "use culprit_checks::case::{CaseExplanation, words};",
+        ):
+            for crate in ("culprit-cli", "culprit-mcp", "culprit-workspace", "culprit-mssql-provider"):
+                with self.subTest(crate=crate, source=source), self.assertRaisesRegex(RuntimeError, "an answer of its own"):
+                    self.verify(crate, source)
+            for crate in ("culprit-checks", "culprit-core"):
+                self.verify(crate, source)
+        shown = "use culprit_checks::case::words;\nfn f(case: &DerivedCase) { words::in_short(case); }"
+        self.verify("culprit-cli", shown)
+
+    def test_a_verdict_can_be_passed_on_and_its_types_make_none(self):
+        passed = "struct Shown { status: DerivedAttributionStatus }\n" \
+                 "fn f(judged: Judged) -> DerivedCase { DerivedCase::new(judged.verdict, vec![], judged.participants) }"
+        self.verify("culprit-core", passed)
+        taken = "pub struct CaseVerdict { pub status: u8 }\nfn f(v: CaseVerdict) { let CaseVerdict { status } = v; }"
+        self.verify("culprit-protocol", taken, "src/derived_diagnosis.rs")
+        with self.assertRaisesRegex(RuntimeError, "only culprit-checks"):
+            self.verify("culprit-protocol", "fn f() -> CaseVerdict { CaseVerdict { status: 1 } }", "src/derived_diagnosis.rs")
 
 
 class EngineOwnerBoundaryTests(unittest.TestCase):
@@ -2453,21 +2595,22 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 self.assertIn(relative, sites[0])
                 path.unlink()
 
-    def test_only_dev_dependencies_can_enable_the_process_fixture(self):
-        inherited = {"runner": {"package": "culprit-process"}}
-        for manifest in (
-            {"workspace": {"dependencies": {"culprit-process": {"features": ["test-support"]}}}},
-            {"dependencies": {"runner": {"workspace": True, "features": ["test-support"]}}},
-            {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner/test-support"]}},
-            {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner?/test-support"]}},
-        ):
-            with self.subTest(manifest=manifest):
-                with self.assertRaisesRegex(RuntimeError, r"process test-support is reserved"):
-                    BOUNDARIES.verify_process_fixture_features(manifest, "Cargo.toml", inherited)
-        with self.assertRaisesRegex(RuntimeError, r"culprit-core cannot depend on"):
-            BOUNDARIES.verify_process_fixture_features(
-                {"dev-dependencies": {"runner": {"workspace": True}}}, "crates/culprit-core/Cargo.toml", inherited
-            )
+    def test_only_dev_dependencies_can_enable_test_support(self):
+        for name in ("culprit-process", "culprit-sqlite-host"):
+            inherited = {"runner": {"package": name}}
+            for manifest in (
+                {"workspace": {"dependencies": {name: {"features": ["test-support"]}}}},
+                {"dependencies": {"runner": {"workspace": True, "features": ["test-support"]}}},
+                {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner/test-support"]}},
+                {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner?/test-support"]}},
+                {"package": {"name": name}, "features": {"default": ["test-support"]}},
+            ):
+                with self.subTest(manifest=manifest), self.assertRaisesRegex(RuntimeError, r"test-support is reserved"):
+                    BOUNDARIES.verify_test_support(manifest, "Cargo.toml", inherited)
+            with self.assertRaisesRegex(RuntimeError, r"culprit-core cannot depend on"):
+                BOUNDARIES.verify_test_support(
+                    {"dev-dependencies": {"runner": {"workspace": True}}}, "crates/culprit-core/Cargo.toml", inherited
+                )
 
     def test_process_spawn_compiler_and_manifest_bypasses_fail_closed(self):
         self.assertIn("culprit-process", BOUNDARIES.default_rules()["culprit-core"])
@@ -2610,6 +2753,65 @@ class ArchitectureCeilingTests(unittest.TestCase):
             self.write("crates/culprit-workspace/src/lib.rs", reader)
             with self.subTest(reader), self.assertRaisesRegex(RuntimeError, r"workspace/src/lib\.rs:1 .*model::time"):
                 BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
+
+    def test_only_an_adapter_builds_a_capture_through_core(self):
+        call = "fn bind() { culprit_core::adapter_capture::activity_frame(); }"
+        self.write("crates/engines/mysql/host/src/lib.rs", call)
+        self.write("crates/culprit-core/src/facts.rs", "use crate::adapter_capture::activity_frame;")
+        self.write("crates/culprit-workspace/src/lib.rs", "// adapter_capture is for the adapters")
+        BOUNDARIES.verify_adapter_capture(self.root)
+        for path, planted in (("crates/culprit-workspace/tests/all.rs", call),
+                              ("crates/engines/mysql/provider/src/lib.rs", "use culprit_core::{adapter_capture as frames};"),
+                              ("crates/engines/mysql/host/src/more.rs", "pub use culprit_core::{Observation, adapter_capture::activity_frame};"),
+                              ("crates/culprit-core/src/telemetry.rs", "pub(crate) use crate::adapter_capture;")):
+            self.write(path, planted)
+            with self.subTest(path), self.assertRaisesRegex(RuntimeError, f"{path}:1 only an engine's host package"):
+                BOUNDARIES.verify_adapter_capture(self.root)
+            (self.root / path).unlink()
+
+    def test_one_function_counts_the_rows_of_a_capture(self):
+        self.write("crates/engines/mysql/host/Cargo.toml", '[package]\nname = "host"\n')
+        path = "crates/engines/mysql/host/src/lib.rs"
+        header = "fn bind() { StateSnapshotDescription { dataset: Jobs, records: RECORDS, sources } }"
+        for planted in ("rows.len() as u32", "read.rows.len().try_into().map_err(|_| invalid())?"):
+            self.write(path, header.replace("RECORDS", planted))
+            with self.subTest(planted), self.assertRaisesRegex(RuntimeError, f"{path}:1 StateSnapshotDescription::of_rows"):
+                BOUNDARIES.verify_row_counts(self.root, BOUNDARIES.RustSources(self.root))
+        self.write(path, header.replace("RECORDS", "coverage.records") + "#[cfg(test)] mod tests { " + header.replace("RECORDS", "rows.len() as u32") + " }")
+        BOUNDARIES.verify_row_counts(self.root, BOUNDARIES.RustSources(self.root))
+
+    def test_a_read_never_drops_its_error(self):
+        dropped = ("if let Ok(rows) = query(conn, SQL).await { }", "let Ok(Some((a, b))) = keys(conn).await else { return };",
+                   "if wanted && let Ok(rows) = query(conn, |r| r == 1).await && !rows.is_empty() { }",
+                   "query(conn, SQL)\n    .await\n    .unwrap_or(false);", "query(conn, SQL).await.unwrap_or_else(|_| Vec::new());",
+                   "query(conn, SQL).await.map_or(0, |rows| rows.len());", "query(conn, SQL).await.map_or_else(|_| 0, count);",
+                   "query(conn, SQL).await.is_ok_and(|rows| rows.is_empty());", "query(conn, SQL).await.into_iter().flatten();",
+                   "match query(conn).await { Ok(n) => n, Err(e) if stops(&e) => return Err(e), Err(_) => 60 };",
+                   "match query(conn).await { Ok(row) => Some(row), Err(_) => { None } };",
+                   "match query(conn).await { Ok(rows) => rows, Err(_error) => Vec::new(), };",
+                   "match query(conn).await { Ok(rows) => keep(rows), Err(_) => {} }", "source.error_code = Some(error.code);")
+        kept = ("let Ok(rows) = query(conn, SQL).await? else { return };", "query(conn, SQL).await.map(Some)?;", "a.error_code == b;",
+                "timeout(budget, work).await.unwrap_or_else(|_| Err(timed_out()));", "let Ok(number) = text.parse() else { return };",
+                "let Ok(number) = text.parse() else { return }; query(conn, SQL).await?;", "// query(conn, SQL).await.ok()\n",
+                "match query(conn).await { Ok(row) => row, Err(_) => { coverage.partial(&SOURCE); None } };",
+                "match text.parse() { Ok(number) => number, Err(_) => 0 }; query(conn).await?;")
+        for package in ("engines/shop/knowledge", "culprit-cloud"):
+            self.write(f"crates/{package}/Cargo.toml", '[package]\nname = "shop"\n')
+            reads = f"crates/{package}/src/lib.rs"
+            for text in dropped:
+                self.write(reads, f"async fn read() {{ {text} }}")
+                with self.subTest(text), self.assertRaisesRegex(RuntimeError, r"src/lib\.rs:\d .*drops its error"):
+                    BOUNDARIES.verify_dropped_reads(self.root, BOUNDARIES.RustSources(self.root))
+            self.write(reads, "#[cfg(test)]\nmod tests { async fn t() { q().await.ok(); } }\n"
+                       + "".join(f"async fn read{n}() {{ {text} }}\n" for n, text in enumerate(kept)))
+            BOUNDARIES.verify_dropped_reads(self.root, BOUNDARIES.RustSources(self.root))
+            self.write(reads, "async fn read() { q().await.ok(); }")
+            for allowed, refused in ((0, "drops its error"), (2, r"drops fewer errors than its 2")):
+                with patch.dict(BOUNDARIES.DROPPED_READS, {reads: allowed}), self.assertRaisesRegex(RuntimeError, refused):
+                    BOUNDARIES.verify_dropped_reads(self.root, BOUNDARIES.RustSources(self.root))
+            with patch.dict(BOUNDARIES.DROPPED_READS, {reads: 1}):
+                BOUNDARIES.verify_dropped_reads(self.root, BOUNDARIES.RustSources(self.root))
+            self.write(reads, "")
 
     def test_http_agent_boundary_blocks_external_construction_and_tls_disable(self):
         http_lib = self.write(
@@ -3105,38 +3307,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     BOUNDARIES.verify_semantic_boundaries(self.root)
                 dashboard.unlink()
 
-    def test_secret_access_ceilings_count_production_sites_once_per_crate_and_method(self):
-        from boundary_secrets import ACCESS_CEILINGS, GRAPH_LIMIT
-        crate = "crates/culprit-new/"
-        self.write(crate + "Cargo.toml", '[package]\nname="culprit-new"')
-        self.write(crate + "src/lib.rs", 'mod shared;')
-        self.write(crate + "examples/run.rs", '#[path="../src/shared.rs"] mod shared;')
-        shared = self.write(crate + "src/shared.rs", '''
-            // secret.copy_secret()
-            const TEXT: &str = r#"secret.expose_secret()"#;
-            #[cfg(test)] fn check() { secret.copy_secret(); }
-            fn expose_secret(&self) {} fn copy_secret(&self) {}
-            fn run() { secret.expose_secret(); option.map(Secret::copy_secret); }
-        ''')
-        self.write(crate + "src/unreachable.rs", 'fn unused() { secret.copy_secret(); }')
-        self.write("app/src-tauri/Cargo.toml", '[package]\nname="culprit-desktop-test"')
-        desktop = self.write("app/src-tauri/src/lib.rs", '')
-        with patch.dict(ACCESS_CEILINGS, {"culprit-new": (1, 1)}):
-            BOUNDARIES.verify_ceilings(self.root)
-            for method in BOUNDARIES.ACCESS_METHODS:
-                with self.subTest(method=method):
-                    self.assertEqual(len(self.measured("culprit-new", method)), 1)
-                    desktop.write_text(f"fn run() {{ secret.{method}(); }}")
-                    with self.assertRaisesRegex(RuntimeError, f"culprit-desktop-test: 1 {method}") as refusal:
-                        BOUNDARIES.verify_ceilings(self.root)
-                    self.assertIn("app/src-tauri/src/lib.rs:1", str(refusal.exception))
-                    self.assertIn(GRAPH_LIMIT, str(refusal.exception))
-            desktop.write_text("")
-            with shared.open("a") as source:
-                source.write("fn again() { Secret::expose_secret(&secret); }")
-            with self.assertRaisesRegex(RuntimeError, r"culprit-new: 2 expose_secret \(ratchet ceiling 1\)"):
-                BOUNDARIES.verify_ceilings(self.root)
-
     def test_pgwire_driver_names_do_not_exempt_engine_selection_or_literals(self):
         path = self.write(
             "crates/culprit-pgwire/src/lib.rs",
@@ -3162,6 +3332,12 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 BOUNDARIES.verify_semantic_boundaries(self.root)
             source.unlink()
 
+    def shipped(self, crate):
+        """Calls of `ships` in the files that a Cargo target contains, without test code."""
+        rust = BOUNDARIES.RustSources(self.root)
+        rust.load_crate(self.root / crate)
+        return sum(rust.read(path).code.count("ships();") for path in rust.modules)
+
     def test_round2_inferred_cargo_targets_with_discovery_disabled(self):
         crate = "crates/culprit-warehouse/"
         package = '[package]\nname = "culprit-warehouse"\nautobins = false\nautoexamples = false\n'
@@ -3170,16 +3346,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
             manifest = self.write(crate + "Cargo.toml", package + f'[[{kind}]]\nname = "review"')
             for name in ("review.rs", "review/main.rs"):
                 with self.subTest(kind=kind, path=name):
-                    target = self.write(crate + base + "/" + name, "fn main() { secret.copy_secret(); }")
-                    with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-warehouse: 1 copy_secret.*review(?:/main)?\.rs:1"):
-                        BOUNDARIES.verify_ceilings(self.root)
+                    target = self.write(crate + base + "/" + name, "fn main() { ships(); }")
+                    self.assertEqual(self.shipped(crate), 1)
                     target.unlink()
             with self.subTest(kind=kind, missing=True), self.assertRaisesRegex(RuntimeError, "culprit-warehouse.*review"):
-                BOUNDARIES.verify_ceilings(self.root)
+                self.shipped(crate)
         manifest.write_text(package + '[[bin]]\nname = "culprit-warehouse"')
-        self.write(crate + "src/main.rs", "fn main() { secret.copy_secret(); }")
-        with self.assertRaisesRegex(RuntimeError, "culprit-warehouse: 1 copy_secret"):
-            BOUNDARIES.verify_ceilings(self.root)
+        self.write(crate + "src/main.rs", "fn main() { ships(); }")
+        self.assertEqual(self.shipped(crate), 1)
 
     def test_round2_registration_delimiters_keep_the_foreign_check_id(self):
         owner = "crates/culprit-checks/src/checks/mssql/heap_table.rs"
@@ -3380,10 +3554,43 @@ class ArchitectureCeilingTests(unittest.TestCase):
         def owners():
             return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root, strict=True))
 
-        with self.assertRaisesRegex(RuntimeError, r"TestCheck::WRITE \(catalog-write\) is listed, but Core"):
+        with self.assertRaisesRegex(RuntimeError, r"TestCheck::WRITE \(catalog-write\) is listed, but neither Core"):
             owners()
         registrations.write_text(registrations.read_text() + "check!(Write: testdb_knowledge::WRITE, kit = run);")
         self.assertEqual(owners(), {"catalog-read": {registrations}, "catalog-write": {registrations}})
+
+    def test_an_engine_registers_its_own_checks_in_its_own_list(self):
+        self.native_declarations(READ="catalog-read", WRITE="catalog-write")
+        self.write("crates/culprit-core/Cargo.toml", '[package]\nname = "culprit-core"\n')
+        self.write("crates/culprit-core/src/lib.rs", "mod analysis;")
+        self.write("crates/culprit-core/src/analysis/mod.rs", "mod checks;")
+        shared = self.write("crates/culprit-core/src/analysis/checks/mod.rs",
+                            "check!(Read: testdb_knowledge::READ, kit = run);")
+        library = self.root / "crates/engines/testdb/knowledge/src/lib.rs"
+        library.write_text(library.read_text() + "\nmod own_checks;")
+        entry = "OwnCheck { declaration: &WRITE, place: CheckPlace::First, observed: None, bind: |evidence| run(evidence) },"
+        own = self.write("crates/engines/testdb/knowledge/src/own_checks.rs", f"""
+            use crate::WRITE;
+            impl OwnChecks for Fact {{ const CHECKS: &'static [OwnCheck<Self>] = &[{entry}]; }}
+        """)
+
+        def owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root, strict=True))
+
+        self.assertEqual(owners(), {"catalog-read": {shared}, "catalog-write": {own}})
+        original = own.read_text()
+        for replacement, message in (
+            ("", r"TestCheck::WRITE \(catalog-write\) is listed, but neither Core nor its engine"),
+            (entry * 2, "duplicate registered check WRITE"),
+            (entry.replace("&WRITE", "&crate::READ"), "duplicate registered check catalog-read"),
+            (entry.replace("&WRITE", "&OTHER"), "cannot identify the registered CheckDecl OTHER"),
+            (entry.replace("None", "Some(|facts| facts.seen())"), "observation binding disagrees with WRITE"),
+            (entry.replace("declaration: &WRITE, ", ""), "unrecognized check in an engine's own list"),
+        ):
+            with self.subTest(message=message):
+                own.write_text(original.replace(entry, replacement))
+                with self.assertRaisesRegex(RuntimeError, message):
+                    owners()
 
     def test_same_alias_in_inline_modules_selects_only_its_registered_owner(self):
         self.native_declarations(READ="catalog-read", WRITE="catalog-write")
@@ -3604,8 +3811,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-warehouse/Cargo.toml", '[package]\nname = "culprit-warehouse"\n')
         base = "crates/culprit-warehouse/src/"
         cases = {
-            "mixed cfg": ("#[cfg(any(test, unix))] fn ships() { secret.copy_secret(); }", "", 1),
-            "test attribute": ("#[test] fn fixture() { secret.copy_secret(); }", "", 0),
+            "mixed cfg": ("#[cfg(any(test, unix))] fn start() { ships(); }", "", 1),
+            "test attribute": ("#[test] fn fixture() { ships(); }", "", 0),
             "external fixture": ("mod writer;", "#[cfg(test)] mod limits;", 0),
             "inner cfg": ("mod writer;", "#![cfg(test)] mod limits;", 0),
         }
@@ -3613,8 +3820,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.write(base + "lib.rs", declarations)
                 self.write(base + "writer.rs", writer)
-                self.write(base + "writer/limits.rs", "fn sample() { secret.copy_secret(); }" if writer else "")
-                self.assertEqual(len(self.measured("culprit-warehouse", "copy_secret")), expected)
+                self.write(base + "writer/limits.rs", "fn sample() { ships(); }" if writer else "")
+                self.assertEqual(self.shipped("crates/culprit-warehouse"), expected)
         checks = "crates/culprit-checks/src/checks/"
         self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
         self.write(checks + "mod.rs", "mod words; mod deadlocks;")
@@ -4948,565 +5155,6 @@ class NativeSpecBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_ceilings(self.root)
 
 
-class SecretBoundaryTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        self.crate = self.root / "crates/culprit-core"
-        self.src = self.crate / "src"
-        self.src.mkdir(parents=True)
-        model = self.root / "crates/culprit-model"
-        (model / "src").mkdir(parents=True)
-        (model / "Cargo.toml").write_text('[package]\nname="culprit-model"\nversion="0.1.0"\n[dependencies]\nzeroize="1"\n')
-        (model / "src/lib.rs").write_text('mod secret; pub use secret::Secret;')
-        self.secret = model / "src/secret.rs"
-        self.secret.write_text('use zeroize::{Zeroize, Zeroizing}; pub struct Secret<T: Zeroize = String>(Zeroizing<T>);')
-        (self.crate / "Cargo.toml").write_text('[package]\nname="culprit-core"\nversion="0.1.0"\n[dependencies]\nserde="1"\nzeroize="1"\nculprit-model={path="../culprit-model"}\n')
-        (self.src / "lib.rs").write_text('pub use culprit_model::Secret; #[path="wire.rs"] mod holder;')
-        self.wire = self.src / "wire.rs"
-        protocol = self.root / "crates/culprit-protocol"
-        (protocol / "src").mkdir(parents=True)
-        (protocol / "Cargo.toml").write_text(
-            '[package]\nname="culprit-protocol"\nversion="0.1.0"\n'
-            '[dependencies]\nculprit-model={path="../culprit-model"}\n')
-        (protocol / "src/lib.rs").write_text(
-            "pub trait CaptureSource<D> {} use culprit_model::Secret; pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
-        engine = self.root / "crates/culprit-workspace"
-        (engine / "src").mkdir(parents=True)
-        (engine / "Cargo.toml").write_text('[package]\nname="culprit-workspace"\nversion="0.1.0"\n[dependencies]\nculprit-core={path="../culprit-core"}\n')
-        (engine / "src/lib.rs").write_text("struct NewConnection { input: culprit_core::Secret, password: Option<culprit_core::Secret> }")
-
-        for crate, owner, field in [
-            ("culprit-pgwire-host", "Connector", "config: tokio_postgres::Config"),
-            ("culprit-mssql-provider", "Pool", "config: tiberius::Config"),
-            ("culprit-mysql-provider", "Connector", "base: mysql_async::OptsBuilder"),
-        ]:
-            directory = self.root / "crates" / crate
-            (directory / "src").mkdir(parents=True)
-            (directory / "Cargo.toml").write_text(f'[package]\nname="{crate}"\nversion="0.1.0"\n'
-                                                     f'[dependencies]\n{field.split(": ")[1].split("::")[0]}="1"\n')
-            (directory / "src/lib.rs").write_text(f"struct {owner} {{ {field} }}")
-
-    def test_retained_native_driver_configuration_is_a_secret_holder(self):
-        self.wire.write_text("")
-        source = self.root / "crates/culprit-pgwire-host/src/lib.rs"
-        source.write_text("#[derive(Debug)] " + source.read_text())
-        with self.assertRaisesRegex(RuntimeError, "Connector derives Debug"):
-            self.verify()
-        source.write_text("struct Connector { config: Other }")
-        with self.assertRaisesRegex(RuntimeError, "culprit-pgwire-host::Connector: missing production driver configuration"):
-            self.verify()
-
-    def verify(self):
-        return BOUNDARIES.verify_secret_holders(self.root, BOUNDARIES.RustSources(self.root, strict=True))
-
-    def test_derives_and_manual_impls_are_rejected_on_credential_fields(self):
-        for body, reason in [
-            ('#[derive(Debug)] struct Draft { password: Option<crate::Secret> }', "Draft derives Debug"),
-            ('#[derive(serde::Serialize)] struct Draft(#[serde(skip)] crate::Secret);', "Draft derives Serialize"),
-            ('use crate::Secret as Key; enum Draft { Header { value: Key } }'
-             ' impl ::std :: fmt :: Display for Draft {}', "Draft implements Display"),
-            ('use serde::Serialize as Wire; #[derive(Wire)] struct Draft(crate::Secret);', "Draft derives Serialize"),
-            ('pub struct Draft(crate::Secret); mod output { impl serde::Serialize for super::Draft {} }',
-             "Draft implements Serialize"),
-        ]:
-            with self.subTest(body=body):
-                self.wire.write_text(body)
-                with self.assertRaisesRegex(RuntimeError, reason):
-                    self.verify()
-
-    def test_trailing_comma_in_grouped_import_cannot_hide_a_secret_behind_a_module_alias(self):
-        self.wire.write_text("""
-            mod resources {
-                pub struct Label;
-                pub mod pool { pub struct Context; }
-                pub mod history { pub mod pool { pub struct Context(pub crate::Secret); } }
-            }
-            mod consumer {
-                use super::resources::history::{self as resources};
-                use super::resources::{Label,};
-                #[derive(Debug)]
-                struct Draft(resources::pool::Context);
-            }
-        """)
-        with self.assertRaisesRegex(RuntimeError, "Draft derives Debug"):
-            self.verify()
-
-    def test_nested_holders_cannot_format_or_serialize(self):
-        for body, reason in [
-            ('struct Inner(crate::Secret); struct Outer(Inner); impl std::fmt::Debug for Outer {'
-             ' fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result { out.write_str("label") } }',
-             "Outer implements Debug"),
-            ('struct Inner(crate::Secret); #[derive(serde::Serialize)] struct Outer { #[serde(skip)] value: Inner }',
-             "Outer derives Serialize"),
-            ('struct Inner(crate::Secret); #[derive(Display)] #[display("constant")] enum Outer { Data(Inner) }',
-             "Outer derives Display"),
-            ('type Slot = ([u8; 16], crate::Secret); union Outer { value: std::mem::ManuallyDrop<Slot> }'
-             ' impl std::fmt::Display for Outer {}', "Outer implements Display"),
-            ('pub struct Inner(crate::Secret); mod nested { use super::Inner as Imported; type Slot = Option<Imported>;'
-             ' struct Layer { value: Slot } #[derive(Debug)] struct Outer(Vec<Layer>); }', "Outer derives Debug"),
-        ]:
-            with self.subTest(body=body):
-                self.wire.write_text(body)
-                with self.assertRaisesRegex(RuntimeError, reason):
-                    self.verify()
-
-    def test_cross_crate_reexports_and_example_targets_have_distinct_owners(self):
-        self.wire.write_text("pub struct Inner(crate::Secret);")
-        with (self.src / "lib.rs").open("a") as source:
-            source.write(" pub use holder::Inner as Exported;")
-        examples = self.root / "crates/culprit-workspace/examples"
-        examples.mkdir()
-        (examples / "first.rs").write_text("use culprit_core::Exported as Imported; struct Local(Imported);")
-        other = examples / "other.rs"
-        other.write_text("#[derive(Debug)] struct Local(u8);")
-        self.verify()
-        other.write_text("use culprit_core::*; struct Layer(Exported); #[derive(Debug)] struct Local(Layer);")
-        with self.assertRaisesRegex(RuntimeError, "other.rs: secret holder Local derives Debug"):
-            self.verify()
-
-    def test_credential_names_require_the_actual_secret_slot(self):
-        from boundary_secrets import CREDENTIAL_FIELDS
-        for field in sorted(CREDENTIAL_FIELDS):
-            for value in ("String", "Vec<u8>", "(crate::Secret, String)", "Other"):
-                with self.subTest(field=field, value=value):
-                    self.wire.write_text(f"enum Other {{ Stored {{ {field}: {value} }} }}")
-                    with self.assertRaisesRegex(RuntimeError, f"Other.{field} requires Secret"):
-                        self.verify()
-
-    def test_zeroizing_buffers_can_be_local_but_cannot_be_retained(self):
-        self.wire.write_text("fn scratch() { let bytes = zeroize::Zeroizing::new(Vec::new()); }")
-        self.verify()
-        for field in ("zeroize::Zeroizing<String>", "Option<Bytes>"):
-            self.wire.write_text(f"type Bytes = zeroize::Zeroizing<Vec<u8>>; struct Second({field});")
-            with self.assertRaisesRegex(RuntimeError, "Second.*retains Zeroizing"):
-                self.verify()
-
-        self.wire.write_text("type Bytes = zeroize::Zeroizing<String>; "
-                             "fn store() { static CACHE: std::sync::OnceLock<Bytes> = std::sync::OnceLock::new(); }")
-        with self.assertRaisesRegex(RuntimeError, "static CACHE retains Zeroizing"):
-            self.verify()
-
-    def test_credential_slot_may_use_a_resolved_alias_and_the_wrapper_is_unique(self):
-        self.wire.write_text("type Text = crate::Secret; type Password = Option<Text>; struct Input { password: Password }")
-        self.verify()
-        with (self.crate / "Cargo.toml").open("a") as manifest:
-            manifest.write('wipe={package="zeroize",version="1"}\n')
-        self.wire.write_text("use wipe::Zeroizing as Buffer; type Bytes = Buffer<String>; struct Copy(Bytes);")
-        with self.assertRaisesRegex(RuntimeError, "Copy.*retains Zeroizing"):
-            self.verify()
-
-    def test_function_pointer_parameter_names_do_not_hide_their_types(self):
-        self.wire.write_text(
-            "type Explain = fn(query_count: usize, query: &str, _: crate::Secret, crate::Secret) -> String;"
-            "#[derive(Debug)] struct Signature(Explain);"
-        )
-        self.verify()
-        self.wire.write_text("type Explain = fn(row: Option<crate::Missing>) -> String;")
-        with self.assertRaisesRegex(RuntimeError, r"unresolved Rust type .*Missing"):
-            self.verify()
-
-    def test_function_and_phantom_fields_only_mention_credential_types(self):
-        self.wire.write_text("#[derive(Debug)] struct Signature { f: fn() -> crate::Secret, "
-                             "marker: std::marker::PhantomData<fn() -> Vec<crate::Secret>> }")
-        self.verify()
-        self.wire.write_text("struct Inner(crate::Secret); #[derive(Debug)] "
-                             "struct Owner(fn() -> Vec<u8>, Option<Inner>);")
-        with self.assertRaisesRegex(RuntimeError, "Owner derives Debug"):
-            self.verify()
-
-    def test_standalone_wiping_drop_cannot_create_a_second_owner(self):
-        for body in ("#[derive(zeroize::ZeroizeOnDrop)] struct Second(String);",
-                     "struct Second(String); impl Drop for Second { fn drop(&mut self) { self.0.zeroize(); } }"):
-            with self.subTest(body=body):
-                self.wire.write_text(body)
-                with self.assertRaisesRegex(RuntimeError, "Second declares a second zeroizing owner"):
-                    self.verify()
-
-    def test_stored_defaults_and_concrete_formatter_targets_are_holders(self):
-        for body in [
-            "struct Holder<T = crate::Secret>(T); impl std::fmt::Debug for Holder {}",
-            "struct Holder<T>(T); struct Outer(Holder<crate::Secret>); impl std::fmt::Debug for Holder<crate::Secret> {}",
-            "struct Holder<T>(T); impl std::fmt::Debug for Holder<crate::Secret> {}",
-            "type Id<X> = X; struct Holder<T, U>(T, U); struct Consumer(Holder<crate::Secret, u8>);"
-            " impl<T> std::fmt::Display for Holder<Id<T>, u8> {}",
-            "type Slot<T = crate::Secret> = Option<T>; #[derive(serde::Serialize)] struct Holder(#[serde(skip)] Slot);",
-            "struct Pair<A, B = A>(B, std::marker::PhantomData<A>); #[derive(Debug)] struct Holder(Pair<crate::Secret>);",
-        ]:
-            with self.subTest(body=body):
-                self.wire.write_text(body)
-                with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Holder (implements|derives)"):
-                    self.verify()
-
-    def test_generic_aliases_and_nonstoring_specializations_remain_distinct(self):
-        self.wire.write_text("type Slot<T> = Option<T>; struct Input { password: Slot<crate::Secret> }"
-                             "struct Marker<T = crate::Secret>(std::marker::PhantomData<T>);"
-                             "#[derive(Debug)] struct Empty(Marker<crate::Secret>);"
-                             "struct Callback<T>(fn() -> T); #[derive(Debug)] struct Factory(Callback<crate::Secret>);"
-                             "struct Holder<T = crate::Secret>(T); impl std::fmt::Debug for Holder<u8> {}"
-                             "#[derive(Debug)] struct Public(Holder<u8>);")
-        self.verify()
-
-    def test_unknown_field_default_argument_and_impl_target_name_the_type_and_file(self):
-        for body in ["struct Outer(Missing);", "struct Outer<T = Missing>(T);",
-                     "struct Hold<T>(T); struct Outer(Hold<Missing>);",
-                     "trait Layout<A> {} struct Outer<T: Layout<Missing>>(T);",
-                     "struct Hold<T>(T); impl std::fmt::Debug for Hold<Missing> {}",
-                     "struct Outer(crate::holder::Missing);", "struct Outer(unknown_crate::Missing);"]:
-            with self.subTest(body=body):
-                self.wire.write_text(body)
-                with self.assertRaisesRegex(RuntimeError, r"wire.rs: unresolved Rust type .*Missing"):
-                    self.verify()
-
-    def test_associated_field_follows_the_concrete_stored_parameter(self):
-        declarations = ("trait Layout { type Item; } struct Public; struct Private;"
-                        " impl Layout for Public { type Item = u8; }"
-                        " impl Layout for Private { type Item = crate::Secret; }"
-                        " struct Owner<D: Layout>(D::Item);")
-        self.wire.write_text(declarations + "impl std::fmt::Debug for Owner<Public> {}")
-        self.verify()
-        self.wire.write_text(declarations + "impl std::fmt::Debug for Owner<Private> {}")
-        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Owner implements Debug"):
-            self.verify()
-
-    def test_associated_bounds_preserve_the_projection_and_do_not_displace_generic_arguments(self):
-        declarations = """
-            trait Record {}
-            trait Layout { type Source; }
-            struct Public;
-            struct Private;
-            impl Record for u8 {}
-            impl Record for crate::Secret {}
-            impl Layout for Public { type Source = u8; }
-            impl Layout for Private { type Source = crate::Secret; }
-            struct Receipt<D: Layout<Source: Record + Send>>(D::Source);
-        """
-        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Public> {}")
-        self.verify()
-        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Private> {}")
-        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Receipt implements Debug"):
-            self.verify()
-
-    def test_associated_bounds_check_every_trait_including_nested_constraints(self):
-        for bound in ["Missing", "Send + Missing", "Record<Inner: Send + Missing>"]:
-            with self.subTest(bound=bound):
-                self.wire.write_text(
-                    "trait Layout { type Source; } trait Record { type Inner; }"
-                    f"struct Receipt<D: Layout<Source: {bound}>>(D::Source);"
-                )
-                with self.assertRaisesRegex(RuntimeError, r"wire.rs: unresolved Rust type .*Missing"):
-                    self.verify()
-
-    def test_inherited_associated_fields_follow_the_declaring_trait_once(self):
-        declarations = """
-            trait Export { type Source; }
-            trait Left: Export {}
-            trait Right: Export {}
-            trait Record: Left + Right {}
-            struct Data;
-            struct Private;
-            impl Export for Data { type Source = u8; }
-            impl Export for Private { type Source = crate::Secret; }
-            impl Left for Data {}
-            impl Left for Private {}
-            impl Right for Data {}
-            impl Right for Private {}
-            impl Record for Data {}
-            impl Record for Private {}
-            struct Receipt<D: Record<Source: Send>>(D::Source);
-        """
-        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Data> {}")
-        self.verify()
-        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Private> {}")
-        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Receipt implements Debug"):
-            self.verify()
-
-    def test_ambiguous_inherited_fields_fail_at_the_field_declaration(self):
-        self.wire.write_text("""
-            trait Export { type Source; }
-            trait Native { type Source; }
-            trait Record: Export + Native {}
-            struct Receipt<D: Record>(D::Source);
-        """)
-        with self.assertRaisesRegex(RuntimeError, r"wire.rs: unresolved associated type D::Source"):
-            self.verify()
-
-    def test_nested_associated_fields_follow_the_specific_source_and_its_dataset(self):
-        declarations = """
-            trait Layout { type Source; }
-            trait Snapshot { type Dataset; }
-            struct Public;
-            struct Private;
-            struct PublicSource;
-            struct PrivateSource;
-            impl Layout for Public { type Source = PublicSource; }
-            impl Layout for Private { type Source = PrivateSource; }
-            impl Snapshot for PublicSource { type Dataset = u8; }
-            impl Snapshot for PrivateSource { type Dataset = crate::Secret; }
-            struct Receipt<D: Layout<Source: Snapshot>> {
-                value: <D::Source as Snapshot>::Dataset,
-            }
-        """
-        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Public> {}")
-        self.verify()
-        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Private> {}")
-        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Receipt implements Debug"):
-            self.verify()
-        self.wire.write_text(declarations + "struct Other; struct Missing;"
-                             "impl Layout for Other { type Source = Missing; } struct Rejected(Receipt<Other>);")
-        with self.assertRaisesRegex(RuntimeError, "unresolved associated type"):
-            self.verify()
-
-    def recursive_session(self, declarations):
-        self.wire.write_text("""
-            trait Session {}
-            struct Native(crate::Secret);
-            impl Session for Native {}
-            struct Reader<R>(R);
-            impl<R: Session> Session for Reader<R> {}
-            struct Batch<'a, R: Session> { owner: &'a mut Reader<R> }
-        """ + declarations)
-        return self.verify()
-
-    def test_recursive_session_bounds_keep_the_concrete_reader_and_borrow(self):
-        from boundary_secret_types import Type
-        holders = self.recursive_session("""
-            struct Public;
-            impl Session for Public {}
-            impl std::fmt::Debug for Batch<'_, Reader<Reader<Public>>> {}
-            #[derive(Debug)] struct Marker<S: Session>(std::marker::PhantomData<S>);
-        """)
-        root = (self.src / "lib.rs", "holder")
-        native = Type((*root, "Native"))
-        reader = Type((*root, "Reader"), (native,))
-        self.assertIn(reader, holders)
-        self.assertIn(Type((*root, "Batch"), (native,)), holders)
-        self.assertIn(Type((*root, "Batch"), (reader,)), holders)
-
-    def test_recursive_inference_preserves_nested_specializations_and_witnesses(self):
-        for body, reason in [
-            ("impl<R: Session> std::fmt::Display for Reader<R> {}", "Reader implements Display"),
-            ("type Layer<R> = Reader<Reader<Reader<R>>>;"
-             " impl<R: Session> serde::Serialize for Batch<'_, Layer<R>> {}", "Batch implements Serialize"),
-            ("trait Issued {} impl<R: Session> Issued for Reader<Reader<Reader<R>>> {}"
-             " #[derive(Debug)] struct Published<R: Issued>(R);", "Published derives Debug"),
-            ("struct Bridge<R>(R); impl<R: Session> Session for Bridge<R> {}"
-             " struct Lease<R: Session>(Bridge<Reader<R>>);"
-             " impl<R: Session> std::fmt::Debug for Batch<'_, Reader<Bridge<Reader<R>>>> {}", "Batch implements Debug"),
-            ("struct Pair<A,B>(A,B); struct Receipt<R: Session>(Pair<R, Reader<Reader<Native>>>);"
-             " impl<T> std::fmt::Display for Pair<Reader<Reader<T>>, T> {}", "Pair implements Display"),
-        ]:
-            with self.subTest(body=body):
-                with self.assertRaisesRegex(RuntimeError, reason):
-                    self.recursive_session(body)
-
-    def test_a_real_expanding_storage_field_still_fails_closed(self):
-        self.wire.write_text("struct Expanding<T>(Box<Expanding<Vec<T>>>);")
-        with self.assertRaisesRegex(RuntimeError, r"cannot resolve nested type arguments of Expanding"):
-            self.verify()
-
-    def test_native_readers_and_frozen_source_hold_the_resolved_session(self):
-        from boundary_secret_types import Type, variable
-        root = BOUNDARIES.ROOT
-        holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
-        session = Type((root / "crates/culprit-pgwire-host/src/lib.rs", "read", "ReadSession"))
-        reader = Type((root / "crates/engines/postgres/provider/src/lib.rs", "jobs", "JobReader"), (session,))
-        adapter = (root / "crates/culprit-read/src/lib.rs", "frozen")
-        mapped = Type((*adapter, "MappedReader"), (variable("D"), variable("F"), variable("W")))
-        self.assertIn(reader, holders)
-        self.assertIn(mapped, holders)
-        self.assertIn(Type((*adapter, "FrozenSource"), (variable("D"),)), holders)
-
-        engine = root / "crates/engines/mssql"
-        session = Type((engine / "provider/src/lib.rs", "read", "ReadSession"))
-        query_store = (engine / "knowledge/src/lib.rs", "query_store", "reads", "reader")
-        self.assertIn(Type((*query_store, "Reader"), (session,)), holders)
-        self.assertIn(Type((*query_store, "batch", "PopulationBatch"), (session,)), holders)
-
-    def test_erased_native_capture_handles_reject_formatting(self):
-        self.wire.write_text("")
-        read = self.root / "crates/culprit-read"
-        (read / "src").mkdir(parents=True)
-        (read / "Cargo.toml").write_text('[package]\nname="culprit-read"\nversion="0.1.0"\n')
-        source = read / "src/lib.rs"
-        interfaces = "pub trait NativeFrozenCapture {} pub trait NativePagedCapture {} pub trait ObservationReader<D> {}"
-        for interface in ("NativeFrozenCapture", "NativePagedCapture", "ObservationReader<()>"):
-            with self.subTest(interface=interface):
-                source.write_text(f"{interfaces} struct Session(Box<dyn {interface}>); impl std::fmt::Debug for Session {{}}")
-                with self.assertRaisesRegex(RuntimeError, r"secret holder Session implements Debug"):
-                    self.verify()
-
-    def test_erased_session_rejects_formatting_after_controller_binding(self):
-        self.wire.write_text("")
-        protocol = self.root / "crates/culprit-protocol/src/lib.rs"
-        with protocol.open("a") as source:
-            source.write(" type Session = dyn CaptureSource<()>; struct Owned(Box<Session>); impl std::fmt::Debug for Owned {}")
-        with self.assertRaisesRegex(RuntimeError, r"secret holder Owned implements Debug"):
-            self.verify()
-
-    def test_native_example_connection_input_requires_protection(self):
-        self.wire.write_text("")
-        examples = self.crate / "examples"
-        examples.mkdir()
-        source = examples / "connection.rs"
-        source.write_text('fn main() { let url = std::env::var("CULPRIT_PG_URL").unwrap(); }')
-        with self.assertRaisesRegex(RuntimeError, "connection.rs: native connection environment input"):
-            self.verify()
-        source.write_text('fn main() { let url = std::env::var("CULPRIT_PG_URL").map(culprit_core::Secret::from).unwrap(); }')
-        self.verify()
-        source.write_text('use culprit_core::Secret as Key; fn main() { let url = Key::new(std::env::var("CULPRIT_PG_URL")?); }')
-        self.verify()
-        source.write_text('struct Secret; fn main() { let url = std::env::var("CULPRIT_PG_URL").map(Secret::from); }')
-        with self.assertRaisesRegex(RuntimeError, "connection.rs: native connection environment input"):
-            self.verify()
-
-    def test_unreachable_and_test_only_impls_are_ignored(self):
-        self.wire.write_text('struct Draft(crate::Secret); #[cfg(test)] impl Debug for Draft {}')
-        (self.src / "unused.rs").write_text('#[derive(Debug)] struct Draft(crate::Secret);')
-        self.verify()
-
-    def test_connection_inputs_cannot_revert_to_plain_text(self):
-        self.wire.write_text("")
-        engine = self.root / "crates/culprit-workspace/src/lib.rs"
-        engine.write_text("struct NewConnection { input: String, password: Option<culprit_core::Secret> }")
-        with self.assertRaisesRegex(RuntimeError, "NewConnection: missing production Secret fields.*input"):
-            self.verify()
-        self.wire.write_text("struct Other { password: Option<String> }")
-        with self.assertRaisesRegex(RuntimeError, "Other.password requires Secret"):
-            self.verify()
-
-    def test_secret_itself_forbids_all_four_traits_derived_or_implemented_through_an_alias(self):
-        owner = self.secret
-        original = owner.read_text()
-        self.wire.write_text("")
-        consumer = self.root / "crates/culprit-workspace/src/lib.rs"
-        with (consumer.parent.parent / "Cargo.toml").open("a") as manifest:
-            manifest.write('serde="1"\n')
-        connection = consumer.read_text()
-        for trait in ["std::fmt::Debug", "std::fmt::Display", "std::clone::Clone", "serde::Serialize"]:
-            name = trait.split("::")[-1]
-            with self.subTest(trait=trait):
-                owner.write_text(original.replace("pub struct Secret", f"#[derive({trait})] pub struct Secret"))
-                with self.assertRaisesRegex(RuntimeError, f"secret.rs: secret holder Secret derives {name}"):
-                    self.verify()
-                owner.write_text(original)
-                self.wire.write_text(f"impl<T: zeroize::Zeroize> {trait} for crate::Secret<T> {{}}")
-                with self.assertRaisesRegex(RuntimeError, f"wire.rs: secret holder Secret implements {name}"):
-                    self.verify()
-                self.wire.write_text("")
-                consumer.write_text(connection + f" use {trait} as Forbidden; type Key = culprit_core::Secret<Vec<u8>>;"
-                                    " impl Forbidden for Key {}")
-                with self.assertRaisesRegex(RuntimeError, f"implements {name}"):
-                    self.verify()
-                consumer.write_text(connection)
-        self.wire.write_text("#[derive(Clone)] struct Shared(std::sync::Arc<crate::Secret>);")
-        self.verify()
-
-    def test_secret_trait_guard_includes_local_and_unit_test_impls_in_the_defining_library(self):
-        self.wire.write_text("macro_rules! unused { () => { impl Clone for crate::Secret {} }; }")
-        self.verify()
-        with self.secret.with_name("lib.rs").open("a") as source:
-            source.write(" #[cfg(test)] mod private_tests;")
-        unit = self.secret.with_name("private_tests.rs")
-        unit.write_text("fn example() { use crate::Secret as Key; use std::clone::Clone as Duplicate;"
-                        " impl Duplicate for Key {} }")
-        with self.assertRaisesRegex(RuntimeError, r"private_tests.rs: secret holder Secret implements Clone"):
-            self.verify()
-        unit.write_text("type Key = crate::Secret<Vec<u8>>; impl std::fmt::Debug for Key {}")
-        with self.assertRaisesRegex(RuntimeError, r"private_tests.rs: secret holder Secret implements Debug"):
-            self.verify()
-        unit.write_text("macro_rules! forbidden [ () => { #[cfg(test)] impl Clone for crate::Secret {} }; ]; forbidden!();")
-        with self.assertRaisesRegex(RuntimeError, r"private_tests.rs: secret holder Secret implements Clone"):
-            self.verify()
-
-    def test_trait_object_limit_is_reported_when_a_reachable_holder_fails(self):
-        from boundary_secrets import GRAPH_LIMIT
-        owners = ("trait Dispatch {} struct Actual(crate::Secret); impl Dispatch for Actual {}"
-                  " struct Erased(Box<dyn Dispatch>); impl std::fmt::Debug for Erased {}")
-        self.wire.write_text(owners)
-        self.verify()
-        self.wire.write_text(owners + " impl std::fmt::Debug for Actual {}")
-        with self.assertRaisesRegex(RuntimeError, "Actual implements Debug") as refusal:
-            self.verify()
-        self.assertIn(GRAPH_LIMIT, str(refusal.exception))
-
-    def test_item_catalogs_accept_all_definition_delimiters_and_report_the_expanded_holder(self):
-        for opener, closer in [("{", "}"), ("(", ");"), ("[", "];")]:
-            with self.subTest(opener=opener):
-                self.wire.write_text("macro_rules! catalog " + opener + " ($name:ident) => ["
-                                     "struct $name(crate::Secret); impl std::fmt::Display for $name {"
-                                     'fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("label") } }'
-                                     "]; " + closer + " catalog!(Hidden);")
-                with self.assertRaisesRegex(RuntimeError, "wire.rs: secret holder Hidden implements Display"):
-                    self.verify()
-        self.wire.write_text("macro_rules! catalog [ (only) => { struct Hidden(crate::Secret); }; ]; catalog![other];")
-        with self.assertRaisesRegex(RuntimeError, "wire.rs: cannot expand catalog"):
-            self.verify()
-
-    def test_explicit_reexports_follow_the_selected_macro_declaration(self):
-        declarations = """
-            mod shape {
-                macro_rules! record {
-                    ($(#[$attribute:meta])* $visibility:vis $name:ident { $($fields:tt)* }) => {
-                        $(#[$attribute])*
-                        $visibility struct $name { $($fields)* }
-                    };
-                    (no_item $name:ident) => {};
-                }
-                record! { #[allow(dead_code)] pub WireRecord { pub value: u8 } }
-            }
-            pub use shape::WireRecord;
-            struct Envelope(WireRecord);
-        """
-        self.wire.write_text(declarations)
-        self.verify()
-        self.wire.write_text(declarations.replace("pub value: u8", "pub value: crate::Secret")
-                             + "#[derive(Debug)] struct DebugEnvelope(Envelope);")
-        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder DebugEnvelope derives Debug"):
-            self.verify()
-        self.wire.write_text(declarations.replace(
-            "#[allow(dead_code)] pub WireRecord { pub value: u8 }", "no_item WireRecord",
-        ))
-        with self.assertRaisesRegex(RuntimeError, r"wire.rs: unresolved Rust type .*WireRecord"):
-            self.verify()
-
-    def test_catalogs_require_one_tag_each_and_reject_other_compiler_errors(self):
-        from boundary_secret_macros import TAG
-        self.wire.write_text("macro_rules! catalog { ($id:ident) => { struct $id; } } catalog!(One); catalog![Two];")
-
-        def result(messages, status=1):
-            diagnostics = [json.dumps({"$message_type": "diagnostic", "level": "error", "message": msg, "spans": []})
-                           for msg in messages]
-            return subprocess.CompletedProcess([], status, "", "\n".join(diagnostics))
-
-        tags = [TAG + "0:struct One;", TAG + "1:struct Two;"]
-        for output, reason in [
-            (result(tags[:1]), "missing catalog diagnostic"),
-            (result(tags + tags[:1]), "duplicate catalog diagnostic"),
-            (result(tags + [TAG + "2:"]), "unexpected catalog tag"),
-            (result(tags + ["unexpected compiler error"]), "unexpected compiler error"),
-            (result(tags, 0), "rustc returned 0"),
-            (subprocess.CompletedProcess([], 1, "", "invalid JSON"), "unreadable rustc diagnostic"),
-        ]:
-            with self.subTest(reason=reason), patch("boundary_secret_macros.run_compiler", return_value=output) as compiler:
-                with self.assertRaisesRegex(RuntimeError, reason) as refusal:
-                    self.verify()
-                self.assertIn("wire.rs", str(refusal.exception))
-                compiler.assert_called_once()
-
-    def test_missing_or_changed_secret_owner_names_the_input(self):
-        self.wire.write_text('')
-        for source in ['pub type Secret = String;', 'pub struct Secret(String);',
-                       'struct Zeroizing<T>(T); pub struct Secret<T>(Zeroizing<T>);']:
-            self.secret.write_text(source)
-            with self.assertRaisesRegex(RuntimeError, r"secret\.rs: expected.*Secret"):
-                self.verify()
-        self.secret.with_name("lib.rs").write_text("")
-        with self.assertRaisesRegex(RuntimeError, r"secret\.rs: expected.*Secret"):
-            self.verify()
-
-
 class TestWorkspaceBoundaries(unittest.TestCase):
     def test_refuses_a_default_opener_and_a_raw_cli_launch(self):
         examples = [
@@ -5679,7 +5327,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, error):
                         BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
             provider.write_text('#[cfg(test)] fn fixture() { let _ = "SELECT 1"; }\n'
-                                "fn read() { SnapshotAcquisition::from_sqlite(acquired); }")
+                                "fn read() { SqliteAcquisition::new(acquired); }")
             BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_sqlite_catalog_binding_cannot_interpret_recorded_catalog_properties(self):
@@ -6060,6 +5708,33 @@ class SemanticBoundaryTests(unittest.TestCase):
                     self.assertIn("lib.rs:1", str(error.exception))
                     self.assertIn("native.rs:1", str(error.exception))
 
+    def test_no_production_code_decides_by_the_name_or_the_text_of_an_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "crates/demo/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            (root / "crates/demo/Cargo.toml").write_text('[package]\nname = "demo"\n')
+            valid = (
+                'fn refuse() { locate_error!(error, "demo.refusal"); }\n'
+                'fn show() { let shown = diagnostic.locator().map(str::to_owned); known.locator().is_some() }\n'
+                '#[cfg(test)] mod tests { fn t() { assert!(found.locator() == Some("demo.refusal")); } }\n'
+            )
+            source.write_text(valid)
+            BOUNDARIES.verify_error_locators(root)
+            for decision in (
+                'error.diagnostic().and_then(|found| found.locator()) == Some(OTHER)',
+                'match error.diagnostic()?.locator()? { _ => None }',
+                'found.code_rule().is_some_and(|rule| rule.as_str() == OTHER)',
+                'found.locator().is_some_and(|name| name.starts_with(OTHER))',
+                'rule.as_str() == "demo.refusal"',
+                'error.message.contains("gone")',
+                'error.message_source() != other.message_source()',
+            ):
+                with self.subTest(decision=decision):
+                    source.write_text(f"{valid}fn decide() {{ {decision} }}\n")
+                    with self.assertRaisesRegex(RuntimeError, r"error .*lib.rs:4 .*give the error a type"):
+                        BOUNDARIES.verify_error_locators(root)
+
     def test_error_locator_rejects_runtime_values_outside_core(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -6206,16 +5881,16 @@ class SemanticBoundaryTests(unittest.TestCase):
                     BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_native_questions_proofs_and_answers_cannot_join_the_shared_catalog(self):
-        for file, name in (("source_read/question.rs", "SourceReadQuestion"),
-                           ("source_read.rs", "SourceReadPrerequisite"),
-                           ("source_read/answer.rs", "SourceReadAnswer")):
+        for file, name, variants in (("source_read/question.rs", "SourceReadQuestion", "Mssql, NativeProbe"),
+                                     ("source_read.rs", "SourceReadPrerequisite", "Mssql, NativeProbe"),
+                                     ("source_read.rs", "SourceReadAnswer", "Mssql, NativeProbe"),
+                                     ("focus/question.rs", "DiagnosticFocus", "Engine, Mssql")):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                model = root / "crates/culprit-core/src/telemetry" / file
+                model = Path(temporary, "crates/culprit-core/src/telemetry", file)
                 model.parent.mkdir(parents=True)
-                model.write_text(f"pub enum {name} {{ Mssql(MssqlItem), NativeProbe }}")
-                with self.assertRaisesRegex(RuntimeError, f"non-portable variant.*{name}"):
-                    BOUNDARIES.verify_semantic_boundaries(root)
+                model.write_text(f"pub enum {name} {{ {variants} }}")
+                with self.assertRaisesRegex(RuntimeError, rf"to {name}: \['{variants.split()[-1]}'\]"):
+                    BOUNDARIES.verify_semantic_boundaries(Path(temporary))
 
     def test_hosts_delegate_native_datasets_and_analysis_menus(self):
         for crate in ("core", "checks", "collector", "evidence", "warehouse", "synthesis", "cli", "mcp", "workspace"):

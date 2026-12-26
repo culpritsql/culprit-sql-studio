@@ -69,6 +69,7 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
         text,
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     let recovery =
         crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 190_001);

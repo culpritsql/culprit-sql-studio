@@ -217,6 +217,7 @@ fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content(
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     });
     assert!(writer_content(&report).contains("9264"), "an actual unredacted SQL literal must fail the guard");
 }
@@ -301,7 +302,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 else {
                     unreachable!()
                 };
-                focus.page.manifest_sha256 = digest(b"another original page receipt");
+                focus.page.manifest_sha256 = digest(b"another original page receipt").into();
             }
             "file" => {
                 let SourceObservation::Snapshot {

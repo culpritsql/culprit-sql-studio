@@ -5,7 +5,8 @@ use crate::capture_fixtures::mysql_digest::mysql_digest_sample;
 use culprit_model::MeasurementScope;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
-use culprit_protocol::SourcePartition;
+use culprit_mysql_knowledge::own_histories::MysqlChange;
+use culprit_protocol::{CollectionStop, SourcePartition};
 
 fn digest_frame(second: u32, calls: u64, elapsed_ms: u64, tables: u64, birth: &str) -> Frame {
     let (source, records) = mysql_digest_sample(second, calls, elapsed_ms, tables, birth);
@@ -16,7 +17,7 @@ fn digest_frame(second: u32, calls: u64, elapsed_ms: u64, tables: u64, birth: &s
 fn digest_history_keeps_two_predecessors_but_stops_at_an_unqualified_database_capture() {
     let [first, mut middle, current] =
         crate::capture_fixtures::mysql_digest::mysql_digest_windows().map(|(source, _)| source);
-    let series = culprit_protocol::capture_digest(&("mysql-digest-cost-history-v1", &current.target)).unwrap();
+    let series = culprit_protocol::capture_digest(&("mysql-digest-cost-history-v2", &current.target)).unwrap();
     assert_eq!(counter_history_series_key(&current, "current-scope").unwrap(), series);
     assert_eq!(counter_history_depth(&current), 2);
     assert_eq!(counter_history_predecessors(&current, [(1, &middle), (0, &first)]).unwrap(), [1, 0]);
@@ -44,7 +45,9 @@ async fn two_windows_open_one_regression_and_offline_replay_authenticates_all_th
             continue;
         }
         let [revision] = revisions.as_slice() else { panic!("one confirmed digest slowdown") };
-        let Some(CounterIncidentInterval::MysqlDigest(change)) = revision.episode.signal.counter_interval() else {
+        let Some(CounterIncidentInterval::Mysql(MysqlChange::Digest(change))) =
+            revision.episode.signal.counter_interval()
+        else {
             panic!("expected digest comparison")
         };
         for (point, original) in [&change.start, &change.middle, &change.end].into_iter().zip(&originals) {
@@ -70,7 +73,7 @@ async fn two_windows_open_one_regression_and_offline_replay_authenticates_all_th
 }
 
 #[tokio::test]
-async fn partial_capture_digest_recreation_and_missing_read_owner_break_window_continuity() {
+async fn stopped_capture_digest_recreation_and_missing_read_owner_break_window_continuity() {
     let mut history = sealed_history::SealedHistory::new().await;
     let mut partial = digest_frame(3, 27, 27, 0, BIRTH);
     let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::Acquisition { .. }), .. } =
@@ -78,7 +81,9 @@ async fn partial_capture_digest_recreation_and_missing_read_owner_break_window_c
     else {
         unreachable!()
     };
-    snapshot.sources = vec![StateSourceCoverage::observed(MYSQL_DIGEST_SOURCE.into(), 1, false)];
+    let mut stopped = StateSourceCoverage::observed(MYSQL_DIGEST_SOURCE.into(), 1, false);
+    stopped.stopped = Some(CollectionStop::RowLimit);
+    snapshot.sources = vec![stopped];
     let mut raw = digest_frame(15, 150, 900, 110, BIRTH);
     raw.source.partition = SourcePartition::Target;
     raw.source.observation = SourceObservation::plain_snapshot(raw.source.observation.snapshot().unwrap().clone());

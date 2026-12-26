@@ -244,7 +244,7 @@ impl LocalCaptureFixture {
     pub fn original_reference(&self) -> DiagnosticCaptureRef {
         DiagnosticCaptureRef {
             capture: self.manifest.capture.clone(),
-            manifest_sha256: digest(&std::fs::read(self.capture_directory.join("manifest.json")).unwrap()),
+            manifest_sha256: digest(&std::fs::read(self.capture_directory.join("manifest.json")).unwrap()).into(),
             source_scope_id: self.manifest.description.as_ref().unwrap().captured_range().unwrap().scope_id,
         }
     }
@@ -280,18 +280,26 @@ impl LocalCaptureFixture {
     }
 }
 
+fn metadata_lock_focus(request: &ActivityRequestFocus, question: SourceReadQuestion) -> SourceReadFocus {
+    let focus = SourceReadFocus {
+        basis: Box::new(request.parent.clone()),
+        target: request.target.clone(),
+        question,
+        prerequisite: SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait {
+            request: Box::new(request.clone()),
+        }),
+    };
+    assert!(focus.is_valid());
+    focus
+}
+
 /// Reproduce the original typed selection for a capture fixture, including scoped snapshots.
 pub fn fixture_collection_selection(source: &CollectionDescription) -> CollectionSelection {
     if let Some((_, header, result)) = source.metadata_lock_context() {
+        let question = source.observation.source_read_question().expect("a captured metadata-lock question");
         return CollectionSelection::SourceRead {
-            focus: Box::new(SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap()),
-            execution: Box::new(
-                SourceReadExecutionScope::from_context(
-                    source.observation.source_read_question().expect("a captured metadata-lock question"),
-                    &header.execution,
-                )
-                .unwrap(),
-            ),
+            focus: Box::new(metadata_lock_focus(&result.request.focus, question)),
+            execution: Box::new(SourceReadExecutionScope::from_context(question, &header.execution).unwrap()),
         };
     }
     if let Some((_, result)) = source.observation.focused_blocking_result() {
@@ -492,6 +500,7 @@ async fn retain_focused_parent_on(
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed(focus.source.clone(), 1, false),
         }),
@@ -523,6 +532,7 @@ async fn retain_focused_parent_on(
     focus.original = *original;
     focus.statement_identity = focus.original.statement_identity.clone();
     assert!(focus.matches_parent(parent_source, &focus.original, &focus.parent));
+    let question = source.observation.source_read_question();
     if let SourceObservation::Activity {
         header: Some(ActivityCaptureHeader::SourceRead(header)),
         scope:
@@ -531,7 +541,9 @@ async fn retain_focused_parent_on(
     } = &mut source.observation
     {
         header.focus_key =
-            SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap().key().unwrap();
+            metadata_lock_focus(&result.request.focus, question.expect("a captured metadata-lock question"))
+                .key()
+                .unwrap();
     }
 }
 
@@ -610,6 +622,9 @@ impl CaptureSource<BuiltinCaptureFiles> for OriginalSource {
             }
             _ => SourceCompletion::Verified,
         })
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closed.store(true, Ordering::SeqCst);

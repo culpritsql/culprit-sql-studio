@@ -6,7 +6,7 @@ use crate::{
 use culprit_checks::views::jobs as projection;
 use culprit_model::{
     Result, StateSourceCoverage,
-    reports::jobs::{JobAcquisitionReference, NativeExecution},
+    reports::jobs::{JobAcquisitionReference, NativeExecution, OwnRunTime},
 };
 use culprit_protocol::NativeReadContext;
 
@@ -54,14 +54,14 @@ impl projection::ExecutionTime for JobExecutionTime {
     fn utc_window(&self) -> Option<(&str, Option<&str>)> {
         match self {
             Self::Utc { started_at, reported_until } => Some((started_at, reported_until.as_deref())),
-            _ => None,
+            Self::Engine(_) => None,
         }
     }
 
     fn active_window_bounds(&self) -> Option<(&str, &str)> {
         match self {
-            Self::MssqlAgentActive(active) => active.observed_from.as_deref().zip(active.observed_until.as_deref()),
-            _ => None,
+            Self::Utc { .. } => None,
+            Self::Engine(own) => own.active_window(),
         }
     }
 }
@@ -71,23 +71,24 @@ pub(crate) struct ExecutionBinding<'a> {
     acquisition: &'a JobAcquisitionReference,
 }
 impl ExecutionBinding<'_> {
-    pub fn attach<I, T, D>(
+    pub fn attach(
         self,
-        record: NativeExecution<I, T, D>,
-        identity: fn(I) -> JobExecutionIdentity,
-        time: fn(T) -> JobExecutionTime,
-        diagnostics: fn(D) -> JobExecutionDiagnostics,
+        record: NativeExecution<
+            impl Into<JobExecutionIdentity>,
+            impl Into<JobExecutionTime>,
+            impl Into<JobExecutionDiagnostics>,
+        >,
     ) -> JobExecution {
         let reference = JobExecutionReference {
             acquisition: self.acquisition.clone(),
             source: self.row.source.to_string(),
             observation_key: self.row.key.clone(),
-            native: identity(record.identity),
+            native: record.identity.into(),
         };
         JobExecution {
             reference,
-            time: time(record.time),
-            diagnostics: diagnostics(record.diagnostics),
+            time: record.time.into(),
+            diagnostics: record.diagnostics.into(),
             status: record.status,
             label: record.label,
             placement: record.placement,

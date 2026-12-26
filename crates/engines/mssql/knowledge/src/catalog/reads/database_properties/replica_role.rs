@@ -120,7 +120,7 @@ pub(super) fn batch() -> String {
  BEGIN CATCH
   SET /* culprit */ @culprit_role_error=ERROR_NUMBER();
   SET /* culprit */ @culprit_role_state=CASE WHEN @culprit_role_error IN(207,208) THEN {UNSUPPORTED_LAYOUT}
-   WHEN @culprit_role_error IN(229,297,300) THEN {PERMISSION_DENIED} ELSE {NATIVE_READ_FAILED} END;
+   WHEN @culprit_role_error IN({MISSING_RIGHT_ERRORS}) THEN {PERMISSION_DENIED} ELSE {NATIVE_READ_FAILED} END;
  END CATCH;"#
     )
 }
@@ -140,8 +140,7 @@ pub(super) fn decode(row: &NativeRow) -> Result<MssqlDatabaseReplicaRole> {
     let observed_at = text(row, "local_role_observed_at")?;
     canonical_time(&observed_at)?;
     let state = integer(row, "local_role_state")?;
-    let native_error_number =
-        optional_integer(row, "local_role_error_number")?.map(crate::row::narrow::<u32>).transpose()?;
+    let native_error_number = crate::row::optional_code::<u32>(row, "local_role_error_number")?;
     match state {
         NO_AVAILABILITY_GROUP => no_availability_group(row, observed_at, native_error_number),
         LOCAL_AVAILABILITY_GROUP => local(row, observed_at, native_error_number),

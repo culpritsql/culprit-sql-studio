@@ -3,66 +3,23 @@ use super::{
     CollectionDescription, Deserialize, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TS,
     TelemetryRecord,
 };
-use crate::telemetry::ProviderIncidentSource;
-pub use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
-use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
-pub use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
+use crate::telemetry::{ProviderIncidentSource, counter_history::CounterReadings};
 use culprit_protocol::replication_pressure::{
     ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
 };
-use culprit_protocol::{
-    NativeReadContext, NativeRecordIdentity, TelemetryStream, replication_pressure::ReplicationMeasurement,
-};
+use culprit_protocol::{NativeReadContext, TelemetryStream};
 mod channels;
 mod member_history;
-pub(in crate::telemetry) use member_history::{ReplicationMemberReceipt, member_reading_in_capture};
+pub(in crate::telemetry) use member_history::member_readings;
 pub type ReplicationPressureTrigger =
     culprit_protocol::replication_pressure::ReplicationPressureTrigger<ReplicationGauge>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[ts(export)]
-#[serde(untagged)]
-#[derive(culprit_model::EngineOwners)]
-pub enum ReplicationGauge {
-    Postgres(PostgresReplicationGauge),
-    Mysql(MysqlReplicationGauge),
-}
-impl ReplicationMeasurement for ReplicationGauge {
-    fn accepts_identity(self, identity: &NativeRecordIdentity) -> bool {
-        match self {
-            Self::Postgres(gauge) => gauge.accepts_identity(identity),
-            Self::Mysql(gauge) => gauge.accepts_identity(identity),
-        }
-    }
-    fn accepts_empty_subject(self) -> bool {
-        matches!(self, Self::Mysql(gauge) if gauge.accepts_empty_subject())
-    }
-    fn minimum_growth(self) -> u64 {
-        match self {
-            Self::Postgres(gauge) => gauge.minimum_growth(),
-            Self::Mysql(gauge) => gauge.minimum_growth(),
-        }
-    }
-    fn verification(self) -> culprit_model::i18n::Message {
-        match self {
-            Self::Postgres(gauge) => gauge.verification(),
-            Self::Mysql(gauge) => gauge.verification(),
-        }
-    }
-    fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
-        match self {
-            Self::Postgres(gauge) => gauge.change(subject, before, after),
-            Self::Mysql(gauge) => gauge.change(subject, before, after),
-        }
-    }
-}
-impl ReplicationGauge {
-    pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
-        match self {
-            Self::Postgres(gauge) => gauge.typed_value(value),
-            Self::Mysql(gauge) => gauge.typed_value(value),
-        }
-    }
+culprit_knowledge_roster::engine_gauges! {
+    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    #[ts(export)]
+    #[serde(untagged)]
+    #[derive(culprit_model::EngineOwners)]
+    pub enum ReplicationGauge found in ProviderIncidentSource
 }
 
 impl ReplicationSource for CollectionDescription {
@@ -125,7 +82,7 @@ impl ReplicationSource for CollectionDescription {
                         .into_iter()
                         .map(|sample| ReplicationGaugeSample {
                             binding: sample.binding,
-                            gauge: ReplicationGauge::Mysql(sample.gauge),
+                            gauge: sample.gauge.into(),
                             subject: sample.subject,
                             value: sample.value,
                         })
@@ -137,21 +94,12 @@ impl ReplicationSource for CollectionDescription {
 }
 
 impl ReplicationMemberSource for CollectionDescription {
-    type LocalCounters = Box<culprit_mysql_knowledge::member_history::ReplicationMemberReading>;
+    type LocalCounters = CounterReadings;
 
     fn local_member_counters(
         &self,
         rows: &[culprit_protocol::DiagnosticOriginalRow<'_, TelemetryRecord>],
     ) -> Option<Self::LocalCounters> {
-        member_reading_in_capture(self, rows).map(Box::new)
-    }
-}
-
-impl ReplicationGauge {
-    pub fn incident_source(self) -> ProviderIncidentSource {
-        match self {
-            Self::Postgres(_) => ProviderIncidentSource::Postgres(PostgresIncidentFamily::Slots),
-            Self::Mysql(gauge) => ProviderIncidentSource::Mysql(gauge.incident_family()),
-        }
+        member_readings(self, rows)
     }
 }

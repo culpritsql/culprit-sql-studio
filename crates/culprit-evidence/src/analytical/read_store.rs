@@ -52,6 +52,16 @@ pub trait AnalyticalReadStore: Send + Sync {
     ) -> Result<AnalyticalReadPage> {
         Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
     }
+    /// Which analyses answer the window of the request, the worst case first: `RangeId`, `Cases`, `Analyses`, `Unread`,
+    /// `CasesUntil` and `CasesHere`. A hint about what to read, never evidence.
+    async fn window_analyses(
+        &self,
+        _contract: &Contract,
+        _request: &PublishedResourceQuery,
+        _byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
+    }
     /// One row with one number: the query-history intervals in the window of which no published analysis has a read as
     /// its input. A hint that an answer can be incomplete, never evidence.
     async fn unanalyzed_intervals(
@@ -125,6 +135,14 @@ impl<T: BoundReadback> AnalyticalReadStore for T {
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
         self.readback().resource_candidates(contract, request, byte_limit).await
+    }
+    async fn window_analyses(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().window_analyses(contract, request, byte_limit).await
     }
     async fn unanalyzed_intervals(
         &self,

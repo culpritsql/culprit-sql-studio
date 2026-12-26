@@ -1,7 +1,11 @@
 //! Portable fleet and enrollment results. Native scheduling and authorization stay with the host.
 use crate::collector_fleet::MissingIdentity;
-use culprit_model::{CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, error::ErrorDiagnostic};
+use culprit_model::{
+    CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, StateSourceCoverage, UnplacedAnswer,
+    error::ErrorDiagnostic,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 use crate::{CollectionStatus, QuarantineCounts, TelemetryRange};
@@ -50,6 +54,8 @@ pub struct OutboxHealthSample {
     pub unconfirmed_sources: u32,
     pub unfinished: u32,
     pub quarantine_rules: QuarantineCounts,
+    /// For each connection, how many kinds of saved capture its analyses miss because the outbox needed the room.
+    pub dropped_context: BTreeMap<String, u32>,
 }
 
 pub trait OutboxHealthStatus {
@@ -68,11 +74,20 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_coverage: Option<SourceState>,
+    /// The sources of a complete capture that couldn't be read, each with its reason. The others have their rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<StateSourceCoverage>>", optional)]
+    pub unavailable_sources: Vec<StateSourceCoverage>,
     /// What this activity poll couldn't read about the server. Without it no session can be followed to the next
     /// poll, so the poll keeps its rows but opens no session incident.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub untracked_sessions: Option<MissingIdentity>,
+    pub untracked_sessions: Option<UntrackedSessions>,
+    /// How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
+    /// the next try. Only a query history knows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resting_definitions: Option<u32>,
     pub capture: Option<CaptureIdentity>,
     pub error_code: Option<ErrorCode>,
     /// Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
@@ -85,23 +100,120 @@ pub struct FleetCollectionEvent {
     pub next_allowed_seconds: Option<u32>,
     /// Failed or missed work remains visible even when no rows arrived at a destination.
     pub gap: Option<TelemetryRange>,
-    /// Only on the attempt that was refused. The incidents that follow record the reason without another attempt.
+    /// Only on an attempt that was refused. Until the next one, the incidents record the reason without an attempt.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub refused_followup: Option<RefusedFollowup>,
-    /// From the poll that first saw the live request to the start of the first read about it.
+    /// From the poll that first saw the live request to the first statement of the first read about it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub followup_delay_ms: Option<u64>,
+    pub times: WorkTimes,
 }
 
-/// The source refused the scheduled follow-up because the login lacks a right, so it rests on this connection.
+/// Where the time of one piece of scheduled work went, in milliseconds. The parts follow each other. One that the work
+/// didn't reach is left out.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[ts(export)]
+pub struct WorkTimes {
+    /// From when it was due until its pool had rested, or until it started although the rest wasn't over. Left out if the
+    /// pool didn't rest any more by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rested: Option<PoolRest>,
+    /// From when it could have started until its turn.
+    #[ts(type = "number")]
+    pub waited_ms: u64,
+    /// What the collector did between the work before this one and its turn: the analysis of what came in, and the search
+    /// for the questions that it raises.
+    #[ts(type = "number")]
+    pub analysis_ms: u64,
+    /// Until its admission was saved. The evidence of a question is read here.
+    #[ts(type = "number")]
+    pub prepared_ms: u64,
+    /// Until its first statement. This has the last writes to the collector's own disk, and signing in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub started_ms: Option<u64>,
+    /// Until the source was closed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub source_ms: Option<u64>,
+    /// Until its rows and its schedule were safe on the collector's own disk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub stored_ms: Option<u64>,
+}
+
+impl WorkTimes {
+    /// Every part that the work reached, with the name that the metrics have for it.
+    pub fn parts(&self) -> impl Iterator<Item = (&'static str, u64)> {
+        [
+            ("rested", self.rested.map(|rest| rest.ms)),
+            ("waited", Some(self.waited_ms)),
+            ("analysis", Some(self.analysis_ms)),
+            ("prepared", Some(self.prepared_ms)),
+            ("started", self.started_ms),
+            ("source", self.source_ms),
+            ("stored", self.stored_ms),
+        ]
+        .into_iter()
+        .filter_map(|(part, milliseconds)| Some((part, milliseconds?)))
+    }
+}
+
+/// The rest that a pool owed after an earlier read when this work was due.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct PoolRest {
+    /// How long this work waited for it.
+    #[ts(type = "number")]
+    pub ms: u64,
+    /// So much was left when this work started. The pool rests for as long after it, on top of the rest that it asks for
+    /// itself. Only the first question about what a poll has just found starts before the rest is over.
+    #[ts(type = "number")]
+    pub postponed_ms: u64,
+    pub reason: RestReason,
+}
+
+/// What made a pool rest after a read for as long as it did.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum RestReason {
+    /// The fixed pause: two seconds after most reads, and a minute after a question, a failure or a heavy read.
+    #[default]
+    Pause,
+    /// The read itself took this long.
+    Duration,
+    Statements,
+    Bytes,
+    /// The CPU time that the read used on the server.
+    Cpu,
+    LogicalReads,
+}
+
+/// Why no session of an activity poll can be followed to the next one.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct UntrackedSessions {
+    pub missing: MissingIdentity,
+    /// What the server left empty, if the engine's reader said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub answer: Option<UnplacedAnswer>,
+}
+
+/// The source refused the scheduled follow-up, because the login lacks a right or because the server doesn't support it.
+/// It rests on this connection, in the second case no longer than until the server restarts. Then it is asked again.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct RefusedFollowup {
     pub rest_hours: u32,
-    /// What the source requires, when the owner of the question knows it.
+    /// What stays unknown when the login lacks a right, and what is known all the same. The diagnostic names the right.
     pub missing_right: Option<String>,
+    /// The same reason as at the attempt before, so a log has nothing new to say.
+    pub repeated: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +234,10 @@ pub enum FleetGapReason {
     NativeRetention,
     /// Every try failed until the collector no longer went back that far.
     ReadFailed,
+    /// The source said at that time that it doesn't record.
+    NotRecorded,
+    /// The source has no interval for that time, and nobody knows why.
+    NoInterval,
 }
 
 /// Bounds identify work whose coverage is missing or incomplete, not a fabricated count of lost native events.
@@ -170,6 +286,8 @@ pub struct FleetSummary {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum MonitoringGapReason {
+    /// Nothing of the target is read until somebody corrects its saved connection.
+    ConnectionUnusable,
     Undeclared,
     Unqualified,
     MissingApproval,
@@ -182,9 +300,12 @@ pub enum MonitoringGapReason {
     SharedOwnerAlreadyScheduled,
     SharedAdmissionConflict,
     Capacity,
+    /// The server was asked, and it is healthy, but this read isn't one that it answers.
+    Refused,
 }
 
-/// Configured logical labels only. Native proof, identifiers, SQL and credentials never enter enrollment output.
+/// Configured names, and why a connection can't be used. Native proof, SQL and credentials never enter enrollment
+/// output.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -192,6 +313,10 @@ pub struct MonitoringGap {
     pub target: String,
     pub recipe_id: Option<String>,
     pub reason: MonitoringGapReason,
+    /// What is wrong with the saved connection, or why the server refuses this read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cause: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

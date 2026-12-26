@@ -34,6 +34,18 @@ pub struct FindingFacts {
     #[ts(optional)]
     pub deadlock_group: Option<crate::plan::deadlock::DeadlockGroup>,
     pub lock_wait: Option<FindingLockWait>,
+    /// The whole statement that the finding is about, as its source recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_statement: Option<Box<FindingStatement>>,
+    /// The hour that the finding is about, if only samples say how long the statement was active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sampled_hour: Option<Box<crate::workload::sampled::SampledHour>>,
+    /// Set only when the finding is an early warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outlook: Option<crate::outlook::Outlook>,
     pub plan_change: Option<FindingPlanChange>,
     /// Alternate wording from the same diagnosis, used only while composing findings.
     #[serde(skip)]
@@ -47,6 +59,11 @@ pub struct FindingFacts {
     pub bloat: Option<FindingBloat>,
     pub log_write: Option<FindingLogWrite>,
     pub large_rows: Option<FindingLargeRows>,
+    /// Its query failed, or it waited for something that others had. Nothing says that the query is the reason. Used only
+    /// while the finding gets its case.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub query_had_the_trouble: bool,
     /// Private source identity used only to issue the original allocation receipt during synthesis.
     #[serde(skip)]
     #[ts(skip)]
@@ -352,6 +369,9 @@ pub trait RecordedFindingMessages {
     fn finding_rule_id(&self) -> Option<&str> {
         None
     }
+
+    /// Why the finding is an early warning, if it's one.
+    fn finding_outlook(&self) -> Option<&crate::outlook::Outlook>;
 }
 
 impl<Facts: RecordedFindingMessages> super::Finding<Facts> {
@@ -386,6 +406,10 @@ impl RecordedFindingMessages for FindingFacts {
 
     fn finding_rule_id(&self) -> Option<&str> {
         self.rule_id.as_deref()
+    }
+
+    fn finding_outlook(&self) -> Option<&crate::outlook::Outlook> {
+        self.outlook.as_ref()
     }
 }
 
@@ -458,6 +482,36 @@ pub enum FindingRole {
     HeapTable,
     OverIndexed,
     LockEscalations,
+}
+
+impl FindingRole {
+    /// Whether the finding compares a query with how it ran before, or with other runs of it.
+    pub fn compares_runs(self) -> bool {
+        match self {
+            Self::Regression | Self::PlanRegression | Self::UnstableQuery => true,
+            Self::HeavyQuery
+            | Self::ChattyQuery
+            | Self::ParameterSensitive
+            | Self::LockTime
+            | Self::FilteredScan
+            | Self::MissingIndex
+            | Self::UnindexedForeignKey
+            | Self::MissingHistogram
+            | Self::StaleStats
+            | Self::TuningAdvice
+            | Self::PlanInsights
+            | Self::CompilePressure
+            | Self::HeldCleanup
+            | Self::ReplicaLag
+            | Self::TableBloat
+            | Self::LogVolume
+            | Self::TierLimit
+            | Self::ScanHeavy
+            | Self::HeapTable
+            | Self::OverIndexed
+            | Self::LockEscalations => false,
+        }
+    }
 }
 
 /// Typed action class of a finding's `fix.sql`.
@@ -618,6 +672,23 @@ pub enum NothingToCheck {
     UntilItReturns,
     /// The table is too small for the change to matter yet.
     WhileSmall,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct FindingStatement {
+    /// All queries that are this statement, with their plans and what each of them did.
+    pub statement: crate::workload::family::StatementFamily,
+    /// Every kind of work of which it did most, the largest share first.
+    pub shares: Vec<crate::workload::share::RecordedShare>,
+    /// The same over the hours of the last day that were read as a whole. Also a kind of work of which it did most only in
+    /// all of them together, if it had a large part of it in this hour too. The largest share is the first.
+    pub over_day: Vec<crate::workload::share::RecordedShare>,
+    /// `None` also when nobody compared the hours.
+    pub call_pattern: Option<crate::workload::share::CallPattern>,
+    /// So many plans of the listed queries aren't in their lists, because a saved finding has no room for them.
+    pub omitted_plans: u32,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]

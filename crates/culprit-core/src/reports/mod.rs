@@ -7,6 +7,7 @@ pub mod maintenance_progress_report;
 pub mod mssql;
 pub mod page_server_read_report;
 pub use mssql::page_wait_report;
+pub mod own;
 pub mod provider_acquisition_report;
 pub mod query_runtime_report;
 pub mod query_wait_report;

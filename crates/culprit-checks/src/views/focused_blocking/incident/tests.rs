@@ -1,19 +1,28 @@
 //! Which explanation a waiting request gets when several fit, and what is said of an idle transaction.
-use super::*;
+use super::{super::tests::Look, *};
+use crate::blocking::made_up_engine::{ANYBODY, ENGINE, Point, idle_session, index, request, session_owner, waits_on};
+use crate::case::{CaseExplanation, JudgedExplanation};
 use crate::views::{
-    activity_fixture::{owner, quiet, running},
+    activity_fixture::{self, frame, in_transaction, owner, quiet, running, waiting},
     focused_blocking::output_retention,
 };
 use culprit_check_kit::test_support::profile::PROFILE;
 use culprit_model::{
+    Counter, NativeIdentity,
     blocking::{MetadataQueueAffected, MetadataQueueStatus, OutputBlockingStatus},
+    derived_diagnosis::{DerivedAttributionStatus as Status, DerivedLockBasis},
     format,
     i18n::ReportText,
+    plan::DefinitionPayload,
     reports::dashboard::TileStatus,
     t,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
-    activity::NativeBlockingOwnerContext,
+    activity::{
+        ChainAnswer, ChainMember, CodeContent, CodeIdentity, CodePhase, HeldLock, LockTaker,
+        NativeBlockingOwnerContext, RequestCode,
+    },
     blocking::{
         BlockNode, HeadKind,
         output::{OutputBlockingCase, OutputBlockingDependency, OutputBlockingEvidence},
@@ -117,6 +126,7 @@ fn an_idle_transaction_is_told_with_its_age() {
             lock: None,
             headline: ReportText::display_only(""),
             advice: ReportText::display_only(""),
+            case: None,
             tree: BlockNode {
                 key: quiet("8").key.session.id,
                 session: "8".into(),
@@ -128,7 +138,7 @@ fn an_idle_transaction_is_told_with_its_age() {
                 children: Vec::new(),
             },
         };
-        let mut explanation = IncidentExplanation::<()>::default();
+        let mut explanation = IncidentExplanation::default();
         explain_idle_transaction(&chain, &PROFILE, &mut explanation);
         explanation.victim_summary.unwrap().render()
     };
@@ -139,4 +149,111 @@ fn an_idle_transaction_is_told_with_its_age() {
     for unknown in [-1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(told(Some(unknown)), without, "{unknown}");
     }
+}
+
+/// Two times from the head's own row say where in its transaction the lock can come from. They prove nothing.
+#[test]
+fn an_idle_head_says_what_it_ran_last() {
+    let said = |transaction, wait: &str| {
+        let mut head = idle_session("8");
+        head.transaction_age_ms = Some(Counter::new(transaction));
+        head.last_request_age_ms = Some(Counter::new(5_000));
+        let content = CodeContent::module(NativeIdentity::new("7"), Some("shop.close_day".into()), None);
+        let identity = CodeIdentity::new(NativeIdentity::new("last"));
+        head.previous =
+            Some(PreviousRequest::Code { code: RequestCode { identity, content, phase: CodePhase::Ended } });
+        let mut waiter: Point = request("9");
+        waits_on(&mut waiter, vec![session_owner(&head)]);
+        waiter.wait.as_mut().unwrap().native_type = Some(wait.into());
+        let rows = [head, waiter];
+        let mut explanation = IncidentExplanation::default();
+        add_last_request(&index(&rows), Some(&rows[0]), &ENGINE, &mut explanation);
+        assert!(explanation.participants.entries.is_empty(), "it blames nobody");
+        let limits: Vec<_> = explanation.limitations.iter().map(Message::render).collect();
+        let claims: Vec<_> = explanation.claims.iter().map(|(kind, words)| (*kind, words.render())).collect();
+        (claims, limits)
+    };
+    let guess = |words: &str| (vec![(DerivedClaimKind::Hypothesis, words.to_owned())], vec![]);
+    assert_eq!(
+        said(9_000, "ROW_LOCK"),
+        guess(
+            "It last ran shop.close_day. Its transaction is older than what it ran last, so an earlier statement may \
+             have taken the lock."
+        )
+    );
+    assert_eq!(
+        said(4_000, "ROW_LOCK"),
+        guess(
+            "It last ran shop.close_day. Its transaction began during what it ran last. Going by the two start times, \
+             that most likely took the lock."
+        )
+    );
+    let unknown = "It last ran shop.close_day. It isn't known which of its statements made the others wait.";
+    assert_eq!(said(4_000, "NAMED_LOCK"), (vec![], vec![unknown.to_owned()]));
+}
+
+/// Request 7 waited for a row that session 8 had locked, and the server was asked which statement took it.
+fn asked_about_the_lock(taker: LockTaker, reads_slowly: bool) -> JudgedExplanation {
+    let row = ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("row 7") };
+    let mut waiter = waiting(running("7"), vec![owner("8")]);
+    waiter.wait.as_mut().unwrap().identified_resources = vec![row.clone()];
+    let rows = [waiter, in_transaction(running("8"), "9001")];
+    let source = activity_fixture::source(rows.len());
+    let mut result = Look::default().read(&source, &rows);
+    let held = HeldLock { seen_at: source.snapshot.at.clone(), transaction: "9001".into(), resource: row, mode: None };
+    let held = (!matches!(taker, LockTaker::Unknown { .. })).then_some(held);
+    result.chain.answers = vec![ChainAnswer {
+        statement: DefinitionPayload::from_redacted_text("UPDATE orders".into()),
+        lock: Some(taker),
+        held,
+        ..ChainAnswer::about(&ChainMember::of(&rows[1]))
+    }];
+    let frame = frame(&source, &rows, true);
+    let read = || FocusedClosure { frame: &frame, result: &result };
+    let maintenance = crate::views::maintenance::explain(&frame, &rows).unwrap();
+    let queue = MetadataQueueReport { limitations: vec![metadata_queue::holder_sql().into()], ..queued(&[]) };
+    let output = match reads_slowly {
+        true => unread(&["7"], OutputBlockingStatus::Observed, Some(5)),
+        false => unread(&[], OutputBlockingStatus::NotEstablished, None),
+    };
+    let report = read().report(vec![], None, maintenance, None, queue, output).unwrap();
+    let said = read().incident::<(), (), _, _, _>(report, &PROFILE, |_, _, _| None).unwrap();
+    let mut case = CaseExplanation::default();
+    case.add(said).unwrap();
+    case.judge(ANYBODY)
+}
+
+fn everything_said(answer: &JudgedExplanation) -> Vec<String> {
+    let said = &answer.explanation;
+    let words = [&said.victim_summary, &said.action, &said.verify].into_iter().flatten();
+    words.chain(said.claims.iter().map(|(_, claim)| claim)).chain(&said.limitations).map(Message::render).collect()
+}
+
+/// The poll and the report know only what each session runs. If the server shows that the statement took the lock, no other
+/// sentence may doubt it, and the advice is about that statement.
+#[test]
+fn nothing_in_an_incident_doubts_a_statement_that_is_proven() {
+    let doubts = ["acquir", "is context", "remain unknown", "does not identify", "does not establish an exact"];
+    let doubted = |answer: &JudgedExplanation| {
+        let said = everything_said(answer);
+        said.into_iter().filter(|text| doubts.iter().any(|doubt| text.contains(doubt))).collect::<Vec<_>>()
+    };
+    let proven = || LockTaker::Statement { basis: DerivedLockBasis::ServerListed };
+    for reads_slowly in [false, true] {
+        let only_likely = asked_about_the_lock(LockTaker::ProbablyStatement, reads_slowly);
+        assert_eq!(only_likely.verdict.status, Status::CandidatesOnly);
+        assert!(doubted(&only_likely).len() > 2, "nothing is proven, so the warnings stay: {only_likely:?}");
+        let answer = asked_about_the_lock(proven(), reads_slowly);
+        assert_eq!(answer.verdict.status, Status::StatementConfirmed);
+        assert_eq!(doubted(&answer), Vec::<String>::new());
+    }
+    let action = asked_about_the_lock(proven(), false).explanation.action.unwrap().render();
+    assert!(
+        action.starts_with("The statement took the lock, and its transaction kept it. Commit right after"),
+        "{action}"
+    );
+    let sends = everything_said(&asked_about_the_lock(proven(), true));
+    let same_moment =
+        "The server named the session that blocked the others. At that same moment, it was waiting to send";
+    assert!(sends.iter().any(|text| text.starts_with(same_moment)), "{sends:?}");
 }

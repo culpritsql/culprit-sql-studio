@@ -41,11 +41,11 @@ pub fn investigation_fixture() -> InvestigationFixture {
     let (mut baseline_source, mut records) = activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(mut observation) = records.remove(0) else { unreachable!() };
     observation.waiting_on_lock = None;
-    observation.elapsed_ms = Some(culprit_model::Counter::new(1));
+    observation.elapsed_ms = Some(culprit_model::Counter::new(1_000));
     observation.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(1)),
+        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
         owners: vec![],
         resources: None,
         identified_resources: vec![ObservedWaitResource {
@@ -142,6 +142,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            passed_loads: vec![],
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"investigation-fixture-native-query"),
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
@@ -161,6 +162,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
     let recipe = RecipeDescriptor {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
@@ -168,6 +170,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
+        keeps_seconds: None,
     };
     let intent =
         DiagnosticInvestigationIntent::new(&episode, &recipe, focus, &component, &CollectionBudget::default()).unwrap();

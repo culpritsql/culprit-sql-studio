@@ -1,5 +1,4 @@
 //! Current request fields and lightweight operator profiling from SQL Server.
-#[cfg(feature = "plan-codecs")]
 pub mod reads;
 use crate::row::{NativeRow, optional_nonnegative_number};
 use culprit_model::{

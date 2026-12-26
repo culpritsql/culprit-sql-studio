@@ -616,7 +616,7 @@ mod tests {
         for discovery in [truncated, warned] {
             let error = plan_discovered_inventory_in(&discovery, &OnboardingOptions::default(), &excluded).unwrap_err();
             assert_eq!(error.message, t!("onboarding.discovery_incomplete"));
-            assert!(error.hint.is_none());
+            assert_eq!(error.hint, discovery.warnings.first().cloned(), "it says what is missing");
         }
     }
 

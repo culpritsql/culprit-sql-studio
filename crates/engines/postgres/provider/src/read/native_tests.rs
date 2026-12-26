@@ -1,9 +1,22 @@
 //! Read safety on the existing owned loopback PostgreSQL fixture, never on a user-supplied database.
 use super::*;
 use crate::connect::Connector;
+use culprit_model::plan::DefinitionPayload;
+use culprit_protocol::activity::{ActivityBlockingStatus, PreviousRequest};
 use culprit_protocol::text_query::MeteredQuery as _;
 
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
+use culprit_postgres_knowledge::family::settings::SettingsRead;
+
+#[path = "../../../../../../tests/support/lost_read.rs"]
+mod lost_read;
+#[path = "../../../../../../tests/support/session_settings.rs"]
+mod session_settings;
+
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown,
+    connection::ConnectionSpec,
+    lost_read::{RecordedSessions, SessionJournal},
+};
 use std::time::Duration;
 
 fn spec() -> ConnectionSpec {
@@ -248,6 +261,8 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         executor: crate::SqlExecutor::with_connector(&default_spec, connection.clone()),
         connector: connection.clone(),
         environment: default_spec.environment,
+        last_statements: Default::default(),
+        seen: Default::default(),
     };
     assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());
@@ -257,6 +272,234 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
     );
     assert_eq!(next.queries(), 0);
 }
+async fn client() -> tokio_postgres::Client {
+    connector().connect_unconfigured().await.unwrap().into_fixture_client()
+}
+
+/// From PostgreSQL 14 on, a server says since when a session waits for a lock.
+async fn dates_lock_waits(client: &tokio_postgres::Client) -> bool {
+    let sql = "/* culprit */ SELECT current_setting('server_version_num')::int >= 140000";
+    client.query_one(sql, &[]).await.unwrap().get(0)
+}
+
+/// Passes the questions of a read on and keeps their texts.
+struct Recorder {
+    reader: ReadSession,
+    sent: Vec<String>,
+}
+
+#[async_trait::async_trait]
+impl culprit_protocol::text_query::QueryRead for Recorder {
+    fn connection_generation(&self) -> Option<u64> {
+        self.reader.connection_generation()
+    }
+    fn connection_ended(&self) -> bool {
+        self.reader.connection_ended()
+    }
+    async fn query(
+        &mut self,
+        sql: &str,
+        limit: usize,
+    ) -> culprit_model::Result<Vec<culprit_protocol::text_query::Row>> {
+        self.sent.push(sql.to_owned());
+        self.reader.query(sql, limit).await
+    }
+}
+
+/// How often each part of a plan that goes through the server's locks ran.
+fn lock_reads(plan: &serde_json::Value) -> Vec<u64> {
+    match plan {
+        serde_json::Value::Object(node) => {
+            let reads_locks = node.get("Function Name").is_some_and(|name| name == "pg_lock_status");
+            let own = reads_locks.then(|| node["Actual Loops"].as_u64().unwrap());
+            own.into_iter().chain(node.values().flat_map(lock_reads)).collect()
+        }
+        serde_json::Value::Array(nodes) => nodes.iter().flat_map(lock_reads).collect(),
+        _ => vec![],
+    }
+}
+
+/// Nobody can take or release a lock while the server goes through its locks. So a poll of a healthy server mustn't ask
+/// for that, and a poll with many waiting sessions asks for it once. Only the server can say what it really ran.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_poll_goes_through_the_locks_once_if_somebody_waits_and_never_otherwise() {
+    let holder = client().await;
+    let run = |sql| holder.batch_execute(sql);
+    run("/* culprit */ CREATE TABLE public.lock_reads (id int PRIMARY KEY, value int); INSERT INTO public.lock_reads VALUES (1, 0)")
+        .await
+        .unwrap();
+    let dated = dates_lock_waits(&holder).await;
+    // A transaction keeps the list of sessions that it saw first, so the holder can't look for later ones.
+    let observer = client().await;
+    let budget = CollectionBudget::default();
+    let mut poll = Recorder { reader: session(budget.clone()), sent: vec![] };
+    culprit_postgres_knowledge::reads::activity::capture(
+        &mut poll,
+        "127.0.0.1",
+        spec().port.unwrap(),
+        &budget,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let Recorder { mut reader, sent } = poll;
+    let sessions: Vec<_> = sent.iter().filter(|sql| sql.contains(" AS rows_in_scope")).collect();
+    let [sessions] = sessions.as_slice() else { panic!("one question reads the sessions: {sent:#?}") };
+
+    let mut waiting = Vec::new();
+    for waiters in [0, 1, 3] {
+        while waiting.len() < waiters {
+            let waiter = client().await;
+            waiting.push(tokio::spawn(async move {
+                waiter.batch_execute("/* culprit */ UPDATE public.lock_reads SET value=2").await
+            }));
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let waits = "/* culprit */ SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock'";
+            let seen: i64 = observer.query_one(waits, &[]).await.unwrap().get(0);
+            if seen == waiters as i64 {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "{seen} of {waiters} sessions wait");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let plan = reader.query(&format!("EXPLAIN (ANALYZE, FORMAT JSON) {sessions}"), 1).await.unwrap();
+        let plan = serde_json::from_str(&plan[0].string("QUERY PLAN")).unwrap();
+        let expected = if dated { vec![u64::from(waiters > 0)] } else { vec![] };
+        assert_eq!(lock_reads(&plan), expected, "with {waiters} waiting sessions: {plan:#}");
+        if waiters == 0 {
+            run("BEGIN; /* culprit */ UPDATE public.lock_reads SET value=1").await.unwrap();
+        }
+    }
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    run("ROLLBACK").await.unwrap();
+    for waiter in waiting {
+        waiter.await.unwrap().unwrap();
+    }
+    run("/* culprit */ DROP TABLE public.lock_reads").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how_long_they_wait() {
+    let holder = client().await;
+    let run = |sql| holder.batch_execute(sql);
+    run("/* culprit */ CREATE TABLE public.crowded (id int PRIMARY KEY, value int); INSERT INTO public.crowded VALUES (1, 0)")
+        .await
+        .unwrap();
+    let dated = dates_lock_waits(&holder).await;
+    run("BEGIN").await.unwrap();
+    run("/* culprit */ UPDATE public.crowded SET value=1").await.unwrap();
+    let holder_pid = holder.query_one("/* culprit */ SELECT pg_catalog.pg_backend_pid()", &[]).await.unwrap();
+    let holder_pid = holder_pid.get::<_, i32>(0).to_string();
+    run("/* culprit */ SELECT 'the last one'").await.unwrap();
+    let mut waiting = Vec::new();
+    for _ in 0..14 {
+        let waiter = client().await;
+        waiting.push(tokio::spawn(async move {
+            waiter.batch_execute("/* culprit */ UPDATE public.crowded SET value=2").await
+        }));
+    }
+    // The crowd comes after them, so a server that lists its newest sessions first would leave them out.
+    let mut crowd = Vec::new();
+    for _ in 0..12 {
+        crowd.push(client().await);
+    }
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let budget = CollectionBudget { max_snapshot_rows: 13, ..Default::default() };
+    let mut reader = session(budget.clone());
+    let port = spec().port.unwrap();
+    let poll =
+        culprit_postgres_knowledge::reads::activity::capture(&mut reader, "127.0.0.1", port, &budget, None, None)
+            .await
+            .unwrap();
+    for waiter in &poll.frame.rows {
+        assert_eq!(waiter.waiting_on_lock, Some(true));
+        let wait = waiter.wait.as_ref().unwrap();
+        let waited = wait.elapsed_ms.map(|ms| ms.get());
+        assert_eq!(waited.is_some_and(|ms| (1_000..60_000).contains(&ms)), dated, "{waited:?}");
+        assert_eq!(wait.identified_resources.len(), usize::from(dated), "{wait:?}");
+    }
+    assert_eq!(poll.frame.rows.len(), 13, "the poll has no place for the holder");
+    let poll = poll.with_last_question(&mut reader, None).await;
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(poll.snapshot.coverage.unread_blockers, None);
+    // One session waits for the holder's transaction. The others stand behind it, for the row.
+    let owners = |row: &culprit_postgres_knowledge::family::activity_point::BackendPoint| {
+        let owners = row.wait.iter().flat_map(|wait| &wait.owners);
+        owners.filter_map(|owner| owner.session()).map(|session| session.id).collect::<Vec<_>>()
+    };
+    let behind_holder = poll.rows.iter().find(|row| owners(row).contains(&holder_pid));
+    assert!(behind_holder.is_some_and(|row| row.blocking_status == ActivityBlockingStatus::Known));
+    let owner = poll.rows.iter().find(|row| row.key.session.id == holder_pid).expect("the holder took a place");
+    assert!(owner.idle && owner.key.transaction.is_some());
+    let Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) = &owner.previous else {
+        panic!("{:?}", owner.previous)
+    };
+    assert!(text.contains("SELECT") && !text.contains("UPDATE"), "{text}");
+    let listed = poll.rows.iter().filter(|row| row.waiting_on_lock == Some(true)).count();
+    assert_eq!((poll.snapshot.counted.waiting_for_lock, listed), (Some(14), 12), "one gave its place to the holder");
+    assert!(poll.snapshot.is_valid() && poll.snapshot.native_rows >= 27 && poll.snapshot.observations == 13);
+    assert_eq!(poll.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
+    run("ROLLBACK").await.unwrap();
+    for waiter in waiting {
+        waiter.await.unwrap().unwrap();
+    }
+    run("/* culprit */ DROP TABLE public.crowded").await.unwrap();
+}
+
+/// `pg_locks` has no order. A read with a row limit could keep 512 of the holder's locks and leave out the one that
+/// another session waits for.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_lock_queue_names_the_table_and_the_holder_of_many_other_locks() {
+    use culprit_postgres_knowledge::reads::native::{activity, metadata};
+    use culprit_protocol::activity::{BlockingClosureStatus, NativeRelationLockEdge};
+    let holder = client().await;
+    if !dates_lock_waits(&holder).await {
+        return;
+    }
+    let run = |sql| holder.batch_execute(sql);
+    run("/* culprit */ CREATE TABLE public.queued (id int)").await.unwrap();
+    run("BEGIN").await.unwrap();
+    run("/* culprit */ LOCK TABLE public.queued IN ACCESS SHARE MODE").await.unwrap();
+    run("/* culprit */ DO $$BEGIN FOR n IN 1..600 LOOP EXECUTE 'CREATE TEMP TABLE held_'||n||' (id int)'; END LOOP; END$$")
+        .await
+        .unwrap();
+    let waiter = client().await;
+    let waiting =
+        tokio::spawn(
+            async move { waiter.batch_execute("/* culprit */ ALTER TABLE public.queued ADD note text").await },
+        );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let budget = CollectionBudget::default();
+    let mut reader = session(budget.clone());
+    let meta = metadata::read(&mut reader, "127.0.0.1", spec().port.unwrap()).await.unwrap();
+    let mut frame = activity::observe(&mut reader, &meta, &budget).await.unwrap();
+    let options = activity::BlockingReadOptions {
+        minimum_request_age_ms: 0,
+        version: meta.version,
+        database_oid: &meta.database_oid,
+        max_snapshot_rows: budget.max_snapshot_rows as usize,
+    };
+    let walk = activity::observe_blocking(&mut reader, &mut frame, options).await.unwrap();
+    let limited = activity::blocking::relation_locks::read(&mut reader, &mut frame, meta.version, &walk.asked).await;
+    assert!(!limited.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(walk.status, BlockingClosureStatus::Observed);
+    let queued = frame.locks.iter().find(|lock| lock.object.as_deref() == Some("public.queued")).expect("the table");
+    let point = queued.native.as_deref().unwrap();
+    assert!(point.snapshot_rows < 10, "only the locks on that table count: {}", point.snapshot_rows);
+    let [owner] = point.blockers.as_slice() else { panic!("{:?}", point.blockers) };
+    assert_eq!(point.edge(owner), NativeRelationLockEdge::GrantedConflict);
+    run("ROLLBACK").await.unwrap();
+    waiting.await.unwrap().unwrap();
+    run("/* culprit */ DROP TABLE public.queued").await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn native_index_counters_are_dated_by_their_last_reset() {
@@ -278,7 +521,7 @@ async fn native_index_counters_are_dated_by_their_last_reset() {
         let mut reader = session(CollectionBudget::default());
         let row = reader.query(&probe::probe_sql(), 1).await.unwrap().remove(0);
         let probe = probe::decode_probe(&row, "127.0.0.1", owner).probe;
-        let indexes = catalog::indexes(&mut reader, &probe).await.unwrap();
+        let (indexes, _) = catalog::indexes(&mut reader, &probe).await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let index = |name: &str| indexes.iter().find(|index| index.name == name).unwrap();
         assert_eq!(index("counted_note").opclasses, None);
@@ -293,4 +536,78 @@ async fn native_index_counters_are_dated_by_their_last_reset() {
     // A reset of one index moves the start of all of them, never back.
     assert!(dates[0] < dates[1] && dates[1] < dates[2], "{dates:?}");
     admin.batch_execute(&crate::rows::tagged("DROP TABLE public.counted_indexes")).await.unwrap();
+}
+
+fn login(login: lost_read::Login, port: u16) -> Connector {
+    let (user, password) = login.credentials();
+    let spec = ConnectionSpec { user: Some(user), password: Some(password.into()), port: Some(port), ..spec() };
+    crate::wire::connector(&spec, crate::DRIVER.owner()).unwrap()
+}
+async fn sleep(connector: Connector, journal: std::sync::Arc<dyn SessionJournal>) -> SourceShutdown {
+    connector.journal_sessions(journal);
+    let budget = CollectionBudget { statement_timeout_ms: 30_000, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget);
+    let sql = format!("SELECT pg_sleep({})", lost_read::STATEMENT.as_secs());
+    assert!(reader.query(&sql, 1).await.is_err());
+    reader.close().await
+}
+async fn limited(connector: Connector, journal: std::sync::Arc<dyn SessionJournal>, sql: &str) -> SourceShutdown {
+    connector.journal_sessions(journal);
+    let limit = lost_read::LIMIT.as_millis() as u32;
+    let budget = CollectionBudget { statement_timeout_ms: limit, page_bytes: 8 << 20, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget);
+    assert!(reader.query(sql, 100_000).await.is_err());
+    reader.close().await
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_cut_reads_end_at_the_limit_that_the_server_confirmed() {
+    use lost_read::Login::Limited;
+    let port = spec().port.unwrap();
+    // The second one sends to a client that no longer reads.
+    let sending = "SELECT repeat('x', 10000), pg_sleep(0.005) FROM generate_series(1, 1000000)";
+    for sql in ["SELECT pg_sleep(600)", sending] {
+        let read = async |port, journal| limited(login(Limited, port), journal, sql).await;
+        let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+        let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, read, ask).await;
+        assert_eq!(sending, std::time::Duration::from_secs(60));
+    }
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {
+    use lost_read::Login::Limited;
+    let port = spec().port.unwrap();
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+    lost_read::a_cut_read_runs_until_its_server_says_that_it_ended(port, read, ask).await;
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_question_about_the_read_of_another_login_stays_open() {
+    use lost_read::Login::Admin;
+    let port = spec().port.unwrap();
+    let read = async |port, journal| sleep(login(Admin, port), journal).await;
+    let ask = async |who, sessions: &RecordedSessions| login(who, port).check_lost_read(sessions).await;
+    lost_read::a_login_that_cant_see_the_read_doesnt_end_it(port, read, ask).await;
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture, and restarts it"]
+async fn restarted_server_has_ended_a_cut_read() {
+    use lost_read::Login::Limited;
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |port, sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+    lost_read::a_restart_ends_a_read(spec().port.unwrap(), read, ask).await;
+}
+#[test]
+fn every_setting_of_our_own_connection_is_read_as_the_server_had_it() {
+    session_settings::a_value_that_our_connection_sets_is_read_as_the_server_had_it();
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_settings_read_names_no_value_of_our_own_session() {
+    let limited = || login(lost_read::Login::Limited, spec().port.unwrap());
+    let (role, _) = lost_read::Login::Limited.credentials();
+    let database = spec().database.unwrap();
+    session_settings::our_own_values_never_stand_for_those_of_the_server(connector(), limited, &role, &database).await;
 }

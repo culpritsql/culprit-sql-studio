@@ -1,4 +1,6 @@
 //! Structural assertions shared by the CLI and its agent-facing output tests.
+#[path = "../../../tests/support/disclosure_both_sides.rs"]
+pub(crate) mod disclosure_both_sides;
 #[path = "../../../tests/support/disclosure.rs"]
 pub(crate) mod disclosure_probe;
 #[path = "../../../tests/support/disclosure_scan.rs"]

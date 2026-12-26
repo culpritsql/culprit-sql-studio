@@ -963,7 +963,7 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
     assert!(culprit_core::PageWaitActivityEvidence::declared_parent(&source).is_none());
     let original = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: "original-native-activity".into(), revision: None },
-        manifest_sha256: digest(b"original manifest"),
+        manifest_sha256: digest(b"original manifest").into(),
         source_scope_id: digest(b"original source scope"),
     };
     let SourceObservation::Snapshot {

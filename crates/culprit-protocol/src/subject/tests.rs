@@ -111,12 +111,38 @@ fn shared_member_epoch_requires_the_exact_owner_and_a_valid_native_generation() 
         assert_eq!(local(owner.clone(), epoch).epoch_for_member(&owner), None);
     }
     let pool = resource(SharedResourceKind::Pool, "instance-a");
-    assert_eq!(local(pool.clone(), Some("native-generation")).epoch_for_member(&pool), None);
+    assert_eq!(local(pool.clone(), Some("native-generation")).epoch_for_member(&pool), Some("native-generation"));
+    let cluster = resource(SharedResourceKind::Cluster, "instance-a");
+    assert_eq!(local(cluster.clone(), Some("native-generation")).epoch_for_member(&cluster), None);
     assert_eq!(SourcePartition::Target.epoch_for_member(&owner), None);
 }
 
 #[test]
-fn a_read_names_the_start_time_then_the_server_then_the_role_it_lacks() {
+fn the_process_of_a_pool_serves_what_the_pool_owns_and_no_database() {
+    let pool = resource(SharedResourceKind::Pool, "instance-a");
+    let process =
+        SourcePartition::InstanceLocal { member: Some(pool.clone()), epoch: Some("native-generation".into()) };
+    assert!(process.is_qualified_for(&CollectionTarget::Shared(pool.clone())));
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);
+    for other in [
+        CollectionTarget::Shared(resource(SharedResourceKind::Pool, "instance-b")),
+        CollectionTarget::Shared(resource(SharedResourceKind::Instance, "instance-a")),
+        database.clone().into(),
+    ] {
+        assert!(!process.is_valid_for(&other), "{other:?}");
+    }
+    let mut server = resource(SharedResourceKind::Instance, "instance-a");
+    let serves = |member: &SharedResourceIdentity| {
+        SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: None }
+            .is_valid_for(&database.clone().into())
+    };
+    assert!(serves(&server));
+    server.engine = OTHER_ENGINE;
+    assert!(!serves(&server));
+}
+
+#[test]
+fn a_read_names_the_server_then_its_start_time_then_the_role_it_lacks() {
     let owner = resource(SharedResourceKind::Instance, "instance-a");
     let local = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| SourcePartition::InstanceLocal {
         member: member.cloned(),
@@ -124,7 +150,7 @@ fn a_read_names_the_start_time_then_the_server_then_the_role_it_lacks() {
     };
     let complete = local(Some(&owner), Some("generation"));
     for (partition, part) in [
-        (local(None, None), Some(MissingIdentity::Epoch)),
+        (local(None, None), Some(MissingIdentity::Member)),
         (local(Some(&owner), None), Some(MissingIdentity::Epoch)),
         (local(None, Some("generation")), Some(MissingIdentity::Member)),
         (SourcePartition::Target, Some(MissingIdentity::Member)),
@@ -148,6 +174,45 @@ fn a_read_names_the_start_time_then_the_server_then_the_role_it_lacks() {
     assert_eq!(context(database.into(), Some(false)).missing_part(), None);
     let shared = CollectionTarget::Shared(resource(SharedResourceKind::Pool, "instance-a"));
     assert_eq!(context(shared, None).missing_part(), None, "a shared resource has no role of its own");
+}
+
+#[test]
+fn a_node_of_a_cluster_that_writes_everywhere_names_itself_without_a_role() {
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);
+    let read = |kind, database_writable, epoch: Option<&str>| NativeReadContext {
+        target: database.clone().into(),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(resource(kind, "cluster")),
+            epoch: epoch.map(str::to_owned),
+        },
+        database_writable,
+        observed_from: "2026-01-01T00:00:00Z".into(),
+        observed_until: "2026-01-01T00:00:01Z".into(),
+    };
+    let (node, instance) = (SharedResourceKind::Node, SharedResourceKind::Instance);
+    let started = Some("start");
+    for (kind, role, epoch, with_role, without) in [
+        (node, None, started, false, true),
+        (node, None, None, false, false),
+        (node, Some(true), started, false, false),
+        (instance, Some(true), started, true, false),
+        (instance, Some(false), started, true, false),
+        (instance, None, started, false, false),
+    ] {
+        let read = read(kind, role, epoch);
+        let named = [true, false].map(|has_role| read.names_its_server(has_role));
+        assert_eq!(named, [with_role, without], "{kind:?} {role:?} {epoch:?}");
+    }
+
+    let first = read(node, None, started);
+    let mut end = first.clone();
+    end.observed_until = "2026-01-01T00:00:02Z".into();
+    assert!(end.ends_read(&first) && !end.completes_read(&first));
+    assert!(!first.ends_read(&end), "a read doesn't end before its last answer");
+    end.database_writable = Some(true);
+    assert!(!end.ends_read(&first), "the role came up during the read");
+    let restarted = read(node, None, Some("another start"));
+    assert!(!restarted.ends_read(&first));
 }
 
 #[test]

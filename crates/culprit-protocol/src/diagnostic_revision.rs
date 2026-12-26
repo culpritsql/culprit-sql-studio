@@ -7,6 +7,8 @@ use ts_rs::TS;
 
 mod focused_result;
 pub use focused_result::FocusResult;
+mod kept_answers;
+pub use kept_answers::{AnsweredPart, AnsweredSession, KeptAnswer, MAX_KEPT_ANSWERS, NewAnswer};
 mod focus;
 pub use focus::{FocusIntent, FocusPlan, FocusedCheckpoint};
 mod baseline;
@@ -27,10 +29,15 @@ pub use original::{OriginalAcquisition, RecoveryInventory};
 mod report;
 pub use report::{DiagnosticReport, NativeAnswer};
 mod groups;
-pub use groups::{OriginalGroups, OriginalSpan, OriginalState};
+pub use groups::{GroupExtent, GroupReport, OriginalGroups, OriginalSpan, OriginalState};
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
+};
+mod recurrence;
+pub(crate) use recurrence::are_valid;
+pub use recurrence::{
+    EndedStatement, HOURS_TO_COME_BACK, MAX_ENDED_STATEMENTS, Recurrence, StatementPause, StatementRecurrence,
 };
 
 pub struct DiagnosticCommit<Episode, Intent, Focuses = ()> {
@@ -38,6 +45,8 @@ pub struct DiagnosticCommit<Episode, Intent, Focuses = ()> {
     pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
     pub refusal: Option<crate::DiagnosisRefusal>,
     pub focuses: Focuses,
+    /// What the poll saw below the limits of an incident. It explains the hour later, and isn't a part of the step.
+    pub short_waits: Vec<crate::blocking::ShortWait>,
 }
 
 impl<Episode, Intent, Focuses> DiagnosticCommit<Episode, Intent, Focuses> {
@@ -47,8 +56,8 @@ impl<Episode, Intent, Focuses> DiagnosticCommit<Episode, Intent, Focuses> {
     }
 
     fn with<Other>(self, focuses: Other) -> DiagnosticCommit<Episode, Intent, Other> {
-        let Self { revisions, checkpoint, refusal, .. } = self;
-        DiagnosticCommit { revisions, checkpoint, refusal, focuses }
+        let Self { revisions, checkpoint, refusal, short_waits, .. } = self;
+        DiagnosticCommit { revisions, checkpoint, refusal, focuses, short_waits }
     }
 }
 
@@ -64,6 +73,9 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
     pub fn publish(
         target: &crate::CollectionTarget,
         input: &crate::DiagnosticCaptureRef,
+        watch: Option<crate::blocking::PollWatch>,
+        ended: Vec<EndedStatement>,
+        recorded: Vec<crate::blocking::RecordedCrowd>,
         mut episodes: Vec<Episode>,
         revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     ) -> Result<Self>
@@ -71,7 +83,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         Episode: RevisionEpisode,
     {
         if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
-            crate::collector_diagnostics::forget_oldest_uncertain(&mut episodes);
+            crate::collector_diagnostics::forget_oldest(&mut episodes);
         }
         if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
             return Err(DeliveryProblem::Capacity.error());
@@ -80,12 +92,15 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
             controller_version: Episode::CONTROLLER_VERSION,
             target: target.clone(),
             input: input.clone(),
+            watch,
+            ended,
+            recorded,
             episodes,
         };
         if !checkpoint.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Ok(Self { revisions, checkpoint, refusal: None, focuses: () })
+        Ok(Self { revisions, checkpoint, refusal: None, focuses: (), short_waits: Vec::new() })
     }
 }
 

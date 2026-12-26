@@ -738,6 +738,17 @@
   },
   {
     "category": "queries",
+    "description": "A statement that had at least half of all recorded run time, CPU time, page reads or waits of one kind. It can need little time overall, so a list of the most expensive statements doesn't show it.",
+    "engines": [
+      "mssql",
+      "mysql"
+    ],
+    "id": "work-share",
+    "requires": [],
+    "title": "Statements with most of one kind of recorded work"
+  },
+  {
+    "category": "queries",
     "description": "Reads that send tens of thousands of rows to the application on every run, with an estimate in bytes from the plan's row width where the engine gives one.",
     "engines": [
       "mssql",

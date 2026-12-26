@@ -136,7 +136,7 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
         .evaluate(&oversized, &mut candidate)
         .unwrap();
     let size =
-        serde_json::to_vec_pretty(&json!({"format": "culprit.notify.v5", "state": candidate})).unwrap().len() + 1;
+        serde_json::to_vec_pretty(&json!({"format": "culprit.notify.v6", "state": candidate})).unwrap().len() + 1;
     assert_eq!(error.message, t!("notify.store.byte_limit", size = size.to_string(), limit = "8388608"));
     assert!(healthy_sink.calls().is_empty());
     assert_eq!(std::fs::read(&path).unwrap(), pending);

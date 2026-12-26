@@ -1,17 +1,32 @@
 //! One bounded current-statement payload owner; native event/generation checks remain with its caller.
 use super::*;
 pub const COLUMNS: &str = "NULL AS info,CASE WHEN OCTET_LENGTH(e.SQL_TEXT)<=? THEN e.SQL_TEXT ELSE NULL END AS sql_text,OCTET_LENGTH(e.SQL_TEXT) AS sql_text_bytes";
-// A selected cohort can retain sleeping/completed sessions as owners. Only a native current event may
-// return statement text to the client; the decoder independently refuses previous SQL attribution.
-const CURRENT_PARTICIPANT_SQL: &str =
-    "CASE WHEN e.END_EVENT_ID IS NULL AND t.PROCESSLIST_COMMAND<>'Sleep' THEN e.SQL_TEXT ELSE NULL END";
-pub fn current_participant_columns() -> String {
-    bounded_columns(CURRENT_PARTICIPANT_SQL)
+/// What the client of each thread sent last, whether that still runs or not. Which statement it is stands beside the text, so
+/// nobody takes it for another one. Bind the greatest length, then the threads.
+pub fn texts_query(threads: usize) -> Result<String> {
+    let binds = vec!["?"; crate::activity::chain_size(threads)?].join(",");
+    Ok(format!(
+        "SELECT e.THREAD_ID AS thread_id,e.EVENT_ID AS event_id,e.TIMER_START AS timer_start,{COLUMNS}
+        FROM performance_schema.events_statements_current e
+        WHERE e.NESTING_EVENT_LEVEL=0 AND e.THREAD_ID IN ({binds}) LIMIT {}",
+        threads + 1
+    ))
 }
-fn bounded_columns(sql_expression: &str) -> String {
-    format!(
-        "NULL AS info,CASE WHEN OCTET_LENGTH({sql_expression})<=? THEN {sql_expression} ELSE NULL END AS sql_text,OCTET_LENGTH({sql_expression}) AS sql_text_bytes"
-    )
+/// The last statement of a session that runs nothing.
+pub fn decode_previous(
+    row: &Rec,
+    max_bytes: usize,
+    grammar: &culprit_model::GrammarProfile,
+) -> Result<PreviousRequest> {
+    let (text, _) = decode(row, max_bytes, grammar)?;
+    let text = match text {
+        // It was read, and the server keeps none.
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected } => {
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }
+        }
+        text => text,
+    };
+    Ok(PreviousRequest::Statement { text })
 }
 pub fn decode(
     row: &Rec,
@@ -41,13 +56,39 @@ pub fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reads::native::activity::test_support::row;
+
     #[test]
-    fn ordinary_payload_bytes_stay_identical_and_cohort_text_and_size_both_require_the_native_current_event() {
-        assert_eq!(bounded_columns("e.SQL_TEXT"), COLUMNS);
-        let columns = current_participant_columns();
-        assert_eq!(columns.matches(CURRENT_PARTICIPANT_SQL).count(), 3);
-        assert_eq!(columns.matches('?').count(), 1);
-        assert!(columns.ends_with(" AS sql_text_bytes"));
-        assert!(columns.contains("e.END_EVENT_ID IS NULL AND t.PROCESSLIST_COMMAND<>'Sleep'"));
+    fn a_text_comes_with_the_statement_it_belongs_to_and_from_no_more_threads_than_a_chain_has() {
+        let sql = texts_query(3).unwrap();
+        for column in ["e.THREAD_ID AS thread_id", "e.EVENT_ID AS event_id", "e.TIMER_START AS timer_start"] {
+            assert!(sql.contains(column), "{column} in {sql}");
+        }
+        assert!(sql.contains("e.THREAD_ID IN (?,?,?) LIMIT 4") && sql.matches('?').count() == 4, "{sql}");
+        let most = culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize;
+        assert!(texts_query(most).is_ok());
+        assert!(texts_query(0).is_err() && texts_query(most + 1).is_err());
+    }
+
+    #[test]
+    fn the_last_statement_is_masked_and_a_missing_one_says_why() {
+        let grammar = culprit_mysql_portable::PROFILE.grammar();
+        let read = |text: Value, bytes: Value, limit| {
+            let row = row(2, "Sleep", false).with_fields(&[("sql_text", text), ("sql_text_bytes", bytes)]);
+            let PreviousRequest::Statement { text } = decode_previous(&row, limit, grammar).unwrap() else {
+                panic!("the server names one statement")
+            };
+            text
+        };
+        let sql = "UPDATE orders SET note='private' WHERE id=1";
+        let bytes = || Value::UInt(sql.len() as u64);
+        let DefinitionPayload::Available { text, .. } = read(sql.into(), bytes(), sql.len()) else { panic!("kept") };
+        assert!(text.starts_with("UPDATE orders SET note") && !text.contains("private"), "{text}");
+        let reason = |payload| match payload {
+            DefinitionPayload::Unavailable { reason } => reason,
+            DefinitionPayload::Available { .. } => panic!("there is no text"),
+        };
+        assert_eq!(reason(read(Value::Null, bytes(), sql.len() - 1)), PayloadUnavailable::Oversized);
+        assert_eq!(reason(read(Value::Null, Value::Null, 100)), PayloadUnavailable::Missing);
     }
 }

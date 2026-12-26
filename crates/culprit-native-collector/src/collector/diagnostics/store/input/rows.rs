@@ -2,9 +2,8 @@
 
 use super::*;
 use crate::collector::outbox::artifacts::{CanonicalRows, MAX_CANONICAL_ROWS, VerificationObserver};
-use culprit_collector::delivery::recovery::ONLY_COPY;
-use culprit_model::locate_error;
-use culprit_protocol::DiagnosticCaptureRef;
+use culprit_model::{error_detail::OutboxProblem, locate_error};
+use culprit_protocol::{DiagnosticCaptureRef, OutboxCaptureState};
 
 pub(in crate::collector::diagnostics::store) enum RowSelection {
     All,
@@ -86,16 +85,21 @@ impl CaptureStore {
     ) -> Result<(ValidatedCapture, CanonicalRows)> {
         let mut read =
             DiagnosticRows { rows: CanonicalRows::new(MAX_CANONICAL_ROWS), selection, selected: false, focus: None };
-        match self.validated_observed(id, &mut read) {
-            Ok(validated) => Ok((validated, read.rows)),
-            // The archive has lost it, and this copy is an operator's now. Diagnoses go on without it.
-            Err(_) if self.is_only_copy(id)? => Err(locate_error!(OutboxProblem::MissingCapture.error())),
-            Err(error) => Err(error),
+        let mut capture = self.journal.capture(id)?;
+        if capture.state != OutboxCaptureState::Quarantined {
+            match self.validated_capture_observed(&capture, None, &mut read) {
+                Ok(validated) => return Ok((validated, read.rows)),
+                Err(error) => {
+                    capture = self.journal.capture(id)?;
+                    if capture.state != OutboxCaptureState::Quarantined {
+                        return Err(error);
+                    }
+                    self.losses.quarantined.push((id.to_owned(), capture.quarantine_rule));
+                }
+            }
         }
-    }
-    fn is_only_copy(&self, id: &str) -> Result<bool> {
-        let rule = self.journal.capture(id)?.quarantine_rule;
-        Ok(rule.is_some_and(|rule| rule.as_str() == ONLY_COPY))
+        // It is damaged, or the archive has lost it, and this copy is an operator's now. Diagnoses go on without it.
+        Err(locate_error!(OutboxProblem::MissingCapture.error()))
     }
 }
 
@@ -111,8 +115,7 @@ pub(super) fn referenced_rows(
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::OutboxProblem, plan::digest};
-    use culprit_protocol::{DiagnosticCaptureRef, OutboxCaptureState};
+    use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 
     use super::*;
 
@@ -131,7 +134,7 @@ mod tests {
         };
         let parent = DiagnosticCaptureRef {
             capture: capture.clone(),
-            manifest_sha256: digest(b"structural-row-position-test"),
+            manifest_sha256: digest(b"structural-row-position-test").into(),
             source_scope_id: source.captured_range().unwrap().scope_id,
         };
         let rows = records.into_iter().map(|record| ExportedRecord::new(&source, &capture, record).unwrap()).collect();
@@ -169,7 +172,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_missing_source_in_diagnostic_rows_quarantines_and_reports_the_rule() {
+    async fn a_missing_source_in_diagnostic_rows_quarantines_and_the_capture_counts_as_missing() {
         let temporary = tempfile::tempdir().unwrap();
         let (root, mut outbox) = crate::collector::outbox::tests::box_at(&temporary);
         let mut manifest = crate::collector::outbox::tests::complete(&mut outbox).await;
@@ -178,23 +181,23 @@ mod tests {
         let path = root.join("captures").join(&id).join("manifest.json");
         std::fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
 
-        let observation_id = id.clone();
-        let error = outbox
-            .files
-            .run(|| move |files| files.validated_rows(&observation_id, RowSelection::Diagnostic).map(|_| ()))
-            .await
-            .unwrap_err();
-
-        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.diagnostic_rows.source_present"));
+        for told in [1, 0] {
+            let observation_id = id.clone();
+            let read = || {
+                move |files: &mut Files| {
+                    let read = files.validated_rows(&observation_id, RowSelection::Diagnostic).map(|_| ());
+                    Ok((read, std::mem::take(&mut files.losses)))
+                }
+            };
+            let (read, losses) = outbox.files.run(read).await.unwrap();
+            let missing = Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture));
+            assert_eq!(read.unwrap_err().detail, missing);
+            assert_eq!(losses.quarantined.len(), told, "whoever finds it says so once");
+            let rules = losses.quarantined.iter().map(|(capture, rule)| (capture, rule.as_ref().unwrap().as_str()));
+            assert!(rules.into_iter().all(|found| found == (&id, "outbox.diagnostic_rows.source_present")));
+        }
         let status = outbox.status(1, None).await.unwrap();
         assert_eq!(status.entries[0].capture.observation_id, id);
         assert_eq!(status.entries[0].state, OutboxCaptureState::Quarantined);
-
-        let health = crate::collector::health::tests::health();
-        health.delivery(&Err(error)).unwrap();
-        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
-        assert!(metrics.lines().any(|line| line ==
-            r#"culprit_collector_failure_diagnostics_total{operation="delivery",locator="outbox.diagnostic_rows.source_present",class=""} 1"#));
     }
 }

@@ -43,7 +43,7 @@ fn observation(connections: Option<ReadConnectionWork>) -> CollectorConnectionOb
                     sequence: "2".into(),
                 }),
             },
-            manifest_sha256: Some(digest(b"original terminal manifest")),
+            manifest_sha256: Some(digest(b"original terminal manifest").into()),
         },
         purpose: AttemptPurpose::Baseline,
         original_state: OutboxCaptureState::Incomplete,

@@ -20,6 +20,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         PostgresCheck::XidAge,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Tables(TableMeasure::Xid), Requirement::Source(sources::SETTINGS)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.xid_age.info.title"),

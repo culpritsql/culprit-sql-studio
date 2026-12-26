@@ -200,7 +200,14 @@
     },
     {
       "check": "config",
-      "reason": null,
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "findings",
       "title": "Configuration"
     },
@@ -352,10 +359,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Identity and sequence allocation limits"
@@ -365,10 +372,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Archive, replication and redo failures"
@@ -378,29 +385,24 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Galera node readiness and flow control"
     },
     {
-      "assessed_queries": [
-        "04cd7be9c366fadc",
-        "19bd4ff468839ea3",
-        "c7b5ac9bb4bcecfe",
-        "9b30e6ad79d940fe",
-        "17f97e6ec7a22e0a",
-        "b4c0f3861e32013e",
-        "4167fe7f2c20deb7",
-        "4515abd524a46f37",
-        "7f47c8550af0c644",
-        "fc709554a9248878"
-      ],
       "check": "failing-query",
-      "reason": null,
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "findings",
       "title": "Queries that fail or time out"
     },
@@ -416,6 +418,19 @@
       },
       "status": "findings",
       "title": "Queries with material recorded lock waits"
+    },
+    {
+      "check": "work-share",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
+      "status": "insufficient-evidence",
+      "title": "Statements with most of one kind of recorded work"
     },
     {
       "assessed_queries": [
@@ -443,15 +458,8 @@
     },
     {
       "check": "slow-storage",
-      "reason": {
-        "source": {
-          "arguments": {},
-          "key": "evidence.storage_assessment_incomplete",
-          "kind": "catalog"
-        },
-        "text": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment."
-      },
-      "status": "insufficient-evidence",
+      "reason": null,
+      "status": "assessed",
       "title": "Storage that's slow to read or write"
     },
     {
@@ -4957,6 +4965,7 @@
         "jit-overhead",
         "log-volume",
         "lock-time",
+        "work-share",
         "big-result",
         "hot-rows",
         "lock-escalations",
@@ -5001,6 +5010,7 @@
         "dead rows absorb the table's stale statistics",
         "a replication slot's finding carries the cleanup it holds back",
         "a heavy query another finding explains",
+        "another finding about the same statement says it too",
         "statements that stopped running",
         "nothing is created for statements that stopped",
         "statements that ran once",

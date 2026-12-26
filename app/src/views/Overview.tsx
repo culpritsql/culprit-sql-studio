@@ -19,6 +19,7 @@ import { planFlags, trendNote, WorkloadTrend } from "../components/Trends";
 import { chartEvents } from "../components/ChangeTimeline";
 import { MarkButton } from "../components/MarkButton";
 import { useEvents } from "../lib/events";
+import { AboutData } from "../components/AboutData";
 import { ResourceFailure } from "../components/ResourceFailure";
 import type { Flag, Range } from "../components/TimeChart";
 import { CheckedFine } from "../components/CheckedFine";
@@ -277,6 +278,7 @@ function Header({
           events={events}
           actions={<MarkButton connection={snapshot.connection} />}
           />
+          <AboutData limitations={log?.notes} />
         </TrendFold>
       ) : w && trendNote(w) && can(snapshot.server.engine, "periods") ? (
         <p className="trend-note">

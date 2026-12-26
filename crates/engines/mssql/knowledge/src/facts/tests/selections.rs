@@ -1,25 +1,35 @@
 //! A question about one table, plan or page is asked only of the dataset that can answer it.
 use super::{Fact, page_waits, rows, scopes};
 use crate::{
-    dataset::MssqlDataset, facts::pages::PageSelection, focused_recipe::MssqlFocusedRecipeKind,
-    request_work::page_waits::capture::ActivityRequestSelector,
+    activity::MssqlActivityPoint,
+    dataset::MssqlDataset,
+    facts::pages::PageSelection,
+    focused_recipe::{MssqlFocusedRecipeKind, diagnostic::MssqlDiagnosticFocus},
+    request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests},
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{
     CollectionSubject,
     DatasetFields::{self, Native},
     SourcePartition,
+    activity::{ActivityRequestFocus, ActivityWaitClass, SnapshotSelectionFocus},
     collection_selection::SelectionTarget,
+    own_focus::{FocusedQuestion, QuestionRead},
 };
 
+const OPERATIONAL: DatasetFields<MssqlDataset> = DatasetFields::Operational;
+
 /// The requests of an earlier read whose tasks are looked up now.
-fn tasks(change: impl FnOnce(&mut culprit_protocol::NativeReadContext, &mut Vec<ActivityRequestSelector>)) -> Fact {
+fn tasks(change: impl FnOnce(&mut culprit_protocol::NativeReadContext, &mut AskedRequests)) -> Fact {
     let (focus, mut original_context, _) = page_waits::writer();
     let candidate = &focus.candidates[0];
-    let mut original_requests = vec![ActivityRequestSelector {
-        key: candidate.key.clone(),
-        statement_identity: candidate.statement_identity.clone(),
-    }];
+    let mut original_requests = AskedRequests {
+        named: vec![ActivityRequestSelector {
+            key: candidate.key.clone(),
+            statement_identity: candidate.statement_identity.clone(),
+        }],
+        left_out: 0,
+    };
     change(&mut original_context, &mut original_requests);
     Fact::PageWaitTasksSelection {
         activity: focus.waiter.participant.parent.capture_ref(),
@@ -79,7 +89,7 @@ fn a_selection_is_asked_only_of_its_own_dataset() {
             let valid = selection.is_valid_snapshot_selection(&CollectionSubject::Database, Native(*dataset));
             assert_eq!(valid, dataset == own, "{selection:?}");
         }
-        assert_eq!(selection.selection_recipe_kind(DatasetFields::Operational), None);
+        assert_eq!(selection.selection_recipe_kind(OPERATIONAL), None);
         assert!(!selection.is_valid_snapshot_selection(&shared, Native(*own)), "one database answers: {selection:?}");
     }
     let sample = Fact::MssqlStatementGrants(Box::new(rows::grants()));
@@ -92,11 +102,12 @@ fn a_page_follow_up_needs_the_read_it_started_from() {
     for (selection, kind, dataset) in selections() {
         use MssqlFocusedRecipeKind as Kind;
         let page = matches!(kind, Kind::PageWaitTasks | Kind::PageWaitWriters | Kind::PageTaskHolders);
-        assert_eq!(selection.selection_requires_authenticated_parent(), page, "{kind:?}");
+        let target: &dyn SelectionTarget<MssqlDataset, MssqlActivityPoint, Recipe = Kind> = &selection;
+        assert_eq!(target.selection_requires_authenticated_parent(), page, "{kind:?}");
         let participant = matches!(kind, Kind::PageWaitWriters | Kind::PageTaskHolders);
-        assert_eq!(selection.selection_activity_focus().is_some(), participant, "{kind:?}");
-        assert_eq!(selection.selection_diagnostic_focus(Native(dataset)).is_some(), participant, "{kind:?}");
-        assert!(selection.selection_diagnostic_focus(DatasetFields::Operational).is_none());
+        assert_eq!(target.selection_activity_focus().is_some(), participant, "{kind:?}");
+        assert_eq!(MssqlDiagnosticFocus::of_target(&selection, Native(dataset)).is_some(), participant, "{kind:?}");
+        assert!(MssqlDiagnosticFocus::of_target(&selection, OPERATIONAL).is_none());
         let target = selection.page_target(dataset);
         assert_eq!(target.is_some(), page, "{kind:?}");
         if let Some(target) = target {
@@ -109,6 +120,41 @@ fn a_page_follow_up_needs_the_read_it_started_from() {
             assert_eq!(named, kind);
         }
     }
+}
+
+/// The request that a poll saw decides which recipe looks it up, and what it waited for decides whether it may.
+#[test]
+fn a_waiting_request_is_looked_up_only_with_the_recipe_for_its_wait() {
+    type Focus = SnapshotSelectionFocus<MssqlActivityPoint>;
+    type Question = MssqlDiagnosticFocus<MssqlActivityPoint>;
+    let page = page_waits::writer().0.waiter;
+    let waiting = |class| {
+        let mut request: ActivityRequestFocus<MssqlActivityPoint> = page.participant.clone();
+        request.original.wait.as_mut().unwrap().class = Some(class);
+        Focus::Request(Box::new(request))
+    };
+    let on_a_page = Focus::Wait { focus: Box::new(page.clone()), waiters: None };
+    let for_memory = waiting(ActivityWaitClass::ExecutionGrant);
+    let to_compile = waiting(ActivityWaitClass::CompilationAdmission);
+    let refused =
+        |dataset, focus: &Focus| Question::admit_request(dataset, focus, None, &CollectionSubject::Database).is_err();
+    use MssqlFocusedRecipeKind as Kind;
+    let memory = MssqlDataset::CurrentRequestMemory;
+    for (dataset, focus, kind) in [
+        (MssqlDataset::PageWaitTargets, &on_a_page, Kind::PageWait),
+        (memory, &for_memory, Kind::RequestMemory),
+        (MssqlDataset::CompilerAdmission, &to_compile, Kind::CompilationAdmission),
+    ] {
+        assert_eq!(Question::recipe_of_request(dataset, focus, None), Some(kind));
+        assert_eq!(Question::of_request(dataset, focus, None).map(|asked| asked.recipe()), Some(kind));
+        assert!(!refused(dataset, focus), "{kind:?}");
+        assert_eq!(Question::recipe_of_request(MssqlDataset::TableMemory, focus, None), None, "{kind:?}");
+        assert!(refused(MssqlDataset::TableMemory, focus), "{kind:?}");
+    }
+    assert!(refused(memory, &to_compile) && refused(MssqlDataset::CompilerAdmission, &for_memory));
+    let server = &page.participant.partition;
+    let elsewhere = Question::recipe_of_request(memory, &for_memory, Some(server));
+    assert_eq!(elsewhere, None, "only the database itself knows a request's memory");
 }
 
 #[test]
@@ -146,7 +192,8 @@ fn the_tasks_of_earlier_requests_are_read_where_the_requests_ran() {
     assert!(valid(tasks(|_, _| {})));
     assert!(!valid(tasks(|context, _| context.database_writable = None)));
     assert!(!valid(tasks(|context, _| context.partition = SourcePartition::Target)));
-    assert!(!valid(tasks(|_, requests| requests.push(requests[0].clone()))), "the same request twice");
+    assert!(!valid(tasks(|_, requests| requests.named.push(requests.named[0].clone()))), "the same request twice");
+    assert!(!valid(tasks(|_, requests| requests.left_out = 1)), "a short list has room for that one");
     assert!(!valid(tasks(|context, _| {
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &context.partition else { unreachable!() };
         context.target = culprit_protocol::CollectionTarget::Shared(member.clone());

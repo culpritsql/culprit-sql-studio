@@ -15,6 +15,10 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement_grant: Option<StatementGrantReference>,
+    /// Who or what is responsible, in a scan. A finding of the collector has it beside itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub case: Option<Box<culprit_protocol::derived_diagnosis::DerivedCase>>,
 }
 
 impl FindingFacts {
@@ -30,6 +34,10 @@ impl culprit_model::finding::RecordedFindingMessages for FindingFacts {
 
     fn finding_rule_id(&self) -> Option<&str> {
         self.base.rule_id.as_deref()
+    }
+
+    fn finding_outlook(&self) -> Option<&culprit_model::outlook::Outlook> {
+        self.base.finding_outlook()
     }
 }
 

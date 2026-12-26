@@ -9,10 +9,15 @@ use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::scheduler::Outcome;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::EngineDiagnosis;
+use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::*;
-use culprit_protocol::{CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
+use culprit_protocol::{
+    CollectionSubject, DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocus) -> Frame {
@@ -55,7 +60,7 @@ pub(in crate::collector::fleet::investigations) async fn paired_harness() -> Har
         .unwrap()
         .entries
         .into_iter()
-        .find(|entry| matches!(entry.request.selection, CollectionSelection::Activity { focus: None }))
+        .find(|entry| matches!(entry.request.selection, CollectionSelection::Activity { focus: None, .. }))
         .unwrap()
         .capture;
     let original =
@@ -110,7 +115,12 @@ pub(in crate::collector::fleet::investigations) async fn task_episode(harness: &
         .checkpoints
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+            )
+        })
         .unwrap()
 }
 
@@ -123,8 +133,9 @@ async fn exact_task_question_uses_existing_one_outstanding_queue_and_its_own_nat
     assert!(!runtime.enroll().await, "one task point has one outstanding question");
     let job = runtime.take_focus().await;
     let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
-        &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
+        focus,
+    })) = &intent.focus
     else {
         panic!()
     };
@@ -142,7 +153,7 @@ async fn exact_task_question_uses_existing_one_outstanding_queue_and_its_own_nat
     assert!(revision.episode.recovery.is_none());
     assert!(matches!(
         revision.episode.report,
-        Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { .. }))
+        Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageTaskHolders { .. })))
     ));
     assert!(revision.inputs.contains(&focus.page));
     assert!(revision.inputs.contains(&focus.participant.parent));
@@ -150,4 +161,27 @@ async fn exact_task_question_uses_existing_one_outstanding_queue_and_its_own_nat
     runtime.reconcile().await;
     assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
+}
+
+/// The wait stays a known fact. Its incident says which right its holder needs, and isn't asked about again.
+#[tokio::test]
+async fn a_login_that_may_not_see_the_holder_leaves_a_task_whose_incident_names_the_missing_right() {
+    let mut harness = paired_harness().await;
+    harness.backend.focus_refusal = Some(culprit_model::ErrorCode::PermissionDenied);
+    let mut runtime = Runtime::from_fixture(harness).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    let refused = result.event.refused_followup.as_ref().unwrap();
+    assert_eq!(refused.missing_right, Some(culprit_model::t!("view.page_holders.missing_right")));
+    runtime.finish(result.outcome).await;
+    runtime.follow_read().await;
+    let episode = task_episode(&runtime.fixture).await;
+    let refusal = super::support::missing_right();
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::Refused { refusal }));
+    assert!(episode.report.is_none());
+    assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
+    let before = runtime.native_calls();
+    assert!(!runtime.enroll().await);
+    assert_eq!(runtime.native_calls(), before);
 }

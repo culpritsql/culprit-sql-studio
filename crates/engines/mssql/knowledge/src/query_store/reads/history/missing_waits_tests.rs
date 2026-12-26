@@ -1,13 +1,17 @@
 //! An hour whose waits can't be read or added up keeps its runtime rows, and says at its end that the waits are missing.
 use super::fixture::{authority, native_platform, options, pressure};
 use super::{HistoryRead, HistorySelection};
-use crate::query_store::history::HistoryPage;
+use crate::query_store::fragment::QueryStoreFragment;
+use crate::query_store::history::{HistoryPage, HistoryRow};
 use crate::query_store::reads::{fixture::runtime_row, replicas};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
+use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey};
 use culprit_protocol::TelemetryStream::{self, QueryRuntime, QueryWaits};
-use culprit_protocol::{CollectionBudget, CollectionStop, wait_semantics::WaitCaptureState};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, IntervalRecording, PartlyRecorded, wait_semantics::WaitCaptureState,
+};
 
 type Reply = ReadResult<Vec<NativeRow>>;
 
@@ -16,7 +20,13 @@ fn hour(options: NativeRow) -> [Reply; 4] {
     let at = |hour: &str| Val::Text(format!("2020-01-01T{hour}:00:00Z"));
     [
         Ok(vec![options]),
-        Ok(vec![NativeRow::of(&[("id", Val::Int(1)), ("starts", at("06")), ("ends", at("07"))])]),
+        Ok(vec![NativeRow::of(&[
+            ("id", Val::Int(1)),
+            ("starts", at("06")),
+            ("ends", at("07")),
+            ("has_older", Val::Int(1)),
+            ("has_newer", Val::Int(1)),
+        ])]),
         Ok(vec![replicas::fixture::row(7, 2, None)]),
         Ok(vec![NativeRow::of(&[("plan_id", Val::Int(4))])]),
     ]
@@ -113,6 +123,41 @@ async fn runtime_rows_that_make_no_whole_count_end_the_read() {
 }
 
 #[tokio::test]
+async fn a_number_that_can_not_be_right_is_missing_in_its_row_and_nothing_else_of_the_hour_is() {
+    let wrong_time = [("avg_duration", Val::Float(-1.0)), ("plan_id", Val::Int(4)), ("execution_type", Val::Int(4))];
+    let wrong_wait = [("total_query_wait_time_ms", Val::Int(-1)), ("wait_category", Val::Int(4))];
+    let mut answers = page(vec![ran(1), replace(&ran(2), &wrong_time)]);
+    answers.extend(page(vec![waited(4, 5), replace(&waited(4, 5), &wrong_wait)]));
+    let mut read = described(options(5, true), 10, answers).await;
+    let HistoryPage::Page { records, .. } = read.read_page(QueryRuntime, None).await.unwrap() else { panic!() };
+    let average = |row: &HistoryRow, key: RuntimeMetricKey| {
+        let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryRuntime(row), .. } = row else { panic!() };
+        (row.executions.get(), row.metric(&key).unwrap().average)
+    };
+    let [whole, lacking] = records.as_slice() else { panic!("{} rows", records.len()) };
+    assert_eq!(average(whole, RuntimeMetricKey::Duration), (1, Some(3_000.0)));
+    assert_eq!(average(lacking, RuntimeMetricKey::Duration), (2, None));
+    assert_eq!(average(lacking, RuntimeMetricKey::CpuTime), (2, Some(1_500.0)));
+    let HistoryPage::Page { records, .. } = read.read_page(QueryWaits, None).await.unwrap() else { panic!() };
+    let totals = records.iter().map(|row| {
+        let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryWaits(row), .. } = row else { panic!() };
+        (row.total.clone(), row.average)
+    });
+    assert!(totals.eq([(Some(MeasurementValue::count(5)), Some(1.0)), (None, Some(1.0))]));
+}
+
+/// Without them, nobody knows what the other numbers of the row are about.
+#[tokio::test]
+async fn a_row_without_its_plan_its_outcome_or_its_runs_ends_the_read() {
+    for column in ["plan_id", "execution_type", "count_executions"] {
+        let row = replace(&ran(1), &[(column, Val::Int(-1))]);
+        let mut read = described(options(5, true), 10, page(vec![ran(1), row])).await;
+        let error = read.read_page(QueryRuntime, None).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{column}");
+    }
+}
+
+#[tokio::test]
 async fn the_end_of_a_read_calls_only_missing_waits_missing_and_still_shows_a_changed_setting() {
     let off = replace(&options(5, true), &[("wait_stats_capture_mode_desc", Val::Text("OFF".into()))]);
     let whole = vec![waited(4, 5)];
@@ -128,4 +173,25 @@ async fn the_end_of_a_read_calls_only_missing_waits_missing_and_still_shows_a_ch
         read.read_page(QueryWaits, None).await.unwrap();
         assert_eq!(at_the_end(&mut read).await, expected);
     }
+}
+
+/// It became full while the hour ran. Its borders are the usual ones, and nothing in its rows says so.
+#[tokio::test]
+async fn an_hour_in_which_query_store_became_full_isnt_whole() {
+    let full = [("actual_state_desc", Val::Text("READ_ONLY".into())), ("readonly_reason", Val::Int(65_536))];
+    let read = |options: NativeRow, newer: i64| async move {
+        let mut replies = vec![Ok(vec![native_platform(5)]), Ok(vec![authority(5)]), Ok(vec![pressure()])];
+        let [options, interval, rest @ ..] = hour(options);
+        let interval = replace(&interval.unwrap()[0], &[("has_newer", Val::Int(newer))]);
+        replies.extend([options, Ok(vec![interval])]);
+        replies.extend(rest);
+        let selection =
+            HistorySelection::new("2020-01-01T06:00:00Z", "2020-01-01T07:00:00Z", CollectionBudget::default()).unwrap();
+        let mut read = HistoryRead::new(FakeRead::new(replies), selection, "fixture.invalid".into(), 1433);
+        read.observe().await.unwrap().recording
+    };
+    let stopped = IntervalRecording::MaybePartly { because: PartlyRecorded::Stopped };
+    assert_eq!(read(replace(&options(5, true), &full), 0).await, stopped);
+    assert_eq!(read(replace(&options(5, true), &full), 1).await, IntervalRecording::Throughout, "a later hour");
+    assert_eq!(read(options(5, true), 0).await, IntervalRecording::Throughout);
 }

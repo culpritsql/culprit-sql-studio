@@ -11,4 +11,8 @@ observed_at: string,
 /**
  * Earliest native interval metadata still present. It does not establish that runtime or waits were retained.
  */
-metadata_from: string | null, intervals: Array<TelemetryInterval>, next_cursor: string | null, };
+metadata_from: string | null, 
+/**
+ * Whether the source records at the moment. `None` if it doesn't say.
+ */
+records: boolean | null, intervals: Array<TelemetryInterval>, next_cursor: string | null, };

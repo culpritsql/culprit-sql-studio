@@ -135,6 +135,12 @@ pub(crate) struct MeasuredRead {
 }
 
 impl MeasuredRead {
+    /// Lets the time of the read begin, as its first request does.
+    #[cfg(test)]
+    pub fn begin_time(&self) {
+        self.owner.time.end();
+    }
+
     pub(crate) async fn open(
         pool: Arc<Pool>,
         host: &str,
@@ -403,14 +409,14 @@ impl ReadSession {
             || self.acquiring
             || !self.cancellation_confirmed
             || !settled
-            || self.deadline <= Instant::now()
+            || self.time.remaining().is_zero()
             || self.queries >= self.budget.max_queries
         {
             return Err(invalid_data());
         }
         self.pool.ensure_available()?;
         self.budget = budget;
-        self.deadline = Instant::now() + Duration::from_millis(self.budget.total_timeout_ms.into());
+        self.time = culprit_read::ReadTime::new(&self.budget, self.pool.sessions.clone());
         self.queries = 0;
         self.metrics = crate::read_metrics::Metrics::with_grammar(self.pool.engine().grammar());
         self.native_work = super::session_work::SessionWork::default();

@@ -25,33 +25,47 @@ extern crate self as culprit_check_kit;
 pub use culprit_model::{Result, finding::Finding};
 
 pub mod acquisition;
+pub mod captured;
 pub mod connection_churn;
+pub mod counter_growth;
 pub mod counter_period;
 pub mod engine_policy;
 pub mod evidence;
+pub mod incident_limit;
 pub mod index_definition;
 pub mod index_filter;
 pub mod index_findings;
 pub mod index_remedy;
 pub mod lock_advice;
 pub mod maintenance;
+pub mod outlook;
+pub mod own_checks;
+pub mod own_conditions;
+pub mod own_incidents;
+pub mod own_reports;
+pub mod own_signals;
 pub mod plan_catalog;
 pub mod plan_rule_labels;
 pub mod plan_warnings;
 pub mod predicate_columns;
 pub mod preparation;
+pub mod presentation;
 pub mod query_health;
+pub mod recorded_statement;
 pub mod recorded_waits;
 pub mod replication;
 pub mod request_work;
 pub mod sections;
 pub mod settings;
 pub mod sql_lint;
+pub mod statement_changes;
 pub mod statement_handle;
+pub mod statement_report;
 pub mod statistics;
 pub mod storage;
 pub mod table_advice;
 pub mod wait_policy;
+pub mod who;
 pub mod work_comparison;
 pub mod worker_queue;
 pub mod workload_family;
@@ -65,11 +79,14 @@ mod wording;
 
 pub use check::{
     Applicability, Check, CheckDecl, CheckText, Decision, Diagnosis, Evidence, Findings, GradedSignal, ImpactEvidence,
-    MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases, first_few,
-    run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
+    Judges, MetricEvidence, MetricValue, SavedHours, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases,
+    first_few, run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
 };
 pub use check_list::{ListedCheck, SharedCheck};
-pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};
+pub use scan::{
+    CaptureModeRemedy, ConfigCase, Contributed, Contributions, DAYS_WITH_A_REPLACED_PLAN, DashboardSignal, PlansOfDay,
+    Scan,
+};
 pub use wording::{IndexTarget, Wording};
 
 #[cfg(any(test, feature = "test-support"))]

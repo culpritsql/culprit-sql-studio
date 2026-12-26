@@ -1,12 +1,12 @@
 //! Real Outbox/Fleet/CAS ownership over controlled native facts; no fixture qualifies production cost.
 
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{
     runtime::Runtime,
-    support::{Frame, Harness},
+    support::{Frame, Harness, unapproved_release},
 };
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use crate::capture_fixtures::query_compilation_evidence;
@@ -17,12 +17,12 @@ use crate::collector::outbox::DiagnosticInputState;
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_protocol::{
-    CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus, NativeReadContext, NativeSourceReadScope,
+    CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus, LocalResourceReadScope, NativeReadContext,
     SourcePartition,
 };
 use tokio_util::sync::CancellationToken;
 
-mod archive;
+pub(super) mod archive;
 mod failures;
 pub(super) mod log_rates;
 mod output_grants;
@@ -34,9 +34,9 @@ pub(super) mod temporary;
 mod transaction_metadata;
 pub(super) mod workers;
 
-pub(super) fn frame(focus: &SourceReadFocus, execution: &NativeSourceReadScope) -> Frame {
+pub(super) fn frame(focus: &SourceReadFocus, execution: &LocalResourceReadScope) -> Frame {
     let (_, records) = query_compilation_evidence();
-    let source = culprit_core::source_id::QUERY_COMPILATION;
+    let source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
     Frame {
         source: CollectionDescription {
             target: focus.target.clone(),
@@ -70,7 +70,7 @@ async fn fixture() -> Harness {
     fixture_with_fence(None).await
 }
 
-async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Harness {
+pub(super) async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Harness {
     let compiler = compiler_admission_investigation_fixture();
     let mut source = compiler.baseline_source;
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
@@ -102,7 +102,7 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
     receipt.recipe_id = history.id.clone();
     receipt.selector = history.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(
-        NativeSourceReadScope::from_context(&fixture.backend.activity.source.activity_read_context().unwrap())
+        LocalResourceReadScope::from_context(&fixture.backend.activity.source.activity_read_context().unwrap())
             .unwrap()
             .into(),
     );
@@ -137,13 +137,16 @@ async fn episode(runtime: &mut Runtime) -> DiagnosticEpisode {
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
         .find(|episode| {
-            matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
+            )
         })
         .unwrap()
 }
 
 #[tokio::test]
-async fn finite_native_history_question_preserves_gateway_answer_and_retains_one_control_capture_not_rows() {
+async fn the_compile_history_answers_beside_the_gateway_report_with_the_queries_it_returned() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
     let original = gateway_answer(&mut runtime).await;
     assert!(
@@ -166,7 +169,7 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
         .await
         .unwrap();
     assert_eq!(control.parent, capture);
-    assert!(control.rows.is_empty(), "history rows are not a diagnostic actor/result roster");
+    assert_eq!(control.rows.len(), 1, "the answer is made from the returned queries");
     assert_eq!(control.source.observation.snapshot().unwrap().records, 1);
     let context = control.source.snapshot_read_context().unwrap();
     assert_eq!(context.partition, SourcePartition::Target);
@@ -191,10 +194,13 @@ async fn finite_native_history_question_preserves_gateway_answer_and_retains_one
     assert_eq!(answered.report, original.report);
     assert_eq!(answered.analysis, original.analysis);
     assert_eq!(answered.first, original.first);
-    assert_eq!(
-        answered.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)),
-        Some(&capture)
-    );
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
+    assert_eq!(answered.source_read_capture(question), Some(&capture));
+    let SourceReadStageState::Answered { answer } = &answered.source_reads.get(question).unwrap().state else {
+        panic!("a stored compile history has to answer")
+    };
+    let SourceReadAnswer::Mssql(MssqlAnswer::RecentCompilations(answer)) = answer.as_ref() else { panic!() };
+    assert_eq!(answer.queries, 1);
     assert_eq!(
         runtime.fixture.outbox.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::Consumed

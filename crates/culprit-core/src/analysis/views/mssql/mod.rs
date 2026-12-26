@@ -55,8 +55,8 @@ pub mod request_memory;
 pub mod statement_grants;
 pub mod storage;
 #[cfg(test)]
-mod suspect_pages {
-    mod tests;
+pub(crate) mod suspect_pages {
+    pub(crate) mod tests;
 }
 pub mod table_catalog;
 #[cfg(test)]

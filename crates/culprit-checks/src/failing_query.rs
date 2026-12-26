@@ -10,6 +10,7 @@ use culprit_check_kit::{
         complete_workload, lock_advice, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
+    incident_limit::FailureLimit,
     lock_advice::CaptureWords,
     query_health::{ErrorAdvice, FailureSource, LockQuestion, NativeFailure, StatementError, per_execution},
     workload_finding::{number, statement_evidence, workload_at_least, workload_ran_phrase},
@@ -21,13 +22,11 @@ use culprit_model::{
     workload::{QueryCosts, QueryStat},
 };
 
-const MIN_UNFINISHED_RUNS: f64 = 5.0;
-const MIN_UNFINISHED_SHARE: f64 = 0.01;
-
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::FailingQuery,
         Category::Queries,
+        culprit_check_kit::who::FAILED_STATEMENT,
         &[Requirement::Query(QueryMeasure::Failures)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.failing_query.info.title"),
@@ -77,7 +76,7 @@ fn material_failures(query: &QueryStat) -> Option<(&QueryCosts, f64, f64)> {
     let costs = query.costs.as_ref()?;
     let unfinished = costs.unfinished()?;
     let rate = per_execution(unfinished, query.executions);
-    (unfinished >= MIN_UNFINISHED_RUNS && rate >= MIN_UNFINISHED_SHARE).then_some((costs, unfinished, rate))
+    FailureLimit::STATEMENT.is_reached_by(unfinished, query.executions).then_some((costs, unfinished, rate))
 }
 
 pub(crate) fn diagnoses_lock_timeout(source: Option<FailureSource>, profile: &Profile, query: &QueryStat) -> bool {
@@ -153,6 +152,7 @@ impl Diagnosis for FailureDiagnosis<'_> {
             let mut facts = culprit_model::finding::FindingFacts::default();
             facts.advice.diagnostic_cleanup = matches!(fix, FailingFix::CaptureErrors(_));
             facts.advice.running_totals_explained = !workload.is_windowed();
+            facts.query_had_the_trouble = true;
             let tense =
                 if query_stopped(workload, query, complete).is_some() { Tense::Historical } else { Tense::Current };
             decisions.push(Decision {

@@ -10,9 +10,12 @@ use crate::telemetry::streamed::tests::declared as streamed;
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::activity::reads::held::fixture::{details, waiter_row};
 use culprit_mssql_knowledge::{
-    activity::reads::held::telemetry::{
-        pages::{HolderRequest, WriterRequest},
-        resources::{GrantRequest, TaskSpaceRequest},
+    activity::reads::{
+        held::telemetry::{
+            pages::{HolderRequest, WriterRequest},
+            resources::{GrantRequest, TaskSpaceRequest},
+        },
+        optional_parts::{OptionalPart, RefusedParts},
     },
     capture_recipes::{self, DECLARED},
     request_work::compiler::{CompilerLookup, CompilerRead, reads::fixture as gateways},
@@ -27,12 +30,21 @@ mod census;
 mod compiler_admission;
 mod current_execution_profile;
 mod current_request_work;
+mod full_log;
 mod page_waits;
 mod readable_secondary_recovery;
 mod request_memory;
 pub(in crate::telemetry) mod server;
 mod task_space;
 mod worker_starvation;
+
+/// What a server can refuse of the statement that lists the sessions: nothing, one part, or both.
+const REFUSED: [&[OptionalPart]; 4] = [
+    &[],
+    &[OptionalPart::MemoryHint],
+    &[OptionalPart::Transactions],
+    &[OptionalPart::MemoryHint, OptionalPart::Transactions],
+];
 
 pub(in crate::telemetry) struct Captured {
     /// The server that the script plays.
@@ -45,13 +57,25 @@ pub(in crate::telemetry) struct Captured {
 async fn capture<D: HeldRequest>(
     read: &CaptureRead,
     request: D,
+    session: ScriptedSession,
+    sources: impl Fn(&D::Frame) -> Vec<String>,
+) -> Captured {
+    capture_sharing(&Arc::default(), read, request, session, sources).await
+}
+
+/// One of several captures over the same connection.
+async fn capture_sharing<D: HeldRequest>(
+    refused: &Arc<RefusedParts>,
+    read: &CaptureRead,
+    request: D,
     mut session: ScriptedSession,
     sources: impl Fn(&D::Frame) -> Vec<String>,
 ) -> Captured {
     let budget = crate::capture_budgets::after_setup(budget(read)).unwrap();
     session.query_limit = budget.max_queries;
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    let mut capture = HeldCapture::new(ActivityReader::new(session, options, HOST.into(), PORT), request);
+    let reader = ActivityReader::new(session, options, HOST.into(), PORT).sharing(refused.clone());
+    let mut capture = HeldCapture::new(reader, request);
     let frame = capture.observe().await.unwrap();
     assert!(capture.verify().await.unwrap());
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
@@ -95,11 +119,13 @@ async fn compiler_lookup(server: Server, shared: bool) -> CompilerLookup {
             observed_at: &read.observed_from,
             actor: &original.key,
             statement_identity: original.statement_identity.as_ref(),
+            code: original.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
         epoch: read.partition.native_epoch().unwrap().to_owned(),
         query_hash: original.query_hash.clone(),
         shared: if shared { Some(instance(server).await) } else { None },
+        ran: None,
     }
 }
 
@@ -109,6 +135,13 @@ async fn held(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>)
     for &server in Server::admitted_by(read.sql.admission) {
         captured.extend(script(server).await);
     }
+    captured
+}
+
+/// The oldest version gets a statement of its own from the poll.
+async fn held_since_2012(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>) -> Vec<Captured> {
+    let mut captured = held(read, &script).await;
+    captured.extend(script(Server::Boxed(11)).await);
     captured
 }
 
@@ -126,8 +159,26 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::ColumnstoreRowgroups => frozen::objects::columnstore(read).await,
         Reader::FullTextPopulations => frozen::objects::full_text(read).await,
         Reader::TableMemory => frozen::objects::table_memory(read).await,
-        Reader::Blocking => held(read, async |server| vec![blocking::script(read, server).await]).await,
-        Reader::Census => held(read, async |server| vec![census::script(read, server, shared).await]).await,
+        Reader::Blocking => {
+            held(read, async |server| {
+                let mut captured = Vec::new();
+                for lacks in REFUSED {
+                    captured.push(blocking::script(read, server, lacks).await);
+                }
+                captured
+            })
+            .await
+        }
+        Reader::Census => {
+            held_since_2012(read, async |server| {
+                let mut captured = Vec::new();
+                for lacks in REFUSED {
+                    captured.push(census::script(read, server, shared, lacks, &Arc::default()).await);
+                }
+                captured
+            })
+            .await
+        }
         Reader::Cleanup => frozen::cleanup(read).await,
         Reader::Deadlocks => history::deadlocks(read, shared).await,
         Reader::ManagedInstanceHistory => resources::managed_instance(read).await,
@@ -140,7 +191,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
             held(read, async |server| {
                 let answers: Vec<Answer> = vec![
                     (&["sys.dm_exec_query_optimizer_memory_gateways"], vec![gateways::row()]),
-                    (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+                    (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
                     (&["sys.dm_exec_requests"], vec![server.reports(&waiter_row())]),
                 ];
                 let lookup = compiler_lookup(server, shared).await;

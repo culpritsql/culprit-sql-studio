@@ -9,6 +9,8 @@ pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
 #[cfg(not(culprit_browser_catalog))]
+pub mod cause;
+#[cfg(not(culprit_browser_catalog))]
 pub mod check_evidence;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
@@ -17,6 +19,7 @@ mod client_name;
 pub mod cloud;
 pub mod cloud_provider;
 pub mod connection_security;
+mod original_digest;
 // The standalone plan package omits native capture and report presentation.
 pub mod counter_rates;
 #[cfg(not(culprit_browser_catalog))]
@@ -43,12 +46,17 @@ pub mod ids;
 pub mod index_state;
 #[cfg(not(culprit_browser_catalog))]
 pub mod interactive;
+#[cfg(not(culprit_browser_catalog))]
+pub mod ledger;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
 mod named_fields;
 pub mod native_counters;
 pub mod native_failures;
+#[cfg(not(culprit_browser_catalog))]
+pub mod outlook;
+pub mod own_facts;
 #[cfg(not(culprit_browser_catalog))]
 pub mod period;
 pub mod plan;
@@ -72,6 +80,8 @@ pub mod refinement;
 #[cfg(not(culprit_browser_catalog))]
 pub mod replication;
 #[cfg(not(culprit_browser_catalog))]
+pub mod request_code;
+#[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
 #[cfg(not(culprit_browser_catalog))]
@@ -81,6 +91,7 @@ mod secret;
 pub mod sections;
 pub mod serialization;
 pub mod server;
+pub mod server_address;
 #[cfg(not(culprit_browser_catalog))]
 pub use sections::*;
 #[cfg(not(culprit_browser_catalog))]
@@ -106,6 +117,7 @@ pub mod time;
 mod ts_exports;
 #[cfg(not(culprit_browser_catalog))]
 pub mod wait_categories;
+#[cfg(not(culprit_browser_catalog))]
 pub mod wait_resources;
 #[cfg(not(culprit_browser_catalog))]
 pub mod waits;
@@ -145,7 +157,10 @@ pub use client_name::{ClientName, hide_secrets, without_secrets};
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
-pub use coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, StateSourceCoverage};
+pub use coverage::{
+    Bounded, CollectorNote, Coverage, MissingRight, Source, SourceFailure, SourceOutcome, SourceState,
+    StateSourceCoverage, UnplacedAnswer,
+};
 pub use dialect::*;
 pub use engine::{Engine, EngineId};
 #[cfg(not(culprit_browser_catalog))]
@@ -170,6 +185,7 @@ pub use ids::{CheckId, FindingId, MetricKey, SourceId, StoreKind};
 pub use index_state::IndexState;
 pub use live_values::*;
 pub use measurement::MeasurementScope;
+pub use original_digest::OriginalDigest;
 pub use plan::Deadlock;
 #[cfg(culprit_browser_catalog)]
 pub use plan::deadlock;

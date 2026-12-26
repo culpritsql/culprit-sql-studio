@@ -184,7 +184,6 @@ cpu: -"#,
 
 #[test]
 fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
-    use culprit_core::source_id;
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         message,
@@ -201,13 +200,16 @@ fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
         (Some(message!("provider.mssql.capability.query_store_options")), "Query Store options could not be read."),
         (None, "Query Store options could not be read."),
     ] {
-        s.sources = [source_id::QUERY_STORE, source_id::QUERY_STORE_SETTINGS]
-            .map(|source| SourceOutcome {
-                source: culprit_model::SourceId::parse(source).unwrap(),
-                state: SourceState::Unavailable,
-                reason: reason.clone().map(Into::into),
-            })
-            .into();
+        s.sources = [
+            culprit_mssql::read_sources::query_store::QUERY_STORE.id,
+            culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id,
+        ]
+        .map(|source| SourceOutcome {
+            source: culprit_model::SourceId::parse(source).unwrap(),
+            state: SourceState::Unavailable,
+            reason: reason.clone().map(Into::into),
+        })
+        .into();
         let saved = serde_json::to_string(&s).unwrap();
         let report = observations(&serde_json::from_str(&saved).unwrap()).unwrap();
         assert_eq!(
@@ -222,7 +224,6 @@ fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
 
 #[test]
 fn sql_server_totals_require_observed_capture_off_before_giving_configuration_advice() {
-    use culprit_core::source_id;
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         message,
@@ -246,8 +247,10 @@ fn sql_server_totals_require_observed_capture_off_before_giving_configuration_ad
             ),
         ] {
             s.sources = vec![SourceOutcome {
-                source: culprit_model::SourceId::parse(source_id::QUERY_STORE_SETTINGS)
-                    .expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(
+                    culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id,
+                )
+                .expect("a valid source identifier"),
                 state,
                 reason: reason.map(Into::into),
             }];
@@ -262,7 +265,6 @@ fn sql_server_totals_require_observed_capture_off_before_giving_configuration_ad
 
 #[test]
 fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
-    use culprit_core::source_id;
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         message,
@@ -273,7 +275,8 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
     set(&mut s, "query_store_options.actual_state_desc", "READ_WRITE");
     set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "ON");
     s.sources = vec![SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::QUERY_STORE_SETTINGS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];

@@ -2,12 +2,12 @@
 #[cfg(test)]
 use super::ExportedRecord;
 use super::{
-    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope, SourceReadFocus,
-    TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
+    ActivityWait, CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope,
+    SourceReadFocus, TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
 };
-use culprit_model::Counter;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::plan::{DefinitionPayload, NodeKind, PayloadUnavailable, digest};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, NativeActivityIdentity};
 use culprit_mssql::request_work::{
     execution_profile::{
         MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
@@ -21,6 +21,7 @@ use culprit_mssql::{
         mssql_request_statement_identity,
     },
 };
+use culprit_protocol::ActivityWaitOwner;
 const SQL: &str = "SELECT r.id FROM @Rows r";
 const HEADER: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
 const DECLARE: &str = "DECLARE @Rows TABLE(id int); ";
@@ -70,7 +71,8 @@ impl ExecutionRelationalCase {
         }
     }
 }
-pub fn current_execution_profile_relational_fixture(case: ExecutionRelationalCase) -> ExecutionProfileFixture {
+/// The poll, whose one request has read all rows of its parameter.
+fn poll(case: ExecutionRelationalCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (source, mut rows) = basis_with_exchange_wait(None);
     let TelemetryRecord::Activity(original) = &mut rows[0] else { panic!() };
@@ -82,9 +84,48 @@ pub fn current_execution_profile_relational_fixture(case: ExecutionRelationalCas
         mssql_request_statement_identity("AABB", (case.prefix().encode_utf16().count() * 2).try_into().unwrap(), -1, 7)
             .unwrap(),
     );
-    fixture_from_basis((source, rows), |focus, execution| {
+    (source, rows)
+}
+pub fn current_execution_profile_relational_fixture(case: ExecutionRelationalCase) -> ExecutionProfileFixture {
+    fixture_from_basis(poll(case), |focus, execution| {
         current_execution_profile_relational_result(focus, execution, case)
     })
+}
+/// The request also waits for a lock of this session, which has an open transaction and runs nothing.
+pub fn behind_an_open_transaction(case: ExecutionRelationalCase) -> (ExecutionProfileFixture, TelemetryRecord) {
+    let (source, mut rows) = poll(case);
+    let TelemetryRecord::Activity(waiter) = &mut rows[0] else { panic!() };
+    let mut idle = waiter.clone();
+    idle.key = ActivityKey {
+        session: NativeActivityIdentity { id: "61".into(), generation: "2020-01-01T10:00:00".into() },
+        request: None,
+        transaction: Some("2020-01-01T11:57:00".into()),
+    };
+    (idle.idle, idle.state) = (true, "sleeping".into());
+    idle.scope = ActivityScopeBasis::TransactionDatabase;
+    (idle.open_transactions, idle.transaction_age_ms) = (Some(1), Some(Counter::new(180_000)));
+    (idle.elapsed_ms, idle.request_counters, idle.command) = (None, None, None);
+    (idle.query_hash, idle.statement_identity, idle.session_context) = (None, None, None);
+    idle.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    (idle.wait, idle.waiting_on_lock) = (None, Some(false));
+    assert!(idle.is_valid());
+    waiter.waiting_on_lock = Some(true);
+    waiter.wait = Some(ActivityWait {
+        class: None,
+        identified_resources: vec![],
+        native_type: Some("LCK_M_S".into()),
+        elapsed_ms: Some(Counter::new(3_000)),
+        owners: vec![ActivityWaitOwner::Session {
+            id: idle.key.session.id.clone(),
+            generation: Some(idle.key.session.generation.clone()),
+        }],
+        resources: None,
+    });
+    assert!(waiter.is_valid());
+    let fixture = fixture_from_basis((source, rows), |focus, execution| {
+        current_execution_profile_relational_result(focus, execution, case)
+    });
+    (fixture, TelemetryRecord::Activity(idle))
 }
 pub fn current_execution_profile_relational_result(
     focus: &SourceReadFocus,
@@ -197,7 +238,7 @@ pub fn current_execution_profile_relational_result(
     }
     *limited = matches!(case, ExecutionRelationalCase::Limited | ExecutionRelationalCase::LightweightLimited);
     *operators = MssqlExecutionOperators::Observed {
-        context: context.clone(),
+        context: Some(context.clone()),
         plan_sha256: sha256.as_str().to_owned(),
         nodes: vec![MssqlExecutionOperator {
             node_id: 0,
@@ -224,9 +265,9 @@ pub fn current_execution_profile_relational_result(
             table_parameters: [("@Rows".into(), vec!["dbo".into(), "RowsType".into()])].into(),
         }),
         statement_utf16_bytes: (SQL.encode_utf16().count() * 2).to_string(),
-        statement_native_sha256: digest(SQL.as_bytes()),
+        statement_native_sha256: digest(SQL.as_bytes()).into(),
         plan_utf16_bytes: (xml.encode_utf16().count() * 2).to_string(),
-        plan_native_sha256: digest(xml.as_bytes()),
+        plan_native_sha256: digest(xml.as_bytes()).into(),
         proof: None,
     };
     if !unknown {
@@ -256,7 +297,7 @@ pub fn current_execution_profile_relational_result(
         }
     }
     row.key = point.key().unwrap();
-    assert!(culprit_core::telemetry::execution_profile_fits_source(point, &source));
+    crate::capture_fixtures::assert_saves(&source, &rows[0]);
     (source, rows)
 }
 
@@ -284,7 +325,6 @@ mod tests {
             else {
                 panic!()
             };
-            assert!(culprit_core::telemetry::execution_profile_fits_source(point, &fixture.source));
             assert_eq!(CurrentExecutionProfileEvidence::from_point(point).unwrap(), fixture.answer.evidence);
             let read: ExportedRecord = serde_json::from_slice(&serde_json::to_vec(&fixture.row).unwrap()).unwrap();
             assert_eq!(read, fixture.row);

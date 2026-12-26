@@ -1,6 +1,8 @@
 use super::*;
 use crate::reads::testing::Read;
 
+use culprit_model::coverage::{SourceState, source_outcome};
+
 mod replica_status;
 
 fn index(table: &str, name: &str) -> Rec {
@@ -46,6 +48,107 @@ fn dictionary_row(name: &str) -> Rec {
 
 fn warning_count(warnings: u64) -> Rec {
     Rec::from_values(vec![("warnings", warnings.into())])
+}
+
+fn innodb_gap(coverage: Coverage) -> (SourceState, Option<String>) {
+    let outcomes = coverage.outcomes();
+    let outcome = source_outcome(&outcomes, sources::INNODB_STATISTICS.name).unwrap();
+    (outcome.state, outcome.reason_text().map(str::to_owned))
+}
+
+fn table_row(name: &str) -> Rec {
+    let mut row = vec![("name", name.into()), ("engine", "InnoDB".into()), ("has_pk", "1".into())];
+    row.extend(["row_estimate", "data_bytes", "index_bytes"].map(|column| (column, Value::Null)));
+    Rec::from_values(row)
+}
+
+fn table(name: &str) -> TableStat {
+    let rows = vec![Ok(vec![table_row(name)]), Ok(vec![]), Ok(vec![])];
+    let mut tables =
+        crate::reads::testing::complete(super::tables(&mut Read::with(rows), "shop", &mut Coverage::default()));
+    tables.as_mut().unwrap().pop().unwrap()
+}
+
+#[test]
+fn a_table_without_its_counters_says_which_of_them_could_not_be_read() {
+    let listed = || Ok(vec![table_row("orders")]);
+    let writes = || {
+        let counters = [("name", "orders".into()), ("inserts", 5u64.into()), ("updates", 6u64.into())];
+        Ok(vec![Rec::from_values([counters.to_vec(), vec![("deletes", 7u64.into())]].concat())])
+    };
+    let scanned = || Ok(vec![Rec::from_values(vec![("name", "orders".into()), ("read_rows", 900u64.into())])]);
+    let refused = || Err(CollectionStop::TimedOut.error());
+    for (io, scans, unread) in [
+        (writes(), scanned(), None),
+        (refused(), scanned(), Some(sources::TABLE_WRITES)),
+        (writes(), refused(), Some(sources::FULL_SCANS)),
+    ] {
+        let mut coverage = Coverage::default();
+        let mut read = Read::with(vec![listed(), io, scans]);
+        let tables = crate::reads::testing::complete(tables(&mut read, "shop", &mut coverage)).unwrap();
+        let [table] = tables.as_slice() else { panic!("the table is listed without its counters too") };
+        let unread = unread.map(|source| source.name);
+        assert_eq!(table.inserts, (unread != Some(sources::TABLE_WRITES.name)).then_some(5.0));
+        assert_eq!(table.seq_rows_read, (unread != Some(sources::FULL_SCANS.name)).then_some(900.0));
+        for source in [sources::TABLE_WRITES, sources::FULL_SCANS] {
+            let state = source_outcome(&coverage.outcomes(), source.name).unwrap().state;
+            let expected = if unread == Some(source.name) { SourceState::Unavailable } else { SourceState::Collected };
+            assert_eq!(state, expected, "{}", source.name);
+        }
+    }
+}
+
+#[test]
+fn innodb_statistics_that_could_not_be_read_are_a_gap() {
+    let refused = || Err(CollectionStop::TimedOut.error());
+    let leaves = || Ok(vec![leaf("orders", None, None, "orders")]);
+    let analyzed =
+        || Ok(vec![Rec::from_values(vec![("name", "orders".into()), ("analyzed", "2026-03-04T12:00:00Z".into())])]);
+    let page = || Ok(vec![Rec::from_values(vec![("page", 4096u64.into())])]);
+    let pages = || Ok(vec![size("orders", "PRIMARY", 3)]);
+    for (replies, state, reason, last_analyze, bytes) in [
+        (vec![leaves(), analyzed(), page(), pages()], SourceState::Collected, None, true, Some(12_288.0)),
+        (vec![refused()], SourceState::Unavailable, Some(""), false, None),
+        (
+            vec![leaves(), refused(), page(), pages()],
+            SourceState::Partial,
+            Some("when each table was last analyzed"),
+            false,
+            Some(12_288.0),
+        ),
+        (vec![leaves(), analyzed(), refused()], SourceState::Partial, Some("the size of each index"), true, None),
+    ] {
+        crate::reads::testing::complete(async {
+            let probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
+            let mut catalog = Read::with(vec![Ok(vec![index("orders", "PRIMARY")]), Ok(vec![]), Ok(vec![])]);
+            let (mut indexes, _) = indexes(&mut catalog, "shop", &probe).await.unwrap();
+            let mut tables = [table("orders")];
+            let mut read = Read::with(replies);
+            let mut coverage = Coverage::default();
+            measure_innodb_catalog(&mut read, &probe, &mut tables, &mut indexes, &mut coverage).await;
+            assert!(read.replies.is_empty());
+            let (found, said) = innodb_gap(coverage);
+            assert_eq!(found, state);
+            assert_eq!(said.is_some(), reason.is_some());
+            assert!(said.unwrap_or_default().contains(reason.unwrap_or_default()));
+            assert_eq!(tables[0].last_analyze.is_some(), last_analyze);
+            assert_eq!(indexes[0].size_bytes, bytes);
+        });
+    }
+}
+
+#[test]
+fn innodb_statistics_need_the_connection_and_something_to_measure() {
+    let probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
+    let mut read = Read::with(vec![]);
+    read.generation = None;
+    let mut coverage = Coverage::default();
+    crate::reads::testing::complete(measure_innodb_catalog(&mut read, &probe, &mut [], &mut [], &mut coverage));
+    assert!(coverage.outcomes().is_empty());
+    let mut tables = [table("orders")];
+    crate::reads::testing::complete(measure_innodb_catalog(&mut read, &probe, &mut tables, &mut [], &mut coverage));
+    assert!(read.queries.is_empty());
+    assert_eq!(innodb_gap(coverage).0, SourceState::Unavailable);
 }
 
 #[test]
@@ -147,7 +250,9 @@ fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
             ]),
         ]);
         let (mut observed, note) = indexes(&mut read, "shop", &probe).await.unwrap();
-        measure_innodb_catalog(&mut read, &probe, &mut [], &mut observed).await;
+        let mut coverage = Coverage::default();
+        measure_innodb_catalog(&mut read, &probe, &mut [], &mut observed, &mut coverage).await;
+        assert_eq!(innodb_gap(coverage), (SourceState::Collected, None));
         assert!(note.is_none());
         assert_eq!(observed.len(), 7);
         let metrics = |table, name| {
@@ -185,7 +290,7 @@ fn visible_literal_cannot_use_the_global_stats_key_of_a_dictionary_partition() {
             ]),
             Ok(vec![warning_count(0)]),
         ]);
-        let (_, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        let (_, mut keys) = innodb_keys(&mut read, &probe, &mut Coverage::default()).await.unwrap().unwrap();
         keys.record(literal, "PRIMARY", Some(3));
         keys.record("orders", "PRIMARY", Some(7));
         assert_eq!(keys.unpartitioned_table(literal), None);
@@ -236,7 +341,11 @@ fn a_missing_or_incomplete_dictionary_keeps_only_proven_plain_keys() {
                 ]),
             );
             let mut read = Read::with(replies);
-            let (_, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+            let mut coverage = Coverage::default();
+            let (_, keys) = innodb_keys(&mut read, &probe, &mut coverage).await.unwrap().unwrap();
+            let (state, reason) = innodb_gap(coverage);
+            assert_eq!(state, SourceState::Partial);
+            assert!(reason.unwrap().contains("InnoDB's names of partitions"));
             assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
             assert!(read.queries[1].0.contains("information_schema.INNODB_SYS_TABLES"));
             assert!(read.replies.is_empty());
@@ -249,7 +358,7 @@ fn a_plain_catalog_needs_no_dictionary_round_trip() {
     crate::reads::testing::complete(async {
         let mut read = Read::with(vec![Ok(vec![leaf("Orders", None, None, "orders")])]);
         let probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
-        let (_, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        let (_, keys) = innodb_keys(&mut read, &probe, &mut Coverage::default()).await.unwrap().unwrap();
         assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
         assert_eq!(keys.unpartitioned_table("orders"), Some("Orders"));
         assert_eq!(read.queries.len(), 1);
@@ -275,7 +384,7 @@ fn a_unicode_schema_preserves_plain_statistics_with_or_without_partitioned_table
                 replies.push(Err(crate::reads::native::invalid()));
             }
             let mut read = Read::with(replies);
-            let (schema, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+            let (schema, mut keys) = innodb_keys(&mut read, &probe, &mut Coverage::default()).await.unwrap().unwrap();
             assert_eq!(schema, probe.database);
             assert_eq!(read.queries.len(), if partitioned { 2 } else { 1 });
             assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
@@ -306,7 +415,7 @@ fn unicode_and_device_names_keep_independent_partition_sizes_and_reject_a_litera
         let names = ["aux@@@", "caf@0p", "events#P#aux@@@", "events#P#caf@0p", "jobs#P#aux@@@", "jobs@0023P@0023aux"];
         let dictionary = names.into_iter().map(|name| dictionary_row(&format!("caf@0p/{name}"))).collect();
         let mut read = Read::with(vec![Ok(rows), Ok(dictionary), Ok(vec![warning_count(0)])]);
-        let (schema, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        let (schema, mut keys) = innodb_keys(&mut read, &probe, &mut Coverage::default()).await.unwrap().unwrap();
         assert_eq!(schema, "café");
         assert_eq!(read.queries[1].1, [Value::from("caf@0p")]);
         for (key, pages) in [("aux", 2), ("café", 7), ("events#P#aux", 3), ("events#P#café", 5), ("jobs#P#aux", 13)] {
@@ -332,7 +441,7 @@ fn dictionary_uses_the_physical_namespace_but_statistics_use_the_decoded_schema(
             Ok(vec![dictionary_row("case@002dshop/events#P#EaSt#SP#Sub")]),
             Ok(vec![warning_count(0)]),
         ]);
-        let (schema, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        let (schema, keys) = innodb_keys(&mut read, &probe, &mut Coverage::default()).await.unwrap().unwrap();
         assert_eq!(read.queries[0].1, [Value::from("Case-Shop")]);
         assert_eq!(read.queries[1].1, [Value::from("case@002dshop")]);
         assert_eq!(schema, "case-shop");

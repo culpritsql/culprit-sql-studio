@@ -1,4 +1,4 @@
-use super::{case, owner, specification};
+use super::{LOCK_WAITED_MS, case, owner, specification};
 use crate::{
     connect::Connector,
     rows::{quote_ident, tagged},
@@ -347,18 +347,7 @@ impl MaintenanceFixture {
     pub async fn wait_for_writer(&mut self) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         loop {
-            case::require_active(&self.cancellation).unwrap();
-            assert!(self.phase_observations < MAX_PHASE_OBSERVATIONS);
-            self.phase_observations += 1;
-            self.fixture_queries += 1;
-            assert!(!self.admin_in_flight && !self.actor_control_unconfirmed);
-            self.admin_in_flight = true;
-            let result = tokio::time::timeout(CONTROL_TIMEOUT, self.admin.as_ref().unwrap().query_opt(
-                &tagged("SELECT phase,current_locker_pid FROM pg_catalog.pg_stat_progress_create_index WHERE pid=$1 AND datid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())"),
-                &[&self.builder_pid],
-            )).await;
-            let row = result.expect("owned fixture phase deadline").expect("owned fixture phase observation");
-            self.admin_in_flight = false;
+            let row = self.observe_builder("SELECT phase,current_locker_pid FROM pg_catalog.pg_stat_progress_create_index WHERE pid=$1 AND datid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())").await;
             if row.is_some_and(|row| {
                 row.get::<_, String>(0) == "waiting for writers before build"
                     && row.get::<_, i64>(1) == i64::from(self.holder_pid)
@@ -371,6 +360,33 @@ impl MaintenanceFixture {
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+    }
+
+    /// Returns once the server itself shows that the index has waited for this long.
+    pub async fn wait_until_blocked_for(&mut self, limit: Duration) {
+        loop {
+            let waited = self.observe_builder(LOCK_WAITED_MS).await.and_then(|row| row.get(0));
+            let Some(left) = case::left_of(limit, waited) else { return };
+            tokio::time::sleep(left).await;
+        }
+    }
+
+    /// One question about the session that builds the index, whose process ID is `$1`.
+    async fn observe_builder(&mut self, sql: &str) -> Option<tokio_postgres::Row> {
+        case::require_active(&self.cancellation).unwrap();
+        assert!(self.phase_observations < MAX_PHASE_OBSERVATIONS);
+        self.phase_observations += 1;
+        self.fixture_queries += 1;
+        assert!(!self.admin_in_flight && !self.actor_control_unconfirmed);
+        self.admin_in_flight = true;
+        let result = tokio::time::timeout(
+            CONTROL_TIMEOUT,
+            self.admin.as_ref().unwrap().query_opt(&tagged(sql), &[&self.builder_pid]),
+        )
+        .await;
+        let row = result.expect("owned fixture phase deadline").expect("owned fixture phase observation");
+        self.admin_in_flight = false;
+        row
     }
 
     async fn release(&mut self) -> bool {

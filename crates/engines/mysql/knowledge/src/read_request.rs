@@ -1,7 +1,9 @@
 //! The kinds of native read, what one row of the read table says, and the host-admitted request for a read.
 
 use crate::{
-    blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, reads::capture::recipes::Server,
+    blocking_capture::BlockingDetail,
+    paged_capture::MysqlSnapshotKind,
+    reads::capture::{profile::Releases, recipes::Server},
     resource_discovery::InstanceRead,
 };
 use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
@@ -42,15 +44,17 @@ pub struct ReadDeclaration {
     pub version: u32,
     pub purpose: culprit_protocol::RecipePurpose,
     pub kind: ReadKind,
-    /// Whether the built-in safety policy signs the statements of this read.
-    pub guarded: bool,
+    /// The releases on which the built-in safety policy covers this read. It signs the statements of each of them.
+    pub approved: Releases,
     pub(crate) limit: fn(&CollectionBudget) -> CollectionBudget,
+    /// What the login needs. A refusal names it.
+    pub rights: &'static [culprit_model::error::DeclaredRight],
     pub(crate) statements: fn(&Self, Server<'_>) -> Result<Vec<String>>,
 }
 
 impl ReadDeclaration {
     pub fn is_profiled_baseline(&self) -> bool {
-        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.guarded
+        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.is_guarded()
     }
 
     /// The largest budget that a host can register for this read.
@@ -107,8 +111,9 @@ impl CaptureSelection {
         Ok(())
     }
 
-    pub fn permits_profile(&self) -> bool {
-        self.kind().declared().guarded
+    /// The releases that a built-in profile may read this on. None if no profile covers it.
+    pub fn approved(&self) -> Releases {
+        self.kind().declared().approved
     }
 
     fn kind(&self) -> ReadKind {
@@ -158,7 +163,7 @@ impl BlockingRequest {
         }
     }
 
-    fn kind(&self) -> ReadKind {
+    pub(crate) fn kind(&self) -> ReadKind {
         match self.detail() {
             BlockingDetail::Blocking => ReadKind::Blocking,
             BlockingDetail::MetadataLocks => ReadKind::MetadataLocks,

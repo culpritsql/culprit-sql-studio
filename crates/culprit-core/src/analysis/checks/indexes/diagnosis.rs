@@ -33,24 +33,18 @@ pub(crate) fn catalog_review<'a>(
     )
 }
 
-pub(crate) fn counter_reading(
+pub(crate) fn index_usage_reading(
     snapshot: &Snapshot,
     access: EngineAccess,
 ) -> culprit_check_kit::counter_period::CounterWindow {
-    culprit_check_kit::counter_period::CounterWindow::observed(
+    let window = culprit_check_kit::counter_period::CounterWindow::observed(
         &snapshot.server,
         snapshot.workload.as_ref(),
         snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
         &snapshot.taken_at,
         access.profile(),
-    )
-}
-
-pub(crate) fn index_usage_reading(
-    snapshot: &Snapshot,
-    access: EngineAccess,
-) -> culprit_check_kit::counter_period::CounterWindow {
-    counter_reading(snapshot, access).of_index_usage(usage(snapshot, access.profile()).watched_days)
+    );
+    window.of_index_usage(usage(snapshot, access.profile()).watched_days)
 }
 
 pub(crate) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
@@ -255,29 +249,6 @@ mod tests {
     }
 
     #[test]
-    fn optimizer_advice_rejects_reordered_statements_even_when_the_scan_id_matches() {
-        let snapshot: Snapshot =
-            serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
-        let roster = culprit_portable_roster::builtin_roster();
-        let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
-        let contributions = Contributions::default();
-        let scan = inputs.scan(&contributions).unwrap();
-        let catalog = admitted_catalog(resolved, &scan).unwrap();
-        assert!(crate::analysis::checks::mssql::optimizer_inputs(resolved, catalog.clone()).is_ok());
-
-        let mut reordered = snapshot.clone();
-        let queries = &mut reordered.workload.as_mut().unwrap().queries;
-        assert_ne!(queries[0].id, queries[1].id);
-        queries.swap(0, 1);
-        let reordered = crate::ResolvedSnapshot::resolve(&reordered, &roster).unwrap();
-        assert!(
-            crate::analysis::checks::mssql::optimizer_inputs(reordered, catalog).is_err(),
-            "the current scan alone cannot authorize an ordinal join to another statement"
-        );
-    }
-
-    #[test]
     fn index_diagnoses_use_only_their_paired_scan_and_match_registered_checks() {
         let fixture = include_str!("../../../../../../fixtures/mssql-demo.json");
         let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
@@ -320,13 +291,11 @@ mod tests {
         let unused = indexes::unused_index::bind_unused(resolved, scans).unwrap();
         let foreign_key = indexes::unindexed_fk::bind_foreign_keys(resolved, admitted.clone());
         let full_scans = culprit_checks::indexes::scan_heavy::ScanHeavyCheck::bind(scans);
-        let missing = culprit_mssql::optimizer_index_check::OptimizerIndexes::bind(
-            crate::analysis::checks::mssql::optimizer_inputs(resolved, admitted.clone()).unwrap(),
-            resolved.server(),
-            resolved.policies(),
-        );
+        let context = crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap();
+        let own = crate::analysis::checks::own::bound(&context).unwrap();
+        let missing = &*own[0];
         let catalog: [&dyn kit::Check; 8] =
-            [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, &missing];
+            [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, missing];
         for check in catalog {
             if scan.runs(check.declaration()) {
                 assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);

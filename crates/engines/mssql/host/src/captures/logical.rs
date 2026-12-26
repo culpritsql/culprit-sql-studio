@@ -1,0 +1,83 @@
+//! Bind a logical database stream to its originally admitted dataset or source question.
+
+use super::{EngineFact, MssqlFact, bind_query_compilation};
+use culprit_core::telemetry::NativeDataset;
+use culprit_core::{
+    Observation,
+    read_adapter::{PageBinding, SnapshotRecord},
+    telemetry::*,
+};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::{
+    row::invalid_data,
+    source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow, RecordedQuery},
+};
+
+pub(crate) struct LogicalBinding {
+    read: LogicalRead,
+    focus_key: Option<String>,
+}
+impl LogicalBinding {
+    pub fn admit(request: &CollectionRequest, read: LogicalRead) -> Result<(Self, Option<LogicalFocus>)> {
+        request.validate()?;
+        request.subject.require_database()?;
+        if request.selection
+            == CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(read.dataset())))
+        {
+            return Ok((Self { read, focus_key: None }, None));
+        }
+        let (focus, owner) = request.selection.local_read(SourceReadQuestion::Mssql(read.question()))?;
+        let query = match &focus.prerequisite {
+            SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query, query_ids }) => {
+                Some(RecordedQuery { id: query.query_id.clone(), query_ids: query_ids.clone() })
+            }
+            _ => None,
+        };
+        Ok((Self { read, focus_key: Some(focus.key()?) }, Some(LogicalFocus { owner: owner.clone(), query })))
+    }
+}
+impl PageBinding<BuiltinCaptureFiles, LogicalHeader, LogicalRow> for LogicalBinding {
+    fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
+        self.focus_key.is_some() && question == SourceReadQuestion::Mssql(self.read.question())
+    }
+    fn description(&self, header: &LogicalHeader) -> Result<CollectionDescription> {
+        if header.read != self.read {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let snapshot = PagedSnapshotDescription {
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(self.read.dataset())),
+            observed_from: header.observed_from.clone(),
+            sources: vec![self.read.source().into()],
+        };
+        let observation = match (&self.focus_key, &header.execution) {
+            (Some(key), Some(context)) => SourceObservation::paged_source_read(
+                snapshot,
+                SourceReadQuestion::Mssql(self.read.question()),
+                key.clone(),
+                Box::new(context.clone()),
+            ),
+            (None, None) => SourceObservation::paged(snapshot),
+            _ => return Err(invalid_data()),
+        };
+        Ok(CollectionDescription::of_read(
+            header.target.clone(),
+            header.partition.clone(),
+            self.read.name(),
+            observation,
+        ))
+    }
+    fn record(&self, row: LogicalRow, _: &LogicalHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
+        let source = self.read.source();
+        let record = match (self.read, row) {
+            (LogicalRead::QueryCompilation, LogicalRow::Compilation(point)) => bind_query_compilation(*point)?,
+            (LogicalRead::HyperscaleLogComponents, LogicalRow::LogComponent(point)) => Observation::engine_sample(
+                source,
+                point.key()?,
+                EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(point)),
+            ),
+            _ => return Err(invalid_data()),
+        };
+        Ok(SnapshotRecord { source: source.into(), record: TelemetryRecord::Operational(record), complete_scope: true })
+    }
+}

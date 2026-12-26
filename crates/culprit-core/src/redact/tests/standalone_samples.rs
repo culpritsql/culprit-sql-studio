@@ -4,6 +4,7 @@ use crate::{
     Observation, ObservationBody, ResolvedSnapshot,
     facts::{EngineFact, MysqlFact, mysql},
 };
+use culprit_check_kit::incident_limit::FailureWeight;
 use culprit_model::{
     MeasurementScope, NativeIdentity,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
@@ -38,7 +39,7 @@ fn error_row() -> MysqlErrorLogObservation {
         logged_at: "2020-01-01T01:02:03.000001Z".into(),
         thread_id: Some("12".into()),
         priority: "Error".into(),
-        error_code: None,
+        error_code: Some("MY-012519".into()),
         subsystem: Some("Server".into()),
         message: Some(PRIVATE.into()),
     }
@@ -71,7 +72,7 @@ fn a_bare_row_does_not_hide_the_owning_reads_redacted_failure_evidence() {
     let read = mysql::error_log(&shared).expect("the owning read remains available");
     assert!(read.is_valid());
     assert_eq!(read.observations.len(), 1);
-    assert!(read.observations[0].establishes_failure());
+    assert!(matches!(read.observations[0].incident_weight(), Some(FailureWeight::Once(_))));
     assert_eq!(read.observations[0].message, None);
     assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
     assert_eq!(mysql::error_log(&snapshot).unwrap().observations, [error_row()]);
@@ -111,6 +112,7 @@ fn catalog_sample_does_not_publish_native_identifiers_or_open_properties() {
             properties: [("owner".into(), PRIVATE.into())].into(),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         },
         counters: NativeCounterSet {
             identity,

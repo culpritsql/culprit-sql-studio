@@ -6,7 +6,6 @@ use culprit_model::{
     Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, Result, StateSourceCoverage, UtcInstant,
     catalog::{CatalogEvidence, CatalogExpression, NativeCatalogDefinition},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
-    plan::digest,
 };
 use culprit_protocol::{
     CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionStop, ObservationFrame,
@@ -311,6 +310,7 @@ fn definition(
         properties: properties(row, fields),
         definition: ddl.map(CatalogExpression::version_only),
         predicate: None,
+        digests: Default::default(),
     }
 }
 
@@ -463,19 +463,17 @@ fn schema(
                 let keys = reader.query(catalog::INDEX_KEYS, &[index_name])?;
                 index_rows.push(index_row(name, &index, &keys)?);
                 properties.insert("keys".into(), serde_json::to_string(&keys).map_err(|_| invalid())?);
-                if let Some(sql) = objects
+                let sql = objects
                     .iter()
                     .find(|row| row[0].as_deref() == Some("index") && row[1].as_deref() == Some(index_name))
-                    .and_then(|row| row[2].as_deref())
-                {
-                    properties.insert("definition_hash".into(), digest(sql.as_bytes()));
-                }
+                    .and_then(|row| row[2].as_deref());
                 let catalog = NativeCatalogDefinition {
                     identity: NativeIdentity::new(index_name).qualified("schema", "main"),
                     object_type: "index".into(),
                     properties,
-                    definition: None,
+                    definition: sql.map(CatalogExpression::version_only),
                     predicate: None,
+                    digests: Default::default(),
                 };
                 out.push(catalog_counters(catalog));
             }
@@ -732,7 +730,7 @@ mod tests {
         assert_eq!(point.counters.properties["object_type"], "table");
         assert!(point.counters.counters.is_empty());
         let expression = point.catalog.definition.unwrap();
-        assert_eq!(expression.native_sha256, Some(Digest::sha256(ddl.as_bytes())));
+        assert_eq!(expression.native_sha256, Some(Digest::sha256(ddl.as_bytes()).into()));
         assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     }
 

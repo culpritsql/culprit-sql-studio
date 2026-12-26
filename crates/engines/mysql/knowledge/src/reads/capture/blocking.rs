@@ -1,10 +1,11 @@
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
-// paired data/metadata edges8 and paired selected participants4. PREPARE is always charged.
-const MAX_QUERIES: u32 = 33;
-// Explicit deep ticket endpoints each pay PREPARE + execute. The builtin path remains 33.
-pub const METADATA_MAX_QUERIES: u32 = 37;
+// paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
+// Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue.
+pub const MAX_QUERIES: u32 = 39;
+// Explicit deep ticket endpoints each pay PREPARE + execute.
+pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;
 const MAX_SQL_BYTES: u32 = 64 * 1024;
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
@@ -52,13 +53,20 @@ use crate::{
 };
 use culprit_model::{
     ObservationBounds, Result,
+    error::SourceRefusal,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
-use culprit_protocol::{CollectionStop, activity::BlockingClosureStatus, request_work::RequestOrigin};
+use culprit_protocol::{
+    CollectionStop,
+    activity::{AnswerPart, BlockingClosureStatus, MissingPart, MissingReason},
+    request_work::RequestOrigin,
+};
 
 mod edges;
 mod metadata_context;
 mod participants;
+#[cfg(test)]
+pub(super) mod tests;
 
 struct Observation {
     frame: participants::Frame,
@@ -66,6 +74,8 @@ struct Observation {
     membership: FocusedRequestMembership,
     request_end: BlockingRequestState,
     status: BlockingClosureStatus,
+    /// Somebody else may have been in the way whom the answer doesn't name.
+    unclear: bool,
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
@@ -78,20 +88,15 @@ pub async fn capture<R: QueryRead>(
     host.check_profile()?;
     let opening = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, host.target())).await?);
-    if matches!(detail, Detail::MetadataLocks)
-        && !super::profile::supported(before.connection.flavor, &before.connection.version)
-    {
-        return Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ));
-    }
-    if !before.connection.performance_schema || !before.process_wide {
-        return Err(CollectionStop::SourceUnavailable.error());
+    if matches!(detail, Detail::MetadataLocks) {
+        let approved = selection.kind().declared().approved;
+        super::profile::check_release(approved, before.connection.flavor, &before.connection.version)?;
     }
     if let Some(profile) = host.profile() {
         profile.verify_metadata(&before)?;
     }
+    before.connection.require_performance_schema()?;
+    before.require_every_session()?;
     let generation =
         reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if opening.is_some_and(|old| old != generation) {
@@ -105,18 +110,20 @@ pub async fn capture<R: QueryRead>(
     if let Some(profile) = host.profile() {
         profile.bind_native(&initial, held.connection_generation())?;
     }
-    if !native::activity::instrumentation_enabled(&mut held).await?
-        || !native::locks::selected::instrumented(&mut held).await?
-    {
-        return Err(CollectionStop::SourceUnavailable.error());
+    if !native::activity::instrumentation_enabled(&mut held).await? {
+        return Err(SourceRefusal::switched_off(crate::activity::STATEMENT_CONSUMERS).into_error());
+    }
+    let metadata_locks = native::locks::selected::instrumented(&mut held).await?;
+    if !metadata_locks && matches!(detail, Detail::MetadataLocks) {
+        return Err(without_metadata_locks());
     }
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&initial)) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let owner = host.owner();
     let grammar = owner.grammar();
-    let observed = match detail {
-        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar)).await?,
+    let mut observed = match detail {
+        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar, metadata_locks)).await?,
         Detail::MetadataLocks => {
             Box::pin(metadata_context::observe(&mut held, &before, focus, budget, grammar)).await?
         }
@@ -135,10 +142,20 @@ pub async fn capture<R: QueryRead>(
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    observed.finish(detail, context, budget)
+    // Who waits for whom is complete and checked from here on. The texts only add to it.
+    let failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
+    let missing = observed.missing(failed);
+    observed.finish(detail, context, budget, missing)
 }
 
 impl Observation {
+    /// What the answer can't say, and why.
+    fn missing(&self, texts: Option<MissingReason>) -> Vec<MissingPart> {
+        let texts = texts.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
+        let locks = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnclearLock };
+        self.unclear.then_some(locks).into_iter().chain(texts).collect()
+    }
+
     /// Preserve the traversal limit and original process even when no
     /// participant was returned. A focused read never asserts a full census.
     fn finish(
@@ -146,6 +163,7 @@ impl Observation {
         detail: Detail,
         context: culprit_protocol::NativeReadContext,
         budget: &CollectionBudget,
+        missing: Vec<MissingPart>,
     ) -> Result<BlockingCapture> {
         use culprit_model::{MeasurementScope, StateSourceCoverage};
         use culprit_protocol::{
@@ -180,6 +198,7 @@ impl Observation {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: count,
+            counted: Default::default(),
             observations: count,
             coverage,
         };
@@ -187,6 +206,8 @@ impl Observation {
             return Err(native::invalid());
         }
         Ok(BlockingCapture {
+            answers: Vec::new(),
+            missing,
             detail,
             frame: ActivityFrame { context, snapshot, rows: self.frame.rows },
             outcome: culprit_protocol::request_work::FocusedRequestOutcome {
@@ -199,19 +220,26 @@ impl Observation {
     }
 }
 
+fn without_metadata_locks() -> culprit_model::Error {
+    SourceRefusal::switched_off(crate::lock_capture::METADATA_INSTRUMENT).into_error()
+}
+
+/// InnoDB says who holds a row without the server's record of `metadata_locks`, which MariaDB doesn't keep by default.
+/// Only a request that waits for one of those locks can't be answered without it.
 async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
     grammar: &culprit_model::dialect::GrammarProfile,
+    metadata_locks: bool,
 ) -> Result<Observation> {
     let sql_bytes = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
-    let root = participants::root(reader, meta, focus, true, sql_bytes, grammar).await?;
+    let root = participants::root(reader, meta, focus, sql_bytes, grammar).await?;
     let state = participants::request_state(&root, focus);
     if state != BlockingRequestState::SameStatement {
         return Ok(Observation {
-            frame: participants::Frame { rows: vec![], at: root.at, limited: root.limited },
+            frame: participants::Frame { rows: vec![], ..root },
             binding: if state == BlockingRequestState::Missing {
                 FocusedRequestBinding::ParticipantMissing
             } else {
@@ -220,16 +248,23 @@ async fn observe<R: QueryRead>(
             membership: FocusedRequestMembership::NotObserved,
             request_end: BlockingRequestState::NotRead,
             status: BlockingClosureStatus::NotRead,
+            unclear: false,
         });
     }
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
+    let waits_for_metadata =
+        |row: &MysqlActivityPoint| crate::activity::waiting_on_lock(Some(&row.state), false) == Some(true);
+    if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
+        return Err(without_metadata_locks());
+    }
+    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
-    let first = participants::selected(reader, meta, &selection.ids, true, selection.ids.len()).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
-    let end = participants::selected(reader, meta, &selection.ids, true, selection.ids.len()).await?;
+    let first = participants::selected(reader, meta, &selection.ids, &root.at).await?;
+    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
+    let end = participants::selected(reader, meta, &selection.ids, &first.at).await?;
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
+    let unclear = before.unclear() || after.unclear();
     let (frame, status) = edges::correlate(
         root,
         first,
@@ -242,6 +277,7 @@ async fn observe<R: QueryRead>(
     Ok(Observation {
         frame,
         status,
+        unclear,
         request_end,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,

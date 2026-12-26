@@ -94,14 +94,16 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         target: scan.database_identity().into(),
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_binding: QueryHistoryPopulationBinding::Unpartitioned,
             population_catalog: Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
                 membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-                source: culprit_core::source_id::QUERY_STORE.into(),
+                source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
                 partitioned: false,
                 requires_selection: false,
                 populations: vec![],
@@ -168,6 +170,7 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
             executions: culprit_model::Counter::new(query.executions.round() as u64),
             metrics,
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: query.first_seen.as_deref().map(canonical_time).transpose().unwrap(),
             last_execution_at: query.last_seen.as_deref().map(canonical_time).transpose().unwrap(),
         }));
@@ -373,7 +376,7 @@ async fn opaque_native_wait_codes_remain_exact_without_becoming_semantic_other_w
         key,
         category: "3".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(999),
+        total: Some(MeasurementValue::count(999)),
         average: Some(499.5),
         minimum: Some(MeasurementValue::count(0)),
         maximum: None,

@@ -288,7 +288,7 @@ fn a_malformed_optional_response_is_unavailable_only_after_settlement() {
         let result = complete(reader.observe());
         if shutdown == SourceShutdown::Quiescent {
             let Capture::Operational(observation) = result.unwrap() else { panic!("operational capture") };
-            let source = Availability::Refused(ErrorCode::QueryFailed).coverage(&QueryFamilies::READ);
+            let source = Availability::Refused(ErrorCode::QueryFailed.into()).coverage(&QueryFamilies::READ);
             assert!(observation.sources.contains(&source));
             assert!(observation.records.is_empty());
         } else {
@@ -403,6 +403,7 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
         memory_usage: 128,
         tables: vec!["demo.events".into()],
         total_tables: 1,
+        family_runs: Some(12),
         profile: Default::default(),
     };
     let script = Script::new([ExpectedQuery::new(

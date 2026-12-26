@@ -31,6 +31,19 @@ pub fn replication_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemetry
     ReplicationCase::ALL.iter().copied().map(replication_evidence).collect()
 }
 
+/// The same capture at another time of its day, such as `11:50`. The day a database was created stays, because the
+/// identity of the database has it.
+pub fn read_at(
+    (source, rows): (CollectionDescription, Vec<TelemetryRecord>),
+    time: &str,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let to = format!("2020-01-01T{time}:");
+    let moved = |saved: String| saved.replace("2020-01-01T00:00:", &to).replace("2020-01-01T12:00:", &to);
+    let source = serde_json::from_str(&moved(serde_json::to_string(&source).unwrap())).unwrap();
+    let rows = serde_json::from_str(&moved(serde_json::to_string(&rows).unwrap())).unwrap();
+    (source, rows)
+}
+
 pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     use ReplicationCase::*;
     let (engine, rows, source_names) = match case {

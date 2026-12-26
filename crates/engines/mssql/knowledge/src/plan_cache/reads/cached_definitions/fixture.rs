@@ -18,6 +18,9 @@ pub fn row() -> NativeRow {
         ("plan_bytes".into(), Val::Int(XML.encode_utf16().count() as i64 * 2)),
         ("query_plan".into(), Val::Text(XML.into())),
         ("encrypted".into(), Val::Bool(false)),
+        ("text_changing".into(), Val::Int(0)),
+        ("plan_changing".into(), Val::Int(0)),
+        ("plan_sql_handle".into(), Val::Text(crate::row::hex(&[2; 64]))),
         ("module_database_id".into(), Val::Null),
         ("module_object_id".into(), Val::Null),
         ("module_number".into(), Val::Null),
@@ -29,6 +32,13 @@ pub fn row() -> NativeRow {
         ("last_start_without_offset".into(), Val::Text("2020-01-01T08:00:00.003".into())),
     ]);
     NativeRow::of(&fields.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>())
+}
+
+/// The row of the ranking for this statement, one of `of` in the cache.
+pub fn ranked(row: &NativeRow, of: i64) -> NativeRow {
+    let named = ["database_id", "plan_handle", "sql_handle", "statement_start_offset", "statement_end_offset"];
+    let columns = row.columns().filter(|(name, _)| named.contains(name)).map(|(name, value)| (name, value.clone()));
+    NativeRow::new(columns.chain([("statements", Val::Int(of))]))
 }
 
 pub fn module_row(sql: &str, xml: &str) -> NativeRow {

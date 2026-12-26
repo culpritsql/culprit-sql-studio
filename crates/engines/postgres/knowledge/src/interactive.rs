@@ -5,6 +5,7 @@ use crate::scan::CatalogChange;
 use culprit_model::{events::EventTable, period::epoch};
 use culprit_protocol::NativeRow;
 
+/// The newest indexes that a scan keeps. The read asks for one more, to know whether there are older ones.
 pub const RECORDED_MAX_INDEXES: usize = 200;
 
 pub fn recorded_reload_sql() -> String {
@@ -40,8 +41,9 @@ pub fn recorded_indexes_sql() -> String {
          WHERE i.relkind = 'i' AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
            AND pg_xact_commit_timestamp(i.xmin) > (($1::text[])[1])::timestamptz
          ORDER BY pg_xact_commit_timestamp(i.xmin) DESC
-         LIMIT {RECORDED_MAX_INDEXES}",
-        iso_seconds("pg_xact_commit_timestamp(i.xmin)")
+         LIMIT {}",
+        iso_seconds("pg_xact_commit_timestamp(i.xmin)"),
+        RECORDED_MAX_INDEXES + 1
     )
 }
 

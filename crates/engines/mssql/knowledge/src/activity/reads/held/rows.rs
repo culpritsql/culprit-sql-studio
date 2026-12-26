@@ -1,11 +1,17 @@
 //! Native facts are decoded once. Unredacted statement text stays private until a consumer projects it.
 use super::{ActivityRecord, NativeStatement, PreviousBatchLocator, RequestLocator, resources};
 use crate::activity::MssqlActivityPoint;
+use crate::request_work::mssql_code_phase;
 use crate::row::{NativeRow, Val};
-use crate::row::{RowError, boolean, integer, invalid_data, optional_count, optional_counter, optional_text, text};
+use crate::row::{
+    RowError, boolean, decode_row, integer, invalid_data, optional_code, optional_count, optional_counter,
+    optional_text, text,
+};
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
-use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, Engine, NativeActivityIdentity, Result};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, ClientName, Engine, NativeActivityIdentity, Result, StatementMaintenance,
+};
 use culprit_protocol::activity::{ActivityCounters, ActivityWait};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
@@ -27,9 +33,24 @@ pub fn record(row: &NativeRow) -> Result<Option<ActivityRecord>, RowError> {
     record_using(row, &culprit_mssql_portable::GRAMMAR)
 }
 
-pub fn record_in(row: &NativeRow, engine: Engine) -> Result<Option<ActivityRecord>, RowError> {
-    record_using(row, engine.grammar())
+/// The request or session of one row. A number that is out of range costs only itself, and the record names its column.
+pub fn request(row: &NativeRow, engine: Engine) -> Result<Option<ActivityRecord>> {
+    Ok(request_with(row, engine, |_| Ok(()))?.map(|(record, ())| record))
 }
+
+/// The same with what `decode_rest` takes from the other columns of the row.
+pub fn request_with<T>(
+    row: &NativeRow,
+    engine: Engine,
+    mut decode_rest: impl FnMut(&NativeRow) -> Result<T, RowError>,
+) -> Result<Option<(ActivityRecord, T)>> {
+    let (read, unread) = decode_row(row, |row| {
+        let Some(record) = record_using(row, engine.grammar())? else { return Ok(None) };
+        Ok(Some((record, decode_rest(row)?)))
+    })?;
+    Ok(read.map(|(record, rest)| (ActivityRecord { unread, ..record }, rest)))
+}
+
 fn record_using(
     row: &NativeRow,
     grammar: &'static culprit_model::dialect::GrammarProfile,
@@ -69,6 +90,12 @@ fn record_using(
         None
     };
     let current_locator = request.as_ref().map(|_| request_locator(row)).transpose()?.flatten();
+    let command = optional_text(row, "command")?;
+    let waits_for = wait.as_ref().and_then(|wait| wait.native_type.as_deref());
+    let mut code = current_locator.as_ref().and_then(RequestLocator::code);
+    if let Some(code) = &mut code {
+        code.phase = mssql_code_phase(code, command.as_deref(), waits_for);
+    }
     let key = ActivityKey {
         session: NativeActivityIdentity { id: session, generation: generation(row, "session_generation")? },
         transaction: if request.is_none() { optional_counter(row, "transaction_id")? } else { None },
@@ -92,25 +119,28 @@ fn record_using(
         },
         state: text(row, "state")?,
         database: optional_text(row, "session_database")?,
-        command: optional_text(row, "command")?,
+        statement_maintenance: command
+            .as_deref()
+            .and_then(culprit_mssql_portable::maintenance_command)
+            .map(|kind| StatementMaintenance::Maintenance { kind }),
+        command,
         last_request_age_ms: age(row, "last_request_start")?,
-        open_transactions: optional_counter(row, "open_transaction_count")?
-            .map(|value| value.parse::<u32>().map_err(|_| invalid_data()))
-            .transpose()?,
+        open_transactions: optional_code(row, "open_transaction_count")?,
         elapsed_ms: optional_count(row, "elapsed_ms")?,
         transaction_age_ms: age(row, "transaction_start")?,
         session_counters: counters(row, "session")?,
         request_counters: if request.is_some() { Some(request_counters(row)?) } else { None },
         wait,
         query_hash: optional_text(row, "query_hash")?,
-        statement_identity: current_locator.as_ref().map(RequestLocator::identity),
+        statement_identity: current_locator.as_ref().and_then(RequestLocator::statement),
+        code,
         client: Some(ActivityClient {
             application: optional_text(row, "program_name")?.map(ClientName::from),
             user: optional_text(row, "login_name")?.map(ClientName::from),
             host: optional_text(row, "host_name")?.map(ClientName::from),
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        statement_maintenance: None,
+        previous: None,
     };
     super::blocking::output_context::attach(row, &mut observation)?;
     if !observation.is_valid() {
@@ -128,6 +158,7 @@ fn record_using(
         previous_sql: NativeStatement::Unavailable(PayloadUnavailable::NotCollected),
         current_locator,
         previous_locator,
+        unread: vec![],
     }))
 }
 fn request_counters(row: &NativeRow) -> Result<ActivityCounters, RowError> {
@@ -142,10 +173,11 @@ pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Opti
     let Some(handle) = optional_text(row, &format!("{prefix}sql_handle"))? else {
         return Ok(None);
     };
-    // Native work without an active statement has no SQL locator, even when its request and counters are visible.
+    // Native work can have no SQL at all, even when its request and counters are visible. With -1 SQL Server still names
+    // the text, but no statement in it.
     let start = match value(row, &format!("{prefix}statement_start"))? {
-        Val::Null | Val::Int(-1) => return Ok(None),
-        Val::Int(value) if *value >= 0 => *value,
+        Val::Null => return Ok(None),
+        Val::Int(value) if *value >= -1 => *value,
         _ => return Err(invalid_data()),
     };
     const MAX_HANDLE_BYTES: usize = 64;
@@ -165,7 +197,7 @@ pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Opti
         handle,
         crate::row::narrow::<i32>(start)?,
         crate::row::narrow::<i32>(end)?,
-        crate::row::narrow(integer(row, &format!("{prefix}request_database_id"))?)?,
+        crate::row::code(row, &format!("{prefix}request_database_id"))?,
     ))
 }
 fn previous_locator(row: &NativeRow) -> Result<Option<PreviousBatchLocator>> {
@@ -196,51 +228,5 @@ fn owner(row: &NativeRow) -> Result<Option<ActivityWaitOwner>> {
         -4 => Some(ActivityWaitOwner::Unknown { native_id: id.to_string(), reason: UnknownWaitOwner::LatchTransition }),
         -5 => Some(ActivityWaitOwner::Unknown { native_id: id.to_string(), reason: UnknownWaitOwner::UntrackedLatch }),
         _ => Some(ActivityWaitOwner::Unknown { native_id: id.to_string(), reason: UnknownWaitOwner::Other }),
-    })
-}
-pub fn detail_key(row: &NativeRow, previous: bool) -> Result<(String, Option<String>)> {
-    Ok((
-        integer(row, "session_id")?.to_string(),
-        if previous { None } else { Some(integer(row, "request_id")?.to_string()) },
-    ))
-}
-pub fn statement(row: &NativeRow, record: &ActivityRecord, cap: u32, previous: bool) -> Result<NativeStatement> {
-    if integer(row, "session_id")?.to_string() != record.facts.key.session.id
-        || generation(row, "session_generation")? != record.facts.key.session.generation
-    {
-        return Err(invalid_data());
-    }
-    if !previous {
-        let request = record.facts.key.request.as_ref().ok_or_else(invalid_data)?;
-        if integer(row, "request_id")?.to_string() != request.id
-            || generation(row, "request_generation")? != request.generation
-        {
-            return Err(invalid_data());
-        }
-    }
-    if !boolean(row, "matched")? {
-        return Ok(NativeStatement::Unavailable(PayloadUnavailable::Missing));
-    }
-    let bytes = optional_counter(row, "source_bytes")?
-        .map(|value| value.parse::<u64>().map_err(|_| invalid_data()))
-        .transpose()?;
-    let encrypted = match value(row, "encrypted")? {
-        Val::Null => false,
-        Val::Bool(value) => *value,
-        Val::Int(0) => false,
-        Val::Int(1) => true,
-        _ => return Err(invalid_data()),
-    };
-    Ok(if encrypted {
-        NativeStatement::Unavailable(PayloadUnavailable::Encrypted)
-    } else if bytes.is_some_and(|bytes| bytes > u64::from(cap)) {
-        NativeStatement::Unavailable(PayloadUnavailable::Oversized)
-    } else if let Some(payload) = optional_text(row, "payload")? {
-        if bytes != Some((payload.encode_utf16().count() as u64) * 2) {
-            return Err(invalid_data());
-        }
-        NativeStatement::Available(payload)
-    } else {
-        NativeStatement::Unavailable(PayloadUnavailable::Missing)
     })
 }

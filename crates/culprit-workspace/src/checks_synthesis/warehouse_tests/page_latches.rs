@@ -7,14 +7,16 @@
 //! 6. Shared tempdb PFS/GAM/SGAM vs application index leaf keeping the waiter in its application database.
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation},
 };
+use culprit_mssql::request_work::{mssql_module, mssql_module_around, mssql_request_statement_identity};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
@@ -32,10 +34,10 @@ use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{
     NativeActivityIdentity,
     coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    derived_diagnosis::DerivedAttributionStatus,
     identity::{DatabaseIdentity, NativeIdentity},
     key,
-    plan::DefinitionPayload,
+    plan::{DefinitionPayload, PayloadUnavailable},
     t,
     time::SourceContinuity,
 };
@@ -44,8 +46,13 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ActivityCondition, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition,
-    activity::ActivityCounters,
+    activity::{
+        ActivityCounters, AnswerPart, AskedChain, ChainAnswer, ChainMember, CodeContent, MissingPart, MissingReason,
+        RequestCode,
+    },
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    derived_diagnosis::participants::DerivedParticipant,
+    diagnostic_revision::{AnsweredPart, AnsweredSession, KeptAnswer},
 };
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
@@ -94,7 +101,7 @@ async fn hydrate(warehouse: &Warehouse, family: EvidenceFamily) -> EvidenceCaptu
         .unwrap()
 }
 
-async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCapture {
+pub(in crate::checks_synthesis) async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCapture {
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:05Z").unwrap().unwrap();
     let parent = revision
         .episode
@@ -108,6 +115,9 @@ async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCaptu
         input: parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -117,7 +127,7 @@ async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCaptu
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent,
             step_id: digest(format!("page-latch-step-{seq}").as_bytes()),
@@ -239,11 +249,12 @@ async fn synthesize_writers(
     .await;
     let writers_ref = reference(&writers_cap, 0);
 
-    let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+    let signal = DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
         key: focus_clone.waiter.participant.original.key.clone(),
         statement_identity: focus_clone.waiter.participant.statement_identity.clone(),
+        code: None,
         resource: focus_clone.waiter.resource.clone(),
-    });
+    }));
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),
         signal,
@@ -252,12 +263,12 @@ async fn synthesize_writers(
     )
     .unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
-    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+    episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
         observation: writers_ref,
         page: Box::new(page_ref),
         candidates: focus_clone.candidates.iter().map(|c| c.parent.clone()).collect(),
         blocking_contexts: vec![],
-    }));
+    })));
 
     let mut rec_cap_opt = None;
     if resolved {
@@ -314,6 +325,17 @@ async fn synthesize_focused_page(
     incident: PageIncident,
     seq: u64,
 ) -> DerivedDiagnosis {
+    synthesize_page_with_waiters(mutate_page, &[], None, incident, seq).await
+}
+
+/// `others` stand in the poll too. `said` is what the follow-up brought back of all of them, if it was asked.
+async fn synthesize_page_with_waiters(
+    mutate_page: impl FnOnce(&mut PageWaitObservation),
+    others: &[ActivityObservation],
+    said: Option<(Vec<ChainAnswer>, Vec<MissingPart>)>,
+    incident: PageIncident,
+    seq: u64,
+) -> DerivedDiagnosis {
     let fixture = page_writer_fixture(PageWriterCase::TargetWriter);
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -331,14 +353,15 @@ async fn synthesize_focused_page(
     let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut act_source.observation else {
         panic!()
     };
-    frame.native_rows = 1;
-    frame.observations = 1;
-    frame.coverage = StateSourceCoverage::collected(act_source.source.clone(), 1);
+    let seen = 1 + others.len() as u32;
+    frame.native_rows = seen;
+    frame.observations = seen;
+    frame.coverage = StateSourceCoverage::collected(act_source.source.clone(), seen);
     let original_at = frame.at.clone();
     let epoch = frame.epoch.clone().unwrap();
     let (_, act_cap) = seal(
         act_source.clone(),
-        vec![TelemetryRecord::from(page.request.clone())],
+        std::iter::once(&page.request).chain(others).cloned().map(TelemetryRecord::from).collect(),
         seq,
         EvidenceFamily::ActivityObservations,
         "2020-01-01T12:00:00Z",
@@ -350,6 +373,9 @@ async fn synthesize_focused_page(
         PageIncident::SeenBefore => {
             let mut source = act_source.clone();
             let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
+            frame.native_rows = 1;
+            frame.observations = 1;
+            frame.coverage = StateSourceCoverage::collected(source.source.clone(), 1);
             for at in [&mut frame.at, &mut frame.observed_from, &mut frame.observed_until] {
                 *at = EARLIER.into();
             }
@@ -373,6 +399,15 @@ async fn synthesize_focused_page(
         },
         resource: page.resource.clone(),
     };
+    // The incident keeps a follow-up only if it said something.
+    let named = said.iter().flat_map(|(answers, _)| answers);
+    let adds: Vec<_> = named
+        .map(|answer| AnsweredSession { session: answer.key.session.clone(), parts: [AnsweredPart::Text].into() })
+        .collect();
+    let waiters = said.map(|(answers, missing)| {
+        let asked = AskedChain { members: others.iter().map(ChainMember::of).collect(), left_out: 0 };
+        focus.participant.take_answers(&asked, answers, missing)
+    });
     let snapshot = StateSnapshotDescription {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
         observed_from: page.observed_from.clone(),
@@ -400,6 +435,7 @@ async fn synthesize_focused_page(
                         .as_ref()
                         .map_or(PageWaitRequestState::SameStatement, |check| check.request),
                     wait: page.after_check.as_ref().map_or(PageWaitRelation::OriginalObserved, |check| check.wait),
+                    waiters,
                 }),
             })),
         },
@@ -426,17 +462,21 @@ async fn synthesize_focused_page(
 
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant.original.key.clone(),
             statement_identity: focus.participant.statement_identity.clone(),
+            code: None,
             resource: focus.resource.clone(),
-        }),
+        })),
         culprit_model::UtcInstant::try_from(earlier.as_ref().map_or(original_at.clone(), |_| EARLIER.into())).unwrap(),
         earlier.as_ref().map_or_else(|| waiter_ref.clone(), |earlier| reference(earlier, 0)),
     )
     .unwrap();
     episode.latest = waiter_ref.clone();
     episode.last_seen_at = culprit_model::UtcInstant::try_from(original_at).unwrap();
+    if !adds.is_empty() {
+        episode.answers.push(KeptAnswer { capture: page_ref.capture_ref(), adds, has_text_of_a_blocker: false });
+    }
     let mut rec_cap_opt = None;
     if incident == PageIncident::Resolved {
         episode.analysis = DiagnosticAnalysisStatus::Deferred;
@@ -468,10 +508,11 @@ async fn synthesize_focused_page(
         rec_cap_opt = Some(rec_cap);
     } else {
         episode.analysis = DiagnosticAnalysisStatus::Analyzed;
-        episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+        episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
             observation: page_ref,
             blocking_contexts: vec![],
-        }));
+            after_wait: false,
+        })));
     }
     let diag_cap = seal_diagnostics(episode, seq + 3).await;
     let mut ctx: Vec<&EvidenceCapture> = vec![&act_cap, &page_cap];
@@ -547,14 +588,14 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
     .await;
     let holders_ref = reference(&holders_cap, 0);
 
-    let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+    let signal = DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
         key: focus_clone.participant.original.key.clone(),
         statement_identity: focus_clone.participant.statement_identity.clone().unwrap(),
         parent: Box::new(parent_ref.clone()),
         page: Box::new(page_ref.clone()),
         task: Box::new(focus_clone.task.clone()),
         database_writable: focus_clone.participant.database_writable.unwrap(),
-    });
+    }));
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),
         signal,
@@ -563,11 +604,11 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
     )
     .unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
-    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders {
+    episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageTaskHolders {
         observation: holders_ref,
         page: Box::new(page_ref),
         parent: Box::new(parent_ref.clone()),
-    }));
+    })));
     let diag_cap = seal_diagnostics(episode, seq + 3).await;
     let out = policy(false)
         .synthesize_captures(&diag_cap, &[&act_cap, &page_cap, &holders_cap], RECORDED_AT, &display())
@@ -579,14 +620,13 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
 #[tokio::test]
 async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_targets_discriminate_cleanly_in_gold() {
     // 1. Sequential rightmost-leaf INSERT contention identifies index, end-of-leaf 0:0, and sequential-key candidate advice
-    // while keeping the unrelated SELECT read-only and never promoting writers to culprits.
+    // while keeping the unrelated SELECT read-only and never saying that a writer is responsible.
     let hot_out = synthesize_writers(PageWriterCase::EndOfLeafInsert, |_, _| {}, false, 9_100_000).await;
     let [hot_inc] = hot_out.incidents.as_slice() else { panic!() };
-    assert!(hot_inc.culprit_queries.is_empty());
-    assert_eq!(hot_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(hot_inc.affected_queries.len(), 1);
-    assert_eq!(hot_inc.candidate_queries.len(), 2);
-    let hot_mech = hot_inc.mechanism.as_deref().unwrap();
+    assert_eq!(hot_inc.case.status, DerivedAttributionStatus::CandidatesOnly);
+    assert!(hot_inc.only(Role::Affected).sql().is_some());
+    assert!(hot_inc.only(Role::Contributor).is_supported() && !hot_inc.only(Role::Context).is_supported());
+    let hot_mech = hot_inc.claimed();
     assert!(hot_mech.contains(&t!(
         "view.page_waits.target.index",
         schema = "dbo",
@@ -612,7 +652,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
     )
     .await;
     let [mid_inc] = mid_out.incidents.as_slice() else { panic!() };
-    assert!(!mid_inc.mechanism.as_deref().unwrap().contains(&t!("view.page_writers.insert_hotspot.candidate")));
+    assert!(!mid_inc.claimed().contains(&t!("view.page_writers.insert_hotspot.candidate")));
     assert!(!mid_inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
     assert!(mid_inc.developer_action.contains(&t!("view.page_writers.investigate.target")));
 
@@ -620,14 +660,14 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
     for case in [PageWriterCase::ReadOnly, PageWriterCase::OtherTarget] {
         let out = synthesize_writers(case, |_, _| {}, false, 9_100_020 + (case as u64) * 10).await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty());
+        assert!(inc.with(Role::Contributor).is_empty() && inc.blames_no_statement(), "{case:?}");
         assert!(!inc.developer_action.contains(&t!("view.page_writers.investigate.target")));
         assert!(!inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
         assert!(inc.developer_action.contains(&t!("view.page_writers.investigate.other")));
     }
 
     // 3b. Two distinct INSERT patterns plus an unrelated expensive SELECT keep both writers as TargetObjectWrite candidates,
-    // keep the SELECT read-only, and never promote either writer to an exclusive culprit.
+    // keep the SELECT read-only, and never say that either writer is responsible.
     {
         let mut fixture = page_writer_fixture(PageWriterCase::EndOfLeafInsert);
         let second_sql = "INSERT INTO dbo.orders(customer_id, source_channel) VALUES (9264, N'batch')";
@@ -793,43 +833,36 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         let writers_ref = reference(&writers_cap, 0);
         let mut ep = DiagnosticEpisode::start(
             act_cap.source().diagnostic_scope().unwrap(),
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
                 key: focus_clone.waiter.participant.original.key.clone(),
                 statement_identity: focus_clone.waiter.participant.statement_identity.clone(),
+                code: None,
                 resource: focus_clone.waiter.resource.clone(),
-            }),
+            })),
             culprit_model::UtcInstant::parse(&focus_clone.waiter.participant.original_observed_at).unwrap(),
             waiter_ref,
         )
         .unwrap();
         ep.analysis = DiagnosticAnalysisStatus::Analyzed;
-        ep.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+        ep.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
             observation: writers_ref,
             page: Box::new(page_ref),
             candidates: cand_refs,
             blocking_contexts: vec![],
-        }));
+        })));
         let diag_cap = seal_diagnostics(ep, 9_100_063).await;
         let out = policy(false)
             .synthesize_captures(&diag_cap, &[&act_cap, &page_cap, &writers_cap], RECORDED_AT, &display())
             .unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty());
-        assert_eq!(inc.candidate_queries.len(), 3);
-        assert!(inc.candidate_queries.iter().all(|q| q.causal_role.is_none()));
-        let insert_candidates = inc
-            .candidate_queries
-            .iter()
-            .filter(|q| matches!(&q.sql, DefinitionPayload::Available { text, .. } if text.starts_with("INSERT")))
-            .count();
-        let select_candidates = inc
-            .candidate_queries
-            .iter()
-            .filter(|q| matches!(&q.sql, DefinitionPayload::Available { text, .. } if text.starts_with("SELECT")))
-            .count();
-        assert_eq!(insert_candidates, 2);
-        assert_eq!(select_candidates, 1);
+        let starts_with = |one: &&DerivedParticipant, verb: &str| matches!(one.sql(), Some(DefinitionPayload::Available { text, .. }) if text.starts_with(verb));
+        let writers = inc.with(Role::Contributor);
+        assert_eq!(writers.len(), 2);
+        assert!(writers.iter().all(|one| one.is_supported() && starts_with(one, "INSERT")));
+        let reader = inc.only(Role::Context);
+        assert!(!reader.is_supported() && starts_with(&reader, "SELECT"));
+        assert!(!inc.case.participants.entries.iter().any(Ran::is_responsible));
         assert!(inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
         assert!(!inc.developer_action.contains(&t!("view.page_writers.investigate.other")));
     }
@@ -909,8 +942,8 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
     )
     .await;
     let [io_inc] = io_out.incidents.as_slice() else { panic!() };
-    assert!(io_inc.mechanism.as_deref().unwrap().contains(&t!("view.page_waits.io.explanation")));
-    assert!(!io_inc.mechanism.as_deref().unwrap().contains(&t!("view.page_waits.memory.explanation")));
+    assert!(io_inc.claimed().contains(&t!("view.page_waits.io.explanation")));
+    assert!(!io_inc.claimed().contains(&t!("view.page_waits.memory.explanation")));
     assert!(io_inc.developer_action.contains(&t!("view.page_waits.investigation.io")));
 
     // 3. Page/index/request-ID reuse and missing permissions / unmapped pages reject stale attribution and suppress unsupported fixes.
@@ -925,7 +958,7 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
     {
         let out = synthesize_writers(case, |_, _| {}, false, 9_100_300 + (idx as u64) * 10).await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.candidate_queries.is_empty() && inc.culprit_queries.is_empty(), "{case:?}");
+        assert!(inc.others().is_empty(), "{case:?}");
         assert!(!inc.developer_action.contains(&t!("view.page_writers.insert_hotspot.investigate")));
     }
 
@@ -951,8 +984,8 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
         )
         .await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert_eq!(inc.affected_queries.len(), 1);
-        assert!(inc.culprit_queries.is_empty());
+        assert_eq!(inc.with(Role::Affected).len(), 1);
+        assert!(inc.others().is_empty());
         assert!(inc.developer_action.contains(&t!("view.page_waits.investigation.unresolved")));
     }
 
@@ -971,7 +1004,8 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
         let analyzed =
             crate::collected_resources::page_waits_in(&cap, None, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analyzed.report.entries.len(), 1);
-        assert!(analyzed.report.entries[0].verify.contains(&t!("view.page_waits.verify.allocation")));
+        assert!(analyzed.report.entries[0].investigation.contains(&t!("view.page_waits.page.advice.tempdb_files")));
+        assert!(analyzed.report.entries[0].verify.contains(&t!("view.page_waits.page.verify")));
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -989,20 +1023,15 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
 
 #[tokio::test]
 async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_never_manufacture_unsupported_owners() {
-    // 1. Direct task holder at both bounds establishes NativeReportedTaskHolder; TaskOnly, Sentinel, ChangedPage, ChangedRequest do not.
+    // 1. A direct task holder at both bounds is responsible with the statement it ran; TaskOnly, Sentinel, ChangedPage and ChangedRequest name no holder.
     let both_out = synthesize_holders(PageTaskHolderCase::QualifiedBoth, 9_100_500).await;
     let [both_inc] = both_out.incidents.as_slice() else { panic!() };
-    assert_eq!(both_inc.culprit_queries.len(), 1);
-    assert_eq!(both_inc.candidate_queries.len(), 1);
-    assert_eq!(both_inc.attribution_status, DerivedAttributionStatus::Established);
-    assert_eq!(
-        both_inc.culprit_queries[0].causal_role.as_ref().unwrap().kind,
-        DerivedCausalRoleKind::NativeReportedTaskHolder
-    );
+    assert_eq!(both_inc.case.status, DerivedAttributionStatus::StatementConfirmed);
+    assert!(both_inc.only(Role::Holder).is_responsible());
     assert!(both_inc.developer_action.contains(&t!("view.page_holders.investigate.request")));
     assert!(both_inc.verification.contains(&t!("view.page_holders.verify")));
 
-    for (idx, (case, expect_empty_candidates)) in [
+    for (idx, (case, expect_nobody_else)) in [
         (PageTaskHolderCase::TaskOnly, true),
         (PageTaskHolderCase::Sentinel, true),
         (PageTaskHolderCase::ChangedPage, false),
@@ -1014,10 +1043,10 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     {
         let out = synthesize_holders(case, 9_100_520 + (idx as u64) * 10).await;
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty(), "{case:?}");
-        assert_ne!(inc.attribution_status, DerivedAttributionStatus::Established, "{case:?}");
-        if expect_empty_candidates {
-            assert!(inc.candidate_queries.is_empty(), "{case:?}");
+        assert!(inc.with(Role::Holder).is_empty(), "{case:?}");
+        assert_eq!(inc.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        if expect_nobody_else {
+            assert!(inc.others().is_empty(), "{case:?}");
         }
     }
 
@@ -1027,7 +1056,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     for (incident, sequence) in [(PageIncident::New, 9_100_560), (PageIncident::SeenBefore, 9_100_580)] {
         let out = synthesize_focused_page(|_| {}, incident, sequence).await;
         let [incident] = out.incidents.as_slice() else { panic!() };
-        told.push(incident.mechanism.clone().unwrap());
+        told.push(incident.claimed());
     }
     assert!(!told[0].contains(&t!("view.page_waits.blocking.frame_unavailable")), "{}", told[0]);
     assert_eq!(told[0], told[1]);
@@ -1035,14 +1064,14 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     let res_pending = synthesize_focused_page(|_| {}, PageIncident::Resolved, 9_100_600).await;
     let [res_inc] = res_pending.incidents.as_slice() else { panic!() };
     assert_eq!(res_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(res_inc.affected_queries.len(), 1);
-    assert!(res_inc.culprit_queries.is_empty());
+    assert!(res_inc.only(Role::Affected).sql().is_some());
+    assert!(res_inc.others().is_empty());
 
     let res_writers = synthesize_writers(PageWriterCase::EndOfLeafInsert, |_, _| {}, true, 9_100_620).await;
     let [res_w_inc] = res_writers.incidents.as_slice() else { panic!() };
     assert_eq!(res_w_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(res_w_inc.candidate_queries.len(), 2);
-    assert!(res_w_inc.culprit_queries.is_empty());
+    assert!(res_w_inc.only(Role::Contributor).is_supported());
+    assert!(res_w_inc.with(Role::Holder).is_empty());
 
     // 3. PostgreSQL LWLock/BufferPin, MySQL wait/synch/mutex, and Yugabyte DocDB waits preserve native wait without inventing SQL Server hot-page owners.
     for (idx, (engine, wait_type)) in [
@@ -1075,11 +1104,11 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         obs.session_counters = ActivityCounters::default();
         obs.request_counters = Some(ActivityCounters::default());
         obs.database = Some("db".into());
-        obs.elapsed_ms = Some(culprit_model::Counter::new(65_000));
+        obs.elapsed_ms = Some(culprit_model::Counter::new(365_000));
         obs.wait = Some(ActivityWait {
             class: None,
             native_type: Some(wait_type.into()),
-            elapsed_ms: Some(culprit_model::Counter::new(65_000)),
+            elapsed_ms: Some(culprit_model::Counter::new(365_000)),
             owners: vec![],
             resources: None,
             identified_resources: vec![],
@@ -1112,7 +1141,68 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         let out = policy(false).synthesize_captures(&diag, &[&cap], RECORDED_AT, &display()).unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert_eq!(inc.affected_queries.len(), 1);
-        assert!(inc.culprit_queries.is_empty() && inc.candidate_queries.is_empty(), "{engine:?}");
+        assert_eq!(inc.with(Role::Affected).len(), 1);
+        assert!(inc.others().is_empty(), "{engine:?}");
+    }
+}
+
+/// The procedure that a request runs and its statement, as the poll has them from their handle.
+fn procedure(object: u8) -> (RequestCode, NativeIdentity) {
+    let handle = format!("03000700{object:02X}000000{}", "0".repeat(24));
+    let code = mssql_module_around(&handle, 7, None).unwrap();
+    (code, mssql_request_statement_identity(&handle, 0, -1, 7).unwrap())
+}
+
+#[tokio::test]
+async fn the_incident_of_a_page_says_what_everybody_ran_who_waited_for_it_and_blames_nobody() {
+    let fixture = page_writer_fixture(PageWriterCase::TargetWriter);
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::PageWait(page),
+            )),
+        ..
+    }) = &fixture.page_rows[0]
+    else {
+        panic!()
+    };
+    let runs = |session: &str, object: u8| {
+        let mut row = page.request.clone();
+        row.key.session.id = session.into();
+        row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        let (code, statement) = procedure(object);
+        (row.code, row.statement_identity) = (Some(code), Some(statement));
+        row
+    };
+    let own = runs(&page.request.key.session.id, 1);
+    let others = [runs("901", 2), runs("902", 2)];
+    let answered = |row: &ActivityObservation, name: &str, sql: &str| {
+        let RequestCode { identity, content: CodeContent::Module { object, .. }, phase } = row.code.clone().unwrap()
+        else {
+            panic!("a procedure")
+        };
+        ChainAnswer {
+            statement: DefinitionPayload::from_redacted_text(sql.into()),
+            code: Some(RequestCode { identity, content: mssql_module(object, Some(name.into())), phase }),
+            ..ChainAnswer::about(&ChainMember::of(row))
+        }
+    };
+    let answers = vec![
+        answered(&own, "dbo.close_order", "UPDATE dbo.orders SET state=?"),
+        answered(&others[0], "dbo.add_line", "INSERT dbo.lines VALUES(?)"),
+        answered(&others[1], "dbo.add_line", "INSERT dbo.lines VALUES(?)"),
+    ];
+    let late = MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime };
+    let most_often = "the wait hit dbo.add_line and dbo.close_order most often: 3 of 3 recorded requests.";
+    for (idx, (said, is_known)) in [((answers, vec![]), true), ((vec![], vec![late]), false)].into_iter().enumerate() {
+        let row = own.clone();
+        let (new, at) = (PageIncident::New, 9_100_700 + (idx as u64) * 10);
+        let out = synthesize_page_with_waiters(|page| page.request = row, &others, Some(said), new, at).await;
+        let [incident] = out.incidents.as_slice() else { panic!("one page, one incident") };
+        assert!(incident.others().is_empty(), "a wait makes nobody responsible");
+        assert_eq!(incident.with(Role::Affected).len(), 3);
+        let with_sql = incident.with(Role::Affected).into_iter().filter(|one| one.sql().is_some()).count();
+        assert_eq!(with_sql, if is_known { 3 } else { 0 });
+        assert_eq!(incident.claimed().contains(most_often), is_known, "{}", incident.claimed());
     }
 }

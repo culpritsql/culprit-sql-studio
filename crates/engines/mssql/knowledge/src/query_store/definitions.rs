@@ -8,11 +8,20 @@ use std::collections::BTreeMap;
 
 pub mod binding;
 
+/// The handle of one statement. sys.dm_exec_requests shows the same one while the statement runs.
+pub const STATEMENT_HANDLE: &str = "statement_sql_handle";
+/// Query Store records it only for a statement that uses temporary tables or table variables. It isn't the handle of a
+/// statement, and it can't stand in for one.
+pub const BATCH_HANDLE: &str = "batch_sql_handle";
+/// The procedure, function or trigger that has the statement, with its schema. It's missing when the object is gone.
+pub const OBJECT_NAME: &str = "object_name";
+
 pub struct StoredQuery {
     pub identity: NativeQueryIdentity,
     pub origin: StatementOrigin,
     pub monitoring_template_id: Option<String>,
     pub variant_family: Option<QueryVariantFamily>,
+    /// The handles and the name above, and the native settings that it was compiled with.
     pub context: BTreeMap<String, String>,
     pub context_available: bool,
     pub source_text_bytes: Option<usize>,

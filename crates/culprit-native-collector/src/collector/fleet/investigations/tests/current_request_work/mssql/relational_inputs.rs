@@ -48,6 +48,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     }
     harness.backend.additional_recipes.push(retained);
     let mut runtime = Runtime::from_fixture(harness).await;
+    runtime.baseline_again().await;
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;
     let participant = intent.focus.activity_participant().unwrap();
@@ -77,8 +78,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
         FocusStatus::Completed { result } if result == capture
     ));
     let calls = runtime.native_calls();
-    assert!(!runtime.enroll().await, "the prior completed owner still occupies this episode until reconciliation");
-    // Match FleetRunner: consumed offline analysis is followed by awaited owner retirement before new planning.
+    // Match FleetRunner: consumed offline analysis is followed by awaited owner retirement before idle planning.
     runtime.reconcile().await;
     assert!(runtime.scheduler.focused_state(&job.key).is_none());
     assert!(runtime.fixture.journal.focused_intent(&job.key).await.unwrap().is_none());

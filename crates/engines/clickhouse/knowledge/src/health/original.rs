@@ -5,6 +5,7 @@ use crate::{
     },
     health::check::DECLARATION,
 };
+use culprit_check_kit::incident_limit::RecordedTrouble;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     CheckId, DatabaseIdentity, DatabaseLocation, EngineId, FindingId, MeasurementScope, NativeQueryIdentity,
@@ -15,7 +16,7 @@ use culprit_model::{
     plan::DefinitionPayload,
     valid_digest,
 };
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition, recipes::Trigger};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -80,6 +81,14 @@ impl ClickHouseOriginalCondition {
         self.subject.as_ref().map(|_| "diagnostic-clickhouse-subject-v1")
     }
 
+    pub fn declared(&self) -> RecordedTrouble {
+        RecordedTrouble {
+            limit: self.incident.incident_limit(),
+            responsible: self.incident.responsible(),
+            trigger: Trigger::Own(self.incident.asks()),
+        }
+    }
+
     pub fn investigation_label(&self) -> Message {
         self.incident.followup()
     }
@@ -88,15 +97,8 @@ impl ClickHouseOriginalCondition {
         self.subject.is_some() && self.incident.has_execution_lookup()
     }
 
-    pub fn fits_scope(
-        &self,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        source: &str,
-        scope: MeasurementScope,
-    ) -> bool {
-        diagnostic_measurement(target, partition, source) == Some(scope)
-            && scope == if self.incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
+    pub fn fits_measurement(&self, measured: MeasurementScope) -> bool {
+        measured == if self.incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
     }
 
     pub fn execution_lookup(
@@ -202,6 +204,9 @@ pub fn explain_original<'a>(
 }
 
 pub fn supports_finding(point: &ClickHouseObservation, check: &CheckId, id: &FindingId) -> bool {
+    if check == &crate::disk_space::DECLARATION.id {
+        return crate::disk_space::supports_finding(point, id);
+    }
     check == &DECLARATION.id
         && point
             .incident_subject()
@@ -339,6 +344,8 @@ mod meaning_key_tests {
         owns_operational_meaning,
     };
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
+    use crate::own_conditions::ClickhouseConditionFamily;
+    use culprit_check_kit::own_conditions::ConditionFamily;
     use culprit_model::{DatabaseIdentity, EngineId, ErrorDetail, SourceId, error_detail::DeliveryProblem};
     use culprit_protocol::{CollectionTarget, MeaningKey, SourcePartition, TelemetryStream};
 
@@ -391,8 +398,12 @@ mod meaning_key_tests {
             let source = CLICKHOUSE_OPERATIONAL_SOURCE;
             let partition = SourcePartition::Target;
             assert_eq!(diagnostic_measurement(&target, &partition, source).is_some(), expected);
-            assert_eq!(condition.fits_scope(&target, &partition, source, MeasurementScope::Database), expected);
-            assert!(!condition.fits_scope(&target, &partition, source, MeasurementScope::Node));
+            let kept = |measured| {
+                ClickhouseConditionFamily::Operational.qualify(&target, &partition, source) == Ok(measured)
+                    && condition.fits_measurement(measured)
+            };
+            assert_eq!(kept(MeasurementScope::Database), expected);
+            assert!(!kept(MeasurementScope::Node));
         }
     }
 }

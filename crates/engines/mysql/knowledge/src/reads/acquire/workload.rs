@@ -16,7 +16,7 @@ use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::key;
 use culprit_model::plan::PlanKind;
 use culprit_model::{
-    Result, UtcInstant,
+    Error, Result, Source, UtcInstant,
     snapshot_options::SnapshotOptions,
     waits::WaitStat,
     workload::{QueryStat, Spread, Workload},
@@ -30,6 +30,8 @@ pub struct CollectedWorkload {
     /// Waits the workload source measured itself (the slow query log's lock time), for servers without wait totals.
     pub waits: Vec<WaitStat>,
     pub notes: Vec<(&'static str, Message)>,
+    /// What failed beside the workload itself, and why. The scan records each as a gap.
+    pub unread: Vec<(Source, Error)>,
     /// Why no statement could be planned and what would change that, when none was.
     pub no_plans: Option<(Message, Option<Message>)>,
 }
@@ -115,10 +117,12 @@ pub(super) async fn collect_workload(
         notes.push(("workload", culprit_model::message!("provider.mysql.workload.distributions_partial")));
     }
     let mut no_plans = None;
+    let mut unread = Vec::new();
     if !kept.is_empty() && options.plans > 0 {
         let limit = options.plans as usize;
         let planned_part = limit.min(kept.len());
-        attach_samples(conn, probe, options, &mut kept[..planned_part], host.owner().grammar()).await;
+        let samples = attach_samples(conn, probe, options, &mut kept[..planned_part], host.owner().grammar()).await;
+        unread.extend(samples.err().map(|error| (crate::reads::sources::SAMPLE_STATEMENTS, error)));
         let outcome = attach_plans(host, &probe.database, &mut kept, limit).await;
         if let Some(message) = outcome.note() {
             notes.push(("plans", message));
@@ -152,6 +156,8 @@ pub(super) async fn collect_workload(
             total_cpu_ms,
             total_executions,
             query_count,
+            recorded_totals: None,
+            contributors: None,
             queries,
             timeline: None,
             untracked_time_ms,
@@ -160,6 +166,7 @@ pub(super) async fn collect_workload(
             log: None,
         },
         notes,
+        unread,
         no_plans,
     }))
 }
@@ -225,7 +232,7 @@ async fn slow_log_workload(
     let mut workload = collected.workload;
     workload.queries = kept.into_iter().map(|d| d.stat).collect();
     let waits = slowlog::lock_waits(collected.lock_ms);
-    Ok(Some(CollectedWorkload { statement_work: None, workload, waits, notes, no_plans }))
+    Ok(Some(CollectedWorkload { statement_work: None, workload, waits, notes, unread: Vec::new(), no_plans }))
 }
 
 fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> {
@@ -237,8 +244,10 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
     Ok(Digest {
         stat: QueryStat {
             recompile_on_execution: None,
+            text_is_cut: false,
             native_identity: None,
             native_plan_identity: None,
+            statement: None,
             plan_history: None,
             variant_family: None,
             resolved_write_target: None,
@@ -515,14 +524,16 @@ fn sample_plan(
 }
 
 /// Statement text to plan each digest by. MySQL 8 keeps a sample per digest; MariaDB (and older MySQL) only keep the
-/// statements in the history tables, and the slow query log table has real statements of the same shape.
+/// statements in the history tables, and the slow query log table has real statements of the same shape. An error says
+/// that one of them couldn't be read: a statement without a sample may then have one.
 async fn attach_samples(
     conn: &mut impl crate::reads::session::QueryRead,
     probe: &Probe,
     options: &SnapshotOptions,
     kept: &mut [Digest],
     grammar: &culprit_model::dialect::GrammarProfile,
-) {
+) -> Result<()> {
+    let mut read = Ok(());
     let wanted = |d: &Digest| reads_shape(&d.stat.text) && !d.sample.as_deref().is_some_and(plannable);
     let digests: Vec<String> = kept.iter().filter(|d| wanted(d)).filter_map(|d| d.stat.query_hash.clone()).collect();
     if !digests.is_empty() {
@@ -531,7 +542,14 @@ async fn attach_samples(
             let sql = crate::workload::sample_history_sql(table, digests.len());
             let mut params = vec![Value::from(probe.database.clone())];
             params.extend(digests.iter().cloned().map(Value::from));
-            for r in query_with(conn, &sql, params).await.unwrap_or_default() {
+            let rows = match query_with(conn, &sql, params).await {
+                Ok(rows) => rows,
+                Err(error) => {
+                    read = read.and(Err(error));
+                    continue;
+                }
+            };
+            for r in rows {
                 if let (Some(digest), Some(text)) = (r.text("digest"), r.text("sql_text"))
                     && !text.contains(TAG)
                     && plannable(&text)
@@ -550,19 +568,22 @@ async fn attach_samples(
     if probe.slow_log_table() && kept.iter().any(&wanted) {
         let now = culprit_model::period::epoch(&probe.now).unwrap_or(0.0);
         let since = iso_from_epoch(now - f64::from(options.window_in_minutes()) * 60.0);
-        if let Ok(runs) = slowlog::read(conn, &probe.database, &since, None).await {
-            let keyed: Vec<(String, &str)> =
-                runs.iter().map(|r| (fingerprint(&r.sql, grammar).key, r.sql.as_str())).collect();
-            for d in kept.iter_mut().filter(|d| wanted(d)) {
-                if let Some((_, text)) =
-                    keyed.iter().find(|(key, text)| plannable(text) && matches_digest(key, &d.stat.text, grammar))
-                {
-                    d.sample = Some(text.to_string());
-                    d.sample_from = SampleFrom::SlowLog;
-                }
+        let runs = match slowlog::read(conn, &probe.database, &since, None).await {
+            Ok(runs) => runs,
+            Err(error) => return read.and(Err(error)),
+        };
+        let keyed: Vec<(String, &str)> =
+            runs.iter().map(|r| (fingerprint(&r.sql, grammar).key, r.sql.as_str())).collect();
+        for d in kept.iter_mut().filter(|d| wanted(d)) {
+            if let Some((_, text)) =
+                keyed.iter().find(|(key, text)| plannable(text) && matches_digest(key, &d.stat.text, grammar))
+            {
+                d.sample = Some(text.to_string());
+                d.sample_from = SampleFrom::SlowLog;
             }
         }
     }
+    read
 }
 
 /// Why nothing could be planned, and the change that would let Culprit plan statements. `sample_text`: the digest
@@ -573,13 +594,11 @@ async fn no_plans_reason(
     sample_text: bool,
 ) -> (Message, Option<Message>) {
     // The history tables fill only under the current-statement consumer.
-    let off: Vec<String> = query(conn, crate::workload::DISABLED_STATEMENT_CONSUMERS_SQL)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| r.string("name"))
-        .collect();
-    crate::workload::no_plans_words(probe.flavor, sample_text, !off.is_empty())
+    let consumers_off = match query(conn, crate::workload::DISABLED_STATEMENT_CONSUMERS_SQL).await {
+        Ok(off) => Some(!off.is_empty()),
+        Err(_) => None,
+    };
+    crate::workload::no_plans_words(probe.flavor, sample_text, consumers_off)
 }
 
 /// Why no logged statement could be planned.
@@ -596,7 +615,7 @@ fn hours_between(start: &str, end: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn native_digest(lock_time: Value) -> Rec {
@@ -641,7 +660,6 @@ mod tests {
             .collect(),
             cpu_enabled: false,
             digest_enabled: true,
-            overflow_calls: 0,
         }
     }
 
@@ -746,13 +764,13 @@ mod tests {
 
     #[test]
     fn scan_and_counter_projections_share_native_temp_columns_and_unsupported_columns_are_explicitly_null() {
-        use crate::reads::native::statements;
+        use crate::{digest_history::DigestList, reads::native::statements};
         let mut layout = temporary_layout();
         let columns = statements::temporary_projection(&layout.columns);
         assert_eq!(columns, "SUM_CREATED_TMP_TABLES,SUM_CREATED_TMP_DISK_TABLES,SUM_SORT_MERGE_PASSES");
         let scan = crate::workload::digest_query(&layout.columns);
         assert!(scan.contains(&columns));
-        let counters = layout.query(false, 129, 4096).unwrap();
+        let counters = layout.counters_query(&DigestList::Every, 129).unwrap();
         for column in columns.split(',') {
             assert!(counters.contains(column));
         }
@@ -764,7 +782,7 @@ mod tests {
         );
         let scan = crate::workload::digest_query(&layout.columns);
         assert!(scan.contains("NULL AS SUM_CREATED_TMP_DISK_TABLES"));
-        assert!(!layout.query(false, 129, 4096).unwrap().contains("SUM_CREATED_TMP_DISK_TABLES"));
+        assert!(!layout.counters_query(&DigestList::Every, 129).unwrap().contains("SUM_CREATED_TMP_DISK_TABLES"));
     }
 
     #[test]
@@ -784,7 +802,6 @@ mod tests {
                 .collect(),
             cpu_enabled: false,
             digest_enabled: true,
-            overflow_calls: 0,
         };
         let exported = statements::counters(&row, &layout, "shop").unwrap();
         let counter = exported
@@ -829,8 +846,10 @@ mod tests {
         Digest {
             stat: QueryStat {
                 recompile_on_execution: None,
+                text_is_cut: false,
                 native_identity: None,
                 native_plan_identity: None,
+                statement: None,
                 plan_history: None,
                 variant_family: None,
                 resolved_write_target: None,
@@ -868,7 +887,11 @@ mod tests {
         }
     }
 
-    fn no_plans_said(flavor: Flavor, sample_text: bool, consumers_off: bool) -> (String, Option<String>) {
+    pub(in crate::reads::acquire) fn recorded(query_hash: &str) -> QueryStat {
+        QueryStat { query_hash: Some(query_hash.into()), ..digest(query_hash, 1.0, 1.0, 1.0).stat }
+    }
+
+    fn no_plans_said(flavor: Flavor, sample_text: bool, consumers_off: Option<bool>) -> (String, Option<String>) {
         let (reason, fix) = no_plans_words(flavor, sample_text, consumers_off);
         (reason.render(), fix.map(|message| message.render()))
     }
@@ -939,7 +962,7 @@ mod tests {
                          configuration to keep them after a restart). Or open a statement in the editor and Explain it \
                          there.";
         assert_eq!(
-            no_plans_said(Flavor::Mariadb, false, true),
+            no_plans_said(Flavor::Mariadb, false, Some(true)),
             (
                 "MariaDB keeps statement digests but not the statements themselves, so there is no text to plan."
                     .into(),
@@ -947,7 +970,7 @@ mod tests {
             )
         );
         assert_eq!(
-            no_plans_said(Flavor::Mysql, false, true),
+            no_plans_said(Flavor::Mysql, false, Some(true)),
             (
                 "This MySQL keeps statement digests but no sample statement for each (MySQL 8.0 added one), so there is \
                  no text to plan."
@@ -958,7 +981,7 @@ mod tests {
         let none = "None of the recorded statements could be planned: their text was truncated, prepared with \
                     placeholders, or no longer in the statement history.";
         assert_eq!(
-            no_plans_said(Flavor::Mariadb, false, false),
+            no_plans_said(Flavor::Mariadb, false, Some(false)),
             (
                 none.into(),
                 Some(
@@ -970,7 +993,95 @@ mod tests {
                 )
             )
         );
-        assert_eq!(no_plans_said(Flavor::Mysql, true, true), (none.into(), None));
+        assert_eq!(no_plans_said(Flavor::Mysql, true, Some(true)), (none.into(), None));
+    }
+
+    #[test]
+    fn samples_that_could_not_be_read_are_told_from_samples_that_are_not_there() {
+        use crate::reads::testing::{Read, complete};
+        let refused = || Err(culprit_protocol::CollectionStop::TimedOut.error());
+        let sample = || {
+            let row = vec![("digest", "ab".into()), ("sql_text", "SELECT id FROM orders WHERE id = 7".into())];
+            Ok(vec![Rec::from_values(row)])
+        };
+        let grammar = culprit_mysql_portable::PROFILE.grammar();
+        let none = || Ok(vec![]);
+        // The three history tables, and then the slow query log while no table had a sample.
+        for (slow_log, replies, readable, sampled) in [
+            (false, vec![sample(), none(), none()], true, true),
+            (false, vec![none(), none(), none()], true, false),
+            (false, vec![refused(), sample(), none()], false, true),
+            (false, vec![sample(), none(), refused()], false, true),
+            (true, vec![sample(), none(), none()], true, true),
+            (true, vec![none(), none(), none(), refused()], false, false),
+            (true, vec![refused(), none(), none(), none()], false, false),
+        ] {
+            let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
+            probe.slow_query_log = slow_log;
+            probe.log_output = if slow_log { "TABLE" } else { "FILE" }.into();
+            let mut kept = [digest("ab", 1.0, 1.0, 1.0)];
+            kept[0].stat = recorded("ab");
+            kept[0].stat.text = "SELECT `id` FROM `orders` WHERE `id` = ?".into();
+            let mut reader = Read::with(replies);
+            let read = complete(attach_samples(&mut reader, &probe, &SnapshotOptions::default(), &mut kept, grammar));
+            assert!(reader.replies.is_empty(), "every scripted read was asked for");
+            assert_eq!(read.is_ok(), readable);
+            assert_eq!(kept[0].sample.is_some(), sampled);
+        }
+    }
+
+    #[test]
+    fn the_slow_log_gives_a_statement_only_a_run_of_its_own() {
+        use crate::reads::testing::{Read, complete};
+        let run = |sql: &str| {
+            Rec::from_values(vec![
+                ("at", "2026-11-13T08:00:00Z".into()),
+                ("epoch", Value::UInt(1_794_556_800)),
+                ("ms", "12.345".into()),
+                ("lock_ms", Value::Null),
+                ("rows_examined", Value::Null),
+                ("rows_sent", Value::Null),
+                ("sql_text", sql.into()),
+            ])
+        };
+        let sample = |runs: &[&str]| {
+            let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
+            (probe.slow_query_log, probe.log_output) = (true, "TABLE".into());
+            let mut kept = [digest("ab", 1.0, 1.0, 1.0)];
+            kept[0].stat = recorded("ab");
+            kept[0].stat.text = "SELECT `id` FROM `orders` WHERE `id` = ?".into();
+            let logged = runs.iter().map(|sql| run(sql)).collect();
+            let mut reader = Read::with(vec![Ok(vec![]), Ok(vec![]), Ok(vec![]), Ok(logged)]);
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            let options = SnapshotOptions::default();
+            complete(attach_samples(&mut reader, &probe, &options, &mut kept, grammar)).unwrap();
+            kept[0].sample.take()
+        };
+        let (own, other) = ("SELECT id FROM orders WHERE id = 7", "SELECT name FROM customers WHERE id = 7");
+        assert_eq!(sample(&[other, own]).as_deref(), Some(own));
+        assert_eq!(sample(&[other]), None);
+    }
+
+    #[test]
+    fn consumers_that_could_not_be_read_leave_the_reason_unknown() {
+        use crate::reads::testing::{Read, complete};
+        let probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
+        let off = || Ok(vec![Rec::from_values(vec![("name", "events_statements_history_long".into())])]);
+        let refused = || Err(culprit_protocol::CollectionStop::TimedOut.error());
+        for (reply, sample_text, consumers_off) in [
+            (off(), false, Some(true)),
+            (Ok(vec![]), false, Some(false)),
+            (refused(), false, None),
+            (refused(), true, None),
+        ] {
+            let (why, hint) = complete(no_plans_reason(&mut Read::with(vec![reply]), &probe, sample_text));
+            let expected = no_plans_said(Flavor::Mariadb, sample_text, consumers_off);
+            assert_eq!((why.render(), hint.map(|hint| hint.render())), expected);
+        }
+        let unknown = "None of the recorded statements could be planned. Culprit couldn't read whether \
+                       performance_schema keeps their text (setup_consumers), so the reason is unknown.";
+        assert_eq!(no_plans_said(Flavor::Mariadb, false, None).0, unknown);
+        assert!(!no_plans_said(Flavor::Mariadb, true, None).0.contains("setup_consumers"));
     }
 
     #[test]

@@ -1,47 +1,21 @@
 //! A classified graph identifies the waiting victim and possible peers, never an exclusive culprit.
 use culprit_model::{
-    AdvicePresentation, Engine, Result,
-    error_detail::DeliveryProblem,
-    i18n::Message,
-    locate_error, message,
-    plan::{DefinitionPayload, deadlock::Deadlock},
+    AdvicePresentation, Engine, Result, derived_diagnosis::DerivedClaimKind, error_detail::DeliveryProblem,
+    i18n::Message, locate_error, message, plan::deadlock::Deadlock,
 };
-use culprit_protocol::{
-    DiagnosticEvidenceRef,
-    derived_diagnosis::{DerivedIncidentQuery, MAX_DERIVED_SQL_BYTES, explanation::IncidentExplanation},
-    synthesis_output_budget::incident_queries::deduplicate,
-};
+use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 
-pub fn retained<Session: serde::Serialize, Cached: serde::Serialize>(
-    graph: Deadlock,
-    owner: Engine,
-    receipt: DiagnosticEvidenceRef,
-) -> Result<IncidentExplanation<DerivedIncidentQuery<Session, Cached>>> {
+pub fn retained(graph: Deadlock, owner: Engine, receipt: &DiagnosticEvidenceRef) -> Result<IncidentExplanation> {
     let action = advice(&graph, owner)?;
-    let mut incident = IncidentExplanation {
+    let participants = super::taking_part(&graph, owner, receipt)?;
+    Ok(IncidentExplanation {
         victim_summary: graph.messages.headline,
-        mechanism: graph.messages.explanation,
+        claims: graph.messages.explanation.map(|said| (DerivedClaimKind::Observed, said)).into_iter().collect(),
         action,
         verify: Some(message!("check.deadlocks.verify.graph")),
+        participants,
         ..Default::default()
-    };
-    for process in &graph.processes {
-        let Some(statement) =
-            process.statement.as_deref().filter(|sql| !sql.trim().is_empty() && sql.len() <= MAX_DERIVED_SQL_BYTES)
-        else {
-            continue;
-        };
-        let sql = DefinitionPayload::sql_with_grammar(statement, owner.grammar());
-        let query = DerivedIncidentQuery::from_event(sql, None, receipt.clone());
-        if process.victim {
-            incident.affected.push(query);
-        } else {
-            incident.candidates.push(query);
-        }
-    }
-    deduplicate(&mut incident.affected)?;
-    deduplicate(&mut incident.candidates)?;
-    Ok(incident)
+    })
 }
 
 fn advice(graph: &Deadlock, owner: Engine) -> Result<Option<Message>> {

@@ -4,8 +4,9 @@ use culprit_core::telemetry::RequestFocusPolicy;
 use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
 
 use super::*;
+use crate::checks_synthesis::case_reading::{Claimed, TakingPart};
 use culprit_model::{
-    derived_diagnosis::DerivedCausalRoleKind,
+    derived_diagnosis::DerivedParticipantRole as Role,
     error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
@@ -16,8 +17,17 @@ use culprit_protocol::{
 };
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
-/// The poll, the question, then the settings and the statement counters.
-const QUERY_CEILINGS: [u32; 4] = [6, 9, 6, 6];
+const ACTIVITY: &str = "postgres.activity";
+/// The operator of this server wants to know about a long request after a minute, so the test needn't wait for five.
+const LONG_AFTER_MS: u32 = 60_000;
+
+/// One poll can't know whether a request works in rounds. The first one that sees the reader for long enough after another
+/// poll opens the incident.
+fn polls_until_the_incident() -> usize {
+    let period_ms = 1000 * default_period(ACTIVITY);
+    1 + LONG_AFTER_MS.div_ceil(period_ms) as usize
+}
+
 #[tokio::test]
 #[ignore = "requires the explicit ownedPG18 physical pair, ~3-minute default-threshold/cooldown case and private receipt directory"]
 async fn real_physical_standby_reader_conflict_uses_normal_controller_and_gold_without_inventing_cancelled_sql() {
@@ -102,10 +112,14 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let (timeout, cancelled): (ReadWorkMetrics, ReadWorkMetrics) = (timeout.into(), cancelled.into());
     assert!(timeout.is_valid() && cancelled.is_valid());
     Box::pin(fixture.prepare()).await;
-    Box::pin(fixture.wait_for_default_adverse_reader()).await;
+    Box::pin(fixture.wait_for_running_reader()).await;
     let directory = owned::automatic_directory("readable-secondary").unwrap();
-    let (config, workspace, plan) =
+    let (config, workspace, mut plan) =
         configured_spec(&fixture.specification, "CULPRIT_PG_REPLICATION_PASSWORD", &directory);
+    let schedules = &mut plan.inventory.as_mut().unwrap().targets[0].schedules;
+    let activity = schedules.iter_mut().find(|schedule| schedule.id == ACTIVITY).unwrap();
+    let ScheduledCollection::Activity { policy } = &mut activity.collection else { panic!("polls") };
+    policy.running_after_ms = Some(LONG_AFTER_MS);
     let inventory = plan.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(&directory.join("fleet"), inventory, &config.shard).await.unwrap();
     let outbox_path = directory.join("outbox");
@@ -115,22 +129,48 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         Box::new(synthesis::NativeSynthesis::install(&mut outbox, &workspace, &fixture.cancellation).await.unwrap());
     let backend = plan.backend(&workspace);
     let mut events = Vec::new();
-    let oracle;
+    let polls = polls_until_the_incident();
+    // The polls, the settings, the statement counters and the question.
+    let most = polls + BASELINES.len();
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        Box::pin(step(&mut runner, &fixture.cancellation, &mut events)).await;
-        assert_eq!(events[0].schedule, "postgres.activity");
-        // Start the genuine120s replay conflict immediately after the adverse original. The admitted focus
-        // precedes the background reads.
+        Box::pin(step_within(most, &mut runner, &fixture.cancellation, &mut events)).await;
+        assert_eq!(events[0].schedule, ACTIVITY);
+    }
+    let oracle;
+    {
+        // The existing journal restores the completed job and the resource cooldown. Keep the same Outbox, native
+        // ownership and journal; this is not a new enrollment or an admission-clock reset. A poll that came too early
+        // would leave the reader without an incident, and the question below wouldn't come.
+        let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
+        while events.iter().filter(|event| event.schedule == ACTIVITY).count() < polls {
+            Box::pin(step_within(most, &mut runner, &fixture.cancellation, &mut events)).await;
+            if events.last().unwrap().schedule != ACTIVITY {
+                only_baselines_may_come_between(&events);
+            }
+        }
+        // Start the genuine 120 s replay conflict immediately after the adverse original.
         Box::pin(fixture.begin_replay_conflict()).await;
-        Box::pin(step(&mut runner, &fixture.cancellation, &mut events)).await;
-        assert_eq!(events[1].schedule, "postgres.readable-secondary-recovery");
+        Box::pin(step_within(most, &mut runner, &fixture.cancellation, &mut events)).await;
+        assert_eq!(events.last().unwrap().schedule, "postgres.readable-secondary-recovery");
         // Observe the same live relation edge before the server's conflict cancellation boundary. This is the existing
         // single oracle read, not a synthetic edge or retry.
         oracle = Box::pin(fixture.relation_edge_observed()).await;
     }
-    let baseline_capture = events[0].capture.as_ref().unwrap().clone();
-    let focused_capture = events[1].capture.as_ref().unwrap().clone();
+    let mut others: Vec<_> = events[..events.len() - 1]
+        .iter()
+        .map(|event| event.schedule.as_str())
+        .filter(|name| *name != ACTIVITY)
+        .collect();
+    others.sort_unstable();
+    assert_eq!(
+        others,
+        ["postgres.settings", "postgres.statement-counters"],
+        "each of them runs once between the polls"
+    );
+    let baseline_capture =
+        events.iter().rfind(|event| event.schedule == ACTIVITY).unwrap().capture.as_ref().unwrap().clone();
+    let focused_capture = events.last().unwrap().capture.as_ref().unwrap().clone();
     let baseline = Box::new(
         outbox.diagnostic_input(&baseline_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
     );
@@ -139,7 +179,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     );
     let original=baseline.rows.iter().find(|row| matches!(&row.row.record,TelemetryRecord::Activity(actor) if actor.key.session == fixture.reader_identity)).unwrap();
     let TelemetryRecord::Activity(victim) = &original.row.record else { panic!() };
-    assert!(victim.elapsed_ms.unwrap().get() >= 60_000);
+    assert!(victim.elapsed_ms.unwrap().get() >= u64::from(LONG_AFTER_MS));
     let (observation, point) = selected
         .rows
         .iter()
@@ -194,22 +234,10 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     // Qualify the strict8-query LIVE branch while the same reader still holds its original statement.
     // An ended branch legitimately needs less native work and cannot prove live-path budget refusal.
     let short_caller = Box::pin(short_caller_source(fixture, &request)).await;
-    {
-        // The existing journal restores both completed jobs and resource cooldown. Keep the same Outbox,
-        // native ownership and journal; this is not a new enrollment or an admission-clock reset.
-        let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        Box::pin(step(&mut runner, &fixture.cancellation, &mut events)).await;
-        Box::pin(step(&mut runner, &fixture.cancellation, &mut events)).await;
-        let mut background = [events[2].schedule.as_str(), events[3].schedule.as_str()];
-        background.sort_unstable();
-        assert_eq!(background, ["postgres.settings", "postgres.statement-counters"], "both still run after the focus");
-    }
-
-    assert_eq!(events.len(), QUERY_CEILINGS.len());
     let mut normal_source_queries = 0_u32;
-    for (event, ceiling) in events.iter().zip(QUERY_CEILINGS) {
+    for event in &events {
         let value = outbox.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
-        assert_eq!(value.request.budget.max_queries, ceiling);
+        assert_eq!(value.request.budget.max_queries, most_queries(&event.schedule), "{}", event.schedule);
         normal_source_queries = normal_source_queries.checked_add(value.source_queries).unwrap();
         assert_eq!(value.status, CollectionStatus::Complete);
         let metrics = value.read_metrics.as_ref().unwrap();
@@ -218,8 +246,6 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         assert_eq!(metrics.templates.iter().map(|row| row.completed_tasks).sum::<u32>(), value.source_queries);
         assert!(value.source_queries <= value.request.budget.max_queries);
     }
-    let normal_query_cap = QUERY_CEILINGS.iter().sum::<u32>();
-    assert!(normal_source_queries <= normal_query_cap, "{normal_source_queries} queries");
     let mut archive = archive::NativeArchive::create(&directory, &fixture.cancellation).await.unwrap();
     let mut revisions = Vec::new();
     for entry in archive::retained(&outbox, &fixture.cancellation).await.unwrap() {
@@ -293,17 +319,11 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     }
 }
 fn verify_gold(incident: &DerivedIncident, victim: &ActivityObservation, readers: &[RecoveryReaderEvidence]) {
-    assert!(incident.affected_queries.iter().any(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,statement}) if actor==&victim.key&&statement==&victim.statement_identity)));
-    if readers.is_empty() {
-        assert!(incident.culprit_queries.is_empty());
-    } else {
-        assert_eq!(incident.culprit_queries.len(), 1);
-        let owner = &incident.culprit_queries[0];
-        assert_eq!(owner.causal_role.as_ref().unwrap().kind, DerivedCausalRoleKind::NativeGrantedRelationLockHolder);
-        assert!(!owner.sql.is_available());
-    }
-    assert!(!incident.candidate_queries.is_empty());
-    assert!(incident.mechanism.is_some());
+    assert!(incident.with(Role::Affected).into_iter().any(|one| synthesis::ran(one, victim)));
+    assert_eq!(incident.with(Role::Holder).len(), usize::from(!readers.is_empty()));
+    assert!(incident.blames_no_statement(), "what a reader runs now isn't the statement that took the lock");
+    assert!(!incident.others().is_empty(), "the readers on the secondary are shown");
+    assert!(!incident.claimed().is_empty());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
 }
 struct RecoveryReceipt<'a> {
@@ -325,19 +345,20 @@ struct RecoveryReceipt<'a> {
     incident: &'a DerivedIncident,
 }
 fn write_receipt(receipt: RecoveryReceipt<'_>) {
+    let ceilings: Vec<_> = receipt.events.iter().map(|event| most_queries(&event.schedule)).collect();
     owned::write_automatic_receipt("readable-secondary","automatic-native-recovery.json",&serde_json::json!({
         "native_timeout_metrics":receipt.timeout,"native_cancelled_caller_metrics":receipt.cancelled,
         "strict_caller_eight_metrics":receipt.short_caller,"missing_original_metrics":receipt.missing_metrics,"missing_original_queries_including_setup":receipt.missing_queries,
         "normal_enrollment":receipt.plan.summary,"events":receipt.events,
-        "normal_source_capture_count":receipt.events.len(),"normal_source_query_cap_including_setup":QUERY_CEILINGS.iter().sum::<u32>(),
-        "normal_source_query_ceilings_including_setup":QUERY_CEILINGS,"focused_event_index":1,
-        "replay_conflict_started_after":"postgres.activity","relation_oracle_phase":"after-focused-before-background",
-        "strict_caller_eight_phase":"after-focused-before-background","background_restores_same_journal_and_outbox":true,
+        "normal_source_capture_count":receipt.events.len(),"normal_source_query_cap_including_setup":ceilings.iter().sum::<u32>(),
+        "normal_source_query_ceilings_including_setup":ceilings,"focused_event_index":receipt.events.len()-1,
+        "replay_conflict_started_after":ACTIVITY,"relation_oracle_phase":"after-focused",
+        "strict_caller_eight_phase":"after-focused","second_runner_restores_same_journal_and_outbox":true,
         "normal_source_queries_including_setup":receipt.normal_source_queries,
         "source_point":receipt.point,"independent_native_relation_edge":receipt.oracle,
         "same_reset_native_changes_across_actual_points":receipt.changes,"qualification_endpoint_metrics":receipt.endpoint_metrics,"qualification_endpoint_queries_including_setup":receipt.endpoint_queries,
         "ended_identity_metrics":receipt.ended_metrics,"ended_identity_queries_including_setup":receipt.ended_queries,"stored_incident":receipt.incident,
-        "threshold_running_ms":60_000,
+        "threshold_running_ms":LONG_AFTER_MS,"activity_polls_before_the_question":polls_until_the_incident(),
         "source_query_ceiling_including_setup":9,"source_cpu":null,"source_cost_measured":false,
         "cross_point_delta_is_not_one_capture":true,"default_cadence_recovery_not_exercised":true,
     })).unwrap();

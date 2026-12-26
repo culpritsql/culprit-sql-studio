@@ -4,7 +4,7 @@ use crate::{
     CollectionTarget, DatasetFields, FocusedSnapshotHeader, NativeReadContext, PagedCaptureHeader,
     SnapshotCaptureHeader, SourcePartition, StateSnapshotDescription, invalid_page, subject::same_time,
 };
-use culprit_model::{Result, SharedResourceKind};
+use culprit_model::Result;
 
 impl<Dataset, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
     SourceObservation<
@@ -102,19 +102,17 @@ impl<D> DatasetFields<D> {
     where
         D: AcquisitionPolicy<Settings>,
     {
-        if !execution.has_qualified_local_owner()
-            || execution.target.database().is_none()
-            || execution.database_writable.is_none()
-            || !matches!(&execution.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
-                if member.kind == SharedResourceKind::Instance)
-            || !same_time(from, &execution.observed_from)
-        {
+        if execution.target.database().is_none() || !same_time(from, &execution.observed_from) {
             return None;
         }
+        let engine = execution.target.engine();
         match (self, settings) {
+            (Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans, None) => {
+                execution.names_its_server(D::servers_have_role(&engine)).then_some(&execution.partition)
+            }
+            _ if execution.database_writable.is_none() => None,
             (Self::Settings, Some(settings)) => D::settings_partition(execution, settings),
-            (Self::StatementCounters | Self::StatementDefinitions, None) => Some(&execution.partition),
-            (Self::Replication, None) if D::owns_database_replication(&execution.target.engine()) => {
+            (Self::Replication, None) if execution.names_its_instance() && D::owns_database_replication(&engine) => {
                 Some(&execution.partition)
             }
             _ => None,

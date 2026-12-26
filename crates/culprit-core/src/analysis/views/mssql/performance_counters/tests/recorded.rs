@@ -17,7 +17,7 @@ fn original() -> CapturedOperationalRead {
     };
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
-        manifest_sha256: digest(b"original-immutable-manifest"),
+        manifest_sha256: digest(b"original-immutable-manifest").into(),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     let exported = {
@@ -109,7 +109,7 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
                 let crate::ObservationBody::CounterSet(set) = &mut read.observations[0].body else { panic!() };
                 set.counters[0].value = MeasurementValue::count(1);
             }
-            "receipt" => read.origin.positions[0].payload_sha256 = digest(b"foreign-body"),
+            "receipt" => read.origin.positions[0].payload_sha256 = digest(b"foreign-body").into(),
             _ => {
                 let SourceObservation::Snapshot {
                     snapshot,

@@ -5,7 +5,7 @@ use culprit_mssql::request_work::execution_profile::{ExecutionInputRows, Executi
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
 use super::*;
-use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
+use crate::registry::mssql_server_tests::{FixtureSource, capture_request};
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
     derived_diagnosis::DerivedAttributionStatus,
@@ -118,15 +118,14 @@ async fn prove(fixture: &mut SerialInputFixture<'_>, cancellation: &Cancellation
     eprintln!(
         "owned serial TVP positive Gold: {}",
         json!({
-            "attribution":positive.incidents.first().map(|incident|incident.attribution_status),
-            "candidates":positive.incidents.first().map(|incident|incident.candidate_queries.len()),
-            "culprits":positive.incidents.first().map(|incident|incident.culprit_queries.len()),
+            "attribution":positive.incidents.first().map(|incident|incident.case.status),
+            "participants":positive.incidents.first().map(|incident|incident.case.participants.entries.len()),
         })
     );
     verify_gold(&positive, &basis, &profiled, &participant, &answer)?;
     eprintln!("owned serial TVP phase: ended Gold synthesis");
     let negative = Box::pin(gold(&input, &episode, &focus, &ended_answer, 992002)).await?;
-    verify_ended_gold(&negative, &profiled)?;
+    verify_ended_gold(&negative, &basis, &profiled)?;
     native_test_support::save_native_receipt(&json!({
         "basis": {"manifest":basis.manifest,"records":basis.records},
         "current_work": {"manifest":work.manifest,"records":work.records},
@@ -168,7 +167,7 @@ async fn capture(
 fn request_focus(capture: &Captured, session: &NativeActivityIdentity) -> Result<ActivityRequestFocus> {
     let source = capture.source()?;
     let native = source.observation.activity().ok_or_else(invalid)?;
-    let context = capture.activity_context().inspect_err(|_| {
+    capture.activity_context().inspect_err(|_| {
         eprintln!("owned serial TVP participant: native Activity context unavailable");
     })?;
     let matches = capture
@@ -204,17 +203,8 @@ fn request_focus(capture: &Captured, session: &NativeActivityIdentity) -> Result
     if row.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION) {
         return Err(invalid());
     }
-    let focus = ActivityRequestFocus {
-        target: context.target,
-        partition: context.partition,
-        source: source.source.clone(),
-        database_writable: context.database_writable,
-        parent: capture.reference(*position)?,
-        epoch: native.epoch.clone().ok_or_else(invalid)?,
-        original_observed_at: native.at.clone(),
-        statement_identity: row.statement_identity.clone(),
-        original: (***row).clone(),
-    };
+    let focus =
+        ActivityRequestFocus::from_original(source, row, &capture.reference(*position)?)?.map_err(|_| invalid())?;
     if !CurrentRequestWorkProfile::MssqlRequest.accepts_focus(&focus) {
         return Err(invalid());
     }
@@ -237,8 +227,8 @@ fn activity_episode(capture: &Captured, identity: &NativeActivityIdentity) -> Re
         capture.source()?,
         &capture.capture_ref()?,
         &rows,
-        None,
-        &ActivityPolicy { blocked_after_ms: 30000, running_after_ms: 1000 },
+        Some(&a_second_earlier(capture.source()?, &capture.capture_ref()?)),
+        &ActivityPolicy { blocked_after_ms: 30000, running_after_ms: Some(1000) },
         &chrono::Utc::now().to_rfc3339(),
     )?;
     let mut episodes = update.checkpoint.episodes.into_iter().filter(|episode| {
@@ -401,24 +391,22 @@ fn verify_gold(
 ) -> Result<()> {
     result.validate()?;
     let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
-    if incident.attribution_status != DerivedAttributionStatus::CandidatesOnly
-        || !incident.culprit_queries.is_empty()
-        || incident.affected_queries.is_empty()
-        || incident.candidate_queries.is_empty()
-        || incident.mechanism.is_none()
+    if !names_the_gate(incident, basis)
+        || !incident.blames_no_statement()
+        || incident.claimed().is_empty()
         || incident.developer_action.is_empty()
         || incident.verification.is_empty()
     {
         return Err(invalid());
     }
-    let selected = incident.candidate_queries.iter().find(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,..}) if actor==&focus.original.key)).ok_or_else(invalid)?;
-    if selected.causal_role.is_some()
-        || !selected.sql.is_available()
-        || !selected.evidence.contains(&profile.reference(0)?)
-        || selected.caller.as_ref().is_none_or(|caller| {
-            caller.evidence.capture != basis.manifest.capture
-                || caller.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION)
-        })
+    let profiled = profile.reference(0)?;
+    let affected = incident.with(Role::Affected);
+    let is_it = |entry: &&&DerivedParticipant| entry.actor == Some(DerivedActor::Activity(focus.original.key.clone()));
+    let selected = affected.iter().find(is_it).ok_or_else(invalid)?;
+    if !selected.statements.iter().any(|known| known.statement().sql.is_available())
+        || !selected.receipts().any(|receipt| *receipt == profiled)
+        || !selected.sightings.iter().any(|seen| seen.evidence.capture == basis.manifest.capture)
+        || selected.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION)
     {
         return Err(invalid());
     }
@@ -434,7 +422,7 @@ fn verify_gold(
         return Err(invalid());
     };
     let report = answer.explain(point)?;
-    if report.mechanisms.iter().any(|line| !incident.mechanism.as_ref().unwrap().contains(line))
+    if report.mechanisms.iter().any(|line| !incident.claimed().contains(line))
         || !incident.developer_action.contains(report.investigation.as_str())
         || !incident.verification.contains(report.verify.as_str())
         || !incident.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.input.causality"))
@@ -448,13 +436,26 @@ fn verify_gold(
     }
     Ok(())
 }
-fn verify_ended_gold(result: &DerivedDiagnosis, positive: &Captured) -> Result<()> {
+/// The poll saw the request wait for a lock of the gate, whose transaction is open and which runs nothing. That says
+/// who is to blame, and no statement.
+fn names_the_gate(incident: &DerivedIncident, basis: &Captured) -> bool {
+    let [gate] = incident.others()[..] else { return false };
+    incident.case.status == DerivedAttributionStatus::ActorOnly
+        && gate.all_roles().contains(&Role::HeadBlocker)
+        && gate.sightings.iter().any(|seen| seen.evidence.capture == basis.manifest.capture)
+}
+fn verify_ended_gold(result: &DerivedDiagnosis, basis: &Captured, positive: &Captured) -> Result<()> {
     result.validate()?;
     let [incident] = result.incidents.as_slice() else { return Err(invalid()) };
     if incident.entry.lifecycle == DiagnosticLifecycle::Resolved
-        || !incident.culprit_queries.is_empty()
-        || incident.attribution_status != DerivedAttributionStatus::Unestablished
-        || incident.candidate_queries.iter().any(|query| query.evidence.contains(&positive.reference(0).unwrap()))
+        || !names_the_gate(incident, basis)
+        || incident
+            .case
+            .participants
+            .entries
+            .iter()
+            .flat_map(DerivedParticipant::receipts)
+            .any(|receipt| *receipt == positive.reference(0).unwrap())
     {
         return Err(invalid());
     }

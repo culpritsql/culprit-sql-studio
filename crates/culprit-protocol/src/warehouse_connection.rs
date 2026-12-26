@@ -96,31 +96,31 @@ pub struct WarehouseIncidentView<Incident> {
     pub analysis_limitations: Vec<WarehouseAnalysisLimitations>,
 }
 
-impl<Q, C> WarehouseIncidentView<crate::derived_diagnosis::DerivedIncident<Q, C>> {
+impl WarehouseIncidentView<crate::derived_diagnosis::DerivedIncident> {
     pub fn new(
-        mut report: crate::IncidentReadReport<
-            crate::derived_diagnosis::DerivedIncident<Q, C>,
+        report: crate::IncidentReadReport<
+            crate::derived_diagnosis::DerivedIncident,
             crate::derived_diagnosis::DerivedDiagnosisDescription,
             crate::reports::incident_history_report::IncidentHistoryReport,
             crate::DiagnosticAncestryRole,
             culprit_model::derived_diagnosis::DerivedCatalogProvenance,
         >,
     ) -> Self {
-        let analysis_limitations = prepare_incident_report(&mut report);
-        Self { report, analysis_limitations }
+        Self { analysis_limitations: incident_analysis_limitations(&report), report }
     }
 }
 
-pub fn prepare_incident_report<Q, C, History, Role, Catalog>(
-    report: &mut crate::IncidentReadReport<
-        crate::derived_diagnosis::DerivedIncident<Q, C>,
+/// What each analysis behind the incidents couldn't read, in the reader's language.
+pub fn incident_analysis_limitations<Incident, History, Role, Catalog>(
+    report: &crate::IncidentReadReport<
+        Incident,
         crate::derived_diagnosis::DerivedDiagnosisDescription,
         History,
         Role,
         Catalog,
     >,
 ) -> Vec<WarehouseAnalysisLimitations> {
-    let analysis_limitations = report
+    report
         .analyses
         .iter()
         .map(|analysis| WarehouseAnalysisLimitations {
@@ -128,18 +128,5 @@ pub fn prepare_incident_report<Q, C, History, Role, Catalog>(
             observed_until: analysis.description.observed_until.clone(),
             reasons: analysis.description.limitations(),
         })
-        .collect();
-    for incident in &mut report.incidents {
-        for query in incident
-            .affected_queries
-            .iter_mut()
-            .chain(&mut incident.culprit_queries)
-            .chain(&mut incident.candidate_queries)
-        {
-            if let Some(role) = &mut query.causal_role {
-                role.explanation.render();
-            }
-        }
-    }
-    analysis_limitations
+        .collect()
 }

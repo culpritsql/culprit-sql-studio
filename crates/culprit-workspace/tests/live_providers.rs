@@ -47,29 +47,34 @@ fn connection() -> ConnectionSpec {
 }
 
 fn expected_opt_in_sources(engine: &EngineId, opt_in: SnapshotOptIn) -> &'static [&'static str] {
-    use culprit_core::source_id::*;
+    use culprit_core::source_id::{CURRENT_REQUEST_MEMORY, NATIVE_FAILURES, SHARED_RESOURCE_DETAILS};
     use culprit_mssql::{
         agent_jobs::{
             CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE,
             JOBS as MSSQL_AGENT_JOBS_SOURCE, STEPS as MSSQL_AGENT_STEPS_SOURCE,
         },
+        read_sources::{
+            activity::{PAGE_WAIT_TARGETS, TASK_SPACE},
+            resources::{MEMORY_CLERKS, MEMORY_FAILURES, SCHEDULERS},
+        },
         resources::instance::INSTANCE_RESOURCES_SOURCE,
     };
-    use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+    use culprit_mysql_knowledge::{jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE, reads::sources::SESSION_MEMORY};
+    use culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
     use culprit_postgres_knowledge::timescale::jobs::evidence::{
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
     };
     match (engine.as_str(), opt_in) {
-        ("mssql", SnapshotOptIn::SharedResources) => &[MEMORY_CLERKS, SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
+        ("mssql", SnapshotOptIn::SharedResources) => &[MEMORY_CLERKS.id, SCHEDULERS.id, INSTANCE_RESOURCES_SOURCE],
         ("postgres", SnapshotOptIn::SharedResources) => &[SHARED_MEMORY_ALLOCATIONS],
         ("mysql" | "yugabyte" | "sqlite", SnapshotOptIn::SharedResources) => &[SHARED_RESOURCE_DETAILS],
         ("mssql" | "postgres" | "mysql" | "yugabyte" | "sqlite", SnapshotOptIn::RequestMemory) => {
             &[CURRENT_REQUEST_MEMORY]
         }
-        ("mysql", SnapshotOptIn::SessionMemory) => &[SESSION_MEMORY],
-        ("mssql", SnapshotOptIn::PageWaitTargets) => &[PAGE_WAIT_TARGETS],
-        ("mssql", SnapshotOptIn::TaskSpace) => &[TASK_SPACE],
-        ("mssql", SnapshotOptIn::MemoryFailures) => &[MEMORY_FAILURES],
+        ("mysql", SnapshotOptIn::SessionMemory) => &[SESSION_MEMORY.name],
+        ("mssql", SnapshotOptIn::PageWaitTargets) => &[PAGE_WAIT_TARGETS.id],
+        ("mssql", SnapshotOptIn::TaskSpace) => &[TASK_SPACE.id],
+        ("mssql", SnapshotOptIn::MemoryFailures) => &[MEMORY_FAILURES.id],
         ("mssql", SnapshotOptIn::NativeFailures) => &[
             NATIVE_FAILURES,
             MSSQL_AGENT_JOBS_SOURCE,
@@ -270,6 +275,28 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
     assert_collector_opt_ins(&workspace, engine_ids::SQLITE).await;
 }
 
+/// Each row that a finding rests on names the scan that read it, and a statement that it saw says when. The rest is the
+/// same for two scans of one file.
+#[cfg(feature = "sqlite")]
+fn without_own_scan(mut value: serde_json::Value, scan: &Snapshot) -> serde_json::Value {
+    fn walk(value: &mut serde_json::Value, scan: &Snapshot) -> usize {
+        match value {
+            serde_json::Value::Object(fields) => {
+                let named = fields.remove("observation_id").inspect(|own| assert_eq!(*own, scan.id));
+                fields.remove("batch_id");
+                if fields.get("kind").is_some_and(|kind| kind == "look") {
+                    assert_eq!(fields.remove("at").expect("a look has a time"), scan.taken_at);
+                }
+                usize::from(named.is_some()) + fields.values_mut().map(|field| walk(field, scan)).sum::<usize>()
+            }
+            serde_json::Value::Array(items) => items.iter_mut().map(|item| walk(item, scan)).sum(),
+            _ => 0,
+        }
+    }
+    assert!(walk(&mut value, scan) > 0, "no finding names its scan");
+    value
+}
+
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_scan_and_replay_preserve_the_saved_report() {
@@ -368,7 +395,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
             "server_engine": r.snapshot.server.engine,
             "queries": r.snapshot.queries(),
             "foreign_key_indexes": r.summary.foreign_key_indexes,
-            "findings": r.findings
+            "findings": without_own_scan(serde_json::to_value(&r.findings).unwrap(), &r.snapshot)
         })
     };
     assert_eq!(projections(&report), projections(&sqlite_report));
@@ -434,7 +461,7 @@ impl culprit_cloud::PostureProvider for PostureWitness {
     fn recognizes(&self, connection: &culprit_cloud::CloudConnection) -> bool {
         assert_eq!(connection.engine_tag, "sqlite");
         assert!(connection.host_policy.entra_suffixes.is_empty());
-        assert!(connection.host_policy.azure_resource_type.is_none());
+        assert!(connection.host_policy.azure.is_none());
         self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         false
     }
@@ -455,6 +482,10 @@ struct AnalysisWitness {
 
 #[cfg(feature = "sqlite")]
 impl culprit_core::Check for AnalysisWitness {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         let culprit_model::CheckEngines::Admitted(roster) = engines;
         assert!(std::ptr::eq(roster, self.roster.as_ref()));
@@ -669,7 +700,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         assert_eq!(manifest.status, CollectionStatus::Complete, "{selection:?}: {manifest:?}");
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
-        if matches!(selection, CollectionSelection::Activity { focus: None }) {
+        if matches!(selection, CollectionSelection::Activity { focus: None, .. }) {
             use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, drain_pending};
             assert_eq!(manifest.files.len(), 1);
             assert_eq!(manifest.files[0].stream, TelemetryStream::ActivityObservations);

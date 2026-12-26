@@ -32,7 +32,7 @@ mod window;
 pub use binding::*;
 pub use failures::FailureAcquisition;
 pub use identity::RecordKey;
-pub use publication::PublishedReadKeys;
+pub use publication::{PublishedReadKeys, PublishedScope, ScopedRead, published};
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -205,6 +205,25 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
                 scope: None,
             } => Some((snapshot, *database_writable)),
             _ => None,
+        }
+    }
+
+    /// The header of every history of samples, also of one whose source gives only a part.
+    pub fn samples(&self) -> Option<&SampleHistoryHeader> {
+        match self.envelope() {
+            SourceObservationEnvelope::SampleHistory(header) => Some(header),
+            _ => None,
+        }
+    }
+
+    /// Whether the capture of a state says nothing more about its reading, or only whether its database was writable.
+    pub fn is_plain_state(&self) -> bool {
+        match self {
+            Self::Snapshot { header, scope: None, .. } => {
+                matches!(header, None | Some(SnapshotCaptureHeader::LocalResource { .. }))
+            }
+            Self::PagedSnapshot { header, scope: None, .. } => header.is_none(),
+            _ => false,
         }
     }
 

@@ -72,7 +72,9 @@ async fn drain(reader: &mut HistoryReader<FakeRead>, stream: TelemetryStream) ->
             let HistoryRow::Fragment { measurement, .. } = record else { panic!("a count") };
             let (key, category, amount) = match measurement {
                 QueryStoreFragment::QueryRuntime(row) => (row.key, String::new(), row.executions.get()),
-                QueryStoreFragment::QueryWaits(row) => (row.key, row.category, row.total.integer().unwrap()),
+                QueryStoreFragment::QueryWaits(row) => {
+                    (row.key, row.category, row.total.as_ref().and_then(|total| total.integer()).unwrap())
+                }
             };
             let identity = format!("{} {category}", serde_json::to_string(&key.native).unwrap());
             assert!(counts.insert(identity, amount).is_none(), "one row for each count");

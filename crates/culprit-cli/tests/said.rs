@@ -415,7 +415,7 @@ fn snapshot_with_sessions_issue(directory: &Path, also_docdb: bool) -> PathBuf {
     );
     if also_docdb {
         snapshot.record_unavailable_evidence(
-            culprit_core::source_id::DOCDB_ACTIVITY_HISTORY,
+            "docdb-activity-history",
             culprit_model::i18n::Message::Text { text: "Independent native activity source gap.".into() },
         );
     }

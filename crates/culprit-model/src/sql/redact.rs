@@ -4,11 +4,17 @@
 //! lexical class across all modeled modes in `grammar.modes`, the statement class, and data declared by the grammar
 //! and the position of names in the SQL token stream.
 
+mod definition;
+mod own_syntax;
+
 use super::qualifiers::{Tok, TokKind, mask_parts, parts_that_name_nothing};
 use std::collections::VecDeque;
+use std::ops::ControlFlow;
 
 use super::scanner::{RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, is_guid};
-use crate::dialect::{Backslash, DoubleQuote, GrammarProfile, ImplicitBoundaryException, LineCommentKind, SqlMode};
+use crate::dialect::{
+    Backslash, DoubleQuote, GrammarProfile, ImplicitBoundaryException, LineCommentKind, ReadSyntax, SqlMode,
+};
 
 /// Maximum byte length accepted by statement, expression, and prose redaction before failing closed.
 pub const MAX_REDACT_INPUT_BYTES: usize = crate::plan::MAX_PLAN_BYTES;
@@ -59,12 +65,12 @@ pub fn redact_sql_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
 /// As [`redact_sql_for_grammar`], for a statement of a scan. A double-quoted word that can be a name or a text stays when
 /// the scan lists it as a name.
 pub fn redact_scanned_sql(text: &str, grammar: &GrammarProfile, is_name: &dyn Fn(&str) -> bool) -> String {
-    run_statements_checked(text, grammar, is_name).map_or_else(|_| "…".to_owned(), |run| run.out)
+    run_statements(text, grammar, is_name, false).map_or_else(|_| "…".to_owned(), |run| run.out)
 }
 
 /// Redact SQL statements under the grammar, returning a typed limit error when a resource cap is exceeded.
 pub fn redact_sql_checked(text: &str, grammar: &GrammarProfile) -> Result<String, RedactLimit> {
-    Ok(run_statements_checked(text, grammar, &|_| false)?.out)
+    Ok(run_statements(text, grammar, &|_| false, false)?.out)
 }
 
 /// Redact a SQL expression (plan predicate, index/partition expression, filter, default, check constraint)
@@ -111,11 +117,11 @@ enum TokenKind<'a> {
     Whitespace(&'a str),
     LineComment(LineCommentKind),
     BlockComment,
-    StringLiteral { pattern_mask: &'static str },
+    StringLiteral { pattern_mask: &'static str, raw: &'a str },
     AmbiguousDoubleQuote(&'a str),
     QuotedIdentifier(&'a str),
     Marker(&'a str),
-    MaskedValue,
+    MaskedValue(&'a str),
     Word(&'a str),
     Semicolon,
     Punct(&'a str),
@@ -314,8 +320,8 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
                     _ => unreachable!(),
                 },
                 (false, true) => match first_span {
-                    RawSpan::StringLiteral { quote, body, .. } => {
-                        TokenKind::StringLiteral { pattern_mask: string_literal_mask(quote, body) }
+                    RawSpan::StringLiteral { raw, quote, body, .. } => {
+                        TokenKind::StringLiteral { pattern_mask: string_literal_mask(quote, body), raw }
                     }
                     _ => unreachable!(),
                 },
@@ -327,7 +333,7 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
                     if raw.starts_with('"') {
                         TokenKind::AmbiguousDoubleQuote(raw)
                     } else {
-                        TokenKind::StringLiteral { pattern_mask: "'?'" }
+                        TokenKind::StringLiteral { pattern_mask: "'?'", raw }
                     }
                 }
                 (false, false) => unreachable!(),
@@ -337,10 +343,10 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
                 RawSpan::Whitespace(ws) => TokenKind::Whitespace(ws),
                 RawSpan::LineComment { kind, .. } => TokenKind::LineComment(kind),
                 RawSpan::BlockComment { .. } => TokenKind::BlockComment,
-                RawSpan::DollarString { .. } => TokenKind::StringLiteral { pattern_mask: "'?'" },
+                RawSpan::DollarString { raw, .. } => TokenKind::StringLiteral { pattern_mask: "'?'", raw },
                 RawSpan::Marker(m) => TokenKind::Marker(m),
                 RawSpan::Number(length) if matches!(self.sized_type, SizedType::Length) => TokenKind::Marker(length),
-                RawSpan::Number(_) | RawSpan::Guid(_) => TokenKind::MaskedValue,
+                RawSpan::Number(raw) | RawSpan::Guid(raw) => TokenKind::MaskedValue(raw),
                 RawSpan::Word(w) => TokenKind::Word(w),
                 RawSpan::Semicolon => TokenKind::Semicolon,
                 RawSpan::Punct(p) => TokenKind::Punct(p),
@@ -724,10 +730,12 @@ struct StatementRun {
     scanner_steps: usize,
 }
 
-fn run_statements_checked(
+/// `opened` says that the text is itself the literal of a call, whose own literals then stay hidden.
+fn run_statements(
     text: &str,
     grammar: &GrammarProfile,
     is_name: &dyn Fn(&str) -> bool,
+    opened: bool,
 ) -> Result<StatementRun, RedactLimit> {
     if text.len() > MAX_REDACT_INPUT_BYTES {
         return Err(RedactLimit::InputTooLarge);
@@ -745,6 +753,7 @@ fn run_statements_checked(
     let mut scanner = MultiModeScanner::new(text, grammar);
     let mut out = String::with_capacity(text.len().min(64 * 1024));
     let mut prev_was_line_start = true;
+    let mut batch_start = true;
     #[cfg(test)]
     let mut max_paren_depth = 0usize;
 
@@ -760,25 +769,31 @@ fn run_statements_checked(
             LeadingOutcome::Semicolon => {
                 out.push(';');
                 prev_was_line_start = false;
+                batch_start = false;
                 continue;
             }
             LeadingOutcome::Ready => {}
         }
 
         // Check for standalone batch terminator line (for grammars with a batch terminator) between statements.
-        if is_peek_standalone_batch_terminator(&mut scanner, grammar, prev_was_line_start)? {
+        if is_batch_terminator_at(&mut scanner, grammar, 0, prev_was_line_start)? {
             let RawStep::Token(tok) = scanner.pop()? else { unreachable!() };
             if let TokenKind::Word(w) = tok.kind {
                 out.push_str(w);
             }
             prev_was_line_start = false;
+            batch_start = true;
             continue;
         }
 
         // 2. Classify and run one statement.
         let mut items: Vec<StmtItem<'_>> = Vec::new();
-        let class = classify_statement(&mut scanner, grammar, &mut items, &mut prev_was_line_start)?;
-        match class {
+        let first_in_batch = std::mem::take(&mut batch_start);
+        let class = match own_syntax::read(&mut scanner, grammar, prev_was_line_start, first_in_batch)? {
+            Some(call) => StmtClass::Call(call),
+            None => classify_statement(&mut scanner, grammar, &mut items, &mut prev_was_line_start)?,
+        };
+        let outcome = match class {
             StmtClass::Withhold => {
                 if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
                     items.push(StmtItem::Ellipsis);
@@ -796,35 +811,31 @@ fn run_statements_checked(
                     out.push_str(name);
                     shown += 1;
                 }
-                match mode {
-                    CutMode::ToEof => {
-                        // Raw non-SQL payload (e.g. COPY ... FROM STDIN) withholds to EOF.
-                        out.push_str(marker);
-                        break;
-                    }
-                    CutMode::ToTerminator => {
-                        let (outcome, skipped) =
-                            skip_until_terminator(&mut scanner, grammar, &mut prev_was_line_start)?;
-                        // The words that were shown are among the skipped ones. `COMMIT` alone hides nothing.
-                        let hidden = lead.is_empty() || skipped > shown;
-                        if hidden || matches!(outcome, SkipOutcome::Withhold) {
-                            out.push_str(marker);
-                        }
-                        match outcome {
-                            SkipOutcome::Eof => break,
-                            SkipOutcome::Withhold => break,
-                            SkipOutcome::Semicolon => {
-                                out.push(';');
-                                prev_was_line_start = false;
-                            }
-                            SkipOutcome::BatchTerminator(ws_before, word) => {
-                                out.push_str(ws_before);
-                                out.push_str(word);
-                                prev_was_line_start = false;
-                            }
-                        }
-                    }
+                if matches!(mode, CutMode::ToEof) {
+                    // Raw non-SQL payload (e.g. COPY ... FROM STDIN) withholds to EOF.
+                    out.push_str(marker);
+                    break;
                 }
+                // The words that were shown are among the skipped ones. `COMMIT` alone hides nothing.
+                let hides = |skipped| lead.is_empty() || skipped > shown;
+                match leave_out_rest(&mut scanner, grammar, &mut prev_was_line_start, &mut out, marker, hides)? {
+                    ControlFlow::Break(()) => break,
+                    ControlFlow::Continue(new_batch) => batch_start = new_batch,
+                }
+                continue;
+            }
+            StmtClass::Definition => {
+                flush_statement(&items, grammar, is_name, &mut out);
+                let hides = |skipped| skipped > 0;
+                match leave_out_rest(&mut scanner, grammar, &mut prev_was_line_start, &mut out, " …", hides)? {
+                    ControlFlow::Break(()) => break,
+                    ControlFlow::Continue(new_batch) => batch_start = new_batch,
+                }
+                continue;
+            }
+            StmtClass::Call(call) => {
+                let writer = own_syntax::Writer { grammar, is_name, opened, out: &mut out };
+                writer.write(call, &mut scanner, &mut items, &mut prev_was_line_start)?
             }
             StmtClass::Template(mut state) => {
                 let outcome =
@@ -833,53 +844,49 @@ fn run_statements_checked(
                 {
                     max_paren_depth = max_paren_depth.max(state.max_paren_depth);
                 }
-                match outcome {
-                    TemplateOutcome::Eof => {
-                        flush_statement(&items, grammar, is_name, &mut out);
-                        break;
-                    }
-                    TemplateOutcome::Withhold => {
-                        if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
-                            items.push(StmtItem::Ellipsis);
-                        }
-                        flush_statement(&items, grammar, is_name, &mut out);
-                        break;
-                    }
-                    TemplateOutcome::Semicolon => {
-                        flush_statement(&items, grammar, is_name, &mut out);
-                        out.push(';');
-                        prev_was_line_start = false;
-                    }
-                    TemplateOutcome::BatchTerminator(word) => {
-                        flush_statement(&items, grammar, is_name, &mut out);
-                        out.push_str(word);
-                        prev_was_line_start = false;
-                    }
-                    TemplateOutcome::ImplicitBoundary => {
-                        flush_statement(&items, grammar, is_name, &mut out);
-                        // Next loop iteration classifies the new statement starting at the peeked boundary word.
-                    }
-                    TemplateOutcome::CutClause(mode) => {
-                        if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
-                            items.push(StmtItem::Ellipsis);
-                        }
-                        flush_statement(&items, grammar, is_name, &mut out);
-                        match mode {
-                            CutMode::ToEof => break,
-                            CutMode::ToTerminator => {
-                                match skip_until_terminator(&mut scanner, grammar, &mut prev_was_line_start)?.0 {
-                                    SkipOutcome::Eof | SkipOutcome::Withhold => break,
-                                    SkipOutcome::Semicolon => {
-                                        out.push(';');
-                                        prev_was_line_start = false;
-                                    }
-                                    SkipOutcome::BatchTerminator(ws_before, word) => {
-                                        out.push_str(ws_before);
-                                        out.push_str(word);
-                                        prev_was_line_start = false;
-                                    }
-                                }
-                            }
+                outcome
+            }
+        };
+        match outcome {
+            TemplateOutcome::Eof => {
+                flush_statement(&items, grammar, is_name, &mut out);
+                break;
+            }
+            TemplateOutcome::Withhold => {
+                if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
+                    items.push(StmtItem::Ellipsis);
+                }
+                flush_statement(&items, grammar, is_name, &mut out);
+                break;
+            }
+            TemplateOutcome::Semicolon => {
+                flush_statement(&items, grammar, is_name, &mut out);
+                out.push(';');
+                prev_was_line_start = false;
+            }
+            TemplateOutcome::BatchTerminator(word) => {
+                flush_statement(&items, grammar, is_name, &mut out);
+                out.push_str(word);
+                prev_was_line_start = false;
+                batch_start = true;
+            }
+            TemplateOutcome::ImplicitBoundary => {
+                flush_statement(&items, grammar, is_name, &mut out);
+                // Next loop iteration classifies the new statement starting at the peeked boundary word.
+            }
+            TemplateOutcome::CutClause(mode) => {
+                if !matches!(items.last(), Some(StmtItem::Ellipsis)) {
+                    items.push(StmtItem::Ellipsis);
+                }
+                flush_statement(&items, grammar, is_name, &mut out);
+                match mode {
+                    CutMode::ToEof => break,
+                    CutMode::ToTerminator => {
+                        // The mark is among the items.
+                        let line_start = &mut prev_was_line_start;
+                        match leave_out_rest(&mut scanner, grammar, line_start, &mut out, "", |_| false)? {
+                            ControlFlow::Break(()) => break,
+                            ControlFlow::Continue(new_batch) => batch_start = new_batch,
                         }
                     }
                 }
@@ -945,9 +952,11 @@ fn update_line_start(kind: TokenKind<'_>, prev_was_line_start: &mut bool) {
     }
 }
 
-fn is_peek_standalone_batch_terminator(
+/// Whether the token `at` this place, which begins a line or doesn't, ends a batch.
+fn is_batch_terminator_at(
     scanner: &mut MultiModeScanner<'_, '_>,
     grammar: &GrammarProfile,
+    at: usize,
     prev_was_line_start: bool,
 ) -> Result<bool, RedactLimit> {
     let Some(batch_word) = grammar.redact_batch_terminator else {
@@ -956,7 +965,7 @@ fn is_peek_standalone_batch_terminator(
     if !prev_was_line_start {
         return Ok(false);
     }
-    let RawStep::Token(tok) = scanner.peek(0)? else {
+    let RawStep::Token(tok) = scanner.peek(at)? else {
         return Ok(false);
     };
     let TokenKind::Word(w) = tok.kind else {
@@ -966,13 +975,16 @@ fn is_peek_standalone_batch_terminator(
         return Ok(false);
     }
     // Followed by EOF, newline whitespace, or horizontal whitespace then newline/comment/EOF.
-    match scanner.peek(1)? {
+    match scanner.peek(at + 1)? {
         RawStep::Eof => Ok(true),
         RawStep::Token(Token { kind: TokenKind::Whitespace(ws) }) => {
             if ws.contains(['\n', '\r']) {
                 return Ok(true);
             }
-            Ok(matches!(scanner.peek(2)?, RawStep::Eof | RawStep::Token(Token { kind: TokenKind::LineComment(_) })))
+            Ok(matches!(
+                scanner.peek(at + 2)?,
+                RawStep::Eof | RawStep::Token(Token { kind: TokenKind::LineComment(_) })
+            ))
         }
         RawStep::Token(Token { kind: TokenKind::LineComment(_) }) => Ok(true),
         _ => Ok(false),
@@ -981,7 +993,13 @@ fn is_peek_standalone_batch_terminator(
 
 enum StmtClass {
     Template(ActiveStmtState),
-    Cut { prefix: Option<String>, mode: CutMode },
+    Call(ReadSyntax),
+    /// Its kind and its name are taken. The body follows.
+    Definition,
+    Cut {
+        prefix: Option<String>,
+        mode: CutMode,
+    },
     Withhold,
 }
 
@@ -996,7 +1014,7 @@ fn classify_statement<'a>(
     };
 
     // Optional parameter declaration header (`(@P1 int, @P2 nvarchar(4000))SELECT ...`) for grammars that declare it.
-    if grammar.declares_parameters.is_some()
+    if grammar.own_syntax.is_some()
         && matches!(first_tok.kind, TokenKind::Punct("("))
         && matches!(
             scanner.peek_non_trivia_from(1, 0)?,
@@ -1070,15 +1088,15 @@ fn classify_after_parameter_header<'a>(
         }
     }
     let mut body_items: Vec<StmtItem<'a>> = Vec::new();
-    let body_class = classify_statement_core(scanner, grammar, &mut body_items, prev_was_line_start, 0)?;
-    match body_class {
-        StmtClass::Template(state) => {
-            items.extend(header_items);
-            items.extend(body_items);
-            Ok(StmtClass::Template(state))
-        }
-        other => Ok(other),
+    let body_class = match own_syntax::read(scanner, grammar, *prev_was_line_start, false)? {
+        Some(call) => StmtClass::Call(call),
+        None => classify_statement_core(scanner, grammar, &mut body_items, prev_was_line_start, 0)?,
+    };
+    if !matches!(body_class, StmtClass::Cut { .. } | StmtClass::Withhold) {
+        items.extend(header_items);
+        items.extend(body_items);
     }
+    Ok(body_class)
 }
 
 fn classify_statement_core<'a>(
@@ -1333,57 +1351,46 @@ fn classify_ddl<'a>(
         unreachable!();
     };
     let verb_upper = verb.to_ascii_uppercase();
-    let mut cur = 1usize;
-
-    // Match zero or more modifiers strictly from `grammar.redact_ddl_modifiers`.
-    for _ in 0..8 {
-        let mut matched_modifier = false;
-        for &modifier in grammar.redact_ddl_modifiers {
-            if let Some((first_m, second_m)) = modifier.split_once(' ') {
-                if let Some(after) = match_token_sequence(scanner, cur, &[first_m, second_m])? {
-                    cur = after;
-                    matched_modifier = true;
-                    break;
-                }
-            } else if let Some(after) = match_token_sequence(scanner, cur, &[modifier])? {
-                cur = after;
-                matched_modifier = true;
-                break;
-            }
-        }
-        if !matched_modifier {
-            break;
-        }
-    }
-
-    // Check the next non-trivia token(s) against the closed set of template DDL object kinds.
-    let kind_match = if let Some(after) = match_token_sequence(scanner, cur, &["MATERIALIZED", "VIEW"])? {
-        Some((Defines::View, after))
-    } else if let Some(after) = match_token_sequence(scanner, cur, &["TABLE"])? {
-        Some((Defines::Table, after))
-    } else if let Some(after) = match_token_sequence(scanner, cur, &["INDEX"])? {
-        Some((Defines::Other, after))
-    } else if let Some(after) = match_token_sequence(scanner, cur, &["VIEW"])? {
-        Some((Defines::View, after))
-    } else {
-        match_token_sequence(scanner, cur, &["SEQUENCE"])?.map(|after| (Defines::Other, after))
-    };
-
-    if let Some((kind, after_kind)) = kind_match {
-        for _ in 0..after_kind {
-            let RawStep::Token(tok) = scanner.pop()? else { unreachable!() };
-            update_line_start(tok.kind, prev_was_line_start);
-            push_value_token(tok.kind, false, false, items);
-        }
+    // Zero or more modifiers, strictly from `grammar.redact_ddl_modifiers`.
+    let modifiers = definition::modifiers(scanner, grammar)?;
+    if let Some((kind, end)) = template_kind_at(scanner, modifiers.end)? {
+        modifiers.write(scanner, end, items, prev_was_line_start)?;
         return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, kind)));
     }
+    if let Some((kind, end)) = definition::kind_at(scanner, grammar, modifiers.end)? {
+        modifiers.write(scanner, end, items, prev_was_line_start)?;
+        if verb_upper == "DROP" {
+            return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, Defines::Other)));
+        }
+        definition::write_name(scanner, kind, items, prev_was_line_start)?;
+        return Ok(StmtClass::Definition);
+    }
 
-    // Non-template DDL (e.g. CREATE DEFINER, CREATE FOREIGN TABLE, CREATE LOGIN, ALTER SYSTEM): cut class.
+    // Non-template DDL (e.g. CREATE FOREIGN TABLE, CREATE LOGIN, ALTER SYSTEM): cut class.
     if let Some((canonical, is_copy)) = match_known_non_template_lead(scanner, grammar)? {
         let mode = if is_copy { CutMode::ToEof } else { CutMode::ToTerminator };
         return Ok(StmtClass::Cut { prefix: Some(canonical), mode });
     }
     Ok(StmtClass::Cut { prefix: None, mode: CutMode::ToTerminator })
+}
+
+/// The kind of an object whose whole definition is shown without its values, and where the word for it ends.
+fn template_kind_at(
+    scanner: &mut MultiModeScanner<'_, '_>,
+    at: usize,
+) -> Result<Option<(Defines, usize)>, RedactLimit> {
+    for (words, kind) in [
+        (&["MATERIALIZED", "VIEW"][..], Defines::View),
+        (&["TABLE"][..], Defines::Table),
+        (&["INDEX"][..], Defines::Other),
+        (&["VIEW"][..], Defines::View),
+        (&["SEQUENCE"][..], Defines::Other),
+    ] {
+        if let Some(end) = match_token_sequence(scanner, at, words)? {
+            return Ok(Some((kind, end)));
+        }
+    }
+    Ok(None)
 }
 
 fn match_known_non_template_lead(
@@ -1405,8 +1412,38 @@ fn match_known_non_template_lead(
     }))
 }
 
-/// The name that follows the first words of a statement whose rest is hidden, as in `CREATE DATABASE shop`. It stays
-/// when the scan lists it.
+/// Leaves out the rest of a statement and writes `marker` when that hides something. `hides` gets the number of tokens
+/// that were left out. Breaks at the end of the text, and otherwise says whether a new batch starts.
+fn leave_out_rest(
+    scanner: &mut MultiModeScanner<'_, '_>,
+    grammar: &GrammarProfile,
+    line_start: &mut bool,
+    out: &mut String,
+    marker: &str,
+    hides: impl FnOnce(usize) -> bool,
+) -> Result<ControlFlow<(), bool>, RedactLimit> {
+    let (outcome, skipped) = skip_until_terminator(scanner, grammar, line_start)?;
+    if hides(skipped) || matches!(outcome, SkipOutcome::Withhold) {
+        out.push_str(marker);
+    }
+    let new_batch = match outcome {
+        SkipOutcome::Eof | SkipOutcome::Withhold => return Ok(ControlFlow::Break(())),
+        SkipOutcome::Semicolon => {
+            out.push(';');
+            false
+        }
+        SkipOutcome::BatchTerminator(ws_before, word) => {
+            out.push_str(ws_before);
+            out.push_str(word);
+            true
+        }
+    };
+    *line_start = false;
+    Ok(ControlFlow::Continue(new_batch))
+}
+
+/// The name that follows the first words of a statement whose rest is hidden, as in `USE shop`. It stays when the scan
+/// lists it.
 fn listed_name_after<'a>(
     scanner: &mut MultiModeScanner<'a, '_>,
     lead: &str,
@@ -1462,7 +1499,7 @@ fn run_template_statement<'a>(
     prev_was_line_start: &mut bool,
 ) -> Result<TemplateOutcome<'a>, RedactLimit> {
     loop {
-        if is_peek_standalone_batch_terminator(scanner, grammar, *prev_was_line_start)? {
+        if is_batch_terminator_at(scanner, grammar, 0, *prev_was_line_start)? {
             let RawStep::Token(Token { kind: TokenKind::Word(w) }) = scanner.pop()? else { unreachable!() };
             return Ok(TemplateOutcome::BatchTerminator(w));
         }
@@ -1501,6 +1538,21 @@ fn run_template_statement<'a>(
                 CutMode::ToTerminator
             };
             return Ok(TemplateOutcome::CutClause(mode));
+        }
+
+        // A clause that only this engine has, such as the hints at the end of a statement, never after `.`.
+        if state.paren_depth == 0
+            && !state.prev_was_dot
+            && let TokenKind::Word(_) = tok.kind
+            && let Some(clause) = own_syntax::read_clause(scanner, grammar, *prev_was_line_start)?
+        {
+            if let Some(cut) = own_syntax::take_clause(clause, scanner, items, prev_was_line_start)? {
+                return Ok(cut);
+            }
+            state.prev_allows_null = false;
+            state.prev_was_pattern_op = false;
+            state.prev_word = None;
+            continue;
         }
 
         // S7: Cut clauses (depth 0 by default, or any paren depth when declared), never after `.`.
@@ -1660,13 +1712,13 @@ fn push_value_token<'a>(kind: TokenKind<'a>, allow_null: bool, allow_wildcard: b
                 items.push(StmtItem::Trivia(t));
             }
         }
-        TokenKind::StringLiteral { pattern_mask } => {
+        TokenKind::StringLiteral { pattern_mask, .. } => {
             items.push(StmtItem::Raw(if allow_wildcard { pattern_mask } else { "'?'" }));
         }
         TokenKind::AmbiguousDoubleQuote(raw) => items.push(StmtItem::AmbiguousDq(raw)),
         TokenKind::QuotedIdentifier(raw) => items.push(StmtItem::QuotedIdent(raw)),
         TokenKind::Marker(raw) => items.push(StmtItem::Raw(raw)),
-        TokenKind::MaskedValue => items.push(StmtItem::Raw("?")),
+        TokenKind::MaskedValue(_) => items.push(StmtItem::Raw("?")),
         TokenKind::Word(w) => {
             if is_boolean_word(w) || is_unquoted_hex_hash(w) || (w.eq_ignore_ascii_case("NULL") && !allow_null) {
                 items.push(StmtItem::Raw("?"));
@@ -1891,7 +1943,7 @@ fn skip_until_terminator<'a>(
     let mut skipped = 0usize;
     let mut paren_depth = 0usize;
     loop {
-        if is_peek_standalone_batch_terminator(scanner, grammar, *prev_was_line_start)? {
+        if is_batch_terminator_at(scanner, grammar, 0, *prev_was_line_start)? {
             let RawStep::Token(Token { kind: TokenKind::Word(w) }) = scanner.pop()? else { unreachable!() };
             let ws = if pending_nl_ws.is_empty() { "\n" } else { pending_nl_ws };
             return Ok((SkipOutcome::BatchTerminator(ws, w), skipped));
@@ -1954,7 +2006,7 @@ fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Resu
     let mut withheld = false;
 
     loop {
-        if paren_depth == 0 && is_peek_standalone_batch_terminator(&mut scanner, grammar, prev_was_line_start)? {
+        if paren_depth == 0 && is_batch_terminator_at(&mut scanner, grammar, 0, prev_was_line_start)? {
             withheld = true;
             break;
         }
@@ -2327,7 +2379,7 @@ pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> Strin
                         out.push_str(t);
                     }
                 }
-                TokenKind::StringLiteral { pattern_mask } => {
+                TokenKind::StringLiteral { pattern_mask, .. } => {
                     out.push_str(if prev_was_pattern_op { pattern_mask } else { "'?'" });
                     prev_was_dot = false;
                     prev_was_pattern_op = false;
@@ -2352,7 +2404,7 @@ pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> Strin
                     prev_was_dot = false;
                     prev_was_pattern_op = false;
                 }
-                TokenKind::MaskedValue => {
+                TokenKind::MaskedValue(_) => {
                     out.push('?');
                     prev_was_dot = false;
                     prev_was_pattern_op = false;
@@ -3181,7 +3233,7 @@ mod tests {
         SettingTextLiteral,
     };
 
-    fn dual_mode_grammar() -> GrammarProfile {
+    pub(super) fn dual_mode_grammar() -> GrammarProfile {
         GrammarProfile {
             editor_batch_word: None,
             editor_configuration_section: None,
@@ -3233,7 +3285,8 @@ mod tests {
             maintenance: None,
             redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"],
             redact_ddl_modifiers: &["UNIQUE"],
-            declares_parameters: None,
+            redact_definition_kinds: &[],
+            own_syntax: None,
             redact_explain_forms: &[&[]],
             redact_explain_paren_options: &[],
             redact_known_non_template_leads: &[&["SET"], &["EXPLAIN"]],
@@ -3268,6 +3321,15 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_batch_ends_an_expression_only_outside_its_brackets() {
+        let grammar = GrammarProfile { redact_batch_terminator: Some("DONE"), ..dual_mode_grammar() };
+        let ended = redact_expression_for_grammar("total = 7\nDONE\nnote", &grammar);
+        assert!(ended.starts_with("total = ?") && ended.ends_with('…') && !ended.contains("note"), "{ended}");
+        let bracketed = redact_expression_for_grammar("(total +\nDONE\n= 7)", &grammar);
+        assert_eq!(bracketed, "(total +\nDONE\n= ?)");
+    }
+
+    #[test]
     fn checked_redaction_returns_typed_limits_and_scans_in_linear_time() {
         let grammar = dual_mode_grammar();
 
@@ -3292,7 +3354,7 @@ mod tests {
             wide.push_str(", ");
         }
         wide.push_str("'a\\' CANARY'");
-        let run = run_statements_checked(&wide, &grammar, &|_| false).unwrap();
+        let run = run_statements(&wide, &grammar, &|_| false, false).unwrap();
         assert!(!run.out.contains("CANARY"));
         assert!(run.out.ends_with('…'));
         assert!(run.max_paren_depth <= MAX_REDACT_PAREN_DEPTH);

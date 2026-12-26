@@ -4,7 +4,7 @@ use super::*;
 use crate::collector::failure::io_failure_at;
 use culprit_evidence::delivery::range::{PartialCapture, PartialFile};
 use culprit_model::locate_error;
-use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, time::SourceContinuity};
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem};
 use culprit_protocol::connection_control::{
     COLLECTOR_CONNECTION_SOURCE, CollectorConnectionDescription, MAX_CONNECTION_CONTROL_BYTES,
 };
@@ -61,18 +61,17 @@ impl Files {
             None,
             crate::collector::outbox::saved_binding::for_capture(&reservation.entry),
         )?;
-        files.describe(CollectionDescription {
-            target: CollectionTarget::ConfiguredConnection(pending.registration.target),
-            partition: SourcePartition::Target,
-            source: COLLECTOR_CONNECTION_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::CollectorConnection(CollectorConnectionDescription {
+        files.describe(CollectionDescription::of_read(
+            CollectionTarget::ConfiguredConnection(pending.registration.target),
+            SourcePartition::Target,
+            COLLECTOR_CONNECTION_SOURCE,
+            SourceObservation::CollectorConnection(CollectorConnectionDescription {
                 attempt: snapshot.original.capture.clone(),
                 snapshot_sha256: snapshot.snapshot_sha256()?,
                 observed_from: snapshot.collector_started_at.clone(),
                 observed_until: snapshot.collector_finished_at.clone(),
             }),
-        })?;
+        ))?;
         files.write_stream(0, &[TelemetryRecord::CollectorConnection(Box::new(snapshot))])?;
         files.confirm_source(SourceCompletion::Verified)?;
         if files.finish(0)?.status != CollectionStatus::Complete {
@@ -88,7 +87,9 @@ impl Files {
     ) -> Result<Option<super::super::completed_capture::CaptureBinding>> {
         let id = &original.capture.observation_id;
         let capture = self.journal.capture(id)?;
-        if capture.identity != original.capture || self.journal.manifest_seal(id)? != original.manifest_sha256 {
+        if capture.identity != original.capture
+            || self.journal.manifest_seal(id)?.as_deref() != original.manifest_sha256.as_deref()
+        {
             return Err(locate_error!(integrity()));
         }
         self.inherited_binding([id.clone()])

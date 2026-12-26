@@ -5,12 +5,18 @@ use culprit_model::EngineId;
 pub mod advice_fragments;
 #[cfg(feature = "native-profile")]
 mod brief_rules;
+mod calls;
+mod captured_parameters;
 mod dialect;
+mod hints;
+pub mod object_changes;
 mod parameter_list;
 pub mod plan;
 mod profile;
 pub mod query_store_advice;
 pub mod redirect;
+pub mod run_end;
+mod server_address;
 #[cfg(feature = "native-profile")]
 mod signal_rules;
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,6 +26,8 @@ pub use statement_markers::mark_mssql_statements;
 
 #[cfg(feature = "native-profile")]
 pub use brief_rules::{BRIEF_RULES, TOTAL_WAIT_METRICS};
+#[cfg(feature = "native-profile")]
+pub use dialect::maintenance_command;
 pub use dialect::{
     GRAMMAR, filter_grammar, mssql_statement_keywords, mssql_statistics_target_for_readings,
     quote_event_session_identifier, quote_unicode_string,

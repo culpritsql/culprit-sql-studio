@@ -1,10 +1,12 @@
 use super::{BuiltinPlan, Snapshot, SnapshotShare};
 use crate::model::PlanVariant;
-use crate::{NativeQueryCosts, PlanHistory, QueryCosts, QueryStat, Workload};
+use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
 use culprit_model::redact::{is_valid_timestamp, public, redact_baseline, redact_native_identity};
 use culprit_model::sql::redact_sql_for_grammar;
 use culprit_model::{
-    hide_secrets, without_secrets,
+    hide_secrets,
+    own_facts::ShareOwn,
+    without_secrets,
     workload::{CounterSet, RuntimePopulationCatalog},
 };
 
@@ -26,7 +28,7 @@ impl SnapshotShare<'_> {
         }
         if rejected_summary {
             shared.record_unavailable_evidence(
-                crate::source_id::QUERY_STORE,
+                culprit_mssql::read_sources::query_store::QUERY_STORE.id,
                 culprit_model::message!("view.page_server_reads.invalid"),
             );
         }
@@ -48,6 +50,8 @@ impl SnapshotShare<'_> {
             total_cpu_ms,
             total_executions,
             query_count,
+            recorded_totals,
+            contributors,
             queries,
             timeline,
             untracked_time_ms,
@@ -62,7 +66,9 @@ impl SnapshotShare<'_> {
         let _: &Vec<QueryStat> = queries;
         public((kind, windowed, log, window_start, window_end, window_hours, total_time_ms, total_cpu_ms));
         public((total_executions, query_count, timeline, untracked_time_ms, hourly_time_ms, min_logged_ms));
-        public(eviction_rounds);
+        public((recorded_totals, eviction_rounds));
+        // It names each query and plan by the native identity that a shared copy leaves out below.
+        *contributors = None;
         if let Some(population) = population {
             redact_native_identity(population);
         }
@@ -120,11 +126,13 @@ impl SnapshotShare<'_> {
         let QueryStat {
             native_identity,
             native_plan_identity,
+            statement: statement_id,
             requests,
             resolved_write_target,
             id,
             query_hash,
             text,
+            text_is_cut,
             recompile_on_execution,
             parameters,
             object_name,
@@ -154,10 +162,19 @@ impl SnapshotShare<'_> {
         } = query;
         // `workload` masks each variant.
         let _: &Vec<PlanVariant> = plans;
-        public((requests, id, query_hash, recompile_on_execution, executions, total_time_ms, mean_time_ms));
+        public((
+            requests,
+            id,
+            query_hash,
+            text_is_cut,
+            recompile_on_execution,
+            executions,
+            total_time_ms,
+            mean_time_ms,
+        ));
         public((max_time_ms, stddev_time_ms, cpu_time_ms, rows, logical_reads, physical_reads, temporary_work));
         only_real_times([first_seen, last_seen]);
-        public((variant_family, waits, waits_coverage, trend, spread, rows_affected, plan_id));
+        public((statement_id, variant_family, waits, waits_coverage, trend, spread, rows_affected, plan_id));
         if let Some(costs) = costs {
             self.query_costs(costs);
         }
@@ -221,10 +238,8 @@ impl SnapshotShare<'_> {
         } = base;
         public((preceding_work, parallel_workers, failed, aborted, aborted_mean_ms, warnings));
         public((plan_ms, plans, jit_ms, jit_functions, log_bytes, log_share, log_full_pages, row_bytes));
-        match native {
-            // Counts, times and sizes. A new engine has to be judged here.
-            None | Some(NativeQueryCosts::Mssql(_) | NativeQueryCosts::Yugabyte(_)) => {}
-            Some(NativeQueryCosts::Clickhouse(resources)) => resources.redact_examples(),
+        if let Some(own) = native {
+            own.share(self.profile.grammar());
         }
         if let Some(error) = top_error
             && !error.is_empty()

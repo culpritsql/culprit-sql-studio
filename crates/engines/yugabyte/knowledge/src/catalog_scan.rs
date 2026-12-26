@@ -4,8 +4,10 @@ pub mod archive;
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Result,
+    GrammarProfile, Result,
     catalog::{IndexStat, TableStat, TableStorage},
+    own_facts::ShareOwn,
+    redact::public,
 };
 use culprit_protocol::NativeRow;
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,22 @@ pub struct DocdbTable {
 pub struct DocdbIndex {
     pub hash_columns: Vec<String>,
     pub tablets: Option<u32>,
+}
+
+/// Names, settings and counts.
+impl ShareOwn for DocdbTable {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { tablets, hash_key_columns, colocated, tablegroup } = self;
+        public((tablets, hash_key_columns, colocated, tablegroup));
+    }
+}
+
+/// Names and counts.
+impl ShareOwn for DocdbIndex {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self { hash_columns, tablets } = self;
+        public((hash_columns, tablets));
+    }
 }
 
 /// The ordered suffix is usable only after all known hash columns are bound.
@@ -189,6 +207,7 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         lookups: None,
         last_read: None,
         created_at_latest: None,
+        unread_days: None,
         counters_since: None,
         filter_facts: None,
     })
@@ -320,6 +339,7 @@ pub struct OriginalCatalogRow {
     pub identity: culprit_model::NativeIdentity,
     pub relation: OriginalRelation,
     pub properties: BTreeMap<String, String>,
+    pub digests: BTreeMap<String, culprit_model::OriginalDigest>,
     pub estimate: Option<f64>,
 }
 
@@ -341,7 +361,7 @@ impl OriginalRelation {
                         JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS partition_of,
                 c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,
                 c.reltuples::text AS row_estimate FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} LIMIT {limit}"),
+                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {limit}"),
             Self::Index=>format!("SELECT i.oid::text AS native_id,
                 n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,x.indrelid::text AS relation_oid,
                 am.amname AS access_method,x.indisprimary AS \"primary\",x.indisunique AS \"unique\",
@@ -364,7 +384,7 @@ impl OriginalRelation {
                 md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
-                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} LIMIT {limit}"),
+                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} ORDER BY i.oid LIMIT {limit}"),
         }
     }
 
@@ -372,12 +392,16 @@ impl OriginalRelation {
         let c = Columns(row);
         let identity = culprit_model::NativeIdentity::new(c.text("native_id")?)
             .qualified("database_oid", database_oid.to_string());
-        let properties = relation_properties(self, row)?;
+        let mut properties = relation_properties(self, row)?;
+        let digests = crate::family::catalog::take_digests(
+            &mut properties,
+            [("predicate_md5", "predicate"), ("expression_md5", "expressions")],
+        );
         let estimate = match self {
             Self::Table => c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0),
             Self::Index => None,
         };
-        Ok(OriginalCatalogRow { identity, relation: self, properties, estimate })
+        Ok(OriginalCatalogRow { identity, relation: self, properties, digests, estimate })
     }
 }
 
@@ -428,7 +452,7 @@ fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<B
 pub fn project_archived_index(
     properties: &BTreeMap<String, String>,
     table_oid: &str,
-    filter: Option<String>,
+    texts: crate::family::retained_catalog::IndexTexts,
     columns: &BTreeMap<(String, u32), String>,
 ) -> Option<IndexStat> {
     use crate::family::{catalog as family_catalog, retained_catalog::recorded_flag};
@@ -438,7 +462,7 @@ pub fn project_archived_index(
         key_count: properties.get("key_count")?,
         attribute_count: Some(properties.get("attribute_count")?),
         options: properties.get("options")?,
-        expression_digest: properties.get("expression_md5").map(String::as_str),
+        expressions: texts.expressions.as_deref(),
     }
     .resolve(table_oid, columns)?;
     let primary = recorded_flag(properties, "primary")?;
@@ -456,7 +480,7 @@ pub fn project_archived_index(
         kind: properties.get("access_method").cloned().unwrap_or_default(),
         columns: key_cols,
         include: include_cols,
-        filter,
+        filter: texts.filter,
         is_unique: unique,
         is_primary_key: primary,
         is_exclusion: false,
@@ -474,6 +498,7 @@ pub fn project_archived_index(
         last_read: None,
         definition: None,
         created_at_latest: None,
+        unread_days: None,
         partition_of: properties.get("partition_of").cloned(),
         opclasses,
         counters_since: None,

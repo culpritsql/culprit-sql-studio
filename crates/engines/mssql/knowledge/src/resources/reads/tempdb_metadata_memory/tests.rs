@@ -97,11 +97,12 @@ async fn native_disabled_unknown_unsupported_and_permission_states_never_turn_in
             assert!(!observed.complete_scope);
             assert_eq!(observed.counters.len(), 1);
             let expected = match field {
-                "permission" | "metadata_visible" => Some(ErrorCode::PermissionDenied),
-                "columns_present" => Some(ErrorCode::Unsupported),
+                "permission" => Some(SourceFailure::missing(crate::rights::INSTANCE_STATE)),
+                "metadata_visible" => Some(SourceFailure::missing(crate::rights::DEFINITION)),
+                "columns_present" => Some(ErrorCode::Unsupported.into()),
                 _ => None,
             };
-            assert_eq!(observed.error_code, expected);
+            assert_eq!(observed.failure, expected);
             if field == "metadata_enabled" {
                 assert_eq!(observed.counters[0].properties["metadata_enabled_state"], "native-null");
                 assert!(!observed.counters[0].properties.contains_key("metadata_enabled"));

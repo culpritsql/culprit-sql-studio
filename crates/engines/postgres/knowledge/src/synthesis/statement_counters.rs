@@ -1,115 +1,73 @@
-//! PostgreSQL `pg_stat_statements` retained counter guards, deltas, and page/I/O projections.
-mod projection;
-mod window;
-pub use projection::Population;
-pub use window::CounterPoint;
-
-use std::collections::BTreeMap;
-
+//! What the statement report has to know about PostgreSQL's `pg_stat_statements`.
+use crate::{
+    family::{statement_selection::Work, statement_texts::is_of_another_user},
+    paged_capture::STATEMENTS,
+    statements::{StatementOwner, guarded_sample_owner, parallel_workers},
+};
+use culprit_check_kit::statement_report::{self, CountedServer, DataFileWork};
 use culprit_model::{
+    EngineId, MeasurementScope, Result, WaitClass,
+    native_counters::MAX_EXACT_COUNT,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     t,
+    waits::WaitStat,
+    workload::ParallelWorkerCounts,
 };
 use culprit_protocol::StatementCounterSample;
+use std::{collections::BTreeMap, convert::Infallible};
 
-pub use culprit_model::native_counters::MAX_EXACT_COUNT;
+#[derive(Clone, Copy)]
+pub struct Statements;
+pub type CounterPoint<'a> = statement_report::CounterPoint<'a, Statements>;
 
-/// PostgreSQL-specific block read counts and data-file I/O wait extracted from a statement sample.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PostgresSampleMetrics {
-    pub physical_reads: Option<f64>,
-    pub logical_reads: Option<f64>,
-    pub io_wait_ms: Option<f64>,
-    pub io_wait_type: Option<String>,
-}
+impl CountedServer for Statements {
+    const ENGINE: EngineId = crate::ID;
+    const SOURCE: &'static str = STATEMENTS;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const HAS_ROLE: bool = true;
+    const PLANNING: Option<&'static str> = Some("postgres.planning-duration");
+    type Statements = Work;
+    type Owner<'a> = StatementOwner<'a>;
+    type Costs = Infallible;
 
-/// Exact execution call count when representable within `MAX_EXACT_COUNT`.
-pub fn exact_calls(sample: &StatementCounterSample) -> Option<u64> {
-    let counter = sample.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions)?;
-    let MeasurementValue::Integer(value) = &counter.total else { return None };
-    value.exact_count()
-}
-
-/// True unless the sample proves zero integer executions.
-pub fn non_zero_executions(sample: &StatementCounterSample) -> bool {
-    sample
-        .totals
-        .iter()
-        .find(|counter| counter.key == RuntimeMetricKey::Executions)
-        .and_then(|counter| counter.total.integer())
-        .is_none_or(|calls| calls > 0)
-}
-
-/// Compute the monotone counter delta between two observations of the same entry and reset epoch.
-pub fn difference_sample(
-    before: &StatementCounterSample,
-    after: &StatementCounterSample,
-) -> Option<StatementCounterSample> {
-    if before.identity != after.identity || before.reset != after.reset {
-        return None;
+    fn owner(sample: &StatementCounterSample) -> Result<StatementOwner<'_>> {
+        guarded_sample_owner(sample)
     }
-    let before_map: BTreeMap<&RuntimeMetricKey, &StatementCounter> =
-        before.totals.iter().map(|counter| (&counter.key, counter)).collect();
-    let mut totals = Vec::with_capacity(after.totals.len());
-    for current in &after.totals {
-        let Some(prev) = before_map.get(&current.key) else {
-            // Instrumentation may have appeared since the earlier capture. Its lifetime value is not a delta.
-            continue;
-        };
-        if prev.unit != current.unit {
-            return None;
-        }
-        let total = match (&prev.total, &current.total) {
-            (MeasurementValue::Integer(a), MeasurementValue::Integer(b)) => {
-                MeasurementValue::count(b.get().checked_sub(a.get())?)
-            }
-            (MeasurementValue::Real(a), MeasurementValue::Real(b)) => {
-                let diff = *b - *a;
-                if !diff.is_finite() || diff < 0.0 {
-                    return None;
-                }
-                MeasurementValue::Real(diff)
-            }
-            _ => return None,
-        };
-        totals.push(StatementCounter { key: current.key.clone(), unit: current.unit, total });
-    }
-    let distributions = if exact_calls(before) == Some(0) { after.distributions.clone() } else { vec![] };
-    let sample = StatementCounterSample {
-        member: after.member.clone(),
-        scope: after.scope,
-        identity: after.identity.clone(),
-        observed_at: after.observed_at.clone(),
-        reset: after.reset.clone(),
-        totals,
-        distributions,
-    };
-    sample.is_valid().then_some(sample)
-}
 
-/// Extract PostgreSQL shared-block hit/read counters and data-file I/O wait time from `sample`.
-pub fn postgres_sample_metrics(sample: &StatementCounterSample) -> PostgresSampleMetrics {
-    let mut out = PostgresSampleMetrics::default();
-    let hits = page_counter(sample, "postgres.shared-block-hits");
-    let reads = page_counter(sample, "postgres.shared-block-reads");
-    if let Some(reads) = reads {
-        out.physical_reads = Some(reads as f64);
-        if let Some(hits) = hits
-            && let Some(logical) = hits.checked_add(reads).filter(|sum| *sum <= MAX_EXACT_COUNT)
-        {
-            out.logical_reads = Some(logical as f64);
+    fn data_files(totals: &[StatementCounter]) -> DataFileWork {
+        let hits = page_counter(totals, "postgres.shared-block-hits");
+        let reads = page_counter(totals, "postgres.shared-block-reads");
+        let all = hits.zip(reads).and_then(|(hits, reads)| hits.checked_add(reads));
+        DataFileWork {
+            physical_reads: reads.map(|reads| reads as f64),
+            logical_reads: all.filter(|sum| *sum <= MAX_EXACT_COUNT).map(|sum| sum as f64),
+            wait_ms: io_wait_ms(totals),
         }
     }
-    if let Some(wait_ms) = io_wait_ms(sample).filter(|ms| *ms > 0.0) {
-        out.io_wait_ms = Some(wait_ms);
-        out.io_wait_type = Some(t!("provider.postgres.wait.data_files"));
+
+    fn wait(totals: &[StatementCounter]) -> Option<WaitStat> {
+        let wait_ms = io_wait_ms(totals).filter(|ms| *ms > 0.0)?;
+        Some(WaitStat {
+            mechanism: None,
+            category: Some(WaitClass::Io),
+            wait_type: Some(t!("provider.postgres.wait.data_files")),
+            wait_ms: Some(wait_ms),
+            tasks: None,
+        })
     }
-    out
+
+    fn parallel_workers(totals: &[StatementCounter]) -> Option<ParallelWorkerCounts> {
+        parallel_workers(totals)
+    }
+
+    fn is_text_of_another_user(context: &BTreeMap<String, String>) -> bool {
+        is_of_another_user(context)
+    }
 }
 
-fn page_counter(sample: &StatementCounterSample, name: &str) -> Option<u64> {
+fn page_counter(totals: &[StatementCounter], name: &str) -> Option<u64> {
     let key = RuntimeMetricKey::Native(name.into());
-    let counter = sample.totals.iter().find(|counter| counter.key == key)?;
+    let counter = totals.iter().find(|counter| counter.key == key)?;
     if !matches!(counter.unit, RuntimeMetricUnit::Pages { .. }) {
         return None;
     }
@@ -117,11 +75,10 @@ fn page_counter(sample: &StatementCounterSample, name: &str) -> Option<u64> {
     value.exact_count()
 }
 
-fn io_wait_ms(sample: &StatementCounterSample) -> Option<f64> {
+fn io_wait_ms(totals: &[StatementCounter]) -> Option<f64> {
     let ms = |name: &str| -> Option<f64> {
         let key = RuntimeMetricKey::Native(name.into());
-        let counter = sample.totals.iter().find(|counter| counter.key == key)?;
-        counter.total.exact_real().and_then(|value| counter.unit.milliseconds(value))
+        totals.iter().find(|counter| counter.key == key)?.milliseconds()
     };
     let shared = match (ms("postgres.shared-io-read-time"), ms("postgres.shared-io-write-time")) {
         (None, None) => None,

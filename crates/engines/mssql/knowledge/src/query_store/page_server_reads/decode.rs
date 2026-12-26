@@ -1,4 +1,6 @@
-use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_nonnegative_number};
+use crate::row::{
+    NativeRow, RowError, integer, invalid_data, optional_count, optional_counter, optional_nonnegative_number,
+};
 use culprit_model::{NativeIdentity, Result};
 use culprit_mssql_portable::reports::page_reads::{
     PageServerReadAvailability as Availability, PageServerReadStatistics, PageServerReadSummary,
@@ -14,16 +16,17 @@ pub fn decode_availability(row: &NativeRow) -> Result<Availability> {
     }
 }
 
-pub fn decode(row: &NativeRow) -> Result<PageServerReadStatistics> {
+pub fn decode(row: &NativeRow) -> Result<PageServerReadStatistics, RowError> {
+    let pages = |name| optional_count(row, name).map(|pages| pages.map(|pages| pages.get().to_string()));
     let statistics = PageServerReadStatistics {
         availability: decode_availability(row)?,
         average_pages: optional_nonnegative_number(row, "avg_page_server_io_reads")?,
-        last_pages: optional_counter(row, "last_page_server_io_reads")?,
-        minimum_pages: optional_counter(row, "min_page_server_io_reads")?,
-        maximum_pages: optional_counter(row, "max_page_server_io_reads")?,
+        last_pages: pages("last_page_server_io_reads")?,
+        minimum_pages: pages("min_page_server_io_reads")?,
+        maximum_pages: pages("max_page_server_io_reads")?,
         standard_deviation_pages: optional_nonnegative_number(row, "stdev_page_server_io_reads")?,
     };
-    statistics.is_valid().then_some(statistics).ok_or_else(invalid_data)
+    statistics.is_valid().then_some(statistics).ok_or_else(|| invalid_data().into())
 }
 
 pub fn decode_summary(

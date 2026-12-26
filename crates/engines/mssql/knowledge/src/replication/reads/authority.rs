@@ -97,8 +97,7 @@ pub async fn read(
     scope: &MssqlReplicationScope,
 ) -> Result<std::result::Result<Layout, Error>> {
     let row = match native::read(reader, &layout_sql(), 1).await? {
-        native::NativeRows::Available(mut rows) if rows.len() == 1 => rows.remove(0),
-        native::NativeRows::Available(_) => return Err(invalid_data()),
+        native::NativeRows::Available(rows) => only(&rows)?.clone(),
         native::NativeRows::Unavailable(error) => return Ok(Err(error)),
     };
     let observed_at = frame(&row, owner, scope)?;
@@ -113,8 +112,8 @@ pub async fn read(
     Ok(Ok(layout))
 }
 pub fn frame(row: &NativeRow, owner: &Context, scope: &MssqlReplicationScope) -> Result<String> {
-    let replica = crate::replica::id(row, "observer_replica_id")?.ok_or_else(invalid_data)?;
-    let at = canonical_time(&text(row, "observed_at")?)?;
+    let replica = crate::row::id(row, "observer_replica_id")?;
+    let at = crate::row::time(row, "observed_at")?;
     if integer(row, "selected_database_id")? != i64::from(scope.database_id)
         || !replica.eq_ignore_ascii_case(&scope.replica_id)
         || crate::row::database_writable(row)? != owner.activity.writable
@@ -124,10 +123,18 @@ pub fn frame(row: &NativeRow, owner: &Context, scope: &MssqlReplicationScope) ->
     }
     Ok(at)
 }
-pub fn batch_frame(row: &NativeRow, owner: &Context, layout: &Layout, previous: Option<&str>) -> Result<String> {
-    let at = frame(row, owner, &layout.scope)?;
-    if ObservationBounds::new(&layout.observed_at, &at).is_none() || previous.is_some_and(|previous| previous != at) {
-        return Err(CollectionStop::SourceChanged.error());
+/// The moment of one batch. Every row has to come from the observed owner before any of them is decoded, so a
+/// malformed row never hides that the owner changed.
+pub fn batch_frame(rows: &[NativeRow], owner: &Context, layout: &Layout) -> Result<Option<String>> {
+    let mut at: Option<String> = None;
+    for row in rows {
+        let current = frame(row, owner, &layout.scope)?;
+        if ObservationBounds::new(&layout.observed_at, &current).is_none()
+            || at.as_ref().is_some_and(|at| *at != current)
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        at = Some(current);
     }
     Ok(at)
 }
@@ -142,17 +149,21 @@ pub async fn selected(
     if remaining == 0 {
         return Ok((unavailable(CollectionStop::RowLimit.error()), None));
     }
-    let layout = match read(reader, owner, scope).await? {
-        Ok(layout) => layout,
-        Err(error) => return Ok((unavailable(error), None)),
+    let layout = match read(reader, owner, scope).await {
+        Ok(Ok(layout)) => layout,
+        Ok(Err(error)) => return Ok((unavailable(error), None)),
+        Err(error) if error.refused_answer().is_some() => return Ok((unavailable(error), None)),
+        Err(error) => return Err(error),
     };
-    let (topology, topology_at) = hyperscale::read_with_authority(reader, owner, &layout, remaining).await?;
+    let topology = hyperscale::read_with_authority(reader, owner, &layout, remaining).await;
+    let (topology, topology_at) = selection::Part::of_family(Selection::Hyperscale, topology)?;
     let count = match &topology {
         selection::Part::Observed { facts, .. } => facts.len(),
         _ => 0,
     };
     parts.push(topology);
-    let (state, state_at) = azure_state::read(reader, owner, &layout, remaining.saturating_sub(count)).await?;
+    let state = azure_state::read(reader, owner, &layout, remaining.saturating_sub(count)).await;
+    let (state, state_at) = selection::Part::of_family(Selection::AzureLocalState, state)?;
     parts.push(state);
     if topology_at
         .as_deref()

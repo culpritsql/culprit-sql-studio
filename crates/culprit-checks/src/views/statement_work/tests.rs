@@ -7,7 +7,10 @@ use culprit_model::{
     identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
 };
-use culprit_protocol::{NativeReadContext, ObservedSample, ObservedSourceId, SourcePartition, StatementCounterSample};
+use culprit_protocol::{
+    CountedStatements, NativeReadContext, ObservedSample, ObservedSourceId, SourcePartition, StatementCounterSample,
+    StatementPopulation,
+};
 
 const SOURCE: &str = "statements";
 const FROM: &str = "2026-10-11T12:00:00Z";
@@ -48,12 +51,28 @@ fn report(
     complete: bool,
     retries: Option<u32>,
 ) -> StatementWorkReport<u32> {
+    report_of_some(samples, None, coverage, qualified, complete, retries)
+}
+
+/// The same for a read that lists only some of the server's statements.
+fn report_of_some(
+    samples: &[StatementCounterSample],
+    all: Option<&StatementPopulation>,
+    coverage: &StateSourceCoverage,
+    qualified: bool,
+    complete: bool,
+    retries: Option<u32>,
+) -> StatementWorkReport<u32> {
     let source = ObservedSourceId::new(SOURCE);
     let keys: Vec<_> = samples.iter().map(|sample| sample.key().unwrap()).collect();
     let points = samples
         .iter()
         .zip(&keys)
-        .map(|(sample, key)| StatementPoint::bind(ObservedSample::plain(&source, key, sample.scope), sample));
+        .map(|(sample, key)| StatementPoint::bind(ObservedSample::plain(&source, key, sample.scope), sample))
+        .map(|point| point.map(|point| CountedStatements::Listed(vec![point])))
+        .chain(all.map(|all| Some(CountedStatements::All(all))))
+        .collect::<Vec<_>>()
+        .into_iter();
     let context = NativeReadContext {
         target: DatabaseIdentity::server(profile::ID, "orders", "db.invalid", 1000, None).into(),
         partition: SourcePartition::InstanceLocal { member: Some(node()), epoch: Some("1".into()) },
@@ -97,6 +116,50 @@ fn a_report_names_the_limits_of_what_was_counted() {
     assert_eq!(said(database, &[TemporaryTables, Errors], None), [false, false, true, false]);
     assert_eq!(said(database, &[TemporaryTables, Warnings], None), [false, false, true, false]);
     assert_eq!(said(database, &[TemporaryTables], Some(2)), [false, false, false, true]);
+}
+
+/// Some servers have more statements than one capture holds. Then the report says what the others took.
+#[test]
+fn a_report_says_how_many_statements_are_missing_and_what_part_of_the_time_they_took() {
+    let time = |ms| StatementCounter {
+        key: RuntimeMetricKey::Duration,
+        unit: RuntimeMetricUnit::Milliseconds,
+        total: MeasurementValue::Real(ms),
+    };
+    let listed = |ms: Option<f64>| {
+        let mut one = sample("q1", MeasurementScope::Database, &[RuntimeMetricKey::TemporaryTables]);
+        one.totals.extend(ms.map(time));
+        one
+    };
+    let told = |statements, all_ms: Option<f64>, listed_ms: [Option<f64>; 2]| {
+        let mut second = listed(listed_ms[1]);
+        second.identity.query_id = "q2".into();
+        let calls = listed(None).totals.remove(0);
+        let all = StatementPopulation {
+            scope: MeasurementScope::Database,
+            observed_at: UtcInstant::parse(FROM).unwrap(),
+            reset: ResetMarker::Unknown,
+            removals: None,
+            statements,
+            totals: std::iter::once(calls).chain(all_ms.map(time)).collect(),
+            since: None,
+        };
+        let coverage = StateSourceCoverage::collected(SOURCE.into(), 3);
+        let report = report_of_some(&[listed(listed_ms[0]), second], Some(&all), &coverage, true, true, None);
+        assert_eq!(report.entries.len(), 2, "the record of all statements is no statement");
+        report.limitations.into_iter().find(|limit| limit.starts_with("Not listed here"))
+    };
+    let measured = [Some(60.0), Some(20.0)];
+    let words = "Not listed here: 6998 of the 7000 statements that the server counted.";
+    assert_eq!(
+        told(7_000, Some(100.0), measured).unwrap(),
+        format!("{words} Together they took 20% of the time of all statements.")
+    );
+    assert!(told(3, Some(79.0), measured).unwrap().ends_with("took 0% of the time of all statements."));
+    assert_eq!(told(7_000, Some(100.0), [Some(60.0), None]).unwrap(), words, "one of them has no time");
+    assert_eq!(told(7_000, Some(0.0), measured).unwrap(), words);
+    assert_eq!(told(7_000, None, measured).unwrap(), words);
+    assert_eq!(told(2, Some(100.0), measured), None);
 }
 
 /// A read that ended early is partial. One that never gave a row stays unavailable.

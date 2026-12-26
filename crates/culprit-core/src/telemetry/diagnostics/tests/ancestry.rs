@@ -4,12 +4,11 @@ use super::{
     revision,
 };
 use crate::telemetry::{
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    NativeDiagnosticReport,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate, EngineDiagnosis,
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_protocol::{
-    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES,
-    collector_diagnostics::forget_oldest_uncertain,
+    DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES, collector_diagnostics::forget_oldest,
 };
 #[test]
 fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_peak_and_report_roles() {
@@ -24,10 +23,11 @@ fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_p
     result.native_key =
         NativeRecordIdentity::Operational { source: "page wait targets".into(), key: digest(b"original page point") };
     result.row_ordinal = 17;
-    row.episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+    row.episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
         observation: result.clone(),
         blocking_contexts: vec![],
-    }));
+        after_wait: false,
+    })));
     row.episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     row.inputs.push(result.clone());
     row.id = row.expected_id().unwrap();
@@ -70,7 +70,7 @@ fn qualified_recovery_names_its_empty_capture_without_manufacturing_a_representa
     ));
     let mut conflicting = row.clone();
     let mut repeated = row.episode.first.capture_ref();
-    repeated.manifest_sha256 = digest(b"another manifest for the original capture");
+    repeated.manifest_sha256 = digest(b"another manifest for the original capture").into();
     conflicting.episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: repeated });
     conflicting.id = conflicting.expected_id().unwrap();
     assert!(!conflicting.is_valid());
@@ -92,6 +92,9 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
         controller_version: row.controller_version,
         target: prior.scope.target.clone(),
         input: prior.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![prior],
     };
     assert!(!row.episode.retained_in_checkpoint());
@@ -102,6 +105,9 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
             controller_version: row.controller_version,
             target: row.episode.scope.target.clone(),
             input: reference("qualified-empty-original").capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: vec![],
         },
         revisions: vec![row],
@@ -112,6 +118,44 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
     assert_eq!(transition.previous(&update.revisions[0].episode.id), previous.episodes.first());
     assert_eq!(
         update.checked_transition(None).err(),
+        Some(UpdateViolation::Transition(TransitionViolation::PreviousRevision))
+    );
+}
+
+#[test]
+fn an_incident_that_is_over_gets_a_better_answer_only_as_the_successor_of_its_end() {
+    use crate::{collector_diagnostics::DiagnosticUpdate, telemetry::DiagnosticCheckpoint};
+    use culprit_protocol::{collector_diagnostics::UpdateViolation, diagnostic_revision::TransitionViolation};
+    let over = closed_revision().episode;
+    let hour = reference("hour of the history").capture_ref();
+    let row = over.with_query_history(&hour, "2026-11-14T09:01:00Z").unwrap().unwrap();
+    assert!(over.adds_only_query_history(&row.episode));
+    assert!(row.referenced_evidence().unwrap().iter().any(|link| link.target.capture_ref() == hour));
+    let empty = DiagnosticCheckpoint {
+        controller_version: row.controller_version,
+        target: over.scope.target.clone(),
+        input: hour,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
+        episodes: vec![],
+    };
+    let mut update = DiagnosticUpdate {
+        step_id: digest(b"a later read"),
+        analyzed_at: row.analyzed_at.clone(),
+        checkpoint: empty.clone(),
+        revisions: vec![row],
+        historical_episodes: vec![over.clone()],
+    };
+    let transition = update.checked_transition(Some(&empty)).unwrap();
+    assert_eq!(transition.previous(&over.id), Some(&over));
+    assert!(transition.capture_ids().any(|id| id == "hour of the history"));
+
+    update.historical_episodes = vec![super::episode()];
+    assert_eq!(update.checked_transition(Some(&empty)).err(), Some(UpdateViolation::History), "that one isn't over");
+    update.historical_episodes.clear();
+    assert_eq!(
+        update.checked_transition(Some(&empty)).err(),
         Some(UpdateViolation::Transition(TransitionViolation::PreviousRevision))
     );
 }
@@ -131,6 +175,9 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
             controller_version: row.controller_version,
             target: row.episode.scope.target.clone(),
             input: row.episode.latest.capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: vec![],
         },
         revisions: vec![row],
@@ -168,6 +215,9 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: incidents[0].scope.target.clone(),
             input: reference("baseline").capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
         },
         revisions: vec![],
@@ -186,10 +236,10 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
     }
     let mut full = previous.episodes;
     for left in [&[0, 2, 3][..], &[0, 3], &[0]] {
-        assert!(forget_oldest_uncertain(&mut full));
+        assert!(forget_oldest(&mut full));
         assert_eq!(full, update(left).checkpoint.episodes);
     }
-    assert!(!forget_oldest_uncertain(&mut full));
+    assert!(!forget_oldest(&mut full));
 }
 
 #[test]
@@ -209,7 +259,8 @@ fn a_new_incident_finds_room_among_as_many_uncertain_ones_as_a_checkpoint_holds(
         .collect::<Vec<_>>();
     let (target, input) = (incidents[0].scope.target.clone(), reference("baseline").capture_ref());
     let publish = |incidents: &[DiagnosticEpisode]| {
-        DiagnosticFocusUpdate::publish(&target, &input, incidents.to_vec(), vec![]).map(|commit| commit.checkpoint)
+        DiagnosticFocusUpdate::publish(&target, &input, None, vec![], vec![], incidents.to_vec(), vec![])
+            .map(|commit| commit.checkpoint)
     };
     let kept = publish(&incidents).unwrap().episodes;
     assert_eq!(kept[0], incidents[0]);

@@ -46,6 +46,7 @@ pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit
             culprit_checks::heavy_query::idle_time(wait_source, q, profile.statement_metrics().reads)
                 .map(|idle| idle.kind())
         },
+        case: finding.facts.case.as_deref(),
     };
     // The local brief is a private view. An enclosing publication may impose a stricter disclosure.
     let disclosure =

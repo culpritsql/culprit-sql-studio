@@ -375,7 +375,7 @@ fn runs_changing_nothing(q: &QueryStat, proof: &QueryProof) -> Option<(f64, bool
 /// and 2.7 full-page images (…) for each row it inserts."
 pub fn write_cost(cx: &Context<'_>, q: &QueryStat, proof: &QueryProof) -> String {
     // A statement that stopped running is told in the past.
-    let tense = if is_stopped(cx, q) { "past" } else { "present" };
+    let tense = if is_stopped(cx, &[q]) { "past" } else { "present" };
     let verb = WriteVerb::of(proof).select();
     let opening = if matches!(proof.write.conflict(), Conflict::None | Conflict::Skip)
         && runs_changing_nothing(q, proof).is_some()
@@ -516,7 +516,7 @@ fn write_fix(cx: &Context<'_>, q: &QueryStat, cheap: bool, lever: &WriteLever) -
     let profile = cx.profile;
     let verb = lever.verb;
     // A statement that stopped running is told in the past.
-    let tense = if is_stopped(cx, q) { "past" } else { "present" };
+    let tense = if is_stopped(cx, &[q]) { "past" } else { "present" };
     let opening = match lever.how {
         WriteHow::SkipNothing { .. } => t!("check.heavy_query.fix.write.opening_nothing", tense = tense),
         _ if cheap => t!("check.heavy_query.fix.write.opening_cheap_plan", tense = tense),

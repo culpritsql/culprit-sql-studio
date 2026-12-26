@@ -110,6 +110,11 @@ impl ObservedSession {
     pub fn notices(&self) -> u64 {
         self.notices.load(Ordering::SeqCst)
     }
+
+    /// The process ID that the login answered with.
+    pub async fn login_process(&self) -> Option<i32> {
+        crate::login::process(&self.stop.token).await
+    }
 }
 
 /// A live client that applies the admitted owner's decoration immediately before sending.

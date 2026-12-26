@@ -70,13 +70,31 @@ pub enum TuningEvidence<'a> {
     ForcedPlan(&'a NativeForcedPlan),
     Hint(&'a NativeQueryHint),
 }
-impl TuningEvidence<'_> {
+impl<'a> TuningEvidence<'a> {
     pub fn reader(self) -> TuningSource {
         match self {
             Self::Option(_) => TuningSource::Options,
             Self::Recommendation(_) => TuningSource::Recommendations,
             Self::ForcedPlan(_) => TuningSource::ForcedPlans,
             Self::Hint(_) => TuningSource::Hints,
+        }
+    }
+
+    /// The history that the evidence belongs to, for what only counts within one.
+    pub fn plan_scope(self) -> Option<&'a QueryStoreScope> {
+        match self {
+            Self::Recommendation(v) => Some(&v.plan_scope),
+            Self::ForcedPlan(v) => Some(&v.plan_scope),
+            Self::Option(_) | Self::Hint(_) => None,
+        }
+    }
+
+    pub fn to_row(self) -> TuningRow {
+        match self {
+            Self::Option(v) => TuningRow::Option(v.clone()),
+            Self::Recommendation(v) => TuningRow::Recommendation(Box::new(v.clone())),
+            Self::ForcedPlan(v) => TuningRow::ForcedPlan(Box::new(v.clone())),
+            Self::Hint(v) => TuningRow::Hint(Box::new(v.clone())),
         }
     }
 

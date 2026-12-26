@@ -70,6 +70,7 @@ async fn bounded(
     let mut reader = measured(fixture, case.budget(), cancellation).await?;
     let watch = reader.watch_template(&digest(counter_query(CounterRead::Shared).as_bytes()))?;
     if matches!(case, Case::Expired) {
+        reader.begin_time();
         tokio::time::sleep(Duration::from_millis(3)).await;
     }
     let limit = if matches!(case, Case::RowCeiling) { 1 } else { MAX_COUNTERS };

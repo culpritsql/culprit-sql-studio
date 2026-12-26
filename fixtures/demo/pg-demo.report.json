@@ -266,7 +266,14 @@
     },
     {
       "check": "dead-rows",
-      "reason": null,
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "findings",
       "title": "Dead rows and lagging autovacuum"
     },
@@ -281,10 +288,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "MultiXact wraparound risk"
@@ -294,10 +301,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.postgres.settings_acquisition_unavailable",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "Primary maintenance was not assessed: this settings read did not confirm the database, server member and primary or standby role."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Configuration"
@@ -450,10 +457,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Identity and sequence allocation limits"
@@ -463,10 +470,10 @@
       "reason": {
         "source": {
           "arguments": {},
-          "key": "evidence.source_not_recorded",
+          "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
-        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+        "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
       "title": "Archive, replication and redo failures"
@@ -610,6 +617,9 @@
         },
         "text": "Some native I/O populations lack qualified storage-operation accounting, timing or enough operations for a storage-speed assessment."
       },
+      "reason_about": [
+        "slow-storage:a24878324a50cc1aad2e78c2bdf62b98e4eb56436340848472324e8c011732cd"
+      ],
       "status": "insufficient-evidence",
       "title": "Storage that's slow to read or write"
     },
@@ -5732,6 +5742,7 @@
         "jit-overhead",
         "log-volume",
         "lock-time",
+        "work-share",
         "big-result",
         "hot-rows",
         "lock-escalations",
@@ -5776,6 +5787,7 @@
         "dead rows absorb the table's stale statistics",
         "a replication slot's finding carries the cleanup it holds back",
         "a heavy query another finding explains",
+        "another finding about the same statement says it too",
         "statements that stopped running",
         "nothing is created for statements that stopped",
         "statements that ran once",

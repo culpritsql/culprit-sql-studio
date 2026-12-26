@@ -24,6 +24,7 @@ pub(in crate::telemetry) fn cache(count: Option<u32>, overflow: Option<bool>) ->
             database_oid: Some("42".into()),
             database_name: Some("db".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         }))),
     }));
     PostgresSubtransactionCache {

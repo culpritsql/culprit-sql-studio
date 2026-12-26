@@ -8,6 +8,7 @@ use super::schema::{
 use crate::delivery::recovery::CommittedRange;
 use crate::delivery::{evidence::BatchManifest, range::RangeManifest};
 use culprit_model::Result;
+use culprit_model::advice_sql::for_the_store;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::ExportedRecord;
@@ -135,11 +136,50 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
             observed_until: context.optional.observed_until,
         }
         .append_to(&mut output)?;
-        prepare(&mut output, PublicationRow { source: &self.manifest.source, row })?;
+        for_the_store(|| prepare(&mut output, PublicationRow { source: &self.manifest.source, row }))?;
         Ok(output)
     }
 }
 
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analytical::{
+        catalog::PhysicalCatalog,
+        publication::PublicationSource,
+        test_support::{FixtureRecovery, FixtureRow, FixtureSource, JsonProjection},
+    };
+    use culprit_model::{ClientName, advice_sql::for_any_reader};
+
+    const REPORTED: &str = "Server=zz;Pwd=ZzqPw5hT2kWd";
+
+    /// Writes the name of a client, which a reader gets without its password.
+    struct Client;
+    impl PublicationDomain<FixtureSource, ExportedRecord<FixtureRow>> for Client {
+        fn observation(&self, _: PublicationSource<'_, FixtureSource>) -> Result<serde_json::Value> {
+            unreachable!()
+        }
+        fn prepare_row(
+            &self,
+            input: &mut ProjectedRow,
+            _: PublicationRow<'_, FixtureSource, ExportedRecord<FixtureRow>>,
+        ) -> Result<()> {
+            let client: ClientName = serde_json::from_value(json!(REPORTED)).unwrap();
+            *input = ProjectedRow::from_cells([("Client", json!(client))])?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_warehouse_row_is_whole_even_while_an_answer_is_being_written() {
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        let captured = FixtureRecovery::with_sequence("file:warehouse", &catalog, 1).unwrap();
+        let envelope = Envelope::new(&captured.manifest, &captured.row.batch_id).unwrap();
+        let row = for_any_reader(|| envelope.input_in(1, &captured.row, &Client)).unwrap();
+        assert_eq!(row, ProjectedRow::from_cells([("Client", json!(REPORTED))]).unwrap());
+    }
 }

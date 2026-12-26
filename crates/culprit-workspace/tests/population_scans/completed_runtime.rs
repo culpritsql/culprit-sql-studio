@@ -88,7 +88,7 @@ async fn assert_mssql_capture_cannot_move(
     workspace.connections().add(crate::observed::fixture_reader(other, &engine_ids::MSSQL)).unwrap();
     let error = attach(workspace, other, attachment, original).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
-    assert!(workspace.reports().history(other).unwrap().is_empty());
+    assert!(workspace.reports().history(other).unwrap().reports.is_empty());
 }
 
 #[derive(Clone)]
@@ -124,6 +124,9 @@ impl CaptureSource<BuiltinCaptureFiles> for CapturedRows {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         assert!(self.records.is_empty());
         Ok(SourceCompletion::Verified)
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> SourceShutdown {
         SourceShutdown::Quiescent
@@ -489,7 +492,7 @@ async fn unknown_or_conflicting_native_database_authority_refuses_attachment_bef
                 "{change}"
             );
         }
-        assert!(workspace.reports().history("shop").unwrap().is_empty(), "{change}");
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty(), "{change}");
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "the original scan owner is settled before refusal");
     }
 }
@@ -526,7 +529,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
     .await
     .unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
 }
 
@@ -547,7 +550,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
         }
         let mut attempt = captured.attempt.clone();
         if refusal == "manifest" {
-            attempt.manifest_sha256 = Some(digest(b"not-the-original-manifest"));
+            attempt.manifest_sha256 = Some(digest(b"not-the-original-manifest").into());
         }
         let delivery = captured.outbox.delivery();
         let budget = if refusal == "bytes" {
@@ -581,7 +584,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
         assert_eq!(state.active.load(Ordering::SeqCst), 0, "{refusal}");
         assert_eq!(state.factories.load(Ordering::SeqCst), 0, "{refusal}");
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0, "{refusal}");
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 
@@ -604,7 +607,7 @@ async fn unconfirmed_scan_shutdown_withholds_the_attached_original_and_all_repor
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 
@@ -635,7 +638,7 @@ async fn dropping_a_native_scan_future_preserves_existing_ownership_debt_and_nev
     }
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     assert!(
         workspace.collection_admission_status().await.unwrap().source_quiescence_required,
         "dropping a scan is not proof of native shutdown"

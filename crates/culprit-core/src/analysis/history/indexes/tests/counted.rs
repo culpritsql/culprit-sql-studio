@@ -39,7 +39,13 @@ fn report(mut snapshot: Snapshot, earlier: Vec<Snapshot>) -> Report {
         id: scan.id.clone(),
         at: culprit_model::period::epoch(&scan.taken_at).unwrap(),
     });
-    let saved = Saved { scans: scans.collect(), snapshots: earlier, events: Some(events), read: RefCell::default() };
+    let saved = Saved {
+        scans: scans.collect(),
+        snapshots: earlier,
+        events: Some(events),
+        unread_until: None,
+        read: RefCell::default(),
+    };
     date_new_indexes(&saved, &mut snapshot, &changes, engine).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     analyze_admitted(snapshot, &[], &roster, engine).unwrap()
@@ -95,7 +101,7 @@ mod sql_server {
             can_view_definition: Some(true),
             login: "fixture".into(),
             user: "fixture".into(),
-            started_at: None,
+            started_at: Ok(None),
             query_store: QueryStoreProbe::Failed(CollectionStop::InvalidPage.error()),
         }
     }
@@ -266,7 +272,7 @@ mod postgres {
         let probe = decode_probe(&answer, "", owner).probe;
         let replies = [Ok(rows), Err(CollectionStop::TimedOut.error())].into();
         let mut session = Reader { replies, ..Reader::default() };
-        let indexes = reads::catalog::indexes(&mut session, &probe).await.unwrap();
+        let (indexes, _) = reads::catalog::indexes(&mut session, &probe).await.unwrap();
         (scan(DEMO, 0, indexes), session.calls.remove(0))
     }
 

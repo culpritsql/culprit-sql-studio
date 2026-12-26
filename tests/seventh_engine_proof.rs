@@ -411,10 +411,13 @@ mod evidence {
             total_cpu_ms: None,
             total_executions: 140.0,
             query_count: 1.0,
+            recorded_totals: None,
+            contributors: None,
             queries: vec![QueryStat {
                 recompile_on_execution: None,
                 native_identity: None,
                 native_plan_identity: None,
+                statement: None,
                 requests: Some(RequestEvidence {
                     requests: 12,
                     repeated_requests: 5,
@@ -425,6 +428,7 @@ mod evidence {
                 id: "q-orders".into(),
                 query_hash: None,
                 text: "SELECT id FROM orders WHERE customer_id = ?".into(),
+                text_is_cut: false,
                 parameters: None,
                 object_name: None,
                 executions: 140.0,
@@ -636,6 +640,7 @@ mod evidence {
         let measured = MeasuredAccessCheck(CheckDecl::new(
             SeventhCheck::MeasuredAccess,
             Category::Queries,
+            culprit_check_kit::who::MEASURED_STATEMENT,
             &[culprit_check_kit::evidence::requirements::Requirement::Source(SOURCE.name)],
             || culprit_check_kit::CheckText {
                 title: "Measured access".into(),

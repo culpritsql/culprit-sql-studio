@@ -11,6 +11,7 @@
   "provider.postgres.error.no_virtual_index": "`hypopg_create_index` did not create a virtual index for `{statement}`",
   "provider.postgres.plan.generic": "Planned without parameter values: = $n is estimated from statistics as an average value of the column, a range or pattern on $n by a fixed guess, ANY($n) by a guessed array length; partitions are pruned only when it runs.",
   "provider.postgres.plan.guessed": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
+  "provider.postgres.sessions.left_out": "Shows {shown} of this database's {all} sessions. Those that wait for a lock come first, then those that left a transaction open, then those that run something.",
   "queries.bulk_insert.postgres": "a multi-row VALUES, arrays unnested into rows, or COPY",
   "queries.many_keys.postgres": "an {verb} over an array of keys (`= ANY($1)`), or joined to a VALUES list",
   "view.commit_pipeline.context.maintenance": "A native maintenance-progress observation is retained as context, not as proof that it produced this log or caused the wait.",

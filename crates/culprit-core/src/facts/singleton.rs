@@ -135,6 +135,12 @@ impl SnapshotDraft {
         self.replace_body(|body| body.engine_fact().is_some_and(&select), value.map(ObservationBody::Engine))
     }
 
+    /// Put a fact that an engine made of a saved capture in its own place, instead of an earlier one.
+    pub(crate) fn set_own_fact(&mut self, fact: EngineFact) -> Result<()> {
+        let (place, ..) = fact.snapshot_binding().ok_or(EngineRefusal::InvalidSource)?;
+        self.try_replace_singleton(|other| other.snapshot_binding().is_some_and(|(slot, ..)| slot == place), Some(fact))
+    }
+
     pub(super) fn replace_singleton<T: NativeFact>(
         &mut self,
         select: impl Fn(&EngineFact) -> bool,

@@ -4,6 +4,7 @@ use super::{
     DiagnosticFocus, DiagnosticInvestigationIntent, FocusedRecipeKind, RecipeAdmission, RecipeDescriptor,
     RecipeSelector, scenario,
 };
+use crate::telemetry::EngineFocus;
 use crate::telemetry::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRevision};
 use culprit_protocol::SourceWorkState;
 
@@ -21,7 +22,7 @@ pub(in super::super) fn writer_intent()
     let intent = DiagnosticInvestigationIntent::new(
         &episode,
         &original.recipe,
-        DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) }),
+        DiagnosticFocus::own(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) }),
         &original.component,
         &CollectionBudget::default(),
     )
@@ -32,7 +33,8 @@ pub(in super::super) fn writer_intent()
 #[test]
 fn mapping_and_writer_questions_have_distinct_finite_stages_on_the_same_incident() {
     let (writer, episode, mut recipe, component) = writer_intent();
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = &writer.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus })) =
+        &writer.focus
     else {
         panic!()
     };
@@ -102,7 +104,8 @@ fn a_stopped_writer_attempt_retains_page_and_all_original_candidates_before_any_
 #[test]
 fn caller_constructed_stopped_events_cannot_omit_a_page_or_nonblocking_original_candidate() {
     let (intent, before, _, _) = writer_intent();
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) = &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus })) =
+        &intent.focus
     else {
         panic!()
     };

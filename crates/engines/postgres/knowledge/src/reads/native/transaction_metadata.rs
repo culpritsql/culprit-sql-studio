@@ -5,7 +5,10 @@ use crate::reads::native::{
     local_context::{self, Context, SameConnection},
     metadata::{self, Metadata},
 };
-use crate::reads::recipes::TELEMETRY;
+use crate::reads::{
+    focused::ReadEndpoint,
+    recipes::{Route, TELEMETRY, check_release},
+};
 use crate::{
     retention::MAX_TRANSACTION_METADATA_RETAINERS,
     transaction_metadata::{MAX_TRANSACTION_METADATA_BACKENDS, NativeTransactionPoint, TransactionRead},
@@ -59,18 +62,19 @@ fn current(frame: &native_activity::ActivityFrame) -> Result<Option<&crate::back
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
-    host: &str,
-    port: u16,
     selection: TransactionSelection<'_>,
-    budget: &CollectionBudget,
-    grammar: &GrammarProfile,
+    endpoint: &ReadEndpoint,
 ) -> Result<TransactionRead> {
+    let ReadEndpoint { host, port, grammar, budget, approved } = endpoint;
+    let port = *port;
     let TransactionSelection { execution, key, statement, .. } = selection;
     let pid = key.session.id.parse::<u32>().map_err(|_| native::invalid())?;
     let opening_generation = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, host, port)).await?);
+    check_release(approved.clone()?, before.version)?;
     if before.version < 160_000 {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+        // The server has no function for this question, so an approval of its own doesn't help.
+        check_release(Some(Route::TransactionMetadata.declared().approved), before.version)?;
     }
     if !before.full_visibility {
         return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
@@ -146,7 +150,7 @@ pub async fn observe_point<R: QueryRead>(
         .collect::<BTreeSet<_>>();
     let pool = detail_budget(budget);
     let per_statement = (pool / keys.len().max(1)).min(budget.max_sql_bytes as usize);
-    native_activity::enrich(reader, &mut reading.frame, &keys, per_statement, false, grammar).await?;
+    native_activity::enrich(reader, &mut reading.frame, &keys, per_statement, grammar).await?;
     native_activity::transaction_metadata::synchronize(&reading.frame, &mut reading.caches)?;
     let end = actor(reader, meta, pid, budget).await?;
     let request_end = match current(&end)? {

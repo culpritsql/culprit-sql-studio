@@ -3,7 +3,7 @@
 use super::{native_spec_for_id, registry};
 use crate::telemetry::{CollectionDescription, NativeSettingsFormat};
 use culprit_model::{MeasurementScope, catalog::Setting, products::ProductDescriptor};
-use culprit_protocol::{CollectionSubject, settings::SettingObservation};
+use culprit_protocol::{CollectionSubject, NativeReadContext, SourcePartition, settings::SettingObservation};
 
 pub trait NativeSettings: Send + Sync {
     fn project(&self, format: NativeSettingsFormat, observation: &SettingObservation) -> Option<Setting>;
@@ -14,8 +14,9 @@ pub trait NativeSettings: Send + Sync {
         format!("{} {version}", product.label)
     }
 
-    fn uses_execution_partition(&self) -> bool {
-        false
+    /// Where these settings belong. `None` if the read doesn't say whose they are.
+    fn partition<'a>(&self, _: NativeSettingsFormat, read: &'a NativeReadContext) -> Option<&'a SourcePartition> {
+        read.names_its_instance().then_some(&SourcePartition::Target)
     }
 
     fn claims_source(&self, _source: &str) -> bool {

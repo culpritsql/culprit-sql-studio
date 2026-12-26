@@ -1,66 +1,63 @@
 //! Selected native request/session points through Activity's one projection and decoder.
 use super::*;
-use culprit_model::time::canonical_time;
-use culprit_protocol::activity::ActivityIndex;
+use crate::reads::session::missing_reason;
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
+use culprit_protocol::activity::{ActivityIndex, MissingReason, PreviousRequest};
+use native::activity::payload;
 #[derive(Clone)]
 pub(super) struct Frame {
     pub rows: Vec<MysqlActivityPoint>,
     pub at: String,
     pub limited: bool,
+    /// What the server had as the statement of each session, whether it still ran or not.
+    pub statements: Vec<(String, Statement)>,
+}
+
+/// The server was asked for this text and doesn't have it, or not any more.
+const GONE: DefinitionPayload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+
+/// Tells a statement from every other one of the server: its thread, its number there and when it began.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Statement([u64; 3]);
+
+impl Statement {
+    fn from_native(row: &Rec) -> Result<Option<Self>> {
+        let (thread, event, start) =
+            (row.unsigned("thread_id")?, row.unsigned("event_id")?, row.unsigned("timer_start")?);
+        Ok(thread.zip(event).zip(start).map(|((thread, event), start)| Self([thread, event, start])))
+    }
 }
 pub(super) async fn root<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     focus: RequestOrigin<'_>,
-    instrumented: bool,
     max_sql: usize,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<Frame> {
     let id = session_id(&focus.actor.session.id)?;
-    let sql = native::activity::selected_request_query(native::activity::payload::COLUMNS, 2);
-    decode(
-        reader
-            .read(
-                &sql,
-                vec![Value::UInt(max_sql as u64), Value::UInt(id), Value::from(meta.connection.database_name.clone())],
-                2,
-            )
-            .await?,
-        meta,
-        instrumented,
-        Some((max_sql, grammar)),
-        1,
-    )
+    let sql = native::activity::selected_request_query(payload::COLUMNS, 2);
+    let raw = reader
+        .read(
+            &sql,
+            vec![Value::UInt(max_sql as u64), Value::UInt(id), Value::from(meta.connection.database_name.clone())],
+            2,
+        )
+        .await?;
+    decode(&raw, meta, Some((max_sql, grammar)), 1, &canonical_time(&meta.connection.at)?)
 }
+/// Every selected session with its open transaction. Its text comes later, from `add_texts`. If all of them are gone by
+/// now, the answer has no time of its own and takes the one of the look before.
 pub(super) async fn selected<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     ids: &[u64],
-    instrumented: bool,
-    limit: usize,
+    before: &str,
 ) -> Result<Frame> {
-    let sql = native::activity::selected_participants_query("NULL AS info", ids.len(), limit + 1)?;
+    let sql = native::activity::selected_participants_query(ids.len(), ids.len() + 1)?;
     let parameters = ids.iter().copied().map(Value::UInt).collect();
-    let rows = reader.read(&sql, parameters, limit + 1).await?;
-    for row in &rows {
-        let id = native::integer(row, "id")?;
-        if !ids.contains(&id) || row.native_text("thread_type")?.as_deref() != Some("FOREGROUND") {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-    }
-    decode(rows, meta, instrumented, None, limit)
-}
-pub(super) async fn selected_with_statements<R: QueryRead>(
-    reader: &mut R,
-    meta: &Metadata,
-    ids: &[u64],
-    max_sql: usize,
-    grammar: &culprit_model::GrammarProfile,
-) -> Result<Frame> {
-    let columns = native::activity::payload::current_participant_columns();
-    let sql = native::activity::selected_participants_query(&columns, ids.len(), ids.len() + 1)?;
-    let mut parameters = vec![Value::UInt(max_sql as u64)];
-    parameters.extend(ids.iter().copied().map(Value::UInt));
     let raw = reader.read(&sql, parameters, ids.len() + 1).await?;
     for row in &raw {
         if !ids.contains(&native::integer(row, "id")?)
@@ -69,35 +66,102 @@ pub(super) async fn selected_with_statements<R: QueryRead>(
             return Err(CollectionStop::SourceChanged.error());
         }
     }
-    decode(raw, meta, true, Some((max_sql, grammar)), ids.len())
+    decode(&raw, meta, None, ids.len(), before)
+}
+
+/// Adds what each session of a finished chain ran, or ran last if it's idle. The one that asks already has its own text. A
+/// session that has sent something else since it was seen gets none, because the server only keeps the newest.
+///
+/// This is the last query of a question, so texts that are refused or late cost only themselves.
+pub(super) async fn add_texts<R: QueryRead>(
+    reader: &mut R,
+    frame: &mut Frame,
+    focus: RequestOrigin<'_>,
+    budget: &CollectionBudget,
+    grammar: &culprit_model::GrammarProfile,
+) -> Result<Option<MissingReason>> {
+    let Frame { rows, statements, .. } = frame;
+    let others = rows.iter_mut().filter(|row| row.key != *focus.actor && (row.idle || row.key.request.is_some()));
+    let asked: Vec<_> = others
+        .filter_map(|row| {
+            let (_, statement) = statements.iter().find(|(session, _)| *session == row.key.session.id)?;
+            Some((*statement, row))
+        })
+        .collect();
+    if asked.is_empty() {
+        return Ok(None);
+    }
+    let max_sql = statement_bytes(budget, asked.len());
+    let mut parameters = vec![Value::UInt(max_sql as u64)];
+    parameters.extend(asked.iter().map(|(Statement([thread, ..]), _)| Value::UInt(*thread)));
+    let texts = match reader.read(&payload::texts_query(asked.len())?, parameters, asked.len() + 1).await {
+        Ok(texts) => texts,
+        Err(error) => return missing_reason(error).map(Some),
+    };
+    let texts = texts.iter().map(|text| Ok((Statement::from_native(text)?, text))).collect::<Result<Vec<_>>>()?;
+    for (seen, row) in asked {
+        match texts.iter().find(|(now, _)| *now == Some(seen)) {
+            Some((_, text)) if row.idle => row.previous = Some(payload::decode_previous(text, max_sql, grammar)?),
+            Some((_, text)) => add_text(row, text, max_sql, grammar)?,
+            None if row.idle => row.previous = Some(PreviousRequest::Statement { text: GONE }),
+            None => row.statement = GONE,
+        }
+        if !row.is_valid() {
+            return Err(native::invalid());
+        }
+    }
+    Ok(None)
+}
+
+fn add_text(
+    actor: &mut MysqlActivityPoint,
+    row: &Rec,
+    max_sql: usize,
+    grammar: &culprit_model::GrammarProfile,
+) -> Result<()> {
+    let (text, raw_sql) = payload::decode(row, max_sql, grammar)?;
+    actor.statement = text;
+    actor.statement_maintenance =
+        raw_sql.as_deref().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
+    Ok(())
+}
+
+/// Together the texts of all participants stay within the answer, not only each of them.
+fn statement_bytes(budget: &CollectionBudget, participants: usize) -> usize {
+    (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / (8 * participants.max(1)))
 }
 
 fn decode(
-    raw: Vec<Rec>,
+    raw: &[Rec],
     meta: &Metadata,
-    instrumented: bool,
-    sql: Option<(usize, &culprit_model::GrammarProfile)>,
+    text: Option<(usize, &culprit_model::GrammarProfile)>,
     limit: usize,
+    before: &str,
 ) -> Result<Frame> {
     if raw.len() > limit + 1 {
         return Err(native::invalid());
     }
     let limited = raw.len() > limit;
     let mut at = None;
-    let mut rows = Vec::new();
+    let (mut rows, mut statements) = (Vec::new(), Vec::new());
     for row in raw.iter().take(limit) {
         let stamp = canonical_time(&native::text(row, "observed_at")?)?;
         if at.as_ref().is_some_and(|at| at != &stamp) {
             return Err(native::invalid());
         }
         at = Some(stamp);
-        let mut actor = native::activity::decode(row, &meta.connection.database_name, instrumented)?
+        let mut actor = native::activity::decode(row, &meta.connection.database_name, true)?
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-        if let Some((max_sql, grammar)) = sql.filter(|_| actor.key.request.is_some()) {
-            let (payload, raw_sql) = native::activity::payload::decode(row, max_sql, grammar)?;
-            actor.statement = payload;
-            actor.statement_maintenance =
-                raw_sql.as_deref().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
+        if let Some((max_sql, grammar)) = text
+            && actor.key.request.is_some()
+        {
+            add_text(&mut actor, row, max_sql, grammar)?;
+        }
+        match Statement::from_native(row)? {
+            Some(statement) => statements.push((actor.key.session.id.clone(), statement)),
+            // The server records nothing for this session, so there is no text to ask for.
+            None if actor.idle => actor.previous = Some(PreviousRequest::Statement { text: GONE }),
+            None => {}
         }
         if !actor.is_valid() {
             return Err(native::invalid());
@@ -105,7 +169,7 @@ fn decode(
         rows.push(actor);
     }
     ActivityIndex::new(&rows)?;
-    Ok(Frame { rows, at: at.unwrap_or(canonical_time(&meta.connection.at)?), limited })
+    Ok(Frame { rows, at: at.unwrap_or_else(|| before.to_owned()), limited, statements })
 }
 pub(super) fn same_request(row: &MysqlActivityPoint, focus: RequestOrigin<'_>) -> bool {
     row.key == *focus.actor && row.statement_identity.as_ref() == focus.statement_identity

@@ -1,18 +1,11 @@
 //! Presentation selects bounded original fields. It performs no attribution, native classification or arithmetic.
 
+use super::super::cases::{CONTEXT_LIMIT, Case, preview, truncated};
 use super::*;
-use culprit_core::{
-    DerivedCaller, DerivedIncident, DerivedIncidentQuery, DerivedQueryIdentity, IncidentAnalysisContext,
-    IncidentEvidenceRelationship, IncidentReadReport,
-};
-use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
-use culprit_model::{
-    error::Result,
-    plan::{DefinitionPayload, PayloadUnavailable},
-    time::TelemetryInterval,
-};
+use culprit_core::{DerivedIncident, IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
+use culprit_model::{EngineId, error::Result, time::TelemetryInterval};
 use culprit_protocol::{
-    CollectedEvidenceMetrics, IncidentDatabaseSelector, IncidentReadGap,
+    CollectedEvidenceMetrics, IncidentDatabaseSelector, IncidentInterpretation, IncidentReadGap, OtherInterpretation,
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryEvidence},
 };
 use culprit_protocol::{
@@ -23,9 +16,6 @@ use serde::Serialize;
 
 const INCIDENT_LIMIT: usize = 5;
 const HISTORY_LIMIT: usize = 8;
-const QUERY_LIMIT: usize = 5;
-const CONTEXT_LIMIT: usize = 16;
-const TEXT_CHARS: usize = 1024;
 
 pub(super) fn value(report: &IncidentReadReport) -> Result<Value> {
     let mut output = Presentation::new(report);
@@ -73,7 +63,7 @@ impl<'a> Presentation<'a> {
             source_context: culprit_model::t!("mcp.incident.source_context"),
             incidents_available: report.incidents.len(),
             incidents_omitted: 0,
-            incidents: report.incidents.iter().take(INCIDENT_LIMIT).map(Incident::new).collect(),
+            incidents: report.incidents.iter().take(INCIDENT_LIMIT).map(|row| Incident::new(report, row)).collect(),
             history: History::new(&report.history),
             relationships_available: report.relationships.len(),
             relationships_omitted: 0,
@@ -267,145 +257,68 @@ impl<'a> HistoryEvidence<'a> {
 #[derive(Serialize)]
 struct Incident<'a> {
     analysis_id: &'a str,
+    engine: &'a EngineId,
+    /// Set if other rules made this analysis or others of the same state exist.
+    interpretation: Option<Interpretation<'a>>,
     entry: HistoryEntry<'a>,
     original_interval: &'a Option<TelemetryInterval>,
     revision_reference: &'a DiagnosticEvidenceRef,
     victim_summary: String,
-    affected_queries: Vec<Query<'a>>,
-    affected_queries_available: usize,
-    affected_queries_omitted: usize,
-    culprit_queries: Vec<Query<'a>>,
-    culprit_queries_available: usize,
-    culprit_queries_omitted: usize,
-    candidate_queries: Vec<Query<'a>>,
-    candidate_queries_available: usize,
-    candidate_queries_omitted: usize,
-    attribution_status: culprit_model::derived_diagnosis::DerivedAttributionStatus,
-    mechanism: Option<String>,
+    #[serde(flatten)]
+    case: Case<'a>,
     developer_action: String,
     verification: String,
-    caller: &'a Option<DerivedCaller>,
     text_truncated: bool,
 }
 impl<'a> Incident<'a> {
-    fn new(row: &'a DerivedIncident) -> Self {
-        let mut value = Self {
+    fn new(report: &'a IncidentReadReport, row: &'a DerivedIncident) -> Self {
+        Self {
             analysis_id: &row.analysis_id,
+            interpretation: report.interpretation(&row.analysis_id, &row.entry.revision_id).map(Interpretation::new),
+            engine: &row.engine,
             entry: HistoryEntry::new(&row.entry),
             original_interval: &row.original_interval,
             revision_reference: &row.revision_reference,
             victim_summary: preview(&row.victim_summary),
-            affected_queries: row.affected_queries.iter().take(QUERY_LIMIT).map(Query::new).collect(),
-            affected_queries_available: row.affected_queries.len(),
-            affected_queries_omitted: 0,
-            culprit_queries: row.culprit_queries.iter().take(QUERY_LIMIT).map(Query::new).collect(),
-            culprit_queries_available: row.culprit_queries.len(),
-            culprit_queries_omitted: 0,
-            candidate_queries: row.candidate_queries.iter().take(QUERY_LIMIT).map(Query::new).collect(),
-            candidate_queries_available: row.candidate_queries.len(),
-            candidate_queries_omitted: 0,
-            attribution_status: row.attribution_status,
-            mechanism: row.mechanism.as_deref().map(preview),
+            case: Case::new(&row.case),
             developer_action: preview(&row.developer_action),
             verification: preview(&row.verification),
-            caller: &row.caller,
             text_truncated: [&row.victim_summary, &row.developer_action, &row.verification]
                 .into_iter()
-                .any(|text| truncated(text))
-                || row.mechanism.as_deref().is_some_and(truncated),
-        };
-        value.recount();
-        value
-    }
-    fn recount(&mut self) {
-        self.affected_queries_omitted = self.affected_queries_available - self.affected_queries.len();
-        self.culprit_queries_omitted = self.culprit_queries_available - self.culprit_queries.len();
-        self.candidate_queries_omitted = self.candidate_queries_available - self.candidate_queries.len();
+                .any(|text| truncated(text)),
+        }
     }
     fn complete(&self) -> bool {
         !self.text_truncated
             && self.entry.complete()
-            && self.affected_queries_omitted == 0
-            && self.culprit_queries_omitted == 0
-            && self.candidate_queries_omitted == 0
-            && self
-                .affected_queries
-                .iter()
-                .chain(&self.culprit_queries)
-                .chain(&self.candidate_queries)
-                .all(Query::complete)
+            && self.interpretation.as_ref().is_none_or(Interpretation::complete)
+            && self.case.complete()
     }
     fn trim(&mut self) -> bool {
-        let removed = self.candidate_queries.pop().is_some()
-            || self.culprit_queries.pop().is_some()
-            || self.affected_queries.pop().is_some();
-        self.recount();
-        removed
+        self.case.trim()
     }
 }
 #[derive(Serialize)]
-struct Query<'a> {
-    identity: &'a Option<DerivedQueryIdentity>,
-    causal_role: Option<CausalRole>,
-    sql: Sql<'a>,
-    caller: &'a Option<DerivedCaller>,
-    evidence: &'a [DiagnosticEvidenceRef],
-    evidence_available: usize,
-    evidence_omitted: usize,
-}
-impl<'a> Query<'a> {
-    fn new(row: &'a DerivedIncidentQuery) -> Self {
-        Self {
-            identity: &row.identity,
-            causal_role: row.causal_role.as_ref().map(|role| CausalRole {
-                kind: role.kind,
-                explanation: preview(role.explanation.text()),
-                text_truncated: truncated(role.explanation.text()),
-            }),
-            sql: Sql::new(&row.sql),
-            caller: &row.caller,
-            evidence: &row.evidence[..row.evidence.len().min(CONTEXT_LIMIT)],
-            evidence_available: row.evidence.len(),
-            evidence_omitted: row.evidence.len().saturating_sub(CONTEXT_LIMIT),
-        }
-    }
-    fn complete(&self) -> bool {
-        self.evidence_omitted == 0
-            && self.sql.complete()
-            && self.causal_role.as_ref().is_none_or(|role| !role.text_truncated)
-    }
-}
-#[derive(Serialize)]
-struct CausalRole {
-    kind: DerivedCausalRoleKind,
+struct Interpretation<'a> {
     explanation: String,
+    rules_version: &'a str,
+    by_current_rules: bool,
+    others: Vec<&'a OtherInterpretation>,
+    others_omitted: usize,
     text_truncated: bool,
 }
-#[derive(Serialize)]
-#[serde(tag = "state", rename_all = "kebab-case")]
-enum Sql<'a> {
-    Available { text: String, sha256: &'a str, redaction_version: u32, text_truncated: bool },
-    Unavailable { reason: &'a PayloadUnavailable },
-}
-impl<'a> Sql<'a> {
-    fn new(row: &'a DefinitionPayload) -> Self {
-        match row {
-            DefinitionPayload::Available { text, sha256, redaction_version, .. } => Self::Available {
-                text: preview(text),
-                sha256,
-                redaction_version: *redaction_version,
-                text_truncated: truncated(text),
-            },
-            DefinitionPayload::Unavailable { reason } => Self::Unavailable { reason },
+impl<'a> Interpretation<'a> {
+    fn new(row: &'a IncidentInterpretation) -> Self {
+        Self {
+            explanation: preview(&row.explanation),
+            rules_version: &row.rules_version,
+            by_current_rules: row.by_current_rules,
+            others: row.others.iter().take(CONTEXT_LIMIT).collect(),
+            others_omitted: row.others.len().saturating_sub(CONTEXT_LIMIT),
+            text_truncated: truncated(&row.explanation),
         }
     }
     fn complete(&self) -> bool {
-        !matches!(self, Self::Available { text_truncated: true, .. })
+        self.others_omitted == 0 && !self.text_truncated
     }
-}
-pub(in crate::tools) fn preview(text: &str) -> String {
-    culprit_model::format::excerpt(text, TEXT_CHARS).text
-}
-pub(in crate::tools) fn truncated(text: &str) -> bool {
-    culprit_model::format::excerpt(text, TEXT_CHARS).truncated
 }

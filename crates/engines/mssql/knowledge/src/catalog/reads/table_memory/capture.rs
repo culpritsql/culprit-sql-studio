@@ -48,6 +48,7 @@ fn require_owner(owner: &Context, target: &MssqlObjectIdentity) -> Result<()> {
     if !owner.activity.version()?.supports_table_memory() {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
+    owner.require_server()?;
     if !owner.is_qualified()
         || !owner.source_partition()?.is_qualified()
         || owner.connection_generation().is_none_or(|generation| generation == 0)

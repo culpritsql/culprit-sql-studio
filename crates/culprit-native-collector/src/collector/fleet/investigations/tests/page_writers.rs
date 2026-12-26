@@ -1,6 +1,8 @@
 //! Sealed native fixture facts exercise two-stage ownership; no receipt here qualifies production query cost.
 
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::EngineDiagnosis;
+use culprit_core::telemetry::EngineFocus;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MssqlPageWritePlanProof,
 };
@@ -59,6 +61,7 @@ pub(in crate::collector::fleet::investigations) fn mapped_frame(focus: &Activity
                 source: FocusSourceState::Matched,
                 request: PageWaitRequestState::SameStatement,
                 wait: PageWaitRelation::OriginalObserved,
+                waiters: None,
             }),
         }),
     );
@@ -202,7 +205,10 @@ async fn mapped() -> Runtime {
     let mapped = revisions
         .iter()
         .find(|revision| {
-            matches!(revision.episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+            matches!(
+                revision.episode.report,
+                Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { .. })))
+            )
         })
         .unwrap();
     assert!(mapped.episode.analysis.needs_work());
@@ -224,8 +230,9 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };
     let intent = intent.clone();
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus }) =
-        &intent.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
+        focus,
+    })) = &intent.focus
     else {
         panic!()
     };
@@ -249,12 +256,12 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let writer = revisions.iter().find(|revision| revision.episode.id == intent.episode_id).unwrap();
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
         page,
         candidates,
         blocking_contexts,
         ..
-    })) = &writer.episode.report
+    }))) = &writer.episode.report
     else {
         panic!()
     };
@@ -283,6 +290,7 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
     fixture.backend.additional_recipes.push(RecipeDescriptor {
         id: "fixture.shared-page-writers-unavailable".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
@@ -290,6 +298,7 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
         subjects: vec![RecipeSubject::Shared(SharedResourceKind::Instance)],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     });
     let mut runtime = Runtime::from_fixture(fixture).await;
     assert!(runtime.enroll().await);
@@ -306,7 +315,10 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
     let episode = &revisions
         .iter()
         .find(|revision| {
-            matches!(revision.episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+            matches!(
+                revision.episode.report,
+                Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { .. })))
+            )
         })
         .unwrap()
         .episode;

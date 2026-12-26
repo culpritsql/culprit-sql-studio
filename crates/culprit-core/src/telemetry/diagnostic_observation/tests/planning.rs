@@ -196,7 +196,7 @@ fn another_source_population_scope_or_epoch_cannot_borrow_a_retained_question() 
 }
 
 #[test]
-fn a_recycled_statement_resource_or_actor_cannot_replace_the_original_native_question() {
+fn another_request_can_answer_for_the_same_page_and_nobody_for_another_one() {
     let first = frame(1, vec![actor()], true);
     let initial = observe(&first, None);
     let latest = observe(&frame(3, vec![actor()], true), Some(&initial.checkpoint));
@@ -209,7 +209,11 @@ fn a_recycled_statement_resource_or_actor_cannot_replace_the_original_native_que
             _ => row.wait.as_mut().unwrap().identified_resources[0].native.id = "5:1:100".into(),
         }
         let other = frame(2, vec![row], true);
-        assert!(episode.plan_page_wait_focus(&other.0, &other.2[0].1, &other.2[0].0).is_err(), "{changed}");
+        let plan = episode.plan_page_wait_focus(&other.0, &other.2[0].1, &other.2[0].0);
+        assert_eq!(plan.is_err(), changed == "resource", "{changed}");
+        if let Ok(PageWaitFocusPlan::Ready(focus)) = plan {
+            assert_eq!(focus.participant().original, other.2[0].1, "the question is about the request that it names");
+        }
     }
     for sequence in [0, 4] {
         let mut outside = frame(2, vec![actor()], true);
@@ -234,7 +238,7 @@ fn a_modified_native_payload_cannot_use_the_original_receipt_even_with_the_same_
     changed.elapsed_ms = Some(culprit_model::Counter::new(999));
     assert!(episode.plan_page_wait_focus(&baseline.0, &changed, &baseline.2[0].0).is_err());
     let mut receipt = baseline.2[0].0.clone();
-    receipt.payload_sha256 = digest(b"another-native-payload");
+    receipt.payload_sha256 = digest(b"another-native-payload").into();
     assert!(receipt.is_valid());
     assert!(episode.plan_page_wait_focus(&baseline.0, &baseline.2[0].1, &receipt).is_err());
 }
@@ -292,9 +296,9 @@ fn a_page_wait_between_commands_is_followed_up_with_what_its_row_recorded() {
 
     let started = frame(2, vec![actor()], false);
     let later = observe(&started, Some(&observed.checkpoint));
-    let original = later.checkpoint.episodes.iter().find(|later| later.id == episode.id).unwrap();
-    assert_eq!(original.latest, episode.first, "the wait of the next command is another incident");
-    assert!(original.plan_page_wait_focus(&started.0, &started.2[0].1, &started.2[0].0).is_err());
+    let [same] = later.checkpoint.episodes.as_slice() else { panic!("the next command waits for the same page") };
+    assert_eq!((&same.id, &same.latest), (&episode.id, &started.2[0].0));
+    assert_eq!(ready(same, &baseline), focus, "the question about the first request is still the same");
 }
 
 #[test]

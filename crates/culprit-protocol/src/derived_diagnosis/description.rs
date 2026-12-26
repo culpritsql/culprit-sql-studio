@@ -1,9 +1,9 @@
 //! Portable replay description and its canonical input membership.
 use super::{
-    DerivedChangeEvaluation, DerivedFindingEvaluations, DerivedInputReference, MAX_DERIVED_ROWS,
+    DerivedChangeEvaluation, DerivedFindingEvaluations, DerivedInputReference, DerivedLeftOut, MAX_DERIVED_ROWS,
     valid_derived_utc as utc,
 };
-use crate::{DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES};
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES};
 use culprit_model::{
     AnalysisOrigin, CheckStatus, ComponentVersion, ObservationBounds, Result,
     derived_diagnosis::{
@@ -39,6 +39,10 @@ pub struct DerivedDiagnosisDescription {
     pub finding_evaluations: DerivedFindingEvaluations,
     pub change_evaluations: Vec<DerivedChangeEvaluation>,
     pub context_issues: Vec<DerivedContextIssue>,
+    /// What the analysis found and couldn't save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left_out: Option<DerivedLeftOut>,
 }
 impl DerivedDiagnosisDescription {
     pub fn expected_analysis_id(&self) -> Result<String> {
@@ -81,6 +85,7 @@ impl DerivedDiagnosisDescription {
             && self.context_issues.iter().map(|issue| *issue as u8).collect::<BTreeSet<_>>().len()
                 == self.context_issues.len()
             && self.counts.total().is_some_and(|count| count as usize <= MAX_DERIVED_ROWS)
+            && self.left_out.as_ref().is_none_or(DerivedLeftOut::is_valid)
             && self.expected_analysis_id().is_ok_and(|id| id == self.analysis_id)
     }
     pub fn limitations(&self) -> Vec<String> {
@@ -92,6 +97,7 @@ impl DerivedDiagnosisDescription {
                 reasons.push(reason);
             }
         }
+        reasons.extend(self.left_out.iter().flat_map(DerivedLeftOut::limitations));
         if self.finding_evaluations.omitted_assessments > 0 {
             reasons.push(culprit_model::t!(
                 "view.synthesis.context.omitted_evaluations",
@@ -111,5 +117,9 @@ impl DerivedDiagnosisDescription {
     /// Structural capture membership only. The verified input/resolver owns exact row ordinal/digest authentication.
     pub fn contains_capture_for(&self, reference: &DiagnosticEvidenceRef) -> bool {
         self.inputs.iter().any(|input| reference.belongs_to(&input.capture))
+    }
+
+    pub fn contains_capture(&self, capture: &DiagnosticCaptureRef) -> bool {
+        self.inputs.iter().any(|input| input.capture == *capture)
     }
 }

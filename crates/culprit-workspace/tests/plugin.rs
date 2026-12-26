@@ -43,6 +43,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
     let declaration = RecipeDescriptor {
         id: "external.focused-page".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
@@ -50,6 +51,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     };
     let registration = culprit_workspace::ProviderRegistration::new(
         engine_ids::POSTGRES,
@@ -179,6 +181,10 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
 struct Marker(Arc<culprit_model::Roster>);
 
 impl Check for Marker {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("acme.marker").expect("declared check ID"),
@@ -536,7 +542,10 @@ fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 0,
-            sources: vec![StateSourceCoverage::collected(culprit_core::source_id::MEMORY_CLERKS.into(), 0)],
+            sources: vec![StateSourceCoverage::collected(
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+                0,
+            )],
         }),
     };
     let capture = DiagnosticCaptureRef {
@@ -548,7 +557,7 @@ fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(b"fixture-clerk-manifest"),
+        manifest_sha256: digest(b"fixture-clerk-manifest").into(),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     culprit_core::telemetry::VerifiedOperationalRead::captured(description, capture, vec![], vec![], true)
@@ -637,7 +646,7 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_
         .unwrap()
         .is_some()
     );
-    assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
+    assert!(snapshot.source_outcome(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).is_none());
     assert_shared_resource_fallbacks(snapshot, 0);
     let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await.unwrap();
     assert_shared_resource_fallbacks(&no_read.snapshot, 1);

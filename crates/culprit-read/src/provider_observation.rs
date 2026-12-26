@@ -5,7 +5,11 @@ use culprit_model::{
 };
 use culprit_protocol::provider_observation::{ProviderAcquisitionSummary, ProviderReadDisposition};
 
+#[cfg(any(test, feature = "test-support"))]
+mod no_session;
 mod runtime;
+#[cfg(any(test, feature = "test-support"))]
+pub use no_session::NoSession;
 pub use runtime::{
     ProviderFactoryObservation, ProviderOperationObservation, ProviderReadContext, ProviderReadObservation,
     ProviderReaderObservation, ProviderReaderObserver,

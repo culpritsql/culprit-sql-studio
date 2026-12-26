@@ -13,7 +13,7 @@
 //! The result cap bounds transport/materialization, not server work: GROUP BY visits the native clerk metadata.
 //! Qualify that cost under load before enabling a production profile. There is no memory-object traversal or DBCC.
 use crate::row::NativeRow;
-use crate::row::{invalid_data, optional_text, signed_integer};
+use crate::row::{invalid_data, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
@@ -137,7 +137,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<V
 pub fn decode(row: &NativeRow) -> Result<NativeCounterSet> {
     let clerk_type = optional_text(row, TYPE_COLUMN)?.filter(|value| !value.is_empty()).ok_or_else(invalid_data)?;
     let clerk_name = optional_text(row, NAME_COLUMN)?.ok_or_else(invalid_data)?;
-    let node = crate::row::narrow::<i16>(signed_integer(row, NODE_COLUMN)?)?;
+    let node = crate::row::code::<i16>(row, NODE_COLUMN)?;
     if clerk_type.chars().count() > 60 || clerk_name.encode_utf16().count() > 256 {
         return Err(invalid_data());
     }

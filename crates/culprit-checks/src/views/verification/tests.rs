@@ -189,6 +189,7 @@ fn a_finding_that_a_full_list_left_out_is_still_there() {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: vec![known.id.clone()],
+            limits: Vec::new(),
         }]
     };
     let dropped = Pair { unlisted: [Vec::new(), left_out()], ..pair(std::slice::from_ref(&known), &[]) };
@@ -227,6 +228,7 @@ fn assessed(check: &str, status: CheckStatus, reason: Option<&str>, queries: &[&
         reason_about: Vec::new(),
         assessed_queries: queries.iter().map(|query| (*query).to_owned()).collect(),
         unlisted: Vec::new(),
+        limits: Vec::new(),
     }
 }
 

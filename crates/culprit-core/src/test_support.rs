@@ -1,4 +1,18 @@
-use culprit_model::{Engine, EngineId, Roster};
+use culprit_checks::{
+    ledger::{Ledger, hours_to_follow},
+    query_family::recorded::TEXT_RULES,
+};
+use culprit_model::{
+    Engine, EngineId, NativeQueryIdentity, Roster, UtcInstant,
+    derived_diagnosis::CollectedQueryPopulation,
+    ledger::UtcHour,
+    workload::{
+        RuntimePopulationMembership,
+        family::{StatementId, WorkExtent},
+        heavy::{HeavyMeasure, HeavyStatement, HeavyWork},
+    },
+};
+use culprit_protocol::{RecordedHour, runtime_population::NativeRuntimePopulationCatalog};
 
 pub(crate) mod captures;
 
@@ -101,4 +115,41 @@ pub(crate) fn plan_fixture(engine: culprit_model::EngineId) -> culprit_model::pl
         insights: None,
         view: None,
     }
+}
+
+/// Of a source whose statistics have no population dimension.
+pub(crate) fn unpartitioned() -> NativeRuntimePopulationCatalog {
+    NativeRuntimePopulationCatalog {
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
+        membership: RuntimePopulationMembership::NativeCatalog,
+        partitioned: false,
+        requires_selection: false,
+        populations: vec![],
+    }
+}
+
+/// The hour from 11:00 on in which every run of this query failed, and what was known of it before.
+pub(crate) fn failing_hour(query: NativeQueryIdentity) -> (RecordedHour, Ledger) {
+    let [from, until] = ["2020-01-01T11:00:00Z", "2020-01-01T12:00:00Z"].map(|time| UtcInstant::parse(time).unwrap());
+    let failures = HeavyWork {
+        measure: HeavyMeasure::FailedRuns,
+        own: 5,
+        whole: 5,
+        extent: WorkExtent::Exact,
+        highest_before: 0,
+        hours_read: 24,
+        last: None,
+        is_unusual: true,
+    };
+    let heavy = HeavyStatement {
+        statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
+        text_rules: TEXT_RULES,
+        hour: from.clone(),
+        so_far: None,
+        queries: vec![query],
+        work: vec![failures],
+    };
+    let ledger = Ledger::of([], hours_to_follow(UtcHour::containing(&from)));
+    let hour = RecordedHour::new(CollectedQueryPopulation::Unpartitioned, from, until);
+    (RecordedHour { heavy: vec![heavy], ..hour }, ledger)
 }

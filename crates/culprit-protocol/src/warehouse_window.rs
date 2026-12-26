@@ -2,7 +2,7 @@
 use crate::{
     CollectedComparisonGap, CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor,
     PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow,
-    published_resources::field,
+    derived_diagnosis::RankedAnswers, published_resources::field,
 };
 use culprit_model::{
     Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
@@ -21,11 +21,24 @@ pub const MAX_WAREHOUSE_WINDOW_PAGE_ROWS: u32 = 8;
 pub enum WarehouseWindowView {
     /// Already-published answers with exact authenticated lineage; raw workload is not implicitly reconstructed.
     PublishedAnswers,
+    /// Of those only the findings about what may cause trouble later, and only if the newest analysis that could look
+    /// still found them.
+    EarlyWarnings,
     /// Full compatible native workload interpretation, within the SAME unchanged action limits.
     CompatibleWorkload,
     /// Interpret only published query history intervals. Activity and other sources
     /// are outside the requested population and must not consume this read's budget.
     QueryHistory,
+}
+
+impl WarehouseWindowView {
+    /// Whether it reads stored analyses, page by page.
+    pub fn is_paged(self) -> bool {
+        match self {
+            Self::PublishedAnswers | Self::EarlyWarnings => true,
+            Self::CompatibleWorkload | Self::QueryHistory => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
@@ -46,7 +59,7 @@ impl WarehouseWindowQuery {
     pub fn validate(&self) -> Result<()> {
         self.resource.validate()?;
         field("page_rows", (1..=MAX_WAREHOUSE_WINDOW_PAGE_ROWS).contains(&self.page_rows))?;
-        field("after", self.view == WarehouseWindowView::PublishedAnswers || self.after.is_none())?;
+        field("after", self.view.is_paged() || self.after.is_none())?;
         PublishedResourceRequest {
             as_of: self.as_of.clone(),
             window: Some(self.window.clone()),
@@ -134,6 +147,16 @@ pub enum WarehouseWindowGap {
     NoPublishedOriginals,
     NoPublishedAnalyses,
     MorePublishedAnalyses,
+    /// The window has so many more cases than this page and the ones before it tell.
+    MoreCases {
+        cases: u32,
+    },
+    /// So many analyses of the window announce more than the warehouse has of them.
+    UnreadAnalyses {
+        analyses: u32,
+    },
+    /// The page ends here because one read may not cost more.
+    ReadLimitReached,
     PublicationDiscovery {
         gaps: Vec<PublishedResourceGap>,
     },
@@ -176,6 +199,8 @@ pub struct WarehouseWindowReport<Collection, Analysis, Incident, Limitation, Pub
     pub discovery_complete: bool,
     pub originals: Vec<WindowOriginal<Collection>>,
     pub workload: WindowWorkload<Analysis>,
+    /// What is wrong in this window, the worst first, from the incidents and the findings below.
+    pub answers: RankedAnswers,
     pub next: Option<PublishedResourceCursor>,
     pub incidents: Incident,
     pub incident_limitations: Vec<Limitation>,
@@ -278,6 +303,15 @@ impl WarehouseWindowGap {
             Self::NoPublishedOriginals => culprit_model::t!("window.reader.no_originals"),
             Self::NoPublishedAnalyses => culprit_model::t!("window.reader.no_answers"),
             Self::MorePublishedAnalyses => culprit_model::t!("window.reader.more"),
+            Self::MoreCases { cases } => {
+                let count = culprit_model::format::count(f64::from(*cases));
+                culprit_model::t!("window.reader.more_cases", n = *cases, count = count)
+            }
+            Self::UnreadAnalyses { analyses } => {
+                let count = culprit_model::format::count(f64::from(*analyses));
+                culprit_model::t!("window.reader.unread_analyses", n = *analyses, count = count)
+            }
+            Self::ReadLimitReached => culprit_model::t!("window.reader.read_limit"),
             Self::PublicationDiscovery { gaps }
                 if gaps.iter().all(|gap| *gap == PublishedResourceGap::NotPublished) =>
             {

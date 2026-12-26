@@ -45,7 +45,7 @@ pub async fn metadata(reader: &mut impl SqlServerSession, authority: &Authority)
         None
     };
     Ok(Metadata {
-        scope: authority.scope(crate::row::narrow(integer(row, "database_id")?)?, hyperscale)?,
+        scope: authority.scope(crate::row::code(row, "database_id")?, hyperscale)?,
         observed_at: canonical_time(&text(row, "observed_at")?)?,
         layout_available: boolean(row, "layout_available")?,
     })

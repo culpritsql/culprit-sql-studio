@@ -1,7 +1,7 @@
 //! Source selection, observation and coverage for one PostgreSQL scan. Sessions are
 //! borrowed from the driver, which joins the independent groups and confirms shutdown.
 use super::{
-    catalog::{columns, foreign_keys, indexes, settings, tables},
+    catalog::{Sized, columns, foreign_keys, indexes, settings, tables},
     native, operations, pressure, signals, sources, timescale,
     workload::{self, CollectedWorkload, WorkloadPlanner},
 };
@@ -16,7 +16,8 @@ use crate::{
 };
 use culprit_check_kit::workload_family::families_left_out;
 use culprit_model::{
-    Capability, Coverage, Environment, QueryFamilyGrouping, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
+    Bounded, Capability, Coverage, Environment, QueryFamilyGrouping, Result, SnapshotBase, SnapshotBaseFields,
+    UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat},
     snapshot_options::SnapshotOptions,
     workload::QueryFamily,
@@ -36,10 +37,10 @@ pub struct Scan<'a> {
 }
 
 pub struct CatalogReads {
-    tables: Result<Vec<TableStat>>,
-    indexes: Result<Vec<IndexStat>>,
-    foreign_keys: Result<Vec<ForeignKey>>,
-    columns: Result<Vec<ColumnInfo>>,
+    tables: Result<Sized<TableStat>>,
+    indexes: Result<Sized<IndexStat>>,
+    foreign_keys: Result<Bounded<ForeignKey>>,
+    columns: Result<Bounded<ColumnInfo>>,
 }
 
 pub struct ServerReads {
@@ -81,7 +82,7 @@ impl Statements {
                 );
                 Self::default()
             }
-            Err(error) if workload::stops_session(&error) => return Err(error),
+            Err(error) if workload::stops_scan(&error) => return Err(error),
             Err(error) => {
                 coverage.source_failed(&sources::STATEMENTS, &error);
                 Self::default()
@@ -135,7 +136,7 @@ impl CatalogReads {
                 return ScanCatalog::default();
             }
         };
-        let tables = coverage.read_rows(&sources::TABLES, tables).unwrap_or_default();
+        let tables = sized(&sources::TABLES, tables, coverage);
         let statistics = tables
             .iter()
             .map(|t| StatisticsInfo {
@@ -152,13 +153,28 @@ impl CatalogReads {
 
         ScanCatalog {
             tables,
-            indexes: coverage.read_rows(&sources::INDEXES, indexes).unwrap_or_default(),
-            foreign_keys: coverage.read_rows(&sources::FOREIGN_KEYS, foreign_keys).unwrap_or_default(),
-            columns: coverage.read_rows(&sources::COLUMNS, columns).unwrap_or_default(),
+            indexes: sized(&sources::INDEXES, indexes, coverage),
+            foreign_keys: coverage.read_bounded(&sources::FOREIGN_KEYS, foreign_keys).unwrap_or_default(),
+            columns: coverage.read_bounded(&sources::COLUMNS, columns).unwrap_or_default(),
             statistics,
             ..Default::default()
         }
     }
+}
+
+/// The rows of `source`. That their sizes are estimates is a gap of its own: nothing else in the rows is in doubt.
+fn sized<T>(source: &culprit_model::Source, read: Result<Sized<T>>, coverage: &mut Coverage) -> Vec<T> {
+    let rows = read.map(|(rows, estimated)| {
+        match estimated {
+            None => coverage.completed(&sources::SIZES, rows.len()),
+            Some(error) => coverage.partial(
+                &sources::SIZES,
+                culprit_model::message!("provider.postgres.coverage.sizes_estimated", error = error.message_source()),
+            ),
+        }
+        rows
+    });
+    coverage.read_rows(source, rows).unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -236,26 +252,15 @@ impl Scan<'_> {
         let probe = &self.probe;
         let target = culprit_model::DatabaseIdentity::server(ID, &probe.database, self.host, self.port, None);
         let settings = settings(client, self.host, self.port).await;
-        let failure = match &settings {
-            Ok(settings) => settings.failure.as_ref(),
-            Err(error) => Some(error),
-        };
-        let (pressure, unencrypted_sessions) = if let Some(error) = failure {
-            // Keep already-read settings, but never start more source work after failed settlement.
-            let mut coverage = Coverage::default();
-            coverage.sources_failed(sources::MISC, error);
-            ((crate::scan::pressure::ScanPressure::default(), coverage), None)
-        } else {
-            let (pressure, mut coverage) = pressure::collect(client, probe, target).await;
-            let unencrypted = if probe.privileged && crate::probe::unencrypted_sessions_supported(probe.version_num) {
+        // Each read has its own gap. A session that couldn't connect or settle refuses them without sending anything.
+        let (pressure, mut coverage) = pressure::collect(client, probe, target).await;
+        let unencrypted_sessions =
+            if probe.privileged && crate::probe::unencrypted_sessions_supported(probe.version_num) {
                 coverage.read(&sources::UNENCRYPTED_SESSIONS, unencrypted_sessions(client, probe.version_num).await)
             } else {
                 None
             };
-            ((pressure, coverage), unencrypted)
-        };
-
-        ServerReads { settings, pressure, unencrypted_sessions }
+        ServerReads { settings, pressure: (pressure, coverage), unencrypted_sessions }
     }
 
     pub async fn allocations(
@@ -416,6 +421,109 @@ mod tests {
             let state_of = |source: &culprit_model::Source| source_outcome(&outcomes, source.name).map(|o| o.state);
             assert_eq!(state_of(&sources::STATEMENT_RESET), state);
             assert_eq!(state_of(&sources::STATEMENTS), Some(SourceState::Empty));
+        }
+    }
+
+    /// Exact sizes wait for a lock. Without them the rows stay, and the scan says that their sizes are estimates.
+    #[tokio::test]
+    async fn sizes_that_are_only_estimates_are_a_gap_of_their_own() {
+        let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+        probe.version_num = 160_000;
+        let late = || Err(CollectionStop::TimedOut.error());
+        let none = || Ok(vec![]);
+        // The reads in their order: tables, their estimate if the first one was late, indexes and their exact sizes.
+        for (replies, states) in [
+            (vec![none(), none(), none()], [Some(SourceState::Empty); 3]),
+            (
+                vec![late(), none(), none(), none()],
+                [Some(SourceState::Partial), Some(SourceState::Empty), Some(SourceState::Empty)],
+            ),
+            (
+                vec![none(), none(), late()],
+                [Some(SourceState::Partial), Some(SourceState::Empty), Some(SourceState::Empty)],
+            ),
+            (
+                vec![none(), late()],
+                [Some(SourceState::Empty), Some(SourceState::Empty), Some(SourceState::Unavailable)],
+            ),
+            (vec![late(), late(), late()], [None, Some(SourceState::Unavailable), Some(SourceState::Unavailable)]),
+        ] {
+            let mut reader = Reader { replies: replies.into(), ..Reader::default() };
+            let mut coverage = Coverage::default();
+            sized(&sources::TABLES, tables(&mut reader, probe.version_num).await, &mut coverage);
+            sized(&sources::INDEXES, indexes(&mut reader, &probe).await, &mut coverage);
+            assert!(reader.replies.is_empty());
+            let outcomes = coverage.outcomes();
+            let state = |source: &culprit_model::Source| source_outcome(&outcomes, source.name).map(|o| o.state);
+            assert_eq!([&sources::SIZES, &sources::TABLES, &sources::INDEXES].map(state), states);
+        }
+    }
+
+    /// A read of the settings that ran out of time leaves the server's other reads to answer for themselves.
+    #[tokio::test]
+    async fn unread_settings_leave_the_other_reads_of_the_server() {
+        let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+        (probe.version_num, probe.privileged) = (160_000, true);
+        let options = SnapshotOptions::default();
+        let environment = Environment::Local;
+        let scan = Scan {
+            connection: "",
+            environment,
+            host: "",
+            port: 5432,
+            started: Instant::now(),
+            probe,
+            options: &options,
+        };
+        let mut replies = vec![Err(CollectionStop::TimedOut.error())];
+        replies.extend(vec![Ok(vec![]); 30]);
+        let mut reader = Reader { replies: replies.into(), ..Reader::default() };
+        let read = scan.server(&mut reader).await;
+        let mut coverage = Coverage::default();
+        ServerEvidence::record(Ok(read), &mut coverage);
+        let outcomes = coverage.outcomes();
+        let state = |source: &culprit_model::Source| source_outcome(&outcomes, source.name).map(|o| o.state);
+        assert_eq!(state(&sources::SETTINGS), Some(SourceState::Unavailable));
+        for source in [&sources::CHECKPOINTS, &sources::CONNECTIONS] {
+            assert_eq!(state(source), Some(SourceState::Collected), "{}", source.name);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_statement_read_that_ran_out_of_time_is_a_gap_and_a_cancelled_one_ends_the_scan() {
+        let probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+        for (stop, ends) in [
+            (CollectionStop::TimedOut, false),
+            (CollectionStop::Cancelled, true),
+            (CollectionStop::CancellationUnconfirmed, true),
+        ] {
+            let mut coverage = Coverage::default();
+            let read = Statements::record(Err(stop.error()), &probe, &mut coverage);
+            assert_eq!(read.is_err(), ends);
+            let outcome = coverage.outcomes().iter().find(|o| o.source == sources::STATEMENTS.name).map(|o| o.state);
+            assert_eq!(outcome, (!ends).then_some(SourceState::Unavailable));
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_login_that_sees_every_session_counts_the_unencrypted_ones() {
+        for privileged in [true, false] {
+            let mut probe = decode_probe(&Row::from_fields([]), "", crate::reads::fixture_owner()).probe;
+            (probe.version_num, probe.privileged) = (160_000, privileged);
+            let options = SnapshotOptions::default();
+            let scan = Scan {
+                connection: "",
+                environment: Environment::Local,
+                host: "",
+                port: 5432,
+                started: Instant::now(),
+                probe,
+                options: &options,
+            };
+            let mut reader = Reader { replies: vec![Ok(vec![]); 40].into(), ..Reader::default() };
+            scan.server(&mut reader).await;
+            let count = crate::probe::unencrypted_sessions_sql(160_000);
+            assert_eq!(reader.calls.iter().any(|sql| sql == count), privileged);
         }
     }
 

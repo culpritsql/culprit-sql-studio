@@ -1,13 +1,18 @@
 //! Pure diagnosis consumes authenticated, retained observations after native collection has settled.
 //! The host supplies its existing analysis engine; this boundary exposes no provider or credentials.
 
-use crate::collector::outbox::CompletedCaptureBudget;
-use culprit_core::telemetry::*;
+use crate::collector::{answers::NewAnswer, outbox::CompletedCaptureBudget};
+use culprit_core::{retained_synthesis::EarlierAnswers, telemetry::*};
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
-use culprit_model::{derived_diagnosis::DerivedDisplayContext, error_detail::DeliveryProblem, time::canonical_time};
-use culprit_protocol::{DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES};
+use culprit_model::{
+    derived_diagnosis::DerivedDisplayContext, error_detail::DeliveryProblem, ledger::EarlierPages, time::canonical_time,
+};
+use culprit_protocol::{
+    AnalyzedHour, DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, RefusedEvidence,
+    blocking::SeenWaits,
+};
 mod automatic;
 mod context;
 pub(crate) mod store;
@@ -20,7 +25,22 @@ pub use store::capture::SynthesisCapture;
 pub trait Synthesizer: Send + Sync {
     fn analyzer(&self) -> ComponentVersion;
     fn rules_version(&self) -> &str;
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis>;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis>;
+}
+
+pub struct Synthesis {
+    pub diagnosis: DerivedDiagnosis,
+    /// For later captures. Empty if the original is neither a closed interval of recorded statements nor says how much of
+    /// a limit was used.
+    pub hours: Vec<AnalyzedHour>,
+    pub refused: Vec<RefusedEvidence>,
+}
+
+/// Of an original that says nothing about an hour.
+impl From<DerivedDiagnosis> for Synthesis {
+    fn from(diagnosis: DerivedDiagnosis) -> Self {
+        Self { diagnosis, hours: Vec::new(), refused: Vec::new() }
+    }
 }
 
 /// Context keeps each original's own scope and clock. Its presence alone establishes no causal relationship.
@@ -30,6 +50,34 @@ pub struct SynthesisInput {
     recorded_at: String,
     display: DerivedDisplayContext,
     context_issues: Vec<SynthesisContextIssue>,
+    earlier_hours: EarlierPages,
+    earlier_answers: EarlierAnswers,
+    seen_waits: Vec<SeenWaits>,
+}
+
+/// What later analyses can need of this one after its originals are gone.
+pub(crate) struct Kept {
+    pub hours: Vec<AnalyzedHour>,
+    pub answers: Vec<NewAnswer>,
+    pub recorded_at: String,
+}
+
+/// A finished analysis.
+pub(crate) struct Synthesized {
+    pub output: DiagnosticCaptureRef,
+    pub kept: Kept,
+    pub refused: Vec<RefusedEvidence>,
+}
+
+impl Kept {
+    /// What would be missing if it couldn't be saved.
+    pub(crate) fn lost(&self) -> Option<LostMemory> {
+        match (self.answers.is_empty(), self.hours.is_empty()) {
+            (false, _) => Some(LostMemory::IncidentAnswers),
+            (true, false) => Some(LostMemory::Hours),
+            (true, true) => None,
+        }
+    }
 }
 
 impl SynthesisInput {
@@ -50,9 +98,39 @@ impl SynthesisInput {
             environment: None,
             database_name: None,
         };
-        let input = Self { primary, context, recorded_at: canonical_time(&recorded_at)?, display, context_issues };
+        let input = Self {
+            primary,
+            context,
+            recorded_at: canonical_time(&recorded_at)?,
+            display,
+            context_issues,
+            earlier_hours: EarlierPages::default(),
+            earlier_answers: EarlierAnswers::default(),
+            seen_waits: Vec::new(),
+        };
         validate_capture_references(&input.captures().map(SynthesisCapture::original).collect::<Vec<_>>())?;
         Ok(input)
+    }
+    pub(crate) fn with_earlier_hours(self, earlier_hours: EarlierPages) -> Self {
+        Self { earlier_hours, ..self }
+    }
+    /// What the collector read of the hours before the primary, and of its own hour.
+    pub fn earlier_hours(&self) -> &EarlierPages {
+        &self.earlier_hours
+    }
+    pub(crate) fn with_earlier_answers(self, earlier_answers: EarlierAnswers) -> Self {
+        Self { earlier_answers, ..self }
+    }
+    /// The last answers that the collector saved about the incidents of the primary.
+    pub fn earlier_answers(&self) -> &EarlierAnswers {
+        &self.earlier_answers
+    }
+    pub(crate) fn with_seen_waits(self, seen_waits: Vec<SeenWaits>) -> Self {
+        Self { seen_waits, ..self }
+    }
+    /// The short waits that the polls of the primary's hours saw.
+    pub fn seen_waits(&self) -> &[SeenWaits] {
+        &self.seen_waits
     }
     pub fn context_issues(&self) -> &[SynthesisContextIssue] {
         &self.context_issues

@@ -125,6 +125,14 @@ pub fn saved_checkpoint<E: CheckpointEpisode + DeserializeOwned>(
     Ok(current)
 }
 
+/// The databases with a saved checkpoint, see `diagnostic_checkpoint_key`. This reads none of their incidents.
+pub fn checkpoint_keys(conn: &JournalRead<'_>, version: u32) -> Result<Vec<String>> {
+    let keys = "SELECT controller_key FROM diagnostic_heads WHERE controller_version=?1 ORDER BY controller_key";
+    let mut statement = conn.db().prepare(keys).map_err(failed_here!())?;
+    let keys = statement.query_map([version], |row| row.get(0)).map_err(failed_here!())?;
+    keys.collect::<rusqlite::Result<_>>().map_err(failed_here!())
+}
+
 pub struct CheckpointPage<E> {
     pub checkpoints: Vec<DiagnosticCheckpoint<E>>,
     pub next_cursor: Option<String>,

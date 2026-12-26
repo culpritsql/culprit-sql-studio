@@ -1,7 +1,8 @@
 use super::*;
 use crate::collector::fleet::investigations::tests::page_writers;
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_model::plan::digest;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_protocol::{SourcePartition, batch_id};
 use tokio_util::sync::CancellationToken;
 
@@ -12,7 +13,10 @@ async fn mapped_episode(harness: &Harness) -> DiagnosticEpisode {
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
         .find(|episode| {
-            matches!(episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+            matches!(
+                episode.report,
+                Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { .. })))
+            )
         })
         .unwrap()
 }
@@ -23,21 +27,22 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
     let original = mapped_episode(&harness).await;
     let before = native_calls(&harness);
     let costs = harness.backend.verified.load(Ordering::SeqCst);
-    let cancellation = CancellationToken::new();
+    let round = harness.bindings.search_time.begin(Duration::MAX);
     let mut evidence = EvidencePlanner {
         backend: &harness.backend,
         journal: &harness.journal,
         recovery: None,
-        cancellation: &cancellation,
+        round: &round,
         population_frames: BTreeMap::new(),
         execution_owners: BTreeMap::new(),
     };
     let mut forged = original.clone();
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &mut forged.report
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { observation, .. }))) =
+        &mut forged.report
     else {
         panic!()
     };
-    observation.payload_sha256 = digest(b"different mapped page receipt");
+    observation.payload_sha256 = digest(b"different mapped page receipt").into();
     let result = evidence
         .focus(
             &mut harness.outbox,
@@ -49,7 +54,7 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
             ))),
         )
         .await;
-    assert!(result.is_err());
+    assert!(matches!(result, Err(Unasked::Failed(_))));
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), costs);
     assert_eq!(native_calls(&harness), before);
     assert!(harness.journal.focused_intents().await.unwrap().is_empty());
@@ -59,38 +64,36 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
 async fn unavailable_archived_page_evidence_withholds_the_optional_stage_without_native_work() {
     let mut harness = page_writers::mapped_harness().await;
     let mut episode = mapped_episode(&harness).await;
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &mut episode.report
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { observation, .. }))) =
+        &mut episode.report
     else {
         panic!()
     };
     observation.capture.observation_id = "unavailable-original-page-capture".into();
     observation.batch_id = batch_id(&observation.capture.observation_id, observation.stream).unwrap();
     assert!(episode.is_valid());
-    let cancellation = CancellationToken::new();
+    let round = harness.bindings.search_time.begin(Duration::MAX);
     let mut evidence = EvidencePlanner {
         backend: &harness.backend,
         journal: &harness.journal,
         recovery: None,
-        cancellation: &cancellation,
+        round: &round,
         population_frames: BTreeMap::new(),
         execution_owners: BTreeMap::new(),
     };
     let before = native_calls(&harness);
-    assert!(
-        evidence
-            .focus(
-                &mut harness.outbox,
-                &harness.inventory.targets[0],
-                &episode,
-                harness.bindings.get("target").unwrap(),
-                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters
-                ))),
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
+    let focus = evidence
+        .focus(
+            &mut harness.outbox,
+            &harness.inventory.targets[0],
+            &episode,
+            harness.bindings.get("target").unwrap(),
+            EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
+            ))),
+        )
+        .await;
+    assert!(matches!(focus, Err(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))));
     assert_eq!(native_calls(&harness), before);
     assert!(harness.journal.focused_intents().await.unwrap().is_empty());
 }
@@ -113,7 +116,7 @@ async fn no_writer_recipe_or_wrong_cost_selector_can_borrow_the_mapping_approval
             }
             "cost" => {
                 let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
-                receipt.evidence.payload_sha256 = digest(b"wrong independent writer experiment");
+                receipt.evidence.payload_sha256 = digest(b"wrong independent writer experiment").into();
             }
             "generation" => {
                 let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
@@ -126,12 +129,9 @@ async fn no_writer_recipe_or_wrong_cost_selector_can_borrow_the_mapping_approval
         }
         let before = native_calls(&harness);
         let costs = harness.backend.verified.load(Ordering::SeqCst);
-        let result = harness.prepare(&CancellationToken::new()).await;
-        if policy == "cost" {
-            assert!(result.is_err(), "corrupt evidence is never treated as ordinary unavailability");
-        } else {
-            assert!(result.unwrap().is_empty(), "{policy}");
-        }
+        assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty(), "{policy}");
+        // Corrupt evidence is never treated as ordinary unavailability. Two questions need it.
+        assert_eq!(failed_questions(&harness.outbox), if policy == "cost" { 2 } else { 0 }, "{policy}");
         assert_eq!(native_calls(&harness), before, "{policy}");
         assert_eq!(harness.backend.verified.load(Ordering::SeqCst), costs, "{policy}");
         assert!(harness.journal.focused_intents().await.unwrap().is_empty());

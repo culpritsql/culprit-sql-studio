@@ -278,15 +278,13 @@ fn declaration_sync(result: std::io::Result<()>) -> std::io::Result<()> {
 
 #[doc(hidden)]
 pub fn connection_store_failure(error: Error) -> Error {
+    let error = error.with_detail(culprit_model::ErrorDetail::ConnectionStoreUnreadable);
     culprit_model::locate_error!(error, "workspace.connection_store.read")
 }
 
 /// A required saved-row read failed, independently of the requested alias or operation.
 pub fn is_connection_store_failure(error: &Error) -> bool {
-    error
-        .diagnostic()
-        .and_then(|diagnostic| diagnostic.code_rule())
-        .is_some_and(|rule| rule.as_str() == "workspace.connection_store.read")
+    error.detail == Some(culprit_model::ErrorDetail::ConnectionStoreUnreadable)
 }
 
 /// Counts how often a saved connection is found by its name. Work that finds it twice can reach two different servers,
@@ -312,6 +310,13 @@ pub mod name_lookups {
 pub(crate) fn connection_not_found(name: &str) -> Error {
     Error::not_found(culprit_model::t!("engine.store.not_found", name = name))
         .with_hint(culprit_model::t!("engine.store.not_found_hint"))
+        .with_detail(culprit_model::ErrorDetail::ConnectionNotFound)
+}
+
+/// Also when the name belongs to another connection by now, or to one that the caller may not read. A caller that
+/// wasn't told more can't learn it here.
+pub(crate) fn is_connection_not_found(error: &Error) -> bool {
+    error.detail == Some(culprit_model::ErrorDetail::ConnectionNotFound)
 }
 
 impl Store {

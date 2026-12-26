@@ -40,6 +40,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::QueryFamily,
         Category::Queries,
+        crate::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::FamiliesOrPlanCache)],
         || crate::CheckText {
             title: culprit_model::t!("check.query_family.info.title"),

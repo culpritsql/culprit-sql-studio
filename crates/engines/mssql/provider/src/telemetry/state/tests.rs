@@ -266,6 +266,37 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
     }
 }
 
+/// Nothing of such a read is kept, whatever it had before. Its queue would look like one in which nobody waits.
+#[tokio::test]
+async fn a_database_that_uses_half_of_its_workers_refuses_the_whole_read_and_says_so() {
+    let script = || {
+        let opening = property_clock(true, "2020-01-01T06:02:00Z");
+        replies_with_properties(true, false, identity(), identity(), opening)
+    };
+    let is_check = |reply: &crate::read::ReadResult<Vec<Rec>>| {
+        let row = reply.as_ref().ok().and_then(|rows| rows.first());
+        row.is_some_and(|row| row.columns().any(|(name, _)| name == "max_worker_percent"))
+    };
+    let checks = script().iter().enumerate().filter(|(_, reply)| is_check(reply)).map(|(at, _)| at).collect::<Vec<_>>();
+    assert!(checks.len() > culprit_mssql_knowledge::operations::reads::queues::KINDS.len());
+    for check in checks {
+        let mut replies = script();
+        replies[check] = Ok(vec![replace(&pressure(false), &[("max_worker_percent", Val::Float(50.0))])]);
+        let mut source = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
+        let refused = source.observe().await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::Pressure);
+        let reading = refused.diagnostic().and_then(|diagnostic| diagnostic.pressure.clone()).unwrap();
+        assert_eq!(
+            (reading.scope, reading.metric.as_deref()),
+            (MeasurementScope::Database, Some("max_worker_percent"))
+        );
+        assert_eq!((reading.value, reading.limit), (Some(50.0), Some(50.0)));
+        assert_eq!(source.query_count() as usize, check + 1, "nothing is asked after the refusal");
+        assert!(source.verify().await.is_err());
+        let _ = source.close().await;
+    }
+}
+
 #[tokio::test]
 async fn a_read_only_replica_is_rejected_before_operational_reads_and_at_final_verification() {
     let readonly = replace(&identity(), &[("updateability", Val::Text("READ_ONLY".into()))]);
@@ -612,24 +643,28 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
 }
 
 #[tokio::test]
-async fn total_snapshot_row_exhaustion_stops_without_another_native_probe_or_final_clock() {
+async fn groups_of_a_database_without_room_are_not_asked_about_and_the_one_before_them_stays() {
     let budget = CollectionBudget { max_snapshot_rows: 1, ..budget() };
     let mut source = operational(
         FakeRead::new(vec![
             Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
             Ok(vec![identity()]),
             Ok(vec![property_clock(true, "2020-01-01T06:02:00Z")]),
-            Ok(vec![pressure(false)]),
-            Ok(vec![space_row()]),
+            Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
+            Ok(vec![identity()]),
         ]),
         &CollectionSubject::Database,
         &budget,
     )
     .unwrap();
-    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::RowLimit);
-
-    assert!(source.verify().await.is_err());
-    assert_eq!(source.query_count(), 3);
+    let frame = source.observe().await.unwrap();
+    let (kept, unread): (Vec<_>, Vec<_>) = frame.sources.iter().partition(|source| source.records > 0);
+    assert_eq!(kept.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(), [DATABASE_PROPERTIES_SOURCE]);
+    assert!(unread.iter().any(|source| source.stopped == Some(CollectionStop::RowLimit)));
+    let answered = [SourceState::Collected, SourceState::Empty];
+    assert!(unread.iter().all(|source| !answered.contains(&source.state)), "nobody may take them for empty");
+    assert_eq!(source.query_count(), 4, "beside the first row only the server's identity and its clock");
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 

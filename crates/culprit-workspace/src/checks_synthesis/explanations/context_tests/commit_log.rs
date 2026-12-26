@@ -10,9 +10,7 @@ use culprit_model::{
     MeasurementScope,
     coverage::{SourceState, StateSourceCoverage},
     derived_diagnosis::DerivedAttributionStatus,
-    key,
-    plan::{DefinitionPayload, PayloadUnavailable},
-    t,
+    key, t,
     time::ObservationBounds,
 };
 use culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
@@ -22,8 +20,14 @@ use culprit_protocol::reports::commit_pipeline::{
 };
 use culprit_protocol::{
     ActivityCondition, ActivityWaitClass, CollectionTarget, DiagnosticLifecycle, LocalResourceReadScope,
-    NativeSourceReadScope, collector_fleet::ActivityPolicy,
+    collector_fleet::ActivityPolicy, derived_diagnosis::participants::DerivedParticipantStatement,
 };
+
+/// It ran nothing any more when somebody looked, so its statement is only the last one.
+fn ran_before(producer: &DerivedParticipant) -> bool {
+    !producer.statements.is_empty()
+        && producer.statements.iter().all(|known| matches!(known, DerivedParticipantStatement::Previous { .. }))
+}
 
 async fn captures(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
     let mut captures = Vec::new();
@@ -56,11 +60,12 @@ fn observe(capture: &EvidenceCapture, previous: Option<&DiagnosticCheckpoint>) -
             DiagnosticActivityRow { reference, observation }
         })
         .collect::<Vec<_>>();
+    let earlier = a_second_earlier(original.source(), original.original());
     observe_diagnostic_activity(
         original.source(),
         original.original(),
         &rows,
-        previous,
+        previous.or(Some(&earlier)),
         &ActivityPolicy::default(),
         "2020-01-01T12:00:10Z",
     )
@@ -139,22 +144,18 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
     let output = project(&selected, vec![]).unwrap();
     output.validate().unwrap();
     let incident = &output.incidents[0];
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(incident.culprit_queries.is_empty());
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(incident.candidate_queries.len(), 1);
-    let candidate = &incident.candidate_queries[0];
+    assert_eq!(incident.with(Role::Affected).len(), 1);
+    // The server measured that its transaction wrote log. Which of its statements did isn't known.
+    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
+    let producer = incident.only(Role::Contributor);
     assert!(
-        matches!(&candidate.identity, Some(DerivedQueryIdentity::Activity { actor, statement: None }) if actor.request.is_none() && actor.transaction.as_deref()==Some("900"))
+        matches!(&producer.actor, Some(DerivedActor::Activity(actor)) if actor.request.is_none() && actor.transaction.as_deref()==Some("900"))
     );
-    assert!(matches!(candidate.sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
-    assert_eq!(candidate.evidence.len(), 3);
-    assert_eq!(
-        candidate.caller.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(),
-        Some("native-log-producer")
-    );
+    assert!(ran_before(producer) && incident.blames_no_statement());
+    assert_eq!(producer.receipts().count(), 3);
+    assert_eq!(producer.client.as_ref().unwrap().application.as_deref(), Some("native-log-producer"));
     assert!(!serde_json::to_string(incident).unwrap().contains("commit-private-canary"));
-    assert!(incident.mechanism.as_deref().unwrap().contains("flush"));
+    assert!(incident.claimed().contains("flush"));
 }
 
 #[tokio::test]
@@ -307,21 +308,18 @@ async fn commit_incident_rejects_another_frames_receipts_for_the_same_waiter_and
     use culprit_checks::views::commit_pipeline::incident;
     use culprit_core::evidence::NativeRange;
     use culprit_evidence::original_projection::activity::RecordedActivity;
-    use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 
     let selected = captures(Case::Exact, 1_184_600).await;
     let other = captures(Case::Exact, 1_184_650).await;
     let original = selected[0].verified_original().unwrap();
     let activity = RecordedActivity::bind::<NativeRange>(&original, TelemetryRecord::activity_observation).unwrap();
     let frame = activity.frame().unwrap();
-    let project = |report| -> culprit_model::Result<IncidentExplanation<culprit_core::DerivedIncidentQuery>> {
-        incident(report, &frame)
-    };
+    let project = |report| incident(report, &frame);
     let mut report = explain(&selected);
     let mut foreign = explain(&other);
     let accepted = project(report.clone()).unwrap();
-    assert_eq!(accepted.affected.len(), 1);
-    assert_eq!(accepted.candidates.len(), 1);
+    assert_eq!(accepted.with(Role::Affected).len(), 1);
+    assert_eq!(accepted.with(Role::Contributor).len(), 1);
     assert_eq!(report.actor, foreign.actor);
     assert_ne!(report.original, foreign.original);
     assert!(project(foreign.clone()).is_err());
@@ -368,10 +366,10 @@ async fn commit_wait_authority_requires_the_exact_primary_receipt_and_complete_a
 
     original.gaps = &[];
     let mut changed = reference.clone();
-    changed.payload_sha256 = digest(b"another-original-activity-body");
+    changed.payload_sha256 = digest(b"another-original-activity-body").into();
     assert!(changed.is_valid());
     assert!(explain_in(&[&original], &changed, access).is_err());
-    replace_first_payload_digest(&mut original, changed.payload_sha256.clone());
+    replace_first_payload_digest(&mut original, changed.payload_sha256.as_str().into());
     assert!(explain_in(&[&original], &changed, access).is_err());
 }
 
@@ -423,7 +421,7 @@ async fn local_recovery_epoch_supports_exact_endpoint_differences_without_a_glob
         let initial = originals[0].source().activity_read_context().unwrap();
         assert!(initial.has_qualified_local_owner());
         assert!(LocalResourceReadScope::from_context(&initial).is_ok());
-        assert!(NativeSourceReadScope::from_context(&initial).is_err());
+        assert!(!SourcePartition::Target.identifies_database(&initial.target));
         let report = explain(&originals);
         assert_eq!(transaction_count(&report), if case == Case::Exact { 1 } else { 0 }, "{case:?}");
         let allocation = matches!(case, Case::Exact | Case::ReusedTransaction | Case::UnknownRole | Case::ChangedRole);
@@ -437,13 +435,8 @@ async fn local_recovery_epoch_supports_exact_endpoint_differences_without_a_glob
             let diagnosis = project(&selected, vec![]).unwrap();
             diagnosis.validate().unwrap();
             let incident = &diagnosis.incidents[0];
-            assert_eq!(incident.affected_queries.len(), 1);
-            assert_eq!(incident.candidate_queries.len(), 1);
-            assert!(incident.culprit_queries.is_empty());
-            assert!(matches!(
-                incident.candidate_queries[0].sql,
-                DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
-            ));
+            assert_eq!(incident.with(Role::Affected).len(), 1);
+            assert!(ran_before(incident.only(Role::Contributor)) && incident.blames_no_statement());
         }
     }
 }
@@ -484,14 +477,14 @@ async fn resolved_log_incident_retains_the_original_wait_and_candidates_without_
     let output = project(&selected, vec![]).unwrap();
     let incident = &output.incidents[0];
     assert_eq!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(incident.affected_queries[0].evidence[0], episode.first);
-    assert_eq!(incident.candidate_queries.len(), 1);
-    assert!(incident.culprit_queries.is_empty());
+    assert!(incident.only(Role::Affected).receipts().any(|receipt| *receipt == episode.first));
+    assert_eq!(incident.with(Role::Contributor).len(), 1);
+    assert!(incident.blames_no_statement());
 }
 
 #[tokio::test]
 async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_boundaries_reach_gold_honestly() {
-    // 1. Every MSSQL commit-stage hop produces its exact per-hop Gold mechanism & action without inventing culprits
+    // 1. Every MSSQL commit-stage hop produces its exact per-hop Gold mechanism & action without blaming a statement
     // or diagnosing a zero-initialization freeze from <= 64 MiB log allocation growth.
     for (idx, (native_wait, wait_class, expected_stage, expected_mech_key, expected_action_key)) in [
         (
@@ -617,22 +610,19 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let out = project(&selected, vec![]).unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty(), "{native_wait}");
-        assert!(
-            inc.mechanism.as_deref().unwrap().contains(&culprit_model::i18n::t(expected_mech_key, &[])),
-            "{native_wait}"
-        );
+        assert!(inc.blames_no_statement(), "{native_wait}");
+        assert!(inc.claimed().contains(&culprit_model::i18n::t(expected_mech_key, &[])), "{native_wait}");
         assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.io")));
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.configuration")));
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.context.hyperscale")));
         // Instant log initialization boundary: <= 64 MiB growth (131,072 bytes here) never diagnoses a zero-init freeze.
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.growth")));
-        assert!(!inc.mechanism.as_deref().unwrap().to_ascii_lowercase().contains("zero-init"));
+        assert!(!inc.claimed().to_ascii_lowercase().contains("zero-init"));
     }
 
     // 2. Every PostgreSQL commit-stage hop (WALWrite, WALSync, WALInitWrite, WALInitSync, IPC: SyncRep)
-    // maps to its distinct Gold stage mechanism and action while keeping culprits empty.
+    // maps to its distinct Gold stage mechanism and action while blaming no statement.
     for (idx, (native_wait, expected_stage, expected_mech_key, expected_action_key)) in [
         (
             "IO: WALWrite",
@@ -671,7 +661,7 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let mut fixture = commit_pipeline_fixture(Case::Postgres18);
         {
             let TelemetryRecord::Activity(actor) = &mut fixture.originals[0].records[0] else { panic!() };
-            actor.elapsed_ms = Some(culprit_model::Counter::new(100_000));
+            actor.elapsed_ms = Some(culprit_model::Counter::new(400_000));
             actor.wait.as_mut().unwrap().native_type = Some(native_wait.into());
         }
         let seq_base = 1_191_000 + (idx as u64) * 10;
@@ -687,11 +677,8 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let out = project(&selected, vec![]).unwrap();
         out.validate().unwrap();
         let [inc] = out.incidents.as_slice() else { panic!() };
-        assert!(inc.culprit_queries.is_empty(), "{native_wait}");
-        assert!(
-            inc.mechanism.as_deref().unwrap().contains(&culprit_model::i18n::t(expected_mech_key, &[])),
-            "{native_wait}"
-        );
+        assert!(inc.blames_no_statement(), "{native_wait}");
+        assert!(inc.claimed().contains(&culprit_model::i18n::t(expected_mech_key, &[])), "{native_wait}");
         assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
     }
 }

@@ -50,7 +50,7 @@ pub fn replies(rows: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     replies[2] = Ok(checks.clone());
     replies[HEADER_BEFORE] = Ok(vec![crate::activity::reads::held::page_targets::fixture::header(0, 4144)]);
     replies[HEADER_AFTER] = Ok(vec![crate::activity::reads::held::page_targets::fixture::header(0, 4144)]);
-    replies[SQL_TEXT] = Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")]);
+    replies[SQL_TEXT] = Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")]);
     replies[CHECK_AFTER] = Ok(checks);
     replies
 }

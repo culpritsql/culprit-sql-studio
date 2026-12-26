@@ -4,13 +4,14 @@ use crate::collector::delivery::evidence::PreparedRange;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::{CommittedRange, RangeManifest};
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::DeliveryProblem, plan::digest, time::SourceContinuity,
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -85,6 +86,7 @@ impl CapturedInvestigation {
             source: FocusSourceState::Matched,
             request: PageWaitRequestState::SameStatement,
             wait: PageWaitRelation::OriginalObserved,
+            waiters: None,
         };
         let page = PageWaitObservation {
             task_wait: None,
@@ -101,6 +103,7 @@ impl CapturedInvestigation {
             resolution: PageWaitResolution::Unavailable,
             target: None,
             index_operations: None,
+            read_once: None,
         };
         assert!(result.accepts_observation(&page));
         let source = CollectionDescription {
@@ -161,7 +164,7 @@ impl CapturedInvestigation {
                 manifest_sha256: Some(capture.manifest_sha256.clone()),
             }),
             source_work: SourceWorkState::Quiescent,
-            outcome: DiagnosticInvestigationOutcome::Captured { capture },
+            outcome: DiagnosticInvestigationOutcome::Captured { capture, found: None },
         }
     }
 
@@ -178,6 +181,9 @@ impl CapturedInvestigation {
             input: self.original.capture_ref(),
             part: 0,
             parts: 1,
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: vec![revision.episode.clone()],
         };
         checkpoint.id = checkpoint.expected_id().unwrap();
@@ -187,7 +193,7 @@ impl CapturedInvestigation {
             source: DIAGNOSTICS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-                refusal: None,
+                refusals: Default::default(),
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 parent: self.original.capture_ref(),
                 step_id: step_id.clone(),
@@ -273,8 +279,10 @@ async fn captured_event_rejects_wrong_native_digest_or_absent_or_numerically_equ
         let mut event = fixture.captured();
         match mismatch {
             "digest" => {
-                let DiagnosticInvestigationOutcome::Captured { capture } = &mut event.outcome else { unreachable!() };
-                capture.manifest_sha256 = digest(b"a different original native manifest");
+                let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut event.outcome else {
+                    unreachable!()
+                };
+                capture.manifest_sha256 = digest(b"a different original native manifest").into();
                 event.attempt.as_mut().unwrap().manifest_sha256 = Some(capture.manifest_sha256.clone());
             }
             "different-owner" => {
@@ -292,7 +300,7 @@ async fn captured_event_rejects_wrong_native_digest_or_absent_or_numerically_equ
                     capture: capture.capture.clone(),
                     manifest_sha256: Some(capture.manifest_sha256.clone()),
                 });
-                event.outcome = DiagnosticInvestigationOutcome::Captured { capture };
+                event.outcome = DiagnosticInvestigationOutcome::Captured { capture, found: None };
             }
             _ => {}
         }
@@ -329,10 +337,11 @@ async fn owned_report_rejects_replaced_lineage_even_when_native_payload_and_rece
     )
     .unwrap();
     let mut episode = fixture.episode.clone();
-    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+    episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
         observation: reference,
         blocking_contexts: vec![],
-    }));
+        after_wait: false,
+    })));
     let authenticated =
         authenticate_owned_report(&fixture.store, &fixture.native, &episode, &mut BTreeSet::new()).await.unwrap();
     assert_eq!(authenticated.key().unwrap(), fixture.intent.key().unwrap());
@@ -357,8 +366,8 @@ async fn validation_precedence_staged_checks_receipt_before_missing_investigatio
         let fixture = CapturedInvestigation::new(false).await;
         let mut event = fixture.captured();
         if wrong_receipt {
-            let DiagnosticInvestigationOutcome::Captured { capture } = &mut event.outcome else { unreachable!() };
-            capture.manifest_sha256 = digest(b"wrong native manifest");
+            let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut event.outcome else { unreachable!() };
+            capture.manifest_sha256 = digest(b"wrong native manifest").into();
             event.attempt.as_mut().unwrap().manifest_sha256 = Some(capture.manifest_sha256.clone());
         }
         let error = fixture.commit(&fixture.revision(event)).await.err().unwrap();

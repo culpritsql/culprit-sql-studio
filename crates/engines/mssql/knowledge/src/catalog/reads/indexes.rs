@@ -5,7 +5,7 @@ use crate::catalog::indexes::{
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::sql::CatalogWindow;
 use crate::row::{
-    NativeRow, RowError, boolean, decode_rows, integer, invalid_data, optional_boolean, optional_count, optional_text,
+    NativeRow, RowError, boolean, decode_rows, invalid_data, optional_boolean, optional_count, optional_text,
     optional_text_count, text,
 };
 use crate::session::{ReadError, SqlServerSession};
@@ -46,7 +46,7 @@ pub struct NativeIndex {
     counted_since: Option<String>,
 }
 pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex, RowError> {
-    let narrow = |field| crate::row::narrow(integer(row, field)?);
+    let narrow = |field| crate::row::code(row, field);
     let type_code = narrow("type")?;
     let parent_kind = match text(row, "parent_native_type")?.as_str() {
         "U" => MssqlIndexParentKind::Table,
@@ -54,6 +54,7 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
         _ => return Err(invalid_data().into()),
     };
     let parent_memory_optimized = optional_boolean(row, "parent_memory_optimized")?;
+    let counted_since = optional_text(row, "counted_since")?;
     // The DMV excludes spatial and memory-optimized indexes. Their missing rows cannot establish zero use.
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-index-usage-stats-transact-sql
     let usage = if !layout.with_dmvs {
@@ -71,7 +72,7 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
             last_user_scan_without_offset: optional_text(row, "last_user_scan")?,
             last_user_lookup_without_offset: optional_text(row, "last_user_lookup")?,
             last_user_update_without_offset: optional_text(row, "last_user_update")?,
-            reset: ResetMarker::Unknown,
+            reset: counted_since.clone().map_or(ResetMarker::Unknown, ResetMarker::At),
         }))
     };
     let columns = columnstore::columns(&text(row, "index_columns")?)?;
@@ -111,7 +112,7 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
         snapshot,
         raw_filter: optional_text(row, "filter_value")?,
         display_last_read: optional_text(row, "display_last_read")?,
-        counted_since: optional_text(row, "counted_since")?,
+        counted_since,
     })
 }
 pub struct IndexRead {
@@ -184,6 +185,8 @@ impl NativeIndex {
                 filter: self.raw_filter,
                 filter_facts: None,
                 last_read: self.display_last_read,
+                counters_since: None,
+                created_at_latest: None,
             })
             .ok_or_else(invalid_data)
     }

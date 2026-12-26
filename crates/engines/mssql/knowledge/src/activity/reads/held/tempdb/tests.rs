@@ -5,7 +5,12 @@ use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
 use culprit_model::Counter;
+use culprit_model::ErrorCode;
 use culprit_model::plan::DefinitionPayload;
+
+fn without_the_right() -> NativeRow {
+    replace(&context(), &[("task_space_permission", Val::Int(0))])
+}
 
 #[tokio::test]
 async fn parallel_tasks_share_one_guarded_request_read_without_summing_allocations_or_session_totals() {
@@ -55,7 +60,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
         snapshot: captured.snapshot,
         unread_counts: captured.unread_counts,
         complete_scope: true,
-        error_code: None,
+        failure: None,
     };
     let coverage = read.coverage().unwrap();
     assert!(coverage.fully_observed());
@@ -86,12 +91,34 @@ async fn changed_missing_or_recycled_request_checks_keep_native_counts_without_s
 }
 
 #[tokio::test]
-async fn strict_visibility_denial_precedes_task_sql_and_never_becomes_a_successful_empty_read() {
-    let mut reader = reader(vec![Ok(vec![replace(&context(), &[("task_space_permission", Val::Int(0))])])]);
-    assert_eq!(reader.capture_task_space().await.err().unwrap().code, culprit_model::ErrorCode::PermissionDenied);
+async fn a_regular_read_without_the_right_stops_before_the_tasks_and_names_the_right() {
+    let mut reader = reader(vec![Ok(vec![without_the_right()])]);
+    let error = reader.capture_task_space_telemetry().await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
     assert_eq!(reader.query_count(), 1);
     assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_task_space_usage")));
     assert!(reader.session().calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
+}
+
+/// A person or an incident asked for these tasks, so SQL Server decides whether it shows them.
+#[tokio::test]
+async fn tasks_asked_for_without_the_right_are_kept_as_a_part_and_never_read_as_none() {
+    let mut answered = replies(vec![task(0)]);
+    answered[0] = Ok(vec![without_the_right()]);
+    let captured = reader(answered).capture_task_space().await.unwrap();
+    assert_eq!(captured.snapshot.observations.len(), 1);
+    assert!(captured.partly_visible && !captured.limited);
+    assert!(!reader(replies(vec![task(0)])).capture_task_space().await.unwrap().partly_visible);
+
+    let nothing = replace(&task(0), &[("task_session_id", Val::Null)]);
+    for answer in [Ok(vec![nothing]), Err(refusal(ErrorCode::PermissionDenied, 300))] {
+        let mut reader = reader(vec![Ok(vec![without_the_right()]), answer]);
+        let error = reader.capture_task_space().await.err().unwrap();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
+        assert_eq!(reader.query_count(), 2);
+    }
 }
 
 #[tokio::test]
@@ -152,7 +179,7 @@ async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evi
     assert!(sequence.remove(3).is_ok()); // A failed before check admits no guarded SQL query.
     sequence[2] = Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
     let captured = reader(sequence).capture_task_space().await.unwrap();
-    assert_eq!(captured.context_error_code, Some(culprit_model::ErrorCode::PermissionDenied));
+    assert_eq!(captured.failure, Some(culprit_model::SourceFailure::missing(crate::rights::STATE)));
     assert!(!captured.context_complete);
     let row = &captured.snapshot.observations[0];
     assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));

@@ -33,6 +33,24 @@ const STATEMENT_INFO: &str = "EXISTS(
       AND pg_catalog.has_function_privilege(p.oid,'EXECUTE'))";
 
 pub const LOCAL_NODE_SQL: &str = "SELECT yb_get_local_tserver_uuid()::text AS node";
+/// Names this node over a restart, for a lost read. A node keeps its ID, and it runs one YSQL server at a time.
+pub const SAME_SERVER: &str = "CAST(pg_catalog.yb_get_local_tserver_uuid() AS pg_catalog.text)";
+/// Two servers don't start in the same microsecond, and a node has another start after a restart.
+pub fn started_sql() -> String {
+    format!("SELECT {} AS started", timestamp("pg_postmaster_start_time()"))
+}
+/// Each read of `pg_stat_activity` measures the memory of every session on the node, unless the reading session has this
+/// off. Culprit reads nothing about that memory. This changes the setting for our own session and for nobody else: every
+/// login may do that (`context` says so), and YugabyteDB's connection manager gives another client of the same server
+/// process its own value back. A server that doesn't know the setting, or keeps it for administrators, has no row here, so
+/// nothing changes and nothing fails.
+///
+/// An interactive session runs this with the search path of its database, so it has no operator that another schema could
+/// replace.
+/// https://docs.yugabyte.com/stable/reference/configuration/all-flags-yb-tserver/#ysql-yb-enable-memory-tracking
+pub const LEAVE_MEMORY_UNMEASURED: &str = "SELECT 1 FROM pg_catalog.pg_settings AS s WHERE CASE \
+    WHEN pg_catalog.texteq(s.name,'yb_enable_memory_tracking') AND pg_catalog.texteq(s.context,'user') \
+    THEN pg_catalog.set_config(s.name,'off',false) IS NULL ELSE false END";
 pub const BACKEND_PID_SQL: &str = "SELECT pg_catalog.pg_backend_pid()::text AS backend";
 pub const BACKEND_TYPE_SQL: &str =
     "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()";
@@ -58,6 +76,17 @@ pub fn nodes_sql() -> String {
     format!("SELECT uuid::text AS node FROM pg_catalog.yb_servers() LIMIT {}", MAX_FANOUT_NODES + 1)
 }
 
+/// Older releases have a session history with fewer columns.
+fn history_has(columns: &[&str]) -> String {
+    format!(
+        "(SELECT count(*)={} FROM pg_catalog.pg_attribute
+            WHERE attrelid=pg_catalog.to_regclass('pg_catalog.yb_active_session_history')
+            AND attname IN ('{}') AND attnum>0 AND NOT attisdropped)",
+        columns.len(),
+        columns.join("','")
+    )
+}
+
 /// The initial probe is deliberately independent of all PostgreSQL/DocDB size and heap APIs.
 pub fn probe_sql() -> String {
     format!(
@@ -67,15 +96,16 @@ pub fn probe_sql() -> String {
         (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
           WHERE e.extname='pg_stat_statements') AS statement_schema,
         {STATEMENT_INFO} AS statement_info,
-        (SELECT count(*)=2 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass('pg_catalog.yb_active_session_history')
-            AND attname IN ('root_request_id','top_level_node_id') AND attnum>0 AND NOT attisdropped) AS ash_request_ids,
+        {} AS ash_request_ids,{} AS ash_sessions,
         to_regclass('pg_catalog.\"gv$pg_stat_statements\"') IS NOT NULL AS cluster_statements,
         current_setting('yb_enable_pg_stat_statements_docdb_metrics',true) AS metrics,
         current_setting('yb_enable_pg_stat_statements_rpc_stats',true) AS rpc_metrics,
         (SELECT oid::text FROM pg_roles WHERE rolname=current_user) AS role_oid,
         {ALL_STATS} AS all_stats",
         timestamp("clock_timestamp()"),
-        timestamp("pg_postmaster_start_time()")
+        timestamp("pg_postmaster_start_time()"),
+        history_has(&["root_request_id", "top_level_node_id"]),
+        history_has(&["pid"])
     )
 }
 
@@ -88,6 +118,15 @@ pub fn generic_plan(version: u32) -> Result<GenericExplain> {
         Error::new(ErrorCode::Unsupported, t!("collection.unsupported"))
             .with_hint(t!("provider.pgwire.error.generic_old_version_hint"))
     })
+}
+
+/// What a sample of the session history says about the request that it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AshRequests {
+    Unknown,
+    Named,
+    /// It also says which process runs it.
+    WithSession,
 }
 
 #[derive(Clone)]
@@ -106,7 +145,7 @@ pub struct Probe {
     pub statement_info: bool,
     pub metrics: bool,
     pub rpc_metrics: bool,
-    pub ash_request_ids: bool,
+    pub ash_requests: AshRequests,
     pub statement_role: Option<u32>,
 }
 
@@ -150,7 +189,11 @@ pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe>
     let statement_schema = text(row, "statement_schema");
     let global = flag(row, "global_views");
     Ok(Probe {
-        ash_request_ids: flag(row, "ash_request_ids"),
+        ash_requests: match (flag(row, "ash_request_ids"), flag(row, "ash_sessions")) {
+            (false, _) => AshRequests::Unknown,
+            (true, false) => AshRequests::Named,
+            (true, true) => AshRequests::WithSession,
+        },
         now: string(row, "now"),
         started: text(row, "started"),
         version,

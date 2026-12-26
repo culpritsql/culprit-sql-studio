@@ -4,13 +4,29 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus};
+use crate::telemetry::{SourceReadAnswer, SourceReadFocus, shared_answer};
+use culprit_checks::case::CaseExplanation;
+use culprit_protocol::DiagnosticEvidenceRef;
 mod metadata_locks;
 mod mssql;
 mod postgres;
 mod readable_secondary_recovery;
 
 type AnswerCapture<'a> = culprit_evidence::original_projection::references::IndexedCapture<'a, TelemetryRecord>;
+
+/// What an answer says in the report of its incident. Only its own engine knows that.
+trait ExplainedAnswer {
+    fn explain(&self, verified: &VerifiedAnswer<'_, '_>) -> Result<Explanation>;
+}
+
+/// The capture of an answer that was verified, and what else an engine may need to explain it.
+struct VerifiedAnswer<'index, 'a> {
+    focus: &'index SourceReadFocus,
+    result: &'index AnswerCapture<'a>,
+    originals: &'index IncidentReferences<'a>,
+    episode: &'index DiagnosticEpisode,
+    roster: &'index Roster,
+}
 
 struct AnswerOriginals<'index, 'a> {
     result: &'index AnswerCapture<'a>,
@@ -21,15 +37,16 @@ pub fn append(
     originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     roster: &Roster,
-    explanation: &mut Explanation,
+    case: &mut CaseExplanation,
 ) -> Result<()> {
-    for (focus, answer) in episode.source_reads.initial_answers() {
+    for stage in episode.source_reads.initial() {
+        let Some((focus, answer)) = stage.answered() else { continue };
         let Some(selected) = select_originals(originals, focus, answer)? else {
             if let Some(limitation) = crate::engines::native_spec_for_id(&episode.scope.target.engine())
                 .incidents()
                 .missing_read_limitation(answer)
             {
-                explanation.limitations.push(limitation);
+                case.add_limitation(limitation);
             }
             continue;
         };
@@ -43,19 +60,47 @@ pub fn append(
                 return Err(locate_error!(invalid()));
             }
         }
-        let followup = match answer {
-            SourceReadAnswer::Mssql(value) => value.retained_explanation(focus, selected.result, roster),
-            SourceReadAnswer::Mysql(value) => {
-                metadata_locks::explain(selected.result.projection(), value.metadata_lock(), roster)
-            }
-            SourceReadAnswer::Postgres(value) => value.retained_explanation(selected.result, originals, episode),
+        let verified = VerifiedAnswer { focus, result: selected.result, originals, episode, roster };
+        let mut followup = match answer {
+            SourceReadAnswer::Mssql(value) => value.explain(&verified),
+            SourceReadAnswer::Mysql(value) => value.explain(&verified),
+            SourceReadAnswer::Postgres(value) => value.explain(&verified),
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
-                readable_secondary_recovery::explain(selected.result, value)
+                readable_secondary_recovery::explain(verified.result, value)
             }
         }?;
-        explanation.merge_followup(followup);
+        if stage.asked_as.is_some() {
+            // The other session isn't part of this incident.
+            followup.participants = Default::default();
+            followup.limitations.extend(shared_answer(stage));
+        }
+        case.add(followup)?;
     }
     Ok(())
+}
+
+/// The row of an answer that its words quote, as the kind of fact it has to be. `None` when it can't be read anymore.
+fn reopened<'a, T>(
+    result: &AnswerCapture<'a>,
+    reference: &DiagnosticEvidenceRef,
+    select: impl FnOnce(&'a crate::ObservationBody) -> Option<&'a T>,
+) -> Result<Option<&'a T>> {
+    let Some(row) = result.record(reference)? else { return Ok(None) };
+    row.operational().and_then(|point| select(&point.body)).map(Some).ok_or_else(|| locate_error!(invalid()))
+}
+
+/// An answer that carries its rows itself is explained only while each of them can still be read.
+fn while_readable<'r>(
+    result: &AnswerCapture<'_>,
+    rows: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
+    explain: impl FnOnce() -> Explanation,
+) -> Result<Explanation> {
+    for row in rows {
+        if result.record(row)?.is_none() {
+            return Ok(Explanation::default());
+        }
+    }
+    Ok(explain())
 }
 
 fn response_rows<'a>(

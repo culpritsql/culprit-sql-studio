@@ -2,7 +2,7 @@
 //! table says how long each read takes.
 use super::*;
 use culprit_collector_host::fleet::admission_state::NextBatch;
-use culprit_collector_host::fleet::scheduler::{Outcome, Scheduler, Work};
+use culprit_collector_host::fleet::scheduler::{LoadCheck, Outcome, Scheduler, Work};
 use culprit_protocol::read_metrics::ReadCost;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -140,7 +140,7 @@ impl Load {
             };
             now += Duration::from_millis(cost.ms);
             let cost = ReadCost { cpu_ms: Some(cost.cpu_ms), ..ReadCost::default() };
-            scheduler.finish_with_cost(now, outcome, cost).unwrap();
+            scheduler.settle(now, outcome, cost, &LoadCheck::default()).unwrap();
         }
         for target in &inventory.targets {
             for schedule in &target.schedules {

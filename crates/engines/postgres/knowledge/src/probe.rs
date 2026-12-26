@@ -30,6 +30,13 @@ pub fn actual_plan(statement: &str) -> String {
 }
 
 pub const VERSION_SQL: &str = "SELECT version() AS build";
+/// Names a primary over a restart, for a lost read: the cluster, and the timeline that it writes. Two servers can't run on
+/// one data directory, and a promoted standby starts a timeline of its own. A server in recovery has no name, because its
+/// primary and the other standbys have the same cluster and timeline. Aurora has none either: its instances share one
+/// storage, and nothing documents a new timeline after a failover. Every login may read this, unless somebody revoked it.
+pub const SAME_SERVER: &str = "CASE WHEN pg_catalog.pg_is_in_recovery() OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc WHERE proname OPERATOR(pg_catalog.=) 'aurora_version') THEN NULL \
+     ELSE pg_catalog.concat((pg_catalog.pg_control_system()).system_identifier,':',\
+     pg_catalog.substr(pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn()),1,8)) END";
 pub const DATABASE_FROZEN_XID_AGE_SQL: &str =
     "SELECT age(datfrozenxid) AS age FROM pg_database WHERE datname = current_database()";
 

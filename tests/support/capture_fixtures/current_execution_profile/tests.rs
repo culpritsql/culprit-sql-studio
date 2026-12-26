@@ -4,11 +4,11 @@ use super::{
     TelemetryRecord, capture, current_execution_profile_fixture,
     current_execution_profile_fixture_without_exchange_wait,
 };
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::{
     CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite, SourceReadAnswer, SourceReadPrerequisite,
     SourceReadStageState,
 };
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::{coverage::StateSourceCoverage, plan::digest};
 use culprit_mssql::request_work::execution_profile::MssqlExecutionProfiles;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -65,7 +65,7 @@ fn execution_profile_replay_rechecks_both_current_work_and_activity_receipts() {
 
     let mut focus = fixture.focus.clone();
     let mut foreign = fixture.work_ref.clone();
-    foreign.payload_sha256 = digest(b"other-work-body");
+    foreign.payload_sha256 = digest(b"other-work-body").into();
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(proof)) =
         &mut focus.prerequisite
     else {
@@ -86,10 +86,12 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
         let mut fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
         match defect {
             "adverse" => {
-                fixture.episode.signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
-                    key: fixture.episode.signal.activity_key().unwrap().clone(),
-                    statement_identity: None,
-                });
+                fixture.episode.signal =
+                    DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
+                        key: fixture.episode.signal.activity_key().unwrap().clone(),
+                        statement_identity: None,
+                        code: None,
+                    }));
             }
             "report" => fixture.episode.report = None,
             _ => {
@@ -111,7 +113,7 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
                     }
                     _ => {
                         snapshot.sources[0] = StateSourceCoverage::observed(
-                            culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
+                            culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
                             1,
                             false,
                         );

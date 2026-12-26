@@ -9,11 +9,30 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::Session;
 use crate::activity::{ActivityWaitOwner, LockWait};
+use crate::{Session, derived_diagnosis::DerivedCase};
 
+mod earlier_texts;
+mod long_runs;
 pub mod output;
 pub mod queue;
+mod recorded;
+mod recurring;
+mod seen;
+mod spoken_for;
+mod waits;
+pub use earlier_texts::{EarlierTexts, MAX_EARLIER_READS};
+pub use long_runs::{
+    LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, UsualRun, UsualRunOf,
+};
+pub use recorded::RecordedCrowd;
+pub use recurring::{
+    Contended, EndedCase, MAX_ENDED_CASES, MAX_PAUSING_REQUESTS, MAX_SHORT_WAITS, PausingRequest, PollWatch,
+    ShortWaits, StillRequest, UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,
+};
+pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits, ShortWait};
+pub use spoken_for::{CaseLink, MAX_SPOKEN_FOR, SampledWait, SpokenFor};
+pub use waits::{WaitHead, WaitNode, WaitPlace, WaitPosition};
 
 /// The authenticated owner and stream membership are established when the native frame is opened.
 /// Only a settled original and complete read can support additional same-point lock conclusions.
@@ -33,6 +52,9 @@ pub enum HeadKind {
     IdleInTransaction,
     /// Still running a statement while holding locks.
     Running,
+    /// Waits for a lock itself, and the read doesn't say for whom. It may hold what the others wait for, or only be ahead
+    /// of them in the queue.
+    Waiting,
     /// Connected, not running anything, no transaction age known.
     Idle,
     /// Session context is hidden, repeated or lacks native owner continuity.
@@ -56,6 +78,10 @@ pub trait BlockingClassifier {
     fn is_reader_lock_wait(&self, wait_type: &str) -> bool;
     fn idle_in_transaction_prevention_advice(&self) -> String;
     fn reader_lock_advice(&self) -> Option<String>;
+    /// How far apart two start times can lie and still be the same moment, because the server rounds them.
+    fn start_times_round_to_ms(&self) -> u64;
+    /// Whether a session can hold the lock that somebody waits for without a transaction.
+    fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool;
 }
 
 impl BlockingClassifier for Profile {
@@ -93,7 +119,15 @@ impl BlockingClassifier for Profile {
     }
 
     fn reader_lock_advice(&self) -> Option<String> {
-        self.reader_lock_rcsi_advice()
+        Profile::reader_lock_advice(self)
+    }
+
+    fn start_times_round_to_ms(&self) -> u64 {
+        Profile::start_times_round_to_ms(self)
+    }
+
+    fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
+        Profile::lock_can_belong_to_session(self, wait_type, resource)
     }
 }
 
@@ -125,6 +159,13 @@ pub struct BlockNode<Native> {
     pub children: Vec<BlockNode<Native>>,
 }
 
+impl<Native> BlockNode<Native> {
+    /// Everyone who waits for this one, directly or through others. Somebody who waits for two of them is there twice.
+    pub fn descendants(&self) -> Vec<&Self> {
+        self.children.iter().flat_map(|child| std::iter::once(child).chain(child.descendants())).collect()
+    }
+}
+
 /// Everyone waiting, directly or through others, on one head blocker.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -151,6 +192,10 @@ pub struct BlockingChain<Native> {
     #[ts(as = "String")]
     pub advice: ReportText,
     pub tree: BlockNode<Native>,
+    /// Who is responsible, by the same rules as in an incident. An incident that shows this chain has its own answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub case: Option<Box<DerivedCase>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -160,4 +205,32 @@ pub struct Blocking<Native> {
     pub chains: Vec<BlockingChain<Native>>,
     /// Distinct session identities waiting on another session, across all chains.
     pub waiting: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BlockNode;
+
+    fn node(session: &str, children: Vec<BlockNode<()>>) -> BlockNode<()> {
+        BlockNode {
+            key: session.into(),
+            session: session.into(),
+            owner: None,
+            transaction: None,
+            context: None,
+            lock: None,
+            waits_for: None,
+            children,
+        }
+    }
+
+    #[test]
+    fn everyone_behind_a_blocker_is_found_at_every_depth() {
+        let head = node("1", vec![node("2", vec![node("3", vec![])]), node("4", vec![])]);
+        let sessions = |node: &BlockNode<()>| -> Vec<String> {
+            node.descendants().into_iter().map(|node| node.session.clone()).collect()
+        };
+        assert_eq!(sessions(&head), ["2", "3", "4"]);
+        assert!(sessions(&head.children[1]).is_empty());
+    }
 }

@@ -42,6 +42,10 @@ impl SourceLabels {
         Self::new(profile, native.source_vocabulary(), native.samples())
     }
 
+    pub(super) fn grammar(&self) -> &'static culprit_model::GrammarProfile {
+        self.profile.grammar()
+    }
+
     pub(super) fn statement_error(&self, error: &str) -> String {
         self.vocabulary.public_statement_error(self.profile, error).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
     }
@@ -62,14 +66,6 @@ impl SourceLabels {
             reason.set(culprit_model::message!("core.redact.collection_omitted"));
         }
     }
-
-    pub(crate) fn outcome(&self, source: &mut SourceOutcome) {
-        if let Some(reason) = &mut source.reason {
-            self.reason(reason);
-        }
-        source.source =
-            without_secrets(&source.source).into_owned().try_into().expect("a source ID without a password");
-    }
 }
 
 impl ShareRows for SourceLabels {
@@ -87,6 +83,14 @@ impl ShareRows for SourceLabels {
         if let Some(coverage) = &mut observation.coverage {
             self.outcome(coverage);
         }
+    }
+
+    fn outcome(&mut self, source: &mut SourceOutcome) {
+        if let Some(reason) = &mut source.reason {
+            self.reason(reason);
+        }
+        source.source =
+            without_secrets(&source.source).into_owned().try_into().expect("a source ID without a password");
     }
 }
 

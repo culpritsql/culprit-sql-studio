@@ -24,7 +24,7 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
     let session = server.answering(vec![
         (&["@targets.nodes("], vec![participant(0, &task(0))]),
-        (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
+        (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
         (&["sys.dm_db_task_space_usage"], vec![server.reports(&task(0)), server.reports(&task(1))]),
     ]);
     let sources = |frame: &TaskSpaceRead| vec![frame.coverage().unwrap().source];
@@ -81,7 +81,7 @@ fn replies(edition: i64, major: i64) -> Vec<ReadResult<Vec<Rec>>> {
     rows.extend([
         Ok(frame(edition, major)),
         Ok(vec![check.clone()]),
-        Ok(vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
         Ok(vec![check]),
     ]);
     rows.extend(owner());
@@ -192,7 +192,10 @@ async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_aut
     for index in [2, 9, 12] {
         assert!(queries[index].contains("sys.database_recovery_status"));
         assert!(queries[index].contains(" AS task_space_permission"));
-        assert_eq!(queries[index].matches(crate::activity::tempdb::TASK_SPACE_PERMISSION).count(), 1);
+        assert_eq!(
+            queries[index].matches(culprit_mssql_knowledge::activity::reads::visibility::SERVER_STATE).count(),
+            1
+        );
     }
 }
 

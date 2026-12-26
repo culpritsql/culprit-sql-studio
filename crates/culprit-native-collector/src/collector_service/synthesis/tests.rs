@@ -76,7 +76,7 @@ async fn bounded_local_failure_defers_analysis_without_cancelling_the_running_se
         deferred.notified().await;
         assert!(!cancellation.is_cancelled());
         cancellation.cancel();
-        Ok(17)
+        Ok::<_, Ended>(17)
     };
     let analysis = async {
         let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout).unwrap();

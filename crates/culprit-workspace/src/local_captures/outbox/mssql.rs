@@ -56,7 +56,7 @@ fn explain_page_server_reads(
             Ok(CollectedAnalysisRecord {
                 batch_id: row.batch_id.clone(),
                 row_ordinal: ordinal.checked_add(1).ok_or_else(invalid)?,
-                native_payload_sha256: row.payload_sha256()?,
+                native_payload_sha256: row.payload_sha256()?.into(),
                 row,
             })
         })

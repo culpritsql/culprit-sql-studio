@@ -1,7 +1,7 @@
 //! Render recorded controller history without replaying native decisions or reopening originals.
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::{Result, format, locate_error, t};
+use culprit_model::{Result, UtcInstant, format, locate_error, t};
 use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
@@ -12,8 +12,8 @@ use culprit_protocol::reports::incident_history_report::{
     selection::{Revision, ordered},
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, NativeRecordIdentity,
-    SourceWorkState,
+    CollectionStop, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    NativeRecordIdentity, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
     diagnostic_revision::{DiagnosticInvestigationOutcome, DiagnosticRevision, FocusIntent, RevisionEpisode},
     source_observation::DIAGNOSTICS_SOURCE,
@@ -25,6 +25,10 @@ use culprit_protocol::{
 pub trait ReportedEpisode: RevisionEpisode<Intent: PartialEq> {
     fn native_links(&self) -> NativeLinks<'_>;
     fn native_guidance(&self) -> Guidance;
+    /// What the login needs before the source answers this question. A source read says it at its own stage instead.
+    fn missing_right(question: &Self::Intent) -> Option<Message>;
+    /// What a follow-up found, if only the history says it. The number is unknown if the read didn't see everything.
+    fn finding(question: &Self::Intent, found: Option<u32>) -> Option<Message>;
 }
 
 pub struct NativeLinks<'a> {
@@ -50,15 +54,17 @@ impl Guidance {
                 SourceReadStageState::Pending => "pending",
                 SourceReadStageState::Deferred { .. } => "deferred",
                 SourceReadStageState::Collecting => "collecting",
-                SourceReadStageState::Captured { .. } => "captured",
                 SourceReadStageState::Answered { .. } => "answered",
                 SourceReadStageState::Recovered => "recovered",
-                SourceReadStageState::Stopped { .. } => "stopped",
+                SourceReadStageState::Stopped { .. } | SourceReadStageState::Refused { .. } => "stopped",
             })
         ));
 
         reasons.extend(details);
-        if let SourceReadStageState::Deferred { issue } | SourceReadStageState::Stopped { issue } = state {
+        if let SourceReadStageState::Deferred { issue }
+        | SourceReadStageState::Stopped { issue }
+        | SourceReadStageState::Refused { issue } = state
+        {
             reasons.push(issue_message(issue));
         }
     }
@@ -299,7 +305,7 @@ fn evidence_links<E: ReportedEpisode>(
         evidence.push(link(message!("view.incident_history.evidence.analysis"), report, &availability));
     }
     if let Some(event) = &revision.investigation
-        && let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome
+        && let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome
     {
         evidence.push(IncidentHistoryEvidence {
             label: message!("view.incident_history.evidence.attempt").into(),
@@ -310,6 +316,21 @@ fn evidence_links<E: ReportedEpisode>(
     }
     evidence
 }
+/// One read shows a trouble in more rows than its report lists.
+pub fn shortened_list(listed: usize, more: u32) -> Message {
+    let (listed, more) = (listed as f64, f64::from(more));
+    message!(
+        "view.incident_history.shortened_list",
+        all = MessageValue::Count(listed + more),
+        listed = MessageValue::Count(listed)
+    )
+}
+
+/// Nobody saw this trouble end. Its answer says so too, because it still tells what to do.
+pub fn no_longer_observed(last_seen_at: &UtcInstant) -> Message {
+    let last = MessageValue::Timestamp(last_seen_at.to_string());
+    message!("view.incident_history.no_longer_observed", last = last)
+}
 fn recorded_reasons<E: ReportedEpisode>(
     revision: &DiagnosticRevision<E, E::Intent>,
     mut reasons: Vec<Message>,
@@ -317,6 +338,9 @@ fn recorded_reasons<E: ReportedEpisode>(
     predecessor_selected: bool,
 ) -> Vec<Message> {
     let episode = revision.episode.history();
+    if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
+        reasons.push(no_longer_observed(&episode.last_seen_at));
+    }
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }
@@ -332,7 +356,9 @@ fn recorded_reasons<E: ReportedEpisode>(
             "view.incident_history.investigation",
             outcome = MessageValue::keyword(match &event.outcome {
                 DiagnosticInvestigationOutcome::Admitted => "admitted",
-                DiagnosticInvestigationOutcome::Stopped { .. } => "stopped",
+                DiagnosticInvestigationOutcome::Stopped { .. } | DiagnosticInvestigationOutcome::Refused { .. } => {
+                    "stopped"
+                }
                 DiagnosticInvestigationOutcome::Captured { .. } => "captured",
             }),
             settlement = MessageValue::keyword(match event.source_work {
@@ -342,8 +368,16 @@ fn recorded_reasons<E: ReportedEpisode>(
                 SourceWorkState::Unconfirmed => "unconfirmed",
             })
         ));
-        if let DiagnosticInvestigationOutcome::Stopped { issue } = &event.outcome {
-            reasons.push(issue_message(issue));
+        match &event.outcome {
+            DiagnosticInvestigationOutcome::Admitted => (),
+            DiagnosticInvestigationOutcome::Captured { found, .. } => {
+                reasons.extend(E::finding(&event.intent, *found));
+            }
+            DiagnosticInvestigationOutcome::Stopped { issue } | DiagnosticInvestigationOutcome::Refused { issue } => {
+                reasons.push(issue_message(issue));
+                let right = issue.lacks_permission().then(|| E::missing_right(&event.intent)).flatten();
+                reasons.extend(right.filter(|right| !reasons.contains(right)));
+            }
         }
     }
     if episode.report.is_some() {
@@ -364,6 +398,7 @@ fn lifecycle(value: DiagnosticLifecycle) -> &'static str {
         DiagnosticLifecycle::Active => "active",
         DiagnosticLifecycle::Uncertain => "uncertain",
         DiagnosticLifecycle::Resolved => "resolved",
+        DiagnosticLifecycle::NoLongerObserved => "no-longer-observed",
     }
 }
 fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
@@ -377,7 +412,7 @@ fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
         DiagnosticAnalysisStatus::Unresolved => "unresolved",
     }
 }
-fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
+pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
     let reason = match issue {
         DiagnosticAnalysisIssue::Queued => "queued",
         DiagnosticAnalysisIssue::NoGapBetweenPolls => "no-gap",
@@ -394,16 +429,35 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
             MissingIdentity::Wait => "identity-wait",
             MissingIdentity::Holder => "identity-holder",
         },
+        DiagnosticAnalysisIssue::Refused { refusal } => return refusal.message(),
+        DiagnosticAnalysisIssue::NotPlanned { rule } => {
+            return message!("view.incident_history.not_planned", rule = rule.as_deref().unwrap_or("unknown"));
+        }
+        DiagnosticAnalysisIssue::GivenUp { rule, tries } => {
+            return message!(
+                "view.incident_history.given_up",
+                rule = rule.as_str(),
+                tries = MessageValue::Digits(tries.to_string())
+            );
+        }
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
+        DiagnosticAnalysisIssue::OnlyStatements => "statements",
         DiagnosticAnalysisIssue::SourceChanged => "changed",
         DiagnosticAnalysisIssue::SourceUnavailable {
             code: Some(culprit_model::error::ErrorCode::PermissionDenied),
             ..
         } => "denied",
-        DiagnosticAnalysisIssue::SourceUnavailable { .. } => "source",
+        DiagnosticAnalysisIssue::SourceUnavailable { stopped, .. } => match stopped {
+            Some(CollectionStop::Pressure) => "busy",
+            Some(CollectionStop::PressureUnavailable) => "load-unknown",
+            Some(CollectionStop::CancellationUnconfirmed) => "cut-off",
+            Some(CollectionStop::TimedOut) => "late",
+            _ => "source",
+        },
         DiagnosticAnalysisIssue::BudgetExhausted => "budget",
         DiagnosticAnalysisIssue::Unsupported => "unsupported",
         DiagnosticAnalysisIssue::EvidenceUnavailable => "evidence",
+        DiagnosticAnalysisIssue::ConnectionUnproven => "unproven",
         DiagnosticAnalysisIssue::Interrupted => "interrupted",
         DiagnosticAnalysisIssue::Capacity => "capacity",
     };

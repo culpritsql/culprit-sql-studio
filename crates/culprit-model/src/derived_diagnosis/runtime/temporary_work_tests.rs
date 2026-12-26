@@ -21,6 +21,7 @@ fn row(executions: u64, average: Option<f64>) -> RuntimeMeasurement<std::convert
             .into_iter()
             .collect(),
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     }

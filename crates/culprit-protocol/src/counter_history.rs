@@ -167,8 +167,12 @@ impl CounterEndpoint<'_> {
     }
 }
 
+/// One series of captures whose counters are compared.
 pub trait CounterHistoryFamily: Copy + Eq {
+    /// How many captures before the current one a comparison needs.
     fn depth(self) -> u32;
+    /// The name of the series in the keys that the host stores.
+    fn namespace(self) -> &'static str;
 }
 
 pub trait CounterHistoryCapture {
@@ -215,7 +219,8 @@ pub fn counter_history_predecessors<'a, Source: CounterHistoryCapture + 'a>(
 pub trait AdjacentCounterReadings {
     type Change;
 
-    fn changes_since(&self, prior: &Self) -> Vec<Self::Change>;
+    /// `before` has the readings of the captures before this one, the oldest first.
+    fn changes_after(&self, before: &[&Self]) -> Vec<Self::Change>;
 }
 
 /// Bound at the original capture. The diagnostic scope already owns the target, partition and
@@ -243,17 +248,33 @@ impl<ScopeSource, T> AdjacentCounters<ScopeSource, T> {
             && CounterHistory::continuous(before.bounds, self.bounds))
         .then_some(&before.readings)
     }
+
+    /// The readings of the captures before this one, the oldest first. `None` unless each of them leads to the next one,
+    /// and the last one to this. Journal pins and archive participants can be read in either order, so the native clocks
+    /// decide it.
+    pub fn following<'a>(&'a self, before: impl IntoIterator<Item = &'a Self>) -> Option<Vec<&'a T>> {
+        let mut before: Vec<_> = before.into_iter().collect();
+        before.sort_by_key(|capture| capture.bounds.end());
+        let next = before.iter().copied().skip(1).chain([self]);
+        before.iter().zip(next).map(|(capture, next)| next.previous(capture)).collect()
+    }
 }
 
 impl<ScopeSource, T: AdjacentCounterReadings> AdjacentCounters<ScopeSource, T> {
-    pub fn changes_since(&self, before: &Self) -> Vec<T::Change> {
-        self.previous(before).map_or_else(Vec::new, |prior| self.readings.changes_since(prior))
+    pub fn changes_since<'a>(&'a self, before: impl IntoIterator<Item = &'a Self>) -> Vec<T::Change> {
+        self.following(before).map_or_else(Vec::new, |before| self.readings.changes_after(&before))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CounterHistory, HistoryBoundary, HistoryWindow, StateSnapshotDescription};
+    use super::{AdjacentCounters, CounterHistory, HistoryBoundary, HistoryWindow, StateSnapshotDescription};
+    use crate::{
+        SourcePartition, TelemetryRange,
+        diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
+    };
+    use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope};
+    use std::sync::Arc;
 
     fn sample(start: &str, end: &str) -> StateSnapshotDescription<()> {
         StateSnapshotDescription {
@@ -311,5 +332,44 @@ mod tests {
         let result = CounterHistory::before(start, readings, 2).unwrap();
         assert!(result.preceding.is_empty());
         assert_eq!(result.boundary, Some(HistoryBoundary::AmbiguousClock));
+    }
+
+    fn capture(source: &str, partition: SourcePartition, start: &str, end: &str) -> AdjacentCounters<(), String> {
+        let engine = EngineId::from_static("fixture");
+        let scope = DiagnosticScope {
+            target: DatabaseIdentity::server(engine, "orders", "db.example.test", 1000, None).into(),
+            partition,
+            source: source.into(),
+            population: DiagnosticPopulation::Source { source: (), range: TelemetryRange::Current },
+            measurement_scope: MeasurementScope::Database,
+            native_epoch: None,
+        };
+        AdjacentCounters::new(&Arc::new(scope), sample(start, end).observation_bounds().unwrap(), start.to_owned())
+    }
+
+    /// The engine gets what its counters said before, and never has to ask whether something lies in between.
+    #[test]
+    fn earlier_captures_come_oldest_first_and_only_without_a_gap() {
+        let target = || SourcePartition::Target;
+        let at = |start, end| capture("counters", target(), start, end);
+        let first = at("2026-01-15T00:00:00Z", "2026-01-15T00:01:00Z");
+        let second = at("2026-01-15T00:10:00Z", "2026-01-15T00:11:00Z");
+        let now = at("2026-01-15T00:20:00Z", "2026-01-15T00:21:00Z");
+        let starts = ["2026-01-15T00:00:00Z", "2026-01-15T00:10:00Z"];
+        assert_eq!(now.following([&second, &first]).unwrap(), starts);
+        assert_eq!(now.following([&first, &second]).unwrap(), starts);
+        assert!(now.following([]).unwrap().is_empty());
+
+        let long_ago = at("2026-01-14T22:00:00Z", "2026-01-14T22:01:00Z");
+        let overlapping = at("2026-01-15T00:10:30Z", "2026-01-15T00:12:00Z");
+        let elsewhere = capture("others", target(), "2026-01-15T00:12:00Z", "2026-01-15T00:13:00Z");
+        for (gap, reason) in [
+            (&long_ago, "more than an hour before the next one"),
+            (&overlapping, "it ran at the same time as another one"),
+            (&elsewhere, "another source"),
+        ] {
+            assert!(now.following([gap, &second]).is_none(), "{reason}");
+        }
+        assert!(second.following([&now]).is_none(), "a later one");
     }
 }

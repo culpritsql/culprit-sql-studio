@@ -25,7 +25,6 @@ impl NativeEngineSpec for Postgres {
         scan: NativeScan,
         sections: NativeSections,
         snapshot_redaction: NativeSnapshotRedaction,
-        source_scope: NativeSourceScope,
         source_vocabulary: NativeSourceVocabulary,
         statements: NativeStatementCounters,
     }
@@ -40,6 +39,7 @@ impl NativeEngineSpec for Postgres {
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         samples: NativeSamples,
+        source_scope: NativeSourceScope,
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -83,7 +83,7 @@ impl super::NativeRequests for Postgres {
     fn observe_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
         use crate::telemetry::{DiagnosticSignal, PostgresDiagnosticSignal as Signal};
         let point = observation.point();
-        observation.record(Signal::request(point).map(DiagnosticSignal::Postgres), []);
+        observation.record(Signal::request(point).map(DiagnosticSignal::own), []);
     }
 }
 
@@ -94,7 +94,7 @@ impl super::NativeSections for Postgres {
     ) -> culprit_checks::views::dashboard::health::OperationalTiles {
         input.readings.replica_lag(
             &input.findings,
-            Some(crate::source_id::DATABASE_STATS),
+            Some(culprit_postgres_knowledge::scan_sources::DATABASE_STATS.name),
             culprit_model::reports::dashboard::TileStatus::Good,
             key!("view.dashboard.replication.none_postgres"),
         )
@@ -102,12 +102,6 @@ impl super::NativeSections for Postgres {
 
     fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
         Some(&culprit_postgres_knowledge::timescale::jobs::JOBS_SECTION)
-    }
-}
-
-impl super::NativeSourceScope for Postgres {
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
-        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
     }
 }
 
@@ -127,36 +121,9 @@ impl super::NativeIncidentReports for Postgres {
 }
 
 impl super::NativeStatementCounters for Postgres {
-    fn project_retained<'a>(
-        &self,
-        counters: &'a culprit_evidence::original_projection::statements::CounterRoster<
-            'a,
-            crate::telemetry::TelemetryRecord,
-        >,
-        originals: &[&'a crate::evidence::NativeProjection<'a>],
-    ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
-        use culprit_postgres_knowledge::synthesis::statement_counters::{CounterPoint, Population};
-        fn guarded<'b>(
-            roster: &'b culprit_evidence::original_projection::statements::CounterRoster<
-                '_,
-                crate::telemetry::TelemetryRecord,
-            >,
-        ) -> Option<CounterPoint<'b>> {
-            CounterPoint::guarded(&roster.read().coverage().source, roster.qualified_acquisition()?, roster.rows())
-        }
-        let Some(point) = guarded(counters) else { return Ok(None) };
-        let Some(selected) = counters.definitions::<crate::evidence::NativeRange>(originals)? else {
-            return Ok(None);
-        };
-        let Population { workload, limitations, partial, evidence } = point.project(
-            selected.entries(),
-            selected.earlier().and_then(guarded),
-            || Ok(selected.open_baseline::<crate::evidence::NativeRange>()?.and_then(guarded)),
-            |identity| counters.entry_id(identity),
-        )?;
-        let query_evidence = selected.bind(evidence)?;
-        let workload = crate::WorkloadNative::default().join(workload)?;
-        Ok(Some(crate::RetainedStatements { workload, limitations, partial, query_evidence }))
+    fn report(&self) -> Option<&dyn super::StatementReport> {
+        use culprit_postgres_knowledge::synthesis::statement_counters::Statements;
+        Some(&super::native::CountedReport::<Statements>::PORTABLE)
     }
 }
 
@@ -219,7 +186,7 @@ impl super::NativeCleanup for Postgres {
                 &source.target,
                 &source.partition,
                 native,
-                rows.map(crate::Observation::retention_row),
+                rows.map(culprit_postgres_knowledge::retention::cleanup::RetentionRow::retention_row),
             )
         } else {
             Err(culprit_model::error_detail::DeliveryProblem::Integrity.error())
@@ -385,11 +352,8 @@ impl super::NativeReplication for Postgres {
         }
     }
 
-    fn conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-    ) -> Vec<culprit_model::replication::ReplicationCondition> {
-        super::postgres_family::replication_conditions(row)
+    fn sample_conditions(&self) -> Option<culprit_check_kit::replication::SampleConditions> {
+        Some(culprit_postgres_knowledge::family::replica_view::conditions)
     }
 
     fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {

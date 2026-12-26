@@ -64,7 +64,7 @@ fn probe(global: bool) -> Probe {
         statement_info: false,
         metrics: false,
         rpc_metrics: false,
-        ash_request_ids: false,
+        ash_requests: crate::probe::AshRequests::Unknown,
         statement_role: None,
     }
 }

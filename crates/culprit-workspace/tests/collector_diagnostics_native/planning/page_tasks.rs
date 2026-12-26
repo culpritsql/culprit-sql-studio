@@ -27,7 +27,7 @@ fn frame(second: u32, token: bool) -> Frame {
     let mut records = fixture.activity_rows;
     for (index, row) in records.iter_mut().enumerate() {
         let TelemetryRecord::Activity(row) = row else { panic!() };
-        row.elapsed_ms = Some(culprit_model::Counter::new(if index == 0 { 120_000 } else { 1 }));
+        row.elapsed_ms = Some(culprit_model::Counter::new(if index == 0 { 420_000 } else { 1 }));
         if index == 0 {
             row.key.session.generation = "2020-01-01T11:58:00.0000000".into();
             row.key.request.as_mut().unwrap().generation = "2020-01-01T11:58:01.0000000".into();
@@ -47,13 +47,28 @@ fn frame(second: u32, token: bool) -> Frame {
     Frame { source, records }
 }
 
+/// The incident says how far its general question is. Whether the tasks can be asked too changes nothing about that,
+/// and a statement that only a later poll shows doesn't repair the first one.
 #[tokio::test]
-async fn later_token_visibility_neither_repairs_a_missing_first_token_nor_erases_a_valid_first_question() {
-    for first_token in [false, true] {
+async fn the_state_of_a_long_running_request_follows_its_general_question_and_never_its_tasks() {
+    let general = RecipeDescriptor {
+        id: "fixture.current-request-work".into(),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+        ..recipe()
+    };
+    let unqualified = DiagnosticAnalysisIssue::CostUnqualified;
+    let nameless = DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement };
+    for (recipes, first_token, issue) in [
+        (vec![general.clone()], true, unqualified.clone()),
+        (vec![general.clone(), population_recipe()], true, unqualified),
+        (vec![population_recipe()], true, DiagnosticAnalysisIssue::Unsupported),
+        (vec![general, population_recipe()], false, nameless),
+    ] {
         let mut harness = Harness::new().await;
-        harness.policies = policies(vec![population_recipe()]);
-        let original = harness.capture(frame(0, first_token)).await;
-        assert_eq!(harness.work(1).await, 1);
+        harness.policies = policies(recipes);
+        harness.capture(frame(0, first_token)).await;
+        let original = harness.capture(frame(5, first_token)).await;
+        assert_eq!(harness.work(2).await, 2, "the second poll opens the case");
         let first = harness
             .checkpoint()
             .await
@@ -64,15 +79,8 @@ async fn later_token_visibility_neither_repairs_a_missing_first_token_nor_erases
             })
             .unwrap();
         assert_eq!(first.first.capture, original);
-        assert_eq!(
-            first.issue,
-            Some(if first_token {
-                DiagnosticAnalysisIssue::CostUnqualified
-            } else {
-                DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement }
-            })
-        );
-        harness.capture(frame(10, !first_token)).await;
+        assert_eq!(first.issue, Some(issue));
+        harness.capture(frame(10, true)).await;
         assert_eq!(harness.work(1).await, 1);
         let updated = harness.checkpoint().await.episodes.into_iter().find(|episode| episode.id == first.id).unwrap();
         assert_eq!(updated.first, first.first);
@@ -81,6 +89,6 @@ async fn later_token_visibility_neither_repairs_a_missing_first_token_nor_erases
         assert_eq!(updated.issue, first.issue);
         assert_eq!(updated.lifecycle, DiagnosticLifecycle::Active);
         assert!(updated.recovery.is_none());
-        assert_eq!(harness.calls.counts(), [2; 4]);
+        assert_eq!(harness.calls.counts(), [3; 4]);
     }
 }

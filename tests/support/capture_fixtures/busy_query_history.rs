@@ -106,7 +106,7 @@ fn wait(measured: &NativeMeasurementKey, index: usize) -> WaitMeasurement {
         key: NativeMeasurementKey { native, ..measured.clone() },
         category: "native-page-io".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(1_000 + index as u64),
+        total: Some(MeasurementValue::count(1_000 + index as u64)),
         average: Some(1.25),
         minimum: None,
         maximum: None,

@@ -89,8 +89,8 @@ pub(crate) fn backup_history() -> Vec<String> {
 
 /// What the event session of the whole server kept.
 pub(crate) fn native_failures() -> Vec<String> {
-    use crate::native_failures::reads::{SYSTEM_HEALTH_CONFIGURATION, system_health_events_sql};
-    vec![SYSTEM_HEALTH_CONFIGURATION.to_owned(), system_health_events_sql(false)]
+    use crate::native_failures::reads::{SYSTEM_HEALTH_CONFIGURATION, newest_events_sql, system_health_events_sql};
+    vec![SYSTEM_HEALTH_CONFIGURATION.to_owned(), newest_events_sql(), system_health_events_sql(false)]
 }
 
 /// What the event session of one Azure SQL database kept.

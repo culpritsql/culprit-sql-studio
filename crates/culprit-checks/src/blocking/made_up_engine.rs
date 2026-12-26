@@ -1,31 +1,38 @@
 //! An engine that doesn't exist, so the blocking rules are tested without any real engine's words.
 
-use std::convert::Infallible;
+use std::{collections::BTreeMap, convert::Infallible};
 
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, EngineId, MeasurementScope,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
-    identity::{BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership},
+    derived_diagnosis::DerivedUnseen,
+    identity::{
+        BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle,
+    },
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     profile::{ClassifiedLockKind, LockScope},
 };
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef,
-    NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream,
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
+    TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
-        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, NativeSessionDetails, RequestPoint,
+        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainRead, CountedWaiters,
+        NativeSessionDetails, RequestPoint, RunKey, RunningRequest, TransactionLog,
     },
     batch_id,
     blocking::{BlockingClassifier, HeadKind},
 };
 
-pub(super) struct MadeUpEngine {
+pub(crate) use culprit_check_kit::test_support::ANYBODY;
+
+pub(crate) struct MadeUpEngine {
     /// Whether the wait a session reports names the lock it waits for.
     pub waits_name_locks: bool,
 }
 
-pub(super) const ENGINE: MadeUpEngine = MadeUpEngine { waits_name_locks: true };
+pub(crate) const ENGINE: MadeUpEngine = MadeUpEngine { waits_name_locks: true };
 
 impl BlockingClassifier for MadeUpEngine {
     fn session_wait_reports_lock_type(&self) -> bool {
@@ -70,10 +77,26 @@ impl BlockingClassifier for MadeUpEngine {
     fn reader_lock_advice(&self) -> Option<String> {
         Some("Enable snapshot readers on the custom engine.".into())
     }
+
+    fn start_times_round_to_ms(&self) -> u64 {
+        10
+    }
+
+    fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
+        wait_type == Some("NAMED_LOCK") || resource.is_some_and(|resource| resource.starts_with("NAME"))
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(super) struct Details;
+/// This engine names the transaction of a session next to the activity key. It can count those who wait for a session.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct Details {
+    transaction: Option<String>,
+    last_request: Option<[String; 2]>,
+    reserved_memory: Option<Counter>,
+    transaction_log: Option<TransactionLog>,
+    waiters: Option<CountedWaiters>,
+    unseen: BTreeMap<String, DerivedUnseen>,
+}
 
 impl NativeSessionDetails for Details {
     fn fits_engine(&self, _: &EngineId) -> bool {
@@ -82,13 +105,51 @@ impl NativeSessionDetails for Details {
     fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
         true
     }
+    fn open_transaction(&self) -> Option<&str> {
+        self.transaction.as_deref()
+    }
+    fn last_request(&self) -> Option<(&str, &str)> {
+        self.last_request.as_ref().map(|[began, ended]| (began.as_str(), ended.as_str()))
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.waiters
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        self.unseen.get(transaction)
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        None
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        true
+    }
+
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        RunKey::of_statement(request.query_hash).into_iter().collect()
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.reserved_memory
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        self.transaction_log
+    }
 }
 
 /// A captured session. Its lock has no native detail unless a test supplies its own kind of lock.
-pub(super) type Point<Lock = Infallible> = RequestPoint<Details, Lock>;
+pub(crate) type Point<Lock = Infallible> = RequestPoint<Details, Lock>;
 
 /// A session running one statement.
-pub(super) fn request<Lock>(id: &str) -> Point<Lock> {
+pub(crate) fn request<Lock>(id: &str) -> Point<Lock> {
     Point {
         session_context: None,
         blocking_status: ActivityBlockingStatus::Known,
@@ -112,14 +173,16 @@ pub(super) fn request<Lock>(id: &str) -> Point<Lock> {
         wait: None,
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{id}"))),
+        code: None,
         client: None,
         statement: DefinitionPayload::from_redacted_text(format!("SELECT {id}")),
+        previous: None,
         statement_maintenance: None,
     }
 }
 
 /// A connected session that isn't running anything.
-pub(super) fn idle_session<Lock>(id: &str) -> Point<Lock> {
+pub(crate) fn idle_session<Lock>(id: &str) -> Point<Lock> {
     let mut point = request(id);
     point.key.request = None;
     point.idle = true;
@@ -131,12 +194,76 @@ pub(super) fn idle_session<Lock>(id: &str) -> Point<Lock> {
     point
 }
 
-pub(super) fn session_owner<Lock>(point: &Point<Lock>) -> ActivityWaitOwner {
+/// The text of a statement, if there is one.
+pub(crate) fn text_of(sql: &DefinitionPayload) -> Option<&str> {
+    match sql {
+        DefinitionPayload::Available { text, .. } => Some(text),
+        DefinitionPayload::Unavailable { .. } => None,
+    }
+}
+
+/// Says which transaction the session has open.
+pub(crate) fn in_transaction<Lock>(point: Point<Lock>, transaction: &str) -> Point<Lock> {
+    let details = Details { transaction: Some(transaction.into()), ..details_of(&point) };
+    Point { open_transactions: Some(1), ..with_details(point, details) }
+}
+
+/// Says when the last request of a session began and ended.
+pub(super) fn after_request<Lock>(point: Point<Lock>, began: &str, ended: &str) -> Point<Lock> {
+    let details = Details { last_request: Some([began.into(), ended.into()]), ..details_of(&point) };
+    with_details(point, details)
+}
+
+/// Says how much memory the server has set aside for its statement.
+pub(super) fn with_memory<Lock>(point: Point<Lock>, bytes: u64) -> Point<Lock> {
+    let details = Details { reserved_memory: Some(Counter::new(bytes)), ..details_of(&point) };
+    with_details(point, details)
+}
+
+/// Says how much its open transaction has written to the log.
+pub(super) fn with_log<Lock>(point: Point<Lock>, bytes: u64, of_current_statement: bool) -> Point<Lock> {
+    let log = TransactionLog { bytes: Counter::new(bytes), of_current_statement };
+    let details = Details { transaction_log: Some(log), ..details_of(&point) };
+    with_details(Point { open_transactions: Some(1), ..point }, details)
+}
+
+/// The server counted so many who wait for this session, and how long the longest of them had waited.
+pub(crate) fn waited_for<Lock>(point: Point<Lock>, at_least: u32, longest_ms: u64) -> Point<Lock> {
+    let longest_ms = (at_least > 0).then(|| Counter::new(longest_ms));
+    let details = Details { waiters: Some(CountedWaiters { at_least, longest_ms }), ..details_of(&point) };
+    with_details(point, details)
+}
+
+/// The request waits for a transaction, and the server said why nobody shows a session for it.
+pub(crate) fn behind_unseen<Lock>(point: Point<Lock>, transaction: &str, why: DerivedUnseen) -> Point<Lock> {
+    let details = Details { unseen: BTreeMap::from([(transaction.into(), why)]), ..details_of(&point) };
+    with_details(point, details)
+}
+
+fn details_of<Lock>(point: &Point<Lock>) -> Details {
+    let details = point.session_context.as_ref().and_then(|session| session.native.as_deref());
+    details.cloned().unwrap_or_default()
+}
+
+fn with_details<Lock>(mut point: Point<Lock>, details: Details) -> Point<Lock> {
+    let lifecycle = if point.idle { SessionLifecycle::Idle } else { SessionLifecycle::Running };
+    point.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(details)),
+    }));
+    point
+}
+
+pub(crate) fn session_owner<Lock>(point: &Point<Lock>) -> ActivityWaitOwner {
     let session = &point.key.session;
     ActivityWaitOwner::Session { id: session.id.clone(), generation: Some(session.generation.clone()) }
 }
 
-pub(super) fn waits_on<Lock>(point: &mut Point<Lock>, owners: Vec<ActivityWaitOwner>) {
+pub(crate) fn waits_on<Lock>(point: &mut Point<Lock>, owners: Vec<ActivityWaitOwner>) {
     point.waiting_on_lock = Some(true);
     point.wait = Some(ActivityWait {
         class: None,
@@ -149,7 +276,7 @@ pub(super) fn waits_on<Lock>(point: &mut Point<Lock>, owners: Vec<ActivityWaitOw
 }
 
 /// Every session's generation is established. A test that needs a refusal builds its own index.
-pub(super) fn index<Lock: ActivityLock>(rows: &[Point<Lock>]) -> ActivityIndex<'_, Point<Lock>> {
+pub(crate) fn index<Lock: ActivityLock>(rows: &[Point<Lock>]) -> ActivityIndex<'_, Point<Lock>> {
     ActivityIndex::with_authority(rows, |_| true).unwrap()
 }
 
@@ -164,7 +291,7 @@ fn member() -> SharedResourceIdentity {
 
 const ENGINE_ID: EngineId = EngineId::from_static("made-up");
 
-pub(super) fn context() -> NativeReadContext {
+pub(crate) fn context() -> NativeReadContext {
     NativeReadContext {
         target: DatabaseIdentity::server(ENGINE_ID, "shop", "made-up.invalid", 1, None).into(),
         partition: SourcePartition::InstanceLocal { member: Some(member()), epoch: Some("started".into()) },
@@ -174,7 +301,7 @@ pub(super) fn context() -> NativeReadContext {
     }
 }
 
-pub(super) fn snapshot() -> ActivitySnapshotDescription {
+pub(crate) fn snapshot() -> ActivitySnapshotDescription {
     ActivitySnapshotDescription {
         epoch: Some("started".into()),
         database_writable: Some(true),
@@ -184,33 +311,64 @@ pub(super) fn snapshot() -> ActivitySnapshotDescription {
         scope: MeasurementScope::Database,
         population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         native_rows: 2,
+        counted: Default::default(),
         observations: 2,
         coverage: StateSourceCoverage::observed("blocking".into(), 2, false),
     }
 }
 
 /// Every receipt belongs to one capture, as the rows of one frame do.
-pub(super) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
+pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
     let stream = TelemetryStream::ActivityObservations;
     let revision = CaptureRevision { outbox_id: digest(b"outbox"), owner_epoch: "1".into(), sequence: "1".into() };
     DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity { observation_id: "made-up".into(), revision: Some(revision) },
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"scope"),
         stream,
         native_key: NativeRecordIdentity::Activity(point.key.clone()),
         batch_id: batch_id("made-up", stream).unwrap(),
         record_id: digest(point.key.session.id.as_bytes()),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: point.key.session.id.parse().unwrap(),
     }
 }
 
+/// Another read than the one with the rows.
+pub(crate) fn capture(id: &str) -> DiagnosticCaptureRef {
+    let mut capture = receipt(&request("1")).capture_ref();
+    capture.capture.observation_id = id.into();
+    capture
+}
+
+/// The row of an event, such as a deadlock. It names no session of its own.
+pub(crate) fn event_receipt() -> DiagnosticEvidenceRef {
+    let stream = TelemetryStream::OperationalSamples;
+    DiagnosticEvidenceRef {
+        origin: Default::default(),
+        native_key: NativeRecordIdentity::Operational { source: "events".into(), key: "1".into() },
+        batch_id: batch_id("made-up", stream).unwrap(),
+        stream,
+        ..receipt(&request("1"))
+    }
+}
+
+/// One follow-up, with the rows of those who still took part.
+pub(crate) fn chain_read<'f>(
+    result: &'f ActivityBlockingFocusResult<Point>,
+    rows: &'f [Point],
+    capture: &'f DiagnosticCaptureRef,
+) -> ChainRead<'f, Point> {
+    result.read(rows.iter().collect(), "2026-11-13T11:00:02Z", capture)
+}
+
 /// The settled answer to "who blocks this request?".
-pub(super) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
+pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
     let context = context();
     ActivityBlockingFocusResult {
+        chain: Default::default(),
         focus: ActivityRequestFocus {
             parent: receipt(waiter),
             target: context.target,

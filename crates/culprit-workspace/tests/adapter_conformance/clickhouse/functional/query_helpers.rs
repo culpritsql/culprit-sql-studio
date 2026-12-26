@@ -1,6 +1,7 @@
 use super::*;
 use culprit_protocol::DiagnosticLifecycle;
 
+use crate::adapter_conformance::store_conformance::{assert_the_read_begins_with_the_worst, worst_first};
 use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
 async fn count(server: &Server, call: &str) -> u64 {
     server.values(format!("SELECT count() AS n FROM {call}"), BTreeMap::new(), &[("n", "UInt64")]).await[0][0]
@@ -14,6 +15,25 @@ async fn assert_first_unavailable(server: &Server, label: &str, asof: i64) {
     let state =
         server.values(query, BTreeMap::new(), &[("State", "String"), ("UnavailableFirstObservations", "UInt64")]).await;
     assert_eq!(state, vec![vec![json!("first-observation-unavailable"), json!(1)]]);
+}
+/// One question gives incidents and findings alike, with their whole rows: the kind, the case, the state of the row, how
+/// many there are in all, whether it goes on, and whether it has a title.
+async fn answers(server: &Server, label: &str, until: i64) -> Vec<Vec<Value>> {
+    let call = format!(
+        "FriendlySmokeAnswers(resource='{label}',window_from=toDateTime64('2019-01-01',9,'UTC'),window_until=fromUnixTimestamp64Nano({until}))"
+    );
+    let query = format!(
+        "SELECT Kind,CaseId,State,toUInt64(Cases) AS Cases,IsOpen,toBool(notEmpty(ifNull(Title,''))) AS Titled FROM {call} ORDER BY Rank"
+    );
+    let columns = [
+        ("Kind", "String"),
+        ("CaseId", "String"),
+        ("State", "String"),
+        ("Cases", "UInt64"),
+        ("IsOpen", "Bool"),
+        ("Titled", "Bool"),
+    ];
+    server.values(query, BTreeMap::new(), &columns).await
 }
 pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
@@ -45,6 +65,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
             analyzer: output.description.analyzer.clone(),
             rules_version: output.description.rules_version.clone(),
             history_from: "2019-01-01T00:00:00Z".into(),
+            regression_checks: culprit_core::analysis::regression_checks(),
         },
         &first.range.manifest().contract,
         first.range.store_id(),
@@ -57,7 +78,13 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(count(server, &format!("FriendlySmokeIncidentsDuring(resource='{label}',window_from=fromUnixTimestamp64Nano({from}),window_until=fromUnixTimestamp64Nano({until}))")).await, 0,
         "a convenience wrapper cannot expose an unpublished Gold row or resource label");
     assert_eq!(count(server, &format!("FriendlySmokeResources(asof=fromUnixTimestamp64Nano({after}))")).await, 0);
+    assert!(answers(server, &label, after).await.is_empty(), "nothing is told before it is published");
     first.publish().await;
+    assert_eq!((output.incidents.len(), output.findings.len()), (1, 1));
+    assert_eq!(json!(answers(server, &label, after).await), json!(worst_first(&output)));
+    let indexes = Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexes::new(first.indexes.clone()));
+    let reader = culprit_store_clickhouse::evidence::new(server.client.clone(), indexes).unwrap();
+    assert_the_read_begins_with_the_worst(&reader, &first.range, &output).await;
     let window = format!(
         "resource='{label}',window_from=fromUnixTimestamp64Nano({from}),window_until=fromUnixTimestamp64Nano({until})"
     );
@@ -98,7 +125,10 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(unknown, vec![vec![json!("unknown-label"), json!(false)]]);
     let new_call = format!("FriendlySmokeNewIncidents({args})");
     assert_eq!(count(server, &new_call).await, 1);
-    for family in ["Findings", "Changes"] {
+    let since = output.incidents[0].entry.first_seen_at.datetime().timestamp_nanos_opt().unwrap();
+    let goes_on_since = format!("{new_call} WHERE SeenFrom=fromUnixTimestamp64Nano({since})");
+    assert_eq!(count(server, &goes_on_since).await, 1);
+    for family in ["Findings", "FindingHistory", "Warnings", "Changes"] {
         assert_eq!(count(server,&format!("FriendlySmoke{family}(resource='{label}',from=toDateTime64('2019-01-01',9,'UTC'),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after}))")).await,1);
     }
     let names = server
@@ -177,6 +207,9 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         1
     );
 
+    let told = answers(server, &label, after).await;
+    let incident = told.iter().find(|row| row[0] == "incident").unwrap();
+    assert_eq!(incident[2..5], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
     assert_eq!(count(server, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 0);
     assert_eq!(count(server, &format!("FriendlySmokeIncidentsDuring({window}) WHERE Lifecycle='resolved'")).await, 1);
     let broad = format!(
@@ -239,4 +272,5 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(count(server,&format!("FriendlySmokeIncidents(resource='{reference_label}',from=toDateTime64('2019-01-01',9,'UTC'),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after})) WHERE Lifecycle='active' AND Revision=toDecimal128(2,0)")).await,1);
     assert_eq!(count(server,&format!("FriendlySmokeNewIncidents(resource='{reference_label}',from=fromUnixTimestamp64Nano({from}),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({after}))")).await,0,"conflicting first receipts cannot be collapsed into a known onset");
     assert_first_unavailable(server, &reference_label, after).await;
+    super::analyses::assert_shown_once(server, catalog, &output.description).await;
 }

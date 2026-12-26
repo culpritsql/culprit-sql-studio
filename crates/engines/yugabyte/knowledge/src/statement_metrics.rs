@@ -1,8 +1,10 @@
 //! Native statement instrumentation shared by grouped scans and node-local counter captures.
 use crate::{retries::StatementRetryCounts, row::Columns, statements};
 use culprit_model::{
-    MeasurementScope, NativeQueryIdentity, Result, SharedResourceIdentity,
-    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+    GrammarProfile, MeasurementScope, NativeQueryIdentity, Result, SharedResourceIdentity,
+    own_facts::ShareOwn,
+    redact::public,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
 };
 use culprit_protocol::NativeRow;
 use serde::{Deserialize, Serialize};
@@ -179,7 +181,65 @@ pub struct DocdbStatementMetrics {
     pub prevs: Option<f64>,
 }
 
+/// Counts and times.
+impl ShareOwn for DocdbStatementMetrics {
+    fn share(&mut self, _: &GrammarProfile) {
+        let Self {
+            read_requests,
+            write_requests,
+            read_operations,
+            write_operations,
+            rows_scanned,
+            rows_returned,
+            read_ms,
+            write_ms,
+            wait_ms,
+            catalog_ms,
+            retries,
+            conflict_retries,
+            read_restarts,
+            obsolete_rows_scanned,
+            seeks,
+            nexts,
+            prevs,
+        } = self;
+        public((read_requests, write_requests, read_operations, write_operations, rows_scanned, rows_returned));
+        public((read_ms, write_ms, wait_ms, catalog_ms, retries, conflict_retries, read_restarts));
+        public((obsolete_rows_scanned, seeks, nexts, prevs));
+    }
+}
+
 impl DocdbStatementMetrics {
+    /// `None` if the node counted none of it for this statement.
+    pub(crate) fn from_totals(totals: &[StatementCounter]) -> Option<Self> {
+        let total = |metric: Metric| {
+            let key = metric.point_key();
+            totals.iter().find(|counter| counter.key == key).map(|counter| &counter.total)
+        };
+        let number = |metric: Metric| total(metric)?.exact_real();
+        let count = |metric: Metric| total(metric)?.integer().map(culprit_model::Counter::new);
+        let metrics = Self {
+            read_requests: number(READ_RPCS),
+            write_requests: number(WRITE_RPCS),
+            read_operations: number(READ_OPS),
+            write_operations: number(WRITE_OPS),
+            rows_scanned: number(SCANNED),
+            rows_returned: number(RETURNED),
+            read_ms: number(READ_TIME),
+            write_ms: number(WRITE_TIME),
+            wait_ms: number(WAIT),
+            catalog_ms: number(CATALOG_WAIT),
+            retries: count(RETRIES),
+            conflict_retries: count(CONFLICTS),
+            read_restarts: count(RESTARTS),
+            obsolete_rows_scanned: number(OBSOLETE),
+            seeks: number(SEEKS),
+            nexts: number(NEXTS),
+            prevs: number(PREVS),
+        };
+        (metrics != Self::default()).then_some(metrics)
+    }
+
     pub fn query_retries(
         &self,
         query_id: &str,

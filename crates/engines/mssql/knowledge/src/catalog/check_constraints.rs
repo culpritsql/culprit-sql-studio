@@ -1,5 +1,5 @@
 //! CHECK definitions retain native trust and disablement flags, independent of rendered findings.
-use crate::row::{NativeRow, boolean, integer, invalid_data, text};
+use crate::row::{NativeRow, boolean, invalid_data, text};
 use culprit_model::Result;
 use culprit_model::catalog::CatalogExpression;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -47,7 +47,7 @@ impl MssqlCheckConstraint {
         limit: usize,
         grammar: &culprit_model::GrammarProfile,
     ) -> Result<MssqlCheckConstraint> {
-        let narrow = |field| crate::row::narrow(integer(row, field)?);
+        let narrow = |field| crate::row::code(row, field);
         let constraint = MssqlCheckConstraint {
             identity: super::object_identity(row, "object_id", "created_without_offset")?,
             schema: text(row, "constraint_schema")?,

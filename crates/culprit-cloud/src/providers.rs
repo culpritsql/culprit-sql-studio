@@ -47,8 +47,8 @@ impl MetricsProvider for AzureCloud {
             metrics::Target::AzureSql { server, database } => {
                 metrics::azure::resolve_azure_sql(self, server, database).await?
             }
-            metrics::Target::AzureFlexible { engine, server } => {
-                metrics::azure::resolve_azure_flexible(self, engine, server).await?
+            metrics::Target::AzureFlexible { service, server } => {
+                metrics::azure::resolve_azure_flexible(self, service, server).await?
             }
             _ => return Err(invalid()),
         };

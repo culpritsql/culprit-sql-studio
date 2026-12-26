@@ -44,6 +44,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::LogVolume,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::LogBytes)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.log_volume.info.title"),

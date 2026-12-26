@@ -1,9 +1,13 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
 
 use super::evidence::resolve_question;
+use super::refusals::without_answer;
+use super::round_time::{Round, RoundTime};
 use super::*;
 use crate::collector::delivery::recovery::is_unusable;
-use crate::collector::diagnostics::{check_archive_answers, read_recovery};
+use crate::collector::diagnostics::{
+    Judged, Rejected, check_archive_answers, defer_question, lose_question, read_recovery, record_investigation,
+};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusStatus;
@@ -11,12 +15,15 @@ use crate::collector::fleet::admission_state::state_failed;
 use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::scheduler::{FocusEnrollment, FocusedRuntimeState};
 use crate::collector::fleet::storage::CaptureStorage;
-use crate::collector::outbox::DiagnosticInputState;
-use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
-use culprit_model::locate_error;
-use culprit_protocol::recipes::recipe_catalog_is_valid;
-use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
-use std::{collections::BTreeSet, time::Duration};
+use crate::collector::outbox::{DiagnosticInputState, Outbox, UnusableAnswer, is_missing};
+use culprit_collector::failing::{Failed, Fate, Stage, is_its_own, rule_of};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{Error, locate_error};
+use culprit_protocol::{
+    DiagnosticCaptureRef, SourceWorkState,
+    collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const MAX_MAINTENANCE_JOBS: usize = 8;
@@ -27,6 +34,7 @@ pub(super) struct Maintenance {
     after: Option<String>,
     receipts: Option<BTreeSet<String>>,
     next_receipt_scan: Duration,
+    time: Arc<RoundTime>,
 }
 
 pub struct QueueOwners<'a, 'storage> {
@@ -46,17 +54,11 @@ impl Investigations {
         started: tokio::time::Instant,
         cancellation: &CancellationToken,
     ) -> Result<bool> {
-        self.bindings.refusals.forget_old(started.elapsed());
-        let prepared = planning::prepare(
-            backend,
-            journal,
-            storage.outbox,
-            storage.recovery,
-            &self.targets,
-            &self.bindings,
-            cancellation,
-        )
-        .await;
+        self.bindings.refusals.end_rests(started.elapsed());
+        let round = self.bindings.search_time.begin(scheduler.leaves(started.elapsed()));
+        let questions =
+            planning::Questions::new(backend, journal, storage.recovery, &self.targets, &self.bindings, &round);
+        let prepared = planning::prepare(questions, storage.outbox, cancellation).await;
         let enqueued = match prepared {
             Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
             Err(error) => Err(error),
@@ -64,23 +66,23 @@ impl Investigations {
         storage.outbox.finish_step(enqueued).await
     }
 
-    /// A wait that a poll saw can be over in seconds, and a busy fleet may have no idle round for a long time. So the
-    /// poll's own database is planned at once, until the next poll is due.
-    pub async fn follow_poll(
+    /// A wait that a poll or a follow-up saw can be over in seconds, and a busy fleet may have no idle round for a long
+    /// time. So the read's own database is planned before all others.
+    pub async fn follow_read(
         &mut self,
         mut owners: QueueOwners<'_, '_>,
         started: tokio::time::Instant,
         target: &str,
         cancellation: &CancellationToken,
     ) -> Result<()> {
-        let limit = planning::PLANNING_TIME.min(owners.scheduler.until_next_poll(started.elapsed()));
-        if limit.is_zero() || cancellation.is_cancelled() {
+        if cancellation.is_cancelled() {
             return Ok(());
         }
-        self.bindings.refusals.forget_old(started.elapsed());
-        let stopped = CancellationToken::new();
-        let work = Box::pin(self.plan_polled(&mut owners, started, target, &stopped));
-        let prepared = planning::within(limit, cancellation, &stopped, work).await;
+        self.bindings.refusals.end_rests(started.elapsed());
+        let time = &self.bindings.planning_time;
+        let round = time.begin(owners.scheduler.leaves(started.elapsed()));
+        let work = Box::pin(self.plan_database(&mut owners, started, target, &round));
+        let prepared = time.run(&round, cancellation, work).await;
         let QueueOwners { journal, storage, scheduler, .. } = owners;
         let enqueued = match prepared {
             Ok(prepared) => self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await,
@@ -89,12 +91,12 @@ impl Investigations {
         storage.outbox.finish_step(enqueued).await.map(drop)
     }
 
-    async fn plan_polled(
+    async fn plan_database(
         &self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
         target: &str,
-        cancellation: &CancellationToken,
+        round: &Round,
     ) -> Result<Vec<planning::PreparedInvestigation>> {
         let (Some(target), Some(binding)) =
             (self.targets.iter().find(|configured| configured.id == target), self.bindings.get(target))
@@ -104,24 +106,40 @@ impl Investigations {
         let outbox = &mut *owners.storage.outbox;
         let checkpoint = outbox.diagnostic_checkpoint(&binding.source.target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
         let Some(checkpoint) = checkpoint else { return Ok(Vec::new()) };
+        let records = owners.storage.outbox.records().clone();
         let mut queued = BTreeSet::new();
         for intent in owners.journal.focused_intents().await? {
-            let state = owners.scheduler.focused_state(&intent.key()?).ok_or_else(|| locate_error!(state_failed()))?;
-            // Only what still owes something stays in the checkpoint. The poll saw the others end.
-            let ended = state.job.target == target.id
-                && intent.focus.activity_participant().is_some()
-                && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id);
-            if ended && is_idle(&state) && !cancellation.is_cancelled() {
-                self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+            let key = intent.key()?;
+            let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
+            if state.status.is_completed() {
+                continue;
+            }
+            // Only what still owes something stays in the checkpoint. The poll saw the others end. A question that the
+            // server refuses, whose last try failed, or that had its one chance makes room for the next one of its incident.
+            let over = state.job.target == target.id
+                && (self.bindings.refusal(&state.job).is_some()
+                    || had_its_chance(&intent, &state)
+                    || held_back(owners.storage.outbox, &intent, &state.job)?.is_some()
+                    || intent.focus.activity_participant().is_some()
+                        && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
+            let may_go = !round.stopped.is_cancelled() && !records.waits(Stage::AskedQuestions, &key);
+            let has_left = if over && is_idle(&state) && may_go {
+                let cancelled = self.cancel_stale(owners, started, round, &intent, &state.job).await;
+                self.costs_only_itself(owners, started, &intent, cancelled).await?
+            } else {
+                false
+            };
+            if has_left {
+                round.finished_one();
             } else {
                 queued.insert(intent.episode_id);
             }
         }
         let targets = std::slice::from_ref(target);
         let recovery = owners.storage.recovery;
-        let round =
-            planning::Round::new(owners.backend, owners.journal, recovery, targets, &self.bindings, cancellation);
-        planning::after_poll(round, owners.storage.outbox, &checkpoint, &queued).await
+        let questions =
+            planning::Questions::new(owners.backend, owners.journal, recovery, targets, &self.bindings, round);
+        planning::after_read(questions, owners.storage.outbox, &checkpoint, &queued).await
     }
 
     async fn enqueue(
@@ -146,21 +164,35 @@ impl Investigations {
             {
                 continue;
             }
-            storage.outbox.pin_investigation_parent(&candidate.intent).await?;
+            debug_assert_eq!(candidate.piece, planning::saved_piece(&candidate.job.target, &candidate.intent)?);
+            if let Err(broken) = storage.outbox.pin_investigation_parent(&candidate.intent).await? {
+                let tried = planning::Tried {
+                    piece: &candidate.piece,
+                    connection: &candidate.job.connection,
+                    server: &candidate.intent.qualification.scope().target(),
+                    incident: &candidate.intent.episode_id,
+                };
+                let over = tried.failed(storage.outbox, Rejected::Rule(broken)).await?;
+                if let (Some(issue), Some(note)) = (over, &candidate.note) {
+                    note.say(storage.outbox, issue).await?;
+                }
+                continue;
+            }
             match scheduler.enqueue_focus(candidate.job, started.elapsed(), culprit_collector::clock::now())? {
                 FocusEnrollment::Enqueued(update) => {
                     let clock = journal.enqueue_focused(candidate.intent, *update).await?;
                     scheduler.persisted(clock)?;
+                    storage.outbox.records().stage_works(Stage::Questions).await?;
                     enqueued = true;
+                    if let Some(note) = &candidate.note {
+                        note.say(storage.outbox, DiagnosticAnalysisIssue::Queued).await?;
+                    }
                 }
                 FocusEnrollment::Existing { key: existing } if existing == key => {}
                 FocusEnrollment::Capacity => {
-                    crate::collector::diagnostics::defer_question(
-                        storage.outbox,
-                        &candidate.intent,
-                        DiagnosticAnalysisIssue::Capacity,
-                    )
-                    .await?;
+                    if let Some(note) = &candidate.note {
+                        note.say(storage.outbox, DiagnosticAnalysisIssue::Capacity).await?;
+                    }
                     storage.outbox.release_investigation_parent(&key).await?;
                 }
                 FocusEnrollment::Existing { .. } => {
@@ -180,23 +212,20 @@ impl Investigations {
         let mut crowded = BTreeSet::new();
         for target in &self.targets {
             let Some(binding) = self.bindings.get(&target.id) else { continue };
-            if binding.budget(backend, target)?.is_some_and(|budget| !scheduler.leaves_gap(&budget)) {
+            if binding.usable_budget(backend, target)?.is_some_and(|budget| !scheduler.leaves_gap(&budget)) {
                 crowded.insert(target.connection.clone());
             }
         }
         Ok(crowded)
     }
 
-    /// Use the complete bounded canonical inventory; a crash between pin and enrollment leaves only a safe orphan.
-    pub async fn reconcile(
-        &mut self,
-        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+    /// The questions of the journal, if the scheduler has the same ones. A crash between pin and enrollment leaves only a
+    /// safe orphan. It reads no evidence, so a start can do it before the first poll.
+    pub async fn owned_questions(
         journal: &FleetJournal,
         storage: &mut CaptureStorage<'_, NativeRange>,
-        scheduler: &mut Scheduler,
-        started: tokio::time::Instant,
-        cancellation: &CancellationToken,
-    ) -> Result<()> {
+        scheduler: &Scheduler,
+    ) -> Result<Vec<DiagnosticInvestigationIntent>> {
         let intents = journal.focused_intents().await?;
         let keys = intents.iter().map(DiagnosticInvestigationIntent::key).collect::<Result<BTreeSet<_>>>()?;
         if scheduler.focused_keys().into_iter().collect::<BTreeSet<_>>() != keys {
@@ -207,16 +236,28 @@ impl Investigations {
                 storage.outbox.release_investigation_parent(&key).await?;
             }
         }
-        // Startup reconciles local owners only. Pending parents are authenticated/pinned by selected revalidation;
-        // no cold queue may perform hundreds of recovery reads before the first fresh native baseline.
-        if cancellation.is_cancelled() || scheduler.wait_allowed(started.elapsed(), |_| false) < planning::PLANNING_TIME
-        {
+        Ok(intents)
+    }
+
+    /// Clears away what answered questions leave behind, and questions that nobody needs any more.
+    pub async fn reconcile(
+        &mut self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        journal: &FleetJournal,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        scheduler: &mut Scheduler,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let intents = Self::owned_questions(journal, storage, scheduler).await?;
+        if cancellation.is_cancelled() {
             return Ok(());
         }
-        let stopped = CancellationToken::new();
+        let time = self.maintenance.time.clone();
+        let round = time.begin(scheduler.leaves(started.elapsed()));
         let mut owners = QueueOwners { backend, journal, storage, scheduler };
-        let work = Box::pin(self.maintain(&mut owners, started, &stopped, intents));
-        let maintained = planning::within(planning::PLANNING_TIME, cancellation, &stopped, work).await;
+        let work = Box::pin(self.maintain(&mut owners, started, &round, intents));
+        let maintained = time.run(&round, cancellation, work).await;
         owners.storage.outbox.finish_step(maintained).await
     }
 
@@ -224,9 +265,12 @@ impl Investigations {
         &mut self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CancellationToken,
+        round: &Round,
         mut intents: Vec<DiagnosticInvestigationIntent>,
     ) -> Result<()> {
+        let cancellation = &round.stopped;
+        let records = owners.storage.outbox.records().clone();
+        intents.retain(|intent| !intent.key().is_ok_and(|key| records.waits(Stage::AskedQuestions, &key)));
         if let Some(after) = &self.maintenance.after {
             let split = intents.partition_point(|intent| intent.key().is_ok_and(|key| key <= *after));
             intents.rotate_left(split);
@@ -235,32 +279,19 @@ impl Investigations {
             if cancellation.is_cancelled() {
                 return Ok(());
             }
-            let key = intent.key()?;
-            // A slow/missing artifact cannot monopolize every later metadata pass.
-            self.maintenance.after = Some(key.clone());
-            let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
-            if !crate::collector::fleet::schedule::matches_intent(&state.job, &intent) {
-                return Err(locate_error!(state_failed()));
-            }
-            if let FocusStatus::Completed { result } = &state.status {
-                if self.result_consumed(owners.storage, &intent, result, cancellation).await? {
-                    let update =
-                        owners.scheduler.retire_focused(&key, started.elapsed(), culprit_collector::clock::now())?;
-                    owners.scheduler.persisted(owners.journal.retire_focused(update).await?)?;
-                    owners.storage.outbox.release_investigation_parent(&key).await?;
+            // A missing artifact cannot monopolize every later metadata pass.
+            let before = self.maintenance.after.replace(intent.key()?);
+            let maintained = self.maintain_one(owners, started, round, &intent).await;
+            self.costs_only_itself(owners, started, &intent, maintained).await?;
+            if cancellation.is_cancelled() {
+                // The next round begins with it and has more time. Behind a quick one it would never have enough. For the
+                // archive no round waits longer, so there the others go first.
+                if !round.gave_the_archive_up() {
+                    self.maintenance.after = before;
                 }
-            } else if state.status == FocusStatus::Pending
-                && matches!(intent.focus, DiagnosticFocus::SourceRead { .. })
-                && matches!(state.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
-                && self.reconcile_source_read(owners, started, cancellation, &intent).await?
-            {
-                continue;
-            } else if is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
-                self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+                return Ok(());
             }
-        }
-        if cancellation.is_cancelled() {
-            return Ok(());
+            round.finished_one();
         }
         for family in owners.scheduler.focused_family_keys() {
             if cancellation.is_cancelled() {
@@ -276,17 +307,90 @@ impl Investigations {
         self.prune_receipts(owners.journal, owners.storage.outbox, started.elapsed(), cancellation).await
     }
 
+    async fn maintain_one(
+        &self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        round: &Round,
+        intent: &DiagnosticInvestigationIntent,
+    ) -> Judged<()> {
+        let key = intent.key()?;
+        let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
+        if !crate::collector::fleet::schedule::matches_intent(&state.job, intent) {
+            return Err(locate_error!(state_failed()).into());
+        }
+        if let FocusStatus::Completed { result } = &state.status {
+            let unused = match self.use_of(owners.storage, intent, &state.job, result, round).await? {
+                Use::Unknown => return Ok(()),
+                Use::Over => {
+                    was_answered(owners.storage.outbox, intent, &state.job).await?;
+                    came_too_late(owners.storage.outbox, intent).await?
+                }
+                Use::Impossible(issue) => Some(issue),
+            };
+            retire(owners, started, &key, unused).await?;
+            return Ok(());
+        }
+        let has_result = state.status == FocusStatus::Pending
+            && matches!(intent.focus, DiagnosticFocus::SourceRead { .. })
+            && matches!(state.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
+            && self.reconcile_source_read(owners, started, round, intent, &state.job).await?;
+        if !has_result && is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
+            self.cancel_stale(owners, started, round, intent, &state.job).await?;
+        }
+        Ok(())
+    }
+
+    /// A question that fails for a reason nobody planned for rests while the others go on, and then this is false. After its
+    /// last try it leaves the queue, and its incident says why. One that breaks a rule itself has only that try.
+    async fn costs_only_itself(
+        &self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        intent: &DiagnosticInvestigationIntent,
+        result: Judged<()>,
+    ) -> Result<bool> {
+        let key = intent.key()?;
+        let records = owners.storage.outbox.records().clone();
+        let (error, breaks_a_rule) = match result {
+            Ok(()) => {
+                records.went_well(Stage::AskedQuestions, &key).await?;
+                return Ok(true);
+            }
+            Err(Rejected::Rule(error)) => (error, true),
+            Err(Rejected::Failed(error)) if is_its_own(&error) => (error, false),
+            Err(Rejected::Failed(error)) => return Err(error),
+        };
+        let state = owners.scheduler.focused_state(&key);
+        if let Some(state) = state.as_ref().filter(|_| breaks_a_rule) {
+            lose(owners.storage.outbox, intent, &state.job, &error);
+        }
+        let connection = state.as_ref().map(|state| state.job.connection.as_str());
+        let (is_final, is_own_fault) = (breaks_a_rule, breaks_a_rule);
+        let failed = Failed { connection, is_final, is_own_fault, ..Failed::new(Stage::AskedQuestions, &key) };
+        if let Fate::GivenUp { failures } = records.failed(failed, &error).await?
+            && let Some(state) = &state
+        {
+            let issue = DiagnosticAnalysisIssue::GivenUp { rule: rule_of(&error), tries: failures };
+            give_up(owners, started, intent, state, issue).await?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     async fn reconcile_source_read(
         &self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CancellationToken,
+        round: &Round,
         intent: &DiagnosticInvestigationIntent,
+        job: &FocusedJob,
     ) -> Result<bool> {
         let Some(result) = owners.storage.outbox.consumed_source_read_result(intent).await? else {
             return Ok(false);
         };
-        if !self.result_consumed(owners.storage, intent, &result, cancellation).await? {
+        let used = self.use_of(owners.storage, intent, job, &result, round).await?;
+        if matches!(used, Use::Unknown) {
             return Ok(false);
         }
         let key = intent.key()?;
@@ -297,6 +401,10 @@ impl Investigations {
             culprit_collector::clock::now(),
         )?;
         owners.scheduler.persisted(owners.journal.update_scheduler(update).await?)?;
+        match used {
+            Use::Impossible(issue) => retire(owners, started, &key, Some(issue)).await?,
+            _ => was_answered(owners.storage.outbox, intent, job).await?,
+        }
         Ok(true)
     }
 
@@ -304,19 +412,18 @@ impl Investigations {
         &self,
         owners: &mut QueueOwners<'_, '_>,
         started: tokio::time::Instant,
-        cancellation: &CancellationToken,
+        round: &Round,
         intent: &DiagnosticInvestigationIntent,
-        job: &crate::collector::fleet::admission_state::FocusedJob,
-    ) -> Result<()> {
+        job: &FocusedJob,
+    ) -> Judged<()> {
         let storage = &mut *owners.storage;
         let Some((source, row)) =
-            resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, cancellation).await?
+            resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, round).await?
         else {
             return Ok(());
         };
-        if !intent.matches_parent_record(&source, &row) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
+        // One that isn't about its record or its incident any more can't be answered.
+        check_record(intent, &source, &row).map_err(Rejected::Rule)?;
         let current = owners
             .storage
             .outbox
@@ -327,36 +434,45 @@ impl Investigations {
         };
         let episode = checkpoint.episodes.iter().find(|episode| episode.id == intent.episode_id);
         if episode.is_some_and(|episode| !episode.matches_focus(&intent.focus)) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            let broken = locate_error!(DeliveryProblem::Integrity.error(), "investigation.question.other_incident");
+            return Err(Rejected::Rule(broken));
         }
         let owed = episode.filter(|episode| episode.needs_question(&intent.focus));
-        let issue = match owed {
-            None if episode.is_none() && intent.focus.activity_participant().is_some() => {
+        let issue = match (held_back(owners.storage.outbox, intent, job)?, owed) {
+            (Some(issue), _) => issue,
+            (None, None) if episode.is_none() && intent.focus.activity_participant().is_some() => {
                 DiagnosticAnalysisIssue::NativeContextGone
             }
-            None => DiagnosticAnalysisIssue::PolicyChanged,
-            Some(episode) => {
-                let Some(issue) = self.metadata_issue(owners.backend, job, intent, episode)? else {
-                    return Ok(());
-                };
-                issue
+            (None, None) => DiagnosticAnalysisIssue::PolicyChanged,
+            (None, Some(episode)) => {
+                match self.metadata_issue(owners.backend, owners.storage.outbox, job, intent, episode)? {
+                    Some(issue) => issue,
+                    None if owners
+                        .scheduler
+                        .focused_state(&job.key)
+                        .is_some_and(|state| had_its_chance(intent, &state)) =>
+                    {
+                        DiagnosticAnalysisIssue::EvidenceUnavailable
+                    }
+                    None => return Ok(()),
+                }
             }
         };
-        if cancellation.is_cancelled() {
+        if round.stopped.is_cancelled() {
             return Ok(());
         }
         if owed.is_some() {
-            crate::collector::diagnostics::defer_question(owners.storage.outbox, intent, issue.clone()).await?;
+            defer_question(owners.storage.outbox, intent, issue.clone()).await?;
         }
-        let update = owners.scheduler.cancel_focused(&job.key, started.elapsed(), culprit_collector::clock::now())?;
-        owners.scheduler.persisted(owners.journal.cancel_focused(update, issue).await?)?;
-        owners.storage.outbox.release_investigation_parent(&job.key).await
+        cancel(owners, started, &job.key, issue).await?;
+        Ok(())
     }
 
     fn metadata_issue(
         &self,
         backend: &dyn FleetBackend<BuiltinCaptureFiles>,
-        job: &crate::collector::fleet::admission_state::FocusedJob,
+        outbox: &Outbox,
+        job: &FocusedJob,
         intent: &DiagnosticInvestigationIntent,
         episode: &DiagnosticEpisode,
     ) -> Result<Option<DiagnosticAnalysisIssue>> {
@@ -373,11 +489,14 @@ impl Investigations {
         if revision != binding.revision {
             return Ok(Some(DiagnosticAnalysisIssue::SourceChanged));
         }
+        if let Some(issue) = self.bindings.refusal(job) {
+            return Ok(Some(issue.clone()));
+        }
         let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {
             return Ok(Some(DiagnosticAnalysisIssue::Unsupported));
         };
-        if !recipe_catalog_is_valid(&catalog) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        if let Err(broken) = planning::check_catalog(&catalog) {
+            return Ok(Some(lose(outbox, intent, job, &broken)));
         }
         let Some(recipe) = catalog.iter().find(|recipe| {
             recipe.id == intent.qualification.recipe_id() && recipe.version == intent.qualification.recipe_version()
@@ -390,7 +509,7 @@ impl Investigations {
         let Some(component) = component else {
             return Ok(Some(DiagnosticAnalysisIssue::CostUnqualified));
         };
-        let budget = binding.budget(backend, target)?;
+        let budget = binding.usable_budget(backend, target)?;
         Ok(budget
             .as_ref()
             .is_none_or(|budget| !intent.matches_admission(episode, recipe, &component, budget))
@@ -400,7 +519,7 @@ impl Investigations {
     async fn prune_receipts(
         &mut self,
         journal: &FleetJournal,
-        outbox: &mut crate::collector::outbox::Outbox,
+        outbox: &mut Outbox,
         now: Duration,
         cancellation: &CancellationToken,
     ) -> Result<()> {
@@ -441,52 +560,54 @@ impl Investigations {
         Ok(())
     }
 
-    async fn result_consumed(
+    /// What became of the result of a question. If nobody can use it, this try is counted here.
+    async fn use_of(
         &self,
         storage: &mut CaptureStorage<'_, NativeRange>,
         intent: &DiagnosticInvestigationIntent,
+        job: &FocusedJob,
         result: &DiagnosticCaptureRef,
-        cancellation: &CancellationToken,
-    ) -> Result<bool> {
-        if cancellation.is_cancelled() {
-            return Ok(false);
+        round: &Round,
+    ) -> Result<Use> {
+        if round.stopped.is_cancelled() {
+            return Ok(Use::Unknown);
         }
-        let locally_consumed =
-            match storage.outbox.diagnostic_input_state(result, DIAGNOSTIC_CONTROLLER_VERSION).await? {
-                DiagnosticInputState::Pending => return Ok(false),
-                state @ (DiagnosticInputState::Consumed | DiagnosticInputState::EvidenceOnly) => {
-                    let authenticated = async {
-                        let input = storage
-                            .outbox
-                            .diagnostic_input(&result.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-                            .await?;
-                        let manifest = storage.outbox.verify(&result.capture.observation_id).await?;
-                        if input.parent != *result
-                            || !result_matches_intent(&input.source, manifest.investigation.as_ref(), intent)?
-                        {
-                            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-                        }
-                        Ok(())
-                    }
-                    .await;
-                    match authenticated {
-                        Ok(()) => state == DiagnosticInputState::Consumed,
-                        // Archive acknowledgement may evict raw bytes before compacting their consumption row.
-                        // Only actual absence may use the configured archive; a corrupt local artifact still fails.
-                        Err(error)
-                            if storage.recovery.is_some()
-                                && error.detail
-                                    == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
-                        {
-                            false
-                        }
-                        Err(error) => return Err(error),
-                    }
+        let known = |is_over: bool| if is_over { Use::Over } else { Use::Unknown };
+        if let Some(unusable) = storage.outbox.unusable_answer(&result.capture.observation_id).await? {
+            return unusable_answer(storage.outbox, intent, job, result, unusable).await.map(Use::Impossible);
+        }
+        let state = storage.outbox.diagnostic_input_state(result, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+        if state == DiagnosticInputState::Consumed
+            && storage.outbox.is_quarantined(&result.capture.observation_id).await?
+        {
+            return Ok(Use::Over);
+        }
+        let locally_consumed = match state {
+            DiagnosticInputState::Pending => return Ok(Use::Unknown),
+            state @ (DiagnosticInputState::Consumed | DiagnosticInputState::EvidenceOnly) => {
+                let authenticated = async {
+                    let input = storage
+                        .outbox
+                        .diagnostic_input(&result.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
+                        .await?;
+                    let manifest = storage.outbox.verify(&result.capture.observation_id).await?;
+                    let is_answer = input.parent == *result
+                        && result_matches_intent(&input.source, manifest.investigation.as_ref(), intent)?;
+                    Ok::<_, Error>(is_answer)
                 }
-                DiagnosticInputState::Missing => false,
-            };
+                .await;
+                match authenticated {
+                    Ok(true) => state == DiagnosticInputState::Consumed,
+                    Ok(false) => return other_answer(storage.outbox, intent, job).await.map(Use::Impossible),
+                    // Archive acknowledgement may evict raw bytes before compacting their consumption row.
+                    Err(error) if storage.recovery.is_some() && is_missing(&error) => false,
+                    Err(error) => return Err(error),
+                }
+            }
+            DiagnosticInputState::Missing => false,
+        };
         let Some(recovery) = storage.recovery else {
-            return Ok(locally_consumed);
+            return Ok(known(locally_consumed));
         };
         if storage.outbox.recovery_store_id() != Some(recovery.id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
@@ -497,7 +618,7 @@ impl Investigations {
             if culprit_evidence::delivery::heads::capture_reference(&manifest)? != *result
                 || !result_matches_intent(&manifest.source, manifest.investigation.as_ref(), intent)?
             {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+                return Ok(None);
             }
             let recovered =
                 crate::collector::delivery::diagnostic_recovery::load_diagnostic_input(recovery, &manifest.range_id)
@@ -513,15 +634,225 @@ impl Investigations {
             {
                 return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
-            recovery.diagnostic_input_pending(result, DIAGNOSTIC_CONTROLLER_VERSION).await.map(|pending| !pending)
+            recovery.diagnostic_input_pending(result, DIAGNOSTIC_CONTROLLER_VERSION).await.map(|pending| Some(!pending))
         };
-        match read_recovery(read, cancellation).await {
+        match read_recovery(read, round).await {
             // Without the archived result nothing can tell whether it was used, and nobody can use it any more.
-            Err(error) if is_unusable(&error) && error.detail != DeliveryProblem::NotReady.error().detail => Ok(true),
-            Err(error) if super::evidence::evidence_unavailable(&error) => Ok(false),
-            recovered => Ok(recovered?.unwrap_or(false)),
+            Err(error) if is_unusable(&error) && error.detail != DeliveryProblem::NotReady.error().detail => {
+                Ok(Use::Over)
+            }
+            Err(error) if super::evidence::evidence_unavailable(&error) => Ok(Use::Unknown),
+            recovered => match recovered? {
+                Some(Some(is_consumed)) => Ok(known(is_consumed)),
+                Some(None) => other_answer(storage.outbox, intent, job).await.map(Use::Impossible),
+                None => Ok(Use::Unknown),
+            },
         }
     }
+}
+
+/// What became of the result of a question.
+enum Use {
+    /// Its diagnosis is still to come, or nobody can tell now.
+    Unknown,
+    /// Nobody needs the question any more, because its result was used.
+    Over,
+    /// Nobody can use it, so the question is still open or was given up. Its incident says so.
+    Impossible(DiagnosticAnalysisIssue),
+}
+
+/// The tasks that waited when the request was found are gone by a second try, and the general question of the same
+/// request can't start before this one is over.
+fn had_its_chance(intent: &DiagnosticInvestigationIntent, state: &FocusedRuntimeState) -> bool {
+    intent.focus.population_participant().is_some()
+        && state.status == FocusStatus::Pending
+        && state.source_work == SourceWorkState::Quiescent
+}
+
+/// A question is only about the record that raised it.
+pub(super) fn check_record(
+    intent: &DiagnosticInvestigationIntent,
+    source: &CollectionDescription,
+    row: &ExportedRecord,
+) -> Result<()> {
+    if intent.matches_parent_record(source, row) {
+        return Ok(());
+    }
+    Err(locate_error!(DeliveryProblem::Integrity.error(), "investigation.question.other_record"))
+}
+
+/// Its answer was used, so what went wrong on the way to it doesn't count any more.
+async fn was_answered(outbox: &Outbox, intent: &DiagnosticInvestigationIntent, job: &FocusedJob) -> Result<()> {
+    outbox.records().went_well(Stage::Questions, &planning::saved_piece(&job.target, intent)?).await
+}
+
+/// A page that many wait for is still waited for when one read about it came too late, and work that runs too long comes
+/// back. The journal keeps such a question open, so that it is asked again when its incident raises it. Without the
+/// incident nobody does.
+async fn came_too_late(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+) -> Result<Option<DiagnosticAnalysisIssue>> {
+    // A shared question has a wider target than the incident that raised it.
+    let Some(asked_about) = intent.focus.activity_participant() else { return Ok(None) };
+    let checkpoint = outbox.diagnostic_checkpoint(&asked_about.target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    let incidents = checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
+    let mut own = incidents.filter(|incident| incident.id == intent.episode_id);
+    let is_open = own.any(DiagnosticEpisode::may_ask_again);
+    Ok(is_open.then_some(DiagnosticAnalysisIssue::NativeContextGone))
+}
+
+/// This question breaks a rule. Returns what its incident says about it.
+fn lose(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+    broken: &Error,
+) -> DiagnosticAnalysisIssue {
+    let server = intent.qualification.scope().target();
+    lose_question(outbox, &job.connection, &server, &intent.episode_id, broken)
+}
+
+/// This try of a question brought nothing because of a broken rule, and nothing was wrong with the server. So it counts
+/// like any other failed try. Returns what its incident says until the next one, or after the last. A question that has
+/// only one chance ends with it.
+async fn count_try(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+    broken: &Error,
+) -> Result<DiagnosticAnalysisIssue> {
+    if intent.focus.population_participant().is_some() {
+        return Ok(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    }
+    let (piece, server) = (planning::saved_piece(&job.target, intent)?, intent.qualification.scope().target());
+    let (connection, incident) = (&job.connection, &intent.episode_id);
+    let tried = planning::Tried { piece: &piece, connection, server: &server, incident };
+    let given_up = tried.counts(outbox, broken, true).await?;
+    Ok(given_up.unwrap_or_else(|| DiagnosticAnalysisIssue::NotPlanned { rule: Some(rule_of(broken)) }))
+}
+
+/// The same for a rule that is counted nowhere yet.
+pub(super) async fn lose_try(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+    broken: &Error,
+) -> Result<DiagnosticAnalysisIssue> {
+    lose(outbox, intent, job, broken);
+    count_try(outbox, intent, job, broken).await
+}
+
+/// What the incident of a question in the queue says while its next try has to wait, or because there is none.
+pub(super) fn held_back(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+) -> Result<Option<DiagnosticAnalysisIssue>> {
+    let piece = outbox.records().held_back(Stage::Questions, &planning::saved_piece(&job.target, intent)?);
+    Ok(piece.map(|piece| {
+        if piece.given_up {
+            DiagnosticAnalysisIssue::GivenUp { rule: piece.rule, tries: piece.failures }
+        } else {
+            DiagnosticAnalysisIssue::NotPlanned { rule: Some(piece.rule) }
+        }
+    }))
+}
+
+/// Counts the try and says in the incident that its answer can't be used. Returns what it says.
+async fn unusable_answer(
+    outbox: &mut Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+    result: &DiagnosticCaptureRef,
+    unusable: UnusableAnswer,
+) -> Result<DiagnosticAnalysisIssue> {
+    let (UnusableAnswer::Damaged(broken) | UnusableAnswer::Misfit(broken)) = &unusable;
+    let issue = count_try(outbox, intent, job, broken).await?;
+    match unusable {
+        UnusableAnswer::Damaged(_) => {
+            // The receipt names the capture and says nothing about its content.
+            let attempt = DiagnosticAttemptReceipt { capture: result.capture.clone(), manifest_sha256: None };
+            leave_unanswered(outbox, intent, Some(attempt), SourceWorkState::Quiescent, &issue).await?;
+        }
+        UnusableAnswer::Misfit(_) if issue.outlasts_polls() => {
+            defer_question(outbox, intent, issue.clone()).await?;
+        }
+        UnusableAnswer::Misfit(_) => {}
+    }
+    Ok(issue)
+}
+
+/// The same when the journal has the answer to something else as the result, so nobody knows what became of the read.
+async fn other_answer(
+    outbox: &mut Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+) -> Result<DiagnosticAnalysisIssue> {
+    let broken = locate_error!(DeliveryProblem::Integrity.error(), "investigation.result.other_question");
+    let issue = lose_try(outbox, intent, job, &broken).await?;
+    leave_unanswered(outbox, intent, None, SourceWorkState::Unconfirmed, &issue).await?;
+    Ok(issue)
+}
+
+async fn leave_unanswered(
+    outbox: &mut Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    attempt: Option<DiagnosticAttemptReceipt>,
+    source_work: SourceWorkState,
+    issue: &DiagnosticAnalysisIssue,
+) -> Result<()> {
+    let event = intent.record_attempt(attempt, source_work, without_answer(issue.clone()))?;
+    record_investigation(outbox, event).await.map(drop)
+}
+
+/// `unused` is why nobody can use its result.
+async fn retire(
+    owners: &mut QueueOwners<'_, '_>,
+    started: tokio::time::Instant,
+    key: &str,
+    unused: Option<DiagnosticAnalysisIssue>,
+) -> Result<()> {
+    let update = owners.scheduler.retire_focused(key, started.elapsed(), culprit_collector::clock::now())?;
+    let clock = match unused {
+        None => owners.journal.retire_focused(update).await?,
+        Some(issue) => owners.journal.cancel_focused(update, issue).await?,
+    };
+    owners.scheduler.persisted(clock)?;
+    owners.storage.outbox.release_investigation_parent(key).await
+}
+
+async fn cancel(
+    owners: &mut QueueOwners<'_, '_>,
+    started: tokio::time::Instant,
+    key: &str,
+    issue: DiagnosticAnalysisIssue,
+) -> Result<()> {
+    let update = owners.scheduler.cancel_focused(key, started.elapsed(), culprit_collector::clock::now())?;
+    owners.scheduler.persisted(owners.journal.cancel_focused(update, issue).await?)?;
+    owners.storage.outbox.release_investigation_parent(key).await
+}
+
+/// A read that may still run keeps its place until it has ended.
+async fn give_up(
+    owners: &mut QueueOwners<'_, '_>,
+    started: tokio::time::Instant,
+    intent: &DiagnosticInvestigationIntent,
+    state: &FocusedRuntimeState,
+    issue: DiagnosticAnalysisIssue,
+) -> Result<()> {
+    if matches!(state.status, FocusStatus::Completed { .. }) {
+        return retire(owners, started, &state.job.key, None).await;
+    }
+    if !is_idle(state) {
+        return Ok(());
+    }
+    // What is wrong with the question may be its incident. Then only the receipt has the reason.
+    match defer_question(owners.storage.outbox, intent, issue.clone()).await {
+        Err(error) if !is_its_own(&error) => return Err(error),
+        _ => {}
+    }
+    cancel(owners, started, &state.job.key, issue).await
 }
 
 /// Nothing of it runs at the source, so it can be dropped.

@@ -120,7 +120,7 @@ fn settings<'s>(scan: &Scan<'s>) -> Vec<Case<'s>> {
     // Read where the server's options can be read (not Azure SQL Database). The threshold decides which plans go
     // parallel, so where nothing can (MAXDOP 1, one processor) it changes nothing.
     let ctfp = value(base, &["cost threshold for parallelism"]).and_then(|v| v.parse::<f64>().ok());
-    if ctfp.is_some_and(|v| v <= 5.0) && !serial_only(base) {
+    if ctfp.is_some_and(|v| v <= 5.0) && runs_in_parallel(base) == Some(true) {
         out.push(Case::CostThreshold);
     }
     out
@@ -142,10 +142,8 @@ fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
     let cpus = fields.pressure.as_ref().and_then(|p| p.cpus);
     let nodes = fields.pressure.as_ref().and_then(|p| p.numa_nodes).unwrap_or(1.0).max(1.0);
     let per_node = cpus.map(|c| (c / nodes).floor());
-    // Database-scoped configuration came with SQL Server 2016 (Azure SQL has it whatever version it reports); before
-    // that the cap is the server's. Where the database can have a cap, one that wasn't read may be there.
-    let scoped = fields.server.platform().is_some_and(|p| p.is_azure_sql())
-        || version_at_least(&fields.server.version, [13, 0, 0]);
+    // Without a cap for each database, it's the server's. Where the database can have one that wasn't read, it may be there.
+    let scoped = has_scoped_configuration(&fields.server);
     if server_maxdop == Some(0.0)
         && db_maxdop.map_or(!scoped, |v| v == 0.0)
         && let Some(cpus) = cpus.filter(|c| *c > 8.0)
@@ -312,13 +310,24 @@ fn words(case: &Case<'_>, wording: &Wording<'_>, workload: Option<&Workload>, pr
     }
 }
 
-/// Whether nothing in this database can run in parallel: its own MAXDOP is 1, or it defers (0) to a server MAXDOP of
-/// 1, or the server has a single processor.
-fn serial_only(base: &SnapshotBase) -> bool {
-    let db_maxdop = number(base, "MAXDOP");
-    let server_maxdop = number(base, "max degree of parallelism");
-    let cpus = base.fields().pressure.as_ref().and_then(|p| p.cpus);
-    db_maxdop == Some(1.0) || (db_maxdop.is_none_or(|d| d == 0.0) && server_maxdop == Some(1.0)) || cpus == Some(1.0)
+/// Database-scoped configuration came with SQL Server 2016. Azure SQL has it whatever version it reports.
+fn has_scoped_configuration(server: &ServerInfo) -> bool {
+    server.platform().is_some_and(|platform| platform.is_azure_sql()) || version_at_least(&server.version, [13, 0, 0])
+}
+
+/// Whether anything in this database can run in parallel. Nothing can on a single processor, under the database's own
+/// MAXDOP of 1, or where that defers (0) to a server MAXDOP of 1. None if the database can have a MAXDOP that wasn't read.
+fn runs_in_parallel(base: &SnapshotBase) -> Option<bool> {
+    let fields = base.fields();
+    if fields.pressure.as_ref().and_then(|pressure| pressure.cpus) == Some(1.0) {
+        return Some(false);
+    }
+    let maxdop = match number(base, "MAXDOP") {
+        None if has_scoped_configuration(&fields.server) => return None,
+        None | Some(0.0) => number(base, "max degree of parallelism"),
+        own => own,
+    };
+    Some(maxdop != Some(1.0))
 }
 
 /// A partial observation can prove a wait. Only qualified measurements on all eligible
@@ -339,7 +348,8 @@ impl<'s> ReadLocks<'s> {
         let mut observed = false;
         let mut qualified = true;
         for (_, query) in scan.application_queries() {
-            if !row_versioning_candidate(&query.text, query.plan.as_ref(), profile) {
+            let is_candidate = |text| row_versioning_candidate(text, query.plan.as_ref(), profile);
+            if !query.whole_text().is_some_and(is_candidate) {
                 continue;
             }
             observed = true;
@@ -630,7 +640,9 @@ culprit_check_kit::diagnose!(MssqlConfigDiagnosis);
 
 #[cfg(test)]
 mod tests {
+    use crate::catalog::settings::SettingsCatalog;
     use culprit_check_kit::test_support::ScanFixture;
+    use std::collections::BTreeSet;
 
     use super::*;
 
@@ -650,6 +662,171 @@ mod tests {
         assert!(!uncapped("16.0.1000.6", 9.0, Some("8")));
         assert!(!uncapped("13.0.0.0", 9.0, None), "its own limit wasn't read");
         assert!(uncapped("12.0.6024.0", 9.0, None), "before SQL Server 2016 there was none");
+    }
+
+    /// Whether the maximum is still unset can't be told without the number of processors. Every other setting can.
+    #[test]
+    fn without_the_processors_only_the_limit_on_them_stays_open() {
+        use culprit_check_kit::{evidence::requirements::*, settings::CONFIGURATION};
+        use culprit_model::{SourceState, check_evidence::CheckEvidence, engine_access::EngineAccess};
+        struct Declared;
+        impl EvidenceContribution<SnapshotBase> for Declared {
+            fn policy(&self) -> EvidencePolicy {
+                crate::analysis_policy::EVIDENCE_POLICY
+            }
+        }
+        use crate::sources::{PERFORMANCE_COUNTERS, PLAN_CACHE_USE, PROCESSOR_TOPOLOGY, SETTINGS, STATISTICS, TABLES};
+        let without = |unread: &culprit_model::Source| {
+            let needed = [SETTINGS, TABLES, STATISTICS, PROCESSOR_TOPOLOGY, PERFORMANCE_COUNTERS, PLAN_CACHE_USE];
+            let fixture = needed.iter().fold(crate::tests::healthy().setting("MAXDOP", "0"), |fixture, source| {
+                let state = if source == unread { SourceState::Unavailable } else { SourceState::Collected };
+                fixture.source(source.name, state)
+            });
+            let fixture = fixture.admit();
+            let access = EngineAccess::admitted(fixture.scan().engine());
+            assess_with(CONFIGURATION.requires, fixture.base(), access, &Declared, Beside::default())
+        };
+        let CheckEvidence::AllBut { findings, .. } = without(&PROCESSOR_TOPOLOGY) else {
+            panic!("the limit can't be judged")
+        };
+        assert_eq!(findings.iter().map(|finding| finding.as_str()).collect::<Vec<_>>(), ["config:maxdop"]);
+        for source in [PERFORMANCE_COUNTERS, PLAN_CACHE_USE] {
+            assert!(matches!(without(&source), CheckEvidence::Available), "{}", source.name);
+        }
+        assert!(matches!(without(&SETTINGS), CheckEvidence::Insufficient(_)));
+    }
+
+    fn bad_settings(without: Option<SettingsCatalog>) -> ScanFixture {
+        use SettingsCatalog::{Database, Scoped, Server};
+        let rows = [
+            (Database, "is_read_committed_snapshot_on", "0"),
+            (Database, "is_auto_create_stats_on", "0"),
+            (Database, "is_auto_update_stats_on", "0"),
+            (Database, "compatibility_level", "100"),
+            (Scoped, "LEGACY_CARDINALITY_ESTIMATION", "1"),
+            (Scoped, "MAXDOP", "0"),
+            (Server, "max degree of parallelism", "0"),
+            (Server, "cost threshold for parallelism", "5"),
+        ];
+        let read = rows.into_iter().filter(|(group, ..)| Some(*group) != without);
+        let fixture = crate::tests::healthy()
+            .pressure(|pressure| pressure.cpus = Some(16.0))
+            .with(|fields| fields.server.version = "16.0.1000.6".into());
+        read.fold(fixture, |fixture, (group, name, value)| {
+            fixture.with(|fields| {
+                let scope = if group == Server { "server" } else { "database" };
+                let (name, value) = (name.into(), value.into());
+                fields.settings.push(culprit_model::catalog::Setting {
+                    name,
+                    value,
+                    default_value: None,
+                    scope: scope.into(),
+                });
+            })
+        })
+    }
+
+    #[test]
+    fn a_group_of_settings_names_every_finding_that_its_rows_decide() {
+        use SettingsCatalog::{Database, Scoped, Server};
+        let found = |without| {
+            let fixture = bad_settings(without).admit();
+            let cases = settings(&fixture.scan()).into_iter().chain(health(fixture.base()));
+            cases.map(|case| evidence(case).subject_key.to_string()).collect::<BTreeSet<_>>()
+        };
+        let all = found(None);
+        assert_eq!(all.len(), 7, "{all:?}");
+        for (group, own) in [
+            (Database, subjects::OF_THE_DATABASE),
+            (Scoped, subjects::OF_THE_SCOPED_CONFIGURATION),
+            (Server, subjects::OF_THE_SERVER),
+        ] {
+            let own: BTreeSet<_> = own.iter().map(|subject| (*subject).to_owned()).collect();
+            assert_eq!(&all - &found(Some(group)), own, "{group:?}");
+        }
+    }
+
+    /// A database that allows one processor has no parallel plans, whatever the threshold is.
+    #[test]
+    fn the_cost_threshold_waits_for_a_maxdop_of_the_database_that_nobody_read() {
+        let judged = |version: &str, cpus, own: Option<&str>, server: &str| {
+            let fixture = crate::tests::healthy()
+                .setting("cost threshold for parallelism", "5")
+                .setting("max degree of parallelism", server)
+                .pressure(|pressure| pressure.cpus = cpus)
+                .with(|fields| fields.server.version = version.into());
+            let fixture = own.into_iter().fold(fixture, |fixture, own| fixture.setting("MAXDOP", own)).admit();
+            let found = settings(&fixture.scan()).iter().any(|case| matches!(case, Case::CostThreshold));
+            (runs_in_parallel(fixture.base()), found)
+        };
+        const SINCE_2016: &str = "16.0.1000.6";
+        const BEFORE: &str = "12.0.6024.0";
+        for (version, cpus, own, server, parallel) in [
+            (SINCE_2016, Some(16.0), None, "0", None),
+            (SINCE_2016, Some(16.0), None, "1", None),
+            (SINCE_2016, Some(1.0), None, "0", Some(false)),
+            (SINCE_2016, None, Some("1"), "0", Some(false)),
+            (SINCE_2016, None, Some("0"), "1", Some(false)),
+            (SINCE_2016, None, Some("0"), "0", Some(true)),
+            (SINCE_2016, None, Some("4"), "1", Some(true)),
+            (BEFORE, None, None, "0", Some(true)),
+            (BEFORE, None, None, "1", Some(false)),
+        ] {
+            let expected = (parallel, parallel == Some(true));
+            assert_eq!(judged(version, cpus, own, server), expected, "{version} {cpus:?} {own:?} {server}");
+        }
+    }
+
+    #[test]
+    fn a_group_of_settings_that_was_not_read_leaves_the_others_judged() {
+        use crate::sources::{DATABASE_SETTINGS, QUERY_STORE_SETTINGS, SCOPED_SETTINGS, SERVER_SETTINGS};
+        use culprit_check_kit::{evidence::requirements::*, settings::CONFIGURATION};
+        use culprit_model::{SourceState, check_evidence::CheckEvidence, engine_access::EngineAccess};
+        struct Declared;
+        impl EvidenceContribution<SnapshotBase> for Declared {
+            fn policy(&self) -> EvidencePolicy {
+                EvidencePolicy { declared: &[], ..crate::analysis_policy::EVIDENCE_POLICY }
+            }
+        }
+        let judged = |requires: &[Requirement<'_>], list, group: Option<&culprit_model::Source>| {
+            let fixture = bad_settings(None).source(crate::sources::SETTINGS.name, list);
+            let fixture = [DATABASE_SETTINGS, SCOPED_SETTINGS, SERVER_SETTINGS, QUERY_STORE_SETTINGS]
+                .iter()
+                .fold(fixture, |fixture, source| {
+                    let unread = group.is_some_and(|group| group == source);
+                    let state = if unread { SourceState::Unavailable } else { SourceState::Collected };
+                    fixture.source(source.name, state)
+                })
+                .admit();
+            let access = EngineAccess::admitted(fixture.scan().engine());
+            assess_with(requires, fixture.base(), access, &Declared, Beside::default())
+        };
+        let configuration = CONFIGURATION.requires;
+        for (group, open) in [
+            (DATABASE_SETTINGS, subjects::OF_THE_DATABASE),
+            (SCOPED_SETTINGS, subjects::OF_THE_SCOPED_CONFIGURATION),
+            (SERVER_SETTINGS, subjects::OF_THE_SERVER),
+            (QUERY_STORE_SETTINGS, subjects::OF_QUERY_STORE),
+        ] {
+            let evidence = judged(configuration, SourceState::Partial, Some(&group));
+            let CheckEvidence::AllBut { findings, .. } = evidence else { panic!("{}: {evidence:?}", group.name) };
+            let named: BTreeSet<_> = findings.iter().map(|finding| finding.as_str().to_owned()).collect();
+            assert_eq!(named, open.iter().map(|subject| format!("config:{subject}")).collect(), "{}", group.name);
+            // What Culprit can show of a query is a scoped configuration.
+            let plans = judged(crate::last_actual_plans::DECLARATION.requires, SourceState::Partial, Some(&group));
+            let settings_missing =
+                matches!(&plans, CheckEvidence::Insufficient(why) if why.text().contains(group.name));
+            assert_eq!(settings_missing, group == SCOPED_SETTINGS, "{}: {plans:?}", group.name);
+        }
+        // Nobody says which part is missing, or nothing was read at all.
+        for (list, group) in [(SourceState::Partial, None), (SourceState::Unavailable, Some(&SCOPED_SETTINGS))] {
+            assert!(matches!(judged(configuration, list, group), CheckEvidence::Insufficient(_)), "{list:?}");
+        }
+        // A whole list needs no word about its groups.
+        assert!(matches!(
+            judged(configuration, SourceState::Collected, Some(&SCOPED_SETTINGS)),
+            CheckEvidence::Available
+        ));
     }
 
     #[test]

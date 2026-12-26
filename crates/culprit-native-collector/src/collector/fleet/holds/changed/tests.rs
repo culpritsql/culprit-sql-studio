@@ -1,7 +1,7 @@
-use crate::collector::fleet::{FleetJournal, FleetRunner, accept_database, holds::tests::servers, test_support::*};
+use crate::collector::fleet::{FleetJournal, FleetRunner, accept_database, test_support::*};
 use culprit_collector::service::SourceNotice;
 use culprit_core::telemetry::{FleetInventory, ScheduledCollection, SnapshotDataset};
-use culprit_model::{DatabaseIdentity, ErrorDetail, error_detail::CollectionStop};
+use culprit_model::{DatabaseIdentity, Error, ErrorDetail, error_detail::CollectionStop};
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent};
 use std::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -24,7 +24,9 @@ fn kind(notice: &SourceNotice) -> (&'static str, String, Option<String>) {
         SourceNotice::Accepted(change) => {
             ("accepted", change.database.connection.clone(), change.database.found.incarnation.clone())
         }
-        SourceNotice::Wait(_) | SourceNotice::Unreadable(_) => panic!("no read was lost"),
+        SourceNotice::Wait(_) | SourceNotice::Unreadable(_) | SourceNotice::Unusable { .. } => {
+            panic!("no read was lost")
+        }
     }
 }
 
@@ -140,7 +142,7 @@ async fn a_run_with_a_fixed_amount_of_work_ends_with_the_databases_that_wait_for
     };
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
     let ended = runner.run_reporting(&CancellationToken::new(), Some(10), |_| Ok(()), |_| Ok(()), report).await;
-    let error = ended.unwrap_err();
+    let error = Error::from(ended.unwrap_err());
     assert!(matches!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::SourceChanged))));
     let state = state.display().to_string();
     for part in ["first", "fixture (loopback.invalid:1433)", "fixture (loopback.invalid:1433, new)", &state] {

@@ -72,8 +72,10 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
     };
     let mut false_job = job.clone();
     let false_receipt = false_job.job_execution.as_mut().unwrap();
-    let culprit_core::JobExecutionIdentity::TimescaleHistory(
-        culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity { run_id, .. },
+    let culprit_core::JobExecutionIdentity::Postgres(
+        culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleRunIdentity::History(
+            culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity { run_id, .. },
+        ),
     ) = &mut false_receipt.reference.native
     else {
         panic!("Timescale history receipt");
@@ -110,4 +112,26 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
         }
         assert!(read_timeline(dir.path()).is_err(), "substituted receipt with cached={cached}");
     }
+
+    // Only the job's run needs the report. What else a scan noticed stays when nobody opens it, or nobody can.
+    let dir = tempfile::tempdir().unwrap();
+    let ids: Vec<_> = (0..=MAX_BACKFILL).map(|minute| format!("20261115T11{minute:02}00.000Z")).collect();
+    let marked = |id: &str| ChangeEvent::new(EventKind::Code, EventSource::Database, id, &scan.taken_at, "changed");
+    for id in &ids {
+        std::fs::write(reports::report_path(dir.path(), id).unwrap(), "{").unwrap();
+    }
+    for id in &ids[..2] {
+        let mut kept = scan.clone();
+        kept.id.clone_from(id);
+        keep_scan(dir.path(), &kept, None, &[job.clone(), marked(id)]);
+    }
+    let (start, end) = (epoch("2026-11-15T11:00:00Z").unwrap(), epoch(&scan.taken_at).unwrap());
+    let Candidates { history, missing } =
+        read_candidates(dir.path(), start, end, None, crate::fixture_admission::fixture_roster()).unwrap();
+    assert_eq!(history.events, [marked(&ids[0]), marked(&ids[1])]);
+    assert_eq!(missing.unopened, 1);
+    assert_eq!(missing.unopened_until.as_deref(), Some("2026-11-15T11:00:00Z"));
+    assert_eq!(missing.unreadable.len(), MAX_BACKFILL);
+    assert_eq!(missing.unreadable[0].0, reports::report_path(dir.path(), &ids[1]).unwrap());
+    assert_eq!(history.unread_until, None, "the oldest scan's indexes are known");
 }

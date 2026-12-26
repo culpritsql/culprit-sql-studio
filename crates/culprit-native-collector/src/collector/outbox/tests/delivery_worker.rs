@@ -216,7 +216,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
     if let Some(committed) = committed {
         assert_eq!(store.load(first).await.unwrap(), *committed.manifest(), "the archive keeps what it has");
     }
-    (result, errors.into_inner().unwrap(), outbox.status(50, None).await.unwrap())
+    (result.map_err(Error::from), errors.into_inner().unwrap(), outbox.status(50, None).await.unwrap())
 }
 
 #[tokio::test]
@@ -290,7 +290,7 @@ async fn a_capture_that_the_archive_has_as_another_range_is_set_aside_without_a_
     result.unwrap();
     assert_eq!((status.held().quarantined, status.ready), (1, 0));
     let rules: Vec<_> = status.quarantine_rules.by_rule.keys().map(|rule| rule.as_str()).collect();
-    assert_eq!(rules, [culprit_collector::delivery::recovery::ONLY_COPY]);
+    assert_eq!(rules, [culprit_collector::quarantine::ONLY_COPY]);
 }
 
 #[tokio::test]

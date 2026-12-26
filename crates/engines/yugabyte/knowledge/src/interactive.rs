@@ -5,7 +5,10 @@ use culprit_model::{
     i18n::{Message, ReportText},
     message, t,
 };
-use culprit_protocol::{ActivityWaitOwner, NativeRow, Session, activity::LockWait};
+use culprit_protocol::{
+    ActivityWaitOwner, NativeRow, Session,
+    activity::{LockWait, MissingPart},
+};
 use std::convert::Infallible;
 pub struct YsqlSessions {
     pub taken_at: String,
@@ -14,6 +17,7 @@ pub struct YsqlSessions {
     /// Transactions that block somebody and that no session here says it runs.
     pub unresolved_owners: Vec<ActivityWaitOwner>,
     pub notes: Vec<ReportText>,
+    pub missing: Vec<MissingPart>,
     pub session_actions: Vec<culprit_model::SessionAction>,
     pub session_actions_note: Option<String>,
 }

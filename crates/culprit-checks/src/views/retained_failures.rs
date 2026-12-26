@@ -1,13 +1,21 @@
 //! Coverage and reporting shared by retained native log families.
-use culprit_check_kit::sections::{SectionTitle, failures::NativeFailureBuffer};
+use culprit_check_kit::sections::{
+    SectionTitle,
+    failures::{NativeFailureBuffer, RecordedFailure},
+};
 use culprit_model::{
-    Error, Result, SourceOutcome, format, locate_error, message,
-    plan::{ActivityClient, DefinitionPayload},
+    Engine, Error, Result, SourceOutcome,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
+    format, locate_error, message,
+    plan::DefinitionPayload,
     t,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
-    derived_diagnosis::{DerivedIncidentQuery, explanation::IncidentExplanation},
+    derived_diagnosis::{
+        explanation::IncidentExplanation,
+        participants::{DerivedParticipant, DerivedParticipants, DerivedStatement, DerivedWhen},
+    },
 };
 use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport};
 
@@ -39,60 +47,53 @@ pub fn explain<Source>(
     Ok(RetainedFailureReport::new(input, source, REPORT_TITLE.display(), summary, limitations, evidence.entries()))
 }
 
-/// Native position selects the explanation even when delivery reordered the rows.
-/// Only actions on that exact event can supply context, never a causal identity.
-pub struct FailurePoint<'a> {
-    position: u32,
-    action: Option<FailureAction<'a>>,
+/// What the incident of one failure says. Its position selects the explanation, even when delivery reordered the rows.
+pub fn incident<Source>(
+    failed: &RecordedFailure<'_>,
+    report: RetainedFailureReport<Source>,
+    owner: Engine,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation> {
+    let Some(entry) = report.entries.iter().find(|entry| entry.position == failed.position) else {
+        return Ok(IncidentExplanation::default());
+    };
+    let mut explanation =
+        IncidentExplanation::words(DerivedClaimKind::Observed, &entry.explanation, &entry.investigation, &entry.verify)
+            .with_victim(&entry.title);
+    explanation.add_limits(report.limitations);
+    if let Some(graph) = &failed.deadlock {
+        explanation.participants = crate::deadlocks::taking_part(graph, owner, receipt)?;
+    }
+    if let Some(failed) = who_failed(failed, receipt) {
+        add_failed(&mut explanation.participants, failed)?;
+    }
+    Ok(explanation)
 }
 
-struct FailureAction<'a> {
-    statement: &'a DefinitionPayload,
-    client: Option<&'a ActivityClient>,
+/// `None` if the log says neither what failed nor whose client it was.
+fn who_failed(failed: &RecordedFailure<'_>, receipt: &DiagnosticEvidenceRef) -> Option<DerivedParticipant> {
+    let client = failed.client.filter(|client| {
+        [&client.application, &client.user, &client.host].into_iter().flatten().any(|value| !value.trim().is_empty())
+    });
+    let sql = failed.statement?;
+    let has_sql = matches!(sql, DefinitionPayload::Available { text, .. } if !text.trim().is_empty());
+    (has_sql || client.is_some()).then(|| {
+        let statement = DerivedStatement::new(sql.clone());
+        DerivedParticipant::without_session(statement, DerivedWhen::Unknown, client.cloned(), receipt.clone())
+    })
 }
 
-impl<'a> FailurePoint<'a> {
-    pub fn without_context(position: u32) -> Self {
-        Self { position, action: None }
+/// The one that failed is the victim of the deadlock, if the graph names a single one. The graph has its session.
+fn add_failed(taken: &mut DerivedParticipants, failed: DerivedParticipant) -> Result<()> {
+    let mut victims = taken.entries.iter_mut().filter(|entry| entry.is(Role::Affected));
+    let (Some(victim), None) = (victims.next(), victims.next()) else { return taken.add(failed).map(drop) };
+    if victim.client.is_none() {
+        victim.client = failed.client;
     }
-
-    pub fn observed(position: u32, statement: &'a DefinitionPayload, client: Option<&'a ActivityClient>) -> Self {
-        Self { position, action: Some(FailureAction { statement, client }) }
+    if victim.statements.is_empty() {
+        victim.statements = failed.statements;
     }
-
-    pub fn incident<Source, Session, Cached>(
-        self,
-        report: RetainedFailureReport<Source>,
-        receipt: DiagnosticEvidenceRef,
-    ) -> IncidentExplanation<DerivedIncidentQuery<Session, Cached>> {
-        let Some(entry) = report.entries.iter().find(|entry| entry.position == self.position) else {
-            return IncidentExplanation::default();
-        };
-        let mut explanation =
-            IncidentExplanation::with_victim(&entry.title, &entry.explanation, &entry.investigation, &entry.verify);
-        explanation.add_limits(report.limitations);
-        if let Some(action) = self.action.and_then(FailureAction::candidate) {
-            explanation.candidates.push(DerivedIncidentQuery::from_event(
-                action.statement.clone(),
-                action.client.cloned(),
-                receipt,
-            ));
-        }
-        explanation
-    }
-}
-
-impl FailureAction<'_> {
-    fn candidate(mut self) -> Option<Self> {
-        self.client = self.client.filter(|client| {
-            [&client.application, &client.user, &client.host]
-                .into_iter()
-                .flatten()
-                .any(|value| !value.trim().is_empty())
-        });
-        let has_sql = matches!(self.statement, DefinitionPayload::Available { text, .. } if !text.trim().is_empty());
-        (has_sql || self.client.is_some()).then_some(self)
-    }
+    Ok(())
 }
 
 #[cfg(test)]

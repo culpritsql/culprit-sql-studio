@@ -49,9 +49,12 @@ pub fn member_at(address: &str, at: &str) -> Row {
     ])
 }
 pub fn actor(backend: &str, query: &str) -> Row {
+    actor_with_pid("42", backend, query)
+}
+pub fn actor_with_pid(pid: &str, backend: &str, query: &str) -> Row {
     row(&[
         ("observed_at", Some(AT)),
-        ("pid", Some("42")),
+        ("pid", Some(pid)),
         ("backend_type", Some("client backend")),
         ("backend_start", Some(backend)),
         ("query_start", Some(query)),

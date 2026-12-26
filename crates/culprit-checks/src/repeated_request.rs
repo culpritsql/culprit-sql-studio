@@ -20,6 +20,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::RepeatedRequest,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Observed(Observation::RequestCounts, &[])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.repeated_request.info.title"),

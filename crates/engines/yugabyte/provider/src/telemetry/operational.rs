@@ -45,6 +45,9 @@ impl NativePagedCapture for OperationalReader {
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.metrics()
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.io.stopped_read()
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }

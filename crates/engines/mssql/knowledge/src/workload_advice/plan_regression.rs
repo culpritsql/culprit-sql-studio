@@ -4,8 +4,8 @@ use crate::workload_advice::{QueryStorePolicy, native::ScopeManagement};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense, Verdict,
-    Wording, Words,
+    CheckDecl, DAYS_WITH_A_REPLACED_PLAN, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::requirements::{QueryMeasure, Requirement},
     statement_handle::Handle,
 };
@@ -29,6 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration(
         MssqlCheck::PlanRegression,
         FindingRole::PlanRegression,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::PlanVariants)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.plan_regression.info.title"),
@@ -40,6 +41,8 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 #[derive(Clone)]
 pub struct Regression<'a> {
     query: &'a str,
+    /// The query's number, which the server's own command takes.
+    native_id: &'a str,
     handle: Handle,
     best: &'a PlanVariant,
     latest: &'a PlanVariant,
@@ -53,6 +56,7 @@ pub struct Regression<'a> {
     gone: Option<String>,
     correcting: bool,
     manage: Option<QueryStoreScope>,
+    is_of_a_saved_hour: bool,
 }
 
 pub struct PlanRegression<'a> {
@@ -114,10 +118,13 @@ fn evaluate<'a>(
     complete: bool,
     manage: Option<&QueryStoreScope>,
 ) -> Option<Regression<'a>> {
-    let (best, latest) = replaced_plan(query.workload_plans())?;
-    let wasted = (latest.mean_time_ms - best.mean_time_ms) * latest.executions;
-    let latest_share = workload.share_of(latest.total_time_ms, query);
-    let wasted_share = workload.share_of(wasted, query);
+    let (best, latest) = replaced_plan(scan.plans_to_compare(query))?;
+    // The plans can have run in more hours than this workload is about, and a share is one of its time.
+    let now = query.workload_plans().iter().find(|plan| plan.id == latest.id)?;
+    let slower_by = latest.mean_time_ms - best.mean_time_ms;
+    let wasted = slower_by * latest.executions;
+    let latest_share = workload.share_of(now.total_time_ms, query);
+    let wasted_share = workload.share_of(slower_by * now.executions, query);
     if wasted_share < 0.01 && latest_share < 0.03 {
         return None;
     }
@@ -150,6 +157,7 @@ fn evaluate<'a>(
     }
     Some(Regression {
         query: &query.id,
+        native_id: query.native_id(),
         handle: super::handle(query),
         best,
         latest,
@@ -163,6 +171,7 @@ fn evaluate<'a>(
         gone: missing_table(scan, query),
         correcting: scan.automatic_plan_correction() == Some(true),
         manage: manage.cloned(),
+        is_of_a_saved_hour: scan.is_of_a_saved_hour(),
     })
 }
 
@@ -195,7 +204,8 @@ fn finding(case: Regression<'_>) -> Decision<Regression<'_>> {
     let mut decided = decision(case, query, SubjectKind::Query, query);
     let case = &decided.case;
     decided.facts.focuses_plan_view = true;
-    if case.gone.is_none() && case.manage.as_ref().is_some_and(|scope| scope.can_target_plan(query, &case.best.id)) {
+    let can_force = |scope: &QueryStoreScope| scope.can_target_plan(case.native_id, case.best.native_id());
+    if case.gone.is_none() && case.manage.as_ref().is_some_and(can_force) {
         decided.facts.fix_kind = Some(culprit_model::finding::FixActionKind::PinPlan);
     }
     decided.facts.plan_change = Some(case.plan_change());
@@ -252,7 +262,7 @@ fn words(regression: &Regression<'_>) -> Words {
     // A plan forced onto a table that is gone can't apply: there is nothing to force.
     if let Some(gone) = &regression.gone {
         f.fix = Some(Fix {
-            summary: t!("check.plan_regression.fix.table_gone", table = gone, plan = best.id.as_str()),
+            summary: t!("check.plan_regression.fix.table_gone", table = gone, plan = best.native_id()),
             sql: None,
             cost: None,
         });
@@ -263,34 +273,43 @@ fn words(regression: &Regression<'_>) -> Words {
     let mut fix = vec![t!("check.plan_regression.fix.force")];
     if regression.correcting {
         fix.push(t!("check.tuning_advice.hand_forcing_note"));
-        fix.push(t!("check.plan_regression.fix.not_forced_yet", plan = best.id.as_str()));
+        fix.push(t!("check.plan_regression.fix.not_forced_yet", plan = best.native_id()));
     }
     f.fix = Some(Fix {
         summary: fix.join(" "),
         sql: regression
             .manage
             .as_ref()
-            .and_then(|scope| scope.force_command(PlanCommand::Force, q, &best.id))
+            .and_then(|scope| scope.force_command(PlanCommand::Force, regression.native_id, best.native_id()))
             .map(culprit_model::SuggestedSql::advice),
         cost: None,
     });
     f.verify = vec![t!("check.plan_regression.verify.force")];
     f.caveats.push(t!("check.plan_regression.caveat.force_failure"));
-    if regression.manage.is_none() {
+    if regression.is_of_a_saved_hour {
+        f.caveats.push(t!("check.plan_regression.caveat.saved"));
+        f.caveats.extend(compared_until(best).map(|until| t!("check.plan_regression.caveat.until", until = until)));
+    } else if regression.manage.is_none() {
         f.caveats.push(t!("common.query_store.primary_configuration"));
     }
     f
 }
 
+/// Until when a saved hour is compared with the plan that the slower one replaced.
+fn compared_until(replaced: &PlanVariant) -> Option<String> {
+    let last = format::epoch_seconds(replaced.last_seen.as_deref()?)?;
+    Some(format::short_when(&format::iso_from_epoch(last + f64::from(DAYS_WITH_A_REPLACED_PLAN) * 86_400.0)))
+}
+
 /// The plan change, as its own finding says it, or (`told_elsewhere`) as a finding that takes it in says it: of "this
 /// query", or (`Some(named)`) naming it where that finding is about several.
 fn plan_change_sentence(regression: &Regression<'_>, told_elsewhere: Option<bool>) -> String {
-    let (q, best, latest) = (regression.query, regression.best, regression.latest);
+    let (q, best, latest) = (regression.native_id, regression.best, regression.latest);
     let when = |at: Option<&str>| at.map(format::short_when).unwrap_or_default();
     let (fast, fast_ms, until) =
-        (best.id.as_str(), format::duration(best.mean_time_ms), when(best.last_seen.as_deref()));
+        (best.native_id(), format::duration(best.mean_time_ms), when(best.last_seen.as_deref()));
     let (slow, slow_ms, runs) =
-        (latest.id.as_str(), format::duration(latest.mean_time_ms), format::count(latest.executions));
+        (latest.native_id(), format::duration(latest.mean_time_ms), format::count(latest.executions));
     let named = if told_elsewhere == Some(true) { "yes" } else { "no" };
     match (regression.stopped, latest.first_seen.as_deref(), latest.last_seen.as_deref()) {
         // A statement that stopped ran the slow plan for a while, not "since".

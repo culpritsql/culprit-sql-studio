@@ -1,5 +1,5 @@
-//! Captured SQL may carry a parameter declaration and compiled values from a native plan.
-//! Expand only complete placeholder tokens and literal values. The user still reviews the text.
+//! Captured SQL may carry the names, types and values of its parameters. The engine reads them. Only complete
+//! placeholder tokens are replaced, and the user still reviews the text.
 use super::{RawSpan, ScanOptions, scan_spanned};
 use crate::{GrammarProfile, PlanPolicy, sql::main_statement};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +17,18 @@ pub struct CapturedEditorQuery {
     pub can_open: bool,
 }
 
+/// What a captured statement says about its own parameters.
+pub struct StatementParameters<'a> {
+    /// The names and types in front of the statement.
+    pub declaration: Option<&'a str>,
+    pub statement: &'a str,
+    /// The literal that each parameter had, by its name in lower case. An incomplete one doesn't belong here.
+    pub values: BTreeMap<String, &'a str>,
+}
+
+/// From the captured text and, if the plan kept them, the values it was compiled for.
+pub type ReadStatementParameters = for<'a> fn(&'a str, Option<&'a str>, &GrammarProfile) -> StatementParameters<'a>;
+
 pub fn prepare_captured_query(
     policy: &PlanPolicy,
     text: &str,
@@ -24,9 +36,10 @@ pub fn prepare_captured_query(
     compiled: Option<&str>,
 ) -> CapturedEditorQuery {
     let options = ScanOptions::for_editor(policy.grammar);
-    let at_parameters = policy.plan.at_prefixed_compiled_parameters;
-    let (leading, statement) = if at_parameters { split_declaration(text, options) } else { (None, text) };
-    let values = compiled.filter(|_| at_parameters).map(|raw| compiled_literals(raw, options)).unwrap_or_default();
+    let StatementParameters { declaration, statement, values } = match policy.plan.captured_parameters {
+        Some(read) => read(text, compiled, policy.grammar),
+        None => StatementParameters { declaration: None, statement: text, values: BTreeMap::new() },
+    };
     let mut remaining = BTreeSet::new();
     let mut positional = 0;
     let mut expansion_budget = MAX_SUBSTITUTION_BYTES;
@@ -38,7 +51,7 @@ pub fn prepare_captured_query(
             positional += 1;
             return true;
         }
-        // SQL Server system variables and embedded identifier fragments are not parameters.
+        // A system variable such as `@@version` and a part of a longer name are no parameters.
         if token.starts_with('@') && statement[..start].ends_with(|c: char| c == '@' || c == '_' || c.is_alphanumeric())
         {
             return true;
@@ -60,7 +73,7 @@ pub fn prepare_captured_query(
     let parameterized = substituted || placeholders > 0;
     CapturedEditorQuery {
         body,
-        parameters: parameters.or(leading).map(str::to_owned),
+        parameters: parameters.or(declaration).map(str::to_owned),
         substituted,
         placeholders,
         can_open: placeholders <= MAX_EDITABLE_PLACEHOLDERS && !(parameterized && is_write(statement, policy.grammar)),
@@ -72,70 +85,4 @@ fn is_write(text: &str, grammar: &GrammarProfile) -> bool {
     ["DELETE", "UPDATE", "INSERT", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP"]
         .iter()
         .any(|write| verb.eq_ignore_ascii_case(write))
-}
-
-fn split_declaration<'a>(sql: &'a str, options: ScanOptions<'_>) -> (Option<&'a str>, &'a str) {
-    let Some(inside) = sql.trim_start().strip_prefix('(').filter(|rest| rest.trim_start().starts_with('@')) else {
-        return (None, sql);
-    };
-    let mut depth = 1;
-    let mut split = None;
-    scan_spanned(inside, options, |start, end, span| {
-        match span {
-            RawSpan::Punct("(") => depth += 1,
-            RawSpan::Punct(")") => {
-                depth -= 1;
-                if depth == 0 {
-                    let body = inside[end..].trim_start();
-                    if !body.is_empty() {
-                        split = Some((Some(inside[..start].trim()), body));
-                    }
-                    return false;
-                }
-            }
-            _ => {}
-        }
-        true
-    });
-    split.unwrap_or((None, sql))
-}
-
-fn compiled_literals<'a>(raw: &'a str, options: ScanOptions<'_>) -> BTreeMap<String, &'a str> {
-    let mut result = BTreeMap::new();
-    let mut start = 0;
-    let mut insert = |part: &'a str| {
-        if let Some((name, value)) = part.split_once('=')
-            && let Some(literal) = compiled_literal(value.trim(), options)
-        {
-            result.insert(name.trim().to_ascii_lowercase(), literal);
-        }
-    };
-    scan_spanned(raw, options, |at, end, span| {
-        if let RawSpan::Punct(",") = span {
-            insert(&raw[start..at]);
-            start = end;
-        }
-        true
-    });
-    insert(&raw[start..]);
-    result
-}
-
-fn compiled_literal<'a>(value: &'a str, options: ScanOptions<'_>) -> Option<&'a str> {
-    let value = value.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')).unwrap_or(value).trim();
-    if value.eq_ignore_ascii_case("NULL") {
-        return Some(value);
-    }
-    let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
-    let mut accepted = false;
-    scan_spanned(unsigned, options, |_, end, span| {
-        accepted = end == unsigned.len()
-            && match span {
-                RawSpan::Number(_) => true,
-                RawSpan::StringLiteral { closed: true, .. } => unsigned == value,
-                _ => false,
-            };
-        false
-    });
-    accepted.then_some(value)
 }

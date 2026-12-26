@@ -1,15 +1,16 @@
 use super::{
-    ActivityKey, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport,
-    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation,
+    ActivityKey, ActivityRequestFocus, CollectionDescription, DiagnosticCheckpoint, DiagnosticCheckpointPart,
+    DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
+    DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, SourceObservation,
 };
 use crate::telemetry::ActivityWaitFocusResult;
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityWait, SnapshotDataset, StateSnapshotDescription};
+use crate::telemetry::{ActivityWaitFocus, EngineDiagnosis};
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -26,9 +27,10 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         revision: Some(CaptureRevision { outbox_id: "owner".into(), owner_epoch: "1".into(), sequence: "1".into() }),
     };
     DiagnosticEvidenceRef {
+        origin: Default::default(),
         batch_id: batch_id(id, TelemetryStream::ActivityObservations).unwrap(),
         capture,
-        manifest_sha256: digest(b"original manifest"),
+        manifest_sha256: digest(b"original manifest").into(),
         source_scope_id: activity_scope().receipt_scope_id().unwrap(),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(ActivityKey {
@@ -37,21 +39,22 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
             transaction: None,
         }),
         record_id: digest(b"row"),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     }
 }
 fn page_signal(reference: &DiagnosticEvidenceRef, resource: &str) -> DiagnosticSignal {
     let NativeRecordIdentity::Activity(key) = &reference.native_key else { panic!() };
-    DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+    DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
         key: key.clone(),
         statement_identity: None,
+        code: None,
         resource: culprit_model::wait_resources::ObservedWaitResource {
             kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: NativeIdentity::new(resource),
         },
-    })
+    }))
 }
 fn activity_scope() -> DiagnosticScope {
     DiagnosticScope {
@@ -144,7 +147,7 @@ fn row_receipt_identity_preserves_ordinal_generation_and_original_manifest() {
     changed.row_ordinal = 1;
     assert_ne!(changed.key().unwrap(), key);
     changed = row.clone();
-    changed.manifest_sha256 = digest(b"different original manifest");
+    changed.manifest_sha256 = digest(b"different original manifest").into();
     assert_ne!(changed.key().unwrap(), key);
     changed = row.clone();
     changed.capture.revision.as_mut().unwrap().owner_epoch = "01".into();
@@ -170,7 +173,7 @@ fn a_positive_capture_cannot_also_prove_recovery_even_with_another_manifest() {
         Some(DiagnosticRecoveryProof::CompleteScope { capture: reference("distinct-inventory").capture_ref() });
     assert!(episode.is_valid());
     for witness in [&episode.first, &episode.latest, episode.peak.as_ref().unwrap()] {
-        for manifest in [&witness.manifest_sha256, &digest(b"replacement")] {
+        for manifest in [&witness.manifest_sha256, &digest(b"replacement").into()] {
             let mut capture = witness.capture_ref();
             capture.manifest_sha256 = manifest.clone();
             let mut reused = episode.clone();
@@ -198,16 +201,29 @@ fn resolution_and_analysis_are_independent_and_missing_scope_cannot_prove_recove
     episode.scope.native_epoch = None;
     assert!(!episode.is_valid());
     use culprit_model::coverage::StateSourceCoverage;
+    let poll = |coverage: StateSourceCoverage| culprit_protocol::ActivitySnapshotDescription {
+        database_writable: None,
+        epoch: scope.native_epoch.clone(),
+        observed_from: "2020-01-01T00:00:00Z".into(),
+        observed_until: "2020-01-01T00:00:00Z".into(),
+        at: "2020-01-01T00:00:00Z".into(),
+        scope: culprit_model::MeasurementScope::Database,
+        population: culprit_protocol::ActivityPopulation::ClientBackends,
+        native_rows: coverage.records,
+        counted: Default::default(),
+        observations: coverage.records,
+        coverage,
+    };
     for coverage in [
         StateSourceCoverage::observed(scope.source.clone(), 1, false),
         StateSourceCoverage::unavailable(scope.source.clone(), culprit_model::ErrorCode::Timeout, None),
         StateSourceCoverage::not_applicable(scope.source.clone()),
         StateSourceCoverage::collected("another-source".into(), 0),
     ] {
-        assert!(!scope.can_resolve_activity(&coverage));
+        assert!(!scope.can_resolve_activity(&poll(coverage)));
     }
-    assert!(scope.can_resolve_activity(&StateSourceCoverage::collected(scope.source.clone(), 0)));
-    assert!(scope.can_resolve_activity(&StateSourceCoverage::collected(scope.source.clone(), 1)));
+    assert!(scope.can_resolve_activity(&poll(StateSourceCoverage::collected(scope.source.clone(), 0))));
+    assert!(scope.can_resolve_activity(&poll(StateSourceCoverage::collected(scope.source.clone(), 1))));
 }
 #[test]
 fn analysis_success_requires_a_durable_typed_result_and_contiguous_revision() {
@@ -220,10 +236,11 @@ fn analysis_success_requires_a_durable_typed_result_and_contiguous_revision() {
     result.stream = TelemetryStream::OperationalSamples;
     result.batch_id = batch_id("detail", result.stream).unwrap();
     result.native_key = NativeRecordIdentity::Operational { source: "page wait targets".into(), key: digest(b"page") };
-    row.episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+    row.episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
         observation: result.clone(),
         blocking_contexts: vec![],
-    }));
+        after_wait: false,
+    })));
     row.id = row.expected_id().unwrap();
     assert!(!row.is_valid(), "result must be one of the exact input receipts");
     row.inputs.push(result);
@@ -247,6 +264,9 @@ fn a_checkpoint_preserves_distinct_pending_episodes_and_rejects_other_targets_or
         controller_version: 1,
         target: first.scope.target.clone(),
         input: first.first.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![first.clone(), second],
     };
     assert!(checkpoint.is_valid());
@@ -289,6 +309,9 @@ fn segmented_checkpoint_requires_every_part_exactly_once_and_never_drops_an_epis
         input: first.first.capture_ref(),
         part: 0,
         parts: 2,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![first],
     };
     first.id = first.expected_id().unwrap();
@@ -300,7 +323,7 @@ fn segmented_checkpoint_requires_every_part_exactly_once_and_never_drops_an_epis
     assert_eq!(DiagnosticCheckpointPart::assemble(vec![second.clone(), first.clone()]).unwrap().episodes.len(), 2);
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone()]).is_err());
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone(), first.clone()]).is_err());
-    second.input.manifest_sha256 = digest(b"another input");
+    second.input.manifest_sha256 = digest(b"another input").into();
     assert!(DiagnosticCheckpointPart::assemble(vec![first, second]).is_err());
 }
 
@@ -330,7 +353,8 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
         native: NativeIdentity::new("5:1:42"),
     };
     let token = NativeIdentity::new("exact-native-token");
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { statement_identity, .. }) = &mut episode.signal
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { statement_identity, .. })) =
+        &mut episode.signal
     else {
         panic!()
     };
@@ -388,7 +412,7 @@ fn an_activity_receipt_cannot_be_substituted_or_redated_inside_the_same_episode(
         assert!(episode.matches_page_wait_focus(&original));
 
         let mut substituted = original.clone();
-        substituted.participant.parent.payload_sha256 = digest(b"another original row");
+        substituted.participant.parent.payload_sha256 = digest(b"another original row").into();
         assert!(substituted.is_valid());
         assert!(!episode.matches_page_wait_focus(&substituted), "the capture cannot certify a different payload");
         if reference != episode.peak.as_ref().unwrap() {
@@ -400,10 +424,14 @@ fn an_activity_receipt_cannot_be_substituted_or_redated_inside_the_same_episode(
 }
 
 #[test]
-fn an_episode_focus_binding_requires_the_same_native_actor_statement_resource_scope_and_clock() {
-    let (episode, focus) = focused_episode();
+fn a_question_about_a_page_belongs_to_the_incident_of_its_resource_scope_and_clock() {
+    let (mut episode, focus) = focused_episode();
+    episode.latest = reference("later");
+    episode.last_seen_at = culprit_model::UtcInstant::parse("2026-11-14T08:01:00Z").unwrap();
     assert!(episode.matches_page_wait_focus(&focus));
     let mut other_actor = focus.clone();
+    other_actor.participant.parent = reference("another waiter of a poll in between");
+    other_actor.participant.original_observed_at = "2026-11-14T08:00:15Z".into();
     other_actor.participant.original.key.session.id = "43".into();
     other_actor.participant.parent.native_key =
         NativeRecordIdentity::Activity(other_actor.participant.original.key.clone());
@@ -421,17 +449,19 @@ fn an_episode_focus_binding_requires_the_same_native_actor_statement_resource_sc
     let mut other_source = focus.clone();
     other_source.participant.source = "another-native-source".into();
     let mut outside_episode = focus;
-    outside_episode.participant.original_observed_at = "2026-11-14T08:00:01Z".into();
-    for changed in
-        [other_actor, other_statement, other_resource, other_scope, other_epoch, other_source, outside_episode]
-    {
+    outside_episode.participant.parent = reference("a poll after the last one");
+    outside_episode.participant.original_observed_at = "2026-11-14T08:01:01Z".into();
+    for another_waiter in [other_actor, other_statement] {
+        assert!(episode.matches_page_wait_focus(&another_waiter), "everybody who waits for the page belongs to it");
+    }
+    for changed in [other_resource, other_scope, other_epoch, other_source, outside_episode] {
         assert!(changed.is_valid(), "the other native question remains independently valid");
         assert!(!episode.matches_page_wait_focus(&changed));
     }
 }
 
-fn recorded_disappearance()
--> (DiagnosticEpisode, CollectionDescription, culprit_protocol::DiagnosticCaptureRef, DiagnosticRecoveryProof) {
+#[test]
+fn a_focused_page_wait_requires_the_original_page_dataset_and_its_exact_window() {
     let (episode, focus) = focused_episode();
     let result = ActivityWaitFocusResult {
         focus,
@@ -440,6 +470,7 @@ fn recorded_disappearance()
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
@@ -457,21 +488,8 @@ fn recorded_disappearance()
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) }),
         ),
     };
-    let mut capture = reference("focused-gone").capture_ref();
-    capture.source_scope_id = source.captured_range().unwrap().scope_id;
-    let proof = DiagnosticRecoveryProof::FocusedParticipantGone {
-        capture: capture.clone(),
-        parent: Box::new(episode.first.clone()),
-    };
-    (episode, source, capture, proof)
-}
-
-#[test]
-fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window() {
-    let (episode, source, capture, proof) = recorded_disappearance();
     assert!(source.observation.covers_request());
     assert!(source.focused_page_wait().is_some());
-    assert!(episode.matches_recovery_header(&proof, &source, &capture, None));
     // A coordinator can disappear during the second check, leaving its one recorded point.
     let mut rechecked = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut rechecked.observation else { panic!() };
@@ -494,42 +512,7 @@ fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window()
         assert!(snapshot.is_valid(), "{field}");
         assert!(!changed.observation.covers_request(), "{field}");
         assert!(changed.focused_page_wait().is_none(), "{field}");
-        assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None), "{field}");
     }
-}
-
-#[test]
-fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete_inventory() {
-    let (mut episode, source, capture, proof) = recorded_disappearance();
-    assert!(episode.matches_recovery_header(&proof, &source, &capture, None));
-    episode.lifecycle = DiagnosticLifecycle::Resolved;
-    episode.recovery = Some(proof.clone());
-    assert!(episode.is_valid());
-    for state in [FocusSourceState::Changed, FocusSourceState::Unverified] {
-        let mut changed = source.clone();
-        let SourceObservation::Snapshot {
-            header: None,
-            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-            ..
-        } = &mut changed.observation
-        else {
-            panic!()
-        };
-        result.source = state;
-        result.request = PageWaitRequestState::Unverified;
-        assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None));
-    }
-    let mut changed = source.clone();
-    let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
-        ..
-    } = &mut changed.observation
-    else {
-        panic!()
-    };
-    result.focus.participant_mut().epoch = "restarted".into();
-    assert!(!episode.matches_recovery_header(&proof, &changed, &capture, None));
 }
 
 mod ancestry;

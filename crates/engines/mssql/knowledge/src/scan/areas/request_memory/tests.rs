@@ -116,7 +116,7 @@ fn boxed_reader(caller: &CollectionBudget) -> ActivityReader<crate::session::scr
         Ok(vec![authority.clone()]),
         Ok(columns()),
         Ok(vec![native]),
-        Ok(vec![details(42, "SELECT payload FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT payload FROM dbo.orders WHERE id=42")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![authority]),

@@ -13,9 +13,9 @@ use culprit_model::{
 };
 
 use super::{
-    MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
-    PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
-    PageWaitRequestState, PageWaitResolution, PageWaitTargetKind,
+    MAX_PAGE_WAIT_OBSERVATIONS, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
+    PageTargetIdentityBasis, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
+    PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, busy_page::PageContent,
 };
 use crate::catalog::index_operations::MssqlIndexCounter;
 
@@ -117,38 +117,37 @@ enum WaitKind {
     Io,
 }
 
-#[derive(Clone, Copy)]
 enum Investigation {
     Unresolved,
     Storage,
-    TempdbSystemCatalog,
+    /// What the page is for says what to change.
+    Content {
+        explained: Message,
+        advice: Message,
+    },
     MemoryTarget(PageWaitTargetKind),
     MemoryLeaf(LeafPosition),
+    /// The page is known, and what the requests did with it isn't.
+    NextWait,
 }
 
 impl Investigation {
     fn for_observation<Request>(observation: &PageWaitObservation<Request>, wait: WaitKind) -> Self {
-        let Some(target) = &observation.target else {
-            return Self::Unresolved;
-        };
+        let Some(content) = observation.content() else { return Self::Unresolved };
         if matches!(wait, WaitKind::Io) {
-            Self::Storage
-        } else if is_tempdb_system_catalog(target) {
-            Self::TempdbSystemCatalog
-        } else if let Some(position) = LeafPosition::from_target(target) {
-            Self::MemoryLeaf(position)
-        } else {
-            Self::MemoryTarget(target.kind)
+            return Self::Storage;
+        }
+        if let Some(advice) = content.advice() {
+            return Self::Content { explained: content.explain(), advice };
+        }
+        match (&observation.target, content) {
+            (Some(target), _) => {
+                LeafPosition::from_target(target).map_or(Self::MemoryTarget(target.kind), Self::MemoryLeaf)
+            }
+            (None, PageContent::FreeSpace { kind, .. }) => Self::MemoryTarget(kind),
+            (None, _) => Self::NextWait,
         }
     }
-}
-
-fn is_tempdb_system_catalog(target: &MappedPageTarget) -> bool {
-    matches!(target.scope, PageTargetScope::SharedResource { .. })
-        && target.header.database_id == 2
-        && target.object.as_ref().is_some_and(|object| {
-            object.schema.eq_ignore_ascii_case("sys") && object.name.to_ascii_lowercase().starts_with("sys")
-        })
 }
 
 enum IndexPoint {
@@ -238,9 +237,13 @@ fn validate<'a, Request: PageWaitRequest>(
         .collect()
 }
 
+fn waiters_only() -> Message {
+    message!("view.page_waits.limit.ownership")
+}
+
 fn limitations(source: Option<&SourceOutcome>, has_index_points: bool) -> Vec<ReportText> {
     let mut limits = vec![
-        ReportText::from(message!("view.page_waits.limit.ownership")),
+        ReportText::from(waiters_only()),
         ReportText::from(message!("view.page_waits.limit.bounds")),
         ReportText::from(message!("view.page_waits.limit.clock")),
     ];
@@ -296,14 +299,13 @@ fn render<Request: PageWaitRequest>(
         }
         if let Some(object) = &target.object {
             details.push(object_detail(object));
-            if matches!(case.investigation, Investigation::TempdbSystemCatalog) {
-                details.push(message!(
-                    "view.page_waits.tempdb_catalog.detail",
-                    schema = object.schema.as_str(),
-                    object = object.name.as_str()
-                ));
-            }
         }
+        if let Investigation::Content { explained, .. } = &case.investigation {
+            details.push(explained.clone());
+        }
+    } else if let Some(content) = observation.content() {
+        details.push(content.explain());
+        details.extend(observation.how_owner_is_known(&content));
     } else {
         details.push(Message::catalog(unresolved_message(observation.resolution), &[]));
     }
@@ -315,7 +317,13 @@ fn render<Request: PageWaitRequest>(
         render_index_point(&mut details, point, case.wait);
     }
     render_blocking(&blocking, &mut details);
-    let investigation = Message::catalog(investigation_message(case.investigation), &[]);
+    let verify = match case.investigation {
+        Investigation::Content { .. } => message!("view.page_waits.page.verify"),
+        Investigation::MemoryTarget(
+            PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam | PageWaitTargetKind::Iam,
+        ) => message!("view.page_waits.verify.allocation"),
+        _ => message!("view.page_waits.verify"),
+    };
     PageWaitExplanation {
         observation_key: case.key,
         request_key: observation.request.key().clone(),
@@ -325,15 +333,8 @@ fn render<Request: PageWaitRequest>(
         blocking,
         title: title.render(),
         explanation: Message::paragraph(details).into(),
-        investigation: investigation.into(),
-        verify: match case.investigation {
-            Investigation::TempdbSystemCatalog => message!("view.page_waits.verify.tempdb_catalog"),
-            Investigation::MemoryTarget(
-                PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam | PageWaitTargetKind::Iam,
-            ) => message!("view.page_waits.verify.allocation"),
-            _ => message!("view.page_waits.verify"),
-        }
-        .into(),
+        investigation: investigation_message(case.investigation).into(),
+        verify: verify.into(),
     }
 }
 
@@ -473,6 +474,7 @@ fn unresolved_message(resolution: PageWaitResolution) -> &'static str {
         PageWaitResolution::Limit => key!("view.page_waits.unresolved.limit"),
         // is_valid rejects an observed-at-both-bounds row without its native target.
         PageWaitResolution::ObservedAtBothBounds => key!("view.page_waits.unresolved.unavailable"),
+        PageWaitResolution::ReadOnce => key!("view.page_waits.page.unknown"),
     }
 }
 
@@ -493,12 +495,13 @@ fn recheck_message(check: Option<&PageWaitRecheck>) -> &'static str {
     }
 }
 
-fn investigation_message(investigation: Investigation) -> &'static str {
-    match investigation {
+fn investigation_message(investigation: Investigation) -> Message {
+    let key = match investigation {
+        Investigation::Content { advice, .. } => return advice,
         Investigation::Unresolved => key!("view.page_waits.investigation.unresolved"),
         Investigation::Storage => key!("view.page_waits.investigation.io"),
-        Investigation::TempdbSystemCatalog => key!("view.page_waits.investigation.tempdb_catalog"),
         Investigation::MemoryLeaf(_) => key!("view.page_waits.investigation.leaf_position"),
+        Investigation::NextWait => key!("view.page_waits.unexplained.action"),
         Investigation::MemoryTarget(kind) => match kind {
             PageWaitTargetKind::IndexLeaf => key!("view.page_waits.investigation.leaf"),
             PageWaitTargetKind::IndexBranch => key!("view.page_waits.investigation.branch"),
@@ -509,7 +512,8 @@ fn investigation_message(investigation: Investigation) -> &'static str {
             PageWaitTargetKind::Iam => key!("view.page_waits.investigation.iam"),
             PageWaitTargetKind::Unclassified => key!("view.page_waits.investigation.unclassified"),
         },
-    }
+    };
+    Message::catalog(key, &[])
 }
 
 pub fn invalid() -> Error {

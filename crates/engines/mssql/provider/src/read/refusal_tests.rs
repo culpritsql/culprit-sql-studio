@@ -13,8 +13,8 @@ use tokio::{net::TcpStream, sync::Notify};
 const DENIED: u32 = 300;
 const LOCK_TIMEOUT: u32 = 1222;
 /// How long the server takes to confirm a stop.
-const AT_ONCE: Option<Duration> = Some(Duration::ZERO);
-const NEVER: Option<Duration> = None;
+pub(super) const AT_ONCE: Option<Duration> = Some(Duration::ZERO);
+pub(super) const NEVER: Option<Duration> = None;
 
 struct Approved;
 impl NativeProfileApproval for Approved {
@@ -26,12 +26,12 @@ impl NativeProfileApproval for Approved {
     }
 }
 
-fn answer(rows: usize) -> Vec<u8> {
+pub(super) fn answer(rows: usize) -> Vec<u8> {
     [column("id"), row("7").repeat(rows), DONE.to_vec()].concat()
 }
 
 /// What the server sends for one statement.
-enum Reply {
+pub(super) enum Reply {
     Whole(Vec<u8>),
     /// The whole answer, and then the connection closes.
     WholeThenClosed(Vec<u8>),
@@ -48,20 +48,31 @@ enum Reply {
     },
 }
 
+/// What the server was asked besides the statements.
+#[derive(Default)]
+pub(super) struct Asked {
+    pub(super) logins: AtomicU32,
+    pub(super) stops: AtomicU32,
+}
+
 /// Answers each statement with the next reply, and confirms a stop after this time.
-async fn session(replies: Vec<Reply>, confirms: Option<Duration>) -> (ReadSession, NativeProfileGuard, Arc<AtomicU32>) {
+pub(super) async fn session(
+    replies: Vec<Reply>,
+    confirms: Option<Duration>,
+) -> (ReadSession, NativeProfileGuard, Arc<Asked>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let stops = Arc::new(AtomicU32::new(0));
-    let asked = stops.clone();
+    let server = Arc::new(Asked::default());
+    let asked = server.clone();
     tokio::spawn(async move {
         let mut replies = replies.into_iter();
         loop {
             let mut client = login(&listener).await;
+            asked.logins.fetch_add(1, Ordering::SeqCst);
             reply(&mut client, &DONE).await;
             message(&mut client).await.expect("the session's own limits");
             reply(&mut client, &DONE).await;
-            serve(client, &mut replies, confirms, &asked).await;
+            serve(client, &mut replies, confirms, &asked.stops).await;
         }
     });
     let mut config = tiberius::Config::new();
@@ -70,7 +81,7 @@ async fn session(replies: Vec<Reply>, confirms: Option<Duration>) -> (ReadSessio
     config.authentication(tiberius::AuthMethod::sql_server("fixture", "fixture"));
     config.encryption(tiberius::EncryptionLevel::NotSupported);
     let (reader, profile) = reader(Arc::new(Pool::new(config, None)));
-    (reader, profile, stops)
+    (reader, profile, server)
 }
 
 async fn serve(
@@ -106,9 +117,13 @@ async fn serve(
 }
 
 /// Another reader of the same source, with a profile of its own.
-fn reader(pool: Arc<Pool>) -> (ReadSession, NativeProfileGuard) {
+pub(super) fn reader(pool: Arc<Pool>) -> (ReadSession, NativeProfileGuard) {
+    reader_within(pool, CollectionBudget::default())
+}
+
+pub(super) fn reader_within(pool: Arc<Pool>, budget: CollectionBudget) -> (ReadSession, NativeProfileGuard) {
     let profile = NativeProfileGuard::new(Arc::new(Approved));
-    let reader = ReadSession::collection_with_profile(pool, CollectionBudget::default(), Some(profile.clone()));
+    let reader = ReadSession::collection_with_profile(pool, budget, Some(profile.clone()));
     (reader.unwrap(), profile)
 }
 
@@ -128,7 +143,7 @@ fn number(error: &ReadError) -> Option<DatabaseCode> {
     error.diagnostic()?.native_code()
 }
 
-async fn read(reader: &mut ReadSession, limit: usize) -> ReadResult<usize> {
+pub(super) async fn read(reader: &mut ReadSession, limit: usize) -> ReadResult<usize> {
     reader.query("SELECT id FROM scripted_source", vec![], limit).await.map(|rows| rows.len())
 }
 
@@ -141,12 +156,12 @@ async fn a_refused_statement_leaves_the_connection_for_the_next_one() {
 
 async fn refuse_the_second_of_three(code: u32, meaning: ErrorCode) {
     let replies = vec![Reply::Whole(answer(1)), Reply::Whole(refused(code)), Reply::Whole(answer(1))];
-    let (mut reader, profile, stops) = session(replies, AT_ONCE).await;
+    let (mut reader, profile, server) = session(replies, AT_ONCE).await;
     assert_eq!(read(&mut reader, 1).await.unwrap(), 1);
     let refusal = read(&mut reader, 1).await.unwrap_err();
     assert_eq!(number(&refusal), Some(DatabaseCode::Number(code)), "{refusal:?}");
     assert_eq!(refusal.into_error().code, meaning);
-    assert_eq!(stops.load(Ordering::SeqCst), 1, "only its confirmation proves that nothing runs any more");
+    assert_eq!(server.stops.load(Ordering::SeqCst), 1, "only its confirmation proves that nothing runs any more");
     assert_eq!(SqlServerSession::connection_generation(&reader), Some(1));
     profile.check_connection(Some(1)).unwrap();
     assert_eq!(read(&mut reader, 1).await.unwrap(), 1, "the same connection serves the next statement");

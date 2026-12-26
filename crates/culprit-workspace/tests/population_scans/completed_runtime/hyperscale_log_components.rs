@@ -50,6 +50,7 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
     assert_eq!(view.value("observed_until").unwrap().shown(), "2026-11-18T12:00:00.000000009Z");
     assert_ne!(view.value("observed_until").unwrap().shown(), report.snapshot.taken_at);
     if let Some(point) = view.body.entries.first() {
+        assert_eq!(view.value("configured_max_log_rate_bps").unwrap().shown(), "9007199254740995 B/s");
         for (key, value) in [
             ("current_max_log_rate_bps", "9007199254740993 B/s"),
             ("catchup_rate_bps", "0 B/s"),
@@ -183,7 +184,7 @@ async fn unproven_or_contradictory_current_database_cannot_receive_historical_co
         );
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert!(state.analyzed.lock().unwrap().is_empty());
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 #[tokio::test]
@@ -239,7 +240,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
         match failure {
             "body" => std::fs::write(captured.body(), b"{}\n").unwrap(),
             "manifest" => {
-                attempt.manifest_sha256 = Some(digest(b"foreign"));
+                attempt.manifest_sha256 = Some(digest(b"foreign").into());
                 request.attempt = &attempt;
             }
             "cancel" => cancellation.cancel(),
@@ -257,7 +258,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
             "{failure}"
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 #[tokio::test]
@@ -279,5 +280,5 @@ async fn unconfirmed_native_scan_cannot_publish_the_independent_component_origin
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.active.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
-    assert!(workspace.reports().history("shop").unwrap().is_empty());
+    assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
 }

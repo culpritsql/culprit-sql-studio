@@ -16,6 +16,7 @@ pub enum NativeSettingsFormat {
     MariaDbGlobalVariables,
     MssqlSettings,
     AzureSqlManagedInstanceSettings,
+    AzureSqlDatabaseSettings,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -79,7 +80,9 @@ impl NativeSettingsFormat {
         match self {
             Self::PostgresSettings => super::postgres::SETTINGS_ENGINE,
             Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => culprit_mysql_knowledge::ID,
-            Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => super::mssql::SETTINGS_ENGINE,
+            Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings | Self::AzureSqlDatabaseSettings => {
+                super::mssql::SETTINGS_ENGINE
+            }
         }
     }
 }

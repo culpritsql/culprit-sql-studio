@@ -2,8 +2,8 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ErrorCode, ObservationBounds, Result, UtcInstant,
-    coverage::{CatalogPart, SourceState, StateSourceCoverage, UnreadCount},
+    ObservationBounds, Result, UtcInstant,
+    coverage::{SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer, UnreadCount},
     parse_utc_instant,
 };
 use serde::{Deserialize, Serialize};
@@ -34,17 +34,19 @@ pub enum SnapshotScope {
     Available {
         source: String,
         complete: bool,
-        error_code: Option<ErrorCode>,
+        failure: Option<SourceFailure>,
         unread_counts: Vec<UnreadCount>,
-        /// Set when the read ended before the catalog did, or started where an earlier one had ended.
-        part: Option<CatalogPart>,
+        /// Set when the read ended before the source did, or started where an earlier one had ended.
+        part: Option<SourcePart>,
+        /// Set when nobody could say the SQL of its statements. The rows are complete without it.
+        unread_texts: Option<UnreadAnswer>,
     },
     NotApplicable {
         source: String,
     },
     Unavailable {
         source: String,
-        error_code: ErrorCode,
+        failure: SourceFailure,
     },
 }
 impl SnapshotScope {
@@ -52,9 +54,10 @@ impl SnapshotScope {
         Self::Available {
             source: source.into(),
             complete: true,
-            error_code: None,
+            failure: None,
             unread_counts: Vec::new(),
             part: None,
+            unread_texts: None,
         }
     }
     pub fn source(&self) -> &str {
@@ -182,6 +185,18 @@ pub struct StateSnapshotDescription<D> {
     pub sources: Vec<StateSourceCoverage>,
 }
 impl<D> StateSnapshotDescription<D> {
+    /// The header of a read that brought this many rows between two moments. Every reader counts them here, because a
+    /// number that doesn't fit has to stop the capture. Cut off, it would say that a large read saw almost nothing.
+    pub fn of_rows(
+        dataset: D,
+        [observed_from, observed_until]: [String; 2],
+        rows: usize,
+        sources: Vec<StateSourceCoverage>,
+    ) -> Result<Self> {
+        let records = u32::try_from(rows).map_err(|_| CollectionStop::InvalidPage.error())?;
+        Ok(Self { dataset, observed_from, observed_until, records, sources })
+    }
+
     /// One source owns this entire observation. Keep its stopped state even when no rows fit.
     pub fn single_source(dataset: D, context: &NativeReadContext, coverage: StateSourceCoverage) -> Result<Self> {
         let snapshot = Self {
@@ -289,6 +304,19 @@ mod tests {
                 StateSourceCoverage::observed("usage".into(), 0, false),
             ],
         }
+    }
+
+    #[test]
+    fn a_number_of_rows_that_does_not_fit_stops_the_capture() {
+        let StateSnapshotDescription { dataset, observed_from, observed_until, records, sources } = completed();
+        let header = |rows| {
+            let observed = [observed_from.clone(), observed_until.clone()];
+            StateSnapshotDescription::of_rows(dataset.clone(), observed, rows, sources.clone())
+        };
+        assert_eq!(header(records as usize).unwrap(), completed());
+        assert_eq!(header(u32::MAX as usize).unwrap().records, u32::MAX);
+        let error = header(u32::MAX as usize + 1).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     }
 
     #[test]

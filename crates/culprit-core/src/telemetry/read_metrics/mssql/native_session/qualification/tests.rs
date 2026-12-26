@@ -34,6 +34,7 @@ fn metrics<Native>(queries: u32) -> culprit_protocol::read_metrics::ReadWorkMetr
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        passed_loads: vec![],
         templates,
         native_session_work: None,
     }
@@ -215,12 +216,14 @@ fn malformed_and_oversized_auxiliary_metrics_do_not_expand_native_evidence_limit
         text: text.clone(),
         redaction_version: culprit_model::plan::REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     paid.preparation.metrics.templates[0].statement = DefinitionPayload::Available {
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text,
         redaction_version: culprit_model::plan::REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(work),

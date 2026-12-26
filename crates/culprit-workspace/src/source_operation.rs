@@ -5,7 +5,7 @@ use crate::{
     store::Paths,
 };
 use culprit_admission::{SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit};
-use culprit_model::{Roster, error::Result, error_detail::CollectionStop};
+use culprit_model::{Roster, error::Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::provider_observation::ProviderReadDisposition;
 use culprit_protocol::{
     CollectionAdmissionRecord, CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget,
@@ -45,6 +45,21 @@ impl SourceGates {
         let gate = Arc::new(SourceGate::default());
         gates.insert(scope, Arc::downgrade(&gate));
         gate
+    }
+}
+
+/// What this process has learned about the way to each server: whether a proxy may answer the logins.
+#[cfg(feature = "collector")]
+#[derive(Default)]
+pub(crate) struct SeenLogins(Mutex<BTreeMap<String, Arc<culprit_admission::EqualLogins>>>);
+
+#[cfg(feature = "collector")]
+impl Connections<'_> {
+    /// Every connection that leads to one address in the same way shares what its logins show.
+    pub(crate) fn logins_of(&self, route: &SavedRoute) -> Arc<culprit_admission::EqualLogins> {
+        let crate::store::StoredConnection { engine, host, port, ssh, .. } = &route.stored;
+        let way = format!("{engine:?} {host:?} {port:?} {ssh:?}");
+        self.seen_logins.0.lock().unwrap_or_else(|poison| poison.into_inner()).entry(way).or_default().clone()
     }
 }
 
@@ -210,6 +225,11 @@ pub(crate) struct ObservedProvider<'a> {
     route: SavedRoute,
 }
 impl ObservedProvider<'_> {
+    /// Where the provider writes down its sessions.
+    #[cfg(feature = "collector")]
+    pub(crate) fn sessions(&self) -> Option<&dyn culprit_protocol::lost_read::SessionJournal> {
+        self.operation.sessions.as_deref()
+    }
     pub fn provider(&self) -> &dyn Provider {
         match &self.provider {
             ProviderRef::Owned(provider) => provider.as_ref(),
@@ -236,6 +256,10 @@ impl ObservedProvider<'_> {
         self.operation.finish_call(result, shutdown).await.into_settled()
     }
 }
+/// Checks again whether a read that a fleet asked for may start, and says until when. The collector's own disk can take any
+/// time, so this follows each wait for it.
+type RenewAdmission<'a> = &'a (dyn Fn() -> Result<tokio::time::Instant> + Send + Sync);
+
 impl<'a> Connections<'a> {
     pub(crate) async fn observed_provider_at_route_in(
         &self,
@@ -258,22 +282,23 @@ impl<'a> Connections<'a> {
     pub(crate) async fn observed_provider_admitted(
         &self,
         name: &str,
-        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission<'_>,
+        budget: &culprit_protocol::CollectionBudget,
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
-        admission.window.check_start()?;
         let route = self.saved_route(name)?.for_collection();
+        let renew = || {
+            let window = admission.start.renew(budget)?;
+            window.check_start().map(|()| window.start_before())
+        };
         let operation = self
             .begin_source_operation(
                 &OperationRoute::saved(&route),
-                Some(admission.window.start_before()),
+                Some(&renew),
                 ProviderOperationObservation::unobserved(),
             )
             .await?;
-        let result = match admission.window.check_start() {
-            Ok(()) => self.provider_admitted_on(&route, admission, roster).await,
-            Err(error) => Err(error),
-        };
+        let result = self.provider_admitted_on(&route, admission, roster).await;
         match result {
             Ok(provider) => {
                 if let (Some(sessions), Ok(telemetry)) = (&operation.sessions, provider.telemetry()) {
@@ -330,7 +355,7 @@ impl<'a> Connections<'a> {
     pub(crate) async fn begin_source_operation(
         &self,
         route: &OperationRoute<'_>,
-        admitted_start_before: Option<tokio::time::Instant>,
+        admitted: Option<RenewAdmission<'_>>,
         observation: ProviderOperationObservation,
     ) -> Result<SourceOperation<'a>> {
         let start = route.start();
@@ -339,22 +364,19 @@ impl<'a> Connections<'a> {
             return Err(CollectionStop::InvalidPage.error());
         }
         observation.require_open()?;
-        let admission = self.acquire_source(route, admitted_start_before.is_some()).await?;
+        let admission = self.acquire_source(route, admitted.is_some()).await?;
         #[cfg(test)]
         BEFORE_SOURCE_GATE.with(|hook| {
             if let Some(notify) = hook.take() {
                 notify.notify_one();
             }
         });
-        let mut permit = match admitted_start_before {
-            Some(deadline) => tokio::time::timeout_at(deadline, admission.gate.acquire())
+        let mut permit = match admitted {
+            Some(renew) => tokio::time::timeout_at(renew()?, admission.gate.acquire())
                 .await
-                .map_err(|_| CollectionStop::TimedOut.error())??,
+                .map_err(|_| locate_error!(CollectionStop::AdmissionExpired.error(), "source.admission.deadline"))??,
             None => admission.gate.acquire().await?,
         };
-        if admitted_start_before.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-            return Err(CollectionStop::TimedOut.error());
-        }
         observation.require_open()?;
         route.require_current(self)?;
         observation.bind_route(association);
@@ -363,21 +385,19 @@ impl<'a> Connections<'a> {
             None => culprit_admission::observation_identity()?.observation_id,
         };
         #[cfg(feature = "collector")]
-        let sessions = match (admitted_start_before, route) {
+        let sessions = match (&admitted, route) {
             (Some(_), OperationRoute::Saved { route, .. }) => {
-                Some(admission.journal.started_on(id, start, self.idle_sessions(route)).await?)
+                Some(admission.journal.started_on(id, start, self.idle_sessions(route), self.logins_of(route)).await?)
             }
             _ => admission.journal.started(id, start).await.map(|()| None)?,
         };
         #[cfg(not(feature = "collector"))]
         admission.journal.started(id, start).await?;
         // A start record is bookkeeping until the exact saved revision is checked again after the write.
-        let authorized = route.require_current(self).and_then(|_| observation.require_open()).and_then(|()| {
-            if admitted_start_before.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-                return Err(CollectionStop::TimedOut.error());
-            }
-            Ok(())
-        });
+        let authorized = route
+            .require_current(self)
+            .and_then(|_| observation.require_open())
+            .and_then(|()| admitted.map_or(Ok(()), |renew| renew().map(drop)));
         if let Err(error) = authorized {
             admission.journal.confirmed_quiet().await?;
             return Err(error);

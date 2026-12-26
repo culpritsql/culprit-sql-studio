@@ -35,14 +35,35 @@ fn ordinary_incident_request_requires_database_time_and_archive_config_but_no_ma
         .is_err()
     );
 }
-pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
-    use culprit_core::{DerivedIncident, DerivedIncidentQuery, IncidentReadReport, telemetry::*};
-    use culprit_model::{
-        derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
-        plan::{DefinitionPayload, digest},
+/// It held something at that moment, and the statement that it ran is known.
+fn session(
+    id: &str,
+    evidence: culprit_protocol::DiagnosticEvidenceRef,
+) -> culprit_protocol::derived_diagnosis::participants::DerivedParticipant {
+    use culprit_model::{ActivityKey, NativeActivityIdentity, derived_diagnosis::DerivedParticipantRole as Role};
+    use culprit_protocol::derived_diagnosis::participants::{
+        DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedStatement, DerivedWhen,
     };
+    let session = NativeActivityIdentity { id: id.into(), generation: "native-owner-login-generation".into() };
+    let actor = DerivedActor::Activity(ActivityKey { session, request: None, transaction: None });
+    let sql = culprit_model::plan::DefinitionPayload::from_redacted_text("SELECT name FROM dbo.orders".into());
+    let when = DerivedWhen::look("2020-01-01T12:00:00Z");
+    let mut participant = DerivedParticipant::new(Some(actor), when, [Role::Holder]);
+    participant.statements.push(DerivedParticipantStatement::Current { statement: DerivedStatement::new(sql) });
+    participant.evidence.push(evidence);
+    participant
+}
+
+pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
+    use culprit_core::{DerivedIncident, IncidentReadReport, telemetry::*};
+    use culprit_model::{
+        derived_diagnosis::DerivedDisplayContext,
+        plan::{ActivityClient, digest},
+    };
+    use culprit_protocol::derived_diagnosis::DerivedCase;
     use culprit_protocol::{
         IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream, batch_id,
+        derived_diagnosis::participants::DerivedStatementSupport,
         reports::incident_history_report::IncidentHistoryReport,
     };
     let samples: serde_json::Value =
@@ -64,7 +85,16 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         condition = "observed victim\n\u{1b}native label",
         revision = culprit_model::i18n::MessageValue::Digits(entry.revision.to_string()),
     );
+    let mut holder = session("43", history.entries[0].evidence[0].reference.clone().unwrap());
+    holder.client =
+        Some(ActivityClient { application: Some("native-app".into()), user: None, host: Some("native-host".into()) });
+    holder.client_library = Some("native-library".into());
+    holder.client_process_id = Some("4294967296".into());
+    let mut case = culprit_checks::case::Case::default();
+    case.add(holder.supported(&DerivedStatementSupport::HeldScarceResource)).unwrap();
+    let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
     let incident = DerivedIncident {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         analysis_id: digest(b"controlled formatter analysis"),
         database: Some(IncidentDatabaseSelector::from_key(&digest(b"controlled route")).unwrap()),
         display: DerivedDisplayContext { connection_alias: "alias".into(), environment: None, database_name: None },
@@ -72,26 +102,10 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         original_interval: None,
         revision_reference: original,
         victim_summary: messages.victim_summary.render(),
-        affected_queries: vec![],
-        culprit_queries: vec![],
-        candidate_queries: vec![DerivedIncidentQuery {
-            causal_role: None,
-            identity: None,
-            sql: DefinitionPayload::sql_with_grammar(
-                "SELECT name FROM dbo.orders",
-                culprit_portable_roster::builtin_roster()
-                    .require(&culprit_portable_roster::engine_ids::MSSQL)
-                    .unwrap()
-                    .grammar(),
-            ),
-            caller: None,
-            evidence: vec![history.entries[0].evidence[0].reference.clone().unwrap()],
-        }],
-        attribution_status: DerivedAttributionStatus::CandidatesOnly,
-        mechanism: None,
+        earlier: None,
+        case: DerivedCase::new(case.verdict, Vec::new(), case.participants),
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),
-        caller: None,
         messages,
     };
     IncidentReadReport {
@@ -101,6 +115,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         recorded_before: "2020-01-01T13:00:00Z".into(),
         discovery_complete: false,
         incidents: vec![incident],
+        interpretations: vec![],
         analyses: vec![],
         history,
         relationships: vec![],
@@ -110,31 +125,42 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
     }
 }
 #[test]
-fn human_incident_output_keeps_victim_candidate_and_culprit_fields_distinct_and_escapes_database_text() {
+fn human_incident_output_never_calls_a_candidate_responsible_and_escapes_database_text() {
     let report = incident_report();
     let text = native::incidents(&report);
-    assert!(text.contains(&t!("incident.cli.culprit_unknown")));
-    assert!(!text.contains("Supported culprit query:"));
-    assert!(text.contains(&t!("incident.cli.candidate", query = "SELECT name FROM dbo.orders")));
+    assert!(text.contains(&t!("view.case.status.candidates_only")));
+    assert!(text.contains(&t!("view.case.statement.supported")));
+    assert!(!text.contains(&t!("view.case.statement.responsible")));
+    assert!(text.contains(&t!("evidence.cli.page_holders.sql", sql = "SELECT name FROM dbo.orders")));
     assert!(text.contains(&t!("incident.cli.mechanism_unknown")));
     assert!(text.contains(&t!("evidence.cli.read_incomplete")));
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains("\\u{1b}"));
     let json = serde_json::to_value(&report).unwrap();
     let row = &json["incidents"][0];
-    for key in [
-        "victim_summary",
-        "affected_queries",
-        "culprit_queries",
-        "candidate_queries",
-        "mechanism",
-        "developer_action",
-        "verification",
-        "attribution_status",
-    ] {
+    for key in ["engine", "victim_summary", "case", "developer_action", "verification"] {
         assert!(row.get(key).is_some(), "{key}");
     }
-    assert_eq!(row["attribution_status"], "candidates-only");
+    assert_eq!(row["case"]["status"], "candidates-only");
+    assert_eq!(row["case"]["participants"]["entries"][0]["client"]["application"], "native-app");
+}
+
+#[test]
+fn an_incident_says_when_other_rules_analyzed_it() {
+    let mut report = incident_report();
+    let shown = &report.incidents[0];
+    report.interpretations = vec![culprit_protocol::IncidentInterpretation {
+        analysis_id: shown.analysis_id.clone(),
+        revision_id: shown.entry.revision_id.clone(),
+        rules_version: "rules-2".into(),
+        by_current_rules: false,
+        others: vec![],
+        explanation: "Made by other rules\u{1b}.".into(),
+    }];
+    let text = native::incidents(&report);
+    assert!(text.contains("\nMade by other rules\\u{1b}.\n"), "{text}");
+    report.interpretations[0].analysis_id = "another".into();
+    assert!(!native::incidents(&report).contains("Made by other rules"));
 }
 
 fn analysis_context(report: &culprit_core::IncidentReadReport) -> culprit_core::IncidentAnalysisContext {
@@ -191,83 +217,51 @@ fn human_incidents_preserve_context_and_evaluation_limitations_even_without_outp
     assert!(!complete.contains(&t!("incident.cli.inputs_partial")));
 }
 
-fn native_owner(report: &culprit_core::IncidentReadReport) -> culprit_core::DerivedIncidentQuery {
-    use culprit_core::telemetry::*;
-    use culprit_model::{
-        derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind},
-        identity::SessionLifecycle,
-        plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
-    };
-    use culprit_protocol::ActivityWaitOwner;
-    let mut query = report.incidents[0].candidate_queries[0].clone();
-    query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-    query.identity = Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
-        id: "43".into(),
-        generation: Some("native-owner-login-generation".into()),
-    }));
-    query.causal_role = Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner));
-    query.caller = Some(DerivedCaller {
-        client: Some(ActivityClient {
-            application: Some("native-app".into()),
-            user: None,
-            host: Some("native-host".into()),
-        }),
-        session_context: Some(Box::new(ActivitySessionContext {
-            lifecycle: SessionLifecycle::Idle,
-            login_age_ms: None,
-            last_request_end_age_ms: None,
-            client_library: Some("native-library".into()),
-            client_process_id: Some("4294967296".into()),
-            native: None,
-        })),
-        evidence: query.evidence[0].clone(),
-    });
-    assert!(query.is_valid());
-    query
-}
-
 #[test]
-fn human_incidents_keep_native_role_and_db_caller_separate_from_sql_and_render_catalog_authority_for_the_reader() {
-    let mut report = incident_report();
-    report.incidents[0].culprit_queries = vec![native_owner(&report)];
-    report.incidents[0].attribution_status = culprit_model::derived_diagnosis::DerivedAttributionStatus::Established;
+fn human_incidents_show_who_took_part_with_its_client_in_the_readers_language() {
+    let report = incident_report();
     let before = serde_json::to_value(&report).unwrap();
     culprit_model::i18n::scope("fr", || {
         let text = native::incidents(&report);
-        assert!(
-            text.contains(&t!("incident.cli.causal_role", explanation = t!("view.synthesis.cause.blocking_owner")))
-        );
-        assert!(text.contains("native-app"));
-        assert!(text.contains("native-host"));
-        assert!(text.contains("native-library"));
-        assert!(text.contains("4294967296"));
+        assert!(text.contains(&t!("view.case.who.session", id = "43")));
+        assert!(text.contains(&t!("view.case.role.holder")));
+        for shown in ["native-app", "native-host", "native-library", "4294967296"] {
+            assert!(text.contains(shown), "{shown}");
+        }
         assert!(text.contains(&t!("incident.cli.caller_qualification")));
-        assert!(text.contains(&t!("incident.cli.caller_unavailable")), "the independent candidate has no caller");
-        assert!(!text.contains(&t!("incident.cli.culprit_unknown")));
+        assert!(!text.contains(&t!("incident.cli.caller_unavailable")));
         assert!(!text.contains("native-owner-login-generation"));
-        for reference in &report.incidents[0].culprit_queries[0].evidence {
-            assert!(!text.contains(&reference.manifest_sha256));
-            assert!(!text.contains(&reference.payload_sha256));
+        for reference in report.incidents[0].case.participants.entries[0].receipts() {
+            assert!(!text.contains(reference.manifest_sha256.as_str()));
+            assert!(!text.contains(reference.payload_sha256.as_str()));
         }
     });
     assert_eq!(serde_json::to_value(&report).unwrap(), before, "formatting never rewrites the retained source/cache");
 }
 
 #[test]
-fn human_native_role_and_caller_fields_escape_controls_and_truncate_unicode_without_changing_unknowns() {
+fn an_incident_as_json_withholds_the_digests_of_its_rows() {
+    let report = incident_report();
+    let roster = culprit_portable_roster::builtin_roster();
+    let written = bounded_output::warehouse_json(&report, bounded_output::DEFAULT_JSON_BYTES, &roster).unwrap();
+    let written = String::from_utf8(written).unwrap();
+    let originals = crate::test_support::disclosure_probe::OriginalDigests::default().withheld_in(&report);
+    assert!(!originals.is_empty());
+    assert_eq!(originals.shown_in(&written), None);
+    let written: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(written["incidents"][0]["revision_reference"]["payload_sha256"], "withheld");
+}
+
+#[test]
+fn human_client_fields_escape_controls_and_truncate_unicode_without_changing_unknowns() {
     let mut report = incident_report();
-    let mut query = native_owner(&report);
-    let role = "native\n\u{1b} role ".repeat(300);
-    query.causal_role.as_mut().unwrap().explanation = culprit_model::LocalizedText::engine(role.clone());
-    let caller = query.caller.as_mut().unwrap();
+    let participant = &mut report.incidents[0].case.participants.entries[0];
     let application = format!("{}\n\u{1b}end-native-application", "界".repeat(120));
-    caller.client.as_mut().unwrap().application = Some(application.clone().into());
-    caller.client.as_mut().unwrap().host = Some("host\n\u{1b}label".into());
-    caller.session_context.as_deref_mut().unwrap().client_library = None;
-    report.incidents[0].culprit_queries = vec![query];
-    report.incidents[0].attribution_status = culprit_model::derived_diagnosis::DerivedAttributionStatus::Established;
+    let client = participant.client.as_mut().unwrap();
+    client.application = Some(application.clone().into());
+    client.host = Some("host\n\u{1b}label".into());
+    participant.client_library = None;
     let text = native::incidents(&report);
-    assert!(text.contains(&culprit_model::format::escaped_preview(&role, 1024).text));
     assert!(text.contains(&culprit_model::format::escaped_preview(&application, 100).text));
     assert!(text.contains("host\\n\\u{1b}label"));
     assert!(!text.contains('\u{1b}'));
@@ -277,5 +271,7 @@ fn human_native_role_and_caller_fields_escape_controls_and_truncate_unicode_with
         library = t!("evidence.cli.page_holders.not_recorded"),
         process = "4294967296"
     )));
-    assert!(text.contains(&t!("incident.cli.caller_unavailable")));
+    let participant = &mut report.incidents[0].case.participants.entries[0];
+    (participant.client, participant.client_process_id) = (None, None);
+    assert!(native::incidents(&report).contains(&t!("incident.cli.caller_unavailable")));
 }

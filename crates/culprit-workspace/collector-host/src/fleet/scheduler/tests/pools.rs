@@ -65,7 +65,7 @@ fn settled_background_rest_uses_the_largest_observed_cost_with_a_bounded_delay()
         scheduler.take(Duration::ZERO).unwrap().unwrap();
         let finished = seconds(elapsed);
         let cost = culprit_protocol::read_metrics::ReadCost { statements, bytes, cpu_ms, logical_reads };
-        scheduler.finish_with_cost(finished, Outcome::More, cost).unwrap();
+        scheduler.settle(finished, Outcome::More, cost, &LoadCheck::default()).unwrap();
         assert_eq!(scheduler.wait(finished), seconds(delay));
     }
 }
@@ -79,7 +79,8 @@ fn only_a_settled_single_lane_history_batch_can_resume_early() {
         (Outcome::ContinueBatch(NextBatch::Rest), 30),
         (Outcome::More, 120),
         (Outcome::Failed, 120),
-        (Outcome::Pressure, 120),
+        // It hasn't failed, so it goes on as soon as the pool may be asked again.
+        (Outcome::Pressure, 60),
     ] {
         let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
         scheduler.take(Duration::ZERO).unwrap().unwrap();
@@ -436,7 +437,7 @@ fn two_hours_beside_a_broken_read(stop: CollectionStop) {
             costly_until = now + seconds(60);
         }
         let observed = ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
-        scheduler.finish_with_cost(now, outcome, observed).unwrap();
+        scheduler.settle(now, outcome, observed, &LoadCheck::default()).unwrap();
     }
     let mut late = BTreeMap::new();
     for target in &fleet.targets {
@@ -493,7 +494,7 @@ fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queu
         };
         let observed = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
         now += seconds(elapsed);
-        scheduler.finish_with_cost(now, outcome, observed).unwrap();
+        scheduler.settle(now, outcome, observed, &LoadCheck::default()).unwrap();
     }
     for target in &fleet.targets {
         for schedule in &target.schedules {
@@ -556,7 +557,7 @@ fn busy_hours(fleet: &FleetInventory, load: usize, poll_cpu_ms: u64) -> BTreeMap
         };
         let observed = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
         now += seconds(elapsed);
-        scheduler.finish_with_cost(now, outcome, observed).unwrap();
+        scheduler.settle(now, outcome, observed, &LoadCheck::default()).unwrap();
     }
 }
 
@@ -582,12 +583,19 @@ fn query_history_and_the_other_reads_each_have_a_turn_every_ten_minutes_behind_p
             let kind = match schedule.as_str() {
                 "live" | "deadlocks" => {
                     let gap = longest_gap(times);
-                    assert!(gap <= seconds(90), "{case}: {gap:?} without {schedule} of {id}");
+                    assert!(gap <= seconds(75), "{case}: {gap:?} without {schedule} of {id}");
                     continue;
                 }
                 "history" => "query history",
                 _ => "another read",
             };
+            // Nobody sees the costliest queries of an hour before its first read. Polls of 500 ms leave a single pool
+            // one turn for query history every ten minutes, so the last of its five databases waits most of an hour.
+            if schedule == "history" && (pools, poll_cpu_ms) != (1, 500) {
+                for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
+                    assert!(hour[0].as_secs() % 3600 <= 420, "{case}: {hour:?} of {id}");
+                }
+            }
             // The polls of three pools have to stay close together, or there is no time for the rest of an hour.
             if schedule == "history" && pools == 3 && poll_cpu_ms == 40 {
                 for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
@@ -601,7 +609,8 @@ fn query_history_and_the_other_reads_each_have_a_turn_every_ten_minutes_behind_p
         assert_eq!(turns.len(), 2 * pools, "{case}: a pool never read {turns:?}");
         for ((pool, kind), times) in turns {
             let gap = longest_gap(times);
-            assert!(gap <= seconds(660), "{case}: {gap:?} without {kind} in {pool}");
+            // Such a read waits until each poll that is due has had its turn since the last one.
+            assert!(gap <= seconds(690), "{case}: {gap:?} without {kind} in {pool}");
         }
     }
 }

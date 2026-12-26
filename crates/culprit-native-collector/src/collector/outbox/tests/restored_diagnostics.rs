@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::activity::running_mssql_session;
 use crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase;
 use crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence;
 use crate::collector::delivery::{diagnostic_recovery::*, recovery::*};
@@ -11,9 +12,10 @@ use culprit_protocol::{
     OutboxLimits, SourcePartition, TelemetryStream, TransactionWaitOwner,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
+use std::ops::RangeInclusive;
 
 pub(super) fn observation() -> ActivityObservation {
-    let mut observation: ActivityObservation = serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T05:58:00.0000000"},"request":{"id":"0","generation":"2020-01-01T05:58:01.0000000"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    let mut observation: ActivityObservation = serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T05:58:00.0000000"},"request":{"id":"0","generation":"2020-01-01T05:58:01.0000000"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"420000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
     observation.statement_identity =
         Some(mssql_request_statement_identity(&"AB".repeat(64), 0, -1, 5).expect("valid synthetic native statement"));
     assert!(CurrentRequestWorkProfile::MssqlRequest.matches_identity(
@@ -34,22 +36,33 @@ pub(super) fn pending_update(input: &DiagnosticInput, step: &str) -> DiagnosticU
             _ => None,
         })
         .collect::<Vec<_>>();
+    // Nobody analyzes a poll before it was taken.
+    let polled_at = input.source.observation.activity().map_or("", |poll| &poll.observed_until);
+    let analyzed_at = polled_at.max("2020-01-01T06:03:00Z");
     let update = observe_diagnostic_activity(
         &input.source,
         &input.parent,
         &rows,
         input.checkpoint.as_ref(),
         &ActivityPolicy::default(),
-        "2020-01-01T06:03:00Z",
+        analyzed_at,
     )
     .unwrap();
     DiagnosticUpdate {
         historical_episodes: vec![],
         step_id: digest(step.as_bytes()),
-        analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T06:03:00Z").unwrap(),
+        analyzed_at: culprit_model::UtcInstant::parse(analyzed_at).unwrap(),
         revisions: update.revisions,
         checkpoint: update.checkpoint,
     }
+}
+/// A long request opens an incident only in the second poll that sees it. This is the first one.
+pub(super) async fn earlier_poll(outbox: &mut Outbox, seen: ActivityObservation, partition: SourcePartition) {
+    super::eviction::activity_in_partition(outbox, "2020-01-01T05:59:58Z", Some(seen), partition).await;
+    let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+    let update = pending_update(&input, "earlier");
+    assert!(update.revisions.is_empty(), "one poll can't know whether the request works in rounds");
+    outbox.commit_diagnostics(input, update).await.unwrap();
 }
 async fn archive_input_and_update(
     outbox: &mut Outbox,
@@ -78,15 +91,19 @@ async fn checkpoint(store: &dyn RecoveryStore<culprit_core::evidence::NativeRang
 /// One incident as two archived diagnoses saw it, and what a new disk restored of each.
 struct Restored {
     focus: DiagnosticFocusPlan,
-    /// What the complete poll said that no longer saw its request.
+    /// What the complete poll said that ended it.
     end: DiagnosticEpisode,
     open: Vec<DiagnosticEpisode>,
 }
-async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) -> Restored {
+/// The incident ends with the last of these polls, which no longer see its request.
+async fn restored_after_empty_polls(observation: ActivityObservation, minutes: RangeInclusive<u32>) -> Restored {
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
     let partition = mssql_current_work_evidence(MssqlWorkCase::Observed).0.partition;
     assert!(matches!(&partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
+    if observation.wait.is_none() {
+        earlier_poll(&mut original, observation.clone(), partition.clone()).await;
+    }
     super::eviction::activity_in_partition(&mut original, "2020-01-01T06:00:00Z", Some(observation), partition.clone())
         .await;
     archive_input_and_update(&mut original, &store, &owner, &contract).await;
@@ -116,11 +133,21 @@ async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) 
     let restored = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert_eq!(restored.checkpoints[0].episodes, std::slice::from_ref(&prior));
 
-    super::eviction::activity_in_partition(&mut original, "2020-01-01T06:01:00Z", None, partition).await;
-    let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
-    let mut update = pending_update(&input, "end");
-    assert_eq!(update.revisions.len(), 1, "the poll ends the incident");
-    let end = update.revisions.remove(0).episode;
+    let mut end = None;
+    for minute in minutes.clone() {
+        let at = format!("2020-01-01T06:{minute:02}:00Z");
+        super::eviction::activity_in_partition(&mut original, &at, None, partition.clone()).await;
+        let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+        let update = pending_update(&input, &at);
+        if minute == *minutes.end() {
+            let [revision] = update.revisions.as_slice() else { panic!("the poll ends the incident") };
+            end = Some(revision.episode.clone());
+        } else {
+            assert!(update.revisions.is_empty(), "after {minute} minutes it can still go on");
+            original.commit_diagnostics(input, update).await.unwrap();
+        }
+    }
+    let end = end.unwrap();
     archive_input_and_update(&mut original, &store, &owner, &contract).await;
     outbox.restore_diagnostics(checkpoint(&store).await).await.unwrap();
     let mut restored =
@@ -135,9 +162,10 @@ async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) 
     Restored { focus, end, open: restored.remove(0).episodes }
 }
 #[tokio::test]
-async fn volume_loss_restores_native_episode_history_and_a_complete_empty_successor_preserves_owed_analysis() {
-    // The database's log limits can still be read when the request that waited for them has ended.
+async fn volume_loss_restores_native_episode_history_and_a_quiet_time_preserves_owed_analysis() {
+    // SQL Server can still say what the request ran when it has ended.
     let mut waits_for_the_log = observation();
+    waits_for_the_log.session_context = Some(Box::new(running_mssql_session(&waits_for_the_log, None)));
     waits_for_the_log.elapsed_ms = Some(culprit_model::Counter::new(2_000));
     waits_for_the_log.wait = Some(ActivityWait {
         class: Some(ActivityWaitClass::LogRateGovernance),
@@ -147,7 +175,8 @@ async fn volume_loss_restores_native_episode_history_and_a_complete_empty_succes
         resources: None,
         owners: vec![],
     });
-    let restored = restored_after_a_complete_empty_poll(waits_for_the_log).await;
+    // Others can still wait for it, so it's over only when nobody has waited for 15 minutes.
+    let restored = restored_after_empty_polls(waits_for_the_log, 1..=15).await;
     let [episode] = restored.open.as_slice() else { panic!("the question is still owed") };
     assert_eq!(*episode, restored.end);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
@@ -155,7 +184,7 @@ async fn volume_loss_restores_native_episode_history_and_a_complete_empty_succes
 }
 #[tokio::test]
 async fn volume_loss_restores_no_question_about_a_request_that_a_complete_poll_saw_end() {
-    let restored = restored_after_a_complete_empty_poll(observation()).await;
+    let restored = restored_after_empty_polls(observation(), 1..=1).await;
     assert!(matches!(
         restored.focus,
         DiagnosticFocusPlan::Ready(focus) if matches!(focus.as_ref(), DiagnosticFocus::CurrentRequestWork { .. })
@@ -167,6 +196,7 @@ async fn volume_loss_restores_no_question_about_a_request_that_a_complete_poll_s
 async fn interrupted_checkpoint_installation_keeps_the_previous_working_set_and_atomic_retry() {
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
+    earlier_poll(&mut original, observation(), SourcePartition::Target).await;
     super::eviction::activity(&mut original, "2020-01-01T06:00:00Z", Some(observation())).await;
     archive_input_and_update(&mut original, &store, &owner, &contract).await;
     let mut outbox = Outbox::create_remote(
@@ -202,6 +232,7 @@ async fn interrupted_checkpoint_installation_keeps_the_previous_working_set_and_
 async fn exact_checkpoint_identity_complete_object_eof_and_restored_input_checksum_are_required() {
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
+    earlier_poll(&mut original, observation(), SourcePartition::Target).await;
     let native = super::eviction::activity(&mut original, "2020-01-01T06:00:00Z", Some(observation())).await;
     let committed = archive_input_and_update(&mut original, &store, &owner, &contract).await;
     let head = store.diagnostic_heads(None, 1).await.unwrap().heads.remove(0);
@@ -294,6 +325,7 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut outbox) = super::eviction::remote_box(root.path()).await;
     let route = CaptureRoute { id: "saved-1", generation: "11111111111111111111111111111111-0000000000000001" };
+    earlier_poll(&mut outbox, observation(), SourcePartition::Target).await;
     let native = super::eviction::capture_activity(
         &mut outbox,
         "2020-01-01T06:00:00Z",
@@ -327,7 +359,7 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
     assert_eq!(row, input.rows[0].row);
     assert!(resumed.diagnostic_evidence_for_saved(&reference, "replacement").await.is_err());
     let mut other = reference.clone();
-    other.manifest_sha256 = digest(b"other manifest");
+    other.manifest_sha256 = digest(b"other manifest").into();
     assert!(resumed.diagnostic_evidence_for_saved(&other, route.id).await.is_err());
     let id = native.capture.observation_id.clone();
     let inherited = resumed.files.run(|| move |files| files.inherited_binding([id])).await.unwrap().unwrap();
@@ -344,6 +376,51 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
 
     journal_fault(&resumed, "UPDATE diagnostic_inputs SET local_manifest=zeroblob(length(local_manifest))").await;
     assert!(resumed.diagnostic_evidence_for_saved(&reference, route.id).await.is_err());
+}
+
+/// The collector's own disk knows which connection recorded an original. The archive has the original and not that, so
+/// after a lost disk nobody may ask a server about it.
+#[tokio::test]
+async fn a_read_about_an_original_needs_the_proof_that_only_the_own_disk_has() {
+    use crate::collector::outbox::CaptureRoute;
+    let root = tempfile::tempdir().unwrap();
+    let (store, owner, contract, mut kept) = super::eviction::remote_box(root.path()).await;
+    let route = CaptureRoute { id: "saved-1", generation: "11111111111111111111111111111111-0000000000000001" };
+    let partition = mssql_current_work_evidence(MssqlWorkCase::Observed).0.partition;
+    earlier_poll(&mut kept, observation(), partition.clone()).await;
+    let seen = Some(observation());
+    let native =
+        super::eviction::capture_activity(&mut kept, "2020-01-01T06:00:00Z", seen, partition, Some(route)).await;
+    archive_input_and_update(&mut kept, &store, &owner, &contract).await;
+    let archived = checkpoint(&store).await;
+    let [incident] = archived.checkpoint().episodes.as_slice() else { panic!("the poll starts one incident") };
+    let (source, row) = kept.diagnostic_evidence(&incident.first).await.unwrap();
+    let TelemetryRecord::Activity(original) = &row.record else { panic!() };
+    let DiagnosticFocusPlan::Ready(focus) = incident.plan_focus(&source, original, &incident.first).unwrap() else {
+        panic!("the original says enough for a question")
+    };
+    let selection = focus.activity_selection().unwrap();
+    let subject = culprit_protocol::CollectionSubject::Database;
+    let about = CollectionRequest { subject, selection, budget: Default::default() };
+
+    let admission = crate::collector::capture::test_capture_admission();
+    let mut lost =
+        Outbox::create_remote(admission, &root.path().join("new"), OutboxLimits::default(), store.id()).unwrap();
+    lost.recover().await.unwrap();
+    let range = store.capture_manifest(&native.capture).await.unwrap();
+    let recovered = load_diagnostic_input(&store, &range.range_id).await.unwrap();
+    lost.cache_diagnostic_evidence("fixture", recovered).await.unwrap();
+    let known = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
+    lost.begin_remote_epoch(&owner, known).await.unwrap();
+
+    for (outbox, proven) in [(&mut kept, true), (&mut lost, false)] {
+        assert!(outbox.diagnostic_evidence(&incident.first).await.is_ok(), "both have the original itself");
+        assert_eq!(outbox.recorded_by(&about, route.id).await.unwrap(), proven);
+        assert!(!outbox.recorded_by(&about, "another").await.unwrap());
+        let refused = outbox.reserve_saved("fixture", &about, route).await.err();
+        let missing = culprit_model::error_detail::OutboxProblem::MissingCapture;
+        assert_eq!(refused.as_ref().map(kind), (!proven).then_some(missing), "{refused:?}");
+    }
 }
 
 /// The diagnosis takes a slot of its own. A read that took it would leave the queue full of captures that nothing

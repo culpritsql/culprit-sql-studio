@@ -1,40 +1,54 @@
-use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
-use crate::telemetry::{SourceReadFocus, SourceReadPrerequisite};
-use culprit_model::i18n::Message;
+//! Read SQL Server's answers from their verified rows, and compare a saved one with the rows that are left.
+use super::MssqlPrerequisite;
+use super::database_followup::{compilation, component};
+use crate::telemetry::source_read::{
+    IncidentJournal,
+    answer::{SourceReadOriginals, response::SourceReadResponse},
+    invalid,
+};
 use culprit_model::{Result, locate_error};
-use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
-use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
-use culprit_mssql::source_read::relational_input::RelationalInputAnswer;
-use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
-use culprit_mssql::source_read::{query_compilation::QueryCompilationAnswer, temporary::TemporaryResourceAnswer};
+use culprit_mssql::{facts::MssqlFact, source_read::MssqlAnswer};
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::own_followups::{OwnAnswer, OwnAnswers};
 
-native_answers!(MssqlAnswer, MssqlQuestion, read, capture_only = [HyperscaleLogComponents],
-    TemporaryResources(TemporaryResourceAnswer) => TemporarySpaceContributors(read.response.temporary_resources(read.original)),
-    QueryCompilation(QueryCompilationAnswer) => CompilationHistory(read.response.query_compilation(read.focus, read.original_source, read.original)),
-    WorkerStarvation(WorkerStarvationAnswer) => WorkerStarvation(read.response.worker_starvation()),
-    RelationalInputs(RelationalInputAnswer) => RelationalInputContext(read.response.relational_input(read.focus)),
-    CurrentExecutionProfile(CurrentExecutionProfileAnswer) => CurrentExecutionProfile(read.response.current_execution_profile(read.focus)),
-    OutputGrantRetention(OutputGrantRetentionAnswer) => OutputGrantRetention(read.response.output_grant(read.focus)),
-);
+impl OwnAnswers<IncidentJournal> for MssqlFact<(), (), ()> {
+    type Answer = MssqlAnswer;
 
-impl MssqlAnswer {
-    pub(in crate::telemetry::source_read) fn matches_participant(&self, focus: &SourceReadFocus) -> bool {
-        let SourceReadPrerequisite::Mssql(proof) = &focus.prerequisite else { return false };
-        match self {
-            Self::TemporaryResources(_) | Self::WorkerStarvation(_) => true,
-            Self::QueryCompilation(answer) => answer.matches_prerequisite(proof),
-            Self::RelationalInputs(answer) => answer.matches_prerequisite(proof),
-            Self::CurrentExecutionProfile(answer) => {
-                focus.execution_prerequisite().is_some_and(|proof| answer.matches_prerequisite(proof))
+    fn answer(
+        question: MssqlQuestion,
+        proof: &MssqlPrerequisite,
+        SourceReadOriginals { original_source, original, response }: SourceReadOriginals<'_>,
+    ) -> Result<MssqlAnswer> {
+        Ok(match question {
+            MssqlQuestion::TemporarySpaceContributors => response.temporary_resources(original)?.into(),
+            MssqlQuestion::CompilationHistory if proof.compilation_admission().is_some() => {
+                response.recent_compilations()?.into()
             }
-            Self::OutputGrantRetention(answer) => focus.matches_output_grant_answer(answer),
-        }
+            MssqlQuestion::CompilationHistory => response.query_compilation(proof, original_source, original)?.into(),
+            MssqlQuestion::HyperscaleLogComponents => response.log_rate()?.into(),
+            MssqlQuestion::WorkerStarvation => response.worker_starvation()?.into(),
+            MssqlQuestion::RelationalInputContext => response.relational_input(proof)?.into(),
+            MssqlQuestion::CurrentExecutionProfile => response.current_execution_profile(proof)?.into(),
+            MssqlQuestion::OutputGrantRetention => response.output_grant(proof)?.into(),
+            MssqlQuestion::StatementDefinitions => response.statement_definitions(proof)?.into(),
+        })
     }
 
-    pub(in crate::telemetry::source_read) fn verify_reopened_selection(
+    fn answered(answer: &MssqlAnswer) -> MssqlQuestion {
+        answer.question()
+    }
+}
+
+impl OwnAnswer<IncidentJournal> for MssqlAnswer {
+    type Proof = MssqlPrerequisite;
+
+    fn matches_participant(&self, proof: &MssqlPrerequisite) -> bool {
+        self.belongs_to(proof)
+    }
+
+    fn verify_reopened(
         &self,
-        focus: &SourceReadFocus,
+        proof: &MssqlPrerequisite,
         response: SourceReadResponse<'_>,
         complete: bool,
     ) -> Result<()> {
@@ -42,11 +56,14 @@ impl MssqlAnswer {
             Self::QueryCompilation(answer) => {
                 return answer.verify_selection(response.rows.declared(), complete, response.compilation_candidates());
             }
+            Self::RecentCompilations(answer) => return answer.verify_selection(complete, response.facts(compilation)),
+            Self::LogRate(answer) => return answer.verify_selection(complete, response.facts(component)),
+            Self::StatementDefinitions(answer) => return answer.verify_selection(complete, response.definitions()),
             Self::TemporaryResources(answer) => {
                 return answer.verify_selection(response.rows.declared(), complete, &response.task_rows()?);
             }
             Self::OutputGrantRetention(answer) => {
-                let request = focus.output_request().ok_or_else(|| locate_error!(invalid()))?;
+                let request = proof.output_wait_request().ok_or_else(|| locate_error!(invalid()))?;
                 answer.verify_selection(request, response.rows.declared(), complete, &response.grant_rows()?)?;
                 return Ok(());
             }
@@ -54,14 +71,10 @@ impl MssqlAnswer {
                 answer.selection.expects_definition()
             }
             Self::WorkerStarvation(_) | Self::CurrentExecutionProfile(_) if response.rows.missing_singleton() => true,
-            Self::RelationalInputs(answer) => response.relational_input(focus)? == **answer,
+            Self::RelationalInputs(answer) => response.relational_input(proof)? == **answer,
             Self::WorkerStarvation(answer) => response.worker_starvation()? == **answer,
-            Self::CurrentExecutionProfile(answer) => response.current_execution_profile(focus)? == **answer,
+            Self::CurrentExecutionProfile(answer) => response.current_execution_profile(proof)? == **answer,
         };
         matches.then_some(()).ok_or_else(|| locate_error!(invalid()))
-    }
-
-    pub(crate) fn history_next_step(&self) -> Option<Message> {
-        matches!(self, Self::TemporaryResources(_)).then(culprit_mssql::incident_history::temporary_resource_followup)
     }
 }

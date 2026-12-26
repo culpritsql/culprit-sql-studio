@@ -194,6 +194,7 @@ mod tests {
         let shown: Vec<_> = scans(&mut server, 5, 33)
             .await
             .unwrap()
+            .points
             .into_iter()
             .zip(1..)
             .map(|(point, position)| {

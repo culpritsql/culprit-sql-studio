@@ -366,7 +366,9 @@ impl MssqlProvider {
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        telemetry::read_bodies(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile).await
+        telemetry::read_bodies(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile)
+            .await
+            .map_err(query_store_right)
     }
 
     pub async fn telemetry_intervals(
@@ -374,8 +376,15 @@ impl MssqlProvider {
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile).await
+        telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile)
+            .await
+            .map_err(query_store_right)
     }
+}
+
+/// Neither of the two is a recipe, so nobody else names what they lack.
+fn query_store_right(error: culprit_model::Error) -> culprit_model::Error {
+    culprit_read::name_missing_right(error, culprit_mssql_knowledge::rights::QUERY_STORE)
 }
 
 impl MssqlProvider {
@@ -439,7 +448,9 @@ impl MssqlProvider {
     }
 
     pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
-        self.pool.observe(|c| Box::pin(deadlocks::lock_waits(c))).await
+        let mut reader = read::ReadSession::new(self.pool.clone(), execution::live_locks_budget());
+        let result = deadlocks::lock_waits(&mut reader).await;
+        reader.finish(result).await
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::deadlock::DeadlockReport> {
@@ -448,10 +459,7 @@ impl MssqlProvider {
         reader.finish(result).await
     }
 
-    pub async fn recorded_changes(
-        &self,
-        since: &str,
-    ) -> Result<Vec<culprit_mssql_knowledge::catalog::changes::CatalogChange>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_model::catalog::CatalogChangeEvent>> {
         let since = since.to_string();
         self.pool
             .observe(move |c| {

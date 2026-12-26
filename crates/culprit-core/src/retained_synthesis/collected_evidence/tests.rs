@@ -1,7 +1,7 @@
 use super::{
     AnalysisOrigin, AnalysisPolicy, DeliveryProblem, Result, RetainedAccess, Roster, analyze_catalog_originals_in,
     analyze_in, analyze_operational_original_in, analyze_original_for_findings, analyze_original_with_catalogs_in,
-    catalogs, operational, settings, snapshot, statement_counters,
+    catalogs, operational, own, settings, snapshot, statement_counters,
 };
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
@@ -18,6 +18,10 @@ use culprit_model::{
     native_counters::NativeCounterSet,
     plan::digest,
     time::SourceContinuity,
+    workload::{
+        family::{RecordedInterval, StatementId},
+        share::{RankedStatements, RecognizedStatements},
+    },
 };
 use culprit_mssql::{
     backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
@@ -103,9 +107,9 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         for id in [
             DATABASE_PROPERTIES_SOURCE,
             INSTANCE_RESOURCES_SOURCE,
-            source_id::MEMORY_CLERKS,
-            source_id::PERFORMANCE_COUNTERS,
-            source_id::SUSPECT_PAGES,
+            culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+            culprit_mssql::suspect_pages::SOURCE,
         ] {
             let expected = owns_sections.then_some(SourceState::Unavailable);
             assert_eq!(snapshot.source_outcome(id).map(|row| row.state), expected, "{id}");
@@ -122,7 +126,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         assert_eq!(sections.section("memory_clerks").is_some(), owns_sections);
         assert_eq!(sections.instance_resources().is_some(), owns_sections);
         assert_eq!(sections.performance_counters().is_some_and(|reports| !reports.is_empty()), owns_sections);
-        assert_eq!(sections.section(source_id::SUSPECT_PAGES).is_some(), owns_sections);
+        assert_eq!(sections.section(culprit_mssql::suspect_pages::SOURCE).is_some(), owns_sections);
     }
 }
 
@@ -159,14 +163,15 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
         pipeline: &pipeline,
         origin: AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
+        earlier: None,
     };
-    let database = original.source().target.database().unwrap().clone();
+    let database = original.source().target.database().unwrap();
     let engine = RetainedAccess::bind(&roster, owner, database.engine.clone()).unwrap();
-    let snapshot = snapshot(&original, database, None, false, &policy, engine).unwrap();
+    let snapshot = snapshot(&original, &original.source().target, None, None, &policy, engine).unwrap();
     assert!(snapshot.mssql_suspect_pages().is_none());
     let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
     culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-    let section = report.section(source_id::SUSPECT_PAGES).unwrap();
+    let section = report.section(culprit_mssql::suspect_pages::SOURCE).unwrap();
     assert_eq!(section.header.provenance.scan_id.as_deref(), Some(report.snapshot.id.as_str()));
     assert_eq!(section.header.status, culprit_model::SectionStatus::Unavailable);
     assert!(section.body.values.is_empty());
@@ -176,7 +181,7 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
 #[test]
 fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
     let (mut source, _) = captures::suspect_denied();
-    let id = source_id::SUSPECT_PAGES;
+    let id = culprit_mssql::suspect_pages::SOURCE;
     for coverage in [
         StateSourceCoverage::observed(id.into(), 1, true),
         StateSourceCoverage::observed(id.into(), 1, false),
@@ -238,14 +243,125 @@ async fn history_qualifies_one_page_reader_before_any_population_is_prepared() {
     let owner = roster.require(&capture.source().target.engine()).unwrap();
     let foreign = roster.engines().find(|engine| *engine != owner).unwrap();
     let (_, _, lookups, _) = culprit_model::lookup_observer::observe_policy(|| {
-        assert!(history.prepare(foreign, |_| panic!("foreign owner reached the parser")).is_err());
+        assert!(history.prepare(foreign, |_| panic!("foreign owner reached the parser"), |_| None).is_err());
     });
     assert_eq!(lookups, 0);
     let (prepared, _, lookups, _) = culprit_model::lookup_observer::observe_policy(|| {
-        history.prepare(owner, |_| Ok(None)).unwrap().collect::<Result<Vec<_>>>().unwrap()
+        history.prepare(owner, |_| Ok(None), |_| None).unwrap().collect::<Result<Vec<_>>>().unwrap()
     });
     assert!(!prepared.is_empty());
     assert_eq!(lookups, 1);
+}
+
+#[tokio::test]
+async fn a_closed_hour_carries_the_totals_that_a_share_of_its_waits_needs() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let totals = async |source, rows, families: &[EvidenceFamily]| {
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", families).await;
+        let original = capture.verified_original().unwrap();
+        let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+        let owner = roster.require(&capture.source().target.engine()).unwrap();
+        let [prepared] =
+            &history.prepare(owner, |_| Ok(None), |_| None).unwrap().collect::<Result<Vec<_>>>().unwrap()[..]
+        else {
+            panic!("one population")
+        };
+        prepared.workload.as_ref().unwrap().recorded_totals.clone().unwrap()
+    };
+    let runtime = [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions, EvidenceFamily::QueryRuntime];
+    let (source, mut rows) = captures::orders_history();
+    for row in &mut rows {
+        if let TelemetryRecord::QueryRuntime(row) = row {
+            use culprit_model::runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit};
+            row.metrics.push(RuntimeMetric::average(RuntimeMetricKey::Rows, RuntimeMetricUnit::Count, 2.0));
+        }
+    }
+    let with_waits = [&runtime[..], &[EvidenceFamily::QueryWaits]].concat();
+    let whole = totals(source.clone(), rows.clone(), &with_waits).await;
+    // One statement ran 50 times under two plans, and both waited for locks.
+    assert_eq!((whole.rows, whole.logical_reads), (Some(100.0), None));
+    let lock = [(culprit_model::WaitClass::Lock, 30.0)].into();
+    assert_eq!(whole.waits, Some(culprit_model::workload::RecordedWaits { known_ms: lock, unassigned_ms: 0.0 }));
+
+    // Without the waits of the hour, the other totals stay.
+    let unread = totals(source, rows, &runtime).await;
+    assert_eq!(unread, culprit_model::workload::RecordedTotals { waits: None, ..whole });
+}
+
+#[tokio::test]
+async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking() {
+    let capture = orders_history_capture().await;
+    let original = capture.verified_original().unwrap();
+    let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&capture.source().target.engine()).unwrap();
+    let ranked = |answer: Option<(RankedStatements, StatementId)>| {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let rank = |interval: RecordedInterval<'_>| {
+            let [query] = &interval.queries[..] else { panic!("one query") };
+            assert!(interval.undescribed.is_empty());
+            assert_eq!(query.work, interval.whole.work);
+            let plans: Vec<_> = query.plans.iter().map(|plan| plan.plan_id.clone()).collect();
+            seen.borrow_mut().push((query.query.query_id.clone(), plans, query.work.clone()));
+            answer.clone().map(|(ranked, id)| RecognizedStatements { ranked, ids: vec![Some(id)] })
+        };
+        let [prepared] = &history.prepare(owner, |_| Ok(None), rank).unwrap().collect::<Result<Vec<_>>>().unwrap()[..]
+        else {
+            panic!("one population")
+        };
+        let workload = prepared.workload.as_ref().unwrap();
+        let [query] = &workload.queries[..] else { panic!("one query") };
+        (seen.take(), workload.contributors.clone(), query.statement.clone())
+    };
+    let (seen, unranked, unnamed) = ranked(None);
+    let [(query, plans, work)] = &seen[..] else { panic!("asked once") };
+    assert_eq!((query.as_str(), work.calls), ("17", 50.0));
+    assert_eq!(plans, &["47", "8"]);
+    assert_eq!(work.totals.waits.as_ref().unwrap().known_ms, [(culprit_model::WaitClass::Lock, 30.0)].into());
+    assert_eq!((unranked, unnamed), (None, None));
+
+    let answer = RankedStatements {
+        whole: vec![],
+        statements: vec![],
+        omitted: None,
+        compared: vec![],
+        call_patterns: vec![],
+        followed: vec![],
+        contended: None,
+        growing: None,
+    };
+    let id = StatementId::HashOnly { hash: "F1".into(), schema: None };
+    let (_, contributors, statement) = ranked(Some((answer.clone(), id.clone())));
+    assert_eq!((contributors, statement), (Some(answer), Some(id)));
+}
+
+/// Only such an hour proves that the incident of a statement is over.
+#[tokio::test]
+async fn a_closed_hour_in_which_nothing_ran_is_ranked_too() {
+    let (source, mut rows) = captures::orders_history();
+    rows.retain(|row| !matches!(row, TelemetryRecord::QueryRuntime(_) | TelemetryRecord::QueryWaits(_)));
+    let families = [
+        EvidenceFamily::QueryDefinitions,
+        EvidenceFamily::PlanDefinitions,
+        EvidenceFamily::QueryRuntime,
+        EvidenceFamily::QueryWaits,
+    ];
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 301, "2020-01-01T12:00:00Z", &families).await;
+    let original = capture.verified_original().unwrap();
+    let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&capture.source().target.engine()).unwrap();
+    let rank = |hour: RecordedInterval<'_>| {
+        assert!(hour.queries.is_empty() && hour.undescribed.is_empty());
+        let mut ranked = RankedStatements::without_work(hour.whole.interval.clone());
+        ranked.whole = vec![hour.whole];
+        Some(RecognizedStatements { ranked, ids: vec![] })
+    };
+    let [quiet] = &history.prepare(owner, |_| Ok(None), rank).unwrap().collect::<Result<Vec<_>>>().unwrap()[..] else {
+        panic!("one population")
+    };
+    assert!(quiet.workload.is_none());
+    let [whole] = &quiet.ranked.as_ref().unwrap().whole[..] else { panic!("one hour") };
+    assert_eq!((whole.work.calls, whole.work.elapsed_ms), (0.0, Some(0.0)));
 }
 
 #[tokio::test]
@@ -440,7 +556,8 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     .unwrap();
     assert_eq!(tables_only.report.snapshot.tables[0].name, "orders");
     let objects = [culprit_model::finding::CatalogObjectRef::Table { schema: "public".into(), table: "orders".into() }];
-    assert_eq!(tables_only.provenance.references(&[&tables], &objects).unwrap(), [tables.reference(0).unwrap()]);
+    let (links, unlinked) = tables_only.provenance.references(&[&tables], &objects).unwrap().finish();
+    assert_eq!((links, unlinked), (vec![tables.reference(0).unwrap()], None));
     assert!(tables_only.provenance.references(&[&qualified], &objects).is_err());
     assert!(tables_only.provenance.references::<TelemetryRecord>(&[], &objects).is_err());
     let expected_report = digest(&serde_json::to_vec(&tables_only.report).unwrap());
@@ -494,6 +611,7 @@ async fn column_catalog(target: CollectionTarget, column: &str, sequence: u64) -
         .into(),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let row = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(source.source.clone(), ObjectDefinitionFact::NativeCatalog(Box::new(definition)))
@@ -600,11 +718,11 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     let target = source.target.clone();
     let foreign = foreign_column_catalog().await;
     let same = column_catalog(target.clone(), "observed_column", 412).await;
-    let foreign = foreign.verified_original().unwrap();
+    let foreign_original = foreign.verified_original().unwrap();
     let same = same.verified_original().unwrap();
     let foreign = catalogs::CatalogContext::from_catalog_primary_in(
-        &foreign,
-        &[&foreign],
+        &foreign_original,
+        &[&foreign_original],
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap();
@@ -690,17 +808,24 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
         &[&counters],
         &pipeline,
         &catalogs::CatalogContext::default(),
+        None,
         &roster,
     )
     .unwrap();
     assert!(matches!(output, statement_counters::StatementCounterOutcome::CounterOnly { .. }));
     let Err(error) =
-        statement_counters::analyze_statement_counters_in(&counters, &[&counters], &pipeline, &foreign, &roster)
+        statement_counters::analyze_statement_counters_in(&counters, &[&counters], &pipeline, &foreign, None, &roster)
     else {
         panic!("counter-only replay accepted a foreign catalog");
     };
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 
+    // Checks read the operational capture of SQL Server. Here it owns what was foreign to the query.
+    let mssql = culprit_portable_roster::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&mssql)).unwrap();
+    let owner = roster.require(&mssql).unwrap();
+    let scope = RetainedAccess::resolve(&roster, owner.id()).unwrap();
+    let target = foreign_original.source().target.clone();
     let operation = ReadOnlyFixture::capture_selected(
         snapshot_source(target, "native-operation", SnapshotDataset::Operational, 0),
         vec![],
@@ -710,12 +835,14 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     )
     .await;
     let operation = operation.verified_original().unwrap();
-    let operation_catalogs = catalogs::CatalogContext::from_originals_with(&operation, &[&same], scope).unwrap();
+    let operation_catalogs =
+        catalogs::CatalogContext::from_originals_with(&operation, &[&foreign_original], scope).unwrap();
     let admitted = analyze_operational_original_in(&operation, &operation_catalogs, &pipeline, &roster, owner).unwrap();
-    assert!(admitted.report.snapshot.columns.iter().any(|column| column.name == "observed_column"));
+    assert!(admitted.report.snapshot.columns.iter().any(|column| column.name == "foreign_only"));
     let other =
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
-    for (catalog, owner) in [(&operation_catalogs, other), (&foreign, owner), (&query_catalogs, owner)] {
+    // `standalone` belongs to another engine, and `foreign` to another capture of the same database.
+    for (catalog, owner) in [(&operation_catalogs, other), (&standalone, owner), (&foreign, owner)] {
         let Err(error) = analyze_operational_original_in(&operation, catalog, &pipeline, &roster, owner) else {
             panic!("foreign catalog or handle reached retained operational projection");
         };
@@ -727,6 +854,10 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
 struct CheckScopeProbe(std::sync::Mutex<Vec<Vec<EngineId>>>);
 
 impl crate::Check for CheckScopeProbe {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         self.0.lock().unwrap().push(engines.roster().engines().map(|owner| owner.id()).collect());
         culprit_model::finding::CheckInfo {
@@ -827,7 +958,7 @@ async fn revision_capture() -> EvidenceCapture {
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             controller_version: revision.controller_version,
             parent: parent.clone(),
             step_id: digest(b"retained-revision-step"),
@@ -844,6 +975,9 @@ async fn revision_capture() -> EvidenceCapture {
         input: parent,
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -935,10 +1069,10 @@ async fn reopened_incidents_require_the_original_history_links_and_source_metada
             "missing" => {
                 stale.evidence.remove(0);
             }
-            "substituted" => stale.evidence[0].reference.as_mut().unwrap().payload_sha256 = digest(b"other"),
+            "substituted" => stale.evidence[0].reference.as_mut().unwrap().payload_sha256 = digest(b"other").into(),
             "extra" => {
                 let mut other = stale.evidence[0].clone();
-                other.reference.as_mut().unwrap().payload_sha256 = digest(b"other");
+                other.reference.as_mut().unwrap().payload_sha256 = digest(b"other").into();
                 stale.evidence.push(other);
             }
             _ => unreachable!(),
@@ -959,7 +1093,7 @@ async fn revision_preparation_verifies_the_borrowed_digest_before_owner_admissio
     let prepare = |input: &NativeProjection<'_>, roster: &Roster| {
         let originals: [&NativeProjection<'_>; 1] = [input];
         let selected = SelectedOriginals::check(&originals).unwrap();
-        service.prepare(selected, roster).map(drop)
+        service.prepare(selected, roster, Default::default()).map(drop)
     };
     let admitted = culprit_portable_roster::builtin_roster();
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
@@ -1007,7 +1141,7 @@ async fn referenced_rows_keep_exact_ordinals_across_reordering_and_explicit_gaps
     assert_eq!(selected.resolve(&second).unwrap(), &original.records()[1].row().record);
     assert!(selected.resolve(&first).is_err());
     let mut foreign = second.clone();
-    foreign.manifest_sha256 = digest(b"another manifest");
+    foreign.manifest_sha256 = digest(b"another manifest").into();
     assert!(selected.resolve(&foreign).is_err());
     assert!(ReferencedRows::bind(&borrowed, stream, count - 1, |row| Ok(&row.record)).is_err());
 }
@@ -1099,40 +1233,6 @@ async fn commit_inputs_use_the_native_row_ordinal_even_when_delivery_reorders_th
 }
 
 #[tokio::test]
-async fn reordered_activity_incidents_keep_the_actor_statement_and_caller_on_the_same_receipt() {
-    use crate::retained_synthesis::checks_synthesis::queries::from_record;
-
-    let (source, rows) = captures::blocking_context();
-    let at = source.observation.activity().unwrap().observed_from.clone();
-    let capture =
-        ReadOnlyFixture::capture_selected(source, rows, 479, &at, &[EvidenceFamily::ActivityObservations]).await;
-    let original = capture.verified_original().unwrap();
-    let mut reordered = original.clone();
-    reordered.rows.reverse();
-    assert_eq!(original.records().len(), 2);
-    for position in [0, 1] {
-        let observation = original.records()[position].row().record.activity_observation().unwrap();
-        let receipt = original.reference(position).unwrap();
-        let query = from_record(&reordered, 1 - position).unwrap().unwrap();
-        assert_eq!(
-            query.identity,
-            Some(crate::DerivedQueryIdentity::Activity {
-                actor: observation.key.clone(),
-                statement: observation.statement_identity.clone(),
-            })
-        );
-        assert_eq!(query.sql, observation.statement);
-        assert_eq!(query.evidence.as_slice(), std::slice::from_ref(&receipt));
-        let caller = query.caller.unwrap();
-        assert_eq!(caller.evidence, receipt);
-        assert_eq!(caller.session_context, observation.session_context);
-        assert_eq!(caller.client, observation.client);
-    }
-    reordered.rows.pop();
-    assert!(from_record(&reordered, 0).is_err());
-}
-
-#[tokio::test]
 async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_position() {
     use culprit_evidence::original_projection::references::ReferenceIndex;
     use culprit_protocol::DiagnosticEvidenceRef;
@@ -1172,11 +1272,11 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     assert!(response.record(&foreign).is_err(), "a selected result cannot borrow any other capture");
 
     let mut stale = reference.clone();
-    stale.payload_sha256 = digest(b"foreign payload");
+    stale.payload_sha256 = digest(b"foreign payload").into();
     assert!(index.resolve(&stale).is_err());
     assert!(response.record(&stale).is_err());
     let mut replaced = reference.capture_ref();
-    replaced.manifest_sha256 = digest(b"another manifest");
+    replaced.manifest_sha256 = digest(b"another manifest").into();
     assert!(index.capture(&replaced).is_err());
     assert_eq!(index.resolve(&reference).unwrap().unwrap().1, 0);
     assert!(ReferenceIndex::new(&[&original, &original]).resolve(&reference).is_err());
@@ -1271,6 +1371,75 @@ async fn borrowed_query_analysis_distinguishes_unselected_runtime_from_an_empty_
     }));
 }
 
+/// The state of the check of heavy statements in the analysis of such a history without a workload. A check that waits for
+/// another capture is always silent.
+async fn heavy_statements_of(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    families: &[EvidenceFamily],
+) -> Option<culprit_model::check_evidence::CheckStatus> {
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 464, "2020-01-01T12:00:00Z", families).await;
+    let original = capture.verified_original().unwrap();
+    let (pipeline, roster) = (culprit_core::analysis::Pipeline::builtin(), culprit_portable_roster::builtin_roster());
+    let catalogs = catalogs::CatalogContext::default();
+    let analyses =
+        analyze_original_with_catalogs_in(&original, capture.range_id(), &pipeline, &catalogs, &roster).unwrap();
+    let [history] = analyses.as_slice() else { panic!("one group") };
+    assert!(history.workload.is_none());
+    let state = |check: &str| history.assessments.iter().find(|one| one.check == check).map(|one| one.status);
+    assert_eq!(state("unused-index"), None);
+    state("heavy-query")
+}
+
+fn history_of(source: &mut CollectionDescription) -> &mut culprit_protocol::QueryHistoryDescription {
+    let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("a query history") };
+    history
+}
+
+const WHOLE_HISTORY: [EvidenceFamily; 4] = [
+    EvidenceFamily::QueryDefinitions,
+    EvidenceFamily::PlanDefinitions,
+    EvidenceFamily::QueryRuntime,
+    EvidenceFamily::QueryWaits,
+];
+
+/// Its reader learns that the checks of the statements had nothing to look at.
+#[tokio::test]
+async fn a_history_without_usable_rows_says_that_the_checks_of_the_statements_had_nothing() {
+    let nothing = Some(culprit_model::check_evidence::CheckStatus::Unavailable);
+    let (source, rows) = captures::orders_history();
+    let mut of_unknown_group = source.clone();
+    let history = history_of(&mut of_unknown_group);
+    history.population_binding = culprit_protocol::QueryHistoryPopulationBinding::Unknown;
+    history.population_catalog = None;
+    assert_eq!(heavy_statements_of(of_unknown_group, rows.clone(), &WHOLE_HISTORY).await, nothing);
+
+    let reason = culprit_model::plan::PayloadUnavailable::Restricted;
+    let hidden_text = culprit_model::plan::DefinitionPayload::Unavailable { reason };
+    let mut hidden = rows.clone();
+    for row in &mut hidden {
+        if let TelemetryRecord::QueryDefinition(definition) = row {
+            definition.sql = hidden_text.clone();
+        }
+    }
+    assert_eq!(heavy_statements_of(source.clone(), hidden, &WHOLE_HISTORY).await, nothing, "no text can be read");
+    assert_eq!(heavy_statements_of(source, rows, &WHOLE_HISTORY[..2]).await, nothing, "the work wasn't read");
+}
+
+/// That nothing ran is an answer and no gap. A history that may have recorded only a part of the hour can't give it.
+#[tokio::test]
+async fn an_hour_in_which_nothing_ran_lists_no_check_as_unavailable() {
+    use culprit_protocol::{IntervalRecording, PartlyRecorded};
+    let (mut source, mut rows) = captures::orders_history();
+    rows.retain(|row| !matches!(row, TelemetryRecord::QueryRuntime(_) | TelemetryRecord::QueryWaits(_)));
+    assert_eq!(history_of(&mut source).recording, IntervalRecording::Throughout);
+    assert_eq!(heavy_statements_of(source.clone(), rows.clone(), &WHOLE_HISTORY).await, None);
+
+    history_of(&mut source).recording = IntervalRecording::MaybePartly { because: PartlyRecorded::Stopped };
+    let nothing = Some(culprit_model::check_evidence::CheckStatus::Unavailable);
+    assert_eq!(heavy_statements_of(source, rows, &WHOLE_HISTORY).await, nothing);
+}
+
 #[tokio::test]
 async fn counter_only_replay_still_requires_the_issued_scope_positions_and_digests() {
     use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
@@ -1289,8 +1458,9 @@ async fn counter_only_replay_still_requires_the_issued_scope_positions_and_diges
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let roster = culprit_portable_roster::builtin_roster();
     let catalogs = catalogs::CatalogContext::default();
-    let analyze =
-        |input: &NativeProjection<'_>| analyze_statement_counters_in(input, &[input], &pipeline, &catalogs, &roster);
+    let analyze = |input: &NativeProjection<'_>| {
+        analyze_statement_counters_in(input, &[input], &pipeline, &catalogs, None, &roster)
+    };
     let valid = || original.clone();
     let StatementCounterOutcome::CounterOnly { limitations } = analyze(&valid()).unwrap() else { panic!() };
     assert!(limitations.contains(&CollectedAnalysisLimit::MissingQueryDefinition));
@@ -1548,14 +1718,16 @@ async fn an_operational_source_label_cannot_select_another_engines_storage_proje
     let analyze = |input: &NativeProjection<'_>, owner| {
         analyze_operational_original_in(input, &catalogs::CatalogContext::default(), &pipeline, &roster, owner)
     };
-    let target = CollectionTarget::Database(culprit_model::DatabaseIdentity::server(
-        postgres.id(),
-        "orders",
-        "fixture.invalid",
-        5432,
-        None,
-    ));
-    for (sequence, name) in [(470, "native-storage"), (471, source_id::FILE_CAPACITY)] {
+    let target = |engine, port| {
+        let database = culprit_model::DatabaseIdentity::server(engine, "orders", "fixture.invalid", port, None);
+        CollectionTarget::Database(database)
+    };
+    let (postgres_target, mssql_target) = (target(postgres.id(), 5432), target(mssql.id(), 1433));
+    for (sequence, target, owner, name) in [
+        (470, &postgres_target, postgres, "native-storage"),
+        (471, &postgres_target, postgres, source_id::FILE_CAPACITY),
+        (472, &mssql_target, mssql, source_id::FILE_CAPACITY),
+    ] {
         let mut source = snapshot_source(target.clone(), "native-operation", SnapshotDataset::Operational, 0);
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
         snapshot.sources = vec![StateSourceCoverage::collected(name.into(), 0)];
@@ -1568,14 +1740,18 @@ async fn an_operational_source_label_cannot_select_another_engines_storage_proje
         )
         .await;
         let mut original = capture.verified_original().unwrap();
-        let report = analyze(&original, postgres).unwrap().report;
-        assert_eq!(report.snapshot.server.engine, postgres.id());
-        assert!(report.snapshot.source_outcome(source_id::FILE_CAPACITY).is_none());
-        assert!(report.sections.database_properties().is_none());
+        let report = analyze(&original, owner).unwrap().report;
+        assert_eq!(report.snapshot.server.engine, owner.id());
+        // The same label brings SQL Server's storage projection only into SQL Server's own capture.
+        let own_storage = owner.id() == mssql.id();
+        assert_eq!(report.snapshot.source_outcome(source_id::FILE_CAPACITY).is_some(), own_storage);
+        assert!(own_storage || report.sections.database_properties().is_none());
 
-        assert_eq!(analyze(&original, mssql).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+        let refused = DeliveryProblem::Integrity.error().detail;
+        let other = if own_storage { postgres } else { mssql };
+        assert_eq!(analyze(&original, other).err().unwrap().detail, refused);
         original.receipt.source_scope_id = digest(b"foreign scope");
-        assert_eq!(analyze(&original, postgres).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+        assert_eq!(analyze(&original, owner).err().unwrap().detail, refused);
     }
 }
 
@@ -1733,7 +1909,14 @@ async fn a_matching_catalog_total_does_not_establish_the_declared_source_populat
     let original = capture.verified_original().unwrap();
     let mut input = original.clone();
     assert!(complete_catalog(&input));
-    let mut source = input.source.clone();
+    // Settings, tables and SQL texts are only compared with, or taken from, a capture that has all of them.
+    let mut cut = input.source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut cut.observation else { panic!("snapshot") };
+    snapshot.sources[0] = snapshot.sources[0].clone().with_part(Some(culprit_model::coverage::SourcePart::FirstRows));
+    assert!(snapshot.is_valid());
+    input.source = &cut;
+    assert!(!complete_catalog(&input));
+    let mut source = original.source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("snapshot") };
     let [owner] = snapshot.sources.as_mut_slice() else { panic!("one declared settings source") };
     assert_eq!(owner.records, 1);
@@ -1772,7 +1955,7 @@ async fn settings_decline_ties_at_either_selected_endpoint_but_preserve_earlier_
         let duplicate = settings_interval(target.clone(), hour, 473).await;
         let duplicate = duplicate.verified_original().unwrap();
         let inputs: [&NativeProjection<'_>; 5] = [&query, &after, &older, &duplicate, &before];
-        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster, Default::default()).unwrap();
         let changes = plan.change_evaluations().unwrap();
         if hour == 9 {
             let [
@@ -1833,7 +2016,7 @@ async fn session_settings_cannot_grant_catalog_coverage_or_an_interval_across_ca
         let after = after.verified_original().unwrap();
         let inputs: [&NativeProjection<'_>; 3] = [&query, &before, &after];
         let context = catalogs::CatalogContext::from_originals_in(&query, &inputs, &roster).unwrap();
-        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster, Default::default()).unwrap();
         let changes = plan.change_evaluations().unwrap();
         let retained = settings::analyze_settings_original_in(&after, pipeline.as_ref(), &roster).unwrap();
         let snapshot = &retained.report.snapshot;
@@ -1870,7 +2053,7 @@ async fn a_settings_primary_requires_its_receipt_even_if_a_tie_withholds_the_com
 
     let mut primary = latest.clone();
     let inputs: [&NativeProjection<'_>; 3] = [&primary, &first, &second];
-    let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+    let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster, Default::default()).unwrap();
     assert!(plan.change_evaluations().unwrap().is_empty());
     assert!(plan.context_issues().contains(&DerivedContextIssue::AmbiguousCatalog));
     drop(plan);
@@ -1879,7 +2062,7 @@ async fn a_settings_primary_requires_its_receipt_even_if_a_tie_withholds_the_com
     primary.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated settings"));
     let inputs: [&NativeProjection<'_>; 3] = [&primary, &first, &second];
-    let rejected = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster);
+    let rejected = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster, Default::default());
     assert_eq!(rejected.err().and_then(|error| error.detail), DeliveryProblem::Integrity.error().detail);
 }
 
@@ -1908,7 +2091,7 @@ async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_compari
         let trio: [&NativeProjection<'_>; 3] = [&query, &after, input];
         let inputs = if baseline { trio.as_slice() } else { pair.as_slice() };
         let changes = SelectedOriginals::check(inputs)
-            .and_then(|selection| analyzer.prepare(selection, &roster))
+            .and_then(|selection| analyzer.prepare(selection, &roster, Default::default()))
             .and_then(|plan| plan.change_evaluations());
         let direct = settings::analyze_settings_original_in(input, pipeline.as_ref(), &roster);
         (direct, changes)
@@ -2160,7 +2343,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
             &self,
             _: &NativeProjection<'_>,
             _: &crate::Finding,
-        ) -> Result<Option<culprit_protocol::derived_diagnosis::DerivedQuery>> {
+        ) -> Result<Option<culprit_protocol::derived_diagnosis::DefinedQuery>> {
             Ok(None)
         }
     }
@@ -2188,6 +2371,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
     assert!(
         operational::analyze_operational_original_registered(
             &original,
+            own::Beside::default(),
             &catalogs::CatalogContext::default(),
             &pipeline,
             &excluded,
@@ -2206,6 +2390,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
     assert!(
         operational::analyze_operational_original_registered(
             &original,
+            own::Beside::default(),
             &other_catalog,
             &pipeline,
             &full,
@@ -2218,6 +2403,7 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
 
     let report = operational::analyze_operational_original_registered(
         &original,
+        own::Beside::default(),
         &catalogs::CatalogContext::default(),
         &pipeline,
         &full,

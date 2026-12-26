@@ -5,9 +5,13 @@ use culprit_core::telemetry::{
     PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadFocus,
     SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
 };
-use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole},
+    error_detail::DeliveryProblem,
+};
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_protocol::{derived_diagnosis::participants::DerivedParticipants, diagnostic_revision::Recurrence};
 
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
@@ -102,7 +106,7 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
             source_state: culprit_model::coverage::SourceState::Collected,
             subject: Some(later_ref.clone()),
             peers: vec![],
-            original_wait_ms: Some(culprit_model::Counter::new(27)),
+            original_wait_ms: Some(culprit_model::Counter::new(1_000)),
             observed_output_wait_ms: Some(culprit_model::Counter::new(31)),
         };
         assert!(answer.is_valid());
@@ -133,12 +137,13 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
             culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
         ] {
             let without_basis = IncidentExplanations::new(&[&later]).for_episode_in(&episode, &roster).unwrap();
-            assert!(without_basis.mechanism.is_none());
+            let without_basis = without_basis.explanation;
+            assert!(without_basis.claims.is_empty());
             assert!(without_basis.context_evidence.is_empty());
             let result = IncidentExplanations::new(&[&original, &later]).for_episode_in(&episode, &roster);
             if is_output {
-                let explained = result.unwrap();
-                assert!(explained.mechanism.is_some() && explained.action.is_some() && explained.verify.is_some());
+                let explained = result.unwrap().explanation;
+                assert!(!explained.claims.is_empty() && explained.action.is_some() && explained.verify.is_some());
             } else {
                 assert_eq!(result.err().unwrap().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             }
@@ -184,16 +189,20 @@ async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
     let originals: [&NativeProjection<'_>; 2] = [&original, &result];
     let explanations = IncidentExplanations::new(&originals);
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
-    let output = explanations.for_episode_in(&episode, &roster).unwrap();
-    assert!(output.mechanism.is_some() && output.action.is_some() && output.verify.is_some());
-    assert!(!output.candidates.is_empty());
+    let output = explanations.for_episode_in(&episode, &roster).unwrap().explanation;
+    assert!(!output.claims.is_empty() && output.action.is_some() && output.verify.is_some());
+    let has_ticket_holders = |participants: &DerivedParticipants| {
+        participants.entries.iter().any(|session| session.is(DerivedParticipantRole::Context))
+    };
+    assert!(has_ticket_holders(&output.participants));
     let without_result = IncidentExplanations::new(&[&original]).for_episode_in(&episode, &roster).unwrap();
+    let without_result = without_result.explanation;
     assert!(
         without_result
             .limitations
             .contains(&culprit_mysql_knowledge::incident_history::missing_metadata_lock_context())
     );
-    assert!(without_result.candidates.is_empty());
+    assert!(!has_ticket_holders(&without_result.participants));
     assert!(
         explanations
             .for_episode_in(
@@ -245,22 +254,28 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
         )
         .unwrap();
     let explanations = IncidentExplanations::new(&[]);
-    let saved = explanations.for_episode_in(&episode, &culprit_portable_roster::builtin_roster()).unwrap();
-    assert!(saved.mechanism.is_none() && saved.action.is_none() && saved.verify.is_none());
+    let saved = explanations.for_episode_in(&episode, &culprit_portable_roster::builtin_roster()).unwrap().explanation;
+    // The polls counted the wait. Only the original says what it was for.
+    let Some(Recurrence::Wait(polled)) = &episode.recurrence else { panic!("two polls saw the wait") };
+    let counted = culprit_checks::blocking::how_often(polled).into_iter();
+    let counted = counted.map(|said| (DerivedClaimKind::Observed, said)).collect::<Vec<_>>();
+    assert_eq!(saved.claims, counted);
+    assert!(saved.action.is_none() && saved.verify.is_none());
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
-    let explained = explanations.for_episode_in(&episode, &roster).unwrap();
-    assert!(explained.mechanism.is_none());
+    let explained = explanations.for_episode_in(&episode, &roster).unwrap().explanation;
+    assert_eq!(explained.claims, counted);
     assert!(explained.context_evidence.is_empty());
 
     let originals: [&NativeProjection<'_>; 1] = [&original];
     let explanations = IncidentExplanations::new(&originals);
-    let saved = explanations.for_episode_in(&episode, &culprit_portable_roster::builtin_roster()).unwrap();
+    let saved = explanations.for_episode_in(&episode, &culprit_portable_roster::builtin_roster()).unwrap().explanation;
     let admitted = explanations
         .for_episode_in(
             &episode,
             &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
         )
-        .unwrap();
-    assert!(saved.mechanism.is_some());
-    assert_eq!((admitted.mechanism, admitted.action, admitted.verify), (saved.mechanism, saved.action, saved.verify));
+        .unwrap()
+        .explanation;
+    assert!(saved.claims.len() > counted.len());
+    assert_eq!((admitted.claims, admitted.action, admitted.verify), (saved.claims, saved.action, saved.verify));
 }

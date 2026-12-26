@@ -6,11 +6,10 @@ use super::native::{
 };
 use super::recipes::Registration;
 use crate::docdb::{self, Population, Visibility, Window};
+use crate::family::rights::{ALL_STATS, OPEN};
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
-use culprit_model::{ErrorCode, Result};
-use culprit_protocol::{
-    CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead,
-};
+use culprit_model::{ErrorCode, Result, SourceFailure};
+use culprit_protocol::{CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead};
 use std::convert::Infallible;
 
 /// One statement or more for each of the sources, all of them about this node alone.
@@ -18,7 +17,7 @@ pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> R
     let rows = read.limit.max_snapshot_rows;
     let visibility = server.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let window = Window::from_epoch_seconds(0.0, 1.0)?;
-    let requests = server.ash_request_ids;
+    let requests = server.ash_requests;
     Ok(vec![
         docdb::database_counters_sql(server.oid),
         crate::probe::nodes_sql(),
@@ -68,23 +67,22 @@ impl OperationalCapture {
         for &kind in Kind::ALL {
             let source = kind.source();
             let notices = reader.notices();
+            let own_only = kind.needs_all_stats() && meta.probe.statement_role.is_some();
             match operational::read(kind, reader, meta, &self.budget).await {
                 Ok((records, complete)) => {
-                    let complete = complete && reader.notices() == notices;
+                    let complete = complete && !own_only && reader.notices() == notices;
                     rows.extend(records.into_iter().map(|record| SnapshotRecord {
                         source: source.into(),
                         record,
                         complete_scope: complete,
                     }));
-                    if rows.len() > self.budget.max_snapshot_rows as usize {
-                        return Err(CollectionStop::RowLimit.error());
-                    }
                     self.scopes.push(SnapshotScope::Available {
                         source: source.into(),
                         complete,
-                        error_code: None,
+                        failure: own_only.then(|| SourceFailure::missing(ALL_STATS)),
                         unread_counts: Vec::new(),
                         part: None,
+                        unread_texts: None,
                     });
                 }
                 Err(error)
@@ -93,7 +91,9 @@ impl OperationalCapture {
                         ErrorCode::PermissionDenied | ErrorCode::Unsupported | ErrorCode::QueryFailed
                     ) && error.detail.is_none() =>
                 {
-                    self.scopes.push(SnapshotScope::Unavailable { source: source.into(), error_code: error.code });
+                    let rights = if kind.needs_all_stats() { ALL_STATS } else { OPEN };
+                    let failure = SourceFailure::of(&error, rights);
+                    self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 }
                 Err(error) => return Err(error),
             }

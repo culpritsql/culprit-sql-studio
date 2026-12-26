@@ -1,0 +1,119 @@
+//! What a scan records about each source, whatever the login may read.
+use super::*;
+use crate::{
+    catalog::reads::settings::fixture::{identity, options},
+    query_store::reads::reader::Reader,
+    row::{NativeRow, Val, replace},
+    session::{
+        ReadResult, SqlServerSession,
+        scripted::{FakeRead, refusal},
+    },
+    sql_parameter::SqlParameter,
+};
+use culprit_model::{CaptureIdentity, ErrorCode, SourceState};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+use std::collections::BTreeMap;
+
+/// A server that answers each statement with a refusal. So a scan records every source that it asks.
+struct Refusing;
+
+#[derive(Default)]
+struct RefusedRead(u32);
+
+#[async_trait::async_trait]
+impl SqlServerSession for RefusedRead {
+    fn engine(&self) -> Engine {
+        FakeRead::new(Vec::new()).engine()
+    }
+    async fn query(&mut self, sql: &str, _: Vec<SqlParameter>, _: usize) -> ReadResult<Vec<NativeRow>> {
+        self.0 += 1;
+        if sql == crate::catalog::visibility::DATABASE_METADATA {
+            // A refusal would mark the whole catalog as unread, asked or not.
+            return Ok(vec![NativeRow::of(&[("metadata_visibility", Val::Int(1))])]);
+        }
+        Err(refusal(ErrorCode::QueryFailed, 208))
+    }
+    fn queries(&self) -> u32 {
+        self.0
+    }
+    fn connection_generation(&self) -> Option<u64> {
+        Some(1)
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        SourceShutdown::Quiescent
+    }
+}
+
+impl ScanSessions for Refusing {
+    type Session = RefusedRead;
+    fn open(&self, _: CollectionBudget) -> RefusedRead {
+        RefusedRead::default()
+    }
+    fn endpoint(&self) -> (&str, u16) {
+        ("db.example", 1433)
+    }
+    fn observation_identity(&self) -> Result<CaptureIdentity> {
+        Ok(CaptureIdentity { observation_id: "scan".into(), revision: None })
+    }
+    fn resource_history(&self) -> RefusedRead {
+        RefusedRead::default()
+    }
+    fn resource_counters(&self) -> RefusedRead {
+        RefusedRead::default()
+    }
+    fn operations(&self) -> RefusedRead {
+        RefusedRead::default()
+    }
+    fn query_store(&self) -> Reader<RefusedRead> {
+        Reader::new(RefusedRead::default())
+    }
+}
+
+type Recorded = BTreeMap<String, (SourceState, Option<String>)>;
+
+/// What a scan of this edition records, by whether the login may read the server's state.
+async fn recorded(edition: i64, server_state: Val) -> Recorded {
+    let row = replace(
+        &identity(Some("16"), "16.0", edition),
+        &[("can_view_database_state", server_state.clone()), ("can_view_server_state", server_state)],
+    );
+    let mut native = FakeRead::new(vec![Ok(vec![row]), Ok(vec![]), Ok(vec![options()])]);
+    let probe = probe::reads::run(&mut native).await.unwrap();
+    let options = SnapshotOptions::default();
+    let engine = FakeRead::new(Vec::new()).engine();
+    let request = ScanRequest::start("orders", Environment::default(), engine, &options, false).unwrap();
+    let scan = request.bind(&Refusing, probe);
+    let (workloads, schema) = (scan.workloads().await.unwrap(), scan.schema().await.unwrap());
+    let (server, resources) = (scan.server().await.unwrap(), scan.resources().await.unwrap());
+    let read = scan.finish(workloads, schema, server, resources).await.unwrap();
+    let mut coverage = read.workloads.requested.coverage;
+    coverage.merge(read.originals.storage.coverage);
+    read.followup_coverage.into_iter().for_each(|part| coverage.merge(part));
+    let sources = coverage.outcomes().into_iter().chain(read.base.sources);
+    sources.map(|read| (read.source.to_string(), (read.state, read.reason.map(|why| why.to_string())))).collect()
+}
+
+/// Without an outcome, a check takes a source for complete, and a problem that nobody could see for solved.
+#[tokio::test]
+async fn a_login_without_server_state_records_every_source_that_it_cannot_ask() {
+    for edition in [3, 5] {
+        let asked = recorded(edition, Val::Int(1)).await;
+        for (right, why) in [
+            (Val::Int(0), "This login lacks VIEW DATABASE STATE / VIEW SERVER STATE."),
+            (
+                Val::Null,
+                "SQL Server could not establish the effective VIEW DATABASE STATE / VIEW SERVER STATE permission.",
+            ),
+        ] {
+            let found = recorded(edition, right).await;
+            let names = |all: &Recorded, others: &Recorded| {
+                all.keys().filter(|name| !others.contains_key(*name)).cloned().collect::<Vec<_>>()
+            };
+            assert_eq!(names(&asked, &found), [""; 0], "edition {edition} says nothing about them");
+            assert_eq!(names(&found, &asked), [""; 0], "edition {edition} never asks them");
+            let unasked = (SourceState::Unavailable, Some(why.to_owned()));
+            assert_eq!(found[sources::FILE_LATENCY.name], unasked);
+            assert_eq!(found[sources::MISSING_INDEXES.name], unasked);
+        }
+    }
+}

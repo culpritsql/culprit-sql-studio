@@ -186,6 +186,16 @@ impl Message {
         }
     }
 
+    /// This message with `then` wherever it says exactly `said`. `None` if nothing is left of it.
+    pub fn saying_instead(self, said: &Message, then: Option<&Message>) -> Option<Message> {
+        if self == *said {
+            return then.cloned();
+        }
+        let Self::Sequence { messages, separator } = self else { return Some(self) };
+        let left: Vec<_> = messages.into_iter().filter_map(|part| part.saying_instead(said, then)).collect();
+        (!left.is_empty()).then(|| Self::sequence(left, &separator))
+    }
+
     /// Replace occurrences of `from` with `to` across every rendered text leaf in this message.
     pub fn replace_text(&mut self, from: &str, to: &str) {
         self.visit_leaves_mut(&mut |leaf| match leaf {
@@ -529,6 +539,20 @@ macro_rules! message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_part_of_a_message_is_replaced_or_left_out_wherever_it_stands() {
+        let said = || Message::from("It isn't known.");
+        let inner = Message::append_paragraph("Session 8 has the lock.".into(), said());
+        let text = Message::append_section(inner, "Look again.".into());
+        let then = Message::from("It took the lock.");
+        let told = |message: Message, then| message.saying_instead(&said(), then).map(|left| left.render());
+        let known = "Session 8 has the lock. It took the lock.\n\nLook again.";
+        assert_eq!(told(text.clone(), Some(&then)).as_deref(), Some(known));
+        assert_eq!(told(text, None).as_deref(), Some("Session 8 has the lock.\n\nLook again."));
+        assert_eq!((told(said(), None), told(Message::paragraph(vec![said()]), None)), (None, None));
+        assert_eq!(told("Something else.".into(), None).as_deref(), Some("Something else."));
+    }
 
     #[cfg(not(culprit_browser_catalog))]
     #[test]

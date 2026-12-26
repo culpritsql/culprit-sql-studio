@@ -9,7 +9,6 @@ pub(super) mod page_followup;
 pub(super) mod page_waits;
 pub(super) mod request_memory;
 pub(super) mod statement_grants;
-pub(super) mod task_space;
 pub(super) mod tuning;
 pub(super) mod wait_counters;
 
@@ -21,9 +20,7 @@ impl crate::telemetry::catalog::BoundPlan<'_> {
         source: &crate::telemetry::CollectionDescription,
         answer: &culprit_mssql::source_read::relational_input::RelationalInputAnswer,
         roster: &culprit_model::Roster,
-    ) -> culprit_model::Result<
-        culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<crate::DerivedIncidentQuery>,
-    > {
+    ) -> culprit_model::Result<culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
         let (crate::telemetry::catalog::BoundPlan::Statement(statement), entry) =
             super::cached_plans::captured_plan(source, definition, roster)?
         else {

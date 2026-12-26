@@ -275,7 +275,8 @@ Every engine stops a person's statement when its caller leaves or its limit pass
 `STOP_CONFIRMATION_TIMEOUT` for the server's confirmation. PostgreSQL and YugabyteDB send a cancel request, one at a
 time, until the reply or the original session has ended. SQL Server sends Attention. MySQL/MariaDB send KILL QUERY on a
 control session; a unique leading comment guards against server-local IDs behind proxies. SQLite interrupts its
-connection. ClickHouse stops a read-only request at the time limit sent with it. The
+connection. ClickHouse gets KILL QUERY for the random ID of that one request, again each second until the request
+answers, and stops it by itself at the time limit sent with it. The
 [interruption suite](../tests/support/interruptions.rs) holds each provider to these promises with a scripted server,
 and the roster's tests fail for an engine that doesn't run it.
 
@@ -356,8 +357,23 @@ Pagination contracts: [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide
 
 ## 1. Sources: what a provider reads
 
-[Workspace's provider traits](../crates/culprit-workspace/src/provider.rs) separate observation, interaction and
-background collection. Pass the smallest interface the caller needs.
+[The provider contract](../crates/culprit-provider-contract/src/provider.rs) separates observation, interaction and
+background collection. Pass the smallest interface the caller needs. The package holds the traits and their data. It
+names no engine and decides nothing.
+
+An engine's `host/` package joins its provider to Core. It is the only package of an engine that depends on Core, it
+knows no other engine, and Workspace alone depends on it. It hands over one
+[`ProviderDeclaration`](../crates/culprit-provider-contract/src/declaration.rs), whose fields all need an answer.
+Workspace finds it through a [generated list](../crates/culprit-workspace/src/registry/hosts.rs), which a Cargo feature
+with the engine's tag switches on. Workspace also checks, once for every engine, that a connection belongs to the engine
+that opens it. [SQL Server](../crates/engines/mssql/host/src/lib.rs),
+[PostgreSQL](../crates/engines/postgres/host/src/lib.rs), [YugabyteDB](../crates/engines/yugabyte/host/src/lib.rs),
+[MySQL](../crates/engines/mysql/host/src/lib.rs), [ClickHouse](../crates/engines/clickhouse/host/src/lib.rs) and
+[SQLite](../crates/engines/sqlite/host/src/lib.rs) all work this way. A `test-support` feature of such a package may
+bind a driver or a read that a test built itself. Only the tests of Workspace and of the MCP server may switch it on.
+
+A `host/` package turns the finished reads of its provider into captures. Core checks them in
+[`adapter_capture`](../crates/culprit-core/src/adapter_capture.rs), a module that nobody else may use.
 
 | Interface | What the caller can do |
 |---|---|
@@ -365,7 +381,7 @@ background collection. Pass the smallest interface the caller needs.
 | `Provider: ProviderReads` | Add live sessions, explanations, query execution, bounded previews and session actions. [Workspace](../crates/culprit-workspace/src/registry.rs) installs the complete provider behind a single factory. |
 | `TelemetryProvider` | Open a bounded source for a logical `TelemetryCollection` and discover resources and intervals. An interactive provider opts in through `Provider::as_telemetry`. |
 
-Every [provider adapter](../crates/culprit-workspace/src/provider.rs) implements `source_shutdown`.
+Every [provider adapter](../crates/culprit-provider-contract/src/provider.rs) implements `source_shutdown`.
 A stateless adapter returns `culprit_protocol::SourceShutdown::Quiescent`. An adapter that retains
 a session, worker or pending cancellation returns `Unconfirmed` until that work has settled.
 An uncertain shutdown ends the operation and blocks replacement work until quiescence is confirmed. For lock details, a successful empty read means the provider observed no waiting
@@ -400,8 +416,16 @@ time establish neither. Latest local heads include the member, while exact nativ
 An unknown local member retains partial capture-scoped points, without stable definition/history identities,
 latest-head replacement or durable incident continuity. Another member's baseline cannot revise an existing episode.
 Focused follow-up binds both the original partition and native database updateability, including changes of role
-without a process restart. Diagnostic manifests privately bind every original episode scope; both analytical stores
-publish opaque scope references and restore them only from that authenticated manifest before receipt verification.
+without a process restart. On every engine, a follow-up completes and checks its main answer before anything optional
+runs, so a later query that times out or is refused costs only its own part. The same goes for the live views, which
+keep their sessions and say which part is missing. What an error costs is decided by
+[`MissingReason`](../crates/culprit-protocol/src/activity/missing_parts.rs); an engine only says which errors its server
+can go on after. A case keeps at most four answers, and each only for what no earlier one said, so a later answer never
+costs a text that was there. [`KeptAnswer`](../crates/culprit-protocol/src/diagnostic_revision/kept_answers.rs) owns that
+rule, and [`ChainReads`](../crates/culprit-protocol/src/activity/chain_reads.rs) decides which of them speaks for a
+session. Two answers are never joined into one. Diagnostic manifests privately bind every original episode scope; both
+analytical stores publish opaque scope references and restore them only from that authenticated manifest before receipt
+verification.
 
 Execution populations are separate from connected compute. `RuntimePopulationCatalog` carries source-owned native
 alternatives and display messages; `NativeRuntimePopulationCatalog` retains the same facts without display labels.
@@ -472,6 +496,13 @@ cannot bypass that completion. Acquisition ownership neither invents a global da
 member-local investigation or collection cost. SQL Server history reuses its existing native context, Query Store
 layout, decoding and paging for supported Azure and boxed SQL2022 profiles.
 
+[`QueryIdGeneration`](../crates/culprit-protocol/src/query_history/owner.rs) says which state of its database the query
+IDs of a history belong to. The engine's Knowledge finds it out. The ledger of the hours, the incidents of heavy
+statements and failed runs, and their follow-ups all compare queries through it, and never by a database's name alone.
+[`IntervalRecording`](../crates/culprit-protocol/src/query_history/recording.rs) says whether the source was recording for
+the whole interval. If that isn't certain, the page of the hour isn't whole, and every rule that needs a whole hour does
+without it.
+
 The shared export boundary canonicalizes runtime UTC instants without changing their nanosecond value. Equivalent
 offset or fractional spellings produce the same authenticated payload; oversized or subnanosecond values are
 rejected rather than truncated. Opaque native generation timestamps remain unchanged.
@@ -490,7 +521,11 @@ identity, detail selectors and read budgets. Live projects these facts into sess
 previous batches. Background activity first freezes a metadata-only baseline, including ordinary and short-lived
 observed waits, without SQL payload or optional blocker walks. Source-supplied owner references stay in the same
 native row. Later SQL enrichment verifies the session and request generations, database, native SQL handle
-and statement offsets; a previous batch never becomes a current statement. Native local datetime values remain
+and statement offsets; a previous batch never becomes a current statement. While SQL Server compiles a batch for the
+first time, and after the last statement of a procedure, a request has a handle but no current statement. The row then
+keeps the handle as `code`, with the text of the whole batch or the name of the procedure. `RequestWork` keeps it apart
+from a statement, so nothing joins it to a plan or to Query Store. Once the same request names a statement with that
+handle, its incident goes on. Native local datetime values remain
 opaque identity tokens, while observation times are UTC. A joined request takes precedence over a later absence
 probe: DMV reads are not atomic, and ended statements remain unavailable through the enrichment guard.
 [Query Store](../crates/engines/mssql/knowledge/src/query_store) shares native runtime and wait
@@ -568,7 +603,9 @@ Deadlock history uses one bounded native event reader and the existing graph par
 event digests and fractional timestamps identify exported events independently of redaction or retry. Interactive
 system_health reads can merge the ring buffer for freshness; Azure export reads an explicitly configured, bounded
 database-scoped deadlock ring buffer through the same native reader and
-rechecks exact event membership before completing a capture. Unknown retention remains explicit; a complete bounded
+rechecks exact event membership before completing a capture. The files of system_health only grow, so their export goes on
+from the last position and rechecks the server and the configuration instead. A recipe declares how late its events can
+reach the source, and the schedule covers that time once more. Unknown retention remains explicit; a complete bounded
 read never proves that no earlier events were lost.
 
 [SQL Server resource evidence](../crates/engines/mssql/knowledge/src/resources) belongs to Knowledge. Retained history, selected timestamp windows and
@@ -612,11 +649,11 @@ telemetry adapters receive resolved credentials or token-provider interfaces, ne
 The unattended source path never falls back to interactive sign-in. Azure credentials retain bounded per-audience
 caches, single-flight refresh, rotating assertion reads, fixed identity endpoints and database-host validation.
 
-`culprit_model::Secret` implements none of `Debug`, `Display`, `Serialize` or `Clone`. Rust rejects a derive
-that needs one of those traits on a stored secret. The boundary check also rejects hand-written formatting and
-serialization on the holders it can reach. This includes an erased `NativeFrozenCapture` or `NativePagedCapture`,
-which can retain an authenticated reader. Other trait objects, procedural macros and `include!` are outside the check. Borrowing the plaintext requires `expose_secret`, and making another protected owner
-requires `copy_secret`. Each crate has a separate production call-site ceiling for each method.
+`culprit_model::Secret` implements none of `Debug`, `Display`, `Serialize`, `Clone` or `Deref`, and `never_implements!`
+stops the build when somebody adds one. So Rust rejects a derive that needs one of those traits on a stored secret. The
+three owners of a driver's configuration say the same about `Debug`, because the configuration holds the password in plain
+text. Only the methods of `Secret` hand out or copy the value. `dev/budgets.py` counts their calls for each package, and
+refuses a credential that is kept in another type. A type that hands a secret on under a name of its own isn't seen.
 
 `collector_service` asks its host for saved connections, providers, approvals and workers through
 [`SourceHost`](../crates/culprit-native-collector/src/collector_service/host.rs), which
@@ -656,16 +693,17 @@ analysis debt. Revisions are separate operational facts; the full working-set ch
 commit atomically in a derived capture. There are no inline blocker, activity-incident or activity-checkpoint streams.
 Missing or partial observations preserve uncertainty. Absence-based recovery is scoped to the native source,
 epoch, population and measurement scope; a different native epoch cannot resolve the old source.
-One-off page-wait investigations use the existing durable fleet scheduler, resource admission and cooldowns.
-Periodic work takes precedence; a focused attempt must fit its start window, native deadline, shutdown and resource
-gap before the next periodic deadline. A fresh baseline binds the selected saved route to its native source, epoch
-and population. Authentication uses the same frozen saved metadata and cannot start native work after admission
-expires. The capture owner returns native settlement independently of success or failure; interrupted ownership
-remains unconfirmed after restart. Built-in recipes remain cost-unqualified and do not enable automatic extra reads.
-Per-template read accounting retains the original owner's typed stop request separately from final native settlement.
-For example, a byte limit remains visible when cancellation is unconfirmed. Native errors and abandoned guards do
-not establish an original stop request; an unknown cause stays absent. Unconfirmed ownership keeps admission fenced
-even when the stop cause is known.
+One-off page-wait investigations use the existing durable fleet scheduler, resource admission and cooldowns. Periodic
+work takes precedence; a focused attempt must fit its start window, native deadline, shutdown and resource gap before
+the next periodic deadline. A fresh baseline binds the selected saved route to its native source, epoch and population.
+Authentication uses the same frozen saved metadata and cannot start native work after admission expires. The capture
+owner returns native settlement independently of success or failure; interrupted ownership remains unconfirmed after
+restart. A built-in recipe runs automatically only under a built-in safety policy or a measured source-cost approval. An
+incident's next question starts once the last one has its result, was refused or used up its one chance. It doesn't wait
+until the archive has confirmed that result. Per-template read accounting retains the original owner's typed stop
+request separately from final native settlement. For example, a byte limit remains visible when cancellation is
+unconfirmed. Native errors and abandoned guards do not establish an original stop request; an unknown cause stays
+absent. Unconfirmed ownership keeps admission fenced even when the stop cause is known.
 
 `Workspace::monitor_activity` owns a single-target loop, cancellation and bounded failure backoff. It schedules the
 next poll after completion, at least one minute later. It invokes that same worker and reports active and uncertain
@@ -855,9 +893,10 @@ omit free-form messages and keep connection IDs distinct from Performance Schema
 that buffer can omit newer records; successful retrieval establishes neither a complete incident history nor the
 database or query responsible for a recorded resource failure.
 
-`native_logs` analyzes supplied PostgreSQL JSON or explicitly selected CSV layouts without opening a workspace,
-resolving credentials or querying a server. The provider's parser, safe native observation types and pure
-explanations are shared with other consumers. Byte, record and field limits preserve valid observations while
+`native_logs` analyzes a supplied log file without opening a workspace, resolving credentials or querying a server.
+Each engine names the formats of its own logs and decodes them through Protocol's `OwnLogs`. `native_logs` opens the
+file, keeps to the limits and builds the report without naming an engine. The parsers, safe native observation types
+and pure explanations are shared with other consumers. Byte, record and field limits preserve valid observations while
 reporting parse gaps. A file digest identifies the supplied bytes, never a server or incident. Native clock
 qualifications and process/session identifiers remain distinct from the local read bounds; a database label in a
 record does not bind it to a current database. The login, application and host stay, raw messages are omitted,
@@ -959,12 +998,13 @@ Its typed explanation distinguishes native user-object, internal-object and mixe
 deallocations. Missing counters cannot establish a zero class or exclusive use; no subtraction constructs a
 footprint. The scan, archive, UI, CLI and MCP consume that same explanation.
 
-The existing page-target reader also retains parallel native task waits without rewriting their coordinator.
-Task addresses and execution-context IDs distinguish capture-local rows, not persistent generations or latch
-owners. Exact request/statement and task/wait rechecks qualify enrichment; ended tasks retain original evidence
-without acquiring later SQL. Task visibility is admitted separately from database request visibility, and denied
-task access preserves coordinator facts with partial coverage. This extended native projection remains
-cost-unqualified. Durable activity-focused lookups name only their original coordinator and reject task substitutes.
+The existing page-target reader also retains parallel native task waits without rewriting their coordinator. Task
+addresses and execution-context IDs distinguish capture-local rows, not persistent generations or latch owners. Exact
+request/statement and task/wait rechecks qualify enrichment; ended tasks retain original evidence without acquiring
+later SQL. Task visibility is admitted separately from database request visibility, and denied task access preserves
+coordinator facts with partial coverage. When a follow-up asks for nothing but the tasks, denied task access is a
+refusal that names the missing right. The follow-up reads run under the built-in safety policy. Durable activity-focused
+lookups name only their original coordinator and reject task substitutes.
 
 [The performance reader](../crates/engines/mssql/knowledge/src/resources/reads/performance.rs) reads shared native counter facts once for pressure and connection churn. Typed units and
 counter nature come from the native counter format, not its display name. Unknown formats keep raw values and have
@@ -997,6 +1037,7 @@ scan profiles never query the view. Both paths require final context verificatio
 Native signed memory values and opaque bounded JSON are retained without forcing a guessed schema. Event time has
 no established UTC offset, cause codes are heuristic classifications, and the buffer supplies neither complete
 history nor a query/database owner. The pure view words this evidence independently from current pressure findings.
+An event of an elastic pool belongs to the pool and the start of its process, never to the database that led to it.
 
 [The processor reader](../crates/engines/mssql/knowledge/src/resources/reads/processors.rs) reads host logical processors, visible online user schedulers and their NUMA nodes through one bounded native operation. The app uses online SQL schedulers for its parallelism context. Export retains all three as separate exact server-scoped gauges; these measurements do not establish an Azure database's CPU quota or a cross-database resource identity. Unreadable topology stays unavailable, and zero visible schedulers does not become a usable zero-processor configuration.
 
@@ -1026,7 +1067,9 @@ are retained separately from the app's UTC estimate. Configured forcing and hint
 Store is OFF; the app uses them only with a readable workload. Hint IDs and replica scopes remain distinct, and
 replica-specific fixes target the observed group. SQL is redacted at the export boundary, while native application
 display retains it. Native query/plan IDs in this profile are observation-scoped references, with no resolved
-definition or continuity claim. Per-replica plan-forcing locations require their separate native source.
+definition or continuity claim. Per-replica plan-forcing locations require their separate native source. Without
+them, `is_forced_plan` still proves that a plan is forced for no replica group. If it's set in a partitioned history,
+nobody knows for which group, so the forcing stays unknown.
 
 [The version store reader](../crates/engines/mssql/knowledge/src/operations/reads/version_store.rs) reads database-attributable tempdb version-store space from aggregated metadata,
 preserving exact native kibibytes. Only a successful, fully known empty aggregate becomes zero. Native failures enter
@@ -1046,11 +1089,20 @@ enabled or its state is unknown.
 `pg_stat_statements` on PostgreSQL, and `performance_schema` digests or the slow log on MySQL and
 MariaDB. Catalog, index and table usage, waits, settings and pressure counters vary by engine.
 
-Knowledge declares the engine's reads. The provider projects those declarations into its `src/sources.rs`
-inventory. `culprit sources` prints the installed inventories. Each [`Source`](../crates/culprit-model/src/coverage.rs)
-has a stable name, a catalog description and the capabilities it delivers. `Coverage::read` records
-a source failure as a note and explains which capabilities are unavailable. A failed detail read
-limits the claims a check can make.
+Knowledge declares the engine's reads. Its `DECLARED_READS` holds the scan's sources and what the login needs for each
+capture recipe. The [Workspace registry](../crates/culprit-workspace/src/registry.rs) takes it for every engine that it
+installs, so an engine that hasn't decided on its rights doesn't compile. `culprit sources` prints the installed
+sources. Each [`Source`](../crates/culprit-model/src/coverage.rs) has a stable name, a catalog description and the
+capabilities it delivers. `Coverage::read` records a source failure as a note and explains which capabilities are
+unavailable. A failed detail read limits the claims a check can make.
+
+`DECLARED_READS` also says what makes the collector open a read that isn't on its schedule. For each trigger of a case, the
+engine's `questions.rs` lists the reads that it asks for, or says that the first report is the whole story, that another
+case asks, or why nobody asks. Some triggers exist on every engine, such as a lock wait. The others belong to one engine,
+and a new one doesn't compile without its row. A read for an investigation that no case asks for stands in a list of its
+own with the reason. [The rule](../crates/culprit-protocol/src/recipes/asked.rs) compares this with the registered
+recipes, and a test of the Workspace registry fails if a read is never asked for, or is asked for without an approval of
+its cost. The planner asks nothing that isn't declared for the trigger, so the list can't fall behind the collector.
 
 Source names are stored in snapshots and archive references. Core's
 [catalog of names](../crates/culprit-core/src/coverage.rs) is the union of what the engines declare in their `SCAN_SOURCES`,
@@ -1068,7 +1120,9 @@ be read, and `not_applicable` only after establishing that a source does not app
 conservatively: one successful part cannot erase a failure. Detail collectors use `Coverage::apply_to`; top-level
 collectors retain `outcomes()` before consuming the original `finish()` tuple. Informational `note`s do not change
 outcomes, and are never read as one. A source a scan didn't record has neither a problem nor a clean result: the checks
-that need it stay unassessed.
+that need it stay unassessed, and what they found still stands. An engine lists its sources in
+`EvidencePolicy::declared`, so a shared rule doesn't wait for a source of another engine. A scan that skips a read
+records `Unavailable` with the reason, or `NotApplicable` when there is nothing to read.
 
 Each source either delivers a `Capability` or doesn't. A provider keeps that account in a `culprit_model::Coverage`,
 starting from what its probe found: `delivered`, `lacking` (with the reason and the fix), `lost` (the probe expected it,
@@ -1365,6 +1419,30 @@ holds one, `hide_for_sharing` hides that field, and the read's origin says `shar
 counts as one, since a guess can confirm it. A saved file can hold a read that is not valid, or a loose row that no scan
 stores. Those stay out, and the coverage names the reads.
 
+A saved row is masked before it gets its digest, so no value changes it. The rows of a scan and of a live view still have
+their values, so a reference to one never has a digest.
+
+SQL Server names a locked row by a hash of its key, and the lock of an application by a hash of the name that the
+application chose. Neither hash has a secret, so somebody could try values until one fits. The hash has a place of its own in
+the name of a wait resource (`VALUE_HASH`). It stays where the operator keeps the evidence, on purpose: an incident is
+recognized by it from one poll to the next, and nothing else names the row. Shared reports, the archive, the command line and
+MCP show the kind of the lock, the numbers of its database and object and the table's name, but not the hash. That several
+sessions wait for the same row stays visible, because the case says who waits for whom.
+
+The digest of a stored row covers every value in it, so it would confirm a guess of such a hash too. So would the digest of a
+capture, of a statement or a plan with its values, or of an index's own expression. Each of them has the type `OriginalDigest`
+([`original_digest.rs`](../crates/culprit-model/src/original_digest.rs)), which writes `withheld` in place of itself for a
+reader without the originals. A reference with withheld digests still opens the row: the archive takes them from its own
+manifest and checks the row against them. A digest that covers only masked text, names or what Culprit itself wrote stays plain
+text, and `dev/check-boundaries.py` lists each of those with its reason.
+
+`revision_id`, `analysis_id` and the keys made from references stay as they are, though they cover those references. Somebody
+who already knows the entire rest of the unmasked row and of its capture could test a guess against them. We accept that limit.
+
+What is written for a reader never gets into a store. A surface opens the scope of a reader, and without one its writer
+assumes a reader without the originals (`for_any_reader`). Whatever writes a file, a journal, a warehouse row or a digest does
+it with `for_the_store`, which leaves that scope. `dev/check-boundaries.py` refuses a reader's scope in any other package.
+
 No output shows a password. A client chooses the name that it reports, and some report their whole connection string.
 [`ClientName`](../crates/culprit-model/src/client_name.rs) replaces the password when the name is read, so it never
 reaches a snapshot, a finding's ID or the archive. Give this type to every field that holds what a client reports.
@@ -1481,6 +1559,12 @@ workload's hashes are read separately (at most 200), including zero grants; abse
 SQL shape and a disabled READ_COMMITTED_SNAPSHOT setting identify a row-versioning candidate, not the lock owner or
 resource. Aggregate read-lock waits cannot establish data-lock causality or exclude schema locks. Advice derived
 elsewhere is not native evidence for an isolation change.
+A plan regression compares the plans of one query. A scan reads a window of Query Store that is long enough for both
+plans. A saved hour mostly has only the slower one, so the ledger keeps the plans of each query with at least a
+thousandth of an hour's time for 24 hours, and the check gets them joined with those of its own hour. The slower plan
+has to have run in the hour itself, and every share is one of that hour. After these 24 hours, an hour keeps only the
+plans that another one has replaced since then, of at most 16 queries, for as long as its numbers are kept hour by hour.
+So the finding goes on while the slower plan does, and it says until when Culprit can compare the two.
 A plan regression retains a typed fast-plan baseline in the finding and digest. Recovery may use one later plan,
 forced or naturally selected, only with fresh, sufficiently sampled runs inside the new window that no longer meet
 the regression threshold. Losing an earlier variant alone never verifies recovery. Source failures, incompatible
@@ -1521,6 +1605,10 @@ step collects the missing facts within the existing read budgets. In particular,
 an index's waits, not the page, latch mode, holder or query. Insert counts cannot distinguish last-page contention
 from hot-row updates, and enabling insert pacing does not prove that remaining waits are resolved.
 
+One read can't know what another read of the same incident proves. So whoever writes a sentence that doubts a statement
+also hands in what is said once that is proven, as a [`Doubt`](../crates/culprit-protocol/src/derived_diagnosis/explanation.rs).
+The [case](../crates/culprit-checks/src/case/doubts.rs) settles all of them after its last answer.
+
 Missing evidence never raises a severity, clears a problem or creates a finding. [One test](../crates/culprit-core/src/analysis/checks/missing_evidence.rs)
 analyzes every demo scan again without each value and each source it has, so a check that reads more than its
 declaration names fails there. The test also lists the checks that report nothing in any demo, which it can't judge.
@@ -1530,13 +1618,13 @@ declaration names fails there. The test also lists the checks that report nothin
 | A rate compared with a threshold needs at least an hour of data; a sentence that says "a day" needs 20 hours, otherwise it says what was counted and over how long. Runs said as they came: a burst is when it ran, in any window of an hour or more ("750 runs on Oct 11, 15:51–15:55 UTC"), runs on a few of the window's days are those days ("120K runs on Oct 11 and Oct 17", from the timeline's buckets), fewer runs than days a count ("1 run in the last 6 days"). A burst is graded on its total and never extrapolated to a day; a statement-level bar a day (chatty's 20K runs, an amount behind a severity) judges it at the rate it ran while it ran. | [`rate_per_day`](../crates/culprit-check-kit/src/evidence.rs), [`counter_rate_per_day`](../crates/culprit-check-kit/src/settings.rs), [`runs_of`](../crates/culprit-check-kit/src/workload_finding.rs), [`cadence`](../crates/culprit-model/src/workload.rs) |
 | On a source of running totals (pg_stat_statements, performance_schema, the plan cache), a statement's share, time a day, runs a day and average are what Culprit's own scans measured, over 20 hours or more of them in which it ran, higher or lower than its totals, wherever a person reads them (titles, summaries, evidence, briefs, exports, the dashboard, the digest, MCP, the CLI, the app) and wherever they decide something (impact, grade, rank, which statements are heavy); the totals since the source began counting are said beside them where the two differ twofold, except for a recent entry, whose totals are those runs diluted. A statement that stopped never takes a heavy place of one that runs. A count kept since a reset (pg_stat_statements' evictions) is rated over the scans too, from the oldest a day or more back. A change shows between two scans (What changed), never in the totals, and a rewritten statement is a new entry. What the source keeps only in its totals (a part of a statement's time: its slow runs' excess, a spill, its waits; the rows a run handles) is said over them beside the scans' figures, and each figure (metric labels included) names what it is over, so the two periods aren't read as one. A grade takes its share and its amount on one basis. Slow runs known only from the totals are graded Low. | [`scans_of`, `cost_of`, `how_often_of`](../crates/culprit-model/src/workload.rs), [`query_impact`](../crates/culprit-check-kit/src/workload_finding.rs), [`evictions_baseline`](../crates/culprit-checks/src/history/trends.rs) |
 | A verify step names a number a later scan can show moving, in the direction the fix moves it: a fix that cuts runs (a cache, a skipped or batched call, a pool's reset) expects fewer runs and less time, never fewer reads a run; one that makes each run cheaper, its time a run. On running totals it compares a scan taken when the change ships with a later one, What changed (and `culprit changes <connection> --since`) for runs and time, which is all What changed carries, the two scans' own counts for anything else (temp files, rows, planning time); the brief says the running-totals sentence once. A finding whose statements stopped has nothing to check unless they run again, and no export promises a re-scan shows it gone. | [`Shows`, `verify_between_scans`](../crates/culprit-checks/src/heavy_query/mod.rs), [`verify_between_scans`](../crates/culprit-checks/src/chatty_query.rs), [`gone_after_rescan`](../crates/culprit-checks/src/views/brief/codebase.rs) |
-| No reads, no scans, nothing happened: a claim of absence needs a week of counters (a weekly job has had a chance to run). Counters performance_schema may have reset since the server started start over with its statements: there the week is the statement digests' own counting, never the server's uptime. | [`absence_is_supported`](../crates/culprit-check-kit/src/evidence.rs), [`watched_days`](../crates/culprit-check-kit/src/settings.rs) |
+| No reads, no scans, nothing happened: a claim of absence needs a week of counters (a weekly job has had a chance to run). Counters performance_schema may have reset since the server started start over with its statements: there the week is the statement digests' own counting, never the server's uptime. For an index, a collector adds the days up over the restarts of a server, and nobody counts the time around a restart. | [`absence_is_supported`](../crates/culprit-check-kit/src/evidence.rs), [`watched_days`](../crates/culprit-check-kit/src/settings.rs), [`count_unread`](../crates/culprit-checks/src/ledger/unread.rs) |
 | A statement that ran once, or stopped running, is history: its findings say so, are Low, rank low and get no index of their own. "Stopped" needs 20 hours of silence (and 20 of its usual intervals); under that the finding stays active and says how long it has been quiet. A finding on statements that stopped is told in the past and its fix creates nothing (a missing-index request too). | [`query_is_history`](../crates/culprit-check-kit/src/evidence/history.rs), [`query_quiet`](../crates/culprit-checks/src/refine/mod.rs) |
 | Counters are named for what they cover: performance_schema's start over when its statements are truncated, so where the statements begin well after the server started they are "since the server started or its performance_schema counters were last reset", with no length and no rate a day. "The previous scan" is the scan just before; a baseline further back is "the scan on Oct 15 at 09:32 UTC". | [`since_phrase`, `counters_measure_a_day`](../crates/culprit-check-kit/src/settings.rs) |
 | A number reads the same on every surface: the app's `format.ts` mirrors `culprit_model::format` (a tenth under 10 ms, ties rounded to even, a span of days never more than was counted and in hours under one), pinned on shared cases (`app/src/gen/format-cases.json`, checked by `bun run test`). | [`days`, `days_counted`](../crates/culprit-model/src/format.rs), [`days`, `daysCounted`](../app/src/lib/format.ts) |
 | A captured plan is compared with its own variant's runs and reads, where identified; statement totals across other variants prove no row misestimate for it. Many pages for one row can be large values or index maintenance, so pages alone never prove that a row estimate is wrong, establish a lookup count or justify statistics/index/forced-plan changes. A residual filter beside high page counts needs actual operator measurements first. A handful of runs with one outlier is said as their total and slowest run. Plans retained in the app keep the measurements they were opened with across later scans and connection/window switches. | [`captured_plan_variant`](../crates/culprit-model/src/workload.rs), [`cheap_plan_runs_in`](../crates/culprit-plans/src/insights/mod.rs), [`residual_read`](../crates/culprit-checks/src/heavy_query/fix.rs), [`finding_step_share`](../crates/culprit-checks/src/views/brief/plan_share.rs) |
 | A unique-key equality lookup's estimate of one row doesn't depend on statistics. Its stored XML alone is no reason to refresh them; statements that do rely on the stale statistics are linked as evidence. | [`only_unique_lookups`](../crates/culprit-checks/src/stale_statistics.rs) |
-| A number that can't be a count (negative, or too big) is missing, never 0. SQL Server reads that decode their rows with `decode_rows` keep the row without an optional count, and leave the row out without a required one. The coverage names the column and how many rows had it. A source without some of its rows is partial, so nothing is concluded from what it doesn't list. A missing column or a wrong type still fails the read. | [`decode_rows`](../crates/engines/mssql/knowledge/src/row.rs), [`UnreadCount`](../crates/culprit-model/src/coverage.rs) |
+| A number that can't be a count (negative, or too big) is missing, never 0. SQL Server reads that decode their rows with `decode_rows` or `decode_row` keep the row without an optional count, and leave the row out without a required one. The coverage names the column and how many rows had it. A source without some of its rows is partial, so nothing is concluded from what it doesn't list. An ID out of range fails the read and is named, because a missing ID often has a meaning of its own. A missing column or a wrong type fails it too. | [`decode_rows`](../crates/engines/mssql/knowledge/src/row.rs), [`UnreadCount`](../crates/culprit-model/src/coverage.rs) |
 | Tables absent from a collected catalog, whose statements are all history, get no fix against those tables, on every query finding. A missing catalog proves no absence. | [`table_gone`](../crates/culprit-checks/src/indexes/mod.rs), [`IndexChanges`](../crates/culprit-checks/src/plan_advice/catalog.rs) |
 | A claim about a cause is the engine's own verdict, never inferred from a plan's shape ("stops a seek" needs SQL Server's Seek Plan warning). | [`implicit_conversion`](../crates/engines/mssql/portable/src/plan/rules/query.rs) |
 | A saved statistics warning describes compilation time, not current freshness. A seek key does not establish a histogram on that column (SQL Server builds it only on the first statistics key). Current catalog facts stay separate, and verification needs a newly compiled plan. A planner cost default alone justifies no setting change. | [`missing_statistics`](../crates/engines/mssql/portable/src/plan/rules/statistics.rs), [`warnings`](../crates/culprit-plans/src/insights/assessment.rs) |
@@ -1689,9 +1777,14 @@ For a finding that needs several windows to trigger, the triggering window suppl
 environment and database presence for both the alert and its resolution. Later observations advance
 the clock without replacing those details. A resolution never carries the opening query.
 
+An alert names a statement as its case does. The batch gives its text, its kind and the status of the case, which are
+the columns `Sql`, `SqlKind` and `AttributionStatus` of the [ranked answers](warehouse-queries.md). The sinks print what
+the statement is before its text, because a statement that only waited isn't the cause. If the batch calls a statement
+responsible that the status doesn't confirm, the alert says that it may be. A query that became slower is named as that.
+
 A complete assessment records the latest time it covered for each resource. This lets a restart reject
 older findings even after a resolution removed the last active finding. The
-[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v5` for every
+[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v6` for every
 write, including an empty history. It requires the assessment map even when empty. An incompatible
 `notify-dedup.json` follows the discard policy for invalid state. The first accepted delivery run
 replaces that state with a warning. A dry run or a rejected update leaves the file unchanged.
@@ -1780,24 +1873,23 @@ recorded observations and real source behavior.
 |---|---|---|
 | Define the portable owner | Put the profile, grammar, product recognition, codecs and native plan facts in `portable/`. Add the package to [Cargo](../Cargo.toml). | The compiler checks the contracts. Owner tests check format detection and refusal of mismatched evidence. |
 | Register portable formats | Add the owner to [engines.toml](../crates/culprit-portable-roster/engines.toml), then run `python3 -B dev/engine-roster.py --write`. Review presentation order, comparison order and codec priorities. | The generator validates identities and priorities. `--check` detects stale generated Rust and Cargo files. Reviewers verify precedence on ambiguous input. |
-| Declare native evidence | Add `knowledge/` for declared reads, typed facts, coverage, interpretations, checks, sections, messages and replay. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
+| Declare native evidence | Add `knowledge/` for declared reads with the right that each one needs on each platform, typed facts, coverage, interpretations, checks, sections, messages and replay. Give a refused source a `SourceFailure` with the right for that source. Implement `OwnLogs` for logs that a person can supply. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
 | Assemble native reports | Add one entry to [Core’s native registry](../crates/culprit-core/src/engines/native/registry.rs) with the native spec and its analysis policy, or classify a portable-only engine in the [registry test](../crates/culprit-core/src/engines/native/registry/tests.rs). The request roster controls admission independently. | Exhaustive matches catch missing variants. Test both live and retained inputs in the Workspace suite. |
-| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and add its row, with its feature, source list and factory, to the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
+| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Add `host/`, implement `ProviderReads` and `Provider` there and return a `ProviderDeclaration` with its `DECLARED_READS`. Set `host = true` for the engine in [engines.toml](../crates/culprit-portable-roster/engines.toml), run the generator, and add the optional dependency and the feature to Workspace's manifest. | The compiler requires every field of the declaration. The boundary check refuses a host package that knows another engine, and any other package of an engine that depends on Core. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
 | Publish contracts | Refresh the owner catalogs, [TypeScript bindings](#2-the-snapshot) and [dependency page](DEPENDENCIES.md#refresh-this-page). Verify CLI, MCP, desktop and browser behavior for the supported operations. | Catalog, binding, dependency and UI checks catch drift. Review the rendered wording and qualify native reads with live fixtures. |
 
 ### Extension proof
 
 The [new engine trial](../dev/new_engine_trial.py) adds a small engine to a scratch copy and takes a scan of it through
 the Workspace registry to a report and to a shared copy. The script lists every edit that engine needs in a shared file:
-two enum variants, one name in the [table of answers](../crates/culprit-core/src/facts/ask.rs) and one registry line in
-Core, one registration in Workspace, one roster row, three `mod` lines and two dependency lines. It fails when that
-engine needs anything else. It has one fact and no checks or operational reads of its own: each of those is one more line
+one registry line and one `mod` line in Core, one roster row, two dependency lines and two feature lines. It fails when
+that engine needs anything else. It has one fact and no checks or operational reads of its own: each of those is one more line
 in Core's lists. Run it with `python3 -B dev/new_engine_trial.py <scratch folder>`. It compiles Core and Workspace, and
 the Guards workflow runs it for every pull request.
 
 An engine answers a group of related questions about its facts, or none of them, and the table of answers names the
 engines of each group. Every engine says which customer values its facts hold through
-[`RequiredAnswers`](../crates/culprit-core/src/facts/required.rs), which has no defaults.
+[`RequiredAnswers`](../crates/culprit-protocol/src/required_answers.rs), which has no defaults.
 
 The external [seventh-engine fixture](../tests/seventh_engine_proof.rs) registers a test owner alongside
 a separate SQLite-only roster. It exercises codec detection, the tagged companion, insights, comparison,
@@ -1902,9 +1994,13 @@ for the current source and manifest measurements.
   confirmed shutdown, while preserving unavailable owners. On SQL Server 2022 and 2025 neither
   `blocking_task_address` nor `blocking_session_id` named a holder in 7,290 page latch waits (2026-12-23); Azure SQL
   Database wasn't measured. Compatibility does not establish a holder, contention contribution or production cost.
-- Demo plan insights are generated by `cargo run --locked -p culprit-workspace --example insights_sample`, not a test
-  that mutates fixtures. Pass an output path to verify generation elsewhere; `dev/refresh-demo.py` invokes it when
-  refreshing the browser's derived data.
+- `python3 -B dev/open_change_incidents.py` holds an `ALTER PROCEDURE` open on a disposable SQL Server while 3, 8 and 20
+  sessions wait for it, with the whole collector beside it. Each run must store one incident. Its first answer must name
+  the session, its statement with the procedure and without a value, and name or count everybody who waits, within 10
+  seconds. Run it before a release.
+- `dev/refresh-demo.py` renews the recordings that the browser demo and many tests read. The programs that write them
+  (`crates/culprit-workspace/examples/*_sample.rs`) get the folder from it and read and write only there, never in the
+  checkout where they were built. With `--fixtures <folder>` it renews a copy, so that the change can be read first.
 - Every check and rule has tests on the demo snapshots (`fixtures/*-demo.json`, `fixtures/*.report.json`), including
   the cases it must not flag.
 - What a person reads in each demo fixture (every finding with its evidence, fix, verify steps, caveats and brief, and

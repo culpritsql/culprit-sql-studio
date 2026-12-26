@@ -35,6 +35,7 @@ mod lookup_observer;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod native;
+pub(crate) mod place;
 pub(crate) mod postgres;
 mod postgres_family;
 pub(crate) mod sqlite;
@@ -52,8 +53,9 @@ pub use native::{
     NativeEngineSpec, NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports,
     NativePageSummarizer, NativePressure, NativeQueryHistory, NativeReplication, NativeRequests,
     NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, QualifiedDiagnosticInput,
-    ReplicationDetails, RetainedJobContext, RetainedStatements, SharingGap, native_spec,
+    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, RankStatements,
+    ReplicationDetails, RetainedJobContext, RetainedStatements, SavedCounters, SharingGap, StatementReport,
+    native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 
@@ -69,7 +71,7 @@ pub fn builtin_analysis_policies() -> &'static culprit_check_kit::engine_policy:
 
 pub(crate) mod admission_ids {
     pub(crate) use culprit_portable_roster::engine_ids::CLICKHOUSE;
-    pub(crate) use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
+    pub(crate) use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
 }
 
 /// Native presentations receive the snapshot, its measurements and findings together.

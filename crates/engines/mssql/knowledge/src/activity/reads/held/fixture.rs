@@ -19,6 +19,7 @@ pub fn metadata(id: i64) -> NativeRow {
         ("incarnation", Val::Text("logical-guid".into())),
         ("physical_incarnation", Val::Text("physical-guid".into())),
         ("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into())),
+        ("database_edition", Val::Text("Hyperscale".into())),
         ("updateability", Val::Text("READ_WRITE".into())),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
         ("native_observed_at", Val::Text("2020-01-01T08:00:00".into())),
@@ -75,6 +76,15 @@ pub fn awaiting_command(row: &NativeRow) -> NativeRow {
     )
 }
 
+/// SQL Server shows a request like this while it still compiles its batch, or after the last statement of a procedure: it
+/// names the text, but no statement in it.
+pub fn without_statement(row: &NativeRow) -> NativeRow {
+    crate::row::replace(
+        row,
+        &[("query_hash", Val::Null), ("statement_start", Val::Int(-1)), ("statement_end", Val::Int(-1))],
+    )
+}
+
 pub fn waiter_row() -> NativeRow {
     crate::row::replace(
         &metadata(42),
@@ -85,17 +95,31 @@ pub fn waiter_row() -> NativeRow {
     )
 }
 
-pub fn details(id: i64, sql: &str) -> NativeRow {
+/// The text with this ordinal. Rows that run the same statement share one.
+pub fn details(ordinal: i64, sql: &str) -> NativeRow {
     NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
+        ("ordinal", Val::Int(ordinal)),
+        ("missing", Val::Null),
         ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
+        ("bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
         ("payload", Val::Text(sql.into())),
+        ("module_name", Val::Null),
+        ("last_handle", Val::Null),
+        ("last_database", Val::Null),
     ])
+}
+
+/// What a text is that SQL Server no longer keeps.
+pub fn gone(ordinal: i64) -> NativeRow {
+    crate::row::replace(
+        &details(ordinal, ""),
+        &[("encrypted", Val::Null), ("bytes", Val::Null), ("payload", Val::Null)],
+    )
+}
+
+/// The same row with a statement of its own.
+pub fn running(row: &NativeRow, handle: &str) -> NativeRow {
+    crate::row::replace(row, &[("sql_handle", Val::Text(handle.into()))])
 }
 
 pub fn authority(row: &NativeRow) -> NativeRow {
@@ -216,9 +240,12 @@ pub fn baseline_reader(rows: Vec<NativeRow>) -> ActivityReader<FakeRead> {
     reader(vec![Ok(vec![before]), Ok(rows), Ok(vec![after])], IdentityDetail::AzureDatabase)
 }
 
-pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRow {
-    let base = metadata(id);
-    let mut columns = base.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+/// The census asks for more about a session than the other reads do.
+pub fn with_session(row: &NativeRow, native_state: &str) -> NativeRow {
+    let is_null = |name| matches!(row.get(name), Some(Val::Null));
+    let of_request = |value| if is_null("request_id") { Val::Null } else { value };
+    let opened_by_user = if is_null("transaction_id") { Val::Null } else { Val::Bool(true) };
+    let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     columns.extend([
         ("session_context_collected", Val::Int(1)),
         ("session_database_id", Val::Int(7)),
@@ -228,17 +255,25 @@ pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRo
         ("host_process_id", Val::Int(0)),
         ("client_version", Val::Null),
         ("session_elapsed_ms", Val::Int(123456)),
-        (
-            "request_connection_id",
-            if request.is_some() { Val::Text("a8a44410-5033-4db1-9e90-79354ab31702".into()) } else { Val::Null },
-        ),
+        ("request_transaction_id", of_request(Val::Int(123))),
+        ("request_nest_level", of_request(Val::Int(0))),
+        ("request_statement_handle", Val::Null),
+        ("request_statement_context", Val::Null),
+        ("request_plan_hash", Val::Null),
+        ("request_reserved_pages", of_request(Val::Int(0))),
+        ("transaction_opened_by_user", opened_by_user),
+        ("transaction_log_bytes", Val::Null),
+        ("request_connection_id", of_request(Val::Text("a8a44410-5033-4db1-9e90-79354ab31702".into()))),
     ]);
-    let row = NativeRow::of(&columns);
+    NativeRow::of(&columns)
+}
+
+pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRow {
     if let Some(request) = request {
-        return replace(&row, &[("request_id", Val::Int(request))]);
+        return with_session(&replace(&metadata(id), &[("request_id", Val::Int(request))]), native_state);
     }
-    replace(
-        &row,
+    let idle = replace(
+        &metadata(id),
         &[
             ("request_id", Val::Null),
             ("request_database_id", Val::Null),
@@ -259,5 +294,6 @@ pub fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRo
             ("statement_start", Val::Null),
             ("statement_end", Val::Null),
         ],
-    )
+    );
+    with_session(&idle, native_state)
 }

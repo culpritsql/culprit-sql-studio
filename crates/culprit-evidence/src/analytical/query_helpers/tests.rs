@@ -5,6 +5,7 @@ fn policy() -> QueryHelperPolicy {
         analyzer: ComponentVersion::package("culprit-checks", "1", None),
         rules_version: "rules-2".into(),
         history_from: "2026-11-01T00:00:00Z".into(),
+        regression_checks: vec![CheckId::parse("slower").unwrap()],
     }
 }
 #[test]
@@ -24,6 +25,9 @@ fn configured_names_and_clocks_cannot_become_query_text_or_an_invented_version_o
     assert!(p.validate().is_err());
     let mut p = policy();
     p.rules_version.clear();
+    assert!(p.validate().is_err());
+    let mut p = policy();
+    p.regression_checks.clear();
     assert!(p.validate().is_err());
     let mut p = policy();
     p.rules_version = "package/v10\"'\\r".into();
@@ -51,4 +55,11 @@ fn policy_text_containing_another_asset_marker_is_substituted_once_and_remains_l
     .unwrap();
     assert_eq!(result, "PilotStatus \"policy-$ANALYZER\" \"checks-$RULES\"");
     assert!(render_friendly_query("$UNKNOWN", &[]).is_err());
+}
+
+#[test]
+fn the_scripts_take_from_the_code_when_a_missing_finding_is_gone() {
+    let states = |limited| statuses_that_show_absence(limited, |name| Ok(name.into())).unwrap();
+    assert_eq!(states(false), "findings,assessed,not-applicable");
+    assert_eq!(states(true), "assessed,not-applicable", "a check that saw only a part may have missed it");
 }

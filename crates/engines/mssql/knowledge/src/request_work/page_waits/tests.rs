@@ -402,3 +402,54 @@ fn validates_target_coverage_rejects_any_complete_scope_source() {
     assert!(!validates_target_coverage(std::slice::from_ref(&complete)));
     assert!(!validates_target_coverage(&[partial, complete]));
 }
+
+/// A page point that only failed to confirm its statement names one in its request, and proves nothing about it.
+#[test]
+fn a_page_point_goes_on_with_the_work_of_the_original_row() {
+    use crate::request_work::{mssql_request_code, mssql_request_code_identity, mssql_request_statement_identity};
+    use culprit_protocol::activity::RequestWork;
+    let statement = mssql_request_statement_identity("AB12", 0, -1, 7).unwrap();
+    let another = mssql_request_statement_identity("AB12", 4, -1, 7).unwrap();
+    let code = mssql_request_code_identity("AB12", 7).unwrap();
+    let point = |confirmed: Option<&NativeIdentity>, seen: Option<&NativeIdentity>, code| {
+        let mut point = crate::test_support::page_waits::observation();
+        point.statement_identity = confirmed.cloned();
+        (point.request.statement_identity, point.request.code) = (seen.cloned(), code);
+        point
+    };
+    let confirmed = point(Some(&statement), Some(&statement), None);
+    let failed = point(None, Some(&statement), None);
+    let before = point(None, None, mssql_request_code("AB12", 7));
+    let nothing = point(None, None, None);
+    for (original, expected) in [
+        (RequestWork::Statement(&statement), [true, false, false, false]),
+        (RequestWork::Statement(&another), [false; 4]),
+        (RequestWork::Code(&code), [true, false, true, false]),
+        (RequestWork::Unnamed, [false, false, false, true]),
+    ] {
+        assert_eq!([&confirmed, &failed, &before, &nothing].map(|point| point.continues(original)), expected);
+    }
+}
+
+#[test]
+fn a_page_that_records_free_space_is_known_from_its_number() {
+    use PageWaitTargetKind::{Gam, Pfs, Sgam};
+    for (page, kind) in [
+        (0, None),
+        (1, Some(Pfs)),
+        (2, Some(Gam)),
+        (3, Some(Sgam)),
+        (4, None),
+        (8_087, None),
+        (8_088, Some(Pfs)),
+        (8_089, None),
+        (16_176, Some(Pfs)),
+        (905_856, Some(Pfs)),
+        (511_231, None),
+        (511_232, Some(Gam)),
+        (511_233, Some(Sgam)),
+        (511_234, None),
+    ] {
+        assert_eq!(space_page(page), kind, "{page}");
+    }
+}

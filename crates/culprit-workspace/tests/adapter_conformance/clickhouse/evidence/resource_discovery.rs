@@ -125,6 +125,38 @@ async fn selected_native_window_uses_the_same_publication_owner_and_preserves_la
     assert!(!call.text.contains("AND CollectedFrom<fromUnixTimestamp64Nano({until:Int64})"));
 }
 
+/// A database can have thousands of analyses in a week, and one warning is in many of them.
+#[tokio::test]
+async fn early_warnings_are_looked_up_where_they_were_found_last_and_only_if_they_still_stand() {
+    use culprit_evidence::analytical::evidence::{PublishedResourceClock, PublishedResourceContent};
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let mut request = request();
+    request.content = PublishedResourceContent::EarlyWarnings;
+    let budget = EvidenceReadBudget::default();
+    assert!(reader.resource_candidates(&contract, &request, budget).await.is_err(), "of one database");
+    let database = culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"selected database route")).unwrap();
+    request.database = Some(database.clone());
+    request.clock = PublishedResourceClock::NativeWindowCandidates;
+    query.replies.lock().unwrap().push_back(vec![]);
+    reader.resource_candidates(&contract, &request, budget).await.unwrap();
+    let calls = query.requests.lock().unwrap();
+    let [call] = calls.as_slice() else { panic!() };
+    assert!(!call.text.contains(database.key()) && !call.text.contains("derived-diagnosis"));
+    for part in [
+        " AND RangeId IN (WITH Found AS (",
+        "JSONExtractString(ifNull(Outlook,''),'kind')!=''",
+        "FoundAt>=LastJudgedAt",
+        "'findings','assessed','not-applicable'",
+    ] {
+        assert!(call.text.contains(part), "{part}\n{}", call.text);
+    }
+}
+
 #[tokio::test]
 async fn window_headers_use_the_existing_clickhouse_query_with_bound_observation_kind() {
     use culprit_evidence::analytical::evidence::PublishedResourceContent;
@@ -221,4 +253,77 @@ async fn the_count_of_unanalyzed_history_is_one_query_over_the_publications_sinc
         assert_eq!(sent.text.matches(bound).count(), 2, "history and analyses are both bounded: {bound}");
     }
     assert!(!sent.text.contains(&request.recovery_store_id) && !sent.text.contains("2026-11-22"));
+}
+
+#[tokio::test]
+async fn a_window_asks_once_for_its_analyses_with_every_value_as_a_parameter() {
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let mut request = request();
+    request.content = culprit_evidence::analytical::evidence::PublishedResourceContent::DerivedDiagnosis;
+    assert!(
+        reader.window_analyses(&contract, &request, EvidenceReadBudget::default()).await.is_err(),
+        "one database only"
+    );
+    request.database = Some(culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"database")).unwrap());
+    request.selection.page_rows = 1;
+    let last = digest(b"last range");
+    request.selection.after = Some(PublishedResourceCursor {
+        selection_key: request.key(&contract).unwrap(),
+        position: PublishedResourcePosition {
+            resource_id: last.clone(),
+            source_id: last.clone(),
+            range_id: last.clone(),
+        },
+    });
+    let held = json!([json!(["incident", "a case", "2026-11-21T10:00:00Z", "2026-11-21T10:05:00Z", "3"]).to_string()]);
+    let row = |range: &[u8], until: u32, held: String| {
+        vec![json!(digest(range)), json!(2), json!(9), json!(1), json!(until), json!(held)]
+    };
+    let rows = vec![row(b"worst", 1, held.to_string()), row(b"next", 2, "[]".into())];
+    query.replies.lock().unwrap().push_back(rows);
+    let page = reader.window_analyses(&contract, &request, EvidenceReadBudget::default()).await.unwrap();
+    assert_eq!((page.metrics.queries, page.charged_candidate_rows, page.has_more), (1, 2, true));
+    assert_eq!((page.counted.cases, page.counted.analyses, page.counted.unread), (2, 9, 1));
+    let [listed] = page.listed.as_slice() else { panic!("one page") };
+    assert_eq!((listed.range_id.clone(), listed.cases_until), (digest(b"worst"), 1));
+    assert_eq!((listed.cases[0].case_id.as_str(), listed.cases[0].readings), ("a case", 3));
+    let requests = query.requests.lock().unwrap();
+    let [sent] = requests.as_slice() else { panic!("one query") };
+    assert_eq!(sent.row_limit, 2);
+    assert_eq!(sent.parameters["after_range"], last);
+    assert!(!sent.text.contains('$'), "every part of the text is filled in");
+    for value in [&last, &request.recovery_store_id, "2026-11-22"] {
+        assert!(!sent.text.contains(value));
+    }
+}
+
+#[tokio::test]
+async fn a_database_is_looked_up_by_the_name_in_its_newest_analysis() {
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let name = String::from("the name's own quotes \" stay a value");
+    let request = culprit_evidence::analytical::evidence::FleetResourceQuery {
+        selection: culprit_protocol::WarehouseFleetRequest::default(),
+        recovery_store_id: request().recovery_store_id,
+        name: Some(name.clone()),
+    };
+    query.replies.lock().unwrap().push_back(vec![]);
+    let page = reader.fleet_candidates(&contract, &request, EvidenceReadBudget::default()).await.unwrap();
+    assert!(page.candidates.is_empty() && page.next.is_none());
+    let requests = query.requests.lock().unwrap();
+    let [sent] = requests.as_slice() else { panic!("one query, however many publications there are") };
+    assert_eq!(sent.parameters["name"], name);
+    assert!(!sent.text.contains(&name));
+    for label in ["connection_alias", "database_name", "derived-diagnosis"] {
+        assert!(sent.text.contains(label), "{label}");
+    }
 }

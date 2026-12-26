@@ -5,7 +5,7 @@ use crate::activity::reads::held::page_targets::fixture::{
 };
 use crate::activity::reads::held::page_targets::writers::plan;
 use crate::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterTargetState};
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
@@ -51,14 +51,15 @@ async fn writer_lookup() -> WriterLookup {
         }),
     };
     let parent = DiagnosticEvidenceRef {
+        origin: Default::default(),
         batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
         capture,
-        manifest_sha256: digest(b"original manifest"),
+        manifest_sha256: digest(b"original manifest").into(),
         source_scope_id: digest(b"original native scope"),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(candidate.key.clone()),
         record_id: digest(b"original-candidate"),
-        payload_sha256: digest(b"original payload"),
+        payload_sha256: digest(b"original payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 1,
     };
@@ -90,11 +91,7 @@ async fn writer_investigation_reads_only_original_handles_and_keeps_waiters_sepa
     assert_eq!(writer.request.as_ref().unwrap().key.session.id, "43");
     assert_eq!(captured.observation.page.as_ref().unwrap().request.key.session.id, "42");
     let selected = &owner.session().calls[12];
-    assert!(
-        selected
-            .sql
-            .contains("sys.dm_exec_text_query_plan(r.plan_handle,r.statement_start_offset,r.statement_end_offset)")
-    );
+    assert!(selected.sql.contains("sys.dm_exec_text_query_plan(b.plan_handle,b.begins,b.ends)"));
     assert!(!selected.sql.contains("sys.dm_exec_query_stats"));
     assert!(!selected.sql.contains("sys.dm_exec_plan_attributes"));
     assert!(selected.sql.contains("AS [statement_bytes]") && selected.sql.contains("END AS [statement]"));
@@ -193,6 +190,16 @@ async fn vanished_wait_or_changed_mapping_withholds_contemporary_writers_and_ear
         }
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     }
+}
+
+#[tokio::test]
+async fn nobody_reads_the_page_again_once_its_waiter_has_gone() {
+    let focus = writer_lookup().await;
+    let mut owner = reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]);
+    let result = owner.read_page_wait_writers(&focus, native_wire_size).await.unwrap().read;
+    assert_eq!(result.observation.target_state, PageWriterTargetState::NoLongerObserved);
+    assert_eq!(owner.query_count(), 3, "the question already knows whom the page belongs to");
+    assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -384,4 +391,23 @@ async fn selected_native_access_binding_distinguishes_read_other_unsupported_and
         PageWriterRelation::Unsupported,
         "missing index metadata is not proof of another target"
     );
+}
+
+#[tokio::test]
+async fn a_number_that_the_waiter_or_a_writer_lacks_is_named_once_and_the_binding_stays() {
+    let focus = writer_lookup().await;
+    let mut supplied = replies();
+    let bad = |row: &NativeRow, column| replace(row, &[(column, Val::Int(-1))]);
+    let waiter = supplied[1].as_ref().unwrap()[0].clone();
+    supplied[1] = Ok(vec![bad(&waiter, "request_cpu_ms")]);
+    let points = supplied[10].as_ref().unwrap().clone();
+    supplied[10] = Ok(vec![bad(&bad(&points[0], "request_cpu_ms"), "request_writes"), points[1].clone()]);
+    let mut owner = reader(supplied);
+    let read = owner.read_page_wait_writers(&focus, native_wire_size).await.unwrap().read;
+    let writer = &read.observation.candidates[0];
+    assert_eq!(writer.relation, PageWriterRelation::TargetObjectWrite);
+    assert_eq!(writer.request.as_ref().unwrap().request_counters.as_ref().unwrap().cpu_ms, None);
+    let coverage = read.coverage();
+    assert_eq!(coverage.unread_counts, [lacks("request_cpu_ms", 1), lacks("request_writes", 1)]);
+    assert!(coverage.is_valid());
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::collector::fleet::test_support::*;
-use culprit_model::coverage::{CatalogPart, StateSourceCoverage};
+use culprit_model::coverage::{CatalogPart, SourcePart, StateSourceCoverage};
 
 #[tokio::test]
 async fn a_large_catalog_goes_on_after_each_part_and_starts_again_behind_its_end_or_two_failures() {
@@ -16,7 +16,7 @@ async fn a_large_catalog_goes_on_after_each_part_and_starts_again_behind_its_end
         let part = CatalogPart { after: ids(after), through: ids(through) };
         let coverage = StateSourceCoverage::collected("fixture".into(), 0);
         *source.state_sources.lock().unwrap() =
-            Some(vec![coverage.with_part((after.is_some() || through.is_some()).then_some(part))]);
+            Some(vec![coverage.with_part((after.is_some() || through.is_some()).then_some(SourcePart::Catalog(part)))]);
         *source.status.lock().unwrap() = stop.map_or(CollectionStatus::Complete, CollectionStatus::Incomplete);
         let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
         let mut storage = CaptureStorage::local(&mut outbox);

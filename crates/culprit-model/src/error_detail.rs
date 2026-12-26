@@ -79,6 +79,8 @@ pub enum OutboxProblem {
     RecoveryRequired,
     SourceUnconfirmed,
     Integrity,
+    /// The capture was recorded for another saved connection, or for an earlier version of this one.
+    OtherBinding,
     /// The local copy of a capture no longer matches the one in the archive, which is complete.
     OnlyArchiveIntact,
     UnsupportedFormat,
@@ -106,6 +108,7 @@ impl OutboxProblem {
             Self::RecoveryRequired => crate::message!("outbox.recovery_required"),
             Self::SourceUnconfirmed => crate::message!("outbox.source_unconfirmed"),
             Self::Integrity => crate::message!("outbox.integrity"),
+            Self::OtherBinding => crate::message!("outbox.other_binding"),
             Self::OnlyArchiveIntact => crate::message!("outbox.only_archive_intact"),
             Self::UnsupportedFormat => crate::message!("outbox.unsupported_format"),
             Self::MissingCapture => crate::message!("outbox.missing_capture"),
@@ -126,6 +129,8 @@ pub enum CollectionStop {
     Cancelled,
     CancellationUnconfirmed,
     TimedOut,
+    /// The collector itself wasn't ready in time to start the read that it had just admitted. Nothing was sent.
+    AdmissionExpired,
     PageLimit,
     QueryLimit,
     ByteLimit,
@@ -136,6 +141,8 @@ pub enum CollectionStop {
     SourceUnavailable,
     /// The requested retained window has not closed at the native source yet; retry its exact bounds.
     SourceNotReady,
+    /// This machine's clock was set back. Nothing was asked, and the same window is read once the clock has passed it.
+    ClockMovedBack,
     StorageFailed,
     InvalidPage,
     MissingDefinitions,
@@ -148,11 +155,18 @@ impl CollectionStop {
         !matches!(self, Self::Pending | Self::CancellationUnconfirmed)
     }
 
+    /// The time for this read hasn't come yet. Nothing went wrong, and the same window is read later.
+    pub fn is_only_early(self) -> bool {
+        matches!(self, Self::SourceNotReady | Self::ClockMovedBack)
+    }
+
     pub fn message(self) -> crate::i18n::Message {
         match self {
             Self::TimedOut => crate::message!("model.limits.timeout"),
             Self::CancellationUnconfirmed => crate::message!("collection.cancellation_unconfirmed"),
             Self::SourceNotReady => crate::message!("collection.source_not_ready"),
+            Self::ClockMovedBack => crate::message!("collection.clock_moved_back"),
+            Self::AdmissionExpired => crate::message!("collection.admission_expired"),
             _ => crate::message!("collection.source_stopped"),
         }
     }
@@ -189,9 +203,16 @@ pub enum DeliveryProblem {
     Integrity,
     Capacity,
     Storage,
+    /// The store didn't answer, or its answer says nothing about what was asked.
     Transport,
+    /// Nobody could sign in to the archive, or it refused the credentials.
+    ArchiveSignIn,
+    /// Nobody could sign in to the warehouse, or it refused the credentials.
+    WarehouseSignIn,
     NotReady,
     UnsupportedSchema,
+    /// Somebody changed a table of the warehouse. That is no fault of the range that was asked for.
+    OtherColumns,
 }
 #[cfg(not(culprit_browser_catalog))]
 impl DeliveryProblem {
@@ -205,9 +226,15 @@ impl DeliveryProblem {
             Self::Capacity => crate::message!("delivery.capacity"),
             Self::Storage => crate::message!("delivery.storage"),
             Self::Transport => crate::message!("delivery.transport"),
+            Self::ArchiveSignIn | Self::WarehouseSignIn => crate::message!("delivery.credentials_refused"),
             Self::NotReady => crate::message!("delivery.not_ready"),
             Self::UnsupportedSchema => crate::message!("delivery.unsupported_schema"),
+            Self::OtherColumns => crate::message!("delivery.other_columns"),
         };
-        Error::new(ErrorCode::QueryFailed, message).with_detail(ErrorDetail::Delivery(self))
+        let code = match self {
+            Self::ArchiveSignIn | Self::WarehouseSignIn => ErrorCode::AuthFailed,
+            _ => ErrorCode::QueryFailed,
+        };
+        Error::new(code, message).with_detail(ErrorDetail::Delivery(self))
     }
 }

@@ -4,7 +4,7 @@ use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 
 use super::lifecycle::fixture::Fixture;
 use super::*;
-use culprit_core::{telemetry::*, *};
+use culprit_core::{evidence::CommittedRange, telemetry::*, *};
 use culprit_model::plan::digest;
 use culprit_model::{
     MeasurementScope, Roster,
@@ -264,10 +264,11 @@ async fn cpu_interpretation_awaits_its_one_owner_and_withholds_a_result_after_ca
 #[derive(Clone, Copy)]
 enum PublishedCase {
     Genuine,
+    Warning,
     ForgedPosition,
     ConflictingBody,
 }
-async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: PublishedCase) {
+async fn current_findings(fixture: &Fixture) -> DerivedDiagnosis {
     let token = CancellationToken::new();
     let mut session = fixture.service.session(IncidentRequest::default_budget(), &token).unwrap();
     let original = session
@@ -290,8 +291,12 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
     .unwrap();
     let display =
         DerivedDisplayContext { connection_alias: "window-source".into(), environment: None, database_name: None };
-    let mut diagnosis = synthesizer.synthesize_captures(&original, &[], original.collected_until(), &display).unwrap();
+    let diagnosis = synthesizer.synthesize_captures(&original, &[], original.collected_until(), &display).unwrap();
     assert!(!diagnosis.findings.is_empty(), "the actual installed pure rules produce this controlled finding");
+    diagnosis
+}
+async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: PublishedCase) {
+    let mut diagnosis = current_findings(fixture).await;
     if matches!(case, PublishedCase::ForgedPosition) {
         // Keep all declared positions distinct so only comparison with the original can reject this receipt.
         let reference = diagnosis.findings[0]
@@ -302,18 +307,42 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
         reference.row_ordinal = reference.row_ordinal.checked_add(1).unwrap();
         assert!(reference.is_valid(), "the forged row pointer is structurally valid, but not authenticated");
     }
+    if matches!(case, PublishedCase::Warning) {
+        assert!(diagnosis.findings.len() > 1, "only one of them is the warning");
+        diagnosis.findings[0].finding.facts.outlook = Some(culprit_model::outlook::Outlook::WaitsForEachOther {
+            waited_ms: 429_000.0,
+            elapsed_ms: 1_373_000.0,
+            hours: 24,
+            read: 23,
+        });
+    }
     if matches!(case, PublishedCase::ConflictingBody) {
         diagnosis.findings[0].finding.caveats.push("Conflicting imported interpretation.".into());
     }
+    let observed = observed_source(fixture).await;
+    publish_analysis(fixture, observed, diagnosis, sequence).await;
+}
+/// Of the history that every test begins with.
+async fn observed_source(fixture: &Fixture) -> CollectionDescription {
+    let token = CancellationToken::new();
+    let mut session = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
+    session.read(&fixture.request.range_id, &[EvidenceFamily::QueryRuntime]).await.unwrap().source().clone()
+}
+/// The analysis is about the database of `observed`.
+async fn publish_analysis(
+    fixture: &Fixture,
+    observed: CollectionDescription,
+    diagnosis: DerivedDiagnosis,
+    sequence: u64,
+) -> CommittedRange {
     diagnosis.validate().unwrap();
     let source = CollectionDescription {
-        target: original.source().target.clone(),
-        partition: original.source().partition.clone(),
         source: DERIVED_DIAGNOSIS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::DerivedDiagnosis(Box::new(diagnosis.description.clone())),
+        ..observed
     };
-    fixture.append_capture(source, diagnosis.into_records().collect(), sequence).await;
+    fixture.append_capture(source, diagnosis.into_records().collect(), sequence).await
 }
 
 #[tokio::test]
@@ -339,6 +368,39 @@ async fn a_window_of_published_answers_says_how_much_collected_history_nobody_an
 }
 
 #[tokio::test]
+async fn early_warnings_are_read_without_the_other_findings_and_none_is_only_said_if_somebody_looked() {
+    let read = async |fixture: &Fixture, request: &WarehouseWindowQuery| {
+        let budget = IncidentRequest::default_budget();
+        fixture.service.window(request, budget, &CancellationToken::new()).await.unwrap()
+    };
+    let none = culprit_model::t!("window.reader.no_warnings");
+    let nobody_looked = |report: &WarehouseWindowReport| {
+        report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::NoPublishedAnalyses))
+    };
+    let (healthy, mut request) = fixture().await;
+    request.view = WarehouseWindowView::EarlyWarnings;
+    let report = read(&healthy, &request).await;
+    assert!(nobody_looked(&report) && !report.qualifications.contains(&none));
+
+    publish_current_findings(&healthy, 100_001, PublishedCase::Genuine).await;
+    let report = read(&healthy, &request).await;
+    assert!(report.published.is_empty() && !nobody_looked(&report));
+    assert!(report.qualifications.contains(&none), "{:?}", report.qualifications);
+
+    let (warned, mut request) = fixture().await;
+    publish_current_findings(&warned, 100_001, PublishedCase::Warning).await;
+    request.view = WarehouseWindowView::EarlyWarnings;
+    let report = read(&warned, &request).await;
+    let [analysis] = &report.published[..] else { panic!("{} analyses", report.published.len()) };
+    let [warning] = &analysis.findings[..] else { panic!("{} findings", analysis.findings.len()) };
+    assert!(warning.finding.finding.facts.outlook.is_some() && analysis.changes.is_empty());
+    assert!(!report.qualifications.contains(&none));
+    request.view = WarehouseWindowView::PublishedAnswers;
+    let all = read(&warned, &request).await;
+    assert!(all.published[0].findings.len() > 1, "the answers still show everything");
+}
+
+#[tokio::test]
 async fn actual_published_findings_and_raw_window_analysis_reuse_the_same_authenticated_input() {
     let (fixture, request) = fixture().await;
     publish_current_findings(&fixture, 100_001, PublishedCase::Genuine).await;
@@ -352,6 +414,23 @@ async fn actual_published_findings_and_raw_window_analysis_reuse_the_same_authen
     assert_eq!(report.workload.analysis().unwrap().sections.len(), 1);
     assert!(report.gaps.iter().all(|gap| !matches!(gap, WarehouseWindowGap::RawWithoutPublishedAnalysis { .. })));
     assert_eq!(fixture.objects.snapshot(), before);
+    // The text says how many rows have no link, and where a very long statement is.
+    let mut report = report;
+    let text =
+        |report: &_| crate::presentation::native::window(report, &culprit_portable_roster::builtin_roster()).unwrap();
+    let note = "This finding rests on 44 more original rows that have no link.";
+    let in_original = "The SQL is too long to be saved here. Its full text is in the original row.";
+    assert!(!text(&report).contains(note));
+    assert!(!text(&report).contains(in_original));
+    let published = report.published.iter_mut().find(|analysis| !analysis.findings.is_empty()).unwrap();
+    let finding = &mut published.findings[0].finding;
+    finding.unlinked_inputs = std::num::NonZeroU32::new(44);
+    let reason = culprit_model::plan::PayloadUnavailable::KeptInOriginal;
+    let mut texts = finding.case.participants.entries.iter_mut().flat_map(|participant| participant.texts_mut());
+    *texts.next().expect("the statement") = culprit_model::plan::DefinitionPayload::Unavailable { reason };
+    drop(texts);
+    assert!(text(&report).contains(note));
+    assert!(text(&report).contains(in_original));
 }
 
 #[tokio::test]
@@ -582,6 +661,7 @@ async fn window_telemetry_projects_authenticated_resource_samples_within_compati
     assert_eq!(telemetry.resources[0].samples[1].memory_pct, Some(68.0));
 }
 
+mod archive_size;
 mod volume;
 
 mod missing;
@@ -601,13 +681,23 @@ async fn open_clickhouse_window(
     rows: Vec<TelemetryRecord>,
     roster: Roster,
 ) -> Result<WarehouseWindowReport> {
+    open_window(source, rows, roster, ["2025-01-01T11:45:00Z", "2025-01-01T12:02:00Z"]).await
+}
+
+async fn open_window(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    roster: Roster,
+    window: [&str; 2],
+) -> Result<WarehouseWindowReport> {
+    let [from, until] = window.map(String::from);
     let mut fixture = Fixture::capture(source, rows).await;
     let budget = EvidenceReadBudget::default();
     let cancel = CancellationToken::new();
     let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();
     let request = WarehouseWindowQuery {
         resource: resources.resources.into_iter().next().unwrap().selector,
-        window: PublishedResourceWindow { from: "2025-01-01T11:45:00Z".into(), until: "2025-01-01T12:02:00Z".into() },
+        window: PublishedResourceWindow { from, until },
         as_of: "2030-01-01T00:00:00Z".into(),
         view: WarehouseWindowView::CompatibleWorkload,
         after: None,
@@ -635,6 +725,21 @@ async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family(
     assert_eq!(sample.focus.query_id, "successful-insert");
     assert_eq!(sample.endpoint.as_deref(), Some("checkout"));
     assert_eq!(sample.profile.get("SelectedMarks"), Some(&2));
+}
+
+#[tokio::test]
+async fn a_window_says_which_read_it_could_not_explain() {
+    use crate::capture_fixtures::{memory_clerks, storage};
+    // Memory clerks belong to a server, so nobody can explain them in a capture of one database.
+    let clerks = memory_clerks::memory_clerk_evidence(memory_clerks::MemoryClerkCase::Exact);
+    for ((source, rows), explained) in [(storage::storage_evidence(storage::StorageCase::Exact), 1), (clerks, 0)] {
+        let roster = culprit_portable_roster::builtin_roster();
+        let window = ["2020-01-01T11:45:00Z", "2020-01-01T12:15:00Z"];
+        let report = open_window(source, rows, roster, window).await.unwrap();
+        let told = report.telemetry.map_or(0, |telemetry| telemetry.storage.len() + telemetry.memory_clerks.len());
+        let unexplained = |gap: &&WarehouseWindowGap| matches!(gap, WarehouseWindowGap::UnsupportedOriginal { .. });
+        assert_eq!((told, report.gaps.iter().filter(unexplained).count()), (explained, 1 - explained));
+    }
 }
 
 fn backlog_gauge(scope: MeasurementScope) -> ObservationBody {

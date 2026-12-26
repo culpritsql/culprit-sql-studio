@@ -2,6 +2,8 @@
 
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 use crate::capture_fixtures::incident_history::IncidentHistoryCase;
 use crate::capture_fixtures::incident_history::incident_history_evidence;
@@ -11,7 +13,7 @@ use culprit_core::telemetry::*;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{CaptureIdentity, CaptureRevision};
 use culprit_protocol::TelemetryStream;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)
 }
@@ -55,13 +57,10 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let guard = OperationGuard::new(culprit_workspace::incident_history::HISTORY_IMPORT_TIMEOUT)?;
         cases.insert(name, culprit_workspace::incident_history::import_reader(bytes.as_slice(), &guard.handle())?);
     }
-    let path = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/incident-history.sample.json")
-    });
+    let path = recordings::folder().join("incident-history.sample.json");
     let ongoing = &cases["ongoing"].entries[0];
     let messages = culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages::for_entry(
         ongoing,
-        None,
         None,
         None,
         culprit_model::message!("view.synthesis.verify"),

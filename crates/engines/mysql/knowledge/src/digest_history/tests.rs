@@ -1,0 +1,79 @@
+use super::*;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_protocol::{REPRESENTATION_VERSION, TelemetryStream, batch_id};
+
+const PS_PER_MS: u64 = 1_000_000_000;
+
+fn recorded_in(source: &str) -> NativeRecordIdentity {
+    NativeRecordIdentity::Operational { source: source.into(), key: "the-first-digest-of-the-record".into() }
+}
+
+/// The digest in a capture. There is one every five minutes, and the first is from 06:05:00.
+fn reading(capture: u64, calls: u64, elapsed_ms: u64) -> MysqlDigestReading {
+    let observed_at = UtcInstant::parse(&format!("2020-01-01T06:{:02}:00Z", 5 * capture)).unwrap();
+    let revision =
+        CaptureRevision { outbox_id: "digest-fixture".into(), owner_epoch: "1".into(), sequence: capture.to_string() };
+    let capture = CaptureIdentity { observation_id: format!("digests-{capture}"), revision: Some(revision) };
+    let stream = TelemetryStream::OperationalSamples;
+    MysqlDigestReading {
+        observed_at,
+        executions: Counter::new(calls),
+        elapsed_picoseconds: Counter::new(elapsed_ms * PS_PER_MS),
+        disk_tables: None,
+        rows_examined: None,
+        sort_merge_passes: None,
+        reference: DiagnosticEvidenceRef {
+            origin: Default::default(),
+            batch_id: batch_id(&capture.observation_id, stream).unwrap(),
+            capture,
+            manifest_sha256: digest(b"manifest").into(),
+            source_scope_id: digest(b"scope"),
+            stream,
+            native_key: recorded_in(MYSQL_DIGEST_SOURCE),
+            record_id: digest(b"record"),
+            payload_sha256: digest(b"payload").into(),
+            representation_version: REPRESENTATION_VERSION,
+            row_ordinal: 0,
+        },
+    }
+}
+
+/// Twenty runs of one millisecond, and then ten of five.
+fn regression() -> MysqlDigestRegression {
+    MysqlDigestRegression {
+        digest: NativeQueryIdentity {
+            query_id: "0123456789abcdef0123456789abcdef".into(),
+            qualifiers: [("schema".into(), "shop".into()), ("first_seen_us".into(), "1577836800000000".into())].into(),
+        },
+        start: reading(1, 100, 100),
+        middle: reading(2, 120, 120),
+        end: reading(3, 130, 170),
+    }
+}
+
+#[test]
+fn a_digest_got_slower_only_if_three_captures_have_counted_the_same_entry() {
+    let is_slower = |change: &dyn Fn(&mut MysqlDigestRegression)| {
+        let mut changed = regression();
+        change(&mut changed);
+        changed.is_valid()
+    };
+    assert!(is_slower(&|_| ()));
+    assert!(!is_slower(&|found| found.end = reading(3, 130, 139)), "it doesn't take twice as long");
+    let sources: [&dyn Fn(&mut MysqlDigestRegression); 3] = [
+        &|found| found.start.reference.native_key = recorded_in("performance_schema.global_status"),
+        &|found| found.middle.reference.native_key = recorded_in("performance_schema.global_status"),
+        &|found| found.end.reference.native_key = recorded_in("performance_schema.global_status"),
+    ];
+    for from_elsewhere in sources {
+        assert!(!is_slower(from_elsewhere), "counters of another source");
+    }
+    assert!(!is_slower(&|found| found.end.reference = found.start.reference.clone()), "one capture counted twice");
+
+    let began = |second: u64| {
+        let micros = (second * 1_000_000).to_string();
+        is_slower(&move |found| drop(found.digest.qualifiers.insert("first_seen_us".into(), micros.clone())))
+    };
+    // MariaDB says only the second, so a new entry of the first capture's second can't be told from the old one.
+    assert!(began(1_577_858_699) && !began(1_577_858_700));
+}

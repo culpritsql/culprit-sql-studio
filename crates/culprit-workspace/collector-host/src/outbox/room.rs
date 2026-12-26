@@ -26,8 +26,14 @@ impl Space {
     pub fn for_read(budget: &CollectionBudget) -> Self {
         Self::capture(u64::from(budget.total_bytes) + CAPTURE_ALLOWANCE + MAX_REQUEST_BYTES as u64)
     }
-    const fn and(self, other: Self) -> Self {
+    pub(super) const fn and(self, other: Self) -> Self {
         self.and_each(1, other)
+    }
+    pub(super) const fn without(self, other: Self) -> Self {
+        Self { captures: self.captures.saturating_sub(other.captures), bytes: self.bytes.saturating_sub(other.bytes) }
+    }
+    pub(super) const fn fits_in(self, room: Self) -> bool {
+        self.captures <= room.captures && self.bytes <= room.bytes
     }
     // A sum that overflows is over every limit, which is what the caller has to learn.
     const fn and_each(self, count: u32, other: Self) -> Self {
@@ -95,6 +101,16 @@ impl Entrant {
     }
 }
 
+/// What the queue keeps free beside the work that it holds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Kept {
+    /// For the largest poll in the schedule. Every other read leaves room for one.
+    pub poll: Option<Space>,
+    /// For a sample that only the archive has. The newer ones of its database can't leave before it was diagnosed, so
+    /// without this room none of them ever would.
+    pub returning: Option<Space>,
+}
+
 /// One reading of the queue: what it holds, and what it still owes.
 #[derive(Clone, Debug)]
 pub struct QueueRoom {
@@ -106,17 +122,18 @@ pub struct QueueRoom {
     /// Whether this queue analyses what it holds.
     analyses: bool,
     poll: Space,
+    returning: Space,
 }
 impl QueueRoom {
-    /// `poll` is the largest poll in the schedule.
-    pub fn read(conn: &JournalRead<'_>, limits: &OutboxLimits, controller: u32, poll: Option<Space>) -> Result<Self> {
+    pub fn read(conn: &JournalRead<'_>, limits: &OutboxLimits, controller: u32, kept: Kept) -> Result<Self> {
         Ok(Self {
             limits: limits.clone(),
             used: repository::used(conn)?,
             records: connection_control::pending_count(conn)?,
             undiagnosed: diagnostics::waiting_connections(conn, controller)?,
             analyses: queue::registration(conn)?.is_some(),
-            poll: poll.map(|poll| poll.and(RECORD)).unwrap_or_default(),
+            poll: kept.poll.map(|poll| poll.and(RECORD)).unwrap_or_default(),
+            returning: kept.returning.unwrap_or_default(),
         })
     }
 
@@ -133,7 +150,9 @@ impl QueueRoom {
 
     /// Whether an empty queue would take this. If not, waiting for room would never end.
     pub fn could_admit(&self, entrant: Entrant, need: Space) -> bool {
-        Self { used: Space::default(), records: 0, undiagnosed: 0, ..self.clone() }.fits(entrant, need).is_ok()
+        let empty =
+            Self { used: Space::default(), records: 0, undiagnosed: 0, returning: Space::default(), ..self.clone() };
+        empty.fits(entrant, need).is_ok()
     }
 
     /// Whether as much again would still fit. Only then the queue keeps more than its unfinished work needs.
@@ -141,10 +160,16 @@ impl QueueRoom {
         self.fits(Entrant::Background, self.used).is_ok()
     }
 
+    /// The same once these captures have left.
+    pub fn is_ample_without(&self, leaving: Space) -> bool {
+        Self { used: self.used.without(leaving), ..self.clone() }.is_ample()
+    }
+
     /// Whether these limits still let the queue finish what it holds. Everything else leaves as soon as the archive has
     /// it, but a sample stays until its diagnosis is written. Without room for that, nothing would ever leave.
     pub fn require_finishable(conn: &JournalRead<'_>, limits: &OutboxLimits, controller: u32) -> Result<()> {
-        let least = Self::read(conn, limits, controller, None)?.to_finish(repository::held_for_diagnoses(conn)?);
+        let least =
+            Self::read(conn, limits, controller, Kept::default())?.to_finish(repository::held_for_diagnoses(conn)?);
         if repository::require_room(limits, Some(least.captures), Some(least.bytes)).is_ok() {
             return Ok(());
         }
@@ -179,6 +204,9 @@ impl QueueRoom {
         }
         if entrant > Entrant::Analysis && self.analyses {
             total = total.and(ANALYSIS);
+        }
+        if entrant > Entrant::Restored {
+            total = total.and(self.returning);
         }
         let collected = entrant >= Entrant::Poll;
         // Every other one leaves a sample that a diagnosis has to follow.

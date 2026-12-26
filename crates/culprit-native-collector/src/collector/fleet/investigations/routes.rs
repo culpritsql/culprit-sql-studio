@@ -1,21 +1,39 @@
 //! Fresh native observations bind a saved route only for this runner activation.
 
-use super::refusals::Refusals;
-use crate::collector::fleet::admission_state::FocusedJob;
+use super::{
+    refusals::{Refusals, ServerRun},
+    round_time::RoundTime,
+};
+use crate::collector::{
+    diagnostics::{Judged, Rejected},
+    fleet::{admission_state::FocusedJob, work::WorkResult},
+};
 use culprit_core::telemetry::*;
-use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{ErrorCode, Result};
 use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_protocol::{
-    CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream,
+    CollectionBudget, CollectionStatus, CollectionTarget, DiagnosticEvidenceRef, LocalResourceReadScope,
+    QueryIdGeneration, SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
 };
-use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 #[derive(Default)]
 pub(in crate::collector::fleet) struct RouteBindings {
     routes: BTreeMap<String, RouteBinding>,
     pub(super) refusals: Refusals,
     planning: Mutex<PlanningPosition>,
+    /// Which target gave the reason that an incident shows for one of its questions. Two connections to the same database
+    /// can have different rights, and each would write its own reason over the one of the other with every poll.
+    reasons: Mutex<BTreeMap<String, String>>,
+    /// For the questions about the database that was just read.
+    pub(super) planning_time: RoundTime,
+    /// For the search through the incidents of all databases.
+    pub(super) search_time: RoundTime,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -54,6 +72,8 @@ impl PlanningQuestionCursor {
 
 pub(in crate::collector::fleet) struct RouteBinding {
     pub source: CollectionDescription,
+    /// When a follow-up last came back from this source.
+    answered_until: Option<String>,
     pub revision: String,
     pub shared_owner: Option<DiagnosticEvidenceRef>,
 }
@@ -75,7 +95,8 @@ impl RouteBinding {
             return matches!(self.source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
                 && self.source.diagnostic_scope().is_ok_and(|current| current == *scope);
         }
-        if matches!(&scope.population, DiagnosticPopulation::Source { .. }) {
+        // An activity poll has the scope of another population, but it knows the server that recorded this one.
+        if !matches!(&scope.population, DiagnosticPopulation::Activity { .. }) {
             return self.source.source_read_context().is_ok_and(|context| {
                 if !context.has_qualified_local_owner()
                     || context.database_writable.is_none()
@@ -86,7 +107,7 @@ impl RouteBinding {
                 match scope.partition {
                     // Historical logical data has no proven executor. Its independently qualified acquisition
                     // owner may route a new read without becoming that historical population's member/clock.
-                    SourcePartition::Target => NativeSourceReadScope::from_context(&context).is_ok(),
+                    SourcePartition::Target => QueryIdGeneration::of_scope(scope).owner(&context.target).is_some(),
                     SourcePartition::InstanceLocal { .. } => context.partition == scope.partition,
                 }
             });
@@ -104,16 +125,36 @@ impl RouteBinding {
                 .snapshot()
                 .is_some_and(|snapshot| ObservationBounds::new(at, &snapshot.observed_until).is_some());
         }
-        self.source
-            .source_read_context()
-            .is_ok_and(|context| ObservationBounds::new(at, &context.observed_until).is_some())
+        let reached = |until: &str| ObservationBounds::new(at, until).is_some();
+        self.answered_until.as_deref().is_some_and(reached)
+            || self.source.source_read_context().is_ok_and(|context| reached(&context.observed_until))
+    }
+
+    /// Whether a poll failed without a sign that another server may answer now. Such a sign is a server that can't be
+    /// reached, that refuses the login, that runs another release or that differs from the one that this route found.
+    /// A follow-up still compares the server itself before it asks.
+    pub fn outlasts(&self, poll: &WorkResult) -> bool {
+        let CollectionStatus::Incomplete(stopped) = poll.event.status else { return false };
+        let failed_by_itself = match stopped {
+            CollectionStop::SourceChanged => false,
+            CollectionStop::SourceUnavailable => matches!(
+                poll.event.error_code,
+                Some(ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Timeout)
+            ),
+            _ => true,
+        };
+        failed_by_itself
+            && poll.source.as_ref().is_none_or(|found| {
+                let (bound, found) = (self.source.diagnostic_scope(), found.diagnostic_scope());
+                bound.is_ok_and(|bound| found.is_ok_and(|found| found.same_scope(&bound)))
+            })
     }
 
     pub fn budget(
         &self,
         backend: &dyn super::super::FleetBackend<BuiltinCaptureFiles>,
         target: &FleetTarget,
-    ) -> Result<Option<CollectionBudget>> {
+    ) -> Judged<Option<CollectionBudget>> {
         let schedule = target.schedules.iter().find(|schedule| {
             schedule.collection.collection() == self.source.observation.collection()
                 && (self.shared_owner.is_some() || RouteBindings::accepts_source(&self.source))
@@ -122,8 +163,22 @@ impl RouteBinding {
         let selected = backend
             .investigation_budget(&target.connection, &target.subject, schedule.collection.collection())?
             .unwrap_or_else(|| schedule.budget.clone());
-        selected.validate()?;
+        let broken = |_| Rejected::Rule(locate_error!(CollectionStop::InvalidPage.error(), "investigation.budget"));
+        selected.validate().map_err(broken)?;
         Ok(Some(selected))
+    }
+
+    /// None as well if the budget breaks a rule. Planning says so in the incidents that it costs an answer.
+    pub fn usable_budget(
+        &self,
+        backend: &dyn super::super::FleetBackend<BuiltinCaptureFiles>,
+        target: &FleetTarget,
+    ) -> Result<Option<CollectionBudget>> {
+        match self.budget(backend, target) {
+            Ok(budget) => Ok(budget),
+            Err(Rejected::Rule(_)) => Ok(None),
+            Err(Rejected::Failed(error)) => Err(error),
+        }
     }
 }
 
@@ -141,8 +196,12 @@ impl RouteBindings {
         }
         let local_scope = scope.native_epoch.is_some() && scope.partition.is_qualified();
         let context = source.source_read_context();
-        let acquired_history = matches!(source.observation, SourceObservation::QueryHistory(_))
-            && context.as_ref().is_ok_and(|context| NativeSourceReadScope::from_context(context).is_ok());
+        let acquired_history = source.query_history().is_some_and(|history| {
+            context.as_ref().is_ok_and(|context| {
+                LocalResourceReadScope::from_context(context).is_ok()
+                    && history.query_id_owner(&context.target).is_some()
+            })
+        });
         let native_authority = source.observation.activity().is_some()
             || context.is_ok_and(|context| context.has_qualified_local_owner() && context.database_writable.is_some());
         native_authority && (local_scope || acquired_history)
@@ -152,9 +211,53 @@ impl RouteBindings {
         self.routes.get(target)
     }
 
-    pub(super) fn remember_refusal(&mut self, job: &FocusedJob, now: Duration) {
-        if let Some(binding) = self.routes.get(&job.target) {
-            self.refusals.remember(&job.family, &binding.revision, now);
+    /// Whether this target may replace a reason that lasts. Nobody knows who gave it before the collector started.
+    pub(super) fn gave_reason(&self, question: &str, target: &str) -> bool {
+        let reasons = self.reasons.lock().unwrap_or_else(PoisonError::into_inner);
+        reasons.get(question).is_none_or(|by| by == target)
+    }
+
+    /// Forgets all others once there are too many of them. Then each can be replaced once more.
+    pub(super) fn remember_who_gave(&self, question: String, target: &str) {
+        let mut reasons = self.reasons.lock().unwrap_or_else(PoisonError::into_inner);
+        if reasons.len() >= culprit_protocol::MAX_DIAGNOSTIC_EPISODES {
+            reasons.clear();
+        }
+        reasons.insert(question, target.into());
+    }
+
+    /// False when this connection has given the same reason before, and has answered nothing in between.
+    pub(super) fn remember_refusal(&mut self, job: &FocusedJob, issue: DiagnosticAnalysisIssue, now: Duration) -> bool {
+        self.routes.get(&job.target).is_none_or(|binding| {
+            self.refusals.remember(&job.family, &binding.revision, ServerRun::of(&binding.source), issue, now)
+        })
+    }
+
+    /// Whether a poll found this server behind one of the saved connections.
+    pub(super) fn leads_to(&self, server: &SourcePartition) -> bool {
+        self.routes
+            .values()
+            .any(|binding| binding.source.diagnostic_scope().is_ok_and(|current| current.partition.same_member(server)))
+    }
+
+    /// Whether this server refused the same follow-up the last time that it was asked.
+    pub(super) fn was_refused(&self, job: &FocusedJob) -> bool {
+        self.get(&job.target).is_some_and(|binding| self.refusals.has(&job.family, &binding.revision))
+    }
+
+    /// Why this server didn't answer the same follow-up of an earlier incident, if that still holds.
+    pub(super) fn refusal(&self, job: &FocusedJob) -> Option<&DiagnosticAnalysisIssue> {
+        let binding = self.get(&job.target)?;
+        self.refusals.answer(&job.family, &binding.revision, &ServerRun::of(&binding.source))
+    }
+
+    /// A follow-up that came back over the bound route says as well as a poll that the same source still answers there.
+    pub(super) fn answered(&mut self, target: &str, source: &CollectionDescription) {
+        let Some(binding) = self.routes.get_mut(target) else { return };
+        if let (Ok(bound), Ok(current)) = (binding.source.source_read_context(), source.source_read_context())
+            && current.matches_earlier_scope(&bound)
+        {
+            binding.answered_until = Some(current.observed_until);
         }
     }
 
@@ -172,7 +275,12 @@ impl RouteBindings {
         }
         self.routes.insert(
             target.into(),
-            RouteBinding { source: source.clone(), revision: revision.into(), shared_owner: None },
+            RouteBinding {
+                source: source.clone(),
+                answered_until: None,
+                revision: revision.into(),
+                shared_owner: None,
+            },
         );
         Ok(())
     }
@@ -197,7 +305,12 @@ impl RouteBindings {
         }
         self.routes.insert(
             target.into(),
-            RouteBinding { source: source.clone(), revision: revision.into(), shared_owner: Some(owner) },
+            RouteBinding {
+                source: source.clone(),
+                answered_until: None,
+                revision: revision.into(),
+                shared_owner: Some(owner),
+            },
         );
         Ok(())
     }

@@ -239,6 +239,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::Regression,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::Timeline)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.regression.info.title"),

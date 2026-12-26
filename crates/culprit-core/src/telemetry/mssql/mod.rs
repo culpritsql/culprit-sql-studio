@@ -16,7 +16,6 @@ pub(in crate::telemetry) mod compiler_admission;
 mod configured_log_rates {
     mod tests;
 }
-mod counter_read;
 mod current_execution_profile;
 #[cfg(test)]
 mod database_properties {
@@ -52,7 +51,7 @@ pub use compilation::{
     compilation_counter_point,
 };
 pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation};
-pub use current_execution_profile::{MssqlCurrentExecutionProfilePoint, execution_profile_fits_source};
+pub use current_execution_profile::MssqlCurrentExecutionProfilePoint;
 pub use full_text_populations::full_text_point_fits_source;
 pub use full_text_populations::{
     full_text_population_context, full_text_populations_from_capture, full_text_populations_from_original,
@@ -73,7 +72,7 @@ pub(crate) use suspect_pages::{
 };
 pub use table_memory::table_memory_point_fits_source;
 pub use table_memory::{table_memory_context, table_memory_from_capture, table_memory_from_original};
-pub use worker_starvation::{MssqlWorkerRequest, MssqlWorkerStarvationPoint, worker_point_fits_source};
+pub use worker_starvation::{MssqlWorkerRequest, MssqlWorkerStarvationPoint};
 
 mod grants;
 pub use grants::StatementGrantSnapshot;

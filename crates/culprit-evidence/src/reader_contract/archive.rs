@@ -1,6 +1,10 @@
 //! Structural views of already authenticated native evidence for read-only replay.
 //! Bindings have no reader or credential access. Warehouse owns every selection and read budget.
-use crate::analytical::{evidence::EvidenceCapture, publication::PublishedSource};
+use crate::analytical::{
+    evidence::EvidenceCapture,
+    publication::PublishedSource,
+    ranked_answers::{Reading, worst_first},
+};
 use culprit_model::{
     Engine, EngineId, EngineOwners, Result, Roster, SharedResourceKind, TelemetryInterval,
     derived_diagnosis::DerivedCatalogProvenance, plan::DefinitionPayload,
@@ -10,8 +14,8 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
     WindowNativeClock, WindowRowPlacement,
     derived_diagnosis::{
-        CachedStatementEvidence, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, DerivedQueryIdentity,
-        RecordedFinding,
+        DerivedCase, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, RankedAnswers, RecordedFinding,
+        participants::DerivedActor,
     },
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryReport},
 };
@@ -31,13 +35,47 @@ pub struct WindowArtifactChoice<'a> {
 }
 
 impl<'a> WindowArtifactChoice<'a> {
-    pub fn query(title: &'a str, references: &'a [DiagnosticEvidenceRef], sql: &'a DefinitionPayload) -> Self {
-        let sql_sha256 = match sql {
-            DefinitionPayload::Available { sha256, .. } => Some(sha256.as_str()),
-            DefinitionPayload::Unavailable { .. } => None,
-        };
-        Self { title, references: references.iter().collect(), sql_sha256 }
+    /// The rows that each participant rests on, for an incident and for a finding alike.
+    pub fn of_case(title: &'a str, case: &'a DerivedCase) -> Vec<Self> {
+        let mut choices = Vec::new();
+        for participant in &case.participants.entries {
+            let mut references: Vec<&DiagnosticEvidenceRef> = Vec::new();
+            for receipt in participant.receipts() {
+                if !references.contains(&receipt) {
+                    references.push(receipt);
+                }
+            }
+            // One that ran several statements is offered once for each of them, because a reader asks for one text.
+            let texts = participant.statements.iter().map(|known| sql_sha256(&known.statement().sql));
+            let texts = if participant.statements.is_empty() { vec![None] } else { texts.collect() };
+            choices.extend(texts.into_iter().map(|sql_sha256| Self {
+                title,
+                references: references.clone(),
+                sql_sha256,
+            }));
+        }
+        choices
     }
+}
+
+fn sql_sha256(sql: &DefinitionPayload) -> Option<&str> {
+    match sql {
+        DefinitionPayload::Available { sha256, .. } => Some(sha256),
+        DefinitionPayload::Unavailable { .. } => None,
+    }
+}
+
+/// What is wrong in this window, the worst first. Every view shows this list and none makes its own.
+pub fn answers<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
+    incidents: impl Iterator<Item = &'a I>,
+    published: &[P],
+    window: &PublishedResourceWindow,
+) -> Result<RankedAnswers> {
+    let mut readings: Vec<_> = incidents.map(ArchivedIncident::reading).collect();
+    for analysis in published {
+        readings.extend(analysis.readings()?);
+    }
+    worst_first(readings, window)
 }
 
 /// Keep presentation order identical when the selected rows are reopened for a detail read.
@@ -56,7 +94,11 @@ pub fn artifact_choices<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
 }
 
 pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync {
+    fn reading(&self) -> Reading;
     fn analysis_id(&self) -> &str;
+    /// Whether two analyses of the same revision say the same. Compare the copies that are ready for the reader, so
+    /// that a sentence that was only reworded since is no difference.
+    fn same_result(&self, other: &Self) -> bool;
     fn database(&self) -> Option<&IncidentDatabaseSelector>;
     fn entry(&self) -> &IncidentHistoryEntry;
     /// Refresh only the copy returned after authenticating the archived evidence.
@@ -68,12 +110,19 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>);
 }
 
-impl<Session: Serialize, Cached: CachedStatementEvidence> ArchivedIncident for DerivedIncident<Session, Cached>
-where
-    Self: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync,
-{
+impl ArchivedIncident for DerivedIncident {
+    fn reading(&self) -> Reading {
+        Reading { revision: Some(self.entry.revision), answer: self.ranked() }
+    }
     fn analysis_id(&self) -> &str {
         &self.analysis_id
+    }
+    fn same_result(&self, other: &Self) -> bool {
+        // What the database was called at the time says nothing about the incident.
+        let mut other = other.clone();
+        other.analysis_id.clone_from(&self.analysis_id);
+        other.display.clone_from(&self.display);
+        *self == other
     }
     fn database(&self) -> Option<&IncidentDatabaseSelector> {
         self.database.as_ref()
@@ -95,22 +144,14 @@ where
         DerivedIncident::fits_description(self, description)
     }
     fn shared_member(&self) -> Option<(SharedResourceKind, &str)> {
-        self.culprit_queries.iter().chain(&self.affected_queries).chain(&self.candidate_queries).find_map(|query| {
-            match &query.identity {
-                Some(DerivedQueryIdentity::SharedActivity { member_id, member_kind, .. }) => {
-                    Some((*member_kind, member_id.as_str()))
-                }
-                _ => None,
-            }
+        self.case.participants.entries.iter().find_map(|participant| match &participant.actor {
+            Some(DerivedActor::Shared { member_id, member_kind, .. }) => Some((*member_kind, member_id.as_str())),
+            Some(DerivedActor::Activity(_) | DerivedActor::WaitOwner(_)) | None => None,
         })
     }
 
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
-        for query in self.queries() {
-            if !query.evidence.is_empty() {
-                choices.push(WindowArtifactChoice::query(&self.entry.title, &query.evidence, &query.sql));
-            }
-        }
+        choices.extend(WindowArtifactChoice::of_case(&self.entry.title, &self.case));
     }
 }
 
@@ -198,6 +239,8 @@ pub trait PublishedAnswers: Serialize + EngineOwners<EngineId> + Send + Sync {
     fn set_clock(&mut self, clock: WindowNativeClock, window: &PublishedResourceWindow) -> Result<()>;
     fn findings_mut(&mut self) -> impl Iterator<Item = (&Self::Finding, &mut WindowRowPlacement)>;
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>);
+    /// What its findings say about who or what is responsible.
+    fn readings(&self) -> Result<Vec<Reading>>;
 }
 
 pub type IncidentReport<D> = culprit_protocol::IncidentReadReport<
@@ -248,6 +291,8 @@ pub trait ArchiveDomain:
         entry: &IncidentHistoryEntry,
         description: &DerivedDiagnosisDescription,
     ) -> Result<&'a Self::Revision>;
+    /// Whether the rules that this build ships made the analysis.
+    fn by_current_rules(description: &DerivedDiagnosisDescription) -> bool;
     fn ancestry(revision: &Self::Revision) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
     fn history<'a>(
         revisions: impl Iterator<Item = (&'a Self::Revision, &'a DiagnosticEvidenceRef)>,
@@ -267,10 +312,12 @@ pub trait ArchiveDomain:
         roster: &Roster,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Self::Analysis>;
+    /// A read that can't be explained is added to `gaps`.
     fn telemetry(
         captures: &[&EvidenceCapture<Self>],
         qualified: Self::Qualified,
         roster: &Roster,
+        gaps: &mut Vec<culprit_protocol::WarehouseWindowGap>,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Option<Self::Telemetry>>;
     fn prepare_window(report: &mut WindowReport<Self>);

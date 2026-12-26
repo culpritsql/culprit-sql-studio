@@ -1,7 +1,7 @@
 use super::*;
 use crate::reads::session::Value;
 use crate::reads::{Flavor, session::Target};
-use culprit_model::{DatabaseIdentity, SharedResourceIdentity};
+use culprit_model::{DatabaseIdentity, SharedResourceIdentity, error::SourceRefusal};
 
 #[derive(Clone, Debug)]
 pub struct ConnectionContext {
@@ -30,6 +30,39 @@ impl ConnectionContext {
             && self.performance_schema == other.performance_schema
             && self.read_only == other.read_only
     }
+
+    /// Whether the statement counters of two reads are of the same database on the same server. Each read has a connection
+    /// of its own, and a server that becomes a replica counts on.
+    fn same_counters(&self, other: &Self) -> bool {
+        let Self {
+            database,
+            database_name,
+            server_id,
+            server_name,
+            connection_id: _,
+            version,
+            flavor,
+            login: _,
+            at: _,
+            performance_schema,
+            read_only: _,
+        } = self;
+        *database == other.database
+            && *database_name == other.database_name
+            && *server_id == other.server_id
+            && *server_name == other.server_name
+            && *version == other.version
+            && *flavor == other.flavor
+            && *performance_schema == other.performance_schema
+    }
+
+    /// Without it the server keeps nothing about its sessions. MariaDB ships with it switched off.
+    pub fn require_performance_schema(&self) -> Result<()> {
+        if self.performance_schema {
+            return Ok(());
+        }
+        Err(SourceRefusal::switched_off("performance_schema").into_error())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +75,22 @@ pub struct Metadata {
     pub member: Option<SharedResourceIdentity>,
 }
 impl Metadata {
+    /// Without this right the server refuses the list of InnoDB's transactions, and with it who holds a lock.
+    pub fn require_every_session(&self) -> Result<()> {
+        if self.process_wide {
+            return Ok(());
+        }
+        Err(SourceRefusal::missing_right(crate::reads::capture::recipes::rights::PROCESS).into_error())
+    }
+    pub(crate) fn same_counters(&self, other: &Self) -> bool {
+        // A read that falls on the turn of a second doesn't know when the server started.
+        fn same<T: PartialEq>(one: &Option<T>, other: &Option<T>) -> bool {
+            one.as_ref().zip(other.as_ref()).is_none_or(|(one, other)| one == other)
+        }
+        self.connection.same_counters(&other.connection)
+            && same(&self.started_second, &other.started_second)
+            && same(&self.member, &other.member)
+    }
     pub fn same_activity_source(&self, other: &Self) -> bool {
         self.connection.same_source(&other.connection)
             && self.started_second == other.started_second
@@ -225,7 +274,7 @@ pub async fn connection_context<R: QueryRead>(reader: &mut R, target: Target<'_>
         login: text(&row, "login")?,
         at: text(&row, "observed_at")?,
         performance_schema: flag(&row, "performance_schema")?,
-        read_only: flag(&row, "read_only")?,
+        read_only: crate::instance::reads_only(&row, "read_only", "innodb_read_only")?,
     })
 }
 
@@ -238,6 +287,69 @@ pub async fn connection_context<R: QueryRead>(reader: &mut R, target: Target<'_>
 pub async fn process_started_second<R: QueryRead>(reader: &mut R, flavor: Flavor) -> Result<u64> {
     let clock = one(reader, crate::instance::process_started_sql(flavor), vec![]).await?;
     crate::instance::decode_process_started(&clock)
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+    use crate::reads::{capture::progress::test_support as server, testing::Read};
+
+    fn answer(settings: &[(&str, Value)]) -> Rec {
+        let mut context = server::bound(server::BEFORE, "8.4.6", Some(server::UUID), false, 100, true);
+        context.remove(0).unwrap()[0].with_fields(settings)
+    }
+
+    /// An Aurora reader leaves `read_only` off.
+    #[test]
+    fn a_server_that_is_read_only_in_one_of_two_ways_isnt_writable() {
+        let on = |setting| (setting, Value::UInt(1));
+        for (settings, writable) in [
+            (vec![], true),
+            (vec![on("read_only")], false),
+            (vec![on("innodb_read_only")], false),
+            (vec![on("read_only"), on("innodb_read_only")], false),
+            // MariaDB without InnoDB.
+            (vec![("innodb_read_only", Value::Null)], true),
+            (vec![on("read_only"), ("innodb_read_only", Value::Null)], false),
+        ] {
+            let target = Target { host: "db.example", port: 3306, database: Some("shop") };
+            let mut reader = Read::with(vec![Ok(vec![answer(&settings)])]);
+            let read = Metadata {
+                connection: crate::reads::testing::complete(connection_context(&mut reader, target)).unwrap(),
+                database_wide: true,
+                process_wide: true,
+                started_second: Some(server::STARTED_SECOND),
+                member: None,
+            };
+            assert_eq!(read.activity_context(&read).unwrap().database_writable, Some(writable), "{settings:?}");
+        }
+        for (unread, value) in [("read_only", Value::Null), ("innodb_read_only", Value::UInt(2))] {
+            let row = answer(&[(unread, value)]);
+            assert!(crate::instance::reads_only(&row, "read_only", "innodb_read_only").is_err(), "{unread}");
+        }
+        let without = Rec::from_values(vec![("read_only", Value::UInt(0))]);
+        assert!(crate::instance::reads_only(&without, "read_only", "innodb_read_only").is_err(), "nobody asked for it");
+    }
+
+    /// A server that doesn't have the setting refuses every statement that names it directly.
+    #[test]
+    fn mariadb_without_innodb_can_run_every_statement_that_asks_whether_the_server_is_read_only() {
+        use crate::jobs::events_query;
+        for (sql, name) in [
+            (crate::instance::connection_context_sql(), "innodb_read_only"),
+            (events_query(Flavor::Mysql), "source_innodb_read_only"),
+            (events_query(Flavor::Mariadb), "source_innodb_read_only"),
+        ] {
+            assert!(sql.contains("@@GLOBAL.read_only AS "), "{sql}");
+            assert!(sql.contains(&format!("{} AS {name}", crate::instance::INNODB_READ_ONLY)), "{sql}");
+            // What MariaDB runs: it skips the comment for MySQL and opens its own.
+            let mariadb =
+                sql.replace("/*!50700 ,@@GLOBAL.innodb_read_only */", "").replace("/*M! ", "").replace(" */)", ")");
+            assert!(
+                !mariadb.contains("@@GLOBAL.innodb_read_only") && mariadb.contains("VARIABLE_NAME='INNODB_READ_ONLY'")
+            );
+        }
+    }
 }
 
 #[cfg(test)]

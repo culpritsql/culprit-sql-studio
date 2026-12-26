@@ -38,6 +38,9 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
+    pub const ALL: [Self; 5] =
+        [Self::Findings, Self::Assessed, Self::Unavailable, Self::InsufficientEvidence, Self::NotApplicable];
+
     /// Whether a finding that a check in this state doesn't list isn't there. A `limited` check gave a reason why it
     /// saw only part of its evidence: what it lists counts, what it doesn't list may still be there.
     pub fn shows_absence(self, limited: bool) -> bool {
@@ -69,6 +72,11 @@ pub struct CheckAssessment {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<crate::FindingId>>", optional)]
     pub unlisted: Vec<crate::FindingId>,
+    /// What the check measured of things that can become full. Whoever keeps the hours of a database saves it for later
+    /// analyses. It isn't part of a report.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub limits: Vec<crate::outlook::LimitReading>,
 }
 
 impl CheckAssessment {
@@ -127,6 +135,7 @@ mod tests {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         };
         let list = [
             item("a", CheckStatus::Assessed, None),
@@ -150,6 +159,7 @@ mod tests {
             reason_about: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         };
         assert!(about(&[]).doubts("a:1"));
         assert!(about(&["a:1", "a:2"]).doubts("a:2"));
@@ -166,6 +176,7 @@ mod tests {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
+            limits: Vec::new(),
         };
         assert_eq!(unlisted_findings(&[unlisted(&[]), unlisted(&[])]), None);
         let said = |more: usize| Some(crate::t!("model.findings.unlisted", n = more, count = more.to_string()));

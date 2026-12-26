@@ -1,21 +1,25 @@
 //! What blocked sessions wait for, and the latest deadlock InnoDB remembers (`SHOW ENGINE INNODB STATUS`, which needs
 //! PROCESS). InnoDB prints the locked rows' contents too; Culprit keeps only tables, indexes and lock modes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub use crate::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use crate::lock_capture::{
-    CONVERT_TZ_UTC_SQL, CUTOFF_SQL, LAST_STATEMENTS_SQLS, METADATA_INSTRUMENT_SQL, VERSION_SQL, cutoff_seconds,
-    direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest,
+    CUTOFF_SQL, LAST_STATEMENTS_SQLS, LatestDeadlock, METADATA_INSTRUMENT_SQL, VERSION_SQL, cutoff_seconds,
+    direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest, printed_time_sql, unclear_lock,
 };
 use crate::reads::session::Value;
 use culprit_model::{
-    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant, i18n::ReportText, message,
-    plan::deadlock::DeadlockReport, wait_resources::ObservedWaitResource, workload::StatementOrigin,
+    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant,
+    i18n::ReportText,
+    message,
+    plan::{PayloadUnavailable, deadlock::DeadlockReport},
+    wait_resources::ObservedWaitResource,
+    workload::StatementOrigin,
 };
 
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
-use crate::reads::session::{query, query_one, query_with};
+use crate::reads::session::{query, query_one};
 use crate::{reads::Flavor, reads::native::locks};
 
 pub struct BlockingEvidence {
@@ -34,16 +38,18 @@ async fn blocking_for_version(
     version: Result<Option<crate::reads::session::Rec>>,
 ) -> BlockingEvidence {
     let mut coverage = Coverage::default();
+    let version =
+        version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
     let mut rows =
-        coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, version).await).unwrap_or_default();
-    rows.extend(
-        coverage
-            .read(
-                &crate::reads::sources::METADATA_LOCKS,
-                query(conn, locks::METADATA_LOCK_WAITS_SQL).await.and_then(locks::decode),
-            )
-            .unwrap_or_default(),
-    );
+        coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, &version).await).unwrap_or_default();
+    if let Some((pairs, unclear)) =
+        coverage.read(&crate::reads::sources::METADATA_LOCKS, table_waits(conn, &version).await)
+    {
+        rows.extend(pairs);
+        if unclear {
+            coverage.note("metadata_locks", unclear_lock());
+        }
+    }
     if let Some(Some(instrument)) =
         coverage.read(&crate::reads::sources::METADATA_LOCKS, query_one(conn, METADATA_INSTRUMENT_SQL).await)
         && instrument.text("enabled").as_deref() != Some("YES")
@@ -51,7 +57,9 @@ async fn blocking_for_version(
         coverage.note("metadata_locks", metadata_instrument_off());
     }
     let pairs = rows.iter().map(|row| (row.session.to_string(), row.blocking.to_string())).collect::<Vec<_>>();
-    let locks = rows.iter().map(locks::LockPair::lock_wait).collect();
+    // Whoever waits for several sessions still waits for one lock.
+    let mut seen = HashSet::new();
+    let locks = rows.iter().map(locks::LockPair::lock_wait).filter(|lock| seen.insert(lock.clone())).collect();
     let mut resources: HashMap<String, Vec<ObservedWaitResource>> = HashMap::new();
     for row in rows {
         if let Some(resource) = row.identified_resource {
@@ -80,11 +88,20 @@ async fn blocking_for_version(
 /// Every (waiting, blocking) pair with what the waiter asked for, from whichever lock views this server has.
 async fn wait_pairs(
     conn: &mut impl crate::reads::session::QueryRead,
-    version: Result<Option<crate::reads::session::Rec>>,
+    version: &Result<String>,
 ) -> Result<Vec<locks::LockPair>> {
-    let version = version?.ok_or_else(crate::reads::native::invalid)?;
-    let version = crate::reads::native::text(&version, "version")?;
-    locks::decode(query(conn, locks::row_waits(Flavor::of_version(&version), &version).sql).await?)
+    let version = version.as_ref().map_err(Clone::clone)?;
+    locks::decode(query(conn, locks::RowLockList::of(Flavor::of_version(version), version).sql()).await?)
+}
+
+/// Every wait for a table, and whether somebody else may be in the way whom the server's list doesn't settle.
+async fn table_waits(
+    conn: &mut impl crate::reads::session::QueryRead,
+    version: &Result<String>,
+) -> Result<(Vec<locks::LockPair>, bool)> {
+    let version = version.as_ref().map_err(Clone::clone)?;
+    let flavor = Flavor::of_version(version);
+    locks::decode_table_waits(&query(conn, &locks::contested_tables_sql(flavor, version)).await?, flavor, version)
 }
 
 pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Result<Vec<locks::LiveLockWait>> {
@@ -92,15 +109,51 @@ pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Res
     Ok(blocking_for_version(conn, Ok(version)).await.locks)
 }
 
+/// What each connection ran last, by its ID.
+pub struct LastStatements {
+    texts: HashMap<String, String>,
+    /// Why a connection isn't among them.
+    otherwise: PayloadUnavailable,
+}
+
+impl LastStatements {
+    pub fn of(&self, id: &str) -> std::result::Result<String, PayloadUnavailable> {
+        self.texts.get(id).cloned().ok_or(self.otherwise)
+    }
+
+    #[cfg(test)]
+    pub fn found(texts: HashMap<String, String>) -> Self {
+        Self { texts, otherwise: PayloadUnavailable::Missing }
+    }
+}
+
 /// The most recent statement of each sleeping connection (performance_schema keeps it after it finished). MariaDB
-/// turns the current-statement consumer off by default; the per-thread history, when on, has it too.
+/// turns the current-statement consumer off by default; the per-thread history, when on, has it too. A failed read is
+/// one of `notes`.
 pub async fn last_statements(
     conn: &mut impl crate::reads::session::QueryRead,
     grammar: &GrammarProfile,
-) -> HashMap<String, String> {
+    notes: &mut Vec<ReportText>,
+) -> LastStatements {
     let mut out: HashMap<String, String> = HashMap::new();
+    let mut otherwise = PayloadUnavailable::Missing;
     for sql in LAST_STATEMENTS_SQLS {
-        for r in query(conn, sql).await.unwrap_or_default() {
+        let rows = match query(conn, sql).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                let note = message!("provider.mysql.live.last_statements_unread", error = error.message_source());
+                if !notes.contains(&note.clone().into()) {
+                    notes.push(note.into());
+                }
+                otherwise = if error.code == ErrorCode::PermissionDenied {
+                    PayloadUnavailable::Restricted
+                } else {
+                    PayloadUnavailable::SourceUnavailable
+                };
+                continue;
+            }
+        };
+        for r in rows {
             if let (Some(id), Some(text)) = (
                 r.text("id"),
                 r.text("sql_text").filter(|t| !StatementOrigin::from_sql_for_grammar(t, grammar).0.is_culprit()),
@@ -109,7 +162,15 @@ pub async fn last_statements(
             }
         }
     }
-    out
+    LastStatements { texts: out, otherwise }
+}
+
+/// When the latest deadlock happened, in UTC. InnoDB prints the time in the server's own zone, and the server converts it,
+/// daylight saving included. `None` if that doesn't tell one moment.
+pub async fn printed_at(reader: &mut impl crate::reads::session::QueryRead, status: &str) -> Result<Option<String>> {
+    let Some(local) = local_time(status) else { return Ok(None) };
+    let rows = reader.read(&printed_time_sql(), vec![Value::from(local)], 1).await?;
+    Ok(rows.first().map(|row| row.native_text("at")).transpose()?.flatten())
 }
 
 pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hours: f64) -> Result<DeadlockReport> {
@@ -127,29 +188,26 @@ pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hour
         return Ok(report);
     };
     report.scope = Some(MeasurementScope::Server);
-    // InnoDB prints the time in the server's own (system) time zone; the server converts it to UTC, daylight saving
-    // included. When it can't, the deadlock stays undated: never guessed, and never counted in a window.
-    let at = match local_time(&status) {
-        Some(local) => query_with(conn, CONVERT_TZ_UTC_SQL, vec![Value::from(local)])
-            .await
-            .ok()
-            .and_then(|rows| rows.first().and_then(|r| r.text("at"))),
-        None => None,
+    // Without a time the deadlock stays undated: never guessed, and never counted in a window.
+    let at = printed_at(conn, &status).await.unwrap_or_default();
+    let cutoff = match conn.read(CUTOFF_SQL, vec![Value::Int(seconds)], 1).await {
+        Ok(rows) => rows.first().and_then(|r| UtcInstant::parse(&r.text("cutoff")?).ok()),
+        Err(_) => None,
     };
-    let cutoff = conn
-        .read(CUTOFF_SQL, vec![Value::Int(seconds)], 1)
-        .await
-        .ok()
-        .and_then(|mut rows| rows.pop())
-        .and_then(|r| UtcInstant::parse(&r.text("cutoff")?).ok());
     let mut found = parse_at(&status, at);
     found.retain(|d| match (d.at.as_deref().and_then(|at| UtcInstant::parse(at).ok()), &cutoff) {
         (Some(at), Some(cutoff)) => at >= *cutoff,
         _ => true,
     });
-    let undated = found.iter().any(|d| d.at.is_none());
+    let when = if found.iter().any(|d| d.at.is_none()) {
+        LatestDeadlock::Undated
+    } else if cutoff.is_none() && !found.is_empty() {
+        LatestDeadlock::MaybeTooOld
+    } else {
+        LatestDeadlock::InTheWindow
+    };
     report.deadlocks = found;
-    report.note = Some(only_the_latest(undated).into());
+    report.note = Some(only_the_latest(when).into());
     report.recent_only = true;
     Ok(report)
 }
@@ -179,7 +237,8 @@ mod tests {
                 ]);
                 assert!(lock_waits(&mut reader).await.unwrap().is_empty());
                 let issued = reader.queries.iter().map(|(sql, _, _)| sql.as_str()).collect::<Vec<_>>();
-                assert_eq!(issued, [VERSION_SQL, sql, locks::METADATA_LOCK_WAITS_SQL, METADATA_INSTRUMENT_SQL]);
+                let tables = locks::contested_tables_sql(Flavor::of_version(version), version);
+                assert_eq!(issued, [VERSION_SQL, sql, &tables, METADATA_INSTRUMENT_SQL]);
             }
         });
     }
@@ -224,6 +283,55 @@ mod tests {
         let mut reader = Read::with(vec![Err(CollectionStop::TimedOut.error())]);
         let error = complete(recent(&mut reader, 24.0)).err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    }
+
+    #[test]
+    fn a_deadlock_without_the_servers_clock_may_be_older_than_the_period() {
+        use crate::reads::{capture::events::tests::STATUS, testing::Read};
+        use culprit_protocol::CollectionStop;
+        let refused = || Err(CollectionStop::TimedOut.error());
+        let one = |name: &'static str, value: &'static str| Ok(vec![Rec::from_values(vec![(name, value.into())])]);
+        let at = || one("at", "2026-03-04T12:00:00Z");
+        for (converted, cutoff, kept, when) in [
+            (at(), one("cutoff", "2026-03-04T11:00:00Z"), 1, LatestDeadlock::InTheWindow),
+            (at(), one("cutoff", "2026-03-04T12:00:00Z"), 1, LatestDeadlock::InTheWindow),
+            (at(), one("cutoff", "2026-03-04T12:00:01Z"), 0, LatestDeadlock::InTheWindow),
+            (at(), refused(), 1, LatestDeadlock::MaybeTooOld),
+            (refused(), one("cutoff", "2026-03-04T12:00:01Z"), 1, LatestDeadlock::Undated),
+            (refused(), refused(), 1, LatestDeadlock::Undated),
+        ] {
+            let mut io = Read::with(vec![one("Status", STATUS), converted, cutoff]);
+            let report = crate::reads::testing::complete(recent(&mut io, 1.0)).unwrap();
+            assert_eq!(report.deadlocks.len(), kept);
+            assert_eq!(report.note, Some(only_the_latest(when).into()));
+        }
+        let mut quiet = Read::with(vec![one("Status", "INNODB MONITOR OUTPUT"), refused()]);
+        let report = crate::reads::testing::complete(recent(&mut quiet, 1.0)).unwrap();
+        assert_eq!(report.note, Some(only_the_latest(LatestDeadlock::InTheWindow).into()));
+    }
+
+    #[test]
+    fn last_statements_that_could_not_be_read_are_named_once() {
+        use crate::reads::testing::{Read, complete};
+        use culprit_protocol::CollectionStop;
+        let refused = || Err(CollectionStop::TimedOut.error());
+        let statement = || {
+            let row = vec![("id", Value::UInt(7)), ("sql_text", Value::from("SELECT 1"))];
+            Ok(vec![Rec::from_values(row)])
+        };
+        for (replies, found, said) in [
+            (vec![statement(), statement()], 1, 0),
+            (vec![refused(), statement()], 1, 1),
+            (vec![statement(), refused()], 1, 1),
+            (vec![refused(), refused()], 0, 1),
+        ] {
+            let mut notes = Vec::new();
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            let latest = complete(last_statements(&mut Read::with(replies), grammar, &mut notes));
+            assert_eq!((latest.texts.len(), notes.len()), (found, said));
+            let missing = if said == 0 { PayloadUnavailable::Missing } else { PayloadUnavailable::SourceUnavailable };
+            assert_eq!(latest.of("8"), Err(missing), "connection 8 isn't in any answer");
+        }
     }
 
     #[test]

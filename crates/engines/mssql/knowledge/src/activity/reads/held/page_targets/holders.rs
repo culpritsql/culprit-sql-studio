@@ -10,6 +10,8 @@ use crate::activity::reads::held::{ActivityRecord, NativeStatement, RequestLocat
 use crate::request_work::page_waits::holders::{
     HolderLookup, HolderRead as NativeHolderRead, HolderWireSize, NativeHolderObservation,
 };
+use crate::rights;
+use culprit_model::SourceFailure;
 use decode::HolderRead;
 
 const HOLDER_POINT_ROWS: usize = (MAX_PAGE_TASK_HOLDER_ROWS as usize) * 2 + 1;
@@ -64,7 +66,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     },
                     tasks: vec![before.task.clone()],
                     limited: false,
-                    task_visibility: Some(before.visible),
+                    task_visibility: Some(before.documented),
+                    refusal: None,
                 },
                 initial,
                 LookupAdmission::OriginalFocus,
@@ -79,7 +82,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             )
             .await?
         };
-        let mut target_state = if before.visible {
+        let mut target_state = if before.shows_tasks() {
             target_state(focus, captured.snapshot.observations.first())
         } else {
             PageWriterTargetState::Unavailable
@@ -97,12 +100,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
             after_task: before.task.clone(),
             after: first,
         };
-        let mut optional_sql_error = None;
+        let mut optional_sql_failure = None;
         if target_state == PageWriterTargetState::CurrentMapped
             && provisional.before.holder.relation == PageTaskHolderRelation::QualifiedRequest
         {
             let cap = statement_allowance(&provisional, &self.options.budget, wire_size)?;
-            optional_sql_error = self.enrich_holder(&mut before, cap).await?;
+            optional_sql_failure = self.enrich_holder(&mut before, cap).await?;
         }
         let final_target = if target_state == PageWriterTargetState::CurrentMapped {
             Some(self.recheck_holder_target(focus, &captured.guard).await?)
@@ -113,7 +116,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             target_state = *state;
         }
         let after = self.page_holder_point(focus).await?;
-        if !captured.guard.0.matches_initial(&after.frame) || before.visible != after.visible {
+        if !captured.guard.0.matches_initial(&after.frame) || before.documented != after.documented {
             return Err(CollectionStop::SourceChanged.error());
         }
         let final_check = after.recheck(focus);
@@ -157,8 +160,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         });
         provisional.target_state = target_state;
         provisional.before = before.model_for_page(focus, provisional.page.as_deref())?;
-        provisional.after_task = after.task;
         provisional.after = last;
+        let waiter = provisional.page.as_ref().and(before.frame.records.first()).map(|waiter| &waiter.unread);
+        let holders = [before.unread_of_holder(&provisional.before), after.unread_of_holder(&provisional.after)];
+        let unread_counts =
+            crate::row::unread_counts([waiter.into_iter().flatten().chain(holders.into_iter().flatten())]);
+        provisional.after_task = after.task;
         if !provisional.is_valid() {
             return Err(invalid_data());
         }
@@ -166,8 +173,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
             read: NativeHolderRead {
                 context,
                 observation: provisional,
-                task_visibility_unavailable: !before.visible,
-                optional_sql_error,
+                task_visibility_unavailable: !before.shows_holder(),
+                unread_counts,
+                optional_sql_failure,
             },
             guard: captured.guard,
         })
@@ -188,11 +196,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 HOLDER_POINT_ROWS,
             )
             .await
-            .map_err(ReadError::into_error)?;
-        HolderRead::decode(&rows, focus, &self.host, self.port, self.options.identity)
+            .map_err(ReadError::into_error)
+            .map_err(refused)?;
+        HolderRead::decode(&rows, focus, &self.host, self.port, self.options.identity, self.io.engine())
     }
 
-    async fn enrich_holder(&mut self, point: &mut HolderRead, cap: u32) -> Result<Option<ErrorCode>> {
+    async fn enrich_holder(&mut self, point: &mut HolderRead, cap: u32) -> Result<Option<SourceFailure>> {
         let Some(record) = point.owner.as_ref() else { return Ok(None) };
         if cap == 0 {
             point.owner.as_mut().ok_or_else(invalid_data)?.current_sql =
@@ -201,18 +210,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let key = record.facts.key.clone();
         let mut frame = ActivityFrame { context: point.frame.context.clone(), records: vec![record.clone()] };
-        let status = self
-            .enrich_using_policy(
-                &mut frame,
-                &BTreeSet::from([key]),
-                false,
-                cap,
-                crate::activity::reads::held::sql::QueryPolicy::SerialMetadata,
-            )
-            .await?;
+        let status = self.enrich(&mut frame, &BTreeSet::from([key]), false, cap).await?;
         point.owner = frame.records.into_iter().next();
         Ok(match status {
-            ActivityDetailStatus::Unavailable { code } => Some(code),
+            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE)),
             _ => None,
         })
     }

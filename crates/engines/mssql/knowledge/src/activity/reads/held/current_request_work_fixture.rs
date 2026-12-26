@@ -2,7 +2,7 @@ use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
 use crate::request_work::mssql_request_statement_identity;
 use crate::row::{NativeRow, Val, replace};
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refused_only_this_statement};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity};
@@ -47,13 +47,13 @@ impl SqlServerSession for Io {
     }
     async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.trace.calls.lock().unwrap().push(sql.into());
-        // ReadSession retires its held client on a Source error. Record any later invocation that
-        // would require replacement acquisition; this fake never opens a connection or invents SET work.
+        // ReadSession keeps its client after a refused statement and retires it on any other Source error. Record any
+        // later invocation that would require replacement acquisition; this fake never opens a connection.
         if self.trace.retired_after_error.load(Ordering::SeqCst) {
             self.trace.reads_requiring_replacement.fetch_add(1, Ordering::SeqCst);
         }
         let result = self.inner.query(sql, parameters, limit).await;
-        if matches!(&result, Err(ReadError::Source(_))) {
+        if matches!(&result, Err(error @ ReadError::Source(_)) if !refused_only_this_statement(error)) {
             self.trace.retired_after_error.store(true, Ordering::SeqCst);
         }
         result
@@ -107,6 +107,7 @@ pub fn origin_on(owner: &Context, statement: Option<&NativeIdentity>) -> NativeR
         observed_at: "2020-01-01T05:59:59Z",
         actor: &actor,
         statement_identity: Some(&statement_identity),
+        code: None,
     }
     .into_owned()
 }
@@ -161,8 +162,24 @@ pub fn cache(at: &str, generation: i64) -> NativeRow {
         ("statement", Val::Text(SQL.into())),
         ("plan_bytes", Val::Int((XML.encode_utf16().count() * 2) as i64)),
         ("plan", Val::Text(XML.into())),
+        ("statement_changing", Val::Bool(false)),
+        ("plan_changing", Val::Bool(false)),
         ("encrypted", Val::Bool(false)),
     ])
+}
+
+/// The same plan during its first run. sys.dm_exec_query_stats gets its row only when a run has ended.
+pub fn without_finished_run(row: &NativeRow) -> NativeRow {
+    let counted = [
+        "plan_handle",
+        "sql_handle",
+        "statement_start_offset",
+        "statement_end_offset",
+        "creation_time",
+        "plan_generation_num",
+        "query_hash",
+    ];
+    replace(row, &counted.map(|column| (column, Val::Null)))
 }
 
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {

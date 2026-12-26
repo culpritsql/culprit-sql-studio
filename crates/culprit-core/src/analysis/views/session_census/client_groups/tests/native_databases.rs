@@ -35,6 +35,7 @@ fn postgres_read() -> ActivityCensusRead {
             database_oid: Some("42".into()),
             database_name: Some("backend-db".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         }))),
     }));
     read
@@ -62,6 +63,7 @@ fn mysql_read() -> ActivityCensusRead {
             request_schema: Some("statement-default".into()),
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
+            last_statement_ms: None,
         }))),
     }));
     read

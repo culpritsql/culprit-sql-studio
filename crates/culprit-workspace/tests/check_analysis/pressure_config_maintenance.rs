@@ -39,6 +39,10 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 struct MaintenanceExtension(Finding);
 
 impl Check for MaintenanceExtension {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: self.0.check.clone(),

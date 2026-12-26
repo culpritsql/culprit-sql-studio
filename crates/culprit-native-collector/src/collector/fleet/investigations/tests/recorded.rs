@@ -1,16 +1,14 @@
 use super::{
     runtime::Runtime,
-    source_reads::{
-        query_history::retired_episode,
-        recovery::{archive_ready, cold_start},
-    },
+    source_reads::recovery::{archive_ready, cold_start},
     support::{Frame, Harness, seal},
 };
-use crate::capture_fixtures::clickhouse::clickhouse_incident_capture;
+use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
 use crate::collector::{
     delivery::object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     diagnostics::{DiagnosticPolicies, drain_pending},
     fleet::scheduler::Outcome,
+    outbox::Outbox,
 };
 use culprit_clickhouse_knowledge::evidence::{ClickHouseExecution, ClickHouseInvestigation, ClickHouseObservation};
 use culprit_core::telemetry::SnapshotInput;
@@ -30,19 +28,30 @@ async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolic
 }
 
 async fn incident_beside(archive: Option<&Fence>) -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
-    let (source, records) = clickhouse_incident_capture();
-    let original = Frame { source: source.clone(), records };
-    let mut harness = Harness::with_recovery_store(1, archive).await;
+    let (source, records) = clickhouse_repeated_failures(&["941122"]);
+    failed_execution(1, archive, Frame { source, records }).await
+}
+
+/// The incidents of this sample, beside so many page waits. Their questions go to the query log.
+pub(super) async fn failed_execution(
+    page_waits: usize,
+    archive: Option<&Fence>,
+    original: Frame,
+) -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
+    let source = original.source.clone();
+    let mut harness = Harness::with_recovery_store(page_waits, archive).await;
     harness.inventory.targets[0].schedules[0].collection =
         ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
     let mut recipe = RecipeDescriptor {
         id: "fixture.recorded-execution".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     };
     let policy = BuiltinRecipeSafety {
         id: "fixture.recorded-policy".into(),
@@ -68,6 +77,31 @@ async fn incident_beside(archive: Option<&Fence>) -> (Runtime, DiagnosticEvidenc
     (Runtime::from_captured_fixture(harness).await, parent, policies)
 }
 
+async fn replay_episode(outbox: &Outbox, reference: &DiagnosticEvidenceRef) -> DiagnosticEpisode {
+    let (source, original) = outbox.diagnostic_evidence(reference).await.unwrap();
+    reference.validate_canonical_record(&source, &original.record).unwrap();
+    let revision = culprit_core::telemetry::original_revision(&original.record).unwrap();
+    assert_eq!(revision.controller_version, DIAGNOSTIC_CONTROLLER_VERSION);
+    revision.episode.clone()
+}
+
+pub(super) async fn retired_episode(
+    outbox: &Outbox,
+    original: &DiagnosticEpisode,
+) -> (DiagnosticEvidenceRef, DiagnosticEpisode) {
+    let group = original.original_group_key().unwrap().unwrap();
+    let reference = outbox.local_original_group(&group).await.unwrap().unwrap();
+    let retained = replay_episode(outbox, &reference).await;
+    assert_eq!(retained.original_group_key().unwrap(), Some(group));
+    assert_eq!(retained.id, original.id);
+    assert!(!retained.retained_in_checkpoint());
+    let working = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
+    assert!(
+        working.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).all(|episode| episode.id != retained.id)
+    );
+    (reference, retained)
+}
+
 #[tokio::test]
 async fn terminal_failure_schedules_one_authenticated_archive_capture() {
     let (mut runtime, parent, policies) = original_incident().await;
@@ -89,7 +123,7 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
         panic!()
     };
     assert_eq!(focus.table.as_deref(), Some("orders"));
-    assert_eq!(focus.request.query_id, "failed-insert");
+    assert_eq!(focus.request.query_id, "941122-1");
     let outcome = runtime.execute(&job).await.outcome;
     let Outcome::FocusedComplete { result } = &outcome else { panic!("recorded lookup did not complete") };
     let manifest = runtime.fixture.outbox.verify(&result.capture.observation_id).await.unwrap();
@@ -157,7 +191,7 @@ async fn a_restored_answer_is_diagnosed_and_ends_no_process_when_its_execution_i
         }
         drain_pending(&mut cold, &policies, &CancellationToken::new(), Some(&store)).await.unwrap();
         let refused = [(("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1)];
-        assert_eq!(cold.delivery().refused_diagnoses(), refused.into_iter().filter(|_| gone).collect());
+        assert_eq!(cold.delivery().newest_refusals(), refused.into_iter().filter(|_| gone).collect());
         let input = cold.diagnostic_input(&result.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         let state = cold.diagnostic_input_state(&input.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         assert_ne!(state, crate::collector::outbox::DiagnosticInputState::Pending);
@@ -192,7 +226,11 @@ async fn expired_execution_preserves_the_incident_without_repeating_the_lookup()
 }
 
 pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame {
-    let Some(ClickHouseObservation::Failure(failure)) = original.records[0].clickhouse_observation() else { panic!() };
+    let failures = original.records.iter().filter_map(|record| match record.clickhouse_observation() {
+        Some(ClickHouseObservation::Failure(failure)) => Some(failure),
+        _ => None,
+    });
+    let failure = failures.into_iter().find(|failure| failure.request() == focus.request).unwrap();
     let point = ClickHouseObservation::Execution(ClickHouseExecution {
         tables: failure.tables.clone(),
         endpoint: None,

@@ -4,6 +4,8 @@ use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 use crate::capture_fixtures::cdc::CdcCase;
 use crate::capture_fixtures::cdc::cdc_evidence;
@@ -13,7 +15,7 @@ use crate::capture_fixtures::change_feed::change_feed_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)
 }
@@ -45,10 +47,7 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
     let reason = culprit_model::message!("view.change_capture.history.invalid");
     cases.insert("withdrawn",serde_json::json!({"marker":RecordedOperationalRead::Unavailable {reason:reason.clone()},"report":culprit_mssql::operations::cdc::unavailable(&reason)}));
-    let path = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/change-capture.sample.json"));
+    let path = recordings::folder().join("change-capture.sample.json");
     std::fs::write(path, serde_json::to_string_pretty(&cases)? + "\n")?;
     Ok(())
 }

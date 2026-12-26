@@ -29,6 +29,9 @@ pub fn original_waiter() -> (NativeReadContext, MssqlActivityPoint) {
 pub fn selected_sql() -> String {
     crate::query_store::costs::compilation_sql()
 }
+pub fn heaviest_sql() -> String {
+    crate::query_store::costs::heaviest_compilations_sql()
+}
 pub fn snapshot_sql() -> String {
     crate::query_store::costs::compilation_snapshot_sql()
 }
@@ -39,6 +42,8 @@ pub struct Script {
     pub batches: Vec<std::result::Result<culprit_read::ReadBatch<NativeRow>, ReadError>>,
     pub shutdown: SourceShutdown,
     pub initial_stop: Option<CollectionStop>,
+    /// The state that Query Store reports after the read.
+    pub query_store: &'static str,
 }
 
 impl Default for Script {
@@ -48,16 +53,26 @@ impl Default for Script {
             after: authority(LAST),
             shutdown: SourceShutdown::Quiescent,
             initial_stop: None,
+            query_store: "READ_WRITE",
             batches: vec![Ok(culprit_read::ReadBatch { rows: vec![row()], complete: true })],
         }
     }
 }
 
 impl Script {
+    /// The same answers for a question that goes through the whole provider.
+    pub fn stream(self) -> super::fixture_stream::script::StreamScript {
+        super::fixture_stream::script::StreamScript {
+            replies: original::answers(self.before, self.after, true, self.query_store),
+            batches: self.batches,
+            ..Default::default()
+        }
+    }
+
     pub fn capture(self, budget: &CollectionBudget, focus: Option<LogicalFocus>) -> (LogicalCapture, Arc<ReadTrace>) {
         let before = self.before;
         let after = self.after;
-        let mut io = original::with_authority(before, after, self.shutdown, focus.is_some());
+        let mut io = original::with_authority(before, after, self.shutdown, focus.is_some(), self.query_store);
         if let Some(stop) = self.initial_stop {
             io.native =
                 FakeRead::new(vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Err(ReadError::Stopped(stop))]);

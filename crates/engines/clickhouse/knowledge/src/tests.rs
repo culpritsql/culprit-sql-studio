@@ -27,6 +27,8 @@ fn a_replica_that_lags_or_refuses_writes_reports() {
             queue_size,
             oldest_seconds: 0,
             absolute_delay: delay_seconds,
+            read_seconds: 0,
+            readonly_start_seconds: None,
         });
         let fixture = ScanFixture::of(&culprit_clickhouse_portable::PROFILE).admit();
         findings(&fixture, &check::bind(fixture.origin(), vec![&point]))

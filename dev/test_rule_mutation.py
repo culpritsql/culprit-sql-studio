@@ -62,10 +62,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(mutation.changed_lines(diff), {"crates/x/src/new.rs": {4, 5, 6, 12}})
 
     def test_only_rule_owners_are_measured(self):
-        self.assertEqual(mutation.package_of("crates/culprit-checks/src/lock_time.rs"), "culprit-checks")
-        self.assertEqual(mutation.package_of("crates/engines/mssql/knowledge/src/hot_rows.rs"), "culprit-mssql")
-        self.assertIsNone(mutation.package_of("crates/engines/mssql/provider/src/lib.rs"))
-        self.assertIsNone(mutation.package_of("crates/culprit-workspace/src/lib.rs"))
+        named = [mutation.package_of(f"crates/{path}/src/lib.rs") for path in (
+            "culprit-checks", "engines/mssql/knowledge", "culprit-pgwire-host",
+            "culprit-pgwire", "engines/mssql/provider", "culprit-workspace")]
+        self.assertEqual(named, ["culprit-checks", "culprit-mssql", "culprit-pgwire-host", None, None, None])
 
     def test_every_package_either_answers_for_its_rules_or_says_why_not(self):
         packages = {path.parent.relative_to(mutation.ROOT).as_posix()
@@ -166,6 +166,22 @@ class ChangedRules(unittest.TestCase):
         self.assertNotIn("Not tried yet", output)
         self.assertEqual(json.loads(self.state.read_text()), {"since": head, "done": []})
 
+    def test_a_branch_keeps_its_starting_point_and_goes_on_with_what_is_left(self):
+        base = self.commit("const TESTED_A: u32 = 1;\n")
+        self.commit("const TESTED_A: u32 = 1;\nconst TESTED_B: u32 = 2;\nconst TESTED_C: u32 = 3;\n")
+        tried = []
+        for _ in range(3):
+            failed, output = self.check(since=base, state=self.state, minutes=0)
+            self.assertFalse(failed)
+            tried.append("noticed 1 of 1 rule changes" in output)
+        self.assertEqual(tried, [True, True, False])
+        kept = json.loads(self.state.read_text())
+        self.assertEqual((kept["since"], len(kept["done"])), (base, 2))
+        self.commit(self.rules.read_text() + "const FREE: u32 = 5;\n")
+        failed, output = self.check(since=base, state=self.state)
+        self.assertTrue(failed)
+        self.assertIn("noticed 0 of 1 rule changes", output)
+
     def test_a_rule_without_a_test_is_no_new_starting_point(self):
         self.commit("const TESTED: u32 = 1;\nconst FREE: u32 = 5;\n")
         self.commit(self.rules.read_text() + "const TESTED_LATER: u32 = 1;\n")
@@ -235,29 +251,43 @@ FACTS = '''impl EngineFact {
         ask!(
             jobs,
             self,
-            |fact| fact.has_jobs(),
+            |own| own.has_jobs(),
             false
         )
     }
 
     fn clear(&mut self) {
-        ask!(every, self, |fact| RequiredAnswers::clear(fact))
+        ask!(every, self, |fact| RequiredAnswers::<SourceLabels>::clear(fact))
     }
 }
 
-impl RequiredAnswers for MysqlFact {
+impl<Host: ShareRows, Row> RequiredAnswers<Host>
+    for MysqlFact<Row> {
     fn clear(&mut self) {
         self.names.clear();
     }
 }
 
-impl RequiredAnswers for SqliteFact {
+impl RequiredAnswers<SourceLabels> for SqliteFact {
     fn clear(&mut self) {}
 }
 
-macro_rules! ask {
-    (every, $($ask:tt)+) => { ask!(@ [Mssql Mysql Sqlite] $($ask)+) };
-    (jobs, $($ask:tt)+) => { ask!(@ [Mssql Mysql] $($ask)+) };
+macro_rules! ask_engines {
+    (every, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Mysql($fact) => $answer,
+            $($union)+::Sqlite($fact) => $answer,
+        }
+    };
+    // Scheduled work.
+    (jobs, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Mysql($fact) => $answer,
+            _ => $none,
+        }
+    };
 }
 '''
 
@@ -280,7 +310,8 @@ class Answers(unittest.TestCase):
 
     def test_nothing_fits_the_type_of_the_answer(self):
         for answer, empty in (("bool", "false"), ("Option<&'a str>", "None"), ("Result<()>", "Ok(())"),
-                              ("culprit_model::error::Result<Option<bool>>", "Ok(None)"), ("Result<bool>", None)):
+                              ("culprit_model::error::Result<Option<bool>>", "Ok(None)"), ("Result<bool>", None),
+                              ("Result<Vec<ReplacedPart>>", "Ok(Vec::new())")):
             self.assertEqual(mutation.nothing(answer), empty, answer)
         with self.assertRaises(KeyError):
             mutation.nothing("Verdict")
@@ -288,7 +319,7 @@ class Answers(unittest.TestCase):
     def test_every_engine_in_core_has_answers_to_silence(self):
         core = [path.read_text(encoding="utf-8") for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")
                 if not mutation.is_test(path.relative_to(mutation.ROOT).as_posix())]
-        named = mutation.answered_by(core)
+        named = mutation.answered_by([*core, *mutation.owners_sources(mutation.ROOT)])
         pairs = [pair for source in core for pair in mutation.silence(source, named)[1]]
         self.assertEqual({engine for engine, _ in pairs},
                          {"clickhouse", "mssql", "mysql", "postgres", "sqlite", "yugabyte"})

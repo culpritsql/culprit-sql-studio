@@ -29,7 +29,10 @@ async fn processor_cpu_original_reaches_compact_mcp_without_private_epoch_or_ano
         assert!(!error, "{case:?}:{value}");
         let cpu = &value["instance_resources"]["process_cpu"];
         assert!(!cpu.is_null());
-        assert_eq!(cpu["native_source"]["source"], json!(culprit_core::source_id::PROCESSOR_TOPOLOGY));
+        assert_eq!(
+            cpu["native_source"]["source"],
+            json!(culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE)
+        );
         assert!(cpu["fields"].as_array().unwrap().len() <= 5);
         assert!(!cpu.to_string().contains(&epoch));
         assert!(!cpu.to_string().contains("manifest_sha256"));
@@ -104,7 +107,7 @@ async fn individual_scheduler_originals_reach_compact_mcp_with_native_null_units
         .await;
         assert!(!error, "{case:?}:{value}");
         let schedulers = &value["instance_resources"]["schedulers"];
-        assert_eq!(schedulers["native_source"]["source"], culprit_core::source_id::SCHEDULERS);
+        assert_eq!(schedulers["native_source"]["source"], culprit_mssql::read_sources::resources::SCHEDULERS.id);
         assert_eq!(schedulers["read_complete"], true);
         assert!(schedulers["entries"].as_array().unwrap().len() <= 5);
         for entry in schedulers["entries"].as_array().unwrap() {

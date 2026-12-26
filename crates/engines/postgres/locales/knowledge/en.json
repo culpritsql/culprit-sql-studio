@@ -566,5 +566,13 @@
   "view.waits.note.track_io_timing": "Turn on track_io_timing so time spent reading from disk is measured per statement. {how}",
   "view.waits.note.track_io_timing_sql": "Turn on track_io_timing so time spent reading from disk is measured per statement. {how} ({sql})",
   "view.waits.source.pg_stat_statements": "Statement timing from pg_stat_statements",
-  "view.waits.source.pg_stat_statements_since_reset": "Statement timing from pg_stat_statements, {window}"
+  "view.waits.source.pg_stat_statements_since_reset": "Statement timing from pg_stat_statements, {window}",
+  "who.postgres.archiving": "The archive command failed. Its own message stands in the server log.",
+  "who.postgres.checksum": "Damaged data comes from the storage, the memory or the operating system. No session and no statement writes a wrong checksum.",
+  "who.postgres.job": "PostgreSQL recorded that the job failed. Why it failed stands in its error message and in the server log.",
+  "who.postgres.metadata": "PostgreSQL doesn't say which transactions fill this part of shared memory.",
+  "who.postgres.old_rows": "No reading shows what keeps the old rows. It can have ended, or it belongs to another database or to a replica.",
+  "who.postgres.refresh": "The view is behind. Whether its job didn't run, failed or is too slow isn't confirmed.",
+  "who.postgres.replication": "The subscription is known. PostgreSQL only counts its errors, and the server log says which change failed.",
+  "who.postgres.slot": "The slot is known. Why its consumer stopped reading isn't visible in this database."
 }

@@ -1,6 +1,7 @@
-use super::test_support::{consumers, metadata, row, row_with};
+use super::test_support::{consumers, in_transaction, metadata, row, row_with};
 use super::*;
-use crate::reads::testing::Read;
+use crate::reads::{Flavor, testing::Read};
+use culprit_model::ErrorCode;
 use culprit_protocol::ActivityBlockingStatus;
 
 fn decode_point(row: &Rec, database: &str) -> MysqlActivityPoint {
@@ -28,11 +29,11 @@ fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owner_or_s
         assert!(idle.open_transactions.is_none());
         assert_eq!(reader.queries.len(), 2);
         let sql = &reader.queries[1].0;
-        assert!(sql.contains("t.PROCESSLIST_DB=?") && sql.find("t.PROCESSLIST_DB=?") < sql.find("LIMIT"));
+        assert!(sql.contains("t.PROCESSLIST_DB=?") && sql.find("t.PROCESSLIST_DB=?") < sql.rfind("LIMIT"));
         assert_eq!(reader.queries[1].1, vec![Value::from("shop")]);
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.to_lowercase().contains("sql_text")
-            && !sql.contains("innodb_trx")
-            && !sql.contains("data_lock_waits")));
+            && !sql.contains("data_lock")
+            && !sql.contains("INNODB_LOCK")));
     });
 }
 
@@ -83,8 +84,8 @@ fn a_forty_second_metadata_lock_point_survives_without_owner_or_sql_investigatio
         assert!(matches!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
         assert_eq!(reader.queries.len(), 2);
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.to_lowercase().contains("sql_text")
-            && !sql.contains("innodb_trx")
-            && !sql.contains("data_lock_waits")));
+            && !sql.contains("data_lock")
+            && !sql.contains("INNODB_LOCK")));
     });
 }
 
@@ -148,6 +149,10 @@ fn witness_and_native_visibility_restrictions_preserve_rows_without_complete_abs
         let frame = observe(&mut reader, &meta, &CollectionBudget::default()).await.unwrap();
         assert_eq!(frame.observations.len(), 1);
         assert_eq!(frame.coverage.error_code, Some(ErrorCode::PermissionDenied));
+        assert_eq!(
+            frame.coverage.missing_right,
+            Some(culprit_model::MissingRight::Named { rights: vec!["PROCESS".into()] })
+        );
         assert!(!frame.coverage.complete_scope);
     });
 }
@@ -241,4 +246,243 @@ fn selected_default_schema_frame_refuses_a_foreign_or_null_native_default_withou
             assert_eq!(reader.queries.len(), 2);
         }
     });
+}
+
+/// One poll of a server that answers with these rows.
+fn poll(meta: &metadata::Metadata, max_rows: u32, rows: Vec<Rec>) -> (Frame, String) {
+    crate::reads::testing::complete(async {
+        let mut reader = Read::with(vec![Ok(consumers(true)), Ok(rows)]);
+        let budget = CollectionBudget { max_snapshot_rows: max_rows, ..Default::default() };
+        let frame = observe(&mut reader, meta, &budget).await.unwrap();
+        assert_eq!(reader.queries.len(), 2);
+        (frame, reader.queries.pop().unwrap().0)
+    })
+}
+
+#[test]
+fn an_update_that_waits_for_a_row_is_a_lock_wait_although_the_process_list_says_that_it_works() {
+    let updating = || row_with(1, "Query", true, &[("state", "updating".into()), ("seconds", 40u64.into())]);
+    let waiter = in_transaction(updating(), 421, 45_000, Some(40_000));
+    let holder = in_transaction(row(2, "Sleep", false), 420, 90_000, None);
+    let (frame, _) = poll(&metadata(), 500, vec![waiter, holder, updating().with_fields(&[("id", 3u64.into())])]);
+    let [waiter, holder, working] = frame.observations.as_slice() else { panic!("three sessions") };
+
+    assert_eq!(waiter.waiting_on_lock, Some(true));
+    let wait = waiter.wait.as_ref().unwrap();
+    assert_eq!((wait.native_type.as_deref(), wait.elapsed_ms), (Some("LOCK WAIT"), Some(Counter::new(40_000))));
+    assert_eq!(waiter.state, "updating");
+    assert!(waiter.key.transaction.is_none(), "the statement already names this work");
+    assert_eq!((waiter.open_transactions, waiter.transaction_age_ms), (Some(1), Some(Counter::new(45_000))));
+
+    assert_eq!(holder.key.transaction.as_deref(), Some("420"));
+    assert_eq!((holder.open_transactions, holder.transaction_age_ms), (Some(1), Some(Counter::new(90_000))));
+    assert!(holder.waiting_on_lock.is_none() && holder.wait.is_none());
+
+    // No transaction in the list isn't the proof that there is none.
+    assert!(working.waiting_on_lock.is_none() && working.wait.is_none() && working.open_transactions.is_none());
+    assert!(frame.coverage.complete_scope);
+}
+
+#[test]
+fn a_statement_that_sleeps_pauses_and_waits_for_no_lock() {
+    let with = |state: &str| row_with(1, "Query", true, &[("state", state.into())]);
+    for (state, pauses) in [("User sleep", true), ("executing", false), ("Waiting for table metadata lock", false)] {
+        let (frame, _) = poll(&metadata(), 500, vec![with(state)]);
+        let [row] = frame.observations.as_slice() else { panic!("one session") };
+        assert_eq!(row.is_pausing(), pauses, "{state}");
+        assert_eq!(row.waiting_on_lock.is_some(), state.starts_with("Waiting"), "{state}");
+    }
+}
+
+#[test]
+fn a_wait_or_a_transaction_of_unknown_age_is_still_there() {
+    let waiter = in_transaction(row(1, "Query", true), 421, 0, Some(0))
+        .with_fields(&[("transaction_ms", Value::Null), ("row_wait_ms", Value::Null)]);
+    let (frame, _) = poll(&metadata(), 500, vec![waiter]);
+    let waiter = &frame.observations[0];
+    assert_eq!((waiter.waiting_on_lock, waiter.open_transactions), (Some(true), Some(1)));
+    assert!(waiter.wait.as_ref().unwrap().elapsed_ms.is_none() && waiter.transaction_age_ms.is_none());
+}
+
+#[test]
+fn a_login_without_process_gets_its_poll_without_a_verdict_on_row_locks() {
+    let mut meta = metadata();
+    meta.process_wide = false;
+    let updating = row_with(1, "Query", true, &[("state", "updating".into())]);
+    let (frame, sql) = poll(&meta, 500, vec![updating]);
+    assert!(!sql.contains("INNODB_TRX"), "the server refuses the whole statement");
+    assert!(sql.contains("ORDER BY") && !sql.contains("trx."), "{sql}");
+    let row = &frame.observations[0];
+    assert!(row.waiting_on_lock.is_none() && row.open_transactions.is_none());
+    assert_eq!(frame.coverage.error_code, Some(ErrorCode::PermissionDenied));
+    assert!(!frame.coverage.complete_scope);
+}
+
+#[test]
+fn a_poll_at_its_limit_says_how_many_sessions_the_server_had() {
+    let with_count =
+        |id| row(id, "Query", true).with_fields(&[("sessions", 1_234u64.into()), ("waiting_sessions", 7u64.into())]);
+    let (frame, sql) = poll(&metadata(), 1, vec![with_count(1), with_count(2)]);
+    assert_eq!((frame.observations.len(), frame.native_rows, frame.waiting_rows), (1, 1_234, Some(7)));
+    assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
+    assert!(sql.contains("COUNT(*) OVER()") && sql.contains("COUNT(CASE WHEN trx.trx_state='LOCK WAIT' OR "));
+
+    let mut old = metadata();
+    old.connection.version = "5.7.44".into();
+    let (frame, sql) = poll(&old, 1, vec![row(1, "Query", true), row(2, "Query", true)]);
+    assert_eq!((frame.observations.len(), frame.native_rows), (1, 2), "at least the ones that it sent");
+    assert_eq!(frame.waiting_rows, None, "nobody counted them");
+    assert!(!sql.contains("OVER"), "{sql}");
+}
+
+#[test]
+fn a_poll_with_every_session_counts_the_waiting_ones_itself_where_the_server_cant() {
+    let waiter = |id| in_transaction(row(id, "Query", true), 420 + id, 45_000, Some(40_000));
+    let queued = |id| row_with(id, "Query", true, &[("state", "Waiting for table metadata lock".into())]);
+    let mut old = metadata();
+    old.connection.version = "5.7.44".into();
+    let counted = |meta: &metadata::Metadata, max_rows, rows| poll(meta, max_rows, rows).0.waiting_rows;
+    let sessions = || vec![waiter(1), queued(2), row(3, "Query", true), row(4, "Sleep", false)];
+    assert_eq!(counted(&old, 4, sessions()), Some(2), "one for a row and one for a table");
+    assert_eq!(counted(&old, 3, sessions()), None, "more could wait among those that it left out");
+    assert_eq!(counted(&old, 4, vec![row(1, "Query", true)]), Some(0));
+    assert_eq!(counted(&old, 4, vec![]), Some(0), "no session, so none that waits");
+
+    let unnamed = waiter(2).with_fields(&[("thread_id", Value::Null)]);
+    assert_eq!(counted(&old, 4, vec![waiter(1), unnamed]), None, "one of them can't be shown");
+    old.process_wide = false;
+    assert_eq!(counted(&old, 4, vec![queued(1)]), None, "this login isn't told who waits for a row");
+}
+
+#[test]
+fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session() {
+    let sql = crate::activity::instrumented_query(Flavor::Mariadb, "11.8.0", 501, true);
+    let requests = "performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0";
+    for list in [requests, "information_schema.INNODB_TRX GROUP BY trx_mysql_thread_id"] {
+        assert!(sql.contains(&format!("FROM {list} LIMIT 100000) ")), "{list} in {sql}");
+        assert_eq!(sql.matches(list.split(' ').next().unwrap()).count(), 1, "{sql}");
+    }
+}
+
+/// There the server lists the statement of the client and every statement inside that still runs. A chain has one row for
+/// each session, so the others pushed out who held the lock.
+#[test]
+fn a_session_inside_a_procedure_is_listed_once() {
+    let poll = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
+    let request = selected_request_query("NULL AS info", 2);
+    let chain = selected_participants_query(2, 3).unwrap();
+    let live = crate::activity::live_query(Flavor::Mysql, true);
+    for sql in [poll, request, chain, live] {
+        assert!(sql.contains("NESTING_EVENT_LEVEL=0"), "{sql}");
+    }
+}
+
+#[test]
+fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
+    let sql = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
+    let order = &sql[sql.find("ORDER BY").unwrap()..];
+    let places = [
+        "WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN (",
+        "'Waiting for table metadata lock'",
+        "THEN 0 WHEN trx.trx_id IS NOT NULL THEN 1",
+        "WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END",
+        "trx.trx_started, t.PROCESSLIST_ID LIMIT 501",
+    ]
+    .map(|part| order.find(part).unwrap_or_else(|| panic!("{part} in {order}")));
+    assert!(places.is_sorted(), "{order}");
+}
+
+#[test]
+fn a_session_whose_statement_is_over_neither_runs_nor_is_idle() {
+    let phase = |command, current| {
+        let point = decode_point(&row(1, command, current), "shop");
+        crate::session_context::MysqlSessionContext::phase(&point).0
+    };
+    use culprit_model::identity::SessionLifecycle::{Idle, Running, Unknown};
+    assert_eq!([phase("Sleep", false), phase("Query", true), phase("Query", false)], [Idle, Running, Unknown]);
+}
+
+/// The server counts the seconds of an idle session from the start of its last statement, not from its end.
+#[test]
+fn an_idle_session_says_when_it_began_its_last_statement_and_how_long_that_took() {
+    let last = |command, current, changes: &[(&str, Value)]| {
+        let changed = [("seconds", Value::from(9u64)), ("elapsed_ps", Value::from(3_002_000_000_000u64))];
+        let row = row_with(1, command, current, &changed).with_fields(changes);
+        let point = decode(&row, "shop", true).unwrap().unwrap();
+        (point.last_request_age_ms.map(Counter::get), point.session_context.last_statement_ms.map(Counter::get))
+    };
+    assert_eq!(last("Sleep", false, &[]), (Some(9_000), Some(3_002)));
+    let took = |ms: u64| [("elapsed_ps", Value::from(ms * 1_000_000_000))];
+    assert_eq!(last("Sleep", false, &took(10_000)), (Some(9_000), Some(10_000)), "the seconds are rounded");
+    let unknown = (None, None);
+    assert_eq!(last("Sleep", false, &took(10_001)), unknown, "the session has sent something else since");
+    for lacks in ["event_id", "end_event_id", "elapsed_ps", "seconds"] {
+        assert_eq!(last("Sleep", false, &[(lacks, Value::Null)]), unknown, "{lacks}");
+    }
+    assert_eq!(last("Sleep", false, &[("instrumented", "NO".into())]), unknown);
+    assert_eq!(last("Query", true, &[]), unknown, "it still runs");
+    assert_eq!(last("Query", false, &[]), unknown, "nobody knows what it does now");
+    let row = row_with(1, "Sleep", false, &[]);
+    assert!(decode(&row, "shop", false).unwrap().unwrap().last_request_age_ms.is_none(), "the server records nothing");
+}
+
+#[test]
+fn a_running_statement_is_maintenance_by_its_kind_without_its_text() {
+    use culprit_model::MaintenanceKind::*;
+    for (event, kind) in [
+        ("statement/sql/select", None),
+        ("statement/sql/alter_table", None),
+        ("statement/sql/create_index", Some(IndexCreate)),
+        ("statement/sql/optimize", Some(TableOptimize)),
+        ("statement/sql/analyze", Some(Statistics)),
+        ("statement/sql/repair", Some(TableRepair)),
+        ("statement/sql/check", Some(IntegrityCheck)),
+    ] {
+        let point = decode_point(&row_with(1, "Query", true, &[("statement_event", Value::from(event))]), "shop");
+        assert_eq!(point.statement_maintenance.and_then(|statement| statement.maintenance_kind()), kind, "{event}");
+        assert!(!point.statement.is_available());
+    }
+    let ended = decode_point(
+        &row_with(1, "Sleep", false, &[("statement_event", Value::from("statement/sql/optimize"))]),
+        "shop",
+    );
+    assert!(!ended.is_maintenance(), "the statement of an idle session has ended");
+}
+
+/// A joined list gives only the columns that it names. A server refuses the whole read if a statement asks for another.
+#[test]
+fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
+    use crate::reads::capture::recipes::{DECLARED, Server};
+    let servers = ["8.4.6", "8.0.46", "5.7.44", "11.8.9-MariaDB", "10.11.15-MariaDB", "10.6.24-MariaDB"];
+    let statements = servers.into_iter().flat_map(|version| {
+        let flavor = Flavor::of_version(version);
+        let server = Server { flavor, version, profiled: true };
+        let declared = DECLARED.iter().flat_map(move |read| read.statements(server).unwrap());
+        let interactive = [
+            crate::activity::live_query(flavor, true),
+            crate::scan::pressure::oldest_sql(true),
+            crate::scan::pressure::sessions_sample_sql(),
+            crate::lock_capture::INNODB_LOCK_WAITS_SQL.into(),
+        ];
+        declared.chain(interactive)
+    });
+    for sql in statements {
+        let words = || sql.split(|letter: char| !(letter.is_alphanumeric() || "_.".contains(letter)));
+        for list in sql.split("JOIN (SELECT ").skip(1) {
+            let mut open = 1;
+            let end = list.find(|letter: char| {
+                open += i32::from(letter == '(') - i32::from(letter == ')');
+                open == 0
+            });
+            let (list, rest) = list.split_at(end.unwrap());
+            let alias = rest[1..].split_whitespace().next().unwrap();
+            let columns = list.split("FROM").next().unwrap();
+            let named: Vec<_> = columns.split(',').filter_map(|column| column.split_whitespace().last()).collect();
+            let taken: Vec<_> = words().filter_map(|word| word.strip_prefix(alias)?.strip_prefix('.')).collect();
+            assert!(!taken.is_empty(), "nothing takes a column from {alias}");
+            for column in taken {
+                assert!(named.contains(&column), "{alias} has no {column}: {columns}");
+            }
+        }
+    }
 }

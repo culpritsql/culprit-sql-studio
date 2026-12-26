@@ -3,7 +3,7 @@ use crate::plan_capture as mssql;
 use crate::scan_workload::QueryStat;
 use std::collections::HashMap;
 
-use culprit_model::{Coverage, NativePlanIdentity, Result};
+use culprit_model::{Coverage, NativePlanIdentity, Result, message};
 
 use crate::query_store::reads::definitions::{Definition, MAX_PLAN_BYTES};
 use crate::query_store::reads::reader::Reader;
@@ -38,19 +38,12 @@ async fn attach_other_parameters<R: SqlServerSession>(
     identities: &HashMap<String, NativePlanIdentity>,
     coverage: &mut Coverage,
 ) -> Result<()> {
-    let wanted = queries
-        .iter()
-        .filter(|query| query.plans.len() >= 2)
-        .take(MAX_QUERIES)
-        .flat_map(|query| {
-            query
-                .plans
-                .iter()
-                .filter(|plan| plan.compiled.is_none() && query.plan_id.as_ref() != Some(&plan.id))
-                .map(|plan| plan.id.clone())
-        })
-        .take(MAX_PLANS)
-        .collect::<Vec<_>>();
+    let others = queries.iter().filter(|query| query.plans.len() >= 2).map(|query| {
+        let others =
+            query.plans.iter().filter(|plan| plan.compiled.is_none() && query.plan_id.as_ref() != Some(&plan.id));
+        others.map(|plan| plan.id.clone()).collect()
+    });
+    let (wanted, left) = within_limits(others.collect());
     if wanted.is_empty() {
         return Ok(());
     }
@@ -77,11 +70,43 @@ async fn attach_other_parameters<R: SqlServerSession>(
             plan.compiled = compiled.get(&plan.id).cloned();
         }
     }
+    if left > 0 {
+        let note = message!(
+            "provider.mssql.query_store.compiled_parameters.left_out",
+            read = wanted.len(),
+            left = left,
+            n = left
+        );
+        coverage.note(crate::sources::QUERY_STORE.name, note);
+    }
     Ok(())
+}
+
+/// The plans to read, of the queries that took the most time, and how many are left out.
+fn within_limits(plans_by_query: Vec<Vec<String>>) -> (Vec<String>, usize) {
+    let all: usize = plans_by_query.iter().map(Vec::len).sum();
+    let wanted: Vec<_> = plans_by_query.into_iter().take(MAX_QUERIES).flatten().take(MAX_PLANS).collect();
+    let left = all - wanted.len();
+    (wanted, left)
 }
 
 fn same_plan(definition: &Definition, identities: &HashMap<String, NativePlanIdentity>) -> bool {
     identities.get(&definition.id).is_some_and(|identity| {
         definition.query.as_ref() == Some(&identity.query) && definition.plan.as_ref() == Some(identity)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_plans_of_further_queries_and_further_plans_are_counted() {
+        let limits = |queries, plans| {
+            let (wanted, left) = super::within_limits(vec![vec!["7".to_owned(); plans]; queries]);
+            (wanted.len(), left)
+        };
+        assert_eq!(limits(20, 1), (20, 0));
+        assert_eq!(limits(21, 1), (20, 1));
+        assert_eq!(limits(1, 60), (60, 0));
+        assert_eq!(limits(1, 61), (60, 1));
+    }
 }

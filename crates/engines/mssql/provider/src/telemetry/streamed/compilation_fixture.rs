@@ -21,19 +21,33 @@ pub(super) fn authority(at: &str) -> Rec {
     )
 }
 pub(super) fn native(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamingRead {
-    with_authority(before, after, shutdown, true)
+    with_authority(before, after, shutdown, true, "READ_WRITE")
 }
-pub(super) fn with_authority(before: Rec, after: Rec, shutdown: SourceShutdown, selected: bool) -> StreamingRead {
+fn recorded_state(state: &str) -> Rec {
+    Rec::of(&[("actual_state_desc", Val::Text(state.into()))])
+}
+/// `recording` is what Query Store says of itself after the read.
+pub(super) fn answers(before: Rec, after: Rec, selected: bool, recording: &str) -> Vec<ReadResult<Vec<Rec>>> {
     let (first_proof, last_proof) = if selected { (clock(LAST), after) } else { (after, clock(LAST)) };
-    let mut native = FakeRead::new(vec![
+    vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![before]),
         Ok(vec![clock(FIRST)]),
         Ok(vec![pressure()]),
         Ok(vec![pressure()]),
+        Ok(vec![recorded_state(recording)]),
         Ok(vec![first_proof]),
         Ok(vec![last_proof]),
-    ]);
+    ]
+}
+pub(super) fn with_authority(
+    before: Rec,
+    after: Rec,
+    shutdown: SourceShutdown,
+    selected: bool,
+    recording: &str,
+) -> StreamingRead {
+    let mut native = FakeRead::new(answers(before, after, selected, recording));
     native.shutdown = shutdown;
     StreamingRead {
         native,
@@ -78,6 +92,7 @@ impl NativeRead for RecordedStream {
                 connection_work: None,
                 active_tasks: 0,
                 untracked_tasks: 0,
+                passed_loads: vec![],
                 templates: vec![],
             },
             self.work.snapshot(),
@@ -144,6 +159,7 @@ pub fn compilation_cost_fixture(kind: CompilationCostFixture, budget: &Collectio
                     Ok(vec![clock(FIRST)]),
                     Ok(vec![pressure()]),
                     Ok(vec![pressure()]),
+                    Ok(vec![recorded_state("READ_WRITE")]),
                     Ok(vec![clock(LAST)]),
                     Ok(vec![after]),
                 ],

@@ -69,7 +69,7 @@ fn an_answer_that_cannot_be_read_is_a_failed_request_and_other_columns_are_a_cha
     assert_eq!(problem(&value), unreadable);
     let mut value = reply();
     value[1]["Columns"][1]["ColumnType"] = json!("real");
-    assert_eq!(problem(&value), Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+    assert_eq!(problem(&value), Some(ErrorDetail::Delivery(DeliveryProblem::OtherColumns)));
     let mut value = reply();
     value[1]["Columns"][1]["ColumnName"] = json!("RecordId");
     assert_eq!(problem(&value), unreadable);

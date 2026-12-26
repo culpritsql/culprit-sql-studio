@@ -470,7 +470,7 @@ async fn duplicate_finding_ids_are_discarded_once_on_the_first_accepted_real_run
     let clean = serde_json::to_string(&live).unwrap();
     let duplicated = clean.replace(&format!("\"keep\":{open}"), &format!("\"keep\":{open},\"keep\":{closed}"));
     assert_ne!(duplicated, clean);
-    let bytes = format!(r#"{{"format":"culprit.notify.v5","state":{duplicated}}}"#);
+    let bytes = format!(r#"{{"format":"culprit.notify.v6","state":{duplicated}}}"#);
     let journal = dir.path().join("notify-dedup.json");
     std::fs::write(&journal, &bytes).unwrap();
     let batch = AlertBatchInput {

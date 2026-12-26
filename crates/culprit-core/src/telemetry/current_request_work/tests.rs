@@ -1,6 +1,6 @@
 use super::{
     ActivityKey, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult, NativeIdentity,
-    StateSourceCoverage, bind_mysql_request_work,
+    StateSourceCoverage,
 };
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
@@ -157,8 +157,16 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![bind_mysql_request_work(mysql_point(), "mysql-current-request-work").unwrap()],
+        observations: vec![mysql_sample(mysql_point(), "mysql-current-request-work".into()).unwrap()],
     }
+}
+
+fn mysql_sample(
+    point: MysqlCurrentRequestWorkObservation,
+    source: culprit_protocol::ObservedSourceId,
+) -> culprit_model::Result<crate::Observation> {
+    let fact = crate::facts::MysqlFact::CurrentRequestWork(Box::new(point.clone()));
+    Ok(crate::Observation::engine_sample(source, point.key()?, fact.into()))
 }
 
 fn source(input: &CurrentRequestWorkSnapshot) -> CollectionDescription {
@@ -218,6 +226,7 @@ pub(in crate::telemetry) fn focus(
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed(crate::source_id::SESSIONS.into(), 1, false),
         }),
@@ -427,13 +436,14 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
             sha256: culprit_model::Digest::sha256(private.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         };
     });
     let point = mysql_row(&input).clone();
     let exported = ExportedRecord::new_in(
         &source(&input),
         &CaptureIdentity { observation_id: "current-work".into(), revision: None },
-        TelemetryRecord::Operational(bind_mysql_request_work(point.clone(), input.source.clone()).unwrap()),
+        TelemetryRecord::Operational(mysql_sample(point.clone(), input.source.as_str().into()).unwrap()),
         crate::test_support::engine(&roster, &source(&input).target.engine()),
     )
     .unwrap();
@@ -481,17 +491,10 @@ fn the_current_work_receipt_and_wire_rows_keep_the_original_request_and_populati
         outcome: original.result.outcome(),
         observations: vec![mysql_point()],
     };
-    let bind = |read| {
-        CurrentRequestWorkSnapshot::from_read(
-            original.profile,
-            read,
-            original.result.focus.clone(),
-            bind_mysql_request_work,
-        )
-    };
+    let bind = |read| crate::adapter_capture::current_work_snapshot(read, original.result.focus.clone(), mysql_sample);
     let snapshot = bind(read.clone()).unwrap();
     assert_eq!(snapshot, original);
-    let frame = crate::read_adapter::current_work_frame(snapshot);
+    let frame = crate::adapter_capture::current_work_frame(snapshot);
     assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&source(&original)).unwrap());
     assert_eq!(frame.records, vec![TelemetryRecord::Operational(original.observations[0].clone())]);
 
@@ -547,7 +550,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     else {
         unreachable!()
     };
-    focus.parent.manifest_sha256 = digest(b"another admitted original");
+    focus.parent.manifest_sha256 = digest(b"another admitted original").into();
     let error = focused_source.matches_request(&focused_request).unwrap_err();
     assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.focused_snapshot_focus_matches"));
 
@@ -613,6 +616,7 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
             written_bytes: Counter::new(0),
             memory_bytes: None,
             cpu_us: None,
+            slept_us: None,
         },
         interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
     };
@@ -623,7 +627,14 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
         context: result.read_context(&source, header),
         coverage: header.sources[0].clone(),
         result: result.clone(),
-        observations: vec![crate::facts::clickhouse::capture_observation(&source.source, fact).unwrap()],
+        observations: vec![
+            crate::adapter_capture::engine_sample(
+                source.source.as_str(),
+                fact.capture_key(&source.source).unwrap(),
+                fact,
+            )
+            .unwrap(),
+        ],
     }
 }
 
@@ -637,6 +648,7 @@ fn every_engine_binds_its_running_request_and_masks_the_statement_it_shows() {
         sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     let roster = culprit_portable_roster::builtin_roster();
     for input in [snapshot(), postgres::copy_snapshot(), mssql::input(), clickhouse_snapshot()] {

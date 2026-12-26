@@ -1,5 +1,6 @@
 //! Interpret the retained point once. Task units never substitute for assigned-worker identities.
 use super::*;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -32,6 +33,28 @@ pub struct WorkerBlockingContribution<Owner> {
     pub assigned_waiting_workers: u32,
     pub queue_scheduler_id: u32,
 }
+/// How many workers one request had on the schedulers with a queue.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct RequestWorkers {
+    pub request: ActivityKey,
+    pub assigned_workers: u32,
+}
+
+/// Who has the workers that the others wait for, as far as one read shows it. `total` counts the workers of all checked
+/// requests on the schedulers with a queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerHolder<'a, Owner> {
+    /// More than half of the workers wait for locks of this session, or for somebody who waits for it.
+    Blocker { owner: &'a Owner, workers: u32, total: u32 },
+    /// No request has more workers than this one.
+    Request { request: &'a ActivityKey, workers: u32, total: u32 },
+    /// Every request has a single worker, so only all of them together explain the queue.
+    ManyRequests { requests: u32 },
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -41,12 +64,17 @@ pub struct WorkerStarvationEvidence<Owner> {
     pub assigned_workers: u32,
     pub observed_threadpool_waits: u32,
     pub unassigned_threadpool_waits: u32,
+    /// How long one of these waits had lasted at most. New connections are among them.
+    pub longest_unassigned_wait_ms: Option<Counter>,
     pub affected_requests: Vec<ActivityKey>,
     pub impacted_schedulers: Vec<u32>,
+    /// The checked requests with workers on these schedulers, those with the most workers first.
+    pub request_workers: Vec<RequestWorkers>,
     pub contributions: Vec<WorkerContribution>,
     pub blocking: Vec<WorkerBlockingContribution<Owner>>,
     pub tasks_limited: bool,
     pub waits_limited: bool,
+    pub partly_visible: bool,
     pub unqualified_requests: u32,
     pub unverified_worker_bindings: u32,
 }
@@ -66,6 +94,12 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let sessions = ActivityIndex::with_authority(point.requests.iter().map(|row| &row.observation), has_authority)?;
+        // An owner that runs nothing now has no request here. The server still names it with its login, and only a
+        // contradiction in this point takes that away.
+        let is_contradicted = |owner: &NativeActivityIdentity| {
+            let is_another = |known: &NativeActivityIdentity| known.id == owner.id && known != owner;
+            sessions.session_generation_is_disqualified(owner) || sessions.by_session().keys().any(is_another)
+        };
         let impacted = point
             .tasks
             .iter()
@@ -77,6 +111,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             .collect::<BTreeSet<_>>();
         let mut affected = BTreeSet::new();
         let mut qualified = BTreeSet::new();
+        let mut request_workers = Vec::new();
         let mut contributions = Vec::new();
         let mut blocking = Vec::new();
         for request in point.requests.iter().filter(|row| row.is_qualified()) {
@@ -97,6 +132,11 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
                 .iter()
                 .map(|task| task.scheduler_id.filter(|id| impacted.contains(id)))
                 .collect::<BTreeSet<_>>();
+            let in_the_way = assigned.iter().filter(|task| task.scheduler_id.is_some_and(|id| impacted.contains(&id)));
+            let assigned_workers = in_the_way.count() as u32;
+            if assigned_workers > 0 {
+                request_workers.push(RequestWorkers { request: request.key().clone(), assigned_workers });
+            }
             for scheduler in schedules {
                 let local = assigned
                     .iter()
@@ -131,12 +171,11 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
                         });
                     }
                 }
-                // The same native generation index used by blocking analysis qualifies the reported owner.
                 // A victim holding a worker is not itself the blocking owner. Unknown/MARS acquiring SQL stays unavailable.
                 if let Some(scheduler) = scheduler {
                     for owner in request.lock_owners() {
                         let Some(session) = owner.session() else { continue };
-                        if session == request.key().session || !sessions.has_session_generation_authority(&session) {
+                        if session == request.key().session || is_contradicted(&session) {
                             continue;
                         }
                         // Parallel tasks may wait on different owners than the request coordinator. Only
@@ -164,7 +203,11 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
                 }
             }
         }
-        let mut unassigned = 0;
+        // Among equals the order of the point stays.
+        request_workers.sort_by_key(|row| Reverse(row.assigned_workers));
+        let place = |request: &ActivityKey| request_workers.iter().position(|row| row.request == *request);
+        contributions.sort_by_cached_key(|row: &WorkerContribution| place(&row.request).unwrap_or(usize::MAX));
+        let (mut unassigned, mut longest_unassigned) = (0, None);
         for wait in &point.threadpool_waits {
             // The separate THREADPOOL census cannot restore a session generation
             // that the complete request point has already disqualified.
@@ -172,6 +215,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
                 affected.insert(key.clone());
             } else {
                 unassigned += 1;
+                longest_unassigned = longest_unassigned.max(wait.elapsed_ms);
             }
         }
         Ok(Self {
@@ -179,26 +223,77 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             assigned_workers: point.tasks.iter().filter(|task| task.assigned_worker().is_some()).count() as u32,
             observed_threadpool_waits: point.threadpool_waits.len() as u32,
             unassigned_threadpool_waits: unassigned,
+            longest_unassigned_wait_ms: longest_unassigned,
             affected_requests: affected.into_iter().collect(),
             impacted_schedulers: impacted.into_iter().collect(),
+            request_workers,
             contributions,
             blocking,
             tasks_limited: point.tasks_limited,
             waits_limited: point.waits_limited,
+            partly_visible: point.partly_visible,
             unqualified_requests: (point.requests.len() - qualified.len()) as u32,
             unverified_worker_bindings: point.tasks.iter().filter(|task| task.worker_binding_unavailable()).count()
                 as u32,
         })
     }
+
+    pub fn holder(&self) -> Option<WorkerHolder<'_, Owner>> {
+        let total = self.request_workers.iter().map(|row| row.assigned_workers).sum::<u32>();
+        let (mut behind, mut counted) = (BTreeMap::new(), BTreeSet::new());
+        for edge in &self.blocking {
+            let is_new = counted.insert((&edge.affected, edge.queue_scheduler_id, edge.owner.session()));
+            if let Some((session, owner)) = self.last_owner(&edge.owner).filter(|_| is_new) {
+                behind.entry(session).or_insert((0, owner)).0 += edge.assigned_waiting_workers;
+            }
+        }
+        if let Some((workers, owner)) = behind.into_values().max_by_key(|(workers, _)| *workers)
+            && 2 * workers > total
+        {
+            return Some(WorkerHolder::Blocker { owner, workers, total });
+        }
+        let first = self.request_workers.first()?;
+        if first.assigned_workers > 1 {
+            return Some(WorkerHolder::Request { request: &first.request, workers: first.assigned_workers, total });
+        }
+        (total > 1).then_some(WorkerHolder::ManyRequests { requests: total })
+    }
+
+    /// Whoever has a lock can wait for another one. This is who waits for nobody at the end. In a circle there is no end.
+    fn last_owner<'a>(&'a self, mut owner: &'a Owner) -> Option<(NativeActivityIdentity, &'a Owner)> {
+        let mut seen = BTreeSet::new();
+        loop {
+            let session = owner.session()?;
+            let Some(next) = self.blocking.iter().find(|edge| edge.affected.session == session) else {
+                return Some((session, owner));
+            };
+            if !seen.insert(session) {
+                return None;
+            }
+            owner = &next.owner;
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut affected = BTreeSet::new();
+        let mut with_workers = BTreeSet::new();
         let mut contributions = BTreeSet::new();
         self.observed_tasks as usize <= MAX_WORKER_TASKS
             && self.assigned_workers <= self.observed_tasks
             && self.observed_threadpool_waits as usize <= MAX_WORKER_WAITERS
             && self.unassigned_threadpool_waits <= self.observed_threadpool_waits
+            && (self.unassigned_threadpool_waits > 0 || self.longest_unassigned_wait_ms.is_none())
             && self.affected_requests.len() <= MAX_WORKER_REQUESTS
             && self.affected_requests.iter().all(|key| key.is_valid() && key.request.is_some() && affected.insert(key))
+            && self.request_workers.len() <= MAX_WORKER_REQUESTS
+            && self.request_workers.iter().all(|row| {
+                row.request.is_valid()
+                    && row.request.request.is_some()
+                    && row.assigned_workers > 0
+                    && with_workers.insert(&row.request)
+            })
+            && self.request_workers.iter().map(|row| row.assigned_workers).sum::<u32>() <= self.assigned_workers
+            && self.request_workers.windows(2).all(|pair| pair[0].assigned_workers >= pair[1].assigned_workers)
             && self.contributions.len() <= 3 * MAX_WORKER_REQUESTS
             && self.contributions.iter().all(|row| {
                 row.request.is_valid()

@@ -6,22 +6,72 @@ use crate::{
     },
     storage_wait::{YSQL_ASH_SOURCE, YsqlStorageRequest},
 };
-use culprit_model::{UtcInstant, i18n::MessageValue, native_counters::NativeCounterSet};
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
+use culprit_model::{MeasurementScope, UtcInstant, i18n::MessageValue, native_counters::NativeCounterSet};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_yugabyte_portable::reports::TerminationReason;
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
+use std::time::Duration;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = culprit_yugabyte_portable::ID)]
 pub enum YugabyteDiagnosticIncident {
-    YsqlStorageWait { request: Box<YsqlStorageRequest> },
-    TserverMemoryLimit { node: String },
-    YsqlTermination { node: String, reason: TerminationReason, ended_at: UtcInstant },
+    YsqlStorageWait {
+        request: Box<YsqlStorageRequest>,
+    },
+    TserverMemoryLimit {
+        node: String,
+    },
+    /// The limit that somebody chose ended queries of this node. It does what it is there for, so one is no incident.
+    TempFileLimit {
+        node: String,
+    },
+    YsqlTermination {
+        node: String,
+        reason: TerminationReason,
+        ended_at: UtcInstant,
+    },
+}
+
+/// The captures in which YugabyteDB finds incidents by itself.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = culprit_yugabyte_portable::ID)]
+pub enum YugabyteIncidentFamily {
+    #[serde(rename = "ysql-operational")]
+    Operational,
+}
+
+impl IncidentFamily for YugabyteIncidentFamily {
+    fn measurement(
+        self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+    ) -> Option<MeasurementScope> {
+        crate::evidence::incidents::incident_measurement(target, partition, source)
+    }
+}
+
+impl OwnIncident for YugabyteDiagnosticIncident {
+    type Family = YugabyteIncidentFamily;
+    type Verdict = Infallible;
+
+    fn family(&self) -> YugabyteIncidentFamily {
+        YugabyteIncidentFamily::Operational
+    }
+
+    fn explained_by(&self, verdict: &Infallible) -> Option<IncidentDetail> {
+        match *verdict {}
+    }
 }
 
 impl YugabyteDiagnosticIncident {
@@ -40,6 +90,9 @@ impl YugabyteDiagnosticIncident {
         if !point.confirms_local_termination(target, partition, source, observed_until) {
             return None;
         }
+        if point.reason == TerminationReason::TempFileLimit {
+            return Some(Self::TempFileLimit { node: point.node.clone() });
+        }
         Some(Self::YsqlTermination {
             node: point.node.clone(),
             reason: point.reason,
@@ -48,13 +101,42 @@ impl YugabyteDiagnosticIncident {
     }
 }
 
+impl LimitedIncident for YugabyteDiagnosticIncident {
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::YsqlStorageWait { .. } => {
+                IncidentLimit::Lasts(Duration::from_millis(culprit_protocol::collector_fleet::BLOCKED_AFTER_MS.into()))
+            }
+            Self::TserverMemoryLimit { .. } => IncidentLimit::Once("the node refuses requests to keep its memory"),
+            Self::TempFileLimit { .. } => IncidentLimit::SAME_EVENT,
+            Self::YsqlTermination { .. } => IncidentLimit::Once("a process of the server was killed or crashed"),
+        }
+    }
+
+    fn incident_extent(&self) -> Extent {
+        Extent::default()
+    }
+}
+
+/// What to look at after the server ended a query for this reason.
+pub(crate) fn next_step(reason: TerminationReason) -> Message {
+    match reason {
+        TerminationReason::TempFileLimit => message!("incident.native.ysql.temp.next"),
+        TerminationReason::Sigsegv => message!("incident.native.ysql.crash.next"),
+        TerminationReason::Sigkill | TerminationReason::Other => message!("incident.native.ysql.kill.next"),
+    }
+}
+
 impl NativeIncident for YugabyteDiagnosticIncident {
     fn is_valid(&self) -> bool {
         match self {
             Self::YsqlStorageWait { request } => request.is_valid(),
             Self::TserverMemoryLimit { node } => crate::statements::node_member(node).is_some(),
+            Self::TempFileLimit { node } => crate::statements::node_member(node).is_some(),
             Self::YsqlTermination { node, reason, .. } => {
-                *reason != TerminationReason::Other && crate::statements::node_member(node).is_some()
+                matches!(reason, TerminationReason::Sigkill | TerminationReason::Sigsegv)
+                    && crate::statements::node_member(node).is_some()
             }
         }
     }
@@ -65,7 +147,7 @@ impl NativeIncident for YugabyteDiagnosticIncident {
             == match self {
                 Self::YsqlStorageWait { .. } => YSQL_ASH_SOURCE,
                 Self::TserverMemoryLimit { .. } => YB_SERVERS_METRICS_SOURCE,
-                Self::YsqlTermination { .. } => YB_TERMINATED_QUERIES_SOURCE,
+                Self::TempFileLimit { .. } | Self::YsqlTermination { .. } => YB_TERMINATED_QUERIES_SOURCE,
             }
     }
 
@@ -73,18 +155,28 @@ impl NativeIncident for YugabyteDiagnosticIncident {
         IncidentRecovery::PointOnly
     }
 
+    fn group_namespace(&self) -> Option<&'static str> {
+        matches!(self, Self::TempFileLimit { .. }).then_some("diagnostic-temporary-file-limit-v1")
+    }
+
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::YsqlStorageWait { .. } => crate::who::STORAGE_WAIT,
+            Self::TserverMemoryLimit { .. } => crate::who::MEMORY_LIMIT,
+            Self::TempFileLimit { .. } | Self::YsqlTermination { .. } => crate::who::ENDED_QUERY,
+        }
+    }
+
     fn title(&self) -> Message {
         match self {
             Self::YsqlStorageWait { request } => request.title(),
             Self::TserverMemoryLimit { node } => message!("incident.native.tserver.limit", node = node),
+            Self::TempFileLimit { node } => message!("incident.native.ysql.temp", node = node),
             Self::YsqlTermination { node, reason, ended_at } => match reason {
-                TerminationReason::TempFileLimit => {
-                    message!(
-                        "incident.native.ysql.temp",
-                        node = node,
-                        at = MessageValue::Timestamp(ended_at.to_string())
-                    )
-                }
                 TerminationReason::Sigkill => {
                     message!(
                         "incident.native.ysql.kill",
@@ -99,7 +191,7 @@ impl NativeIncident for YugabyteDiagnosticIncident {
                         at = MessageValue::Timestamp(ended_at.to_string())
                     )
                 }
-                TerminationReason::Other => {
+                TerminationReason::TempFileLimit | TerminationReason::Other => {
                     message!(
                         "incident.native.ysql.other",
                         node = node,
@@ -114,13 +206,8 @@ impl NativeIncident for YugabyteDiagnosticIncident {
         match self {
             Self::YsqlStorageWait { .. } => message!("incident.ysql.storage.action"),
             Self::TserverMemoryLimit { .. } => message!("incident.native.tserver.next"),
-            Self::YsqlTermination { reason: TerminationReason::TempFileLimit, .. } => {
-                message!("incident.native.ysql.temp.next")
-            }
-            Self::YsqlTermination { reason: TerminationReason::Sigsegv, .. } => {
-                message!("incident.native.ysql.crash.next")
-            }
-            Self::YsqlTermination { .. } => message!("incident.native.ysql.kill.next"),
+            Self::TempFileLimit { .. } => next_step(TerminationReason::TempFileLimit),
+            Self::YsqlTermination { reason, .. } => next_step(*reason),
         }
     }
 
@@ -128,7 +215,7 @@ impl NativeIncident for YugabyteDiagnosticIncident {
         match self {
             Self::YsqlStorageWait { .. } => message!("incident.ysql.storage.verify"),
             Self::TserverMemoryLimit { .. } => message!("incident.native.tserver.verify"),
-            Self::YsqlTermination { .. } => message!("incident.native.ysql.verify"),
+            Self::TempFileLimit { .. } | Self::YsqlTermination { .. } => message!("incident.native.ysql.verify"),
         }
     }
 }

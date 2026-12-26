@@ -22,6 +22,10 @@ fn fixture_id() -> culprit_model::CheckId {
 }
 
 impl Check for FixedFinding {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         engines.restrict(CheckInfo {
             id: fixture_id(),
@@ -144,6 +148,7 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
         declaration: CheckDecl::new(
             FixtureCheck::Fixture,
             Category::Queries,
+            culprit_check_kit::who::MEASURED_STATEMENT,
             &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
             || CheckText { title: "Test".into(), description: "Test".into() },
         ),
@@ -244,8 +249,8 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(
         digests,
         [
-            "90bb6fb94756c686d3047c164ffe94bb40c971bf999fcd6d09b8cc7d8ac62781",
-            "2e3c598bafd2b8a1dcb4508d2c8edadecf0de0fc15cffdd7548ca075efb3a229",
+            "29361637781881a22939f1fb045708cec3398a40b31254d7e93f29b9e30d49b6",
+            "b6deb92011cb5a827ffa06c33e7c7af664186b83a4bd3fbb90cf36ea514fa9f9",
         ]
     );
 }

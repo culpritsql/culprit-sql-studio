@@ -107,14 +107,16 @@ fn s2_multi_mode_double_quotes_and_native_identifiers() {
         let expected = r#"SELECT ? FROM t WHERE "status" = "?""#;
         assert_eq!(culprit_model::sql::redact_scanned_sql(statement, grammar_of(&engine), &listed), expected);
     }
-    // Only the first words of these are shown, and the name after them when the scan lists it.
+    // The name of a database is always shown. After another first word a name is shown when the scan lists it.
     let shown = |sql: &str| {
         let grammar = grammar_of(&culprit_portable_roster::engine_ids::CLICKHOUSE);
         culprit_model::sql::redact_scanned_sql(sql, grammar, &|word| word == "shop")
     };
     assert_eq!(shown("CREATE DATABASE shop"), "CREATE DATABASE shop");
     assert_eq!(shown("CREATE DATABASE `shop` COMMENT 'paid'"), "CREATE DATABASE `shop` …");
-    assert_eq!(shown("CREATE DATABASE other"), "CREATE DATABASE …");
+    assert_eq!(shown("CREATE DATABASE other"), "CREATE DATABASE other");
+    assert_eq!(shown("USE shop"), "USE shop");
+    assert_eq!(shown("USE other"), "USE …");
     assert_eq!(shown("shop 'paid'"), "…");
     for engine in [
         culprit_portable_roster::engine_ids::MYSQL,

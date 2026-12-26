@@ -19,7 +19,7 @@ pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Resu
     let mut io = ReadSession::new(connector.clone(), budget.clone());
     let captured = reader::capture(
         &mut io,
-        (&connector.host, connector.port),
+        (connector.host.as_str(), connector.port),
         pid,
         None,
         &budget,

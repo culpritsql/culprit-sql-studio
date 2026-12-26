@@ -1,7 +1,11 @@
 //! Source-qualified session observations and administrative action results.
 
 use crate::NativeReadContext;
-use culprit_model::{ActivityKey, ClientName, NativeIdentity, SessionAction, wait_resources::ObservedWaitResource};
+use culprit_model::{
+    ActivityKey, ClientName, NativeIdentity, SessionAction,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    wait_resources::ObservedWaitResource,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -128,6 +132,14 @@ pub struct Session {
     pub cpu_ms: Option<f64>,
     pub reads: Option<f64>,
     pub sql: Option<String>,
+    /// What the request runs when the server names no current statement of it. This text never stands in `sql`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<crate::activity::RequestCode>,
+    /// Why no SQL can be shown: there is neither `sql` nor the text of a batch in `code`. A procedure needs no reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sql_unavailable: Option<PayloadUnavailable>,
     /// Typed maintenance classification for an active current statement, derived at ingress before SQL redaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -139,6 +151,24 @@ pub struct Session {
 }
 
 impl Session {
+    /// The SQL of a session, and why it has none. If the server named a batch instead of a statement, the reason
+    /// is that of the batch. The procedure around a statement changes nothing about it.
+    pub fn sql_or_reason(
+        sql: std::result::Result<String, PayloadUnavailable>,
+        code: Option<&crate::activity::RequestCode>,
+    ) -> (Option<String>, Option<PayloadUnavailable>) {
+        let reason = match sql {
+            Ok(sql) => return (Some(sql), None),
+            Err(reason) => reason,
+        };
+        let instead = code.filter(|code| code.phase != crate::activity::CodePhase::Running);
+        let Some(code) = instead else { return (None, Some(reason)) };
+        match code.batch() {
+            Some(DefinitionPayload::Unavailable { reason }) => (None, Some(*reason)),
+            _ => (None, None),
+        }
+    }
+
     pub fn activity_in(&self, profile: &culprit_model::Profile) -> culprit_model::profile::SessionActivity {
         profile.session_activity(&self.state, self.transaction_ms.is_some())
     }
@@ -150,7 +180,17 @@ impl Session {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum SessionStatementContext {
     CurrentRequest,
+    /// The session runs nothing. This is everything that its client sent last at once.
     PriorSessionBatch,
+    /// The session runs nothing. This is its last statement.
+    PreviousStatement,
+}
+
+impl SessionStatementContext {
+    /// For a server that names one statement of each session: the current one, or the last one of an idle session.
+    pub fn of_statement(running: bool) -> Self {
+        if running { Self::CurrentRequest } else { Self::PreviousStatement }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -344,5 +384,34 @@ mod tests {
         }
         unknown.context.partition = SourcePartition::Target;
         assert!(!unknown.is_valid_for(SessionAction::Terminate));
+    }
+
+    #[test]
+    fn a_session_says_why_no_sql_can_be_shown_unless_it_runs_a_procedure() {
+        use crate::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
+        let named = |content| RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+            content,
+            phase: CodePhase::Unknown,
+        };
+        let batch = |text| named(CodeContent::Batch { text });
+        let read = batch(DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into()));
+        let unread = batch(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
+        let procedure = named(CodeContent::module(NativeIdentity::new("7"), Some("shop.close_day".into()), None));
+        for (code, reason) in [
+            (None, Some(PayloadUnavailable::Restricted)),
+            (Some(read), None),
+            (Some(unread), Some(PayloadUnavailable::Oversized)),
+            (
+                Some(RequestCode { phase: CodePhase::Running, ..procedure.clone() }),
+                Some(PayloadUnavailable::Restricted),
+            ),
+            (Some(procedure), None),
+            (Some(named(CodeContent::Unknown)), None),
+        ] {
+            let of = |sql| Session::sql_or_reason(sql, code.as_ref());
+            assert_eq!(of(Err(PayloadUnavailable::Restricted)), (None, reason), "{code:?}");
+            assert_eq!(of(Ok("SELECT 3".into())), (Some("SELECT 3".into()), None));
+        }
     }
 }

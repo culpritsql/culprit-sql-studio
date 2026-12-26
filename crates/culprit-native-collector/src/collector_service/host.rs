@@ -39,7 +39,7 @@ pub trait SourceHost: FleetBackend<BuiltinCaptureFiles> + Sized {
     /// Sign-in kind of a saved connection whose engine and driver this host can use.
     fn checked_auth(&self, connection: &str) -> Result<AuthKind>;
 
-    fn with_tokens(self, connection: &str, tokens: Arc<dyn DatabaseTokenProvider>) -> Result<Self>;
+    fn bind_tokens(&mut self, connection: &str, tokens: Arc<dyn DatabaseTokenProvider>) -> Result<()>;
 
     /// Read a declaration without the route's generation, so nothing it offers can start a capture.
     fn declared(&self, connection: &str) -> Result<Box<dyn EnrollableSource + '_>>;

@@ -8,7 +8,11 @@ use super::super::{
 use super::{BoundDefinitions, PageSummarizer, Plan, measurements::Measurements};
 use crate::{
     analytical::evidence::EvidenceDomain,
-    original_projection::{OriginalProjection, finding::FindingEvidence, references::verified_range},
+    original_projection::{
+        OriginalProjection,
+        finding::{FindingEvidence, FindingLinks},
+        references::verified_range,
+    },
 };
 use culprit_model::{
     Error, Result,
@@ -17,15 +21,18 @@ use culprit_model::{
     finding::QueryRef,
     identity::{DatabaseIdentity, NativeIdentity},
     locate_error,
-    plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
+    workload::family::StatementFamily,
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef,
-    derived_diagnosis::{DerivedIncidentQuery, DerivedQuery, DerivedQueryIdentity},
+    derived_diagnosis::DefinedQuery,
     query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
 
 /// Identifying a native interval does not require opening its records.
 pub trait HistorySource: EvidenceDomain {
@@ -192,40 +199,12 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         definition.plan.is_available().then(|| self.original().reference(position)).transpose()
     }
 
-    /// Only the runtime owns the measured identities. A selected definition may
-    /// additionally supply its statement, accompanied by that exact row's receipt.
-    pub fn incident_query<Session, Cached>(
-        &self,
-        position: usize,
-    ) -> Result<Option<DerivedIncidentQuery<Session, Cached>>> {
-        let row = self.original().records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-        let Some(HistoryRow::Runtime(runtime)) = D::history_row(&row.row().record) else {
-            return Err(locate_error!(invalid()));
-        };
-        let references = &runtime.key.references;
-        let Some(query) = references.query_identity() else { return Ok(None) };
-        let mut evidence = vec![self.original().reference(position)?];
-        let sql = match self.link(references)? {
-            Some(definition) => {
-                evidence.push(definition.reference);
-                definition.sql
-            }
-            None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        };
-        Ok(Some(DerivedIncidentQuery {
-            causal_role: None,
-            identity: Some(DerivedQueryIdentity::QueryHistory { query, plan: references.plan_identity() }),
-            sql,
-            caller: None,
-            evidence,
-        }))
-    }
-
     pub fn finding(
         &self,
         population: &CollectedQueryPopulation,
         collected: &[CollectedQueryInput],
         queries: &[QueryRef],
+        statement: Option<&StatementFamily>,
     ) -> Result<FindingEvidence> {
         let ids = queries.iter().map(|query| query.id.as_str()).collect::<BTreeSet<_>>();
         let inputs = collected.iter().filter(|input| ids.contains(input.query_id.as_str())).collect::<Vec<_>>();
@@ -239,20 +218,47 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
                 self.measurements.positions(key, &mut positions)?;
             }
         }
-        FindingEvidence::collect(
+        let mut plans = HashMap::<_, Option<f64>>::new();
+        for &position in &positions {
+            let runtime = self.runtime(position)?;
+            let time = plans.entry(&runtime.key.references).or_insert(Some(0.0));
+            *time = time.zip(runtime.total_time_ms()).map(|(plan, row)| plan + row);
+        }
+        // The costliest plans first, and those whose time isn't known last. No time is negative, so the bits compare
+        // as the numbers do.
+        let ranked = positions.into_iter().map(|position| {
+            let time = plans[&self.runtime(position)?.key.references];
+            Ok(((self.original().records()[position].row_ordinal(), position), Reverse(time.map(f64::to_bits))))
+        });
+        let ranked = ranked.collect::<Result<_>>()?;
+        let links = FindingLinks::choose(ranked, |(_, position)| self.original().reference(position))?;
+        let mut found = FindingEvidence::collect(
             queries,
             |_| match inputs.as_slice() {
                 [input] => self.link(&input.references),
                 _ => Ok(None),
             },
-            positions.into_iter().map(|position| self.original().reference(position)),
-        )
+            links,
+        )?;
+        if let Some(statement) = statement {
+            let definitions = inputs.iter().filter_map(|input| self.link(&input.references).transpose());
+            let definitions = definitions.collect::<Result<Vec<_>>>()?;
+            found.name(statement, definitions.iter());
+        }
+        Ok(found)
     }
 
-    fn link(&self, references: &StatementReferences) -> Result<Option<DerivedQuery>> {
+    fn runtime(&self, position: usize) -> Result<&'a RuntimeMeasurement<D::Pages>> {
+        match self.original().records().get(position).map(|row| D::history_row(&row.row().record)) {
+            Some(Some(HistoryRow::Runtime(runtime))) => Ok(runtime),
+            _ => Err(locate_error!(invalid())),
+        }
+    }
+
+    fn link(&self, references: &StatementReferences) -> Result<Option<DefinedQuery>> {
         let Some(query) = self.join(references)?.query else { return Ok(None) };
         let &(position, _) = self.queries.get(query.id.as_str()).ok_or_else(|| locate_error!(invalid()))?;
-        Ok(Some(DerivedQuery {
+        Ok(Some(DefinedQuery {
             identity: query.identity.clone(),
             reference: self.original().reference(position)?,
             sql: query.sql.clone(),

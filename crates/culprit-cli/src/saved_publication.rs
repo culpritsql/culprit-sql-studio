@@ -3,6 +3,7 @@
 use std::io::{Read, Seek};
 use std::sync::Arc;
 
+use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use clap::Parser;
 use culprit_workspace::{Workspace, reports::fixtures::ReportFixture, secrets::Memory};
 
@@ -11,6 +12,7 @@ use crate::{Cli, Out, dispatch};
 use crate::test_support::{disclosure_probe, disclosure_snapshot, foreign_plan};
 
 mod agreement;
+mod demo;
 mod plan_parity;
 
 struct SavedWorkspace {
@@ -98,6 +100,85 @@ async fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
     assert!(!single.trim().is_empty());
 }
 
+/// With anything that is made from the value, such as a digest of its row, somebody could try values until one fits.
+#[tokio::test]
+async fn two_scans_that_differ_only_in_a_hidden_value_look_the_same_to_whoever_may_not_see_it() {
+    use culprit_workspace::{AgentAccess, NewConnection, reports};
+    use disclosure_probe::{TABLE, VALUE};
+    const OTHER: &str = "YypWbk8nY3pQ";
+    /// An export says when it was made. That's another minute if the clock goes on between the two scans.
+    fn without_the_minutes_since(started: DateTime<Utc>, mut answer: String) -> String {
+        let mut minute = started.duration_trunc(TimeDelta::minutes(1)).unwrap();
+        while minute <= Utc::now() {
+            answer = answer.replace(&minute.format("%Y-%m-%d %H:%M UTC").to_string(), "now");
+            minute += TimeDelta::minutes(1);
+        }
+        answer
+    }
+
+    let started = Utc::now();
+    for engine in disclosure_snapshot::engines() {
+        let first = serde_json::to_string(&disclosure_snapshot::marked_snapshot(&engine)).unwrap();
+        let mut answers = Vec::new();
+        for scan in [first.replace(VALUE, OTHER), first] {
+            let saved = SavedWorkspace::new();
+            let ws = &saved.workspace;
+            let input = if engine == culprit_portable_roster::engine_ids::SQLITE {
+                "sqlite:///offline/fixture.sqlite".to_owned()
+            } else {
+                format!("{}://reader@fixture.invalid/shop", engine.as_str())
+            };
+            ws.connections()
+                .add(NewConnection {
+                    name: "shop".into(),
+                    input: input.into(),
+                    engine: Some(engine.clone()),
+                    ..Default::default()
+                })
+                .unwrap();
+            ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+            let owner = ws.roster().require(&engine).unwrap();
+            let snapshot = serde_json::from_str(&scan).unwrap();
+            let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
+            reports::save_for_connection(ws, "shop", &report).unwrap();
+            let read = culprit_core::ResolvedReport::resolve(&report, ws.roster()).unwrap();
+            let shared = culprit_workspace::presentation::disclosure::report(&read).unwrap();
+            let mut answer = vec![
+                ("shared report", serde_json::to_string(&shared.findings).unwrap()),
+                ("export", saved.publish(&["export", "shop"]).await),
+                ("export --html", saved.publish(&["export", "shop", "--html"]).await),
+            ];
+            let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
+            let listed = saved.json(&["--format", "json", "findings", "shop"]).await;
+            for finding in listed["findings"].as_array().unwrap() {
+                let id = finding["id"].as_str().unwrap();
+                let shown = saved.publish(&["--format", "json", "show", "shop", id]).await;
+                let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
+                assert!(shown["finding"]["facts"]["case"].is_object(), "{}: {id}", engine.as_str());
+                answer.push(("show", shown.to_string()));
+                for (tool, argument) in [("finding", "id"), ("export_finding", "finding_id")] {
+                    let arguments = serde_json::json!({ "connection": "shop", argument: id });
+                    let reply = server.handle("contract", tool, arguments.as_object().unwrap().clone()).await;
+                    assert_ne!(reply.is_error, Some(true), "{reply:?}");
+                    answer.push((tool, reply.content[0].as_text().unwrap().text.clone()));
+                }
+            }
+            let answer = answer.into_iter().map(|(door, text)| (door, without_the_minutes_since(started, text)));
+            answers.push(answer.collect::<Vec<_>>());
+        }
+        let [other, first] = answers.as_slice() else { unreachable!() };
+        assert_eq!(other.len(), first.len());
+        for ((door, other), (_, first)) in other.iter().zip(first) {
+            let same = other.chars().zip(first.chars()).take_while(|(other, first)| other == first).count();
+            let differs = |text: &str| text.chars().skip(same.saturating_sub(80)).take(160).collect::<String>();
+            let both = [differs(other), differs(first)];
+            assert!(other == first, "{}: {door} tells the two values apart: {both:#?}", engine.as_str());
+        }
+        let cases = first.iter().filter(|(door, _)| *door == "show");
+        assert!(cases.into_iter().any(|(_, answer)| answer.contains(TABLE)), "{}", engine.as_str());
+    }
+}
+
 #[tokio::test]
 async fn a_plan_of_another_engine_and_the_passwords_in_a_scan_are_masked_in_every_answer() {
     use culprit_workspace::{NewConnection, reports};
@@ -169,7 +250,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     // Agent monitors an instance. An unknown scan namespace keeps the captured rows but withholds placement.
     snapshot.identity = None;
     snapshot.record_unavailable_evidence(
-        culprit_core::source_id::SUSPECT_PAGES,
+        culprit_mssql::suspect_pages::SOURCE,
         culprit_model::message!("view.suspect_pages.invalid"),
     );
     if let Some(pressure) = &mut snapshot.pressure {
@@ -345,10 +426,10 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             }),
         )
         .unwrap();
-        snapshot.sources.retain(|source| source.source != culprit_core::source_id::DOCDB_TERMINATIONS);
+        snapshot.sources.retain(|source| source.source != "docdb-terminations");
         if !available {
             snapshot.record_unavailable_evidence(
-                culprit_core::source_id::DOCDB_TERMINATIONS,
+                "docdb-terminations",
                 culprit_model::i18n::Message::Text { text: "Native termination history unavailable.".into() },
             );
         }
@@ -414,7 +495,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             assert_eq!(history.source.text(), "Native termination buffer");
         } else {
             assert_eq!(
-                saved.snapshot.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]).as_deref(),
+                saved.snapshot.source_problem(&["docdb-terminations"]).as_deref(),
                 Some("Native termination history unavailable.")
             );
         }

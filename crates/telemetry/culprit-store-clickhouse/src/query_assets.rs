@@ -1,11 +1,14 @@
 //! Parameterized read helpers above the shared eligibility templates. No native detector is implemented in SQL.
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
-    query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, render_friendly_query},
+    query_helpers::{
+        QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query, statuses_that_show_absence,
+    },
+    ranked_answers::SHOWN_FIRST,
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::{Result, error_detail::DeliveryProblem};
-fn literal(value: &str) -> String {
+pub(crate) fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 fn split(text: &str) -> impl Iterator<Item = String> {
@@ -49,10 +52,15 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             ("$HEADER_ANALYZER_MATCH", analyzer("JSONExtractRaw(Header,'analyzer')")),
             ("$ANALYZER_MATCH", analyzer("Analyzer")),
             ("$RULES", literal(&binding.policy.rules_version)),
+            ("$SHOWN_FIRST", SHOWN_FIRST.into()),
+            ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, |check| Ok(literal(check)))?),
+            ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, |status| Ok(literal(status)))?),
+            ("$CONCLUSIVE", statuses_that_show_absence(false, |status| Ok(literal(status)))?),
         ],
     )?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding, &history)?);
+    commands.extend(answers::commands(&catalog, &binding, &history, &analyzer("Analyzer"))?);
     let n = &binding.policy.name;
     let args = "resource='orders',from=now64(9)-INTERVAL 1 HOUR,until=now64(9),asof=now64(9)";
     let mut examples = vec![
@@ -61,9 +69,16 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             name: "status",
             query: format!("SELECT * FROM {n}Status(resource='orders',asof=now64(9),max_age_seconds=1800)"),
         },
+        QueryExample {
+            name: "answers",
+            query: format!(
+                "SELECT * FROM {n}Answers(resource='orders',window_from=now64(9)-INTERVAL 1 DAY,window_until=now64(9))"
+            ),
+        },
         QueryExample { name: "incidents", query: format!("SELECT * FROM {n}Incidents({args})") },
         QueryExample { name: "history", query: format!("SELECT * FROM {n}IncidentHistory({args})") },
         QueryExample { name: "findings", query: format!("SELECT * FROM {n}Findings({args})") },
+        QueryExample { name: "finding-history", query: format!("SELECT * FROM {n}FindingHistory({args})") },
         QueryExample { name: "changes", query: format!("SELECT * FROM {n}Changes({args})") },
         QueryExample {
             name: "new-recorded-incident-alert",
@@ -80,8 +95,10 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     ];
     let window = "resource={resource:String},window_from={window_from:DateTime64(9, 'UTC')},window_until={window_until:DateTime64(9, 'UTC')}";
     for (label, function) in [
+        ("answer-window", "Answers"),
         ("incident-window", "IncidentsDuring"),
         ("finding-window", "FindingsDuring"),
+        ("warning-window", "WarningsDuring"),
         ("change-window", "ChangesDuring"),
         ("recorded-incident-alert-window", "RecordedIncidentAlertsDuring"),
         ("new-high-findings-alert-window", "NewHighFindingsDuring"),
@@ -116,7 +133,9 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let operator = operators::assets(&binding)?;
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
+mod answers;
 mod operators;
 mod query_store;
+pub(crate) mod ranked_cases;
 #[cfg(test)]
 mod tests;

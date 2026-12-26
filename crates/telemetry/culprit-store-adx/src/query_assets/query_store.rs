@@ -64,6 +64,7 @@ pub(super) fn standalone(catalog: &SchemaCatalog, name: &str, commands: &[String
     let functions =
         commands.iter().chain([&base]).map(|command| Function::parse(command)).collect::<Result<Vec<_>>>()?;
     [
+        ("answer-standalone", "Answers"),
         ("query-store-interval-standalone", "QueryStoreIntervalsDuring"),
         ("query-store-runtime-standalone", "QueryStoreRuntimeDuring"),
         ("query-store-wait-standalone", "QueryStoreWaitsDuring"),

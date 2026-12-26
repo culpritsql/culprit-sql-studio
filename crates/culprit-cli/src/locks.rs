@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::Args;
+use culprit_checks::case::words;
 use culprit_core::BlockNode;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
@@ -29,21 +30,22 @@ pub struct DeadlocksArgs {
     pub file: Option<PathBuf>,
 }
 
-/// `90m`, `24h`, `7d`, or a bare number of hours, bounded to 90 days.
+/// `90m`, `24h`, `7d`, or a bare number of hours, bounded to 90 days. Only an argument of the command gets here, so an
+/// error says what was typed.
 pub fn parse_since(text: &str) -> Result<f64> {
     use culprit_workspace::window::SinceParseError;
 
-    let hidden = culprit_model::REDACTED_PLACEHOLDER;
     culprit_workspace::window::parse_since_hours(text).map_err(|error| match error {
         SinceParseError::Unreadable => {
-            Error::invalid(t!("cli.since.unreadable", text = hidden)).with_hint(t!("cli.since.hint"))
+            Error::invalid(t!("cli.since.unreadable", text = text)).with_hint(t!("cli.since.hint"))
         }
         SinceParseError::UnknownUnit => {
-            Error::invalid(t!("cli.since.unit", unit = hidden)).with_hint(t!("cli.since.hint"))
+            let unit = text.trim().trim_start_matches(|c: char| !c.is_ascii_alphabetic());
+            Error::invalid(t!("cli.since.unit", unit = unit)).with_hint(t!("cli.since.hint"))
         }
         SinceParseError::NotPositive => Error::invalid(t!("cli.since.positive")),
         SinceParseError::TooLong => {
-            Error::invalid(t!("model.window_input.too_long", text = hidden)).with_hint(t!("cli.since.hint"))
+            Error::invalid(t!("model.window_input.too_long", text = text)).with_hint(t!("cli.since.hint"))
         }
     })
 }
@@ -71,6 +73,9 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
     for chain in &blocking.chains {
         out.line(out.bold(&chain.headline));
         print_node(&chain.tree, out, policy, 0);
+        for sentence in chain.case.iter().flat_map(|case| words::confidence(&case.confidence)) {
+            out.line(format_args!("  {}", sentence.render()));
+        }
         out.line(format_args!("  {}", out.dim(&chain.advice)));
         out.line("");
     }
@@ -109,8 +114,13 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
         })
         .unwrap_or_default();
     let maintenance = s.and_then(|s| s.maintenance).map(culprit_model::MaintenanceKind::label).unwrap_or_default();
-    let sql = single_line(s.and_then(|s| s.sql.as_deref()), policy, BLOCKING_SQL_CHARS);
-    let detail = [state, lock, who, maintenance].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
+    let (words, sql) = s.map(crate::output::session_work).unwrap_or_default();
+    let sql = single_line(sql, policy, BLOCKING_SQL_CHARS);
+    let detail = [state, lock, who, maintenance, words.unwrap_or_default()]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
     let name = node.transaction.as_ref().unwrap_or(&node.session);
     format!("{prefix}{}  {}  {}", out.bold(name), detail, out.dim(&sql))
 }
@@ -255,7 +265,7 @@ mod tests {
         deadlock::{Deadlock, DeadlockReport},
         t,
     };
-    use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
+    use culprit_protocol::{ActivityWaitOwner, SessionStatementContext, TransactionWaitOwner};
     use serde_json::json;
 
     use super::*;
@@ -366,6 +376,48 @@ mod tests {
     }
 
     #[test]
+    fn the_last_sql_of_an_idle_blocker_is_never_shown_as_what_it_runs() {
+        let mut live = blocking_live(&[]);
+        let tree = &mut live.blocking.as_mut().unwrap().chains[0].tree;
+        let mut line = |context| {
+            tree.context.as_mut().unwrap().sql_context = context;
+            node_line(tree, &Out::new(Format::Json), test_policy(), 0)
+        };
+        for (context, words) in [
+            (SessionStatementContext::PreviousStatement, "Last statement, not necessarily the cause"),
+            (SessionStatementContext::PriorSessionBatch, "Last batch, not necessarily the cause"),
+        ] {
+            let line = line(Some(context));
+            assert!(line.contains(words) && line.contains("original_head"), "{line}");
+        }
+        assert!(!line(Some(SessionStatementContext::CurrentRequest)).contains("not necessarily"));
+    }
+
+    #[test]
+    fn a_blocker_without_a_current_statement_shows_its_batch_or_its_procedure() {
+        use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
+        let mut live = blocking_live(&[]);
+        let tree = &mut live.blocking.as_mut().unwrap().chains[0].tree;
+        let batch = DefinitionPayload::from_redacted_text("UPDATE stock SET n = 1;\nDELETE FROM basket".into());
+        for (phase, content, shown) in [
+            (CodePhase::Compiling, CodeContent::Batch { text: batch }, ["still compiling", "DELETE FROM basket"]),
+            (
+                CodePhase::Ended,
+                CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None),
+                ["had ended", "The request was in dbo.close_day."],
+            ),
+        ] {
+            let context = tree.context.as_mut().unwrap();
+            context.sql = None;
+            let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+            context.code = Some(RequestCode { identity, content, phase });
+            let line = node_line(tree, &Out::new(Format::Json), test_policy(), 0);
+            assert!(shown.into_iter().all(|words| line.contains(words)), "{line}");
+        }
+    }
+
+    #[test]
     fn an_unqualified_blocker_keeps_topology_without_its_independent_client_or_sql() {
         let live = blocking_live(&[ActivityWaitOwner::Session { id: "20".into(), generation: None }]);
         let response = records::blocking(&live);
@@ -425,8 +477,14 @@ mod tests {
         assert_eq!(parse_since("90m").unwrap(), 1.5);
         assert_eq!(parse_since("7d").unwrap(), 168.0);
         assert_eq!(parse_since("6").unwrap(), 6.0);
-        assert!(parse_since("soon").is_err());
-        assert!(parse_since("0h").is_err());
+        for (typed, said) in [
+            ("soon", "Can't read `soon` as a time span"),
+            (" 3 Weeks", "Unknown time unit `Weeks`"),
+            ("91d", "\"91d\" is longer than the 90 days a scan reads at most."),
+            ("0h", "The time span must be positive"),
+        ] {
+            assert_eq!(parse_since(typed).unwrap_err().message, said);
+        }
         assert_eq!(parse_since("90d").unwrap(), 2160.0);
         for rejected in ["0m", "-1h", "NaN", "91d", "999999d", "1e100d"] {
             assert!(parse_since(rejected).is_err(), "since={rejected}");

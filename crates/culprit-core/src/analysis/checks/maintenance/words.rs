@@ -172,9 +172,10 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
     assert_eq!(observed.len(), 2);
     assert_eq!(observed, findings(&replay(snapshot.clone())));
 
-    snapshot.sources.retain(|source| source.source != crate::source_id::MULTIXACTS);
+    snapshot.sources.retain(|source| source.source != culprit_postgres_knowledge::scan_sources::MULTIXACTS.name);
     snapshot.sources.push(culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::MULTIXACTS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_postgres_knowledge::scan_sources::MULTIXACTS.name)
+            .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
         reason: None,
     });
@@ -393,6 +394,7 @@ fn stale_stats_words() {
 const INFOS: &[(&str, &str)] = &[(
     "infos",
     r#"clickhouse-health: ClickHouse operational failures: Initial query exceptions, failed mutations, replica faults and rejected asynchronous inserts recorded by the observed node.
+disk-space: Free disk space: Reports local disks that are at least 80% full, and earlier ones that the last days show filling up. From 95% on somebody has to act.
 stale-stats: Stale statistics: Tables whose optimizer statistics are far behind their data, which leads to bad row estimates and plans.
 heap-table: Large tables without a clustered index: Heaps grow forwarded records and can't be read in key order; most OLTP tables should be clustered.
 dead-rows: Dead rows and lagging autovacuum: Tables carrying many dead tuples, which bloat storage and slow scans.

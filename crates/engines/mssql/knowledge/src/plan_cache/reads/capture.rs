@@ -1,16 +1,18 @@
 //! Read one cache layout, carry its statement witnesses and qualify the same physical owner at EOF.
 use crate::{
     local_source::Context,
-    plan_cache::runtime::CachedStatementContext,
     plan_capture::{
         PlanInputOrigin,
-        cache::{CacheFocus, CacheHeader, CacheRead, CacheRow},
+        cache::{CacheFocus, CacheHeader, CacheRead, CacheRow, CacheSelection},
     },
     row::{NativeRow, RowError, decode_rows, invalid_data},
-    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest},
+    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime},
     sql_parameter::{SqlParameter, limit_parameter},
 };
-use culprit_model::{Result, coverage::UnreadCount};
+use culprit_model::{
+    Result,
+    coverage::{CostliestPart, SourcePart, UnreadCount},
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
 use std::convert::Infallible;
 pub mod cached_definitions;
@@ -27,10 +29,13 @@ pub enum CacheAuthority {
 impl CacheAuthority {
     fn admit(self, owner: &Context) -> Result<()> {
         match self {
-            Self::StatementFrame if !owner.is_qualified() || !owner.source_partition()?.is_qualified() => {
-                Err(CollectionStop::SourceUnavailable.error())
+            Self::StatementFrame => {
+                owner.require_server()?;
+                if !owner.is_qualified() || !owner.source_partition()?.is_qualified() {
+                    return Err(CollectionStop::SourceUnavailable.error());
+                }
+                Ok(())
             }
-            Self::StatementFrame => Ok(()),
             Self::AzurePrimary => owner.require_azure_primary(),
         }
     }
@@ -41,7 +46,7 @@ impl CacheAuthority {
                     row,
                     owner.activity.writable,
                 )?;
-                let database_id = crate::row::narrow::<u32>(crate::row::integer(row, "database_id")?)?;
+                let database_id = crate::row::code::<u32>(row, "database_id")?;
                 if database_id != owner.database_id {
                     return Err(CollectionStop::SourceChanged.error());
                 }
@@ -69,16 +74,37 @@ pub trait CacheRecipe: Send + Sync {
         &self,
         reader: &mut R,
         budget: &CollectionBudget,
-        selected: Option<&CachedStatementContext>,
+        selected: Option<&CacheSelection>,
     ) -> Result<Option<Self::Layout>>;
     fn query(&self, layout: &Self::Layout) -> String;
     fn parameters(&self, _: &Self::Layout, limit: usize) -> Result<Vec<SqlParameter>> {
         limit_parameter(limit)
     }
+    /// What to ask next, or nothing when the source has nothing for this read.
+    fn next(&self, layout: &Self::Layout, row_limit: usize) -> Result<Option<StreamQuery>> {
+        let parameters = self.parameters(layout, row_limit)?;
+        Ok(Some(StreamQuery { sql: self.query(layout), parameters, row_limit }))
+    }
     fn decode(&self, row: &NativeRow, layout: &Self::Layout, origin: PlanInputOrigin<'_>)
     -> Result<CacheRow, RowError>;
     fn observe_batch(&self, _: &[NativeRow], _: &mut Self::Layout) -> Result<()> {
         Ok(())
+    }
+    /// Whether the capture has room for this row.
+    fn keep(&self, _: &CacheRow, _: &mut Self::Layout) -> Result<bool> {
+        Ok(true)
+    }
+    /// Whether another statement follows the one that just ended.
+    fn advance(&self, _: &mut Self::Layout, _: StreamTime, _: &CollectionBudget) -> bool {
+        false
+    }
+    /// Whether the capture has everything that it asked for and the source had.
+    fn is_whole(&self, layout: &Self::Layout) -> bool {
+        self.part(layout).is_none()
+    }
+    /// How much of the source the capture has, unless it has all of it.
+    fn part(&self, _: &Self::Layout) -> Option<CostliestPart> {
+        None
     }
     async fn recheck<R: SqlServerSession>(&self, _: &mut R, _: &Self::Layout) -> Result<()> {
         Ok(())
@@ -92,10 +118,15 @@ async fn admit(reader: &mut impl SqlServerSession, owner: &Context) -> Result<()
     }
     .map_err(ReadError::into_error)
 }
+fn is_pressure(error: &culprit_model::Error) -> bool {
+    matches!(CollectionStop::from_error(error), CollectionStop::Pressure | CollectionStop::PressureUnavailable)
+}
 struct ObservedCache<L> {
     owner: Context,
     layout: Option<L>,
     unread_counts: Vec<UnreadCount>,
+    /// Another statement follows one that ended.
+    goes_on: bool,
 }
 pub struct CacheCapture<D: CacheRecipe> {
     recipe: D,
@@ -119,7 +150,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
     type Row = CacheRow;
     async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CacheHeader> {
         self.observed = None;
-        if self.focus.is_some() && D::READ != CacheRead::RetainedPlans {
+        if self.focus.as_ref().is_some_and(|focus| !focus.selected.answers(D::READ)) {
             return Err(invalid_data());
         }
         let owner = Context::read(io, &self.host, self.port).await?;
@@ -129,32 +160,50 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         if self.focus.as_ref().is_some_and(|focus| !focus.owner.matches_context(&context)) {
             return Err(CollectionStop::SourceChanged.error());
         }
+        if let Some(CacheFocus { selected: CacheSelection::Statements(statements), .. }) = &self.focus
+            && statements.iter().any(|statement| statement.database_id != owner.database_id)
+        {
+            // This database would answer that it doesn't have the statement, and another one may have it.
+            return Err(invalid_data());
+        }
         admit(io, &owner).await?;
-        let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.statement)).await?;
-        self.observed = Some(ObservedCache { owner, layout, unread_counts: Vec::new() });
+        let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.selected)).await?;
+        self.observed = Some(ObservedCache { owner, layout, unread_counts: Vec::new(), goes_on: false });
         Ok(CacheHeader { read: D::READ, context })
     }
 
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
         let original = self.original()?;
         let Some(layout) = &original.layout else { return Ok(None) };
-        admit(io, &original.owner).await?;
-        let row_limit = self.budget.max_snapshot_rows as usize + 1;
-        Ok(Some(StreamQuery {
-            sql: self.recipe.query(layout),
-            parameters: self.recipe.parameters(layout, row_limit)?,
-            row_limit,
-        }))
+        let Some(query) = self.recipe.next(layout, self.budget.max_snapshot_rows as usize + 1)? else {
+            return Ok(None);
+        };
+        match admit(io, &original.owner).await {
+            // The rows that are already there stay, and the source says that they aren't all.
+            Err(error) if original.goes_on && is_pressure(&error) => Ok(None),
+            admitted => admitted.map(|()| Some(query)),
+        }
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CacheRow>> {
-        let ObservedCache { owner, layout, unread_counts } = self.observed.as_mut().ok_or_else(invalid_data)?;
+        let ObservedCache { owner, layout, unread_counts, .. } = self.observed.as_mut().ok_or_else(invalid_data)?;
         let layout = layout.as_mut().ok_or_else(invalid_data)?;
         D::AUTHORITY.check_rows(rows, owner)?;
         self.recipe.observe_batch(rows, layout)?;
         let target = owner.activity.database.clone().into();
         let partition = if self.focus.is_some() { SourcePartition::Target } else { owner.source_partition()? };
         let origin = || PlanInputOrigin::OriginalCapture { target: &target, partition: &partition };
-        decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))? {
+            if self.recipe.keep(&row, layout)? {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
+    }
+    fn advance(&mut self, time: StreamTime) -> bool {
+        let Some(ObservedCache { layout: Some(layout), goes_on, .. }) = &mut self.observed else { return false };
+        *goes_on = self.recipe.advance(layout, time, &self.budget);
+        *goes_on
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let original = self.original()?;
@@ -176,28 +225,31 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let source = D::READ.source().into();
-        let scope = if original.layout.is_none() {
-            SnapshotScope::NotApplicable { source }
-        } else {
-            SnapshotScope::Available {
+        let scope = match &original.layout {
+            None => SnapshotScope::NotApplicable { source },
+            Some(layout) => SnapshotScope::Available {
                 source,
-                complete: context.partition.is_qualified() && before.database_wide && after.database_wide,
-                error_code: None,
+                complete: context.partition.is_qualified()
+                    && before.database_wide
+                    && after.database_wide
+                    && self.recipe.is_whole(layout),
+                failure: None,
                 unread_counts: original.unread_counts.clone(),
-                part: None,
-            }
+                part: self.recipe.part(layout).map(SourcePart::Costliest),
+                unread_texts: None,
+            },
         };
         Ok(SnapshotRecheck {
             settings_context: None,
             unchanged: true,
             observed_until: context.observed_until.clone(),
-            execution: self.focus.as_ref().map(|_| Box::new(context)),
+            execution: (self.focus.is_some() || D::READ.records_role()).then(|| Box::new(context)),
             scopes: vec![scope],
         })
     }
 }
 
-/// A read of the plan cache, and the statement whose plan is wanted when it isn't all of them.
+/// A read of the plan cache, and the statements that are wanted when it isn't all of them.
 pub struct CacheRequest {
     pub read: CacheRead,
     pub focus: Option<CacheFocus>,
@@ -216,7 +268,8 @@ impl StreamRequest for CacheRequest {
         match read {
             CacheRead::StatementGrants => hold!(grants::Grants),
             CacheRead::Runtime => hold!(cached_runtime::CachedRuntime),
-            CacheRead::Definitions => hold!(cached_definitions::CachedDefinitions),
+            CacheRead::Definitions => hold!(cached_definitions::BY_RANK),
+            CacheRead::StatementDefinitions => hold!(cached_definitions::SELECTED),
             CacheRead::RetainedPlans => hold!(retained_definitions::RetainedPlans),
         }
     }

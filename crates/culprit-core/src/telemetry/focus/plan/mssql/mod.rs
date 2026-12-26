@@ -4,10 +4,11 @@ use super::{
     DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, PageWaitFocusPlan, Result, invalid,
 };
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, DiagnosticReport, MssqlDiagnosticFocus,
-    MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus,
-    TelemetryRecord,
+    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, EngineSignal, MssqlDiagnosticFocus,
+    MssqlDiagnosticSignal, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord,
 };
+use culprit_protocol::activity::RequestWork;
+use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
 use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
@@ -36,20 +37,15 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
-        if matches!(self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })) {
+        let Some(EngineSignal::Mssql(signal)) = self.signal.of_its_engine() else {
+            return Ok(DiagnosticFocusPlan::NotRequired);
+        };
+        if matches!(signal, MssqlDiagnosticSignal::PageWait { .. }) {
             return Ok(self
                 .plan_page_wait_focus(source, original, reference)?
-                .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus })));
+                .bind(|focus| DiagnosticFocus::own(MssqlDiagnosticFocus::PageWait { focus, waiters: None })));
         }
-        let (statement_identity, compilation) = match &self.signal {
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { statement_identity, .. }) => {
-                (statement_identity, false)
-            }
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { statement_identity, .. }) => {
-                (statement_identity, true)
-            }
-            _ => return Ok(DiagnosticFocusPlan::NotRequired),
-        };
+        let Some(about) = signal.question_about_request() else { return Ok(DiagnosticFocusPlan::NotRequired) };
         let focus = match self.original_request_focus(source, original, reference)? {
             Ok(focus) => focus,
             Err(part) => return Ok(part.into()),
@@ -60,14 +56,10 @@ impl DiagnosticEpisode {
         if original.scope != ActivityScopeBasis::RequestDatabase {
             return Ok(MissingIdentity::Database.into());
         }
-        if statement_identity.is_none() {
+        if original.work() == RequestWork::Unnamed {
             return Ok(MissingIdentity::Statement.into());
         }
-        let question = if compilation {
-            DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus: Box::new(focus) })
-        } else {
-            DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: Box::new(focus) })
-        };
+        let question = DiagnosticFocus::own(about(Box::new(focus)));
         if !question.matches_parent(source, original, reference) || !self.matches_focus(&question) {
             return Err(culprit_model::locate_error!(invalid()));
         }
@@ -86,7 +78,8 @@ impl DiagnosticEpisode {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let DiagnosticSignal::Mssql(signal @ MssqlDiagnosticSignal::PageWait { .. }) = &self.signal else {
+        let Some(EngineSignal::Mssql(signal @ MssqlDiagnosticSignal::PageWait { .. })) = self.signal.of_its_engine()
+        else {
             return Ok(PageWaitFocusPlan::NotRequired);
         };
         if !self.owes_primary_analysis() {
@@ -122,7 +115,18 @@ pub fn plan_page_task_holder_focus(
 ) -> Result<DiagnosticFocusPlan> {
     let page = original_page(page_source, record, reference)?;
     Ok(PageTaskHolderFocus::plan(page_source, page, reference, frame)?
-        .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })))
+        .bind(|focus| DiagnosticFocus::own(MssqlDiagnosticFocus::PageTaskHolders { focus })))
+}
+
+/// The incident of the same task, also when the login may not see its page and no question can be planned.
+pub(crate) fn page_task_signal(
+    page_source: &CollectionDescription,
+    record: &TelemetryRecord,
+    reference: &DiagnosticEvidenceRef,
+    frame: &ActivityFrameEvidence<'_>,
+) -> Result<Option<DiagnosticSignal>> {
+    let page = original_page(page_source, record, reference)?;
+    Ok(MssqlDiagnosticSignal::from_page(page_source, page, reference, frame)?.map(DiagnosticSignal::own))
 }
 
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every
@@ -141,7 +145,7 @@ pub fn plan_page_wait_writer_focus(
     }
 
     Ok(PageWaitWriterFocus::plan(page_source, page, reference, original, frame)?
-        .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus })))
+        .bind(|focus| DiagnosticFocus::own(MssqlDiagnosticFocus::PageWaitWriters { focus })))
 }
 
 impl DiagnosticEpisode {
@@ -161,7 +165,7 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &self.report else {
+        let Some(observation) = self.leads_on_from() else {
             return Ok(DiagnosticFocusPlan::NotRequired);
         };
         if observation != reference || !self.matches_page_wait_focus(original) {
@@ -182,40 +186,26 @@ impl DiagnosticEpisode {
         let integrity = || culprit_model::locate_error!(DeliveryProblem::Integrity.error());
         if self.signal.task_point().is_some() {
             let frame = original_activity.ok_or_else(integrity)?;
-            let DiagnosticFocusPlan::Ready(focus) = plan_page_task_holder_focus(source, record, reference, frame)?
-            else {
-                return Err(integrity());
-            };
-            if !self.matches_focus(&focus) || self.scope != frame.source().diagnostic_scope()? {
+            let own =
+                self.is_valid() && page_task_signal(source, record, reference, frame)?.as_ref() == Some(&self.signal);
+            if !own || self.scope != frame.source().diagnostic_scope()? {
                 return Err(integrity());
             }
-        } else if self.scope != source.diagnostic_scope()? {
+        } else if self.scope != source.scope_like(&self.scope)? {
             return Err(integrity());
         }
         Ok(())
     }
 
-    /// Classify any paired-evidence requirement needed to plan `selector` for this episode (`W9`).
-    pub fn paired_focus_requirement<'a>(
-        &'a self,
-        selector: &crate::telemetry::RecipeSelector,
-    ) -> Option<culprit_protocol::collector_diagnostics::PairedFocusRequirement<'a>> {
-        use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
+    /// Classify any paired-evidence requirement of an incident about a page (`W9`).
+    pub(in crate::telemetry::focus) fn page_focus_requirement(&self) -> Option<PairedFocusRequirement<'_>> {
         if let Some(point) = self.signal.task_point() {
             return Some(PairedFocusRequirement::PairedOriginal { primary: point.page, activity_parent: point.parent });
         }
-        if let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &self.report {
+        if let Some(observation) = self.leads_on_from() {
             return Some(PairedFocusRequirement::FocusedFollowup { observation });
         }
-        if selector.requires_original_population() {
-            return Some(PairedFocusRequirement::OriginalPopulation { activity_evidence: &self.first });
-        }
         None
-    }
-
-    /// Plan an original-population investigation from the authenticated trigger Activity frame (`W9`).
-    pub fn plan_original_population_focus(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
-        self.plan_page_wait_tasks_focus(frame)
     }
 
     /// Plan and verify a paired-original investigation from its primary observation and parent Activity frame (`W9`).

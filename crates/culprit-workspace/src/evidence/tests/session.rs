@@ -95,20 +95,23 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
     let used = calibration.completed_metrics().clone();
     assert!(used.queries > 1 && used.response_bytes >= 1024 && used.proof_bytes > 0);
     assert!(used.proof_bytes > captured.metrics().proof_bytes, "the action also pays authenticated metadata reads");
+    calibration.read(&fixture.request.range_id, &fixture.request.families).await.unwrap();
+    let twice = calibration.completed_metrics().clone();
+    assert!(twice.proof_bytes < used.proof_bytes * 2, "one action opens the manifest of a range only once");
     let largest_row = u64::from(fixture.largest_row_response_bytes);
     assert!(largest_row > 0);
     let original_history = fixture.objects.snapshot();
     for limit in ["queries", "responses", "proofs"] {
         let mut budget = fixture.request.budget;
         match limit {
-            "queries" => budget.max_queries = used.queries * 2 - 1,
+            "queries" => budget.max_queries = twice.queries - 1,
             "responses" => {
                 // Every first-read prefix plus a required row fits. Charging the actual response leaves less
                 // than the largest authenticated row bound, so the next read cannot receive a fresh allowance.
                 budget.max_bytes = used.response_bytes.checked_add(largest_row).unwrap() - 1;
                 budget.page_bytes = u64::from(budget.page_bytes).min(budget.max_bytes).try_into().unwrap();
             }
-            "proofs" => budget.max_proof_bytes = used.proof_bytes * 2 - 1,
+            "proofs" => budget.max_proof_bytes = twice.proof_bytes - 1,
             _ => unreachable!(),
         }
         let cancellation = CancellationToken::new();
@@ -282,7 +285,7 @@ async fn exact_original_reference_binding_keeps_native_position_and_rejects_chan
         if scope {
             changed.source_scope_id = culprit_model::plan::digest(b"another original scope");
         } else {
-            changed.manifest_sha256 = culprit_model::plan::digest(b"another original manifest");
+            changed.manifest_sha256 = culprit_model::plan::digest(b"another original manifest").into();
         }
         let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
         let error = session.read_reference(&changed, &fixture.request.families).await.unwrap_err();
@@ -363,7 +366,7 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
     let next = fixture.append_capture(source, rows, 100_001).await;
     let next_reference = culprit_protocol::DiagnosticCaptureRef {
         capture: next.manifest().capture.clone(),
-        manifest_sha256: next.manifest().capture_manifest_sha256.clone(),
+        manifest_sha256: next.manifest().capture_manifest_sha256.clone().into(),
         source_scope_id: next.manifest().source.captured_range().unwrap().scope_id,
     };
     fixture.objects.remove_range_index(&fixture.request.range_id);

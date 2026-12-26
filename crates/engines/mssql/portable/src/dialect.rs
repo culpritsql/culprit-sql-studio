@@ -269,41 +269,40 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES"],
-    redact_ddl_modifiers: &["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL", "XML", "PRIMARY"],
-    declares_parameters: Some(crate::parameter_list::declares_parameters),
+    redact_ddl_modifiers: &[
+        "OR ALTER",
+        "UNIQUE",
+        "CLUSTERED",
+        "NONCLUSTERED",
+        "COLUMNSTORE",
+        "SPATIAL",
+        "XML",
+        "PRIMARY",
+        "DATABASE SCOPED",
+        "EVENT",
+        "SERVER",
+    ],
+    redact_definition_kinds: &[
+        "PROCEDURE",
+        "PROC",
+        "FUNCTION",
+        "TRIGGER",
+        "DATABASE",
+        "SCHEMA",
+        "LOGIN",
+        "USER",
+        "ROLE",
+        "CREDENTIAL",
+        "ENDPOINT",
+        "SESSION",
+    ],
+    own_syntax: Some(&crate::calls::TransactSql),
     redact_explain_forms: &[],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[
-        &["CREATE", "LOGIN"],
-        &["CREATE", "USER"],
-        &["CREATE", "ROLE"],
-        &["CREATE", "DATABASE"],
-        &["CREATE", "CREDENTIAL"],
-        &["CREATE", "PROCEDURE"],
-        &["CREATE", "PROC"],
-        &["CREATE", "FUNCTION"],
-        &["CREATE", "TRIGGER"],
-        &["CREATE", "ENDPOINT"],
         &["CREATE", "EVENT"],
-        &["ALTER", "LOGIN"],
-        &["ALTER", "USER"],
-        &["ALTER", "ROLE"],
-        &["ALTER", "DATABASE"],
-        &["ALTER", "CREDENTIAL"],
-        &["ALTER", "PROCEDURE"],
-        &["ALTER", "PROC"],
-        &["ALTER", "FUNCTION"],
-        &["ALTER", "TRIGGER"],
+        &["ALTER", "DATABASE", "SCOPED", "CONFIGURATION"],
         &["ALTER", "SERVER"],
-        &["DROP", "LOGIN"],
-        &["DROP", "USER"],
-        &["DROP", "ROLE"],
-        &["DROP", "DATABASE"],
-        &["DROP", "CREDENTIAL"],
-        &["DROP", "PROCEDURE"],
-        &["DROP", "PROC"],
-        &["DROP", "FUNCTION"],
-        &["DROP", "TRIGGER"],
         &["CREATE"],
         &["ALTER"],
         &["DROP"],
@@ -515,7 +514,26 @@ fn classify_non_create(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> 
         name_end(tokens, 2).ok_or_else(invalid)?;
         return Ok(Some(MaintenanceKind::Statistics));
     }
+    if word(tokens, 0, "BACKUP") && (word(tokens, 1, "DATABASE") || word(tokens, 1, "LOG")) {
+        return Ok(Some(MaintenanceKind::Backup));
+    }
+    let checks = ["CHECKDB", "CHECKTABLE", "CHECKFILEGROUP", "CHECKALLOC", "CHECKCATALOG", "CHECKCONSTRAINTS"];
+    if word(tokens, 0, "DBCC") && checks.iter().any(|check| word(tokens, 1, check)) {
+        return Ok(Some(MaintenanceKind::IntegrityCheck));
+    }
     Ok(None)
+}
+
+/// The work that `sys.dm_exec_requests.command` names. It's there also when the text of the statement isn't.
+#[cfg(feature = "native-profile")]
+pub fn maintenance_command(command: &str) -> Option<MaintenanceKind> {
+    match command {
+        "BACKUP DATABASE" | "BACKUP LOG" => Some(MaintenanceKind::Backup),
+        "CREATE INDEX" => Some(MaintenanceKind::IndexCreate),
+        "UPDATE STATISTICS" => Some(MaintenanceKind::Statistics),
+        _ if command.starts_with("DBCC") && command.contains("CHECK") => Some(MaintenanceKind::IntegrityCheck),
+        _ => None,
+    }
 }
 
 /// Keywords that can only start a T-SQL statement: at the top level after the first word they begin a second one.
@@ -806,6 +824,159 @@ pub fn mssql_statistics_target_for_readings(readings: &[Vec<Token<'_>>]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn the_command_of_a_request_names_maintenance_and_no_other_work() {
+        use culprit_model::MaintenanceKind::*;
+        for (command, kind) in [
+            ("BACKUP DATABASE", Some(Backup)),
+            ("BACKUP LOG", Some(Backup)),
+            ("DBCC TABLE CHECK", Some(IntegrityCheck)),
+            ("CREATE INDEX", Some(IndexCreate)),
+            ("UPDATE STATISTICS", Some(Statistics)),
+            ("DBCC", None),
+            ("RESTORE DATABASE", None),
+            ("UPDATE", None),
+            ("SELECT", None),
+        ] {
+            assert_eq!(super::maintenance_command(command), kind, "{command}");
+        }
+    }
+
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn a_backup_and_a_check_are_named_by_both_of_their_words() {
+        use culprit_model::MaintenanceKind::*;
+        for (sql, kind) in [
+            ("BACKUP DATABASE shop TO DISK = 'shop.bak'", Some(Backup)),
+            ("BACKUP LOG shop TO DISK = 'shop.trn'", Some(Backup)),
+            ("BACKUP CERTIFICATE shop_cert TO FILE = 'shop.cer'", None),
+            ("DROP DATABASE shop", None),
+            ("DBCC CHECKDB (shop)", Some(IntegrityCheck)),
+            ("DBCC CHECKCONSTRAINTS (orders)", Some(IntegrityCheck)),
+            ("DBCC FREEPROCCACHE", None),
+        ] {
+            let named = culprit_model::sql::maintenance_statement_for_grammar(sql, &GRAMMAR).unwrap();
+            assert_eq!(named, kind, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_body() {
+        for (sql, shown) in [
+            ("ALTER PROCEDURE dbo.PlaceOrder AS SELECT 'secret'", "ALTER PROCEDURE dbo.PlaceOrder …"),
+            ("CREATE PROC PlaceOrder @who nvarchar(9) = 'secret' AS RETURN 7", "CREATE PROC PlaceOrder …"),
+            (
+                "CREATE OR ALTER PROCEDURE [dbo].[Place Order] @who int = 7 AS SELECT 'secret'",
+                "CREATE OR ALTER PROCEDURE [dbo].[Place Order] …",
+            ),
+            (
+                r#"ALTER FUNCTION "dbo"."Total" (@id int = 7) RETURNS int AS BEGIN RETURN 7 END"#,
+                r#"ALTER FUNCTION "dbo"."Total" …"#,
+            ),
+            (
+                "CREATE TRIGGER dbo.audit ON dbo.orders AFTER INSERT AS SELECT 'secret'",
+                "CREATE TRIGGER dbo.audit ON dbo.orders …",
+            ),
+            (
+                "CREATE OR ALTER VIEW dbo.open_orders AS SELECT id FROM dbo.orders WHERE state = 'secret'",
+                "CREATE OR ALTER VIEW dbo.open_orders AS SELECT id FROM dbo.orders WHERE state = '?'",
+            ),
+            (
+                "ALTER VIEW open_orders AS SELECT id FROM dbo.orders WHERE id = 7",
+                "ALTER VIEW open_orders AS SELECT id FROM dbo.orders WHERE id = ?",
+            ),
+            // A text can be cut in the middle of a value or of a name.
+            ("CREATE PROCEDURE dbo.PlaceOrder @who varchar(9) = 'secr", "CREATE PROCEDURE dbo.PlaceOrder …"),
+            ("ALTER PROCEDURE dbo.[Place Or", "ALTER PROCEDURE …"),
+            (
+                "ALTER PROCEDURE /* secret */ dbo.PlaceOrder /* secret */ @id int = 7 AS SELECT 7",
+                "ALTER PROCEDURE /* … */ dbo.PlaceOrder …",
+            ),
+            ("DROP PROCEDURE IF EXISTS dbo.a, [b c]", "DROP PROCEDURE IF EXISTS dbo.a, [b c]"),
+            (
+                "DROP TRIGGER audit ON DATABASE\nDROP FUNCTION dbo.f",
+                "DROP TRIGGER audit ON DATABASE\nDROP FUNCTION dbo.f",
+            ),
+            ("DROP VIEW dbo.open_orders", "DROP VIEW dbo.open_orders"),
+            ("CREATE DATABASE [Shop]", "CREATE DATABASE [Shop]"),
+            ("ALTER DATABASE shop SET RECOVERY SIMPLE", "ALTER DATABASE shop …"),
+            ("ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP = 7", "ALTER DATABASE SCOPED CONFIGURATION …"),
+            ("CREATE LOGIN ada WITH PASSWORD = 'secret'", "CREATE LOGIN ada …"),
+            ("CREATE USER [ada@corp] FOR LOGIN ada", "CREATE USER [ada@corp] …"),
+            ("ALTER ROLE db_owner ADD MEMBER ada", "ALTER ROLE db_owner …"),
+            ("CREATE SERVER ROLE auditors", "CREATE SERVER ROLE auditors"),
+            ("CREATE SCHEMA sales AUTHORIZATION ada", "CREATE SCHEMA sales …"),
+            (
+                "CREATE DATABASE SCOPED CREDENTIAL store WITH IDENTITY = 'ada', SECRET = 'secret'",
+                "CREATE DATABASE SCOPED CREDENTIAL store …",
+            ),
+            ("ALTER CREDENTIAL store WITH IDENTITY = 'ada', SECRET = 'secret'", "ALTER CREDENTIAL store …"),
+            ("CREATE ENDPOINT mirror STATE = STARTED AS TCP (LISTENER_PORT = 7022)", "CREATE ENDPOINT mirror …"),
+            ("ALTER EVENT SESSION waits ON SERVER STATE = START", "ALTER EVENT SESSION waits …"),
+            ("DROP LOGIN ada", "DROP LOGIN ada"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
+
+    /// Temporary tables are often called `#open` or `#update`.
+    #[test]
+    fn a_word_after_a_hash_or_an_at_sign_is_a_name_and_never_a_keyword() {
+        let shown = |sql: &str| culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+        for word in ["open", "close", "update", "delete", "exec", "work"] {
+            for name in [format!("#{word}"), format!("##{word}")] {
+                for (before, after) in [
+                    (
+                        "INSERT INTO NAME SELECT c FROM t WHERE n = 'Ada'",
+                        "INSERT INTO NAME SELECT c FROM t WHERE n = '?'",
+                    ),
+                    ("DROP TABLE IF EXISTS NAME; SELECT 4711", "DROP TABLE IF EXISTS NAME; SELECT ?"),
+                    ("SELECT n\nFROM\n    NAME o\nWHERE n = 'Ada'", "SELECT n\nFROM\n    NAME o\nWHERE n = '?'"),
+                    ("EXEC NAME 4711", "EXEC NAME ?"),
+                ] {
+                    let expected = after.replace("NAME", &name);
+                    assert_eq!(shown(&before.replace("NAME", &name)), expected);
+                    assert_eq!(shown(&expected), expected);
+                }
+                assert!(GRAMMAR.is_regular_identifier(&name));
+            }
+            let variable = format!("SELECT @{word} = n FROM t WHERE n = ");
+            assert_eq!(shown(&format!("{variable}'Ada'")), format!("{variable}'?'"));
+        }
+        assert_eq!(shown("SELECT n\n# Ada\nFROM t"), "SELECT n\n# …\nFROM t", "a hash alone begins no name");
+        assert!(!shown("SELECT n FROM t WHERE n = #4711").contains("4711"), "a number is a value");
+    }
+
+    /// A read of `#update` was refused as a second statement.
+    #[test]
+    fn a_temporary_table_named_like_a_statement_starts_none() {
+        let single = |sql: &str| culprit_model::sql::single_statement_for_grammar(sql, &GRAMMAR).is_ok();
+        for word in MSSQL_STATEMENTS {
+            for name in [format!("#{word}"), format!("##{}", word.to_lowercase())] {
+                assert!(single(&format!("SELECT o.id FROM {name} o WHERE o.id = 1")), "{name}");
+                assert!(!single(&format!("SELECT o.id FROM {name} o EXEC refresh_stock")), "{name}");
+            }
+        }
+        assert!(!single("SELECT o.id FROM # OPEN stock"), "a hash alone begins no name");
+    }
+
+    #[test]
+    fn a_primary_key_without_a_name_is_known_by_the_one_the_server_made_up() {
+        for (name, generated) in [
+            ("PK__events__3213E83FAE835E88", true),
+            ("PK__events__3213E83F", true),
+            ("PK__events__3213E83", false),
+            ("PK__events__archived2025", false),
+            ("ix__events__3213E83F", false),
+            ("PK_events", false),
+        ] {
+            assert_eq!(Mssql.is_generated_primary_key_name(name), generated, "{name}");
+        }
+    }
 
     #[test]
     fn only_a_lowercase_self_copy_has_the_internal_index_build_shape() {

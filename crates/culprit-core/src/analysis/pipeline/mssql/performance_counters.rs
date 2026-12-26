@@ -11,7 +11,10 @@ pub(crate) fn explain(
         Ok(report) => report,
         Err(_) => {
             let reason = culprit_model::message!("view.performance_counters.invalid");
-            snapshot.record_unavailable_evidence(crate::source_id::PERFORMANCE_COUNTERS, reason.clone());
+            snapshot.record_unavailable_evidence(
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                reason.clone(),
+            );
             Some(unavailable(PerformanceCounterPopulation::SharedServer, &reason))
         }
     };

@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "provider.mysql.change.unknown.settings": "c618b101abd96925bbfa5a57e5108d7e0db911453025ae04d0171bbcf6447214",
+      "provider.mysql.change.unknown.statements": "b46b2dd8051bba01e8e9ea2c19311fbe744e1a20d095a4f220ba20142e32912e",
       "provider.mysql.change.unread.routines": "132b07d666e4ad6561e3563f9e62e040d84e2b7866ceda2741485320ff520fd7",
       "provider.mysql.change.unread.settings": "ebed6f6de67a2fb561aefad8a4d08fb539910c8aa9284d7282a1bd4baa77877f",
       "provider.mysql.change.unread.triggers": "de200f66f3b1b19163323b5729e02617fa268ee93218011adb54ad4663ebc77b",
@@ -13,6 +15,8 @@
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f"
     }
   },
+  "provider.mysql.change.unknown.settings": "Не удалось определить, задал ли кто-то {settings} для всего сервера и когда",
+  "provider.mysql.change.unknown.statements": "MySQL хранит для каждого параметра только одну дату, и её меняет также сеанс, который задаёт лишь собственное значение. {why, select, since {Статистика инструкций позволила бы их различить, но она не охватывает это время: она отключена, была сброшена или сервер перезапускался.} full {Статистика инструкций позволила бы их различить, но она заполнена и не принимает новые инструкции.} program {Статистика инструкций позволила бы их различить, но в неё не попадает то, что выполняет процедура или EXECUTE, а что-то из этого с тех пор выполнялось.} failed {Статистика инструкций позволила бы их различить, но инструкция, которая задала значение, хотя бы раз завершилась ошибкой, а какое выполнение было последним, из статистики не видно.} other {Статистика инструкций позволила бы их различить, но инструкций слишком много, чтобы прочитать все.}}",
   "provider.mysql.change.unread.routines": "Не удалось прочитать, какие процедуры и функции были созданы или изменены",
   "provider.mysql.change.unread.settings": "Не удалось прочитать, когда параметры сервера были заданы в последний раз",
   "provider.mysql.change.unread.triggers": "Не удалось прочитать, какие триггеры были созданы",

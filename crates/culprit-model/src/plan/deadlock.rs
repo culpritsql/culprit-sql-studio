@@ -9,7 +9,7 @@ use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
 use crate::redact::public;
-use crate::{LocalizedText, MeasurementScope, catalog_key, hide_secrets, key, t};
+use crate::{LocalizedText, MeasurementScope, SharedResourceIdentity, catalog_key, hide_secrets, key, t};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -96,6 +96,17 @@ impl DeadlockGroup {
     pub fn contains(&self, graph: &Deadlock) -> bool {
         self.pattern == graph.pattern && self.objects == graph.objects
     }
+
+    /// Names the objects as the shared copy of its graphs does, so that the group still finds them there.
+    pub fn share(&mut self, grammar: &crate::dialect::GrammarProfile) {
+        self.objects = shared_objects(&self.objects, grammar);
+    }
+}
+
+/// The names stay. Text that isn't a name could be anything, so it goes.
+fn shared_objects(objects: &[String], grammar: &crate::dialect::GrammarProfile) -> Vec<String> {
+    let names = objects.iter().filter_map(|object| crate::plan::redact::sanitize_deadlock_identifier(object, grammar));
+    names.collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 impl DeadlockPattern {
@@ -508,9 +519,15 @@ impl DeadlockReport {
         }
     }
 
+    /// Whether the report covers what somebody judges by it: this whole server, or one database if there is none. The
+    /// deadlocks of a server aren't those of one database, and those of a database say nothing about its server.
+    pub fn is_about(&self, whole_server: Option<&SharedResourceIdentity>) -> bool {
+        self.scope == Some(whole_server.map_or(MeasurementScope::Database, |_| MeasurementScope::Server))
+    }
+
     /// Only a database-scoped source can establish counts and findings for the snapshot's current database.
     pub fn has_database_scope(&self) -> bool {
-        self.scope == Some(MeasurementScope::Database)
+        self.is_about(None)
     }
 }
 
@@ -615,7 +632,7 @@ fn fnv(text: &str) -> u64 {
 /// Presentation facts selected by the owner at the deadlock boundary.
 pub struct DeadlockPolicy {
     pub owner: Option<crate::EngineId>,
-    pub key_lookup_uses_rcsi: bool,
+    pub key_lookup_avoided_by_row_versions: bool,
     pub write_lock_hint_sql: Option<crate::AdviceFragment>,
     pub rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>,
     pub retry_detail: Option<Message>,
@@ -1020,12 +1037,7 @@ fn redact_deadlock_body(
     hide_secrets([source]);
     *at = at.take().filter(|at| disclosure::is_timestamp(at));
     redact_participants(processes, resources, grammar);
-    *objects = objects
-        .iter()
-        .filter_map(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    *objects = shared_objects(objects, grammar);
 
     let redaction = MessageRedaction::after_redacting(processes, plan, grammar);
     redact_recorded_prose(headline, headline_recipe, MessageSlot::Headline, &redaction);

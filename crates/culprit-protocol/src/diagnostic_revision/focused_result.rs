@@ -1,50 +1,55 @@
-//! A focused explanation can change only disposition, report and qualified recovery.
-//! In particular, it cannot rewrite the original symptom, peak, native clocks or other owed questions.
-use crate::{
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    DiagnosticRecoveryProof, collector_fleet::DiagnosticAnalysisIssue,
-};
+//! A focused explanation can change only disposition and report. It cannot rewrite the original symptom, peak, native
+//! clocks or other owed questions, and it says nothing about whether the trouble goes on. The polls do.
+use super::kept_answers::{NewAnswer, keep};
+use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_model::identity::FocusedRequestBinding;
 
-enum Participant {
-    Unchanged,
-    Uncertain,
-    Gone(Box<DiagnosticEvidenceRef>),
-}
-
+#[derive(Debug, PartialEq)]
 pub struct FocusResult<Report> {
     analysis: DiagnosticAnalysisStatus,
     issue: Option<DiagnosticAnalysisIssue>,
     report: Option<Report>,
-    participant: Participant,
+    /// The report lacks something that the server can show at another time.
+    has_gaps: bool,
+    answer: Option<NewAnswer>,
 }
 
 impl<Report> FocusResult<Report> {
+    fn new(analysis: DiagnosticAnalysisStatus, issue: Option<DiagnosticAnalysisIssue>, report: Option<Report>) -> Self {
+        Self { analysis, issue, report, has_gaps: false, answer: None }
+    }
+
+    /// What the same capture says about the sessions that the question named.
+    pub fn with_answer(self, answer: NewAnswer) -> Self {
+        Self { answer: Some(answer), ..self }
+    }
+
+    /// A report with gaps doesn't take the place of an earlier one.
+    pub fn with_gaps(self) -> Self {
+        Self { has_gaps: true, ..self }
+    }
+
+    /// An engine answers with a report of its own. The incident keeps it as one of all engines' reports.
+    pub fn map<Shared>(self, shared: impl FnOnce(Report) -> Shared) -> FocusResult<Shared> {
+        let Self { analysis, issue, report, has_gaps, answer } = self;
+        FocusResult { analysis, issue, report: report.map(shared), has_gaps, answer }
+    }
+
     pub fn analyzed(report: Report) -> Self {
-        Self {
-            analysis: DiagnosticAnalysisStatus::Analyzed,
-            issue: None,
-            report: Some(report),
-            participant: Participant::Unchanged,
-        }
+        Self::new(DiagnosticAnalysisStatus::Analyzed, None, Some(report))
+    }
+
+    /// The answer is all that was asked for. It says more about those whom the poll saw, and has no report of its own.
+    pub fn answered(answer: NewAnswer) -> Self {
+        Self::new(DiagnosticAnalysisStatus::Recorded, None, None).with_answer(answer)
     }
 
     pub fn partial(report: Option<Report>, issue: DiagnosticAnalysisIssue) -> Self {
-        Self {
-            analysis: DiagnosticAnalysisStatus::Partial,
-            issue: Some(issue),
-            report,
-            participant: Participant::Unchanged,
-        }
+        Self::new(DiagnosticAnalysisStatus::Partial, Some(issue), report)
     }
 
     pub fn unresolved(report: Option<Report>, issue: DiagnosticAnalysisIssue) -> Self {
-        Self {
-            analysis: DiagnosticAnalysisStatus::Unresolved,
-            issue: Some(issue),
-            report,
-            participant: Participant::Unchanged,
-        }
+        Self::new(DiagnosticAnalysisStatus::Unresolved, Some(issue), report)
     }
 
     /// Missing detail at a later guard never establishes recovery from an earlier symptom.
@@ -58,38 +63,25 @@ impl<Report> FocusResult<Report> {
         Self::partial(None, issue)
     }
 
-    pub fn uncertain_participant(mut self) -> Self {
-        self.participant = Participant::Uncertain;
-        self
-    }
-
-    pub fn participant_gone(mut self, parent: &DiagnosticEvidenceRef) -> Self {
-        self.participant = Participant::Gone(Box::new(parent.clone()));
-        self
-    }
-
     pub(super) fn install<Source, Signal, Stored: From<Report>, Stages>(
         self,
         state: &mut super::EpisodeHistory<Source, Signal, Stored, Stages>,
-        input: &DiagnosticCaptureRef,
     ) {
         state.analysis = self.analysis;
         state.issue = self.issue;
-        if let Some(report) = self.report {
+        let is_late = state.issue.as_ref().is_some_and(DiagnosticAnalysisIssue::is_not_in_time);
+        if let Some(report) = self.report
+            && !(self.has_gaps && state.report.is_some())
+        {
             state.report = Some(report.into());
         }
-        // An earlier native recovery and its first receipt remain immutable during historical analysis.
-        if state.lifecycle == DiagnosticLifecycle::Resolved {
-            return;
+        if let Some(answer) = self.answer {
+            keep(&mut state.answers, answer);
         }
-        match self.participant {
-            Participant::Unchanged => {}
-            Participant::Uncertain => state.lifecycle = DiagnosticLifecycle::Uncertain,
-            Participant::Gone(parent) => {
-                state.lifecycle = DiagnosticLifecycle::Resolved;
-                state.recovery =
-                    Some(DiagnosticRecoveryProof::FocusedParticipantGone { capture: input.clone(), parent });
-            }
+        // Another try wouldn't find it either once the wait is over.
+        let gone = is_late || matches!(state.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+        if gone && state.lifecycle.has_ended() && !state.brought_something() {
+            state.analysis = DiagnosticAnalysisStatus::Unresolved;
         }
     }
 }

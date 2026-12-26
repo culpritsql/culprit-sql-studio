@@ -1,16 +1,24 @@
 //! The native follow-up question and the typed witness it publishes.
-use crate::metadata_locks::queue::{MetadataQueueCandidate, valid_projection};
+use crate::{
+    capture_dataset::MysqlCaptureDataset,
+    facts::MysqlFact,
+    metadata_locks::queue::{MetadataQueueCandidate, valid_projection},
+};
 use culprit_model::{ActivityKey, NativeIdentity, SourceState, i18n::Message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
-use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, ReadSource, SnapshotReceipts};
+use culprit_protocol::own_datasets::OwnQuestions;
+use culprit_protocol::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotReceipts};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
-    NativeRecordIdentity, TelemetryStream,
+    CollectionStop, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS,
+    NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
+
+mod followups;
+pub use followups::MetadataLockScope;
 
 pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";
 
@@ -21,20 +29,28 @@ pub enum MysqlQuestion {
     MetadataLockContext,
 }
 
-impl MysqlQuestion {
-    pub const ALL: &[Self] = &[Self::MetadataLockContext];
+impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
+    const QUESTIONS: &'static [MysqlQuestion] = &[MysqlQuestion::MetadataLockContext];
 
-    pub const fn policy(self) -> ReadPolicy {
-        match self {
-            Self::MetadataLockContext => ReadPolicy {
+    fn definition(question: MysqlQuestion) -> QuestionDefinition<DatasetFields<MysqlCaptureDataset>> {
+        match question {
+            MysqlQuestion::MetadataLockContext => QuestionDefinition::Activity(ReadPolicy {
                 order: 9,
                 authority: ReadAuthority::Local,
                 source: ReadSource::Selected(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
                 needs_live_episode: true,
                 prompt: None,
                 missing_right: None,
-            },
+            }),
         }
+    }
+
+    fn admit_before(_: MysqlQuestion) -> Option<MysqlQuestion> {
+        None
+    }
+
+    fn history_reuse(_: MysqlQuestion) -> Option<(Message, [Message; 2])> {
+        None
     }
 }
 
@@ -66,6 +82,13 @@ pub struct MetadataLockContextAnswer<Evidence> {
     /// Whole authenticated selected Activity cohort, including zero rows for an ended original.
     pub observations: Vec<DiagnosticEvidenceRef>,
     pub evidence: Evidence,
+}
+
+impl<Evidence> culprit_protocol::source_read::SeenWork for MetadataLockContextAnswer<Evidence> {
+    /// It is about the locks of one session.
+    fn saw_work_at(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
@@ -139,12 +162,6 @@ impl<Evidence> MysqlAnswer<Evidence> {
     pub fn metadata_lock(&self) -> &MetadataLockContextAnswer<Evidence> {
         match self {
             Self::MetadataLockContext(answer) => answer,
-        }
-    }
-
-    pub fn history_reason(&self) -> Message {
-        match self {
-            Self::MetadataLockContext(_) => crate::incident_history::metadata_lock_context(),
         }
     }
 }

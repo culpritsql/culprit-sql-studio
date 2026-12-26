@@ -1,7 +1,7 @@
 //! Normal three-baseline enrollment, immutable original and actual queued ConfigCheck/Gold on the owned fixture.
 
 use super::*;
-use culprit_model::derived_diagnosis::DerivedGuidance;
+use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedGuidance};
 use culprit_protocol::{CollectionStatus, OutboxLimits, SourcePartition, derived_diagnosis::DerivedFindingScope};
 const EXPECTED_ENV: &str = "CULPRIT_NATIVE_MYSQL_SETTINGS_EXPECTED_SLOW_QUERY_LOG";
 #[tokio::test]
@@ -100,7 +100,10 @@ async fn prove(fixture: &mut BlockingFixture) {
         assert_eq!(finding.finding.title, culprit_model::t!("check.config.slow_query_log.title"));
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
-        assert!(finding.query.is_none() && finding.cause.is_none());
+        // Nobody is slowed by a log that is off, so the setting is a suggestion and not the cause of anything.
+        assert_eq!(finding.finding.confidence, culprit_model::finding::Confidence::Medium);
+        assert_eq!(finding.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(finding.case.participants.is_empty());
         assert!(finding.inputs.iter().any(|reference| reference.capture_ref() == original.original));
     }
     let mut assessed = false;

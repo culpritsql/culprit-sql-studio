@@ -5,7 +5,7 @@ mod reads;
 
 use super::{
     AcquisitionPolicy, ActivityScope, BlockingReceipt, CollectionSource, ReadScope, RequestReceipt, SampleScope,
-    SnapshotProof, SourceObservation,
+    ScopeProof, SnapshotProof, SourceObservation,
 };
 use crate::{
     ActivityCaptureHeader, CollectionRequestFields, CollectionSubject, CollectionTarget, FocusedSnapshotHeader,
@@ -14,7 +14,7 @@ use crate::{
         ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint,
         RequestSession, SnapshotSelectionFocus,
     },
-    collection_selection::{CollectionSelection, SelectionTarget, SnapshotAdmission, SnapshotInput},
+    collection_selection::{CollectionSelection, Selected, SelectionTarget, SnapshotAdmission, SnapshotInput},
     connection_control::{COLLECTOR_CONNECTION_SOURCE, CollectorConnectionDescription},
     request_work::{FocusedRequestResult, RequestCapture},
 };
@@ -64,8 +64,7 @@ impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
 }
 
 impl ActivitySnapshotDescription {
-    /// A collector may read one extra row to establish that it stopped at the limit.
-    /// The extra row is never part of the observed population.
+    /// The server can have more rows than a read may take. The read then has to say that it stopped at its limit.
     pub fn matches_census(&self, source: &impl super::CollectionSource, budget: &CollectionBudget) -> Result<()> {
         if !self.is_valid() {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_snapshot_valid"));
@@ -76,9 +75,8 @@ impl ActivitySnapshotDescription {
         if self.observations > budget.max_snapshot_rows {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_observation_limit"));
         }
-        let stopped_at_limit = self.native_rows == budget.max_snapshot_rows.saturating_add(1)
-            && self.coverage.state == SourceState::Partial
-            && self.coverage.stopped == Some(CollectionStop::RowLimit);
+        let stopped_at_limit =
+            self.coverage.state == SourceState::Partial && self.coverage.stopped == Some(CollectionStop::RowLimit);
         if self.native_rows > budget.max_snapshot_rows && !stopped_at_limit {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_native_row_limit"));
         }
@@ -165,16 +163,15 @@ where
 {
     /// Admit the actual recorded observation before comparing the selected family,
     /// its row budget and any additional owner-specific authority.
-    pub fn matches_request<Focus, Shared>(
-        source: &Fact::Source,
+    pub fn matches_request<Source, Focus, Shared>(
+        source: &Source,
         request: &SelectedRequest<D, RequestPoint<N, L>, Fact, Focus, SourceReadExecutionScope<Shared>>,
     ) -> Result<()>
     where
         D: SnapshotAdmission<RequestPoint<N, L>>,
-        Fact: SelectionTarget<RequestPoint<N, L>, Dataset = D>
-            + SnapshotProof<DatasetFields<D>, Row = RequestPoint<N, L>>,
+        Fact: SelectionTarget<D, RequestPoint<N, L>> + ScopeProof<DatasetFields<D>, Source, RequestPoint<N, L>>,
         Fact::Question: ReadQuestion<SharedAuthority = Shared>,
-        Fact::Source: RequestCapture<D, RequestPoint<N, L>, Observation = Self>,
+        Source: RequestCapture<D, RequestPoint<N, L>, Observation = Self>,
         Focus: SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
         Shared: SharedReadAuthority,
         RequestPoint<N, L>: PartialEq,
@@ -187,11 +184,12 @@ where
         match (observation, &request.selection) {
             (
                 Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. },
-                CollectionSelection::Activity { focus: Some(_) },
+                CollectionSelection::Activity { focus: Some(_), .. },
             ) => Self::matches_focused_blocking(source, request),
-            (Self::Activity { snapshot, header: None, scope: None }, CollectionSelection::Activity { focus: None }) => {
-                snapshot.matches_census(source, &request.budget)
-            }
+            (
+                Self::Activity { snapshot, header: None, scope: None },
+                CollectionSelection::Activity { focus: None, .. },
+            ) => snapshot.matches_census(source, &request.budget),
             (Self::CollectorConnection(_), CollectionSelection::CollectorConnection { attempt }) => {
                 Self::matches_connection_attempt(source, attempt)
             }
@@ -207,7 +205,7 @@ where
                     CollectionSelection::Snapshot { dataset, input }
                         if *dataset == snapshot.dataset
                             && snapshot.records <= request.budget.max_snapshot_rows
-                            && scope.matches_selection_scope(source, snapshot, &request.subject, input.as_ref())
+                            && scope.matches_selection_scope(source, snapshot, &request.subject, Selected::by(input.as_ref()))
                 );
                 if !accepted {
                     return Err(locate_error!(invalid_page(), "telemetry.request.scoped_snapshot_matches"));
@@ -305,7 +303,9 @@ where
         }
         if !matches!(
             &request.selection,
-            CollectionSelection::Activity { focus: Some(focus) } if focus.as_ref() == &result.focus
+            CollectionSelection::Activity { focus: Some(focus), chain }
+                if focus.as_ref() == &result.focus
+                    && focus.is_answered_by(chain, &result.chain)
         ) {
             return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_focus_matches"));
         }

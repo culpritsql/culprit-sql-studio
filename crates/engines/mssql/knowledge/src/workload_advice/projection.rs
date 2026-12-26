@@ -1,8 +1,11 @@
 use super::{
     ForcedPlan, QueryHint, TuningAdvice, TuningRecommendation,
-    capture::{TUNING, TuningRead, TuningRow, TuningRows},
+    capture::{TUNING, TuningEvidence, TuningRead, TuningRow, TuningRows},
 };
-use culprit_model::{Coverage, plan::DefinitionPayload};
+use culprit_model::{
+    Coverage, Result, SourceOutcome, SourceState, StateSourceCoverage, coverage::read_outcome, message,
+    plan::DefinitionPayload,
+};
 use culprit_protocol::SourceShutdown;
 impl TuningRead {
     pub fn finish(
@@ -62,6 +65,51 @@ impl TuningRead {
         }
         (successful > 0 || failed == 0).then_some(advice)
     }
+}
+
+impl TuningAdvice {
+    /// The advice of a saved capture, with what each of its reads could see. A plan forced or a hint set in a Query
+    /// Store that is off changes nothing, so without its state (`query_store_readable`) both are left out.
+    pub fn from_saved(
+        sources: &[StateSourceCoverage],
+        rows: &[TuningEvidence<'_>],
+        complete: bool,
+        query_store_readable: Option<bool>,
+    ) -> Result<(Option<Self>, Vec<SourceOutcome>)> {
+        let mut outcomes = Vec::new();
+        for read in sources {
+            let own = rows.iter().filter(|row| row.reader().source().name == read.source);
+            let mut outcome = read_outcome(read, own.clone().count(), complete)?;
+            if query_store_readable.is_none() && own.clone().any(|row| of_query_store(*row)) {
+                outcome.state = SourceState::Partial;
+                outcome.reason = Some(message!("provider.mssql.tuning.partial").into());
+            }
+            outcomes.push(outcome);
+        }
+        let read = |state: &SourceState| !matches!(state, SourceState::Unavailable | SourceState::NotApplicable);
+        let advised = outcomes.iter().any(|outcome| read(&outcome.state)).then(|| {
+            let mut scopes = rows.iter().filter_map(|row| row.plan_scope());
+            let plan_scope = scopes.next().filter(|first| scopes.all(|scope| scope == *first));
+            let mut advice = Self { plan_scope: plan_scope.cloned().unwrap_or_default(), ..Default::default() };
+            for row in rows.iter().filter(|row| query_store_readable == Some(true) || !of_query_store(**row)) {
+                row.to_row().append_to(&mut advice);
+            }
+            advice
+        });
+        let whole = |state: &SourceState| !matches!(state, SourceState::Unavailable | SourceState::Partial);
+        let gap = !outcomes.iter().all(|outcome| whole(&outcome.state));
+        let mut whole = read_outcome(&StateSourceCoverage::collected(TUNING.name.into(), 0), 0, true)?;
+        if gap {
+            whole.state = SourceState::Partial;
+            whole.reason = Some(message!("provider.mssql.tuning.partial").into());
+        }
+        outcomes.push(whole);
+        Ok((advised, outcomes))
+    }
+}
+
+fn of_query_store(row: TuningEvidence<'_>) -> bool {
+    matches!(row, TuningEvidence::ForcedPlan(_) | TuningEvidence::Hint(_))
 }
 
 impl TuningRow {

@@ -102,6 +102,7 @@ impl Fixture {
             resolution: PageWaitResolution::Unavailable,
             target: None,
             index_operations: None,
+            read_once: None,
         };
         assert!(original.is_valid());
         assert!(page.is_valid());
@@ -359,6 +360,7 @@ fn focused_result_must_name_the_same_original_receipt_and_cannot_precede_it() {
                 source: FocusSourceState::Matched,
                 request: PageWaitRequestState::SameStatement,
                 wait: PageWaitRelation::OriginalObserved,
+                waiters: None,
             }),
         }),
     );
@@ -374,7 +376,7 @@ fn focused_result_must_name_the_same_original_receipt_and_cannot_precede_it() {
     else {
         unreachable!()
     };
-    result.focus.participant_mut().parent.manifest_sha256 = digest(b"another original receipt");
+    result.focus.participant_mut().parent.manifest_sha256 = digest(b"another original receipt").into();
     assert!(page_wait_blocking_participation(&source, &fixture.page, &fixture.original, &frame).is_err());
     fixture.page.observed_from = "2026-11-13T09:59:59Z".into();
     fixture.page.observed_until = "2026-11-13T10:00:00Z".into();
@@ -501,7 +503,7 @@ fn partial_original_frame_missing_waiter_keeps_page_evidence_without_borrowing_f
     assert!(fixture.explain_rows(&wrong_source, &fixture.rows[1..], &wrong_refs[1..], false).is_err());
     let mut wrong_refs = fixture.references.clone();
     for reference in &mut wrong_refs {
-        reference.manifest_sha256 = digest(b"another capture manifest");
+        reference.manifest_sha256 = digest(b"another capture manifest").into();
     }
     assert!(fixture.explain_rows(&fixture.source, &fixture.rows[1..], &wrong_refs[1..], false).is_err());
 }
@@ -653,7 +655,7 @@ fn a_focused_wait_cannot_replace_the_task_captures_declared_activity_receipt() {
     else {
         unreachable!()
     };
-    original.manifest_sha256 = digest(b"other activity frame");
+    original.manifest_sha256 = digest(b"other activity frame").into();
     assert!(original.is_valid());
     assert!(PageWaitActivityEvidence::Tasks { source: &source, frame: &frame }.validate().is_err());
     assert!(validate(&source).is_err());
@@ -699,7 +701,7 @@ fn task_original_frame_requires_the_declared_capture_scope_owner_role_and_ordere
         };
         match field {
             "capture" => original_activity.as_mut().unwrap().capture.observation_id.push_str("-foreign"),
-            "manifest" => original_activity.as_mut().unwrap().manifest_sha256 = digest(b"foreign manifest"),
+            "manifest" => original_activity.as_mut().unwrap().manifest_sha256 = digest(b"foreign manifest").into(),
             "scope" => original_activity.as_mut().unwrap().source_scope_id = digest(b"foreign scope"),
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut changed.partition else {

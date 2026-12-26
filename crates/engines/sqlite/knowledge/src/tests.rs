@@ -8,9 +8,12 @@ use culprit_protocol::{
 };
 
 use crate::{
-    ID, catalog, checks,
+    ID, catalog,
+    catalog_section::CatalogRecord,
+    checks,
     file::{self, FileHealth, FilePragma, JournalMode, PragmaValue},
     reads::{self, DeclaredRead, FileDataset, FileScope, Read},
+    retained_catalog::RecordedRow,
 };
 
 mod reports;
@@ -34,7 +37,7 @@ fn publication_respects_each_dataset_ceiling_and_never_raises_the_native_budget(
 fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
     assert_eq!(
         reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
-        ["catalog", "statistics", "sizes", "settings", "query log", "wal_file"]
+        ["catalog", "statistics", "sizes", "settings", "query log", "wal_file", "foreign-key-check"]
     );
     type Selection = culprit_protocol::collection_selection::CollectionSelection<(), (), FileScope, (), ()>;
     let subject = CollectionSubject::Database;
@@ -175,6 +178,35 @@ fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations(
     assert!(read.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
 }
 
+/// The title of an entry is a name in the file. It stays when a copy is shared, a value that stands in it does not.
+#[test]
+fn a_shared_catalog_section_keeps_the_names_of_the_file() {
+    let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
+    database.incarnation = Some("generation-1".into());
+    let read = FileDataset::Objects.read();
+    let snapshot = culprit_protocol::StateSnapshotDescription {
+        dataset: read.dataset.recorded::<()>(),
+        observed_from: AT.into(),
+        observed_until: "2026-03-01T10:00:01Z".into(),
+        records: 1,
+        sources: vec![StateSourceCoverage::observed(reads::SCHEMA_SOURCE.into(), 1, true)],
+    };
+    let title = |name: &str| {
+        let identity =
+            culprit_model::NativeIdentity { id: name.into(), qualifiers: [("schema".into(), "main".into())].into() };
+        let properties = [("name".into(), name.into()), ("table_name".into(), name.into())].into();
+        let row = RecordedRow { identity: &identity, kind: "table", properties: &properties };
+        let rows = std::iter::once(Some(CatalogRecord::Object(row)));
+        let section = read.catalog_section(&database, Some(&snapshot), rows, true).unwrap().unwrap();
+        let title = &section.body.entries[0].title;
+        let shared = title.source().unwrap().shared(culprit_sqlite_portable::PROFILE.grammar).unwrap().render();
+        (title.text().to_owned(), shared)
+    };
+    assert_eq!(title("order_items"), ("order_items".into(), "order_items".into()));
+    let (own, shared) = title("of 'lost'");
+    assert!(own.contains("lost") && !shared.contains("lost"), "{shared}");
+}
+
 #[test]
 fn captured_catalog_is_bound_to_the_file_and_its_declared_source() {
     let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
@@ -238,8 +270,7 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
         free_pages: Some(4_096.0),
         page_size: Some(4_096.0),
         auto_vacuum: Some(2),
-        foreign_keys: 1,
-        foreign_keys_enabled: None,
+        broken_foreign_keys: &[],
     };
     let cases = checks::decide_config(&input);
     assert_eq!(cases.len(), 1);
@@ -417,7 +448,7 @@ fn index_statistics_config_decisions_record_canonical_catalog_refs_and_skip_coll
         },
         Some(50_000.0),
         None,
-        0.0,
+        None,
         true,
     );
     let mut index = crate::scan::project_index(
@@ -451,8 +482,7 @@ fn index_statistics_config_decisions_record_canonical_catalog_refs_and_skip_coll
         free_pages: None,
         page_size: None,
         auto_vacuum: None,
-        foreign_keys: 0,
-        foreign_keys_enabled: None,
+        broken_foreign_keys: &[],
     });
     assert_eq!(cases.len(), 1);
     match &cases[0] {
@@ -477,8 +507,7 @@ fn index_statistics_config_decisions_record_canonical_catalog_refs_and_skip_coll
             free_pages: None,
             page_size: None,
             auto_vacuum: None,
-            foreign_keys: 0,
-            foreign_keys_enabled: None,
+            broken_foreign_keys: &[],
         });
         assert!(cases.is_empty());
     }

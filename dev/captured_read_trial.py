@@ -11,7 +11,7 @@ from shared_check_trial import FAST, PYTHON, ROOT, Addition, main
 
 CAPTURED_READ = Addition("a captured SQL Server read", ROOT / "dev/captured_read_trial", FAST, {
     "compiler": ("cargo", "clippy", "--locked", "-p", "culprit-mssql-portable", "-p", "culprit-mssql", "-p",
-                 "culprit-mssql-provider", "-p", "culprit-core", "-p", "culprit-workspace", "--lib", "--no-deps", "--",
+                 "culprit-mssql-provider", "-p", "culprit-core", "-p", "culprit-mssql-host", "--lib", "--no-deps", "--",
                  "-D", "warnings"),
     "engine's tests": ("cargo", "test", "--locked", "-p", "culprit-mssql", "-p", "culprit-mssql-provider", "--lib"),
     "type bindings": (*PYTHON, "dev/generated_bindings.py", "--write"),

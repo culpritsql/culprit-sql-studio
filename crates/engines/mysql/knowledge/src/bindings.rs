@@ -1,6 +1,6 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
-use crate::galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint};
+use crate::galera::{ClusterHealth, GroupMember, MariadbGaleraMetadata, MariadbGaleraPoint, RecentPause};
 use crate::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
@@ -20,6 +20,8 @@ fn export_engine_declarations() {
     crate::incidents::MysqlChannelFailure::export(&config).unwrap();
     crate::diagnostic_incident::MysqlDiagnosticIncident::export(&config).unwrap();
     crate::incidents::MysqlIncidentFamily::export(&config).unwrap();
+    crate::incidents::MysqlVerdict::export(&config).unwrap();
+    crate::own_conditions::MysqlOriginalCondition::export(&config).unwrap();
     crate::request_work::MysqlCurrentRequestWorkObservation::export(&config).unwrap();
     crate::replication_trends::MysqlReplicationGauge::export(&config).unwrap();
     crate::request_work::MysqlCurrentRequestWork::export(&config).unwrap();
@@ -64,6 +66,8 @@ fn export_engine_declarations() {
     crate::facts::MysqlFact::<(), (), ()>::export(&config).unwrap();
     crate::jobs::MysqlEventsMetadata::export(&config).unwrap();
     MysqlScheduledEvent::export(&config).unwrap();
+    crate::jobs::recorded::EventRunIdentity::export(&config).unwrap();
+    crate::jobs::recorded::EventRunTime::export(&config).unwrap();
     crate::jobs::recorded::EventStartIdentity::export(&config).unwrap();
     crate::jobs::recorded::EventLocalTime::export(&config).unwrap();
     SessionMemoryContext::export(&config).unwrap();
@@ -71,6 +75,8 @@ fn export_engine_declarations() {
     SessionMemorySnapshot::export(&config).unwrap();
     MysqlErrorLogObservation::export(&config).unwrap();
     ClusterHealth::export(&config).unwrap();
+    GroupMember::export(&config).unwrap();
+    RecentPause::export(&config).unwrap();
     MariadbGaleraMetadata::export(&config).unwrap();
     MariadbGaleraPoint::export(&config).unwrap();
     InnodbPurgeBacklog::export(&config).unwrap();

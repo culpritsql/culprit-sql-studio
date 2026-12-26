@@ -34,6 +34,8 @@ pub mod catalog {
         source!("database settings", culprit_model::catalog_key!("provider.mssql.source.database_settings"));
     pub const SCOPED_SETTINGS: super::SourceDeclaration =
         source!("database scoped settings", culprit_model::catalog_key!("provider.mssql.source.scoped_settings"));
+    pub const SERVER_START: super::SourceDeclaration =
+        source!("server-start", culprit_model::catalog_key!("provider.mssql.source.server_start"));
     pub const SERVER_SETTINGS: super::SourceDeclaration =
         source!("server settings", culprit_model::catalog_key!("provider.mssql.source.server_settings"));
     pub const SETTINGS: super::SourceDeclaration = source!(
@@ -103,8 +105,12 @@ pub mod query_store {
         culprit_model::catalog_key!("provider.mssql.source.query_costs")
     );
 
-    pub const QUERY_STORE: super::SourceDeclaration =
-        source!("query_store", culprit_model::catalog_key!("provider.mssql.source.query_store"));
+    pub const QUERY_STORE: super::SourceDeclaration = source!(
+        culprit_mssql_portable::reports::page_reads::PAGE_SERVER_READS_SOURCE,
+        culprit_model::catalog_key!("provider.mssql.source.query_store")
+    );
+    pub const QUERY_STORE_TIMELINE: super::SourceDeclaration =
+        source!("query-store-timeline", culprit_model::catalog_key!("provider.mssql.source.query_store_timeline"));
     pub const QUERY_COMPILATION: super::SourceDeclaration =
         source!("query compilation", culprit_model::catalog_key!("provider.mssql.source.query_compilation"));
     pub const QUERY_WAITS: super::SourceDeclaration = source!(
@@ -184,8 +190,10 @@ pub mod resources {
         culprit_model::catalog_key!("provider.mssql.source.file_latency")
     );
 
-    pub const TEMP_CAPACITY: super::SourceDeclaration =
-        source!("temp_capacity", culprit_model::catalog_key!("provider.mssql.source.temp_capacity"));
+    pub const TEMP_CAPACITY: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::TEMP_CAPACITY,
+        culprit_model::catalog_key!("provider.mssql.source.temp_capacity")
+    );
 
     pub const CHANGE_FEED_ERRORS: super::SourceDeclaration =
         source!("change feed processing errors", culprit_model::catalog_key!("view.change_feed.source.errors"));
@@ -220,8 +228,10 @@ pub mod resources {
     pub const BACKUP_HISTORY: super::SourceDeclaration =
         source!("database backup history", culprit_model::catalog_key!("view.backup_history.source"));
 
-    pub const RESOURCES: super::SourceDeclaration =
-        source!("resources", culprit_model::catalog_key!("provider.mssql.source.resources"));
+    pub const RESOURCES: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::RESOURCES,
+        culprit_model::catalog_key!("provider.mssql.source.resources")
+    );
     pub const MANAGED_INSTANCE_RESOURCES: super::SourceDeclaration = source!(
         "managed-instance-resource-history",
         culprit_model::catalog_key!("provider.mssql.source.managed_instance_resources")
@@ -230,8 +240,10 @@ pub mod resources {
         source!("pool resources", culprit_model::catalog_key!("provider.mssql.source.pool_resources"));
     pub const INSTANCE_RESOURCES: super::SourceDeclaration =
         source!("instance-resources", culprit_model::catalog_key!("view.instance_resources.source"));
-    pub const PERFORMANCE_COUNTERS: super::SourceDeclaration =
-        source!("performance counters", culprit_model::catalog_key!("provider.mssql.source.performance_counters"));
+    pub const PERFORMANCE_COUNTERS: super::SourceDeclaration = source!(
+        culprit_mssql_portable::reports::performance::PERFORMANCE_COUNTERS_SOURCE,
+        culprit_model::catalog_key!("provider.mssql.source.performance_counters")
+    );
     pub const RESOURCE_USE: super::SourceDeclaration =
         source!("resource use", culprit_model::catalog_key!("provider.mssql.source.resource_use"));
     pub const LOGINS: super::SourceDeclaration =

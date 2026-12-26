@@ -1,10 +1,11 @@
 //! A collector with several databases on a clock that the test moves, so that hours take seconds.
 
 use super::collection::LocalProfiles;
+use super::every_analysis::EveryAnalysis;
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_collector::clock;
-use culprit_core::evidence::{NativeRange, RangeManifest};
+use culprit_core::evidence::{NativeRange, RangeManifest, settled_diagnostic_parent};
 use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activity_original};
 use culprit_evidence::analytical::write_store::DeliveryAttempt;
 use culprit_evidence::delivery::object_store::transport::{
@@ -14,10 +15,13 @@ use culprit_evidence::delivery::{
     contract::Contract,
     evidence::RowReceipt,
     receipts::ReceiptPage,
-    recovery::{CommittedRange, RecoveryOrder},
+    recovery::{CommittedRange, RecoveryOrder, TypedRecoveryRecords},
     sign_in::SignIn,
 };
-use culprit_model::{Error, ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
+use culprit_model::{
+    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
+    error::NamedRule,
+};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
@@ -27,11 +31,11 @@ use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures};
 use culprit_protocol::{
-    CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourceShutdown, StateSnapshotDescription,
-    TelemetryStream, source_observation::SourceObservation,
+    CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourcePartition, SourceShutdown,
+    StateSnapshotDescription, TelemetryStream, collector_fleet::UNKNOWN_RUN_MS, source_observation::SourceObservation,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry},
     net::SocketAddr,
     ops::Range,
     path::PathBuf,
@@ -66,6 +70,8 @@ pub(super) struct Archive {
     commits: Arc<AtomicU64>,
     blobs: Arc<MemoryBlobs>,
     silent: Arc<AtomicBool>,
+    /// The object whose first reader finds it silent.
+    silent_from: Arc<Mutex<Option<String>>>,
     signed_out: Arc<AtomicBool>,
     without_container: Arc<AtomicBool>,
     without_uploads: Arc<AtomicBool>,
@@ -77,6 +83,9 @@ pub(super) struct Archive {
 impl Archive {
     pub(super) fn answers(&self, answers: bool) {
         self.silent.store(!answers, Ordering::SeqCst);
+    }
+    pub(super) fn falls_silent_at(&self, object: &str) {
+        *self.silent_from.lock().unwrap() = Some(object.into());
     }
     /// Without a credential nobody asks it anything.
     pub(super) fn signs_in(&self, works: bool) {
@@ -124,6 +133,9 @@ impl Archive {
 #[async_trait::async_trait]
 impl ObjectReadTransport for Archive {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        if self.silent_from.lock().unwrap().take_if(|object| object == key).is_some() {
+            self.answers(false);
+        }
         self.answer().await?;
         if self.without_container.load(Ordering::SeqCst) {
             return Ok(None);
@@ -361,12 +373,32 @@ impl CaptureSource<BuiltinCaptureFiles> for Read {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         Ok(SourceCompletion::Verified)
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         SourceShutdown::Quiescent
     }
 }
 
 type Recorded = (CollectionDescription, Vec<TelemetryRecord>);
+
+/// What a read that found nothing names as its source. An analysis refuses a cleanup read with one that SQL Server doesn't
+/// declare for it.
+fn empty_source(dataset: SnapshotDataset) -> &'static str {
+    if dataset == SnapshotDataset::Cleanup { culprit_mssql::sources::OPEN_TRANSACTIONS.name } else { "fixture" }
+}
+
+/// SQL Server says whose transactions a cleanup read is about. The recorded activity is from a copy of another database.
+fn one_instance() -> SourcePartition {
+    let member = SharedResourceIdentity {
+        engine: engine_ids::MSSQL,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-machine"),
+        native: NativeIdentity::new("fixture-instance"),
+    };
+    SourcePartition::InstanceLocal { member: Some(member), epoch: Some("fixture-start".into()) }
+}
 
 /// What the databases answer.
 pub(super) struct Reads {
@@ -412,6 +444,17 @@ impl Reads {
         self
     }
 
+    /// The same databases while each request has run so long that it opens an incident, and waits for nothing.
+    pub(super) fn with_long_requests(mut self) -> Self {
+        for row in &mut self.activity.1 {
+            let TelemetryRecord::Activity(row) = row else { panic!("not activity") };
+            if row.key.request.is_some() {
+                (row.elapsed_ms, row.wait) = (Some(culprit_model::Counter::new(UNKNOWN_RUN_MS.into())), None);
+            }
+        }
+        self
+    }
+
     pub(super) fn datasets(&self) -> impl Iterator<Item = SnapshotDataset> {
         self.snapshots.iter().map(|(dataset, _)| *dataset)
     }
@@ -435,7 +478,7 @@ impl Reads {
             rows.clear();
         }
         match &request.selection {
-            CollectionSelection::Activity { focus: None } => {
+            CollectionSelection::Activity { focus: None, .. } => {
                 let SourceObservation::Activity { snapshot, .. } = &mut source.observation else {
                     panic!("no activity")
                 };
@@ -445,13 +488,15 @@ impl Reads {
                     row.database = Some(database.into());
                 }
             }
-            CollectionSelection::DeadlockHistory { from, until } => {
+            CollectionSelection::DeadlockHistory { from, until, .. } => {
                 source.observation = SourceObservation::event_history(EventHistoryDescription {
                     from: from.clone(),
                     until: until.clone(),
                     observed_at: at(0),
                     retained_from: None,
                     history_complete: false,
+                    read_until: None,
+                    next: None,
                     unavailable_error: None,
                 });
             }
@@ -470,13 +515,19 @@ impl Reads {
                 match self.snapshots.iter().find(|(known, _)| known == dataset) {
                     Some((_, recorded)) => (source, rows) = recorded.clone(),
                     None => {
-                        source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+                        let snapshot = StateSnapshotDescription {
                             dataset: *dataset,
                             observed_from: at(1),
                             observed_until: at(0),
                             records: 0,
-                            sources: vec![StateSourceCoverage::collected("fixture".into(), 0)],
-                        });
+                            sources: vec![StateSourceCoverage::collected(empty_source(*dataset).into(), 0)],
+                        };
+                        source.observation = if *dataset == SnapshotDataset::Cleanup {
+                            source.partition = one_instance();
+                            SourceObservation::local_resource(snapshot, true)
+                        } else {
+                            SourceObservation::plain_snapshot(snapshot)
+                        };
                     }
                 }
             }
@@ -548,7 +599,8 @@ pub(super) async fn during<T>(
 ) -> T {
     let accepted = || config.inventory.targets.iter().map(|target| log.accepted(&target.id)).collect::<Vec<_>>();
     let (cancellation, before) = (CancellationToken::new(), accepted());
-    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, log);
+    let log = EveryAnalysis(log);
+    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, &log);
     tokio::pin!(run);
     let result = tokio::select! {
         biased;
@@ -581,6 +633,15 @@ pub(super) async fn metrics(address: SocketAddr) -> Option<String> {
     get(address, "/metrics").await.filter(|reply| reply.contains("culprit_collector_uptime_seconds"))
 }
 
+/// Query Store closes its hours with those of the clock, and only such an hour counts as a whole one. This waits for the
+/// moment that is so many minutes before the end of one, and returns that end.
+pub(super) async fn minutes_before_an_hour_ends(minutes: i64) -> DateTime<Utc> {
+    let soonest = clock::now().timestamp() + minutes * 60;
+    let end = DateTime::from_timestamp((soonest.div_euclid(3_600) + 1) * 3_600, 0).unwrap();
+    tokio::time::sleep((end - chrono::TimeDelta::minutes(minutes) - clock::now()).to_std().unwrap()).await;
+    end
+}
+
 /// Without new samples nothing is on its way any more after a while.
 pub(super) async fn everything_is_delivered(
     runtime: &CollectorRuntime,
@@ -588,7 +649,8 @@ pub(super) async fn everything_is_delivered(
     log: &impl ServiceReporter,
 ) {
     let stop = CancellationToken::new();
-    let deliver = runtime.run(config, SourceMode::DeliveryOnly, &stop, None, log);
+    let log = EveryAnalysis(log);
+    let deliver = runtime.run(config, SourceMode::DeliveryOnly, &stop, None, &log);
     let wait = async {
         tokio::time::sleep(Duration::from_secs(900)).await;
         stop.cancel();
@@ -654,6 +716,9 @@ pub(super) struct Samples {
     pub(super) outages: Mutex<Vec<Option<ArchiveOutage>>>,
     /// The limit that new work waits for.
     pub(super) full: Mutex<Vec<OutboxProblem>>,
+    /// The right that each refused follow-up needs, for a test whose login lacks one. Without a list, every sample has
+    /// to be complete.
+    pub(super) missing_rights: Mutex<Option<Vec<String>>>,
 }
 
 impl ServiceReporter for Samples {
@@ -661,7 +726,12 @@ impl ServiceReporter for Samples {
         if found_no_slot(event) {
             return Ok(());
         }
-        assert_eq!(event.status, CollectionStatus::Complete, "{:?}", event.diagnostic);
+        if let (Some(rights), Some(refused)) = (&mut *self.missing_rights.lock().unwrap(), &event.refused_followup) {
+            assert!(refused.missing_right.is_some());
+            rights.push(event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap().message().render());
+            return Ok(());
+        }
+        assert_eq!(event.status, CollectionStatus::Complete, "{}: {:?}", event.schedule, event.diagnostic);
         let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
         self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
         Ok(())
@@ -711,28 +781,75 @@ impl Samples {
     }
 }
 
+/// Every incident that this diagnosis changed, as it leaves it.
+pub(super) async fn revisions(
+    local: &OpenAdapters<Workspace>,
+    diagnosis: &RangeManifest,
+) -> Vec<Box<DiagnosticRevision>> {
+    let mut revisions = vec![];
+    for batch in &diagnosis.batches {
+        let mut records = TypedRecoveryRecords::<ExportedRecord>::open(&*local.recovery, batch).await.unwrap();
+        while let Some(row) = records.next().await.unwrap() {
+            if let TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+                ..
+            }) = row.record
+            {
+                revisions.push(revision);
+            }
+        }
+    }
+    revisions
+}
+
+/// The diagnosis of each sample in the archive. Nobody analyzes a sample twice. But an incident can say later why one of
+/// its questions isn't asked, and that is saved as another diagnosis of the last sample.
+pub(super) async fn diagnoses_by_sample(local: &OpenAdapters<Workspace>) -> BTreeMap<String, RangeManifest> {
+    let mut diagnoses = BTreeMap::<String, RangeManifest>::new();
+    let mut known = BTreeMap::<String, Box<DiagnosticRevision>>::new();
+    let questions = |told: &DiagnosticRevision| {
+        format!("{:?}", (&told.episode.analysis, &told.episode.issue, &told.episode.source_reads))
+    };
+    for range in local.recovery.committed_ranges().await.unwrap() {
+        let Some(sample) = settled_diagnostic_parent(&range.source) else { continue };
+        let sample = sample.capture.observation_id.clone();
+        let changed = revisions(local, &range).await;
+        match diagnoses.entry(sample) {
+            Entry::Vacant(first) => {
+                first.insert(range);
+            }
+            Entry::Occupied(again) => {
+                let sample = again.key();
+                assert!(!changed.is_empty(), "{sample} was analyzed twice");
+                for told in &changed {
+                    let before = &known[&told.episode.id];
+                    assert_eq!(told.episode.last_seen_at, before.episode.last_seen_at, "{sample} was analyzed twice");
+                    assert_ne!(questions(told), questions(before), "{sample} was analyzed twice");
+                }
+            }
+        }
+        known.extend(changed.into_iter().map(|told| (told.episode.id.clone(), told)));
+    }
+    diagnoses
+}
+
 #[derive(Debug)]
 pub(super) struct Diagnosis {
     pub(super) sampled: Instant,
     pub(super) records: u64,
-    pub(super) refusal: Option<DiagnosisRefusal>,
+    pub(super) refusals: BTreeSet<DiagnosisRefusal>,
 }
 
 impl Shard<Samples> {
     /// The diagnosis of every sample that a database gave until then, from the archive.
     pub(super) async fn diagnoses(&self, database: &str, until: Instant) -> Vec<Diagnosis> {
-        let mut diagnoses = BTreeMap::new();
-        for range in self.archived().await {
-            if let SourceObservation::Diagnostics(description) = range.source.observation {
-                let parent = description.parent.capture.observation_id.clone();
-                assert!(diagnoses.insert(parent, description).is_none(), "one diagnosis for each sample");
-            }
-        }
+        let mut diagnoses = diagnoses_by_sample(&self.local).await;
         let taken = self.log.taken.lock().unwrap();
         let taken = taken[database].iter().filter(|(at, _)| *at < until);
         let diagnosed = taken.map(|(at, id)| {
             let found = diagnoses.remove(id).unwrap_or_else(|| panic!("{database} has no diagnosis after {at:?}"));
-            Diagnosis { sampled: *at, records: found.records.into(), refusal: found.refusal }
+            let SourceObservation::Diagnostics(found) = found.source.observation else { panic!("not a diagnosis") };
+            Diagnosis { sampled: *at, records: found.records.into(), refusals: found.refusals }
         });
         diagnosed.collect()
     }

@@ -109,10 +109,12 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 2,
+            counted: Default::default(),
             observations: 2,
             coverage: StateSourceCoverage::observed("postgres-blocking".into(), 2, false),
         },
         Box::new(ActivityBlockingFocusResult {
+            chain: Default::default(),
             focus,
             binding: if qualified_original {
                 FocusedRequestBinding::Matched

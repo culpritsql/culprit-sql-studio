@@ -2,8 +2,11 @@
 
 use culprit_model::{
     Engine, EngineId, Error, Result,
+    error::DeclaredRight,
     plan::{PlanKind, PlanWire},
 };
+
+use culprit_protocol::lost_read::{ReadEnd, RecordedSession, RecordedSessions};
 
 pub use culprit_protocol::GenericExplain as GenericPlan;
 
@@ -32,17 +35,38 @@ pub struct PlanPolicy {
     pub withheld: fn(&[String]) -> Error,
 }
 
+/// Who a session is, and what the server says about one that was lost.
+pub struct LostReadPolicy {
+    /// One row about the session that runs it. The second statement is for a server that refuses the first one.
+    pub identify: fn() -> [String; 2],
+    /// The name of the session in that row. The second value is the process ID that its login answered with.
+    pub session: fn(&crate::Row, Option<i32>) -> Option<RecordedSession>,
+    pub ask: LostReadQuestion,
+}
+
+pub type LostReadQuestion = for<'a> fn(
+    &'a mut dyn crate::QueryRead,
+    &'a RecordedSessions,
+) -> futures_util::future::BoxFuture<'a, Result<ReadEnd>>;
+
 pub struct WirePolicy {
     pub owner: EngineId,
     pub statement_suffix: Option<&'static str>,
+    /// What the setup of every session ends with, for a setting that only this engine has. It changes only that session and
+    /// returns no row. A server that doesn't know the setting or doesn't allow it has to accept the statement too.
+    pub own_setting: Option<&'static str>,
     pub entra_host_refusal: fn() -> Error,
+    /// What a login needs to be let into a database.
+    pub database_access: &'static [DeclaredRight],
     pub plan: PlanPolicy,
+    pub lost_read: LostReadPolicy,
 }
 
 #[cfg(test)]
 pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
     use crate::fixture as engine_ids;
     use culprit_model::{ErrorCode, t};
+    use culprit_protocol::lost_read::{EndsAtLimit, StatementLimit};
     fn host_refused() -> Error {
         Error::new(ErrorCode::PermissionDenied, t!("provider.pgwire.connect.entra_host"))
     }
@@ -62,17 +86,38 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
         generic: |_| Ok(GenericPlan::PreparedFallback),
         withheld: |_| panic!("wire-only fixture"),
     };
+    const LOST_READ: LostReadPolicy = LostReadPolicy {
+        identify: || ["SELECT who, server".into(), "SELECT who".into()],
+        session: |row, login| {
+            let session = row.text("session")?;
+            let limit = StatementLimit { session: 1, ends: EndsAtLimit::All, statement_ms: 1_000, sending_ms: 0 };
+            let own = login?.to_string() == session;
+            Some(RecordedSession::new(session).filter(|_| own)?.with_limit(Some(limit)))
+        },
+        ask: |reader, _| {
+            Box::pin(async {
+                let rows = reader.query("SELECT ended", 1).await?;
+                Ok(if rows.is_empty() { ReadEnd::Ended } else { ReadEnd::Running })
+            })
+        },
+    };
     static PRIMARY: WirePolicy = WirePolicy {
         owner: engine_ids::POSTGRES,
         statement_suffix: None,
+        own_setting: None,
         entra_host_refusal: host_refused,
+        database_access: &[DeclaredRight::everywhere("ENTER")],
         plan: PLAN,
+        lost_read: LOST_READ,
     };
     static SECONDARY: WirePolicy = WirePolicy {
         owner: engine_ids::YUGABYTE,
         statement_suffix: None,
+        own_setting: Some("SELECT own"),
         entra_host_refusal: host_refused,
+        database_access: &[DeclaredRight::everywhere("ENTER")],
         plan: PLAN,
+        lost_read: LOST_READ,
     };
     if id == PRIMARY.owner {
         return &PRIMARY;

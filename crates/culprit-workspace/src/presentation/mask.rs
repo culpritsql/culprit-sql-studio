@@ -4,10 +4,9 @@ use culprit_model::redact::public;
 
 use culprit_core::Finding;
 use culprit_model::{
-    ActivityKey, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity, SectionBody,
-    SectionCell, SectionColumn, SectionEntry, SectionHeader, SectionProvenance, SectionReason, SectionTable,
-    SectionValue, coverage::SourceOutcome, disclosure::SqlDisclosure, hide_secrets, plan::ActivityClient,
-    redact::shown_argument, without_secrets,
+    GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, SectionBody, SectionCell, SectionColumn,
+    SectionEntry, SectionHeader, SectionProvenance, SectionReason, SectionTable, SectionValue, coverage::SourceOutcome,
+    disclosure::SqlDisclosure, hide_secrets, plan::ActivityClient, redact::shown_argument, without_secrets,
 };
 
 /// True when `value` is a bounded ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
@@ -226,21 +225,6 @@ pub fn project_jobs_section(section: &mut JobsSection<JobEntryRow>, policy: SqlD
                 *raw = policy.opaque(raw).to_owned();
             }
         }
-    }
-}
-
-pub fn mask_activity_identity(identity: &NativeActivityIdentity) -> NativeActivityIdentity {
-    let mut shown = identity.clone();
-    hide_secrets([&mut shown.id, &mut shown.generation]);
-    shown
-}
-
-/// The session, request and transaction as their engine names them. A caller of ClickHouse can choose a request's ID.
-pub fn mask_activity_key(key: &ActivityKey) -> ActivityKey {
-    ActivityKey {
-        session: mask_activity_identity(&key.session),
-        request: key.request.as_ref().map(mask_activity_identity),
-        transaction: key.transaction.as_deref().map(|id| without_secrets(id).into_owned()),
     }
 }
 

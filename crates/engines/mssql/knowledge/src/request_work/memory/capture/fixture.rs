@@ -23,7 +23,7 @@ pub fn replies(rows: Vec<NativeRow>, enrich: bool) -> Vec<crate::session::ReadRe
         Ok(rows),
     ];
     if enrich {
-        values.push(Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]));
+        values.push(Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]));
     }
     values.push(Ok(vec![context()]));
     values

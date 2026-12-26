@@ -117,7 +117,7 @@ impl Family {
                     source,
                     population: Population::Counters(read.counters),
                     complete_scope: read.complete_scope,
-                    error_code: read.error_code,
+                    failure: read.failure,
                 }));
             }
             Self::ProcessorTopology => {
@@ -151,7 +151,7 @@ impl Family {
             }
             Self::Queue(kind) => {
                 let sample = native::queues::read(reader, kind).await?;
-                let complete = sample.attribution_complete();
+                let complete = sample.is_whole();
                 return Ok(Some(OperationalBatch::new(source, Population::Queue(sample), complete)));
             }
         };

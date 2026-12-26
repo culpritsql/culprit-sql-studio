@@ -36,7 +36,15 @@ impl FilePragmas {
     }
 
     pub(super) fn whole_file_budget(&self, session: &mut impl Session) -> Result<u32, Message> {
-        let dbstat = session.query(DBSTAT_PROBE, &[]).is_ok();
+        self.budget(session.query(DBSTAT_PROBE, &[]).is_ok())
+    }
+
+    /// The same time, for a read that needs no `dbstat`.
+    pub(super) fn read_budget(&self) -> Result<u32, Message> {
+        self.budget(true)
+    }
+
+    fn budget(&self, dbstat: bool) -> Result<u32, Message> {
         // An unknown journal mode gets the stricter rollback budget without claiming that mode was observed.
         full_file_budget_ms(dbstat, self.database_bytes(), self.journal_mode.unwrap_or(JournalMode::Delete))
     }
@@ -99,7 +107,11 @@ mod tests {
     }
 
     impl ScanSession for Script {
-        fn read_whole_file(&mut self, _: &str, _: u32) -> Result<Vec<NativeRow>, Message> {
+        fn allow_whole_file(&mut self, _: u32) {
+            panic!("the budget decision allows nothing yet")
+        }
+
+        fn read_whole_file(&mut self, _: &str, _: &[&str]) -> culprit_model::Result<Vec<NativeRow>> {
             panic!("the budget decision does not need a full file read")
         }
 

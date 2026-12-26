@@ -8,10 +8,12 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod locator;
 pub mod read;
 pub mod spills_report;
 
 pub use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+pub use locator::CachedStatementLocator;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
@@ -25,25 +27,22 @@ pub struct CachedStatementContext {
     pub source_text_bytes: Option<Counter>,
     pub source_text_complete: bool,
 }
-impl culprit_protocol::derived_diagnosis::CachedStatementEvidence for CachedStatementContext {
-    fn is_valid_statement(&self) -> bool {
-        self.is_valid()
-    }
-}
-
 impl CachedStatementContext {
+    /// The identity that a request has while it runs this statement.
+    pub fn native_statement(&self) -> Option<culprit_model::NativeIdentity> {
+        crate::request_work::mssql_request_statement_identity(
+            self.identity.sql_handle.trim_start_matches("0x"),
+            self.identity.statement_start_bytes,
+            self.identity.statement_end_bytes,
+            self.database_id,
+        )
+    }
+
     /// A live activity handle and hash identify this statement within its database and byte range.
     pub fn matches_activity_statement(&self, identity: &culprit_model::NativeIdentity, hash: &str) -> bool {
         self.is_valid()
             && self.query_hash.as_deref().is_some_and(|expected| expected.trim_start_matches("0x") == hash)
-            && crate::request_work::mssql_request_statement_identity(
-                self.identity.sql_handle.trim_start_matches("0x"),
-                self.identity.statement_start_bytes,
-                self.identity.statement_end_bytes,
-                self.database_id,
-            )
-            .as_ref()
-                == Some(identity)
+            && self.native_statement().as_ref() == Some(identity)
     }
 
     /// Exact point-native selector. Neither token equality nor this comparison excludes removal and reuse.

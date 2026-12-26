@@ -5,12 +5,12 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::observations::request_memory_evidence;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     ActivityRequestMemoryFocusResult, CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal,
     ExecutionGrantObservation,
 };
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::plan::ActivityClient;
@@ -97,7 +97,12 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
         .checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. })))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }))
+            )
+        })
         .unwrap()
         .clone();
     let DiagnosticFocusPlan::Ready(focus) =
@@ -183,7 +188,8 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
                 membership: RequestMemoryMembership::Observed,
                 subject: Some(grant.identity.clone()),
                 resource: grant.resource.clone(),
-                peers: vec![],
+                peers: 0,
+                others: None,
             }),
         ),
     };
@@ -204,7 +210,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
     };
     snapshot.records = rows.len().try_into().unwrap();
     snapshot.sources[0].records = snapshot.records;
-    result.peers = rows.iter().skip(1).map(|row| grant_observation(row).identity.clone()).collect();
+    result.peers = snapshot.records - 1;
     assert!(
         source
             .matches_request(&CollectionRequest {

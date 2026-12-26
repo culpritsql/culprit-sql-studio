@@ -1,13 +1,16 @@
 use culprit_model::{
-    Capability, CheckId, Engine, EngineId, EngineRefusal, FindingId, Fix, Metric, MetricKey, Result, Severity, Unit,
-    UtcInstant,
+    Capability, CheckId, Engine, EngineId, EngineRefusal, FindingId, Fix, Metric, MetricKey, Result, Severity,
+    SharedResourceIdentity, SharedResourceKind, Unit, UtcInstant,
     finding::{
         Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding,
-        FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, VerificationBasis,
+        FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, SubjectKind, VerificationBasis,
     },
     i18n::MessageValue,
+    outlook::LimitReading,
+    t,
 };
 
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use std::collections::BTreeMap;
 
 use crate::{
@@ -17,6 +20,7 @@ use crate::{
         RateBasis,
         requirements::{self, Requirement},
     },
+    outlook::fullest,
 };
 
 #[derive(Clone, Copy)]
@@ -26,6 +30,23 @@ pub enum Applicability {
     Where(fn(Engine) -> bool),
     /// The engines whose policy lists this check run it.
     OptIn,
+}
+
+/// What a check may judge. A check that says nothing judges one database.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Judges {
+    #[default]
+    OneDatabase,
+    /// Also evidence that belongs to a server, pool, cluster or node as a whole. The finding then names it.
+    WholeServerToo,
+    /// Also what a server recorded about its databases. Each finding is about the ones that its evidence names.
+    RecordsOfAServerToo,
+}
+
+impl Judges {
+    pub fn covers(self, whole_server: Option<&SharedResourceIdentity>) -> bool {
+        whole_server.is_none() || self != Self::OneDatabase
+    }
 }
 
 /// Grading rule for a check-owned pressure signal tile.
@@ -49,13 +70,31 @@ pub struct CheckText {
     pub description: String,
 }
 
+/// What was kept of the hours before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedHours {
+    /// How long statements waited for each other.
+    ContendedTime,
+    /// How much run time the same days of several weeks had.
+    GrowingWork,
+    /// What many sessions waited for at once.
+    RepeatedWaits,
+    /// How long statements were active, estimated from samples.
+    SampledHours,
+}
+
 /// Static semantics for registration, evidence assessment, refinement, and views.
 #[derive(Clone)]
 pub struct CheckDecl {
     pub id: CheckId,
     pub category: Category,
+    /// Who or what can be responsible for the problem, and what a reader is told as long as nobody is known.
+    pub responsible: Responsibility,
     pub text: fn() -> CheckText,
     pub applicability: Applicability,
+    pub judges: Judges,
+    /// It compares hours. Where nobody keeps them, such as in a scan, it doesn't run and has nothing to say.
+    pub needs_hours: Option<SavedHours>,
     pub capabilities: &'static [Capability],
     pub requires: &'static [Requirement<'static>],
     pub refine_role: Option<FindingRole>,
@@ -70,14 +109,18 @@ impl CheckDecl {
     pub fn new(
         check: impl ListedCheck,
         category: Category,
+        responsible: Responsibility,
         requires: &'static [Requirement<'static>],
         text: fn() -> CheckText,
     ) -> Self {
         Self {
             id: check.id(),
             category,
+            responsible,
             text,
             applicability: Applicability::All,
+            judges: Judges::OneDatabase,
+            needs_hours: None,
             capabilities: &[],
             requires,
             refine_role: None,
@@ -149,16 +192,19 @@ pub struct Findings<T = Finding> {
     pub listed: Vec<T>,
     /// The check found these too, but its list has room for the worst only. They are not gone.
     pub unlisted: Vec<FindingId>,
+    /// What it measured of things that can become full, also of those that are nearly empty.
+    pub limits: Vec<LimitReading>,
 }
 
 impl<T> Findings<T> {
     pub fn map<U>(self, map: impl FnMut(T) -> U) -> Findings<U> {
-        Findings { listed: self.listed.into_iter().map(map).collect(), unlisted: self.unlisted }
+        Findings { listed: self.listed.into_iter().map(map).collect(), unlisted: self.unlisted, limits: self.limits }
     }
 
     pub fn extend(&mut self, other: Self) {
         self.listed.extend(other.listed);
         self.unlisted.extend(other.unlisted);
+        self.limits.extend(other.limits);
     }
 }
 
@@ -170,7 +216,7 @@ impl<T> Default for Findings<T> {
 
 impl<T> From<Vec<T>> for Findings<T> {
     fn from(listed: Vec<T>) -> Self {
-        Self { listed, unlisted: Vec::new() }
+        Self { listed, unlisted: Vec::new(), limits: Vec::new() }
     }
 }
 
@@ -329,6 +375,11 @@ pub trait Diagnosis: Send + Sync {
     fn finding_family<'a>(&'a self, _: &Self::Case<'_>) -> &'a CheckId {
         &self.declaration().id
     }
+    /// What it can say of things that can become full. Later scans compare with it, so it doesn't matter how much of the
+    /// room is used. A check that judges no limit has nothing to say.
+    fn limits(&self, _: &Scan<'_>) -> Result<Vec<LimitReading>> {
+        Ok(Vec::new())
+    }
     /// Every case, the worst first. Leave none out because there are many: [`Diagnosis::list`] does that.
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>>;
     /// The list this case competes for, if a report has room for the worst only. The kit cuts the list and keeps the
@@ -354,6 +405,7 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
     if !scan.runs(diagnosis.declaration()) {
         return Ok(found);
     }
+    found.limits = fullest(diagnosis.limits(scan)?);
     let mut places = BTreeMap::new();
     for decision in diagnosis.decide(scan)? {
         if let Some(WorstCases { most, of }) = diagnosis.list(&decision.case) {
@@ -374,19 +426,39 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
 pub fn word_decision<'s, D: Diagnosis>(
     diagnosis: &D,
     scan: &Scan<'s>,
-    decision: Decision<D::Case<'s>>,
+    mut decision: Decision<D::Case<'s>>,
 ) -> Result<Finding> {
     let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
     let verdict = diagnosis.verdict(&decision.case);
+    let whole_server = scan.whole_server();
+    if let Some(server) = whole_server
+        && decision.subject.kind == SubjectKind::Database
+    {
+        decision.subject = Subject { kind: SubjectKind::Server, name: server.native.id.clone() };
+    }
     let word = || {
         let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
-        let words = diagnosis.word(&wording, &decision.case);
+        let mut words = diagnosis.word(&wording, &decision.case);
+        if let Some(server) = whole_server.filter(|_| diagnosis.declaration().judges == Judges::WholeServerToo) {
+            words.summary = [words.summary, every_database_of(server)].join(" ");
+        }
         build_finding(diagnosis.declaration(), id.clone(), &decision, verdict, words)
     };
     let mut finding = word()?;
     let (recorded, recording) = culprit_model::i18n::record(word);
     crate::recipes::keep_recipes(&mut finding, &recorded?, &recording);
     Ok(finding)
+}
+
+/// No check words this itself, so a finding about a whole server never passes for one about a single database.
+fn every_database_of(server: &SharedResourceIdentity) -> String {
+    let kind = match server.kind {
+        SharedResourceKind::Instance => "server",
+        SharedResourceKind::Pool => "pool",
+        SharedResourceKind::Cluster => "cluster",
+        SharedResourceKind::Node => "node",
+    };
+    t!("check.scope.every_database", kind = kind, name = &server.native.id)
 }
 
 fn build_finding<Case>(
@@ -502,6 +574,7 @@ mod tests {
         evidence::requirements::{QueryMeasure, Requirement},
         test_support::ScanFixture,
     };
+    use culprit_model::workload::family::RecordedWork;
 
     /// "Nothing found" is a claim about the whole database, so anything unread leaves the check not assessed.
     #[test]
@@ -509,6 +582,7 @@ mod tests {
         let mut declaration = CheckDecl::new(
             SharedCheck::HeavyQuery,
             Category::Queries,
+            crate::who::MEASURED_STATEMENT,
             &[Requirement::Query(QueryMeasure::Work), Requirement::Settings],
             || CheckText { title: String::new(), description: String::new() },
         );
@@ -531,6 +605,31 @@ mod tests {
         declaration.capabilities = &[];
         declaration.applicability = Applicability::Where(|_| false);
         assert!(!assessed(&declaration, healthy()));
+    }
+
+    #[test]
+    fn a_missing_share_is_only_told_where_everybodys_work_was_measured() {
+        use culprit_model::workload::share::WorkMeasure::{Cpu, Elapsed};
+        let text = || CheckText { title: String::new(), description: String::new() };
+        let judging = |requires| {
+            CheckDecl::new(SharedCheck::WorkShare, Category::Queries, crate::who::MEASURED_STATEMENT, requires, text)
+        };
+        let time = judging(&[Requirement::Query(QueryMeasure::Shares(&[Elapsed]))]);
+        let both = judging(&[Requirement::Query(QueryMeasure::Shares(&[Elapsed, Cpu]))]);
+        let work = |cpu_ms| RecordedWork { elapsed_ms: Some(5_000.0), cpu_ms, ..RecordedWork::nothing() };
+        let query = || ScanFixture::healthy().query("orders", "SELECT 1", |_| {});
+        let ranked = |cpu_ms| query().recorded_statement("0A", &[("orders", work(cpu_ms))]);
+        let assessed = |declaration: &CheckDecl, fixture: ScanFixture| {
+            let fixture = fixture.admit();
+            declaration.can_assess_absence(&fixture.scan())
+        };
+        assert!(assessed(&time, ranked(None)) && assessed(&both, ranked(Some(1.0))));
+        assert!(!assessed(&both, ranked(None)), "nobody measured the time on a processor");
+        assert!(!assessed(&time, query()), "nobody ranked the statements");
+        let unnamed = ranked(None).workload(|workload| workload.queries[0].statement = None);
+        assert!(!assessed(&time, unnamed), "nobody says which statement the query is");
+        let unranked = ranked(None).workload(|workload| workload.contributors = None);
+        assert!(!assessed(&judging(&[Requirement::Query(QueryMeasure::Work)]), unranked), "the ranking got lost");
     }
 
     #[test]

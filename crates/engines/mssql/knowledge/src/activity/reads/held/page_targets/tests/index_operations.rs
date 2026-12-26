@@ -6,7 +6,7 @@ use crate::catalog::reads::index_operations::targeted::fixture::point_row;
 use crate::request_work::page_waits::{
     NativePageWait, PageIndexOperationRelation, PageIndexOperations, PageWaitResolution,
 };
-use crate::row::{NativeRow, Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
 use culprit_model::{Counter, ErrorCode, ResetMarker, SourceState};
@@ -53,6 +53,25 @@ async fn same_index_participants_and_pages_share_one_exact_counter_read_and_keep
     assert!(sql.contains("(@P1,@P2,@P3,@P4)"));
     assert!(!sql.contains("NULL,NULL") && !sql.contains("ORDER BY") && !sql.contains("GROUP BY"));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+/// Two requests wait for the same page, so both show the index whose counter is missing.
+#[tokio::test]
+async fn a_counter_that_can_not_be_right_leaves_the_other_counters_of_the_index() {
+    let rows = vec![page_wait(42, "PAGELATCH_EX", "7:1:4144"), page_wait(43, "PAGEIOLATCH_SH", "7:1:4144")];
+    let mut replies = replies(rows);
+    let Ok(points) = &mut replies[POINT] else { panic!() };
+    points[0] = replace(&points[0], &[("page_latch_wait_in_ms", Val::Int(-1))]);
+    let captured = reader(replies).capture_page_wait_targets().await.unwrap();
+    assert!(captured.snapshot.is_valid());
+    assert_eq!(captured.snapshot.observations.len(), 2);
+    for row in &captured.snapshot.observations {
+        let PageIndexOperations::Observed { counters, relation, .. } = point(row) else { panic!() };
+        assert_eq!(*relation, PageIndexOperationRelation::CheckedTarget);
+        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), None);
+        assert!(counters.counter(MssqlIndexCounter::PageLatchWaits).is_some());
+    }
+    assert_eq!(captured.unread_counts, [lacks("page_latch_wait_in_ms", 2)]);
 }
 
 #[tokio::test]

@@ -148,6 +148,7 @@ impl TableEngines {
                 last_read: None,
                 definition: None,
                 created_at_latest: None,
+                unread_days: None,
                 partition_of: None,
                 opclasses: None,
                 counters_since: None,
@@ -334,6 +335,7 @@ mod tests {
             properties: values.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         }
     }
 

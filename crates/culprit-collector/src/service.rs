@@ -1,14 +1,18 @@
 //! Reporting durable and live collection outcomes without opening a native source.
-use crate::delivery::{journal::DeliveryJournal, recovery::EvidenceProblem, worker::DeliveryWorker};
+use crate::{
+    delivery::{journal::DeliveryJournal, recovery::EvidenceProblem, worker::DeliveryWorker},
+    ending::Ended,
+    failing::{Failed, Fate, Stage, rule_of},
+};
 use culprit_model::{CaptureIdentity, DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
 use culprit_model::{format, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
     ChangedDatabase, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
-    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
-    TelemetryStream,
+    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, RangeDomain,
+    RecoveredQuarantine, TelemetryStream,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 /// The two independent delivery journals whose quarantines remain visible at startup.
@@ -33,17 +37,63 @@ pub struct UnusableEvidence {
     pub error: Error,
 }
 
+/// A piece of the collector's own work that failed for a reason nobody planned for. The rest goes on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedWork {
+    pub stage: Stage,
+    /// The sample, the hour, the question or the range. For work that comes back anyway, the word of its stage.
+    pub piece: String,
+    pub connection: Option<String>,
+    /// The place in the code that reported the error.
+    pub rule: String,
+    /// It isn't tried again.
+    pub given_up: bool,
+}
+impl FailedWork {
+    pub fn new(failed: Failed<'_>, error: &Error, fate: Fate) -> Self {
+        Self {
+            stage: failed.stage,
+            piece: failed.piece.into(),
+            connection: failed.connection.map(str::to_owned),
+            rule: rule_of(error),
+            given_up: fate.is_given_up(),
+        }
+    }
+}
+
 /// No capture leaves the queue meanwhile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveOutage {
     pub lasted: Duration,
-    /// Databases are read as before. Without an archive at the start, none is.
-    pub collecting: bool,
+    /// The archive that the start waits for. No database is watched meanwhile. None if the reads go on.
+    pub awaited: Option<String>,
     /// Why nobody could sign in to the archive. None when the archive itself doesn't answer.
     pub sign_in: Option<String>,
 }
+impl ArchiveOutage {
+    pub fn sentence(&self) -> String {
+        let waited = format::duration(self.lasted.as_millis() as f64);
+        match (&self.awaited, &self.sign_in) {
+            (Some(archive), Some(reason)) => t!(
+                "collector.ready.archive_sign_in_awaited",
+                archive = archive.as_str(),
+                waited = waited,
+                reason = reason.as_str()
+            ),
+            (Some(archive), None) => {
+                t!("collector.ready.archive_awaited", archive = archive.as_str(), waited = waited)
+            }
+            (None, Some(reason)) => t!("collector.ready.archive_sign_in", reason = reason.as_str()),
+            (None, None) => t!("collector.ready.archive_silent", waited = waited),
+        }
+    }
+}
 
 pub trait ServiceReporter: Sync {
+    /// Told when a piece fails for the first time and when it is given up.
+    fn work_failed(&self, _work: &FailedWork) -> Result<()> {
+        Ok(())
+    }
     /// A persisted retry can postpone the first attempt after restart.
     fn restored_retry(&self, _retry: FleetScheduleRetry<'_>) -> Result<()> {
         Ok(())
@@ -54,6 +104,10 @@ pub trait ServiceReporter: Sync {
     }
     /// Source-free startup enrollment. Unsupported/withheld work is separate from failed capture attempts.
     fn enrollment(&self, _summary: &MonitoringEnrollmentSummary) -> Result<()> {
+        Ok(())
+    }
+    /// A server refused a scheduled read. It is told once for each reason, and the read is tried again now and then.
+    fn monitoring_gap(&self, _gap: &MonitoringGap) -> Result<()> {
         Ok(())
     }
     /// Retained-evidence analysis has its own outcome; successful capture or delivery does not imply a diagnosis.
@@ -83,6 +137,15 @@ pub trait ServiceReporter: Sync {
     }
     /// So many captures stay until it is confirmed that their database work has stopped.
     fn outbox_unconfirmed(&self, _captures: u32) -> Result<()> {
+        Ok(())
+    }
+    /// What earlier runs left of this connection waits for an operator. Told once, when a run starts.
+    fn captures_held(&self, _connection: &str, _held: HeldCaptures) -> Result<()> {
+        Ok(())
+    }
+    /// So many kinds of saved capture are missing for each connection because the outbox needed the room. Checks that
+    /// need them have no answer until the next one is saved.
+    fn outbox_context_dropped(&self, _kinds: &BTreeMap<String, u32>) -> Result<()> {
         Ok(())
     }
     /// An operator gave these up while no collector was running. Each is reported once.
@@ -115,6 +178,11 @@ pub trait ServiceReporter: Sync {
 pub enum SourceNotice {
     Wait(GroupWait),
     Unreadable(UnreadableRecord),
+    /// Its saved settings are wrong, so no server is asked. The other connections go on.
+    Unusable {
+        connection: String,
+        cause: String,
+    },
     /// Only this database waits, and only a person can end the wait.
     Changed(DatabaseChange),
     /// Somebody accepted the new database, so it is read from the beginning.
@@ -166,9 +234,6 @@ pub fn database_text(DatabaseIdentity { database, location, incarnation, .. }: &
     if details.is_empty() { database } else { format!("{database} ({})", details.join(", ")) }
 }
 
-/// The rule in the event of a schedule that waits because this machine's clock was set back.
-pub const CLOCK_MOVED_BACK: &str = "fleet.window.clock_moved_back";
-
 /// The workspace's record of a connection can't be read, so only this connection is refused. Nothing says that a read
 /// was lost, and the other databases of its group go on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +252,9 @@ pub struct GroupWait {
     pub connection: String,
     pub reason: WaitReason,
     pub waited: Duration,
+    /// When the group goes on by itself, if that is known. When the wait is over, this says that it ended by time and
+    /// not by an answer.
+    pub resumes: Option<Duration>,
     /// When the reason is looked at again. Without it the wait is over.
     pub next: Option<Duration>,
 }
@@ -195,6 +263,8 @@ pub enum WaitReason {
     /// An earlier read may still run on the server. `answer` is what the server said about it, once somebody asked.
     /// Without a readable record nobody can ask, and no command can end the wait.
     MayStillRun { observation_id: String, answer: Option<ReadEnd>, unreadable: Option<PathBuf> },
+    /// Contact was lost, and since then several reads in a row didn't come back complete.
+    IncompleteReads,
 }
 
 /// By then the server has been asked seven times, and a failover or a restart is long over.
@@ -203,9 +273,9 @@ const OPERATOR_AFTER: Duration = Duration::from_secs(60 * 60);
 impl GroupWait {
     /// Whether this wait is unlikely to end before somebody looks at the server. Asking goes on in any case.
     pub fn needs_operator(&self) -> bool {
-        let WaitReason::MayStillRun { answer, unreadable, .. } = &self.reason;
+        let WaitReason::MayStillRun { answer, unreadable, .. } = &self.reason else { return false };
         match answer {
-            _ if self.next.is_none() => false,
+            _ if self.next.is_none() || self.resumes.is_some() => false,
             _ if unreadable.is_some() => true,
             // The server is about to be asked, also about a read from before the last start.
             None => false,
@@ -216,16 +286,24 @@ impl GroupWait {
 
     /// What somebody has to do about it. It names no login, host, session or file.
     pub fn operator_step(&self) -> Option<String> {
-        let WaitReason::MayStillRun { unreadable, .. } = &self.reason;
+        let WaitReason::MayStillRun { unreadable, .. } = &self.reason else { return None };
         self.needs_operator().then(|| match unreadable {
             Some(_) => t!("collector.source.operator_record"),
             None => t!("collector.source.operator"),
         })
     }
 
+    /// When the group goes on although no server has answered.
+    pub fn resumption(&self) -> Option<String> {
+        let resumes = self.resumes.filter(|_| matches!(self.reason, WaitReason::MayStillRun { .. }))?;
+        Some(t!("collector.source.resumes", resumes = format::duration(resumes.as_secs() as f64 * 1000.0)))
+    }
+
     /// Why the group waits. It names no login, host or session.
     pub fn reason(&self) -> String {
-        let WaitReason::MayStillRun { answer, .. } = &self.reason;
+        let WaitReason::MayStillRun { answer, .. } = &self.reason else {
+            return t!("collector.source.reason.incomplete");
+        };
         match answer {
             _ if self.next.is_none() => t!("collector.source.reason.ended"),
             None => t!("collector.source.reason.waiting"),
@@ -270,14 +348,17 @@ pub async fn run_delivery<D: RangeDomain + PartialEq>(
     worker: &mut DeliveryWorker<'_, D>,
     cancellation: &CancellationToken,
     reporter: &dyn ServiceReporter,
-) -> Result<()> {
+) -> Result<(), Ended> {
     worker.run(cancellation, &|id, result| reporter.delivery(id, result)).await
 }
 
 #[cfg(test)]
 mod tests {
     use crate::lifecycle::with_background;
-    use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+    use culprit_model::{
+        Error,
+        error_detail::{CollectionStop, DeliveryProblem},
+    };
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio_util::sync::CancellationToken;
 
@@ -309,7 +390,7 @@ mod tests {
             saved.store(true, Ordering::Release);
             Ok(())
         };
-        assert_eq!(with_background(&cancellation, async { Ok(7) }, delivery).await.unwrap(), 7);
+        assert_eq!(with_background(&cancellation, async { Ok::<_, Error>(7) }, delivery).await.unwrap(), 7);
         assert!(saved.load(Ordering::Acquire));
     }
 }

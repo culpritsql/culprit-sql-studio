@@ -4,4 +4,20 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { ReplicationPressurePoint } from "./ReplicationPressurePoint";
 import type { UtcInstant } from "./UtcInstant";
 
-export type DiagnosticRecoveryProof = { "kind": "complete-scope", capture: DiagnosticCaptureRef, } | { "kind": "observed-healthy-subject", observation: DiagnosticEvidenceRef, capture: DiagnosticCaptureRef, observed_at: UtcInstant, } | { "kind": "replication-gauge-returned", capture: DiagnosticCaptureRef, observed_at: UtcInstant, point: ReplicationPressurePoint, } | { "kind": "focused-participant-gone", capture: DiagnosticCaptureRef, parent: DiagnosticEvidenceRef, };
+export type DiagnosticRecoveryProof = { "kind": "complete-scope", capture: DiagnosticCaptureRef, } | { "kind": "observed-healthy-subject", observation: DiagnosticEvidenceRef, capture: DiagnosticCaptureRef, observed_at: UtcInstant, } | { "kind": "replication-gauge-returned", capture: DiagnosticCaptureRef, observed_at: UtcInstant, point: ReplicationPressurePoint, } | { "kind": "quiet-hours", capture: DiagnosticCaptureRef, 
+/**
+ * When the first of them started.
+ */
+since: UtcInstant, 
+/**
+ * When the last of them ended.
+ */
+until: UtcInstant, } | { "kind": "history-replaced", 
+/**
+ * Of the first hour with the new IDs that was read.
+ */
+capture: DiagnosticCaptureRef, 
+/**
+ * When this hour ended.
+ */
+at: UtcInstant, };

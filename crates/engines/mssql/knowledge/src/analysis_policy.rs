@@ -4,8 +4,10 @@ use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{
     EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy, StatisticsMaintenance,
 };
-use culprit_check_kit::evidence::requirements::EvidencePolicy;
+use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy};
 use culprit_mssql_portable as portable;
+
+use crate::read_sources::{catalog, query_store};
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
     insight_rules: crate::plan_labels::PLAN_RULES,
@@ -28,10 +30,12 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::ChattyQuery,
         SharedCheck::Config,
         SharedCheck::ConnectionChurn,
+        SharedCheck::ContentionShare,
         SharedCheck::Deadlocks,
         SharedCheck::DuplicateIndex,
         SharedCheck::FailingQuery,
         SharedCheck::FilteredScan,
+        SharedCheck::GrowingWork,
         SharedCheck::HeldCleanup,
         SharedCheck::IntegrityCheckOverdue,
         SharedCheck::LargeRows,
@@ -46,16 +50,19 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::PublicEndpoint,
         SharedCheck::Regression,
         SharedCheck::RepeatedRequest,
+        SharedCheck::RepeatedWait,
         SharedCheck::ReplicaLag,
         SharedCheck::SequenceCapacity,
         SharedCheck::StaleStatistics,
         SharedCheck::UnencryptedConnections,
         SharedCheck::UnindexedForeignKey,
         SharedCheck::UnusedIndex,
+        SharedCheck::WorkShare,
         SharedCheck::WorkerPressure,
     ],
     connection_churn: Some(&crate::connection_churn::RULE),
     statements: crate::error_capture::STATEMENT_POLICY,
+    recorded_statements: Some(&crate::statement_family::QueryStoreStatements),
     large_value_advice: None,
     assess_statistics: crate::stale_statistics::assess,
     foreign_key_words: ForeignKeyWords::NONE,
@@ -75,10 +82,17 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    declared: crate::sources::ALL,
+    // Only this case needs more than the settings themselves: the number of processors.
     settings_sources: &[
-        crate::read_sources::resources::PERFORMANCE_COUNTERS.id,
-        crate::read_sources::query_store::PLAN_CACHE_USE.id,
-        crate::read_sources::resources::RESOURCE_USE.id,
+        (
+            crate::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,
+            NeededBy::Only(&[crate::config_check::subjects::MAXDOP]),
+        ),
+        (catalog::DATABASE_SETTINGS.id, NeededBy::Group(crate::config_check::subjects::OF_THE_DATABASE)),
+        (catalog::SCOPED_SETTINGS.id, NeededBy::Group(crate::config_check::subjects::OF_THE_SCOPED_CONFIGURATION)),
+        (catalog::SERVER_SETTINGS.id, NeededBy::Group(crate::config_check::subjects::OF_THE_SERVER)),
+        (query_store::QUERY_STORE_SETTINGS.id, NeededBy::Group(crate::config_check::subjects::OF_QUERY_STORE)),
     ],
     operational_sources: &[],
     per_node_index_usage_source: None,

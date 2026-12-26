@@ -3,7 +3,6 @@
 use crate::analysis::checks::context::CheckContext;
 
 use crate::analysis::checks::pressure::*;
-use crate::source_id;
 use culprit_mssql::memory_grant::MemoryGrantDiagnosis;
 
 check!(MemoryGrantCheck: culprit_mssql::memory_grant::DECLARATION, kit = run);
@@ -17,7 +16,9 @@ pub(crate) fn bind<'a>(
     MemoryGrantDiagnosis::bind(
         crate::analysis::portable::scan_origin(source, base),
         reads,
-        snapshot.source_outcome(source_id::GRANTS).map(|outcome| outcome.state),
+        snapshot
+            .source_outcome(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
+            .map(|outcome| outcome.state),
     )
 }
 

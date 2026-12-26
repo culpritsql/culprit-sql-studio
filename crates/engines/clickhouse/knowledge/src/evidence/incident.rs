@@ -1,9 +1,12 @@
 //! A positive native verdict may produce a finding and an archived incident. Queue size alone is context.
 use super::async_failures::AsyncInsertStatus;
 use super::*;
-use crate::reads::source_id;
+use crate::{reads::source_id, who};
+use culprit_check_kit::incident_limit::{Extent, FailureLimit, IncidentLimit};
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::message;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use std::time::Duration;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -49,6 +52,94 @@ pub enum ClickHouseIncident {
     ThreadPoolLockWait,
     ReadWriteLockWait,
 }
+
+impl ClickHouseIncident {
+    /// Who or what can be responsible for it, and what shows that.
+    pub fn responsible(self) -> Responsibility {
+        match self {
+            Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GlobalWorkerQueueDelay => who::NODE_LOAD,
+            Self::GrowingMergeQueue | Self::PartsLimit => who::PARTS,
+            Self::MemoryLimit
+            | Self::DiskSpace
+            | Self::ConcurrencyLimit
+            | Self::TaskSchedulingFailure
+            | Self::DeadlockAvoided
+            | Self::Timeout
+            | Self::RejectedQuery
+            | Self::QueryLimit
+            | Self::ReadOnlyWrite
+            | Self::AsyncInsertFailure
+            | Self::MaterializedViewFailure => who::FAILED_QUERY,
+            Self::SlowMaterializedView
+            | Self::DistributedQueryRegression
+            | Self::ExternalSort
+            | Self::ExternalAggregation
+            | Self::ExternalJoin
+            | Self::ExternalDistinct
+            | Self::ExternalSet
+            | Self::PackedPartWriterSpill => culprit_check_kit::who::MEASURED_STATEMENT,
+            Self::MemoryOvercommitWait
+            | Self::WorkerQueueWait
+            | Self::CpuSlotWait
+            | Self::ThreadPoolLockWait
+            | Self::ReadWriteLockWait => who::WAITING_QUERY,
+            Self::MutationFailure | Self::ReplicationRetry | Self::DistributedSendBlocked | Self::ReplicaDelay => {
+                who::REPLICATION
+            }
+            Self::Keeper
+            | Self::ReplicaUnavailable
+            | Self::NetworkFailure
+            | Self::ReplicaReadOnly
+            | Self::ReplicaSessionExpired => who::CLUSTER,
+        }
+    }
+
+    /// The query itself did what is reported here. In all other cases it failed, got slower or had to wait, and
+    /// something else can be the reason.
+    pub fn is_the_work_of_the_query(self) -> bool {
+        match self {
+            Self::ExternalSort
+            | Self::ExternalAggregation
+            | Self::ExternalJoin
+            | Self::ExternalDistinct
+            | Self::ExternalSet
+            | Self::PackedPartWriterSpill => true,
+            Self::SustainedCpu
+            | Self::LowMemoryHeadroom
+            | Self::GrowingMergeQueue
+            | Self::GlobalWorkerQueueDelay
+            | Self::MemoryLimit
+            | Self::PartsLimit
+            | Self::ConcurrencyLimit
+            | Self::TaskSchedulingFailure
+            | Self::DeadlockAvoided
+            | Self::Timeout
+            | Self::DiskSpace
+            | Self::Keeper
+            | Self::RejectedQuery
+            | Self::QueryLimit
+            | Self::ReplicaUnavailable
+            | Self::NetworkFailure
+            | Self::ReadOnlyWrite
+            | Self::MutationFailure
+            | Self::ReplicaReadOnly
+            | Self::ReplicaSessionExpired
+            | Self::ReplicationRetry
+            | Self::DistributedSendBlocked
+            | Self::ReplicaDelay
+            | Self::AsyncInsertFailure
+            | Self::MaterializedViewFailure
+            | Self::SlowMaterializedView
+            | Self::DistributedQueryRegression
+            | Self::MemoryOvercommitWait
+            | Self::WorkerQueueWait
+            | Self::CpuSlotWait
+            | Self::ThreadPoolLockWait
+            | Self::ReadWriteLockWait => false,
+        }
+    }
+}
+
 pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
     source_id::CLICKHOUSE_FAILURES,
     source_id::CLICKHOUSE_MUTATIONS,
@@ -275,6 +366,23 @@ impl ClickHouseObservation {
         )
     }
 
+    /// What this row adds to its trouble.
+    pub fn incident_extent(&self) -> Extent {
+        let seconds = |from: u64, until: u64| until.checked_sub(from).map(Duration::from_secs);
+        match self {
+            Self::Failure(row) => Extent::failed(1, row.family_runs),
+            Self::Mutation(row) => Extent::lasting(seconds(row.created_seconds, row.last_failure_seconds)),
+            Self::ReplicationTask(row) => Extent::lasting(seconds(row.created_seconds, row.attempted_seconds)),
+            Self::Replica(row) => {
+                let readonly = row.readonly_start_seconds.and_then(|start| seconds(start, row.read_seconds));
+                // An older server only says how far the replica is behind.
+                Extent::lasting(readonly.or((row.queue_size > 0).then(|| Duration::from_secs(row.absolute_delay))))
+            }
+            Self::DistributedRegression(row) => row.more_time(),
+            _ => Extent::times(1),
+        }
+    }
+
     pub fn incident(&self) -> Option<ClickHouseIncident> {
         use ClickHouseIncident::*;
         if !self.is_valid() {
@@ -354,41 +462,62 @@ impl ClickHouseIncident {
         ];
         EXPLAINED.iter().copied().find(|(known, _)| *known == name)
     }
+    /// From when on this trouble opens an incident.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub fn incident_limit(self) -> IncidentLimit {
+        match self {
+            Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue | Self::GlobalWorkerQueueDelay => {
+                IncidentLimit::Decided("the node is under pressure for minutes in a row")
+            }
+            Self::ReplicaDelay => IncidentLimit::Decided("the replica is behind by its own limit"),
+            Self::DiskSpace => IncidentLimit::Once("a disk has no space left"),
+            Self::DistributedSendBlocked => IncidentLimit::Once("rows don't reach the other nodes"),
+            Self::MemoryLimit
+            | Self::PartsLimit
+            | Self::ConcurrencyLimit
+            | Self::TaskSchedulingFailure
+            | Self::DeadlockAvoided
+            | Self::Timeout
+            | Self::Keeper
+            | Self::RejectedQuery
+            | Self::QueryLimit
+            | Self::ReplicaUnavailable
+            | Self::NetworkFailure
+            | Self::ReadOnlyWrite => IncidentLimit::Failures(FailureLimit::STATEMENT),
+            // The server tries all of them again by itself. After a restart of Keeper, a replica needs a moment for its new
+            // session.
+            Self::MutationFailure | Self::ReplicationRetry | Self::ReplicaReadOnly | Self::ReplicaSessionExpired => {
+                IncidentLimit::STILL_FAILS
+            }
+            Self::DistributedQueryRegression => IncidentLimit::SLOWER,
+            // One insert or one report that has more work than usual is nothing. The logs don't say how many runs there
+            // were, so a share can't be asked for.
+            Self::AsyncInsertFailure
+            | Self::MaterializedViewFailure
+            | Self::SlowMaterializedView
+            | Self::ExternalSort
+            | Self::ExternalAggregation
+            | Self::ExternalJoin
+            | Self::ExternalDistinct
+            | Self::ExternalSet
+            | Self::PackedPartWriterSpill
+            | Self::MemoryOvercommitWait
+            | Self::WorkerQueueWait
+            | Self::CpuSlotWait
+            | Self::ThreadPoolLockWait
+            | Self::ReadWriteLockWait => IncidentLimit::SAME_EVENT,
+        }
+    }
+
     pub fn is_shared_node(self) -> bool {
         matches!(
             self,
             Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue | Self::GlobalWorkerQueueDelay
         )
     }
+    /// Whether the log of finished queries has the statements that failed or spilled.
     pub fn has_execution_lookup(self) -> bool {
-        matches!(
-            self,
-            Self::DistributedQueryRegression
-                | Self::ExternalSort
-                | Self::ExternalAggregation
-                | Self::ExternalJoin
-                | Self::ExternalDistinct
-                | Self::ExternalSet
-                | Self::PackedPartWriterSpill
-                | Self::MemoryOvercommitWait
-                | Self::WorkerQueueWait
-                | Self::CpuSlotWait
-                | Self::ThreadPoolLockWait
-                | Self::ReadWriteLockWait
-                | Self::MemoryLimit
-                | Self::Timeout
-                | Self::PartsLimit
-                | Self::DiskSpace
-                | Self::QueryLimit
-                | Self::ConcurrencyLimit
-                | Self::TaskSchedulingFailure
-                | Self::DeadlockAvoided
-                | Self::ReplicaUnavailable
-                | Self::NetworkFailure
-                | Self::ReadOnlyWrite
-                | Self::Keeper
-                | Self::RejectedQuery
-        )
+        !self.asks().reads().is_empty()
     }
     pub fn title(self) -> Message {
         match self {

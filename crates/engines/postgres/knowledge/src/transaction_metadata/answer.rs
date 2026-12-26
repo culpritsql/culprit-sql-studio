@@ -1,8 +1,10 @@
 //! A finite source answer carries exact receipts and the observed cache-overflow candidates.
-use super::{PostgresTransactionMetadata, TransactionActor};
-use culprit_model::{ActivityKey, Result, locate_error};
-use culprit_protocol::CollectionStop;
+use super::{PostgresTransactionMetadata, TransactionActor, prerequisite::PostgresPrerequisite};
+use crate::source_question::PostgresQuestion;
+use culprit_model::{ActivityKey, Result, i18n::Message, locate_error};
+use culprit_protocol::activity::{ActivityLock, RequestPoint, RequestSession};
 use culprit_protocol::source_read::SnapshotReceipts;
+use culprit_protocol::{CollectionStop, NativeRecordIdentity};
 use std::collections::BTreeSet;
 
 use culprit_model::{NativeActivityIdentity, SourceState, identity::BlockingRequestState};
@@ -31,6 +33,8 @@ pub struct TransactionMetadataAnswer {
     /// Exact observed native overflow states; these are candidates, not statements that caused the wait.
     pub overflowed_backends: Vec<NativeActivityIdentity>,
 }
+
+culprit_protocol::about_one_request!(TransactionMetadataAnswer);
 impl TransactionMetadataAnswer {
     /// An admitted empty result preserves the original wait and leaves all cache findings unknown.
     pub fn from_observation<Actor: TransactionActor>(
@@ -84,5 +88,38 @@ impl TransactionMetadataAnswer {
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(self.observation.iter())
+    }
+}
+
+culprit_protocol::own_answers! {
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+    #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
+    pub enum PostgresAnswer to PostgresQuestion {
+        TransactionMetadata(TransactionMetadataAnswer) => TransactionMetadata,
+    }
+    {
+        fn next_step(&self) -> Option<Message> {
+            None
+        }
+
+        fn history(&self) -> Vec<Message> {
+            let Self::TransactionMetadata(value) = self;
+            let overflowed =
+                (value.is_valid() && value.observation.is_some()).then_some(value.overflowed_backends.len() as u32);
+            crate::incident_history::transaction_metadata(overflowed)
+        }
+    }
+}
+
+impl PostgresAnswer {
+    /// Whether it is about the transaction that the proof names.
+    pub fn belongs_to<N: RequestSession, L: ActivityLock>(
+        &self,
+        proof: &PostgresPrerequisite<RequestPoint<N, L>>,
+    ) -> bool {
+        let Self::TransactionMetadata(answer) = self;
+        let (key, _, mechanism) = proof.participant();
+        answer.mechanism == mechanism
+            && matches!(&answer.basis.native_key, NativeRecordIdentity::Activity(original) if original == key)
     }
 }

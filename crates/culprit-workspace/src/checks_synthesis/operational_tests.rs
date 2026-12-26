@@ -15,6 +15,7 @@ use culprit_mssql_portable::reports::backup::{
     MssqlAzureSqlBackup, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType,
 };
 
+use super::case_reading::{Claimed, Ran, TakingPart};
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
@@ -25,7 +26,10 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, FileKind, MeasurementScope, Severity,
     check_evidence::CheckStatus,
     coverage::{SourceState, StateSourceCoverage},
-    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedClaimKind, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage,
+        DerivedParticipantRole,
+    },
     error::ErrorCode,
     identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterUnit, NativeCounterSample},
@@ -51,9 +55,9 @@ use culprit_evidence::delivery::recovery::reopen;
 use culprit_mssql_portable::capture::MssqlDataset;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
+pub(super) const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
 
-fn display() -> DerivedDisplayContext {
+pub(super) fn display() -> DerivedDisplayContext {
     DerivedDisplayContext {
         connection_alias: "Approved operational alias".into(),
         environment: None,
@@ -61,7 +65,12 @@ fn display() -> DerivedDisplayContext {
     }
 }
 
-fn policy() -> ChecksSynthesizer {
+/// With what the collector kept of the hours before.
+pub(super) fn after(hours: &culprit_model::ledger::EarlierPages) -> EarlierAnalyses<'_> {
+    EarlierAnalyses { hours: Some(hours), ..EarlierAnalyses::default() }
+}
+
+pub(super) fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "controlled-operational-rules-1",
@@ -75,26 +84,28 @@ fn next_operational_capture() -> u64 {
     NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
-async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryRecord>) -> EvidenceCapture {
-    let fixture = ReadOnlyFixture::capture_at(
-        source,
-        records,
-        next_operational_capture(),
-        "2020-01-01T12:00:00Z",
-        "2020-01-01T12:00:01Z",
-    )
-    .await;
+pub(super) async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryRecord>) -> EvidenceCapture {
+    seal_between(source, records, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await
+}
+
+/// The capture after its whole way through the archive, read with its own kind of rows.
+pub(super) async fn seal_between(
+    source: CollectionDescription,
+    records: Vec<TelemetryRecord>,
+    from: &str,
+    until: &str,
+) -> EvidenceCapture {
+    let streams = source.observation.collection().streams();
+    let families: Vec<_> = streams.iter().filter_map(|stream| EvidenceFamily::from_stream(*stream)).collect();
+    let fixture = ReadOnlyFixture::capture_at(source, records, next_operational_capture(), from, until).await;
     let transport = fixture.transport();
     let recovery = ObjectRecoveryReader::open(transport.clone(), fixture.contract).await.unwrap();
     let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
     let reader = EvidenceReader::new(fixture.store, Arc::new(ProjectionIndexes::new(transport)));
-    reader
-        .read_capture(&range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
-        .await
-        .unwrap()
+    reader.read_capture(&range, &families, EvidenceReadBudget::default(), None).await.unwrap()
 }
 
-fn mssql_database_base(
+pub(super) fn mssql_database_base(
     dataset: SnapshotDataset,
     sources: Vec<StateSourceCoverage>,
     records: u32,
@@ -265,14 +276,17 @@ fn cache_summary() -> culprit_mssql::plan_cache::summary::PlanCacheSummary {
 fn cache_records(entries: &[NativeCounterSample]) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let source = mssql_database_base(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)),
-        vec![StateSourceCoverage::collected(source_id::PLAN_CACHE_USE.into(), entries.len() as u32)],
+        vec![StateSourceCoverage::collected(
+            culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id.into(),
+            entries.len() as u32,
+        )],
         entries.len() as u32,
     );
     let records = entries
         .iter()
         .map(|sample| {
             TelemetryRecord::Operational(culprit_core::Observation::sample(
-                source_id::PLAN_CACHE_USE,
+                culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id,
                 &sample.key,
                 culprit_core::ObservationBody::CounterSample(sample.clone()),
             ))
@@ -507,21 +521,14 @@ async fn retained_idle_transaction_uses_postgres_prevention_and_requires_verifie
         "{:?}",
         idle_exp.victim_summary
     );
-    assert!(
-        idle_exp
-            .mechanism
-            .as_ref()
-            .map(|message| message.render())
-            .as_deref()
-            .is_some_and(|text| text.contains("idle"))
-    );
+    assert!(idle_exp.claimed().contains("idle"));
     assert!(
         idle_exp.action.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text.contains("COMMIT"))
     );
 
     let pg = crate::fixture_admission::fixture_roster().require(&engine_ids::POSTGRES).unwrap();
     let action = idle_exp.action.as_ref().unwrap().render();
-    let mechanism = idle_exp.mechanism.as_ref().unwrap().render();
+    let mechanism = idle_exp.claimed();
     for text in [&action, &mechanism] {
         assert!(!text.contains("XACT_ABORT") && !text.contains("BEGIN TRAN"), "{text}");
     }
@@ -604,6 +611,7 @@ async fn object_lock_explanation(
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(source_id::SESSIONS.into(), 1),
         });
@@ -643,8 +651,8 @@ async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation(
         (Some("LCK_M_OTHER"), Some("OTHER")),
     ] {
         let explanation = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, wait, mode, None).await;
-        let action = explanation.action.unwrap().render();
-        let mechanism = explanation.mechanism.unwrap().render();
+        let action = explanation.action.as_ref().unwrap().render();
+        let mechanism = explanation.claimed();
         assert!(
             !action.contains("TOP (1000)") && !mechanism.contains("5,000"),
             "{wait:?} {mode:?} {action} {mechanism}"
@@ -652,15 +660,15 @@ async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation(
     }
     let mssql_exp =
         object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, Some("LCK_M_X"), Some("X"), None).await;
+    let mechanism = mssql_exp.claimed();
     assert!(
-        mssql_exp.mechanism.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text
-            .contains("dbo.Orders")
-            && text.contains("OBJECT")
-            && text.contains("5,000")
-            && text.contains("cannot confirm escalation")),
-        "{:?}",
-        mssql_exp.mechanism
+        ["dbo.Orders", "OBJECT", "5,000", "cannot confirm escalation"].iter().all(|text| mechanism.contains(text)),
+        "{mechanism}"
     );
+    // The server named the lock and not why it was that large.
+    let escalation = |(_, said): &&(DerivedClaimKind, culprit_model::i18n::Message)| said.render().contains("5,000");
+    let (kind, _) = mssql_exp.claims.iter().find(escalation).unwrap();
+    assert_eq!(*kind, DerivedClaimKind::Hypothesis);
     assert!(
         mssql_exp
             .action
@@ -682,14 +690,14 @@ async fn retained_object_lock_respects_incomplete_native_settlement_despite_matc
             Some(availability),
         )
         .await;
-        let action = explanation.action.unwrap().render();
-        let mechanism = explanation.mechanism.unwrap().render();
+        let action = explanation.action.as_ref().unwrap().render();
+        let mechanism = explanation.claimed();
         assert_eq!(action.contains("TOP (1000)"), availability == Observed, "{availability:?} {action}");
         assert_eq!(mechanism.contains("5,000"), availability == Observed, "{availability:?} {mechanism}");
     }
 }
 
-struct RetainedCaptureBuffer {
+pub(super) struct RetainedCaptureBuffer {
     source: CollectionDescription,
     original: DiagnosticCaptureRef,
     exported: Vec<ExportedRecord>,
@@ -707,7 +715,7 @@ impl RetainedCaptureBuffer {
                 sequence: SEQ.fetch_add(1, Ordering::SeqCst).to_string(),
             }),
         };
-        let manifest_sha256 = digest(observation_id.as_bytes());
+        let manifest_sha256 = digest(observation_id.as_bytes()).into();
         let original = DiagnosticCaptureRef {
             capture: capture.clone(),
             manifest_sha256,
@@ -725,7 +733,11 @@ impl RetainedCaptureBuffer {
         }
     }
 
-    fn projection(&self) -> NativeProjection<'_> {
+    pub(super) fn source(&self) -> &CollectionDescription {
+        &self.source
+    }
+
+    pub(super) fn projection(&self) -> NativeProjection<'_> {
         let mut ordinals = std::collections::BTreeMap::<&'static str, u32>::new();
         let rows = self
             .exported
@@ -854,7 +866,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
     TelemetryRecord::Deadlock(event)
 }
 
-fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
+pub(super) fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
     let (base, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let from = "2020-01-01T11:55:00Z";
     let source = CollectionDescription {
@@ -868,6 +880,8 @@ fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
             observed_at: "2020-01-01T12:00:00Z".into(),
             retained_from: Some(from.into()),
             history_complete: true,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         }),
     };
@@ -928,6 +942,28 @@ fn deadlock_findings_keep_the_original_receipt_order_on_reversed_delivery() {
 }
 
 #[test]
+fn a_deadlock_that_a_server_recorded_names_its_table_and_concerns_no_other_database() {
+    let server = SharedResourceIdentity {
+        engine: engine_ids::MSSQL,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let RetainedCaptureBuffer { mut source, exported, .. } = complete_deadlock_history("2020-01-01T11:56:00Z");
+    source.target = CollectionTarget::Shared(server.clone());
+    source.partition = SourcePartition::InstanceLocal { member: Some(server), epoch: Some("fixture-start".into()) };
+    let recorded = exported.into_iter().map(|row| row.record).collect();
+    let capture = RetainedCaptureBuffer::new(source, "server-deadlock-complete", recorded);
+    let output = policy().analyze_originals(&[&capture.projection()], RECORDED_AT, &display(), vec![]).unwrap();
+    output.validate().unwrap();
+    let [row] = output.findings.as_slice() else { panic!("{}", output.findings.len()) };
+    assert_eq!(row.finding.check, "deadlocks");
+    assert_eq!(row.database, None);
+    assert_eq!(row.finding.subject.name, "dbo.Orders");
+    assert!(!row.finding.summary.contains("every database"), "{}", row.finding.summary);
+}
+
+#[test]
 fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_window() {
     let buffer = complete_deadlock_history("2020-01-01T11:56:00Z");
     let source = &buffer.source;
@@ -977,7 +1013,10 @@ fn retained_deadlock_groups_do_not_borrow_other_objects_event_receipts() {
             .map(|row| row.inputs.as_slice())
             .collect::<Vec<_>>();
         assert_eq!(links.len(), 2);
-        assert!(gold.findings.iter().all(|row| row.finding.facts.deadlock_group.is_none()));
+        let groups = gold.findings.iter().filter_map(|row| row.finding.facts.deadlock_group.as_ref());
+        let mut tables: Vec<_> = groups.map(|group| group.objects.join(" ")).collect();
+        tables.sort();
+        assert_eq!(tables, ["dbo.Invoices", "dbo.Orders"]);
         assert!(links.contains(&invoices.as_slice()));
         assert!(links.contains(&orders.as_slice()));
         original.rows.rotate_left(1);
@@ -1033,6 +1072,8 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
             observed_at: "2020-01-01T12:00:01Z".into(),
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         }),
     };
@@ -1063,6 +1104,9 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         input: shared_basis.original().clone(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -1072,7 +1116,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: shared_basis.original().clone(),
             step_id: digest(b"deadlock-gold-step"),
@@ -1106,10 +1150,11 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     assert_eq!(incident_gold.incidents.len(), 1);
     let incident = &incident_gold.incidents[0];
     assert!(incident.victim_summary.contains("dbo.Orders"), "{}", incident.victim_summary);
-    assert!(incident.mechanism.as_deref().is_some_and(|m| m.contains("IX_Orders_CustomerId")));
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert_eq!(incident.candidate_queries.len(), 1);
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert!(incident.claimed().contains("IX_Orders_CustomerId"));
+    assert!(incident.only(DerivedParticipantRole::Affected).sql().is_some());
+    let both = incident.with(DerivedParticipantRole::IntermediateBlocker);
+    assert!(both.len() == 2 && both.iter().all(|one| one.is_supported()), "each held what the other needed");
+    assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);
 
     let (base_db, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let db_source = CollectionDescription {
@@ -1123,6 +1168,8 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
             observed_at: "2020-01-01T12:00:01Z".into(),
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         }),
     };
@@ -1271,9 +1318,20 @@ fn azure_backup_input(records: u32) -> (DatabaseIdentity, CollectionDescription,
                     records,
                     complete_scope: false,
                     error_code: None,
+                    missing_right: None,
                     stopped: None,
                     unread_counts: Vec::new(),
                     part: None,
+                    costliest: None,
+                    calls_without_entry: None,
+                    refused: None,
+                    unread_log: None,
+                    unread_lock_waits: None,
+                    unplaced: None,
+                    unread_blockers: None,
+                    unread_transactions: None,
+                    unread_texts: None,
+                    unknown_rest: false,
                 }],
             },
             header: None,
@@ -1350,7 +1408,7 @@ fn an_empty_backup_history_never_becomes_the_age_of_a_backup() {
     assert!(posture.days_without_full_backup.is_some_and(|days| days > 360.0));
     let found = report.findings.iter().find(|finding| finding.check == "backup-retention-short").unwrap();
     assert_eq!(found.severity, culprit_model::Severity::Medium);
-    assert!(found.title.contains("has no full backup"), "{}", found.title);
+    assert!(found.title.contains("has no usable full backup"), "{}", found.title);
 }
 
 #[test]
@@ -1521,9 +1579,20 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                     records: 0,
                     complete_scope: false,
                     error_code: Some(ErrorCode::Unsupported),
+                    missing_right: None,
                     stopped: None,
                     unread_counts: Vec::new(),
                     part: None,
+                    costliest: None,
+                    calls_without_entry: None,
+                    refused: None,
+                    unread_log: None,
+                    unread_lock_waits: None,
+                    unplaced: None,
+                    unread_blockers: None,
+                    unread_transactions: None,
+                    unread_texts: None,
+                    unknown_rest: false,
                 }],
             },
             header: None,
@@ -1603,6 +1672,8 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             observed_at: "2020-01-01T12:00:01Z".into(),
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         }),
     };
@@ -1690,20 +1761,19 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         .is_err()
     );
     let reference = db_basis.reference(0).unwrap();
-    assert_eq!(incident_explanation.affected.len(), 1);
-    assert_eq!(incident_explanation.candidates.len(), 1);
-    assert!(incident_explanation.culprits.is_empty());
-    for participant in incident_explanation.affected.iter().chain(&incident_explanation.candidates) {
-        assert_eq!(participant.evidence.as_slice(), std::slice::from_ref(&reference));
-        assert!(participant.sql.is_available());
-        assert!(participant.causal_role.is_none());
+    let [victim, other] = incident_explanation.participants.entries.as_slice() else { panic!("two took part") };
+    assert!(victim.is(DerivedParticipantRole::Affected) && !other.is(DerivedParticipantRole::Affected));
+    assert!(incident_explanation.blames_no_statement());
+    for participant in [victim, other] {
+        assert!(participant.receipts().count() > 0 && participant.receipts().all(|receipt| *receipt == reference));
+        assert!(participant.sql().is_some());
     }
     let victim_summary =
         incident_explanation.victim_summary.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(victim_summary.contains(&table), "an incident explanation names the table: {victim_summary}");
     let action = incident_explanation.action.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(action.contains(&expected_rcsi), "incident explanation lost RCSI SQL ({expected_rcsi}): {action}");
-    let mechanism = incident_explanation.mechanism.as_ref().map(|message| message.render()).unwrap_or_default();
+    let mechanism = incident_explanation.claimed();
     assert!(!mechanism.contains(canary_db), "incident explanation mechanism leaked db: {mechanism}");
     let verify = incident_explanation.verify.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(!verify.contains(canary_db), "incident explanation verify leaked db: {verify}");
@@ -1711,11 +1781,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
         let limitation = limitation.render();
         assert!(!limitation.contains(canary_db), "incident explanation limitation leaked db: {limitation}");
     }
-    let queries_json = serde_json::to_string(&(
-        &incident_explanation.affected,
-        &incident_explanation.candidates,
-        &incident_explanation.culprits,
-    ))
-    .unwrap();
-    assert!(!queries_json.contains(canary_db), "incident explanation queries leaked db: {queries_json}");
+    for participant in [victim, other] {
+        assert_eq!(participant.sightings[0].database.as_deref(), Some(canary_db), "the server says where it ran");
+    }
 }

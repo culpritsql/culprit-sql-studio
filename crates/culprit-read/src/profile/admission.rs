@@ -1,6 +1,11 @@
 //! An admitted profile has one approval lifetime. Each opened reader binds its own native connection.
 use super::{NativeProfileApproval, NativeProfileGuard, changed};
-use culprit_model::{Result, error_detail::CollectionStop, identity::SharedResourceKind, valid_digest};
+use culprit_model::{
+    Result,
+    error_detail::CollectionStop,
+    identity::{SharedResourceIdentity, SharedResourceKind},
+    valid_digest,
+};
 pub use culprit_protocol::ProfileSelection;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, RecipePurpose, SourcePartition,
@@ -244,17 +249,24 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
                                 && database.incarnation.is_some())
                     }
                     CollectionTarget::Shared(owner) => {
-                        context.database_writable.is_none()
-                            && match owner.kind {
-                                SharedResourceKind::Instance => context.partition.epoch_for_member(owner).is_some(),
-                                SharedResourceKind::Pool => context.partition == SourcePartition::Target,
-                                _ => false,
-                            }
+                        context.database_writable.is_none() && serves_shared(owner, &context.partition)
                     }
                     CollectionTarget::ConfiguredConnection(_) => false,
                 },
             },
         }
+    }
+}
+
+/// A server is always read in one of its processes. A pool can also be read by name, when the login may not see the
+/// process that serves it.
+fn serves_shared(owner: &SharedResourceIdentity, partition: &SourcePartition) -> bool {
+    match owner.kind {
+        SharedResourceKind::Instance => partition.epoch_for_member(owner).is_some(),
+        SharedResourceKind::Pool => {
+            *partition == SourcePartition::Target || partition.epoch_for_member(owner).is_some()
+        }
+        SharedResourceKind::Node | SharedResourceKind::Cluster => false,
     }
 }
 
@@ -264,5 +276,37 @@ impl<S: ProfileSelection> std::fmt::Debug for SourceProfileAdmission<S> {
             .debug_struct("SourceProfileAdmission")
             .field("retired", &self.original.retired.load(Ordering::Acquire))
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serves_shared;
+    use culprit_model::{EngineId, NativeIdentity, identity::SharedResourceIdentity, identity::SharedResourceKind};
+    use culprit_protocol::SourcePartition;
+
+    fn owner(kind: SharedResourceKind) -> SharedResourceIdentity {
+        SharedResourceIdentity {
+            engine: EngineId::from_static("fixture"),
+            kind,
+            namespace: NativeIdentity::new("server"),
+            native: NativeIdentity::new("resource"),
+        }
+    }
+
+    #[test]
+    fn a_pool_is_read_by_name_or_in_its_own_process_and_a_server_only_in_a_process() {
+        let process = |kind| SourcePartition::InstanceLocal { member: Some(owner(kind)), epoch: Some("start".into()) };
+        let (pool, server) = (SharedResourceKind::Pool, SharedResourceKind::Instance);
+        for (kind, partition, allowed) in [
+            (pool, SourcePartition::Target, true),
+            (pool, process(pool), true),
+            (pool, process(server), false),
+            (server, process(server), true),
+            (server, SourcePartition::Target, false),
+            (SharedResourceKind::Node, process(SharedResourceKind::Node), false),
+        ] {
+            assert_eq!(serves_shared(&owner(kind), &partition), allowed, "{kind:?} {partition:?}");
+        }
     }
 }

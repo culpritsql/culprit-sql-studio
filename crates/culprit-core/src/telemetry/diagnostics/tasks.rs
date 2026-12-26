@@ -1,15 +1,15 @@
 //! A parallel task address is a point locator, never a generation or a lifecycle/absence proof.
-use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, PageTaskHolderFocus};
+use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, EngineSignal};
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
 use culprit_model::i18n::Message;
 use culprit_mssql::diagnostic_signal::TaskPoint;
-use culprit_protocol::{DiagnosticEvidenceRef, diagnostic_revision::RevisionEpisode};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, diagnostic_revision::RevisionEpisode};
 
 impl DiagnosticSignal {
     /// A parallel task has two independent prerequisites, even before a holder lookup.
     pub fn task_point(&self) -> Option<TaskPoint<'_>> {
         match self {
-            Self::Mssql(signal) => signal.task_point(),
+            Self::Engine(EngineSignal::Mssql(signal)) => signal.task_point(),
             _ => None,
         }
     }
@@ -42,6 +42,9 @@ impl DiagnosticSignal {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
                 incident.native().recorded_details()
             }
+            Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { opened }, .. } => {
+                culprit_checks::work_share::incident::details(opened)
+            }
             _ => Vec::new(),
         }
     }
@@ -61,6 +64,17 @@ impl DiagnosticEpisode {
         if activity != self.signal.activity_key().is_some() {
             return false;
         }
+        // Others can carry the case on, but its signal names the one that opened it.
+        let opened_by = match &self.signal {
+            DiagnosticSignal::LockWait { key, head: Some(_) } => Some(key),
+            signal if signal.is_only_slow() => signal.activity_key(),
+            _ => None,
+        };
+        if opened_by
+            .is_some_and(|key| !matches!(&self.first.native_key, NativeRecordIdentity::Activity(first) if first == key))
+        {
+            return false;
+        }
         if let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal
             && !condition.fits_original_scope(&self.scope)
         {
@@ -74,7 +88,7 @@ impl DiagnosticEpisode {
         } else {
             &self.first
         };
-        history.validates_observations(origin, |reference| self.signal.matches_reference(reference))
+        history.validates_observations(origin, |reference| self.matches_reference(reference))
     }
 
     /// Each reopened prerequisite can independently contradict the saved task,
@@ -99,12 +113,5 @@ impl DiagnosticEpisode {
             );
         }
         None
-    }
-
-    /// The task keeps its own original receipt and resource even if its coordinator waited on something else.
-    pub fn matches_page_task_holder_focus(&self, focus: &PageTaskHolderFocus) -> bool {
-        self.is_valid()
-            && matches!(&self.signal, DiagnosticSignal::Mssql(signal)
-            if signal.matches_task(&self.scope, focus))
     }
 }

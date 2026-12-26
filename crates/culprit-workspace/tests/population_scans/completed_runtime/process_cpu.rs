@@ -124,7 +124,7 @@ async fn conflicting_completed_cpu_attempts_are_rejected_before_any_factory_or_o
     let delivery = original.outbox.delivery();
     let cancellation = CancellationToken::new();
     let mut conflict = original.attempt.clone();
-    conflict.manifest_sha256 = Some("b".repeat(64));
+    conflict.manifest_sha256 = Some("b".repeat(64).into());
     let mut first = original.input(&delivery, &cancellation);
     first.analysis = CompletedCaptureAnalysis::from_dataset(
         culprit_core::LocalCaptureAnalysisKind::Mssql(

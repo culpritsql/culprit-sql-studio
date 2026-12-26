@@ -1,6 +1,7 @@
 //! A declaration describes pure evidence. It does not open a file, run a pragma or settle the session.
 
 use culprit_model::{DatabaseIdentity, DatabaseLocation, EngineOwners, Error, ErrorCode, Result, Source, SourceId, t};
+use culprit_protocol::recipes::{DeclaredReads, Questions};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, MeaningKey,
@@ -17,6 +18,7 @@ pub const SIZES: &str = culprit_model::coverage::sources::SIZES;
 pub const SETTINGS: &str = culprit_model::coverage::sources::SETTINGS;
 pub const QUERY_LOG: &str = "query log";
 pub const WAL_FILE: &str = "wal_file";
+pub const FOREIGN_KEY_CHECK: &str = "foreign-key-check";
 pub const SCHEMA_SOURCE: &str = "sqlite_schema";
 pub const STAT_SOURCE: &str = "sqlite_stat1";
 pub const FILE_SOURCE: &str = "sqlite-file-metadata";
@@ -241,9 +243,43 @@ pub const SETTINGS_SOURCE: Source =
     Source { name: SETTINGS, reads: culprit_model::catalog_key!("provider.sqlite.source.settings"), delivers: &[] };
 pub const WAL_SOURCE: Source =
     Source { name: WAL_FILE, reads: culprit_model::catalog_key!("provider.sqlite.source.wal_file"), delivers: &[] };
+pub const FOREIGN_KEY_CHECK_SOURCE: Source = Source {
+    name: FOREIGN_KEY_CHECK,
+    reads: culprit_model::catalog_key!("provider.sqlite.source.foreign_key_check"),
+    delivers: &[],
+};
 
-pub const SOURCES: &[Source] =
-    &[CATALOG_SOURCE, STATISTICS_SOURCE, SIZES_SOURCE, SETTINGS_SOURCE, Source::QUERY_LOG, WAL_SOURCE];
+pub const SOURCES: &[Source] = &[
+    CATALOG_SOURCE,
+    STATISTICS_SOURCE,
+    SIZES_SOURCE,
+    SETTINGS_SOURCE,
+    Source::QUERY_LOG,
+    WAL_SOURCE,
+    FOREIGN_KEY_CHECK_SOURCE,
+];
+
+/// What a host registers for SQLite. A file has no login, so no read needs a right.
+pub const DECLARED_READS: DeclaredReads = DeclaredReads {
+    sources: SOURCES,
+    rights: |_| &[],
+    questions: Questions {
+        unasked: &[(
+            "No case is ever opened about a file. A scan reads its schema, and so does a schedule that names the read.",
+            &[
+                Tables::READ.id,
+                Indexes::READ.id,
+                Columns::READ.id,
+                ForeignKeys::READ.id,
+                Objects::READ.id,
+                Triggers::READ.id,
+                Statistics::READ.id,
+                Sequences::READ.id,
+            ],
+        )],
+        ..Questions::NONE
+    },
+};
 
 /// The host accounts for the application query log.
 const ARCHIVE: ArchiveSources =
@@ -254,6 +290,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
     others: &[],
     retained_plans: None,
+    query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
         session_memory: &[],
@@ -263,4 +300,5 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         native_failures: &[],
         shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
     },
+    in_app: &[],
 };

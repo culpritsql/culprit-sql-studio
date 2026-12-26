@@ -5,6 +5,8 @@ mod definitions;
 mod failing;
 mod missed;
 mod reconciliations;
+mod recorded;
+mod slow;
 mod turn;
 
 use super::{
@@ -28,7 +30,9 @@ use culprit_protocol::{
 pub(super) use failing::Failing;
 pub(super) use missed::Reach;
 pub(super) use reconciliations::Reconciliations;
+pub(super) use recorded::Recorded;
 use serde::{Deserialize, Serialize};
+pub(super) use slow::SlowBodies;
 use tokio_util::sync::CancellationToken;
 
 const DISCOVERY_PAGE_ROWS: u32 = 8;
@@ -114,11 +118,11 @@ impl Scan {
         }
     }
 
-    fn validate(&self, job: &Job, target: Option<&CollectionTarget>, policy: &Policy) -> Result<()> {
+    fn validate(&self, job: &Job, target: Option<&CollectionTarget>) -> Result<()> {
         self.request.validate()?;
         let (from, until) = self.request.bounds()?;
-        let window = TimeDelta::seconds(i64::from(policy.lookback_seconds - policy.until_age_seconds));
-        let fits = if self.is_late() { until - from <= missed::LONGEST_CATCH_UP } else { until - from == window };
+        // The window follows the period. A scan that began under another one ends with the window it has.
+        let fits = !self.is_late() || until - from <= missed::LONGEST_CATCH_UP;
         if self.request.budget != job.schedule.budget
             || self.request.limit != DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows)
             || !fits
@@ -237,6 +241,22 @@ pub(super) async fn step(
     checkpoint: &mut Checkpoint,
     policy: Policy,
 ) -> Result<WorkResult> {
+    let now = policy.now;
+    let mut result = take_step(backend, journal, storage, job, cancellation, checkpoint, policy).await?;
+    // A schedule with a second lane has two memories and one metric. Its current hours are what people wait for.
+    result.event.resting_definitions = (job.lane == HistoryLane::Current).then(|| checkpoint.slow.resting(now));
+    Ok(result)
+}
+
+async fn take_step(
+    backend: &AdmittedBackend<'_>,
+    journal: &FleetJournal,
+    storage: &mut CaptureStorage<'_, NativeRange>,
+    job: &Job,
+    cancellation: &CancellationToken,
+    checkpoint: &mut Checkpoint,
+    policy: Policy,
+) -> Result<WorkResult> {
     job.subject.require_database()?;
     let mut gap = None;
     if checkpoint.history.is_none() {
@@ -250,7 +270,7 @@ pub(super) async fn step(
         journal.save(&job.key, checkpoint).await?;
     }
     let mut scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
-    scan.validate(job, checkpoint.target.as_ref(), &policy)?;
+    scan.validate(job, checkpoint.target.as_ref())?;
     if job.lane == HistoryLane::Current && scan.is_outdated(policy.now)? {
         if scan.is_read(&checkpoint.recent, &checkpoint.failing)? {
             let until = scan.looked_until()?;
@@ -314,6 +334,9 @@ async fn look_back(
             // A window can reach further back than the catch-up. What is in it still has its turns there.
             let oldest = window.min(policy.now - missed::LONGEST_CATCH_UP);
             if let Some(lost) = checkpoint.reach.extend(window, oldest) {
+                if let TelemetryRange::TimeWindow { until, .. } = &lost {
+                    checkpoint.recorded.begins(parse_time(until)?);
+                }
                 let gap = work::record_gap(job, &lost, FleetGapReason::BackfillLimit, None, policy.now)?;
                 journal.save_progress(&job.key, checkpoint, [gap]).await?;
                 given_up = Some(lost);
@@ -399,6 +422,15 @@ async fn discover(
         Err(error) => return work::failure(job, FleetWork::DiscoverIntervals, error, ended),
     }
     let is_empty = request.cursor.is_none() && page.intervals.is_empty();
+    // Otherwise the other lane reads what this one misses.
+    let mut hole = None;
+    if goes_back(job) {
+        if request.cursor.is_none() {
+            checkpoint.recorded.looks(&page)?;
+        }
+        checkpoint.recorded.add(&page)?;
+        hole = checkpoint.recorded.take_hole(&checkpoint.reach);
+    }
     let mut vanished = None;
     if aim == Aim::Failed
         && is_empty
@@ -416,10 +448,12 @@ async fn discover(
     checkpoint.history = Some(Scan { request, aim, began, page: Some(page), next: 0, stage: Stage::Ready });
     let more = pass_waiting(checkpoint, job.lane, policy.now)?;
     let mut result = metadata_result(job, FleetWork::DiscoverIntervals, more);
-    let gap =
-        vanished.as_ref().map(|lost| work::record_gap(job, lost, FleetGapReason::NativeRetention, None, policy.now));
-    journal.save_progress(&job.key, checkpoint, gap.transpose()?).await?;
-    result.event.gap = vanished;
+    let vanished = vanished.map(|range| (range, FleetGapReason::NativeRetention));
+    let lost: Vec<_> = vanished.into_iter().chain(hole).collect();
+    let gaps = lost.iter().map(|(range, reason)| work::record_gap(job, range, *reason, None, policy.now));
+    let gaps = gaps.collect::<Result<Vec<_>>>()?;
+    journal.save_progress(&job.key, checkpoint, gaps).await?;
+    result.event.gap = lost.into_iter().next().map(|(range, _)| range);
     Ok(result)
 }
 
@@ -514,6 +548,7 @@ fn metadata_failure(job: &Job, work: FleetWork, failure: FleetMetadataFailure) -
 fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
     WorkResult {
         cost: Default::default(),
+        passed: vec![],
         source: None,
         event: FleetCollectionEvent {
             target: job.target.clone(),
@@ -522,7 +557,9 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             work,
             status: CollectionStatus::Complete,
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: None,
             diagnostic: None,
@@ -530,6 +567,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         },
         outcome: if work == FleetWork::SkipCommitted {
             Outcome::Skipped { more }
@@ -539,7 +577,9 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             Outcome::Complete
         },
         refused: None,
+        needs_recovery: false,
         changed: None,
+        doubt: None,
     }
 }
 

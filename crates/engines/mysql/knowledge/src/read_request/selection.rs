@@ -8,7 +8,7 @@ use crate::{
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionRequestFields, CollectionSubject, DatasetFields, LocalResourceReadScope,
-    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    activity::{ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession},
     collection_selection::CollectionSelection,
     source_read::{SelectedRead, SourceReadExecutionScope},
 };
@@ -35,8 +35,8 @@ impl ReadKind {
         }
         let selection = &request.selection;
         match (self, selection) {
-            (Self::Activity, CollectionSelection::Activity { focus: None }) => Ok(CaptureSelection::Activity),
-            (Self::DeadlockHistory, CollectionSelection::DeadlockHistory { from, until }) => {
+            (Self::Activity, CollectionSelection::Activity { focus: None, .. }) => Ok(CaptureSelection::Activity),
+            (Self::DeadlockHistory, CollectionSelection::DeadlockHistory { from, until, after: None }) => {
                 Ok(CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() })
             }
             (Self::Blocking, _) => BlockingDetail::Blocking.selection(selection).ok_or_else(invalid)?.capture(),
@@ -74,9 +74,13 @@ impl ReadKind {
     }
 }
 
+/// A question about metadata locks names nobody but the request itself.
+static NOBODY: AskedChain = AskedChain::none();
+
 /// Acquisition and publication open the same parent and local execution pair.
 pub struct BlockingSelection<'a, Row, Focus> {
     pub focus: &'a ActivityRequestFocus<Row>,
+    pub chain: &'a AskedChain,
     pub metadata: Option<(&'a Focus, &'a LocalResourceReadScope)>,
 }
 
@@ -86,12 +90,13 @@ impl BlockingDetail {
         selection: &Selection<D, Row, Target, Focus, Shared>,
     ) -> Option<BlockingSelection<'_, Row, Focus>> {
         match (self, selection) {
-            (Self::Blocking, CollectionSelection::Activity { focus: Some(focus) }) => {
-                Some(BlockingSelection { focus, metadata: None })
+            (Self::Blocking, CollectionSelection::Activity { focus: Some(focus), chain }) => {
+                Some(BlockingSelection { focus, chain, metadata: None })
             }
             (Self::MetadataLocks, CollectionSelection::SourceRead { focus, execution }) => {
                 let SourceReadExecutionScope::Local(local) = execution.as_ref() else { return None };
-                Some(BlockingSelection { focus: focus.metadata_lock_request()?, metadata: Some((focus, local)) })
+                let request = focus.metadata_lock_request()?;
+                Some(BlockingSelection { focus: request, chain: &NOBODY, metadata: Some((focus, local)) })
             }
             _ => None,
         }

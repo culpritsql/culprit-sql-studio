@@ -3,10 +3,11 @@
 use crate::{dataset::MssqlDataset, facts::MssqlFact, resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE};
 use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_protocol::{
-    CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition,
-    StateSnapshotDescription,
+    CollectionSubject, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
+    SourcePartition, StateSnapshotDescription,
     activity::{
-        ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus,
+        ActivityFocusSource, ActivityLock, ActivityRequestFocus, ChainRead, RequestPoint, RequestSession,
+        SnapshotSelectionFocus,
     },
 };
 
@@ -72,21 +73,43 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             return false;
         }
         match (self, focus) {
-            (Self::FocusedRequestMemoryScope { result }, SnapshotSelectionFocus::Request(original)) => {
+            (
+                Self::FocusedRequestMemoryScope { result },
+                SnapshotSelectionFocus::Request(original)
+                | SnapshotSelectionFocus::RequestAmongOthers { focus: original, .. },
+            ) => {
                 partition.is_none()
                     && *subject == CollectionSubject::Database
                     && &result.focus == original.as_ref()
+                    && result.answers(focus.others())
                     && original.matches_target_partition(source)
             }
-            (Self::FocusedPageWaitScope { result }, SnapshotSelectionFocus::Wait(original)) => {
+            (Self::FocusedPageWaitScope { result }, SnapshotSelectionFocus::Wait { focus: original, waiters }) => {
                 &result.focus == original.as_ref()
+                    && result.answers(waiters.as_ref())
                     && original.is_valid_for(subject)
                     && original.participant().matches_target_partition(source)
             }
-            (Self::FocusedCompilationAdmissionScope { result }, SnapshotSelectionFocus::Request(original)) => {
-                &result.focus == original.as_ref() && original.matches_target_partition(source)
+            (
+                Self::FocusedCompilationAdmissionScope { result },
+                SnapshotSelectionFocus::Request(original)
+                | SnapshotSelectionFocus::RequestAmongOthers { focus: original, .. },
+            ) => {
+                &result.focus == original.as_ref()
+                    && result.answers(focus.others())
+                    && original.matches_target_partition(source)
             }
             _ => false,
+        }
+    }
+
+    /// What a focused read brought back of the statements of everybody whom its question named.
+    pub fn asked_texts<'f>(&'f self, capture: &'f DiagnosticCaptureRef) -> Option<ChainRead<'f, RequestPoint<N, L>>> {
+        match self {
+            Self::FocusedPageWaitScope { result } => result.read(capture),
+            Self::FocusedCompilationAdmissionScope { result } => result.read(capture),
+            Self::FocusedRequestMemoryScope { result } => result.read(capture),
+            _ => None,
         }
     }
 

@@ -84,6 +84,7 @@ pub fn point<Request: WorkerRequestObservation + DeserializeOwned>() -> MssqlWor
         requests: vec![checked(request)],
         tasks_limited: false,
         waits_limited: false,
+        partly_visible: false,
     }
 }
 

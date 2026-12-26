@@ -14,7 +14,7 @@ use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::time::canonical_time;
-use culprit_model::{Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, Result, t};
+use culprit_model::{Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, Result, SourceFailure, t};
 use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,7 +46,7 @@ pub const CONSUMERS: &str = r#"DECLARE /* culprit */ @observed_at varchar(40)=CO
 pub struct Read {
     pub counters: Vec<NativeCounterSet>,
     pub complete_scope: bool,
-    pub error_code: Option<ErrorCode>,
+    pub failure: Option<SourceFailure>,
 }
 
 struct Layout {
@@ -81,17 +81,19 @@ pub async fn read<R: SqlServerSession>(
     let enabled = optional_boolean(&row, "metadata_enabled")?;
     let feature = feature(&layout, owner, enabled)?;
     if enabled != Some(true) {
-        return Ok(Some(Read { counters: vec![feature], complete_scope: enabled == Some(false), error_code: None }));
+        return Ok(Some(Read { counters: vec![feature], complete_scope: enabled == Some(false), failure: None }));
     }
-    let error_code = if !boolean(&row, "permission")? || !boolean(&row, "metadata_visible")? {
-        Some(ErrorCode::PermissionDenied)
+    let failure = if !boolean(&row, "permission")? {
+        Some(SourceFailure::missing(crate::rights::INSTANCE_STATE))
+    } else if !boolean(&row, "metadata_visible")? {
+        Some(SourceFailure::missing(crate::rights::DEFINITION))
     } else if integer(&row, "columns_present")? != REQUIRED_COLUMNS {
-        Some(ErrorCode::Unsupported)
+        Some(ErrorCode::Unsupported.into())
     } else {
         None
     };
-    if error_code.is_some() || limit == 1 {
-        return Ok(Some(Read { counters: vec![feature], complete_scope: false, error_code }));
+    if failure.is_some() || limit == 1 {
+        return Ok(Some(Read { counters: vec![feature], complete_scope: false, failure }));
     }
     let limit = (limit - 1).min(MAX_MSSQL_TEMPDB_METADATA_CONSUMERS);
     let mut rows = reader
@@ -120,7 +122,7 @@ pub async fn read<R: SqlServerSession>(
         })
         .collect::<Result<Vec<_>>>()?;
     counters.insert(0, feature);
-    Ok(Some(Read { counters, complete_scope, error_code: None }))
+    Ok(Some(Read { counters, complete_scope, failure: None }))
 }
 
 // This fixed context change belongs only to the nested statement. It cannot leave a pooled reader in tempdb.
@@ -180,7 +182,7 @@ fn decode(row: &NativeRow, layout: &Layout, owner: &instance::Context) -> Result
         return Err(CollectionStop::SourceChanged.error());
     }
     let consumer = signed_integer(row, "memory_consumer_id")?.to_string();
-    let kind = crate::row::narrow::<i32>(integer(row, "memory_consumer_type")?)?;
+    let kind = crate::row::code::<i32>(row, "memory_consumer_type")?;
     if kind <= 0 {
         return Err(invalid_data());
     }

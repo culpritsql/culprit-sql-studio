@@ -176,7 +176,7 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     }
     let mut rows = vec![
         TelemetryRecord::Operational(culprit_core::Observation::sample(
-            source_id::PERSISTENT_VERSION_STORE,
+            culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id,
             "persistent-version-store",
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(Box::new(persistent)),
@@ -191,7 +191,7 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         )),
     ];
     let mut sources = vec![
-        StateSourceCoverage::collected(source_id::PERSISTENT_VERSION_STORE.into(), 1),
+        StateSourceCoverage::collected(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id.into(), 1),
         StateSourceCoverage::observed(
             source_id::OPEN_TRANSACTIONS.into(),
             1,
@@ -200,7 +200,9 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     ];
     if case == CleanupCase::EmptyHorizon {
         rows.remove(0);
-        sources[0] = StateSourceCoverage::not_applicable(source_id::PERSISTENT_VERSION_STORE.into());
+        sources[0] = StateSourceCoverage::not_applicable(
+            culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id.into(),
+        );
     }
     if case == CleanupCase::UnavailableNativeSources {
         rows.clear();
@@ -277,7 +279,7 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
         _ => unreachable!(),
     }
     rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
-        source_id::VERSION_STORE,
+        culprit_mssql::read_sources::resources::VERSION_STORE.id,
         "tempdb-version-store",
         culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
             "tempdb-version-store",
@@ -290,7 +292,9 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
     )));
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.dataset = SnapshotDataset::Cleanup;
-    snapshot.sources.push(StateSourceCoverage::collected(source_id::VERSION_STORE.into(), 1));
+    snapshot
+        .sources
+        .push(StateSourceCoverage::collected(culprit_mssql::read_sources::resources::VERSION_STORE.id.into(), 1));
     if case == CleanupCase::LocalUnavailableHorizon {
         rows.remove(0);
         let coverage =
@@ -299,11 +303,17 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
             StateSourceCoverage::unavailable(source_id::OPEN_TRANSACTIONS.into(), ErrorCode::PermissionDenied, None);
     }
     if case == CleanupCase::LocalSnapshotUnknownVersions {
-        rows.retain(|row| !matches!(row, TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE));
-        let coverage =
-            snapshot.sources.iter_mut().find(|coverage| coverage.source == source_id::VERSION_STORE).unwrap();
-        *coverage =
-            StateSourceCoverage::unavailable(source_id::VERSION_STORE.into(), ErrorCode::PermissionDenied, None);
+        rows.retain(|row| !matches!(row, TelemetryRecord::Operational(row) if row.source == culprit_mssql::read_sources::resources::VERSION_STORE.id));
+        let coverage = snapshot
+            .sources
+            .iter_mut()
+            .find(|coverage| coverage.source == culprit_mssql::read_sources::resources::VERSION_STORE.id)
+            .unwrap();
+        *coverage = StateSourceCoverage::unavailable(
+            culprit_mssql::read_sources::resources::VERSION_STORE.id.into(),
+            ErrorCode::PermissionDenied,
+            None,
+        );
     }
     snapshot.records = rows.len() as u32;
     assert!(source.partition_is_consistent());

@@ -31,8 +31,8 @@ pub fn mark_mssql_statements(text: &str, marker: &str) -> String {
                 .iter()
                 .filter(|w| is(Some(w), &MARKED_KEYWORDS))
                 .map(|w| (w.as_ptr() as usize - text.as_ptr() as usize, w.len()))
-                // `#select` (a temporary table) and `x.update` are names, not statements.
-                .filter(|(at, _)| !matches!(at.checked_sub(1).map(|b| text.as_bytes()[b]), Some(b'#' | b'.')))
+                // `x.update` is a name, not a statement.
+                .filter(|(at, _)| at.checked_sub(1).map(|b| text.as_bytes()[b]) != Some(b'.'))
                 .map(|(at, len)| at + len)
                 .collect(),
         )

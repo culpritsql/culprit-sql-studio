@@ -4,6 +4,7 @@
 mod bindings;
 
 pub use check_list::YugabyteCheck;
+pub use culprit_yugabyte_portable::ID;
 pub use family_knowledge as family;
 pub mod activity;
 pub mod analysis_policy;
@@ -16,14 +17,22 @@ pub mod evidence;
 pub mod evidence_rules;
 pub mod hints;
 pub mod maintenance_progress;
+mod own_answers;
+mod own_incidents;
+pub mod own_rows;
+pub mod own_scans;
+mod questions;
 pub mod reads;
+pub mod recorded_statement;
 pub mod retries;
 pub mod retry_check;
 pub mod schema;
 pub mod settings;
 pub mod sql_lint;
 pub mod statement_metrics;
+pub mod statement_report;
 pub mod statements;
+pub mod terminated_queries;
 pub mod wait_policy;
 
 use culprit_model::{Source, catalog_key};
@@ -102,5 +111,6 @@ pub mod interactive;
 
 pub mod operational;
 pub mod storage_wait;
+pub mod who;
 
 pub mod scan_sources;

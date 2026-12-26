@@ -70,6 +70,10 @@ fn large_native_values_zero_and_report_clock_are_not_rounded_or_converted_to_acq
         shown(&report, "current_max_log_rate_bps"),
         t!("view.hyperscale_log_components.rate", value = value("9007199254740993"))
     );
+    assert_eq!(
+        report.value("configured_max_log_rate_bps").unwrap().shown(),
+        t!("view.hyperscale_log_components.rate", value = value("9007199254740995"))
+    );
     assert_eq!(shown(&report, "catchup_rate_bps"), t!("view.hyperscale_log_components.rate", value = "0"));
     assert_eq!(
         shown(&report, "catchup_distance_bytes"),

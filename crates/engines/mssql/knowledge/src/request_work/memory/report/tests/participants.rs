@@ -114,8 +114,10 @@ fn qualified_participants_enforces_mssql_generation_authority_against_unestablis
             waiting_on_lock: None,
             query_hash: None,
             statement_identity: Some(NativeIdentity::new("stmt-1")),
+            code: None,
             client: None,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            previous: None,
             statement_maintenance: None,
             session_context: None,
         };

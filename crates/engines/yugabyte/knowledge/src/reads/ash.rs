@@ -1,12 +1,14 @@
 //! Native task samples have weights, not elapsed durations. Never mix these with PGSS or exclusive wait timings.
+use crate::probe::AshRequests;
 use crate::reads::{global, probe::Probe};
 use crate::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql},
+    operational::SampledWindow,
     storage_wait::RequestWaits,
 };
 use culprit_model::{
-    Coverage, Error, Result, UtcInstant,
+    Coverage, Error, Result, UtcInstant, format,
     snapshot_options::SnapshotOptions,
     waits::{ActivityEvent, ActivityHistory, ActivityPeriod},
     workload::CounterScope,
@@ -46,6 +48,7 @@ pub async fn read_from(
 
 pub(crate) struct AshReading {
     pub history: ActivityHistory,
+    pub window: SampledWindow,
     pub storage_waits: Vec<culprit_model::native_counters::NativeCounterSet>,
 }
 
@@ -77,13 +80,13 @@ async fn read_history(
     let population = if probe.global { Population::Cluster } else { Population::Local(local_node.as_ref()) };
     let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let bounds = Window::from_epoch_seconds(start, end)?;
-    let collect_requests = include_requests && probe.ash_request_ids && !probe.global && probe.node.is_some();
+    let requests = if include_requests { requests_of(probe) } else { AshRequests::Unknown };
     let mut request_waits = RequestWaits::default();
-    let (sql, params) = activity_sql(population, visibility, probe.oid, &bounds, collect_requests, limit as u32);
+    let (sql, params) = activity_sql(population, visibility, probe.oid, &bounds, requests, limit as u32);
     let rows = session.query_array_rows(&sql, ArrayParameter::Text(params), limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
-    let mut partial = truncated;
+    let mut partial = false;
     let mut seen = BTreeSet::new();
     let mut events = BTreeMap::<(String, String, String, Option<String>, Option<String>), ActivityEvent>::new();
     let mut first: Option<UtcInstant> = None;
@@ -110,7 +113,7 @@ async fn read_history(
                 None
             }
         };
-        if collect_requests && let Some(query) = query.as_deref() {
+        if let Some(query) = query.as_deref() {
             request_waits.observe(query, &sample);
         }
         first = first.into_iter().chain([sample.at.clone()]).min();
@@ -149,6 +152,13 @@ async fn read_history(
         probe.node.iter().cloned().collect()
     };
     partial |= session.notices() != before;
+    // The newest samples come first. Others of the oldest moment can be among those that had no room.
+    let whole_from = match (partial, truncated, &first) {
+        (true, ..) | (false, true, None) => None,
+        (false, true, Some(oldest)) => Some(format::iso_from_epoch(oldest.epoch_seconds() + 1.0)),
+        (false, false, _) => Some(format::iso_from_epoch(start)),
+    };
+    let partial = partial || truncated;
     let (bounds_sql, bounds_params) = activity_bounds_sql(&bounds);
     let window = session
         .query_array_rows(&bounds_sql, ArrayParameter::Text(bounds_params), 2)
@@ -187,6 +197,8 @@ async fn read_history(
     let from = window.string("start");
     let until = window.string("end");
     let storage_waits = request_waits.observations(probe.node.as_deref().unwrap_or_default(), probe.oid, &from, &until);
+    let every_ms = window.value("sampled_every").flatten().and_then(|every| every.parse().ok());
+    let sampled = SampledWindow { whole_from, every_ms: every_ms.filter(|&every| every > 0) };
     let history = ActivityHistory {
         period: ActivityPeriod {
             source: culprit_model::LocalizedText::new(source_message),
@@ -203,7 +215,12 @@ async fn read_history(
         },
         events: events.into_values().collect(),
     };
-    Ok(AshReading { history, storage_waits })
+    Ok(AshReading { history, window: sampled, storage_waits })
+}
+
+/// Only the samples of a known node can be told apart by request, because each node records its own.
+fn requests_of(probe: &Probe) -> AshRequests {
+    if probe.global || probe.node.is_none() { AshRequests::Unknown } else { probe.ash_requests }
 }
 
 #[cfg(test)]
@@ -247,6 +264,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn requests_are_followed_only_in_the_samples_of_a_known_node() {
+        let known = Probe { node: Some("b".repeat(32)), ash_requests: AshRequests::WithSession, ..probe_fixture() };
+        assert_eq!(requests_of(&known), AshRequests::WithSession);
+        assert_eq!(requests_of(&Probe { global: true, ..known.clone() }), AshRequests::Unknown);
+        assert_eq!(requests_of(&Probe { node: None, ..known }), AshRequests::Unknown);
+    }
+
     fn probe_fixture() -> Probe {
         Probe {
             now: "2026-11-15T10:00:00Z".into(),
@@ -263,7 +288,7 @@ mod tests {
             statement_info: false,
             metrics: false,
             rpc_metrics: false,
-            ash_request_ids: false,
+            ash_requests: crate::probe::AshRequests::Unknown,
             statement_role: None,
         }
     }

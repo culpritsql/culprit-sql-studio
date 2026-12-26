@@ -94,6 +94,9 @@ impl CaptureSource<BuiltinCaptureFiles> for InvalidCursorSource {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         unreachable!("a stream refusal cannot verify the final header")
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         SourceShutdown::Quiescent
     }

@@ -2,7 +2,7 @@
 
 use culprit_model::i18n::Message;
 use culprit_model::{AdviceDisclosure, AdviceFragment, AdviceIdentifierQuote, AdviceSql, ErrorCode, ErrorDetail};
-use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, t};
+use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, Source, t};
 use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
 use crate::{
@@ -16,7 +16,7 @@ pub fn probe_sql() -> String {
         "SELECT ({RESOLVE_SCHEMA}) AS database_name, VERSION() AS version, @@version_comment AS comment, @@basedir AS basedir,
                 CURRENT_USER() AS user_name, @@performance_schema AS ps,
                 DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now,
-                @@log_output AS log_output, @@slow_query_log AS slow_log, @@long_query_time AS long_query_time,
+                @@log_output AS log_output, @@slow_query_log AS slow_log, @@GLOBAL.long_query_time AS long_query_time,
                 @@read_only AS read_only"
     )
 }
@@ -50,8 +50,11 @@ pub struct Probe {
     pub long_query_time: Option<f64>,
     /// MariaDB's (and Percona's) per-table and per-index read counters; `None` where the server has no such setting.
     pub userstat: Option<bool>,
-    /// `read_only` or `innodb_read_only` is on: how replicas (and Aurora's readers) are usually set up.
-    pub read_only: bool,
+    /// `read_only` or `innodb_read_only` is on: how replicas (and Aurora's readers) are usually set up. An error where the
+    /// second one couldn't be read.
+    pub read_only: Result<bool>,
+    /// What the probe couldn't read, and why. The scan records each as a gap.
+    pub unread: Vec<(Source, Error)>,
 }
 
 enum TableLogging {
@@ -260,17 +263,18 @@ pub fn platform_from_host(host: &str) -> Option<Platform> {
     None
 }
 
-/// Platform classification after an optional Aurora version probe on MySQL.
-pub fn detect_platform(host: &str, basedir: &str, comment: &str, is_aurora: bool) -> Option<Platform> {
+/// Platform classification after an optional Aurora version probe on MySQL. `is_aurora` is `None` where that probe
+/// failed: a server at Amazon is then Aurora or RDS, and nothing says which.
+pub fn detect_platform(host: &str, basedir: &str, comment: &str, is_aurora: Option<bool>) -> Option<Platform> {
     if let Some(platform) = platform_from_host(host) {
         return Some(platform);
     }
-    if is_aurora {
+    if is_aurora == Some(true) {
         return Some(Platform::AmazonAurora);
     }
     let host = host.to_ascii_lowercase();
     if host.contains(".rds.amazonaws.com") || basedir.contains("/rdsdbbin/") {
-        return Some(Platform::AmazonRds);
+        return is_aurora.map(|_| Platform::AmazonRds);
     }
     if comment.to_ascii_lowercase().contains("google") || basedir.contains("/cloudsql") {
         return Some(Platform::GoogleCloudSql);
@@ -278,6 +282,7 @@ pub fn detect_platform(host: &str, basedir: &str, comment: &str, is_aurora: bool
     None
 }
 
+/// The caller adds what it couldn't read.
 pub fn decode_probe(
     row: &impl ScanRow,
     database: String,
@@ -285,7 +290,7 @@ pub fn decode_probe(
     started_at: Option<String>,
     platform: Option<Platform>,
     userstat: Option<bool>,
-    innodb_read_only: bool,
+    innodb_read_only: Result<bool>,
 ) -> Probe {
     let version = row.string("version");
     let comment = row.string("comment");
@@ -305,7 +310,8 @@ pub fn decode_probe(
         user: row.string("user_name"),
         platform,
         performance_schema: row.flag("ps"),
-        read_only: row.flag("read_only") || innodb_read_only,
+        read_only: if row.flag("read_only") { Ok(true) } else { innodb_read_only },
+        unread: Vec::new(),
     }
 }
 
@@ -335,7 +341,8 @@ mod tests {
             slow_query_log: false,
             long_query_time: Some(10.0),
             userstat: (flavor == Flavor::Mariadb).then_some(false),
-            read_only: false,
+            read_only: Ok(false),
+            unread: Vec::new(),
         }
     }
 

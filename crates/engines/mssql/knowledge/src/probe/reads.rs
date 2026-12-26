@@ -45,11 +45,7 @@ pub async fn run(client: &mut impl SqlServerSession) -> culprit_model::Result<Pr
     let r = query_one(client, PROBE_SQL).await?;
     let version = r.string("version");
     let capabilities = PlatformCapabilities::from_probe(&r, &version)?;
-    let started_at = query(client, START_TIME_SQL)
-        .await
-        .ok()
-        .and_then(|rows| rows.into_iter().next())
-        .and_then(|r| r.str("started_at"));
+    let started_at = query(client, START_TIME_SQL).await.map(|rows| rows.first().and_then(|row| row.str("started_at")));
     let query_store = read_query_store(client, capabilities).await;
     Ok(Probe {
         version,

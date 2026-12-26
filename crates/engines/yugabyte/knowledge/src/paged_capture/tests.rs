@@ -1,6 +1,8 @@
 use super::*;
-use crate::plan_capture::decode_retained_plan;
-use culprit_protocol::text_query::Row;
+use crate::statements::{counter_member, local_identity};
+use crate::{family::statements::StatementIdentity, plan_capture::decode_retained_plan};
+use culprit_model::{MeasurementScope, NativeQueryIdentity, ResetMarker, UtcInstant};
+use culprit_protocol::{StatementCounterSample, text_query::Row};
 const NODE: &str = "0123456789abcdef0123456789abcdef";
 const DATABASE: u32 = 16384;
 const BUDGET: usize = 512;
@@ -62,7 +64,7 @@ fn header(read: PageRead) -> PageHeader {
         read,
         owner: crate::reads::fixture_owner(),
         target: DatabaseIdentity::server(culprit_yugabyte_portable::ID, "shop", "test.invalid", 5433, None),
-        partition: SourcePartition::Target,
+        execution: None,
         node: NODE.into(),
         database_oid: DATABASE,
         version: "2025.2.0.0".into(),
@@ -95,10 +97,7 @@ fn the_plan_receipt_owns_its_node_database_and_independent_counters_even_when_ov
 
 #[test]
 fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaration() {
-    use crate::{
-        family::statements::{StatementDefinition, StatementIdentity},
-        statements::local_identity,
-    };
+    use crate::family::statements::StatementDefinition;
     let read = header(PageRead::Definitions);
     let original = StatementDefinition {
         identity: StatementIdentity { database_oid: DATABASE, user_oid: 10, query_id: -42, top_level: Some(false) },
@@ -122,4 +121,64 @@ fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaratio
     extended.qualifiers.insert("unrelated".into(), "qualifier".into());
     assert!(bind(extended).is_err());
     assert!(header(PageRead::Statements).statement(original.capture("database_oid", id).unwrap(), &Capture).is_err());
+}
+
+const OTHER_NODE: &str = "11111111111111111111111111111111";
+
+fn counters_of(identity: NativeQueryIdentity) -> StatementCounterSample {
+    StatementCounterSample {
+        member: counter_member(&identity),
+        identity,
+        scope: MeasurementScope::Node,
+        observed_at: UtcInstant::parse("2026-01-02T03:04:05Z").unwrap(),
+        reset: ResetMarker::Unknown,
+        totals: vec![],
+        distributions: vec![],
+    }
+}
+
+/// Each node counts for itself. Without its node, a number would look like the one of the whole cluster.
+#[test]
+fn counters_belong_to_the_node_that_was_read() {
+    let statement = StatementIdentity { database_oid: DATABASE, user_oid: 10, query_id: -42, top_level: Some(false) };
+    let on = |node| local_identity(statement, DATABASE, node).unwrap();
+    let accepts = |read, sample| {
+        let block = StatementCounterBlock { samples: vec![counters_of(on(NODE)), sample], earlier: None };
+        header(read).counters(Box::new(block)).is_ok()
+    };
+    assert!(accepts(PageRead::Statements, counters_of(on(NODE))));
+    assert!(!accepts(PageRead::Definitions, counters_of(on(NODE))), "another read");
+    let mut nameless = on(NODE);
+    nameless.qualifiers.remove("userid");
+    let other_member = counters_of(on(OTHER_NODE)).member;
+    for (why, sample) in [
+        ("another node", counters_of(on(OTHER_NODE))),
+        ("of the database", StatementCounterSample { scope: MeasurementScope::Database, ..counters_of(on(NODE)) }),
+        ("no user, so no node either", counters_of(nameless)),
+        (
+            "the statement of one node, the member of another",
+            StatementCounterSample { member: other_member, ..counters_of(on(NODE)) },
+        ),
+    ] {
+        assert!(!accepts(PageRead::Statements, sample), "{why}");
+    }
+}
+
+#[test]
+fn the_sums_of_all_statements_belong_to_a_node_too() {
+    let accepts = |read, scope| {
+        let all = StatementPopulation {
+            scope,
+            observed_at: UtcInstant::parse("2026-01-02T03:04:05Z").unwrap(),
+            reset: ResetMarker::Unknown,
+            removals: None,
+            statements: 3,
+            totals: vec![],
+            since: None,
+        };
+        header(read).population(Box::new(all)).is_ok()
+    };
+    assert!(accepts(PageRead::Statements, MeasurementScope::Node));
+    assert!(!accepts(PageRead::Statements, MeasurementScope::Database));
+    assert!(!accepts(PageRead::Definitions, MeasurementScope::Node));
 }

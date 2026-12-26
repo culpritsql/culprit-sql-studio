@@ -1,13 +1,16 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MysqlReplicationGauge;
 use culprit_model::Counter;
 use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
+use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_protocol::{
     counter_history::HistoryBoundary,
-    replication_pressure::{ReplicationReadings, ReplicationSource, replication_history, replication_scope_complete},
+    replication_pressure::{
+        ReplicationMeasurement, ReplicationReadings, ReplicationSource, replication_history,
+        replication_scope_complete, replication_series,
+    },
 };
 
 fn galera_sample(
@@ -173,6 +176,33 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
 }
 
 #[test]
+fn a_series_goes_on_where_measures_cannot_be_subtracted_but_not_past_the_hour() {
+    use crate::capture_fixtures::galera::GaleraCase::{Partial, Queued};
+    let (anchor, _) = galera_sample(Queued, 59, 240);
+    let (partial, _) = galera_sample(Partial, 30, 200);
+    let (earlier, _) = galera_sample(Queued, 10, 7);
+    let candidates = || [&earlier, &partial].into_iter().enumerate();
+    assert!(replication_history(&anchor, candidates()).unwrap().preceding.is_empty());
+    let series = replication_series(&anchor, candidates()).unwrap();
+    assert_eq!((series.preceding.as_slice(), series.boundary), ([1, 0].as_slice(), None));
+
+    let mut elsewhere = partial.clone();
+    elsewhere.source = "another-read".into();
+    assert_eq!(replication_series(&anchor, [(0, &elsewhere)]).unwrap().preceding, [0; 0]);
+
+    // Another kind of capture from the same source is no earlier round of this one.
+    let mut another_kind = partial.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut another_kind.observation else { unreachable!() };
+    snapshot.dataset = SnapshotDataset::Settings;
+    assert_eq!(replication_series(&anchor, [(0, &another_kind)]).unwrap().preceding, [0; 0]);
+
+    let (late, _) = crate::capture_fixtures::replication::read_at(galera_sample(Queued, 0, 7), "02:30");
+    let stale = replication_series(&late, [(0, &anchor)]).unwrap();
+    assert!(stale.preceding.is_empty());
+    assert_eq!(stale.boundary, Some(HistoryBoundary::OutsideWindow));
+}
+
+#[test]
 fn replication_predecessors_keep_the_exact_hour_and_reject_one_more_nanosecond() {
     use crate::capture_fixtures::galera::GaleraCase::Queued;
     let (anchor, _) = galera_sample(Queued, 4, 240);
@@ -212,6 +242,20 @@ fn replication_readings_retain_original_positions_and_refuse_duplicate_gauges() 
     assert!(ReplicationReadings::from_records(&source, [&rows[0], &rows[0]]).is_err());
 }
 
+/// The second of two captures left out rows. A channel or a slot that it doesn't have can still be there.
+#[test]
+fn a_replication_capture_that_was_cut_is_not_compared_with_the_one_before() {
+    use crate::capture_fixtures::galera::GaleraCase::Queued;
+    use culprit_model::coverage::SourcePart;
+    use culprit_protocol::replication_pressure::qualified_context;
+    let (mut source, _) = galera_sample(Queued, 2, 110);
+    assert!(qualified_context(&source).is_some());
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+    snapshot.sources[0] = snapshot.sources[0].clone().with_part(Some(SourcePart::FirstRows));
+    assert!(snapshot.is_valid());
+    assert!(!replication_scope_complete(&source) && qualified_context(&source).is_none());
+}
+
 #[test]
 fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
     use crate::capture_fixtures::galera::GaleraCase::Queued;
@@ -236,10 +280,11 @@ fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
 
 async fn default_channel_lag(minute: u8, lag: u64) -> EvidenceCapture {
     use crate::capture_fixtures::replication::{ReplicationCase, replication_evidence};
-    use culprit_core::telemetry::{SnapshotCaptureHeader, mysql_channel_observation};
+    use culprit_core::telemetry::{ReplicationFact, ReplicationObservation, SnapshotCaptureHeader};
     use culprit_model::{
         NativeIdentity,
         native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+        replication::NativeReplicationSample,
     };
     use culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE;
 
@@ -260,7 +305,7 @@ async fn default_channel_lag(minute: u8, lag: u64) -> EvidenceCapture {
     execution.observed_until.clone_from(&until);
 
     let scope = MeasurementScope::Server;
-    let channel = mysql_channel_observation(NativeCounterSet {
+    let sample = NativeReplicationSample::new(NativeCounterSet {
         identity: NativeIdentity::new(serde_json::to_string("").unwrap()),
         scope,
         properties: [
@@ -283,6 +328,8 @@ async fn default_channel_lag(minute: u8, lag: u64) -> EvidenceCapture {
         ratio_gaps: vec![],
     })
     .unwrap();
+    let channel =
+        ReplicationObservation { source: CHANNEL_SOURCE.into(), fact: ReplicationFact::Native(Box::new(sample)) };
     let fixture = ReadOnlyFixture::capture_at(
         source,
         vec![TelemetryRecord::Replication(channel)],
@@ -352,9 +399,10 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
     let answer = explanations::IncidentExplanations::new(originals)
         .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
         .unwrap();
-    let mechanism = answer.mechanism.unwrap().render();
+    assert!(answer.blames_no_statement());
+    let answer = answer.explanation;
+    let mechanism = answer.claimed();
     assert!(mechanism.contains("orders") && mechanism.contains("purged binary logs"));
     assert!(answer.action.unwrap().render().contains("another source"));
-    assert!(answer.culprits.is_empty());
     assert_eq!(warehouse.work(), work);
 }

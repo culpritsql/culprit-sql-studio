@@ -187,6 +187,9 @@ mod tests {
         fn entry_is_valid(&self) -> bool {
             true
         }
+        fn is_kind(&self, _: crate::activity::SessionKind) -> bool {
+            false
+        }
     }
 
     impl super::super::ActivityFrameParticipant for StubRow {

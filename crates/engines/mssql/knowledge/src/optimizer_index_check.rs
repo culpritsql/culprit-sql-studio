@@ -1,13 +1,14 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
 use crate::MssqlCheck;
 use crate::included_columns::LargeIncludes;
-use crate::optimizer_requests::{Candidate, observations::OptimizerInputs, workload::RequestWorkload};
+use crate::optimizer_requests::{Candidate, observations::OptimizerInputs};
 use crate::workload_advice::TuningAdvice;
 use assessment::{Assessment, Omissions, trim_includes};
 use culprit_check_kit::IndexTarget;
 use culprit_check_kit::counter_period::CounterWindow;
 use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_check_kit::evidence::{all_stopped, complete_workload, requirements::Requirement, silent_long_enough};
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, measured_table_writes};
 use culprit_check_kit::index_remedy::IndexFix;
 use culprit_check_kit::workload_finding::QueryImpact;
@@ -31,6 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
         MssqlCheck::MissingIndex,
         Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::MISSING_INDEXES.id)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.missing_index.info.title"),
@@ -45,7 +47,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     decl
 });
 
-pub mod advisor;
+pub(crate) mod advisor;
 pub(crate) mod assessment;
 
 pub struct OptimizerIndexes<'a> {
@@ -76,9 +78,7 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
         if self.inputs.candidates.is_empty() {
             return Ok(Vec::new());
         }
-        let workload = RequestWorkload::observe(&base.fields().server.database, base.queries(), |position, _| {
-            Some(self.inputs.local_plan(position)?.index_hints.as_slice())
-        });
+        let workload = self.inputs.asking();
         Ok(self
             .inputs
             .candidates
@@ -107,8 +107,8 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
             IndexRequest::Literal(literal) => {
                 let sql = literal.miss.statement(&literal.remainder, self.server, self.policies);
                 let cost =
-                    sql.as_ref().and_then(|_| self.inputs.catalog.new_index_cost(&literal.c.schema, &literal.c.table));
-                literal_words(literal, &context, sql, cost)
+                    sql.as_ref().and_then(|_| self.inputs.catalog.write_cost(&literal.c.schema, &literal.c.table));
+                literal_words(literal, &context, sql, cost.as_ref().map(IndexWriteCost::for_new_index))
             }
             IndexRequest::Request(request) => {
                 let fix = matches!(request.shape, Shape::Advice(_))

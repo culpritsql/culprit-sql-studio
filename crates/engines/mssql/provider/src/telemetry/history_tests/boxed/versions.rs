@@ -127,6 +127,14 @@ async fn metadata_only_counters_then_redacted_bodies_then_verified_reuse() {
         assert!(!serde_json::to_string(&body).unwrap().contains("private"));
         cached.0.push((request.versions[0].clone(), body));
     }
+    // Until it arrives, a capture says that the server was asked for the plan in vain.
+    let slow = cached.0.iter().find(|(version, _)| version.kind == BodyKind::Plan).unwrap().0.digest.clone();
+    let reasons = [(slow, PayloadUnavailable::NotInTime)].into();
+    let resting = HistoryDefinitions::new(Arc::new(Index::default())).explained_by(reasons);
+    let (_, rows) = counters(&resting, query(), plan(1)).await;
+    let not_in_time = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
+    assert_eq!(payloads(&rows), (&pending, &not_in_time));
+    assert_eq!(resting.take_missing().unwrap().len(), 2, "both are still missing");
     let warm = HistoryDefinitions::new(Arc::new(cached));
     let (_, rows) = counters(&warm, query(), plan(1)).await;
     let (sql, xml) = payloads(&rows);
@@ -309,4 +317,25 @@ async fn pressure_between_statements_blocks_the_next_dispatch_and_withholds_part
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Pressure);
     assert_eq!(session.calls.iter().filter(|call| call.sql.contains(" AS payload")).count(), 1);
+}
+
+#[tokio::test]
+async fn a_background_read_of_query_store_names_the_right_that_the_server_refused_it_for() {
+    use culprit_mssql_knowledge::{query_store::reads::history::fixture, rights::QUERY_STORE};
+    let refused = || {
+        let mut replies = description(3, true);
+        replies.truncate(2);
+        replies.push(Err(ReadError::Source(crate::conn::server_error(229, "private object".into()))));
+        crate::read::scripted::provider(HOST, 1433, Some(1), replies).unwrap().0
+    };
+    let index = HistoryDefinitions::new(Arc::new(Index::default()));
+    let (header, _) = counters(&index, query(), plan(1)).await;
+    let bodies = request(&header, index.take_missing().unwrap().remove(0).version);
+    let named = Some(culprit_model::error::SourceRefusal::missing_right(QUERY_STORE));
+    for error in [
+        refused().telemetry_intervals(&fixture::request(), None).await.unwrap_err(),
+        refused().telemetry_definitions(&bodies, None).await.map(drop).unwrap_err(),
+    ] {
+        assert_eq!(error.diagnostic().unwrap().refusal, named);
+    }
 }

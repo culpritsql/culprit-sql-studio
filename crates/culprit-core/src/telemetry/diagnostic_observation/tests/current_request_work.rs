@@ -1,10 +1,10 @@
 use super::{
     ActivityCondition, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity,
     DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate,
-    DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord, NativeActivityIdentity, NativeIdentity,
-    PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal,
+    ExportedRecord, NativeActivityIdentity, NativeIdentity, PayloadUnavailable, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
+    frame, observe, observe_again,
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
@@ -29,7 +29,7 @@ fn current_actor() -> ActivityObservation {
         });
     row.wait = None;
     row.state = "executing".into();
-    row.elapsed_ms = Some(Counter::new(120_000));
+    row.elapsed_ms = Some(Counter::new(420_000));
     row
 }
 
@@ -79,7 +79,7 @@ fn current_frame(
 }
 
 fn original() -> (DiagnosticObservationUpdate, ActivityRequestFocus) {
-    let update = observe(&current_frame(1, vec![current_actor()], true), None);
+    let update = observe_again(&current_frame(1, vec![current_actor()], true));
     let [(_, DiagnosticFocus::CurrentRequestWork { focus })] = update.focuses.as_slice() else {
         panic!("one existing long-running question")
     };
@@ -90,7 +90,7 @@ fn original() -> (DiagnosticObservationUpdate, ActivityRequestFocus) {
 #[test]
 fn later_token_loss_preserves_the_pinned_original_question_without_borrowing_a_replacement() {
     let first = current_frame(1, vec![current_actor()], true);
-    let observed = observe(&first, None);
+    let observed = observe_again(&first);
     let mut missing = current_actor();
     missing.statement_identity = None;
     let later = current_frame(2, vec![missing], true);
@@ -180,13 +180,17 @@ fn result(
                 sequence: "20".into(),
             }),
         },
-        manifest_sha256: digest(b"sealed current work result"),
+        manifest_sha256: digest(b"sealed current work result").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let rows = if count == 0 {
         vec![]
     } else {
-        let row = crate::telemetry::bind_mysql_request_work(point, source.source.clone()).unwrap();
+        let row = crate::Observation::engine_sample(
+            source.source.as_str(),
+            point.key().unwrap(),
+            crate::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
+        );
         let exported = ExportedRecord::new_in(
             &source,
             &input.capture,
@@ -224,7 +228,7 @@ fn existing_long_running_activity_gets_one_source_bound_question_without_a_new_s
 #[test]
 fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_authority() {
     let frame = current_frame(1, vec![current_actor()], false);
-    let update = observe(&frame, None);
+    let update = observe_again(&frame);
     assert!(update.focuses.is_empty());
     let episode = &update.checkpoint.episodes[0];
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Member }));
@@ -279,7 +283,7 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
         actor.statement_identity = identity;
         actor.query_hash = Some("same-query-hash".into());
         let frame = current_frame(1, vec![actor], true);
-        let update = observe(&frame, None);
+        let update = observe_again(&frame);
         assert!(update.focuses.is_empty());
         assert_eq!(
             update.checkpoint.episodes[0].issue,
@@ -306,10 +310,10 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
         );
     }
     let mut ordinary = actor();
-    ordinary.elapsed_ms = Some(Counter::new(120_000));
+    ordinary.elapsed_ms = Some(Counter::new(420_000));
     ordinary.wait = None;
     let unsupported = frame(1, vec![ordinary], true);
-    let update = observe(&unsupported, None);
+    let update = observe_again(&unsupported);
     assert!(update.focuses.is_empty(), "ordinary other-source long-running facts retain their own existing policy");
     assert_eq!(
         update.checkpoint.episodes[0].plan_focus(&unsupported.0, &unsupported.2[0].1, &unsupported.2[0].0).unwrap(),
@@ -363,11 +367,6 @@ fn missing_changed_unverified_and_partial_points_preserve_the_incident_and_analy
         assert_eq!(next.lifecycle, DiagnosticLifecycle::Active);
         assert!(next.recovery.is_none() && next.analysis.needs_work());
         assert_eq!(next.first, first.checkpoint.episodes[0].first);
-        let proof = DiagnosticRecoveryProof::FocusedParticipantGone {
-            capture: captured.1.clone(),
-            parent: Box::new(focus.parent.clone()),
-        };
-        assert!(!next.matches_recovery_header(&proof, &captured.0, &captured.1, None));
     }
 }
 

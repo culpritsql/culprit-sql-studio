@@ -1,13 +1,13 @@
 //! Settle an admitted question from its actual attempt. A later scheduling decision
 //! cannot replace the result of a reader which is already collecting.
-use super::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, Result, invalid};
+use super::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, Result, SourceReadFocus, invalid};
 use crate::telemetry::{
     DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome as Outcome, DiagnosticRevision, SourceReadStageState,
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus as Status, DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue as Issue, DiagnosticAttemptReceipt},
-    diagnostic_revision::{primary_investigation_progress, record_investigation_attempt},
+    diagnostic_revision::{RevisionEpisode, primary_investigation_progress, record_investigation_attempt},
 };
 
 impl DiagnosticInvestigationIntent {
@@ -29,6 +29,17 @@ impl DiagnosticInvestigationIntent {
 }
 
 impl DiagnosticEpisode {
+    /// Whether the incident's own state tells how this question goes. The tasks of a whole poll are asked about beside
+    /// the general question, so neither their refusal nor their answer may close it.
+    fn is_state_of(&self, question: &DiagnosticFocus) -> bool {
+        question.population_participant().is_none() && self.states_general_question()
+    }
+
+    /// An incident that has only follow-ups shows nothing about a general question.
+    fn states_general_question(&self) -> bool {
+        self.source_reads.is_empty() || self.owes_primary_analysis()
+    }
+
     /// A new attempt keeps its own history even if it leaves the primary analysis unchanged.
     pub fn record_investigation(
         &self,
@@ -37,11 +48,12 @@ impl DiagnosticEpisode {
     ) -> Result<Option<DiagnosticRevision>> {
         let next = match &event.intent.focus {
             DiagnosticFocus::SourceRead { focus } => {
-                self.transition_source_read(focus, event.outcome.source_read_state())?
+                let state = event.outcome.source_read_state().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+                self.transition_source_read(focus, state)?
             }
             focus => {
                 let mut next = self.clone();
-                if self.source_reads.is_empty() && self.analysis.needs_work() {
+                if self.is_state_of(focus) && self.analysis.needs_work() {
                     (next.analysis, next.issue) = primary_investigation_progress(
                         matches!(focus, DiagnosticFocus::RecordedExecution { .. }),
                         &event.outcome,
@@ -62,14 +74,33 @@ impl DiagnosticEpisode {
         if !self.matches_focus(question) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let next = if let DiagnosticFocus::SourceRead { focus } = question {
+        if question.population_participant().is_some() {
+            return Ok(None);
+        }
+        let followup = if let DiagnosticFocus::SourceRead { focus } = question { Some(focus.as_ref()) } else { None };
+        self.leave_unasked(followup, issue, at)
+    }
+
+    /// Nobody asks this question as things are, and the incident says why. None is its general question. Both stay
+    /// open, because what keeps them from being asked can end.
+    pub fn leave_unasked(
+        &self,
+        followup: Option<&SourceReadFocus>,
+        issue: Issue,
+        at: &str,
+    ) -> Result<Option<DiagnosticRevision>> {
+        let next = if let Some(focus) = followup {
             let stage = self.source_reads.get_focus(focus).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-            if !stage.needs_admission() {
+            // The attempt has recorded this refusal already.
+            let is_recorded = matches!(&stage.state, SourceReadStageState::Refused { issue: known } if *known == issue);
+            if is_recorded || !stage.needs_admission() {
                 return Ok(None);
             }
             self.transition_source_read(focus, SourceReadStageState::Deferred { issue })?
         } else {
-            if !self.source_reads.is_empty() || !self.analysis.needs_work() {
+            // What the answer lacked stays the reason until another question is really in the queue.
+            let is_final = self.analysis.has_partial_answer() && issue != Issue::Queued;
+            if !self.states_general_question() || !self.analysis.needs_work() || is_final {
                 return Ok(None);
             }
             let mut next = self.clone();
@@ -87,7 +118,7 @@ impl DiagnosticEpisode {
         result: &DiagnosticCaptureRef,
         at: &str,
     ) -> Result<Option<DiagnosticRevision>> {
-        let Some(next) = self.without_answer(intent)? else { return Ok(None) };
+        let Some(next) = self.without_answer(intent, Issue::EvidenceUnavailable)? else { return Ok(None) };
         if matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
             let attempt = DiagnosticAttemptReceipt {
                 capture: result.capture.clone(),
@@ -101,32 +132,60 @@ impl DiagnosticEpisode {
         DiagnosticRevision::with_inputs(Some(self), next, at, owner.as_ref().map_or(&[], |inputs| &inputs[..]))
     }
 
+    /// The answer breaks this rule and doesn't fit what the question was asked about, so this names neither of them. The
+    /// incident goes on, and its question stays open, because another try may bring an answer that fits.
+    pub fn drop_answer(
+        &self,
+        intent: &DiagnosticInvestigationIntent,
+        rule: Option<String>,
+        at: &str,
+    ) -> Result<Option<DiagnosticRevision>> {
+        let Some(next) = self.without_answer(intent, Issue::NotPlanned { rule })? else { return Ok(None) };
+        DiagnosticRevision::with_inputs(Some(self), next, at, &[])
+    }
+
     /// The archive lost what the question was asked about, so this names nothing that it can't show. An ongoing
     /// incident is uncertain until the next sample.
     pub fn lose_history(&self, intent: &DiagnosticInvestigationIntent, at: &str) -> Result<Option<DiagnosticRevision>> {
-        let Some(mut next) = self.without_answer(intent)? else { return Ok(None) };
+        let Some(mut next) = self.without_answer(intent, Issue::EvidenceUnavailable)? else { return Ok(None) };
         if next.lifecycle == DiagnosticLifecycle::Active {
             next.lifecycle = DiagnosticLifecycle::Uncertain;
         }
         DiagnosticRevision::with_inputs(Some(self), next, at, &[])
     }
 
+    /// Nobody reads its database any more, so nobody can say what became of the trouble. None if there is nothing left to
+    /// end. A question that is being read right now keeps its place, and the next call ends it if it got no answer.
+    pub fn stop_observing(&self, at: &str) -> Result<Option<DiagnosticRevision>> {
+        let mut next = self.clone();
+        let unread = Issue::SourceUnavailable { code: None, stopped: None };
+        next.history_mut().stop_observing(self.states_general_question(), &unread)?;
+        DiagnosticRevision::between(Some(self), next, at)
+    }
+
+    /// Whether this revision says nothing but that nobody reads the database any more.
+    pub fn ends_unobserved_with(&self, revision: &DiagnosticRevision) -> bool {
+        self.stop_observing(revision.analyzed_at.as_str()).is_ok_and(|ended| ended.as_ref() == Some(revision))
+    }
+
     /// None when the question has ended before.
-    fn without_answer(&self, intent: &DiagnosticInvestigationIntent) -> Result<Option<Self>> {
-        let issue = Issue::EvidenceUnavailable;
+    fn without_answer(&self, intent: &DiagnosticInvestigationIntent, issue: Issue) -> Result<Option<Self>> {
+        let stays_open = issue.may_be_asked_again();
         if let DiagnosticFocus::SourceRead { focus } = &intent.focus {
-            return self
-                .source_reads
-                .get_focus(focus)
-                .filter(|stage| stage.needs_work())
-                .map(|_| self.transition_source_read(focus, SourceReadStageState::Stopped { issue }))
-                .transpose();
+            let state = if stays_open {
+                SourceReadStageState::Refused { issue }
+            } else {
+                SourceReadStageState::Stopped { issue }
+            };
+            let is_open = self.source_reads.get_focus(focus).is_some_and(|stage| stage.needs_work());
+            return is_open.then(|| self.transition_source_read(focus, state)).transpose();
         }
-        if !self.source_reads.is_empty() || !self.analysis.needs_work() {
+        if !self.is_state_of(&intent.focus) || !self.analysis.needs_work() {
             return Ok(None);
         }
         let mut next = self.clone();
-        (next.analysis, next.issue) = (Status::Unresolved, Some(issue));
+        next.analysis = if stays_open { Status::Deferred } else { Status::Unresolved };
+        next.issue = Some(issue);
         Ok(Some(next))
     }
 }

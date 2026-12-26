@@ -22,7 +22,7 @@ use culprit_mssql::request_work::{
     execution_profile::{
         CurrentExecutionProfileEvidence, MssqlExecutionOperator, MssqlExecutionOperators,
         MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable,
-        MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
+        MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint, MssqlSelectedWorkers,
     },
     original::MssqlCurrentRequestPlan,
     workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait},
@@ -55,7 +55,7 @@ fn basis_with_exchange_wait(native: Option<&str>) -> (CollectionDescription, Vec
     let Some((_, _, result)) = source.observation.current_request_work_result() else { panic!() };
     let request = result.focus.as_ref().unwrap();
     let mut original = request.original.clone();
-    original.elapsed_ms = Some(Counter::new(120_000));
+    original.elapsed_ms = Some(Counter::new(420_000));
     original.wait = native.map(|native| ActivityWait {
         class: None,
         native_type: Some(native.into()),
@@ -78,6 +78,7 @@ fn basis_with_exchange_wait(native: Option<&str>) -> (CollectionDescription, Vec
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(request.source.clone(), 1),
         }),
@@ -209,7 +210,7 @@ pub fn current_execution_profile_result(
     );
     let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
     let operators = MssqlExecutionOperators::Observed {
-        context: cache.clone(),
+        context: Some(cache.clone()),
         plan_sha256: sha256.as_str().to_owned(),
         nodes: vec![MssqlExecutionOperator {
             node_id: 0,
@@ -259,16 +260,14 @@ pub fn current_execution_profile_result(
         membership: FocusedRequestMembership::Observed,
         statement: request.original.statement.clone(),
         work: Some(work),
-        workers_before: Some(MssqlSelectedWorkerPoint {
-            observed_at: "2020-01-01T12:00:03.2Z".into(),
-            tasks,
-            limited: false,
-        }),
-        workers_after: Some(MssqlSelectedWorkerPoint {
-            observed_at: "2020-01-01T12:00:03.7Z".into(),
-            tasks: after,
-            limited: false,
-        }),
+        workers: MssqlSelectedWorkers::Observed {
+            before: MssqlSelectedWorkerPoint { observed_at: "2020-01-01T12:00:03.2Z".into(), tasks, limited: false },
+            after: MssqlSelectedWorkerPoint {
+                observed_at: "2020-01-01T12:00:03.7Z".into(),
+                tasks: after,
+                limited: false,
+            },
+        },
         profiles: MssqlExecutionProfiles::Observed {
             observed_from: "2020-01-01T12:00:03.3Z".into(),
             observed_until: "2020-01-01T12:00:03.6Z".into(),
@@ -283,8 +282,7 @@ pub fn current_execution_profile_result(
             point.binding = FocusedRequestBinding::ParticipantChanged;
             point.membership = FocusedRequestMembership::NotObserved;
             point.work = None;
-            point.workers_before = None;
-            point.workers_after = None;
+            point.workers = MssqlSelectedWorkers::NotCollected;
             point.profiles =
                 MssqlExecutionProfiles::Unavailable { reason: MssqlExecutionProfilesUnavailable::ParticipantChanged };
         }
@@ -293,7 +291,8 @@ pub fn current_execution_profile_result(
                 MssqlExecutionProfiles::Unavailable { reason: MssqlExecutionProfilesUnavailable::LayoutUnavailable }
         }
         ExecutionProfileCase::UnknownWorker => {
-            point.workers_after.as_mut().unwrap().tasks[0].worker.as_mut().unwrap().created_ms_ticks = Some("11".into())
+            let MssqlSelectedWorkers::Observed { after, .. } = &mut point.workers else { panic!() };
+            after.tasks[0].worker.as_mut().unwrap().created_ms_ticks = Some("11".into())
         }
         ExecutionProfileCase::Empty => {
             let MssqlExecutionProfiles::Observed { rows, operators, .. } = &mut point.profiles else { panic!() };
@@ -318,7 +317,7 @@ pub fn current_execution_profile_result(
     let source = CollectionDescription {
         target: focus.target.clone(),
         partition: SourcePartition::Target,
-        source: culprit_core::source_id::CURRENT_EXECUTION_PROFILE.into(),
+        source: culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
@@ -327,7 +326,7 @@ pub fn current_execution_profile_result(
                 observed_until: context.observed_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::CURRENT_EXECUTION_PROFILE.into(),
+                    culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE.into(),
                     1,
                     false,
                 )],
@@ -337,7 +336,6 @@ pub fn current_execution_profile_result(
             Box::new(context),
         ),
     };
-    assert!(culprit_core::telemetry::execution_profile_fits_source(&point, &source));
     let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
         source.source.clone(),
         key,
@@ -345,6 +343,7 @@ pub fn current_execution_profile_result(
             culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(Box::new(point)),
         )),
     ))];
+    crate::capture_fixtures::assert_saves(&source, &records[0]);
     (source, records)
 }
 fn capture(id: &str, sequence: &str) -> CaptureIdentity {
@@ -533,7 +532,6 @@ pub fn assert_current_execution_profile_capture(
     else {
         panic!()
     };
-    assert!(culprit_core::telemetry::execution_profile_fits_source(point, source));
     assert!(CurrentExecutionProfileEvidence::from_point(point).unwrap().is_valid());
 }
 
@@ -551,3 +549,5 @@ use {
     relational_inputs::current_execution_profile_result_with_input_context,
     relational_work::{ExecutionRelationalCase, current_execution_profile_relational_fixture},
 };
+
+pub mod same_plan;

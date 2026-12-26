@@ -1,27 +1,30 @@
 //! Grade tier-limited resources from their selected period and observed accounting population.
 
-use super::utilization::{Dimension, Resource};
+use super::utilization::{Dimension, LimitReached, Resource};
 use crate::MssqlCheck;
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
+    CheckDecl, Decision, Diagnosis, Judges, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Category, Confidence, FindingRole, SubjectKind};
 use culprit_model::resources::{DataIoAccounting, ResourceSample};
 use culprit_model::span::last_span;
-use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, Severity, SharedResourceKind, Unit, format, key, t};
 use std::sync::LazyLock;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = super::declaration(
         MssqlCheck::TierLimit,
         Category::Configuration,
-        &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
+        crate::who::TIER_LIMIT,
+        &[Requirement::TimeAtLimits],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.tier_limit.info.title"),
             description: culprit_model::t!("check.tier_limit.info.description"),
         },
     );
     declaration.refine_role = Some(FindingRole::TierLimit);
+    // An elastic pool and a managed instance have limits of their own, which all their databases share.
+    declaration.judges = Judges::WholeServerToo;
     declaration
 });
 
@@ -35,8 +38,19 @@ impl Diagnosis for TierLimitDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<TierLimit>>> {
-        Ok(tier_limits(&scan.base().fields().resources)
+        let fields = scan.base().fields();
+        let added_up = fields.pressure.as_ref().and_then(|pressure| pressure.limits.as_ref());
+        let reached = match added_up {
+            Some(limits) => {
+                let of = |resource: Resource| limits.iter().find(|time| time.limit == resource.limit());
+                Resource::ALL.into_iter().filter_map(|resource| Some((resource, of(resource)?.into()))).collect()
+            }
+            None => sampled(&fields.resources),
+        };
+        let in_a_pool = scan.whole_server().is_some_and(|server| server.kind == SharedResourceKind::Pool);
+        Ok(reached
             .into_iter()
+            .filter_map(|(resource, reached)| TierLimit::of(resource, reached, in_a_pool))
             .map(|case| decision(case, &scan.server().database))
             .collect())
     }
@@ -52,32 +66,23 @@ impl Diagnosis for TierLimitDiagnosis {
 
 culprit_check_kit::diagnose!(TierLimitDiagnosis);
 
-impl Resource {
-    /// Its finding's key.
-    fn key(self) -> &'static str {
-        match self {
-            Resource::LogWrite => "log-write",
-            Resource::Cpu => "cpu",
-            Resource::DataFileIo | Resource::ComputeLocalSsdIo => "data-io",
-            Resource::Workers => "workers",
-        }
-    }
-}
-
 /// A resource persistently near its cap over the selected period's samples.
 pub struct TierLimit {
     resource: Resource,
-    /// The share of samples at 95% of the cap or more.
-    at_limit: f64,
-    /// The highest sample, in percent of the cap.
-    peak: f64,
-    /// Hours the samples cover.
-    hours: f64,
+    reached: LimitReached,
+    /// The cap belongs to an elastic pool, not to one database.
+    in_a_pool: bool,
     /// High when it is at its cap in 30% of the samples or more.
     severity: Severity,
 }
 
-fn tier_limits(samples: &[ResourceSample]) -> Vec<TierLimit> {
+impl TierLimit {
+    fn of(resource: Resource, reached: LimitReached, in_a_pool: bool) -> Option<Self> {
+        Some(Self { resource, reached, in_a_pool, severity: reached.alert()? })
+    }
+}
+
+fn sampled(samples: &[ResourceSample]) -> Vec<(Resource, LimitReached)> {
     if samples.len() < 8 {
         return Vec::new();
     }
@@ -85,17 +90,7 @@ fn tier_limits(samples: &[ResourceSample]) -> Vec<TierLimit> {
     // Keep diagnostic ordering independent of the dashboard gauge order.
     [Dimension::LogWrite, Dimension::Cpu, Dimension::DataIo, Dimension::Workers]
         .into_iter()
-        .filter_map(|dimension| {
-            let resource = dimension.resource(accounting)?;
-            let usage = dimension.measure(samples)?;
-            Some(TierLimit {
-                resource,
-                at_limit: usage.at_limit,
-                peak: usage.peak,
-                hours: usage.hours,
-                severity: usage.alert()?,
-            })
-        })
+        .filter_map(|dimension| Some((dimension.resource(accounting)?, dimension.measure(samples)?.reached)))
         .collect()
 }
 
@@ -105,8 +100,8 @@ fn verdict(case: &TierLimit) -> Verdict {
 
 fn metrics(l: &TierLimit) -> Vec<culprit_check_kit::MetricEvidence> {
     vec![
-        super::metric(key!("check.tier_limit.metric.at_limit"), l.at_limit, Unit::Ratio),
-        super::metric(key!("check.tier_limit.metric.peak"), l.peak / 100.0, Unit::Ratio),
+        super::metric(key!("check.tier_limit.metric.at_limit"), l.reached.at_limit, Unit::Ratio),
+        super::metric(key!("check.tier_limit.metric.peak"), l.reached.peak / 100.0, Unit::Ratio),
     ]
 }
 
@@ -117,15 +112,15 @@ fn decision(case: TierLimit, database: &str) -> Decision<TierLimit> {
         matches!(decided.case.resource, Resource::LogWrite).then_some(true);
     decided.evidence.metrics = metrics(&decided.case);
     decided.evidence.impact.score = culprit_check_kit::ScoreBasis::Explicit(
-        culprit_check_kit::severity_score(decided.case.severity) + decided.case.at_limit * 30.0,
+        culprit_check_kit::severity_score(decided.case.severity) + decided.case.reached.at_limit * 30.0,
     );
     decided
 }
 
 fn words(l: &TierLimit) -> Words {
     let mut f = Words { metric_labels: super::metric_labels(&metrics(l)), ..Default::default() };
-    let span = last_span(l.hours);
-    let share = format::percent(l.at_limit);
+    let span = last_span(l.reached.hours);
+    let share = format::percent(l.reached.at_limit);
     let (name, caps, effect, fix, verify) = match l.resource {
         Resource::LogWrite => (
             t!("check.tier_limit.log_write.name"),
@@ -160,7 +155,7 @@ fn words(l: &TierLimit) -> Words {
         Resource::Workers => (
             t!("check.tier_limit.workers.name"),
             t!("check.tier_limit.workers.caps"),
-            t!("check.tier_limit.workers.effect"),
+            t!("check.tier_limit.workers.effect", error = refusal(l)),
             t!("check.tier_limit.workers.fix"),
             t!(
                 "check.tier_limit.workers.verify",
@@ -176,11 +171,12 @@ fn words(l: &TierLimit) -> Words {
             "check.tier_limit.summary.samples",
             span = &span,
             share = &share,
-            peak = format::digits(format!("{:.0}", l.peak))
+            peak = format::digits(format!("{:.0}", l.reached.peak))
         ),
         effect,
         // Throttled resources make requests wait; the worker limit refuses them.
         match l.resource {
+            Resource::Workers if l.in_a_pool => t!("check.tier_limit.summary.refused_in_pool"),
             Resource::Workers => t!("check.tier_limit.summary.refused"),
             _ => t!("check.tier_limit.summary.waits"),
         },
@@ -191,6 +187,11 @@ fn words(l: &TierLimit) -> Words {
     f.fix = Some(Fix { summary: fix, sql: None, cost: None });
     f.verify = vec![verify];
     f
+}
+
+/// The error that a new request gets when there is no free worker.
+fn refusal(limit: &TierLimit) -> &'static str {
+    if limit.in_a_pool { "10936" } else { "10928" }
 }
 
 fn data_io_words(accounting: DataIoAccounting, fix: String) -> (String, String, String, String, String) {

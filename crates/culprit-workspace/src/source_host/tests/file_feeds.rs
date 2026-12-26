@@ -1,7 +1,9 @@
 //! File feeds published through a saved route.
 use super::*;
+use culprit_core::telemetry::EngineCondition;
 use culprit_model::error_detail::CollectionStop;
 use culprit_native_collector::collector_service::test_support::file_feed::{Fixture, line};
+use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
 use culprit_protocol::OutboxCaptureState;
 use std::fs;
 
@@ -41,7 +43,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     let enrollment = Enrollment::resolve(&workspace, &config).unwrap();
     let backend = enrollment.backend(&workspace);
     let mut outbox = fixture.outbox().await;
-    fs::write(fixture.path("current.json"), line("53300")).unwrap();
+    fs::write(fixture.path("current.json"), line("53200")).unwrap();
     fixture.inventory(&[(0, "current.json", None)]);
     let inventory = enrollment.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(&fixture.path("fleet"), inventory, &config.shard).await.unwrap();
@@ -87,7 +89,9 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
                         }) if matches!(
                             revision.episode.signal,
                             DiagnosticSignal::OriginalObservation {
-                                condition: DiagnosticOriginalCondition::PostgresFailure,
+                                condition: DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(
+                                    PostgresOriginalCondition::Failure
+                                )),
                                 ..
                             }
                         ) =>
@@ -106,7 +110,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     assert_eq!(reference.capture, capture);
     let (_, original) = outbox.diagnostic_evidence(&reference).await.unwrap();
     let native: serde_json::Value = serde_json::to_value(original.record).unwrap();
-    assert!(native.to_string().contains("53300"));
+    assert!(native.to_string().contains("53200"));
 }
 
 #[tokio::test]

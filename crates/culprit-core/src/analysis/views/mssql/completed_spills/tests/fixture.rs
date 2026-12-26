@@ -70,7 +70,7 @@ impl Evidence {
             query_plan_hash: Some("0x0123456789ABCDEF".into()),
             statement: MssqlCachedPayload {
                 source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-                native_sha256: Some(digest(raw.as_bytes())),
+                native_sha256: Some(digest(raw.as_bytes()).into()),
                 payload: {
                     let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
@@ -192,6 +192,7 @@ impl Evidence {
             description: self.source.clone(),
             observations,
             read_complete: self.complete,
+            statements: Default::default(),
         }
     }
     pub fn rows(&self) -> Vec<CompletedSpillRecord<'_>> {

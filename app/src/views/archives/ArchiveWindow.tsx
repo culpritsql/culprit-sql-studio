@@ -2,15 +2,18 @@ import { ArchiveTelemetryPanels } from "../../components/ProviderEvidencePanels"
 import { archivePanels } from "../engine-panels";
 import type { InspectArtifacts } from "../../lib/archive-artifacts";
 import { PlanView } from "../../components/PlanView";
+import type { RankedAnswers } from "../../gen/RankedAnswers";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
 import type { WindowPublishedFinding } from "../../gen/WindowPublishedFinding";
 import type { WindowPublishedChange } from "../../gen/WindowPublishedChange";
 import { ObservationList } from "../../components/ObservationList";
 import { ChangesSummary } from "../../components/WhatChanged";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
+import { answeredStatement } from "../../lib/case-words";
 import { count, duration } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { ArchiveIncident } from "./ArchiveIncident";
+import { ArchiveCase } from "./ArchiveCase";
 import { TimedText } from "../../components/ui/When";
 const text = (value: string) => nativeTextPreview(value, 2000);
 /** A reader of canonical window results. It never assembles a current Snapshot or authorizes stored fixes. */
@@ -20,6 +23,7 @@ export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowRe
     <p><TimedText message={key("window.cli.scope")} times={{ from: value.request.window.from, until: value.request.window.until, as_of: value.request.as_of }} /></p>
     {value.request.view === "published-answers" && <p className="muted">{t("ui.window.page_scope")}</p>}
     {value.qualifications.map((reason, index) => <p className="muted" key={index}>{text(reason)}</p>)}
+    <Answers listed={value.answers} />
     {value.incidents.incidents.length > 0 || value.incidents.history.entries.length > 0 ?
       <ArchiveIncident value={{ report: value.incidents, analysis_limitations: value.incident_limitations }} onArtifacts={onArtifacts} /> : null}
     {value.published.map((analysis) => <section key={analysis.context.capture.capture.observation_id}>
@@ -42,14 +46,27 @@ export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowRe
   </section>;
 }
 
+/** The list comes ready from the archive's reader. Everything about each case follows further down. */
+function Answers({ listed: { cases, worst } }: { listed: RankedAnswers }) {
+  if (worst.length === 0) return null;
+  return <section className="operational-card">
+    <h4>{t("window.cli.answers", { n: cases, count: count(cases), shown: count(worst.length) })}</h4>
+    <ol>{worst.map((answer) => <li key={`${answer.kind} ${answer.case_id}`}>
+      <strong>{text(answer.title)}</strong>
+      {answer.headline && <p>{text(answer.headline)}</p>}
+      {answer.statement?.sql && <><p>{answeredStatement(answer.statement.kind)}</p><pre>{text(answer.statement.sql)}</pre></>}
+    </li>)}</ol>
+  </section>;
+}
+
 function Finding({ row, onArtifacts }: { row: WindowPublishedFinding; onArtifacts?: InspectArtifacts }) {
   const original = row.finding, finding = original.finding;
   return <article className="operational-card">
     <h4>{text(finding.title)}</h4><p>{text(finding.summary)}</p>
     <p className="muted">{text(row.placement.qualification)}</p>
-    {original.query && <pre>{original.query.sql.state === "available" ? text(original.query.sql.text) : t("ui.archives.sql_unknown")}</pre>}
-    {onArtifacts && (original.query || original.inputs.length > 0) && <button type="button" className="btn" onClick={() => onArtifacts({ references: original.query ? [original.query.reference] : original.inputs, sql: original.query?.sql ?? null })}>{t("artifact.ui.open")}</button>}
-    {original.cause && <p>{text(original.cause.summary)}</p>}
+    <ArchiveCase answer={original.case} onArtifacts={onArtifacts} />
+    {onArtifacts && original.inputs.length > 0 && <button type="button" className="btn" onClick={() => onArtifacts({ references: original.inputs, sql: null })}>{t("artifact.ui.open")}</button>}
+    {original.unlinked_inputs != null && <p className="muted">{t("window.reader.unlinked_inputs", { n: original.unlinked_inputs, count: count(original.unlinked_inputs) })}</p>}
     {finding.fix && <><h5>{t("ui.archives.action")}</h5><p>{text(finding.fix.summary)}</p>{finding.fix.sql && <pre>{text(finding.fix.sql)}</pre>}</>}
     {finding.verify.length > 0 && <><h5>{t("ui.archives.verification")}</h5>{finding.verify.map((verify, index) => <p key={index}>{text(verify)}</p>)}</>}
   </article>;

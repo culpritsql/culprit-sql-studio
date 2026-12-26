@@ -267,7 +267,7 @@ async fn read_trends<R: SqlServerSession>(
         }
         Err(error) if stops_remaining_reads(&error) => Err(error),
         Err(error) => {
-            coverage.partial(&crate::sources::QUERY_STORE, error.message_source());
+            coverage.source_failed(&crate::sources::QUERY_STORE_TIMELINE, &error);
             Ok((None, HashMap::new()))
         }
         Ok(None) => Ok((None, HashMap::new())),
@@ -357,6 +357,8 @@ fn interval_workload<R: SqlServerSession>(
         window_hours,
         total_time_ms: totals.time_ms,
         total_cpu_ms: Some(totals.cpu_ms),
+        recorded_totals: None,
+        contributors: None,
         total_executions: totals.executions,
         query_count: totals.query_count,
         queries,

@@ -25,6 +25,7 @@ fn completed_empty_catalog_keeps_zero_rows_and_its_exact_native_template() {
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        passed_loads: vec![],
         templates: vec![metric.clone()],
     };
     let stages = metadata_stages(Some(&metrics));

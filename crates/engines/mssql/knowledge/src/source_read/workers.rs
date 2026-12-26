@@ -78,7 +78,9 @@ impl WorkerStarvationAnswer {
     }
 
     pub fn incident_history_words(&self) -> impl Iterator<Item = Message> {
-        std::iter::once(report::summary(&self.evidence)).chain(report::limitations(&self.evidence))
+        std::iter::once(report::summary(&self.evidence))
+            .chain(report::holder(&self.evidence))
+            .chain(report::limitations(&self.evidence))
     }
 
     pub fn explain<Request: WorkerRequestObservation<BlockingOwner = ActivityWaitOwner>>(

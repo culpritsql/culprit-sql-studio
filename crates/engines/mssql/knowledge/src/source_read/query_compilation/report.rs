@@ -2,7 +2,8 @@
 use super::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use crate::query_store::compilation::report::CompilationReport;
 use crate::query_store::compilation::view::CompilationCoverage;
-use culprit_model::{Result, SourceState, locate_error};
+use crate::source_read::unknown_role;
+use culprit_model::{Result, SourceState, derived_diagnosis::DerivedClaimKind, locate_error};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -12,14 +13,15 @@ use culprit_protocol::{CollectionStop, derived_diagnosis::explanation::IncidentE
 impl QueryCompilationAnswer {
     /// Reuse the qualified report for the exact saved incarnation. A missing or
     /// recycled query contributes only the read's independently observed limits.
-    pub fn retained_explanation<Q>(
+    pub fn retained_explanation(
         &self,
         report: CompilationReport,
         coverage: SourceState,
-    ) -> Result<IncidentExplanation<Q>> {
+    ) -> Result<IncidentExplanation> {
         let QueryCompilationSelection::Observed { counters, .. } = &self.selection else {
             let mut incident = IncidentExplanation::default();
             incident.limitations.extend(CompilationCoverage::source_limitation(Some(coverage)));
+            incident.limitations.extend(unknown_role(&self.basis_context, &self.result_context));
             return Ok(incident);
         };
         let entry = report
@@ -27,10 +29,16 @@ impl QueryCompilationAnswer {
             .iter()
             .find(|entry| entry.observation_key == counters.observation_key)
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        let mut incident = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+        let mut incident = IncidentExplanation::words(
+            DerivedClaimKind::Observed,
+            &entry.explanation,
+            &entry.investigation,
+            &entry.verify,
+        );
         for limitation in report.limitations {
             incident.add_limitation(limitation.into_message());
         }
+        incident.limitations.extend(unknown_role(&self.basis_context, &self.result_context));
         Ok(incident)
     }
 
@@ -56,6 +64,7 @@ impl QueryCompilationAnswer {
             original_until = MessageValue::Timestamp(self.original_interval.until.clone())
         ));
         reasons.extend(CompilationCoverage::source_limitation(Some(self.source_state)));
+        reasons.extend(unknown_role(&self.basis_context, &self.result_context));
         reasons.extend(self.unresolved.iter().map(|gap| match gap {
             QueryCompilationGap::ActualExecutionPlan => message!("view.incident_history.compilation.gap.actual_plan"),
             QueryCompilationGap::RuntimeInputs => message!("view.incident_history.compilation.gap.inputs"),

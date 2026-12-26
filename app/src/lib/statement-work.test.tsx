@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StatementWork } from "../components/StatementWork";
 import { HealthTab } from "../views/ReportHealth";
+import type { Observation } from "../gen/Observation";
 import type { Report } from "../gen/Report";
-import { statementEvidence, statementPoint, statementReport } from "../test/statement-work";
+import { partial } from "../test/fixtures";
+import { STATEMENT_SOURCE, statementEvidence, statementPoint, statementReport } from "../test/statement-work";
 import { t } from "./i18n";
 import { healthReportFixture, observationFixture, removeDetail, sharedSection } from "../test/health-report";
 
@@ -19,6 +21,20 @@ test("statement points stay folded and paged with exact backend counts and compl
   expect(html).not.toContain("schema-11");
   expect(html).toContain("Warning counts do not count statements with warnings.");
   expect(html).not.toContain("sig-dot");
+});
+
+test("each statement of a shared record is found, and a statement that is in two records is not", () => {
+  const reset = { kind: "at" as const, value: "2020-01-01T00:00:00Z" };
+  const block = partial<Observation>({ source: STATEMENT_SOURCE, key: "first", body: { kind: "statement-counter-block", data: {
+    scope: "database", observed_at: "2020-01-01T12:00:00Z", qualifiers: { dbid: "42" }, totals: [], distributions: [],
+    statements: [["1", { userid: "10" }, reset, [], []], ["2", { userid: "11" }, reset, [], []]],
+  } } });
+  const report = statementReport();
+  report.entries = ["1", "2"].map((query_id, index) => ({ ...report.entries[0]!, observation_key: query_id,
+    identity: { query_id, qualifiers: { dbid: "42", userid: String(10 + index) } }, observed_at: "2020-01-01T12:00:00Z", reset }));
+  const html = (rows: Observation[]) => renderToStaticMarkup(<StatementWork evidence={statementEvidence(rows)} report={report} />);
+  expect(html([block]).match(/<article/g)).toHaveLength(2);
+  expect(html([block, block])).not.toContain("<article");
 });
 
 test("a digest cannot borrow another schema, clock, reset, source or repeated row", () => {

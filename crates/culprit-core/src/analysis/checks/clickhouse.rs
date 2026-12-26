@@ -1,23 +1,29 @@
-//! Bind the columnar health diagnosis to the original observation set.
+//! Bind ClickHouse's checks to the original observation set.
 
 use super::context::CheckContext;
-use crate::{Finding, SnapshotDraft};
+use crate::{Finding, SnapshotDraft, facts::clickhouse::observations};
 use culprit_check_kit::Check;
-use culprit_clickhouse_knowledge::health::{self, check::DECLARATION};
+use culprit_clickhouse_knowledge::{disk_space, health::check};
 use culprit_model::Result;
 
-check!(ColumnarHealthCheck: DECLARATION, kit = run, observes = has_observations);
+check!(ColumnarHealthCheck: check::DECLARATION, kit = run, observes = has_observations);
+check!(DiskSpaceCheck: disk_space::DECLARATION, kit = run_disks, observes = has_observations);
 
 fn has_observations(snapshot: &SnapshotDraft) -> bool {
-    snapshot.clickhouse_observations().next().is_some()
+    observations(snapshot).next().is_some()
 }
 
 fn bind(snapshot: &SnapshotDraft) -> Result<impl Check + '_> {
-    Ok(health::check::bind(snapshot.section_origin()?, snapshot.clickhouse_observations().collect()))
+    Ok(check::bind(snapshot.section_origin()?, observations(snapshot).collect()))
 }
 
 fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
     context.evaluate(&bind(context.source.wire())?)
+}
+
+fn run_disks(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+    let snapshot = context.source.wire();
+    context.evaluate(&disk_space::bind(snapshot.section_origin()?, observations(snapshot)))
 }
 
 #[cfg(test)]

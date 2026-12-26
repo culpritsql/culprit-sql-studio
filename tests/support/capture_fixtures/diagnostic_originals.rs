@@ -1,7 +1,7 @@
 //! Controlled original facts reuse existing native-shaped corpora. They are not runtime/native qualification.
 use super::{
     ActivitySessionContext, CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    StorageWaitObservation, TelemetryRecord,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
@@ -25,6 +25,7 @@ pub enum DiagnosticOriginalCase {
     Memory,
     MemoryEmpty,
     MemoryChanged,
+    MemoryPool,
     MemoryAmbiguousPool,
     MysqlError,
     MysqlWarning,
@@ -157,9 +158,15 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
         return history(case, &qualified);
     }
     let (mut source, rows) = match case {
-        Memory | MemoryEmpty | MemoryChanged | MemoryAmbiguousPool => {
+        Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool => {
             let (mut source, mut rows) = memory_failure_evidence();
-            if case != MemoryAmbiguousPool {
+            if case == MemoryPool {
+                let CollectionTarget::Shared(pool) = &source.target else { unreachable!() };
+                source.partition = SourcePartition::InstanceLocal {
+                    member: Some(pool.clone()),
+                    epoch: qualified.partition.native_epoch().map(str::to_owned),
+                };
+            } else if case != MemoryAmbiguousPool {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &qualified.partition else {
                     unreachable!()
                 };
@@ -200,7 +207,8 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
                 else {
                     unreachable!()
                 };
-                task.user_allocated_pages = Some(Counter::new(if case == TemporaryZero { 0 } else { 64 }));
+                // A gigabyte in pages of 8 KiB, from which on it is an incident.
+                task.user_allocated_pages = Some(Counter::new(if case == TemporaryZero { 0 } else { 1 << 17 }));
                 task.user_deallocated_pages = Some(Counter::new(0));
                 task.internal_allocated_pages = if case == TemporaryUnknown { None } else { Some(Counter::new(0)) };
                 task.internal_deallocated_pages = Some(Counter::new(0));
@@ -228,9 +236,12 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
     };
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = rows.len() as u32;
-    if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryAmbiguousPool) {
-        snapshot.sources[0] =
-            StateSourceCoverage::observed(culprit_core::source_id::MEMORY_FAILURES.into(), rows.len() as u32, true);
+    if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool) {
+        snapshot.sources[0] = StateSourceCoverage::observed(
+            culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
+            rows.len() as u32,
+            true,
+        );
     }
     if case == CleanupPartial {
         let coverage = snapshot
@@ -255,7 +266,7 @@ fn history(
         .find(|case| case.name == "single_fragment_with_definitions")
         .unwrap();
     let mut source = fixture.source;
-    source.source = culprit_core::source_id::QUERY_STORE.into();
+    source.source = culprit_mssql::read_sources::query_store::QUERY_STORE.id.into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
     if let Some(catalog) = &mut history.population_catalog {
         catalog.source = source.source.clone();
@@ -335,20 +346,31 @@ fn history(
     (source, rows)
 }
 
-pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let node = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    let reading = YsqlStorageWaitEvidence {
+const YSQL_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// A request that three samples show in the same storage wait.
+pub fn ysql_storage_wait() -> YsqlStorageWaitEvidence {
+    YsqlStorageWaitEvidence {
         request: YsqlStorageRequest {
-            node: node.into(),
+            node: YSQL_NODE.into(),
             database_oid: 16384,
             query_id: "-42".into(),
             request_id: "12345678-1111-2222-3333-444444444444".into(),
             operation: YsqlStorageOperation::Write,
         },
-        samples: ["2020-01-01T11:59:21Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
+        samples: ["2020-01-01T11:58:58Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
         transaction_conflict: true,
-    };
-    let row = reading.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
+        process: Some(4711),
+    }
+}
+
+/// The row that a read of this window writes about it.
+pub fn ysql_storage_wait_row(wait: &YsqlStorageWaitEvidence, from: &str, until: &str) -> culprit_core::Observation {
+    culprit_core::Observation::from_counters(YSQL_ASH_SOURCE, wait.counters(from, until).unwrap()).unwrap()
+}
+
+pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let row = ysql_storage_wait_row(&ysql_storage_wait(), "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z");
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
             culprit_portable_roster::engine_ids::YUGABYTE,
@@ -359,7 +381,7 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
         )
         .into(),
         partition: SourcePartition::Target,
-        source: ysql_operational_source(node),
+        source: ysql_operational_source(YSQL_NODE),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,

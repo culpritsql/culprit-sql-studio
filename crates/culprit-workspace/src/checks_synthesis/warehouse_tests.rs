@@ -1,30 +1,42 @@
 //! Real canonical warehouse originals enter the same pure analyzer with the Collector feature disabled.
 
-use culprit_core::evidence::EvidenceCapture;
+use culprit_core::{evidence::EvidenceCapture, retained_synthesis::checks_synthesis::EarlierAnalyses};
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{
-    MeasurementScope,
+    MeasurementScope, UtcInstant,
+    cause::CauseSubject,
     coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedOutputCoverage},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedClaimKind, DerivedContextIssue, DerivedDisplayContext, DerivedOutputCoverage,
+        DerivedParticipantRole as Role,
+    },
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     events::EventSource,
-    time::canonical_time,
+    ledger::{EarlierPages, HourPage, LedgerMeasure, UtcHour},
+    plan::DefinitionPayload,
+    time::{SourceContinuity, canonical_time},
+    workload::share::{EarlierHours, HourCompared, WorkMeasure},
 };
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{
-    CollectionTarget, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, SourcePartition, TelemetryStream,
-    derived_diagnosis::DerivedChangeEvaluation,
+    AnalyzedHour, CollectionTarget, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, SourcePartition, TelemetryStream,
+    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedChangeEvaluation, participants::DerivedHistoryMatch},
 };
 mod agent_steps;
 mod digest_regression;
+mod many_rows;
 mod ownership;
 mod page_latches;
+pub(super) use page_latches::seal_diagnostics;
 mod parameter_sensitivity;
+mod plan_regression;
+mod references;
 mod relational_inputs;
 mod replication_growth;
 mod tempdb_resources;
 mod timescale_policies;
+use super::case_reading::{Claimed, Ran, TakingPart};
 use super::test_support::CaptureFinding;
 use super::*;
 use culprit_core::evidence::CommittedRange;
@@ -244,6 +256,136 @@ async fn authenticated_query_original_uses_same_gold_rules_english_and_display_w
     output.validate().unwrap();
 }
 
+/// Five runs of one statement took five seconds between 06:00 and 07:00.
+fn recorded_hour() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    use crate::capture_fixtures::{queries::query_runtime_fragments_for, window::hash_queries};
+    use culprit_model::runtime_measurement::RuntimeMetricKey;
+    let (source, mut rows) = query_runtime_fragments_for(culprit_portable_roster::engine_ids::MSSQL, false);
+    for row in &mut rows {
+        if let TelemetryRecord::QueryRuntime(runtime) = row {
+            let duration = runtime.metrics.iter_mut().find(|metric| metric.key == RuntimeMetricKey::Duration);
+            duration.unwrap().average = Some(1_000_000.0);
+        }
+    }
+    hash_queries(&source, &mut rows, "0A");
+    (source, rows)
+}
+
+#[tokio::test]
+async fn an_analyzed_hour_comes_with_its_statements() {
+    let (source, rows) = recorded_hour();
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
+    let original = capture.verified_original().unwrap();
+    let hours =
+        policy(false).replay(&[&original], RECORDED_AT, &display(), vec![], EarlierAnalyses::default()).unwrap().hours;
+    let [AnalyzedHour { page: hour, .. }] = &hours[..] else { panic!("one interval") };
+    assert_eq!(
+        (&hour.scope, &hour.source),
+        (&original.source().target.telemetry_id().unwrap(), &original.source().source)
+    );
+    assert_eq!(hour.hour, UtcHour::containing(&UtcInstant::parse("2020-01-01T06:00:00Z").unwrap()));
+    assert!(hour.is_valid() && hour.is_whole());
+    let elapsed = |is_wanted: fn(&CauseSubject) -> bool| {
+        let time = LedgerMeasure::Work(WorkMeasure::Elapsed);
+        let entries = hour.entries.iter().filter(|(key, _)| key.measure == time && is_wanted(&key.subject));
+        entries.map(|(_, value)| value.size()).collect::<Vec<_>>()
+    };
+    assert_eq!(elapsed(|subject| *subject == CauseSubject::Database), [5_000.0]);
+    assert_eq!(elapsed(|subject| matches!(subject, CauseSubject::Statement { .. })), [5_000.0]);
+}
+
+#[tokio::test]
+async fn a_finding_says_how_much_the_hours_before_had() {
+    let (source, rows) = recorded_hour();
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
+    let original = capture.verified_original().unwrap();
+    let policy = policy(false);
+    let replay = |earlier: Option<&EarlierPages>| {
+        let (originals, display) = ([&original], display());
+        let earlier = EarlierAnalyses { hours: earlier, ..EarlierAnalyses::default() };
+        let replayed = policy.replay(&originals, RECORDED_AT, &display, vec![], earlier).unwrap();
+        let mut shares = replayed.diagnosis.findings.iter().flat_map(|row| &row.case.impact.shares);
+        let time = shares.find(|share| share.measure == WorkMeasure::Elapsed).unwrap();
+        (time.earlier.clone(), replayed.hours)
+    };
+    let (unasked, hours) = replay(None);
+    assert_eq!(unasked, None);
+    let page = &hours[0].page;
+    let before = (1..=3).map(|before| HourPage { hour: page.hour.earlier(before), ..page.clone() }).collect();
+    let before = EarlierPages { hours: before, ..Default::default() };
+    let (earlier, same) = replay(Some(&before));
+    let expected = EarlierHours {
+        compared: HourCompared::Usual,
+        hours: 24,
+        read: 3,
+        in_incident: 0,
+        so_far: None,
+        highest: 5_000.0,
+        last: None,
+    };
+    assert_eq!((earlier, same), (Some(expected), hours));
+    assert_eq!(replay(Some(&EarlierPages::default())).0.unwrap().compared, HourCompared::TooFewHours);
+}
+
+/// The findings of a capture as they're read back from the warehouse. Nothing of what was published is missing there.
+async fn arrived(capture: &EvidenceCapture, policy: &ChecksSynthesizer) -> Vec<DerivedFinding> {
+    published(capture.source(), policy.synthesize_captures(capture, &[], RECORDED_AT, &display()).unwrap()).await
+}
+
+/// The same for findings that somebody else made from this source.
+async fn published(source: &CollectionDescription, output: DerivedDiagnosis) -> Vec<DerivedFinding> {
+    let CollectionDescription { target, partition, .. } = source.clone();
+    let derived = CollectionDescription {
+        target,
+        partition,
+        source: DERIVED_DIAGNOSIS_SOURCE.into(),
+        observation: SourceObservation::DerivedDiagnosis(Box::new(output.description.clone())),
+        continuity: SourceContinuity::Unverified,
+    };
+    let published = output.findings.clone();
+    let records: Vec<TelemetryRecord> = output.into_records().collect();
+    let warehouse = Warehouse::open(ReadOnlyFixture::capture(derived, records).await, false).await;
+    let read = warehouse.read(&[EvidenceFamily::DerivedFindings]).await;
+    assert!(read.is_read_complete(), "{:?}", read.gaps());
+    let rows = read.records().iter().map(|row| &row.row().record);
+    let arrived: Vec<_> = rows
+        .map(|row| match row {
+            TelemetryRecord::DerivedFinding(finding) => finding.as_ref().clone(),
+            _ => panic!("only findings were read"),
+        })
+        .collect();
+    assert_eq!(arrived, published);
+    arrived
+}
+
+#[tokio::test]
+async fn a_statement_arrives_in_the_warehouse_with_its_ids_and_without_the_values_of_its_text() {
+    let (source, mut rows) = recorded_hour();
+    let text = "SELECT value FROM orders WHERE state = 9264 AND note = 'fixture-private-literal'";
+    for row in &mut rows {
+        if let TelemetryRecord::QueryDefinition(query) = row {
+            query.source_text_bytes = Some(text.len().to_string());
+            query.sql = DefinitionPayload::from_redacted_text(text.into());
+        }
+    }
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
+    let arrived = arrived(&capture, &policy(false)).await;
+    let case = &arrived.iter().find(|row| !row.case.impact.shares.is_empty()).unwrap().case;
+    let known = case.participants.entries[0].statements[0].statement();
+    let Some(DerivedHistoryMatch::Recorded { family, .. }) = &known.history else { panic!("{known:?}") };
+    let [member] = &family.members[..] else { panic!("{family:?}") };
+    assert_eq!(
+        (member.query.query_id.as_str(), member.plans[0].plan_id.as_str()),
+        ("native-query-17", "native-plan-42")
+    );
+    let shares = &case.impact.shares;
+    assert!(shares.iter().any(|share| share.measure == WorkMeasure::Elapsed && share.own == 5_000.0), "{shares:?}");
+    let wire = serde_json::to_string(&arrived).unwrap();
+    for value in ["fixture-private-literal", "= 9264"] {
+        assert!(text.contains(value) && !wire.contains(value), "{value}");
+    }
+}
+
 #[tokio::test]
 async fn missing_verified_rows_remain_partial_and_do_not_read_native_recovery_as_a_fallback() {
     let (source, rows) = crate::capture_fixtures::queries::query_evidence();
@@ -332,9 +474,8 @@ async fn retained_revision_projects_incident_history_without_an_outbox_or_curren
     assert_eq!(output.incidents.len(), 1);
     assert_eq!(output.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
     assert_eq!(output.incidents[0].entry.original.as_ref(), Some(&output.incidents[0].revision_reference));
-    assert!(output.incidents[0].affected_queries.is_empty());
-    assert!(output.incidents[0].culprit_queries.is_empty());
-    assert_eq!(output.incidents[0].attribution_status, DerivedAttributionStatus::Unestablished);
+    assert!(output.incidents[0].case.participants.is_empty());
+    assert_eq!(output.incidents[0].case.status, DerivedAttributionStatus::Unestablished);
     assert_eq!(warehouse.work(), before);
     output.validate().unwrap();
 }
@@ -352,10 +493,14 @@ fn settings_source(
         observed_from: at.into(),
         observed_until: at.into(),
         records: 1,
-        sources: vec![StateSourceCoverage::observed(culprit_core::source_id::SCOPED_SETTINGS.into(), 1, true)],
+        sources: vec![StateSourceCoverage::observed(
+            culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+            1,
+            true,
+        )],
     });
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: culprit_core::source_id::SCOPED_SETTINGS.into(),
+        source: culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,
@@ -492,10 +637,30 @@ async fn archived_membership_failures_explain_the_native_verdict_and_recovery_wi
         let report = explanations::IncidentExplanations::new(&[&original])
             .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
             .unwrap();
-        let native = incident.native();
-        assert_eq!(report.mechanism, Some(native.title()));
+        assert!(report.blames_no_statement());
+        let (native, report) = (incident.native(), report.explanation);
+        assert_eq!(report.claims, [(DerivedClaimKind::Observed, native.title())]);
         assert_eq!(report.action, Some(native.guidance()));
         assert_eq!(report.verify, Some(native.verification()));
-        assert!(report.culprits.is_empty());
     }
+}
+
+/// The same request was slow and may be responsible: its statement waited, and the plan that was kept for it has the
+/// problem. Nobody else took part.
+#[cfg(feature = "mssql")]
+fn its_own_plan_is_a_candidate(incident: &DerivedIncident) {
+    use culprit_protocol::derived_diagnosis::participants::{
+        DerivedParticipantStatement as Statement, DerivedStatementSupport,
+    };
+    let [request] = incident.case.participants.entries.as_slice() else { panic!("{:?}", incident.case.participants) };
+    assert!(request.is(Role::Affected) && request.is(Role::Contributor));
+    assert!(request.statements.iter().any(|known| matches!(known, Statement::Suffered { .. })));
+    let reasons = request.statements.iter().find_map(|known| match known {
+        Statement::Supported { statement, support } if statement.sql.is_available() => {
+            Some(support.iter().map(|reason| &reason.why).collect::<Vec<_>>())
+        }
+        _ => None,
+    });
+    assert_eq!(reasons, Some(vec![&DerivedStatementSupport::OwnPlan]));
+    assert!(!request.is_responsible(), "a plan that was kept later is no proof of the one that ran");
 }

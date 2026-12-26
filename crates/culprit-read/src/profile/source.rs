@@ -1,7 +1,7 @@
 //! Check the original profile before work and again before releasing the result of an await.
 //! The held reader always owns shutdown, including when its approval has been withdrawn.
 use super::{NativeProfileApproval, NativeProfileGuard, changed};
-use culprit_model::{Result, locate_error};
+use culprit_model::{Result, error::StoppedRead, locate_error};
 pub use culprit_protocol::ProfileDomain;
 use culprit_protocol::{CaptureSource, CollectionReadFields, SourceShutdown, TelemetryStream};
 use std::sync::Arc;
@@ -80,6 +80,10 @@ impl<D: ProfileDomain> CaptureSource<D> for ProfileSource<D> {
 
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         self.inner.read_metrics()
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.inner.stopped_read()
     }
 
     async fn read_page(

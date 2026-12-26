@@ -6,6 +6,7 @@ use culprit_model::{
         CatalogExpression, ConstraintIssue, ConstraintKind, IndexStat, NativeCatalogCounters, NativeCatalogDefinition,
     },
     plan::DefinitionPayload,
+    redact::HiddenValues,
 };
 use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
 use std::collections::BTreeMap;
@@ -20,7 +21,8 @@ pub struct IndexColumns<'a> {
     pub key_count: &'a str,
     pub attribute_count: Option<&'a str>,
     pub options: &'a str,
-    pub expression_digest: Option<&'a str>,
+    /// The label that [`Relations::indexes`] gave the expressions among the keys.
+    pub expressions: Option<&'a str>,
 }
 
 impl IndexColumns<'_> {
@@ -34,7 +36,7 @@ impl IndexColumns<'_> {
             &attributes,
             self.key_count.parse().ok()?,
             &original_vector(self.options)?,
-            self.expression_digest,
+            self.expressions,
             names,
         )
     }
@@ -51,6 +53,13 @@ pub fn recorded_flag(properties: &BTreeMap<String, String>, name: &str) -> Optio
 
 fn original_vector(text: &str) -> Option<Vec<i32>> {
     text.split_ascii_whitespace().map(|value| value.parse().ok()).collect()
+}
+
+/// What a recorded index has in place of a name: the filter of a partial one, and the label of the expressions among its
+/// keys.
+pub struct IndexTexts {
+    pub filter: Option<String>,
+    pub expressions: Option<String>,
 }
 
 #[derive(Default)]
@@ -97,18 +106,22 @@ impl Relations {
 
     /// An absent predicate and an unavailable predicate are distinct. A digest alone
     /// proves a partial index exists but cannot authorize treating it as unfiltered.
+    /// A finding names the keys of an index, so an expression among them gets a label in place of its digest.
     pub fn indexes<'a>(
         &self,
         rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>,
-        mut project: impl FnMut(&NativeCatalogCounters, Option<String>, &AttributeNames) -> Option<IndexStat>,
+        mut project: impl FnMut(&NativeCatalogCounters, IndexTexts, &AttributeNames) -> Option<IndexStat>,
     ) -> Projection {
+        let mut hidden = HiddenValues::default();
         Projection::from_rows(rows, |native| {
             let filter = match &native.catalog.predicate {
                 Some(expression) => Some(expression_text(expression)?),
-                None if native.catalog.properties.contains_key("predicate_md5") => return None,
+                None if native.catalog.digests.contains_key("predicate") => return None,
                 None => None,
             };
-            let index = project(native, filter, &self.names)?;
+            let expressions =
+                native.catalog.digests.get("expressions").map(|digest| hidden.label("expression", digest));
+            let index = project(native, IndexTexts { filter, expressions }, &self.names)?;
             if index.name.is_empty() || index.table.is_empty() || index.schema.is_empty() || index.columns.is_empty() {
                 return None;
             }
@@ -165,6 +178,7 @@ mod tests {
             properties: properties.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         }
     }
 
@@ -176,11 +190,11 @@ mod tests {
             key_count: "2",
             attribute_count: Some("3"),
             options: "1 0",
-            expression_digest: Some("recorded"),
+            expressions: Some("[expression]#1"),
         };
         assert_eq!(
             original.resolve("42", &names),
-            Some((vec!["owner_id DESC".into(), "(expr:recorded:1)".into()], vec!["total".into()]))
+            Some((vec!["owner_id DESC".into(), "([expression]#1:1)".into()], vec!["total".into()]))
         );
         for malformed in [
             IndexColumns { attributes: "1 ? 2", ..original },
@@ -194,13 +208,8 @@ mod tests {
         ] {
             assert!(malformed.resolve("42", &names).is_none());
         }
-        let single = IndexColumns {
-            attributes: "1",
-            key_count: "1",
-            attribute_count: None,
-            options: "0",
-            expression_digest: None,
-        };
+        let single =
+            IndexColumns { attributes: "1", key_count: "1", attribute_count: None, options: "0", expressions: None };
         assert_eq!(single.resolve("42", &names), Some((vec!["owner_id".into()], vec![])));
     }
 

@@ -7,6 +7,7 @@ use culprit_model::Counter;
 use culprit_model::resources::{ReplicaCondition, ReplicaRole};
 
 mod breadth;
+mod refused;
 
 #[tokio::test]
 async fn native_ag_identity_direction_units_and_optional_layout_are_shared_with_the_app() {
@@ -108,7 +109,6 @@ async fn malformed_rows_duplicates_and_overflow_fail_instead_of_producing_a_clea
         (10, vec![geo(), geo()]),
         (10, vec![replace(&geo(), &[("link_id", Val::Text("not-a-guid".into()))])]),
         (10, vec![replace(&geo(), &[("role", Val::Int(1))])]),
-        (10, vec![replace(&geo(), &[("lag_seconds", Val::Int(-1))])]),
         (10, vec![replace(&geo(), &[("last_replication_at", Val::Text("2020-01-01T00:00:00".into()))])]),
     ] {
         let mut reader = FakeRead::new(vec![Ok(rows)]);

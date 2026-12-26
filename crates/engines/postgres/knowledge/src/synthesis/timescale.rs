@@ -1,7 +1,7 @@
 //! Retained Timescale policy definitions and continuous-aggregate pending ranges over typed points.
 use culprit_model::Result;
 use culprit_model::i18n::MessageValue;
-use culprit_model::{i18n::Message, message};
+use culprit_model::{derived_diagnosis::DerivedClaimKind, i18n::Message, message};
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 use std::collections::BTreeMap;
 
@@ -65,15 +65,15 @@ impl<'a> TimescaleOriginal<'a> {
 }
 
 impl TimescalePolicyCatalog<'_> {
-    pub fn annotate_failed_run<Q>(
+    pub fn annotate_failed_run(
         &self,
         row: &impl SchedulerRow,
-        out: &mut IncidentExplanation<Q>,
+        out: &mut IncidentExplanation,
         reference: impl Fn(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
         let Some(SchedulerIncident::JobFailed { run, .. }) = self.original.incident(row) else { return Ok(()) };
         let historical_advice = run.procedure.as_ref().and_then(|reported| {
-            out.append_mechanism_message(reported_procedure(reported));
+            out.claim(DerivedClaimKind::Observed, reported_procedure(reported));
             (reported.origin == TimescaleJobProcedureOrigin::Stored).then(|| policy(&reported.label)).flatten()
         });
         let current = self.definitions.get(run.job_id.as_str()).and_then(Option::as_ref);
@@ -98,15 +98,15 @@ impl TimescalePolicyCatalog<'_> {
 }
 
 impl Aggregate<'_> {
-    fn attach_pending<Q>(
+    fn attach_pending(
         &self,
-        out: &mut IncidentExplanation<Q>,
+        out: &mut IncidentExplanation,
         reference: impl FnOnce(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
         let Some(state) = &self.point.materialization else { return Ok(()) };
         let Some(range) = &state.pending else { return Ok(()) };
         let receipt = reference(self.position)?;
-        out.append_mechanism_message(message!(
+        let pending = message!(
             "incident.timescale.policy.pending_range",
             schema = &self.point.view.schema,
             view = &self.point.view.name,
@@ -114,7 +114,8 @@ impl Aggregate<'_> {
             from = MessageValue::Timestamp(range.from.clone()),
             through = MessageValue::Timestamp(range.through.clone()),
             boundary = MessageValue::Timestamp(state.boundary.clone())
-        ));
+        );
+        out.claim(DerivedClaimKind::Observed, pending);
         out.cite(
             receipt,
             message!("view.jobs.continuous_aggregates.pending"),
@@ -125,7 +126,7 @@ impl Aggregate<'_> {
 }
 
 impl Definition<'_> {
-    fn attach<Q>(&self, out: &mut IncidentExplanation<Q>, receipt: DiagnosticEvidenceRef) {
+    fn attach(&self, out: &mut IncidentExplanation, receipt: DiagnosticEvidenceRef) {
         let state = self.state;
         let detail = match &state.hypertable {
             Some(table) => message!(
@@ -142,7 +143,7 @@ impl Definition<'_> {
                 name = qualified(&state.procedure)
             ),
         };
-        out.append_mechanism_message(detail);
+        out.claim(DerivedClaimKind::Observed, detail);
         out.cite(
             receipt,
             message!("view.jobs.metric.procedure"),

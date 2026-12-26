@@ -2,10 +2,15 @@
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { BlockingClosureDescription } from "./BlockingClosureDescription";
 import type { BlockingRequestState } from "./BlockingRequestState";
+import type { ChainAnswers } from "./ChainAnswers";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
 
-export type ActivityBlockingFocusResult<Row> = { focus: ActivityRequestFocus<Row>, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
+export type ActivityBlockingFocusResult<Row> = { focus: ActivityRequestFocus<Row>, 
+/**
+ * What the server said about the others of the chain. Who waited for whom doesn't depend on it.
+ */
+chain?: ChainAnswers, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
 /**
  * Final request guard, separate from the earlier native point and from incident recovery.
  */

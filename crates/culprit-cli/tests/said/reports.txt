@@ -58,7 +58,7 @@ Information and history (5)
  27  ○  An update of wide writes 7.9 KB of transaction log per row it changes
        log-volume:255
 
-Check coverage: 4 assessed without a finding; 40 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 42 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -169,6 +169,7 @@ Needs a look: 22 opportunities; the top ones account for 3 min of database time 
                     → culprit findings fixtures/mssql-demo.report.json
 
 ○ Query statistics  Query Store covers the last 5 hours: 16 queries, 13 with plans.
+                    ALTER DATABASE [culprit_demo] SET QUERY_STORE (QUERY_CAPTURE_MODE = AUTO);
 $ culprit --format text waits --file <repo>/fixtures/mssql-demo.report.json
 Where mssql-demo's database time goes · Query Store, last 5 hours
 
@@ -263,7 +264,7 @@ Information and history (4)
  17  ○  A call to pg_sleep takes 20.0 s of database time over the 5 hours since statistics were reset (12%), sleeping
        heavy-query:-8886085649470066503
 
-Check coverage: 4 assessed without a finding; 35 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 36 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -280,7 +281,7 @@ pg_stat_statements · the 5 hours since statistics were reset · share of DB tim
   <1%         1     327 ms  -463560455567765064  UPDATE archive.wide SET touched = touched + $1 WHERE id % $2 = $3
   <1%      1.7K    0.07 ms  2885972271926804069  SELECT kind, count(*) FROM events WHERE customer_id = $1 GROUP BY kind
   <1%      8.2K    0.02 ms  3432126458605143571  SELECT name, email FROM customers WHERE id = $1
-  <1%         —      49 ms  4237762245898133153  CREATE DATABASE …  (1 run, sometime between 07:20 and 08:05 UTC on Oct 11)
+  <1%         —      49 ms  4237762245898133153  CREATE DATABASE bare  (1 run, sometime between 07:20 and 08:05 UTC on Oct 11)
   <1%       300    0.05 ms  -967240904657798800  SELECT o12.status FROM orders o1 JOIN orders o2 ON o2.id = o1.id JOIN orders o3 ON o3.id…
   <1%         1    0.31 ms  8465053948014496855  UPDATE products SET price = price WHERE id = $1
   <1%         —    0.07 ms  -6576252161252119529  SELECT pg_stat_statements_reset()  (1 run, sometime between 09:28 and 10:12 UTC on Oct 11)
@@ -435,7 +436,7 @@ Information and history (1)
  14  ○  A read from orders: Recorded internal temporary-table work
        temp-spill:04cd7be9c366fadc
 
-Check coverage: 3 assessed without a finding; 27 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 4 assessed without a finding; 29 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 ! 1 check is locked (Repeated statements within logged requests).
 
@@ -564,6 +565,7 @@ Storage (average per operation, since start)
   mysql/undo_002                     reads      8 µs × 718     writes     78 µs × 57    
   shop/customers.ibd                 reads      9 µs × 729     writes                   
   mysql/ibdata1                      reads     19 µs × 17      writes    199 µs × 31    
+  … 12 more files
 $ culprit --format text findings x --report fixtures/sqlite-demo.report.json
 5 opportunities. The top ones account for 43.9 s of database time over the 90 minutes the Rails log covers (99%).
 
@@ -825,7 +827,7 @@ $ culprit --format text findings x --report fixtures/clickhouse-demo.json
   3  ●  An insert into events takes 1.0 s of database time over the last 7 days (44%)  · 1.0 s of database time over the last 7 days (44%)
        heavy-query:795823348355037883
 
-Check coverage: 1 assessed without a finding; 6 limited by missing or incomplete evidence. JSON includes each check's reason.
+Check coverage: 1 assessed without a finding; 7 limited by missing or incomplete evidence. JSON includes each check's reason.
 
 Next: culprit show fixtures/clickhouse-demo.json 'clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036'
 $ culprit --format text top x --report <repo>/fixtures/clickhouse-demo.json
@@ -835,7 +837,7 @@ system.query_log · 7.0 days · share of DB time · runs/day · avg
    3%         —      67 ms  2034654177673777515  CREATE TABLE orders.async_events(n UInt64) …  (1 run, on Nov 27 at 23:28 UTC)
   <1%         —     1.5 ms  15932743488019085955  SELECT sum(n) FROM orders.events WHERE n > ?  (2 runs on Nov 27 at 23:28 UTC)
   <1%         —       3 ms  16560390887444026237  CREATE TABLE orders.events(n UInt64) …  (1 run, on Nov 27 at 23:28 UTC)
-  <1%         —       1 ms  14629930463566873731  CREATE DATABASE …  (1 run, on Nov 27 at 23:28 UTC)
+  <1%         —       1 ms  14629930463566873731  CREATE DATABASE orders  (1 run, on Nov 27 at 23:28 UTC)
   <1%         —       1 ms  17089973298616597455  INSERT INTO orders.async_events …  (1 run, on Nov 27 at 23:28 UTC)
   <1%         —       1 ms  17424446655865833682  INSERT INTO orders.async_events (n) …  (1 run, on Nov 27 at 23:28 UTC)
 $ culprit --format text indexes <repo>/fixtures/clickhouse-demo.json

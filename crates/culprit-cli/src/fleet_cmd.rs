@@ -5,10 +5,11 @@ use crate::{
 use clap::Args;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
+use culprit_model::error_detail::CollectionStop;
 use culprit_native_collector::collector::fleet::FleetJournal;
 use culprit_native_collector::collector::fleet::FleetRunner;
 use culprit_native_collector::collector::outbox::Outbox;
-use culprit_native_collector::collector::service::CLOCK_MOVED_BACK;
+use culprit_native_collector::collector::service::collect_fleet;
 use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
 use culprit_workspace::Workspace;
@@ -39,10 +40,12 @@ pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8
     outbox.recover().await?;
     let cancellation = CancellationToken::new();
     let summary = crate::collection_shutdown::run(&cancellation, async {
-        ws.restore_qualifications(&outbox.delivery(), Default::default(), &cancellation).await?;
+        let delivery = outbox.delivery();
+        ws.restore_qualifications(&delivery, Default::default(), &cancellation).await?;
         let mut runner = FleetRunner::new(ws, &inventory, &args.shard, &journal, &mut outbox)?;
-        let notice = |notice: &_| crate::service_cmd::print_notice(notice, out);
-        runner.run_reporting(&cancellation, args.max_work, |_| Ok(()), notice, |event| print(event, out)).await
+        let reporter = crate::service_cmd::Reporter::new(out);
+        let report = |event: &_| print(event, out);
+        collect_fleet(&mut runner, &delivery, &cancellation, args.max_work, &reporter, report).await
     })
     .await?;
     Ok(if summary.incomplete > 0 { 2 } else { 0 })
@@ -72,21 +75,34 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
     }
     let mut line = description(event);
     if let Some(refused) = &event.refused_followup {
-        line = culprit_model::t!(
-            "fleet.cli.followup_refused",
-            connection = &event.connection,
-            recipe = &event.schedule,
-            hours = refused.rest_hours
-        );
+        let (connection, recipe) = (&event.connection, &event.schedule);
+        let delay = culprit_model::format::duration(f64::from(refused.rest_hours) * 3_600_000.0);
+        line = if event.error_code == Some(culprit_model::ErrorCode::PermissionDenied) {
+            culprit_model::t!("fleet.cli.followup_refused", connection = connection, recipe = recipe, delay = delay)
+        } else {
+            culprit_model::t!("fleet.cli.followup_unsupported", connection = connection, recipe = recipe, delay = delay)
+        };
         if let Some(right) = &refused.missing_right {
             line.push('\n');
             line.push_str(right);
         }
     }
-    if let Some(part) = event.untracked_sessions {
-        let part = if part == MissingIdentity::Epoch { "epoch" } else { "member" };
+    for source in &event.unavailable_sources {
+        line.push('\n');
+        line.push_str(&culprit_model::t!("evidence.named_source_unavailable", name = &source.source));
+        if let Some(answer) = &source.refused {
+            line.push(' ');
+            line.push_str(&answer.message().render());
+        }
+    }
+    if let Some(untracked) = &event.untracked_sessions {
+        let part = if untracked.missing == MissingIdentity::Epoch { "epoch" } else { "member" };
         line.push('\n');
         line.push_str(&culprit_model::t!("fleet.cli.untracked_sessions", connection = &event.connection, part = part));
+        if let Some(answer) = &untracked.answer {
+            line.push(' ');
+            line.push_str(&answer.message().render());
+        }
     }
     for diagnostic in crate::output::diagnostic_lines(event.diagnostic.as_ref()) {
         line.push('\n');
@@ -133,8 +149,10 @@ fn description(event: &FleetCollectionEvent) -> String {
                 culprit_model::t!("fleet.cli.skipped", connection = &event.connection, schedule = &event.schedule)
             }
         }
-    } else if event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator()) == Some(CLOCK_MOVED_BACK) {
+    } else if event.status == CollectionStatus::Incomplete(CollectionStop::ClockMovedBack) {
         culprit_model::t!("fleet.cli.clock_moved_back", connection = &event.connection, schedule = &event.schedule)
+    } else if event.status == CollectionStatus::Incomplete(CollectionStop::AdmissionExpired) {
+        culprit_model::t!("fleet.cli.admission_expired", connection = &event.connection, schedule = &event.schedule)
     } else {
         culprit_model::t!("fleet.cli.incomplete", connection = &event.connection, schedule = &event.schedule)
     }
@@ -142,8 +160,9 @@ fn description(event: &FleetCollectionEvent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::error_detail::CollectionStop;
-    use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup};
+    use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
+    use culprit_model::{ErrorCode, StateSourceCoverage, UnplacedAnswer};
+    use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup, UntrackedSessions};
 
     use super::*;
     use clap::Parser;
@@ -183,7 +202,9 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Incomplete(CollectionStop::InvalidPage),
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: Some(failure.code),
             diagnostic: None,
@@ -191,6 +212,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         };
         let prior = event_line(&event, Format::Text).unwrap();
         let prior_json = event_line(&event, Format::Json).unwrap();
@@ -209,15 +231,17 @@ mod tests {
     #[test]
     fn a_schedule_that_waits_for_the_clock_says_so() {
         let error =
-            culprit_model::locate_error!(CollectionStop::SourceNotReady.error(), "fleet.window.clock_moved_back");
+            culprit_model::locate_error!(CollectionStop::ClockMovedBack.error(), "fleet.window.clock_moved_back");
         let event = FleetCollectionEvent {
             target: "database".into(),
             connection: "shop".into(),
             schedule: "resources".into(),
             work: FleetWork::Capture,
-            status: CollectionStatus::Incomplete(CollectionStop::SourceNotReady),
+            status: CollectionStatus::Incomplete(CollectionStop::ClockMovedBack),
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: Some(error.code),
             diagnostic: error.diagnostic().cloned(),
@@ -225,11 +249,40 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
             "The clock of this machine was set back, so shop (resources) waits. It goes on when the clock has passed the \
              end of its last read again.\nRule: fleet.window.clock_moved_back"
+        );
+    }
+
+    #[test]
+    fn a_read_that_the_collector_started_too_late_is_no_fault_of_the_database() {
+        let error = CollectionStop::AdmissionExpired.error();
+        let event = FleetCollectionEvent {
+            target: "database".into(),
+            connection: "shop".into(),
+            schedule: "activity".into(),
+            work: FleetWork::Capture,
+            status: CollectionStatus::Incomplete(CollectionStop::AdmissionExpired),
+            native_coverage: None,
+            unavailable_sources: vec![],
+            untracked_sessions: None,
+            resting_definitions: None,
+            capture: None,
+            error_code: Some(error.code),
+            diagnostic: None,
+            next_allowed_seconds: None,
+            gap: None,
+            refused_followup: None,
+            followup_delay_ms: None,
+            times: Default::default(),
+        };
+        assert_eq!(
+            event_line(&event, Format::Text).unwrap(),
+            "Nothing was sent for shop (activity). The collector wasn't ready to start the read within five seconds."
         );
     }
 
@@ -242,19 +295,42 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
             native_coverage: None,
+            unavailable_sources: vec![],
             capture: None,
             error_code: Some(culprit_model::ErrorCode::PermissionDenied),
             diagnostic: None,
             next_allowed_seconds: None,
             gap: None,
             untracked_sessions: None,
-            refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: Some("It needs a role.".into()) }),
+            resting_definitions: None,
+            refused_followup: Some(RefusedFollowup {
+                rest_hours: 1,
+                missing_right: Some("It needs a role.".into()),
+                repeated: false,
+            }),
             followup_delay_ms: None,
+            times: Default::default(),
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
-            "shop refused mssql.worker-starvation because the login lacks a right. The collector won't send it to this \
-             connection again for 24 hours.\nIt needs a role."
+            "shop refused mssql.worker-starvation because the login lacks a right. The collector asks again in \
+             1 h at the earliest.\nIt needs a role."
+        );
+        let refusal = culprit_model::error::SourceRefusal::unapproved_release("MySQL 8.0.40", &["MySQL 8.4"]);
+        let unsupported = FleetCollectionEvent {
+            schedule: "mysql.metadata-locks".into(),
+            error_code: Some(culprit_model::ErrorCode::Unsupported),
+            diagnostic: refusal.clone().into_error().diagnostic().cloned(),
+            refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: None, repeated: false }),
+            ..event
+        };
+        assert_eq!(
+            event_line(&unsupported, Format::Text).unwrap(),
+            format!(
+                "shop can't answer mysql.metadata-locks. The collector asks again in 24 h at the earliest, or \
+                 when the server restarts.\n{}",
+                refusal.message().render()
+            )
         );
     }
 
@@ -279,12 +355,15 @@ mod tests {
                 work: FleetWork::Capture,
                 status: CollectionStatus::Incomplete(CollectionStop::from_error(&error)),
                 native_coverage: None,
+                unavailable_sources: vec![],
                 untracked_sessions: None,
+                resting_definitions: None,
                 capture: None,
                 error_code: Some(error.code),
                 diagnostic: error.diagnostic().cloned(),
                 next_allowed_seconds: Some(120),
                 followup_delay_ms: None,
+                times: Default::default(),
                 gap: None,
                 refused_followup: None,
             };
@@ -318,7 +397,9 @@ mod tests {
             work: FleetWork::Capture,
             status: CollectionStatus::Complete,
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: None,
             diagnostic: None,
@@ -326,6 +407,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         };
         let complete = description(&event);
         for state in [
@@ -343,14 +425,37 @@ mod tests {
         }
         event.native_coverage = Some(culprit_model::coverage::SourceState::Empty);
         assert_eq!(description(&event), complete);
-        for (part, reason) in [
-            (MissingIdentity::Epoch, "the server's start time couldn't be read"),
-            (MissingIdentity::Member, "the server that answered couldn't be identified"),
+        let missing = StateSourceCoverage::unavailable("local-state".into(), ErrorCode::NotFound, None);
+        let answer = RefusedAnswer::column("is_local", ExpectedValue::Flag, FoundValue::Null);
+        let refused = CollectionStop::InvalidPage.error().with_refused_answer(answer.clone());
+        let refused =
+            StateSourceCoverage::unavailable("topology".into(), refused.code, None).with_refused_answer(&refused);
+        event.unavailable_sources = vec![missing, refused];
+        assert_eq!(
+            event_line(&event, Format::Text).unwrap(),
+            format!(
+                "{complete}\nlocal-state was unavailable.\ntopology was unavailable. {}",
+                answer.message().render()
+            )
+        );
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["unavailable_sources"][1]["refused"]["column"], "is_local");
+        event.unavailable_sources.clear();
+        assert!(serde_json::to_value(&event).unwrap().get("unavailable_sources").is_none());
+        let unnamed = || UnplacedAnswer::new("ReplicaID", Some("Shop Tier"));
+        for (missing, answer, reason) in [
+            (MissingIdentity::Epoch, None, "the server's start time couldn't be read."),
+            (MissingIdentity::Member, None, "the server that answered couldn't be identified."),
+            (
+                MissingIdentity::Member,
+                Some(unnamed()),
+                "the server that answered couldn't be identified. On Shop Tier, the server didn't return a usable ReplicaID.",
+            ),
         ] {
-            event.untracked_sessions = Some(part);
+            event.untracked_sessions = Some(UntrackedSessions { missing, answer });
             assert_eq!(
                 event_line(&event, Format::Text).unwrap(),
-                format!("{complete}\nSession incidents can't be tracked for shop, because {reason}.")
+                format!("{complete}\nSession incidents can't be tracked for shop, because {reason}")
             );
         }
     }

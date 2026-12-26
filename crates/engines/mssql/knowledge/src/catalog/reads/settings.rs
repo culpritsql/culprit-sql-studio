@@ -48,7 +48,6 @@ impl Kind {
         }
     }
 }
-#[cfg(feature = "native-reads")]
 pub(crate) fn current_query(kind: Kind) -> String {
     frame::statement(&query(kind, frame::COLUMNS))
 }

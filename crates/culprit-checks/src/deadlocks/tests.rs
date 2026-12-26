@@ -1,6 +1,9 @@
-use culprit_check_kit::test_support::{ScanFixture, findings, profile::PROFILE};
+use culprit_check_kit::test_support::{
+    ScanFixture, findings,
+    profile::{self, PROFILE},
+};
 use culprit_model::{
-    MeasurementScope, Profile,
+    MeasurementScope, NativeIdentity, Profile, SharedResourceIdentity, SharedResourceKind,
     deadlock::{DeadlockFix, DeadlockFixKind, DeadlockFixMessages},
     finding::Finding,
     message,
@@ -84,6 +87,36 @@ fn reported_by(profile: &'static Profile, change: impl FnOnce(&mut DeadlockRepor
 
 fn reported(graphs: Vec<Deadlock>) -> Finding {
     reported_by(&PROFILE, |report| report.deadlocks = graphs)
+}
+
+/// A server's own record says what happened in its databases. A scan of one database can't take it for its own, and nobody
+/// takes the deadlocks of one database for those of the server.
+#[test]
+fn the_deadlocks_of_a_server_are_reported_only_where_the_server_is_judged() {
+    let server = SharedResourceIdentity {
+        engine: profile::engine().id(),
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let found = |scope, of_a_server: bool, objects: &[&str]| {
+        let mut deadlock = graph(AT, &["a", "b"]);
+        deadlock.objects = objects.iter().map(|name| (*name).to_owned()).collect();
+        let report = DeadlockReport { scope, deadlocks: vec![deadlock], since_hours: 24.0, ..Default::default() };
+        let mut scan = ScanFixture::healthy().with(|fields| fields.deadlocks = Some(report)).admit();
+        if of_a_server {
+            scan = scan.about_server(server.clone());
+        }
+        let found = findings(&scan, &DeadlocksDiagnosis);
+        found.into_iter().map(|one| (one.subject.kind, one.subject.name)).collect::<Vec<_>>()
+    };
+    let (of_server, of_database) = (Some(MeasurementScope::Server), Some(MeasurementScope::Database));
+    assert_eq!(found(of_server, true, &["app.orders"]), [(SubjectKind::Table, "app.orders".into())]);
+    assert_eq!(found(of_server, true, &[]), [(SubjectKind::Server, "db-host-1".into())]);
+    assert_eq!(found(of_database, false, &["app.orders"]).len(), 1);
+    for (scope, of_a_server) in [(of_server, false), (of_database, true), (None, true), (None, false)] {
+        assert_eq!(found(scope, of_a_server, &["app.orders"]), [], "{scope:?} {of_a_server}");
+    }
 }
 
 #[test]
@@ -177,4 +210,18 @@ fn a_fix_without_sql_offers_the_next_one_that_has_it() {
     assert_eq!(offered(vec![order(false), try_again]), (false, false));
     let snapshot = fix(message!("core.deadlock.fix.rcsi.title"), true, ReadCommittedSnapshot);
     assert_eq!(offered(vec![order(true), snapshot]), (false, true));
+}
+
+/// Whatever can't be saved with an incident is left out where it is saved, and named there.
+#[test]
+fn a_session_with_a_very_long_statement_stays_in_its_incident() {
+    let long = format!("SELECT {}", "x".repeat(100_000));
+    let mut graph = graph(AT, &[&long, "SELECT y", " "]);
+    graph.processes[0].victim = true;
+    let owner = culprit_check_kit::test_support::profile::engine();
+    let receipt = crate::blocking::made_up_engine::event_receipt();
+    let incident = incident::retained(graph, owner, &receipt).unwrap();
+    let took_part = &incident.participants.entries;
+    let with_statement = took_part.iter().filter(|session| !session.statements.is_empty()).count();
+    assert_eq!((took_part.len(), with_statement), (3, 2), "the third session has no text, and it took part");
 }

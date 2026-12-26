@@ -2,7 +2,13 @@
 //! `query_assets` and says in `STORE` how its own dashboards and language write things.
 use super::{STORE, configured};
 use crate::catalog::SchemaCatalog;
-use culprit_evidence::{analytical::query_helpers::QueryHelperBinding, delivery::contract::Contract};
+use culprit_evidence::{
+    analytical::{
+        query_helpers::QueryHelperBinding,
+        ranked_answers::{MOST_ANSWERS, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
+    },
+    delivery::contract::Contract,
+};
 use culprit_model::ComponentVersion;
 
 pub(super) struct Store {
@@ -26,6 +32,7 @@ pub(super) fn binding() -> QueryHelperBinding {
             analyzer: ComponentVersion::package("culprit-checks", "1", Some("build-1")),
             rules_version: "rules-2".into(),
             history_from: "2019-01-01T00:00:00Z".into(),
+            regression_checks: vec![culprit_model::CheckId::parse("slower").unwrap()],
         },
         &contract,
         &"b".repeat(64),
@@ -108,7 +115,9 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
             && alert.contains("PilotHeads")
     );
     assert!(alert.contains("active") && alert.contains("InputReadComplete"));
-    assert!(!alert.contains("NativeFirstSeenAt") && !alert.contains("NativeLastSeenAt"));
+    // An alert says since when it goes on. That is no reason to raise one, so nothing is selected by it.
+    assert_eq!((alert.matches("SeenFrom").count(), alert.matches("NativeFirstSeenAt").count()), (1, 1));
+    assert!(!alert.contains("NativeLastSeenAt"));
     assert!(
         text.contains("OutputRowsComplete")
             && text.contains("IncidentRowsComplete")
@@ -122,18 +131,57 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
     );
     for field in [
         "VictimSummary",
-        "AffectedQueries",
-        "CulpritQueries",
-        "CandidateQueries",
-        "Mechanism",
+        "Participants",
+        "WaitEdges",
+        "SharedWaits",
+        "ResponsibleParts",
+        "Headline",
+        "Claims",
         "DeveloperAction",
         "Verification",
-        "Caller",
     ] {
         assert!(text.contains(field));
     }
     assert!(text.contains("Header") && text.contains("display") && text.contains("connection_alias"));
     assert!(!text.contains("target.identity.database"));
+}
+
+/// 24 analyses of one day find the same missing index 24 times. That's one thing to do.
+#[test]
+fn a_cause_is_listed_and_counted_once_and_its_history_has_every_row() {
+    let assets = configured(binding()).unwrap();
+    for name in ["PilotFindings", "PilotNewHighFindings", "PilotNewRegressions"] {
+        let listed = definition(&assets.commands, name);
+        assert!(listed.contains("PilotFindingHistory("), "{name} starts from every row");
+        assert!(listed.matches("CaseId").count() >= 1, "{name}");
+        let (filter, newest) = (listed.rfind("InputReadComplete"), listed.find("CaseId").unwrap());
+        assert!(filter.is_none_or(|filter| filter < newest), "{name} filters before it takes the newest row");
+    }
+    assert!(!definition(&assets.commands, "PilotFindingHistory").contains("CaseId"));
+    assert!(definition(&assets.commands, "PilotFindingWindow").contains("CaseId"));
+    assert_eq!(definition(&assets.commands, "PilotFleetSummary").matches("CaseId").count(), 2);
+    let panels = assets.operator.dashboard["panels"].as_array().unwrap();
+    assert!(panels[5]["targets"][0][STORE.query].as_str().unwrap().contains("CaseId"));
+}
+
+/// Somebody who looks once a week sees since when it is so, and whether it still is.
+#[test]
+fn an_early_warning_is_one_row_with_the_days_on_which_it_was_found() {
+    let assets = configured(binding()).unwrap();
+    let warnings = definition(&assets.commands, "PilotWarnings");
+    assert!(warnings.contains("PilotFindingHistory("), "it counts the days before it takes the newest row");
+    for column in ["Outlook", "FoundSince", "FoundOnDays", "StillFound"] {
+        assert!(warnings.contains(column), "{column}");
+    }
+    for condition in ["finding_evaluations", "assessed", "not-applicable", "unlisted", "rules-2", "build-1"] {
+        assert!(warnings.contains(condition), "only a check that could look can say that it's gone: {condition}");
+    }
+    for silent in ["unavailable", "insufficient-evidence"] {
+        assert!(!warnings.contains(silent), "{silent}");
+    }
+    assert!(definition(&assets.commands, "PilotFindingWindow").contains("Outlook"));
+    let during = assets.examples.iter().find(|example| example.name == "warning-window").unwrap();
+    assert!(during.query.contains("PilotWarningsDuring("));
 }
 
 #[test]
@@ -225,7 +273,7 @@ fn operator_namespace_queries_keep_exact_source_populations_and_do_not_promote_e
     let events = definition(&assets.commands, "PilotDeadlockWindow");
     assert!(events.contains("EventAt") && events.contains("ResourceKind") && events.contains("LogicalSourceId"));
     assert!(
-        !events.contains("AffectedQueries") && !events.contains("CulpritQueries"),
+        !events.contains("Participants") && !events.contains("AttributionStatus"),
         "native counts are not query attribution"
     );
 }
@@ -271,6 +319,102 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
         let query = rule["data"][0]["model"][STORE.query].as_str().unwrap();
         assert!(query.contains("10000") && query.contains("8388608"));
     }
+}
+
+/// What one row of the common read says, in this order, whether an incident or a finding tells it.
+const ANSWER: [&str; 38] = [
+    "Rank",
+    "Cases",
+    "Kind",
+    "CaseId",
+    "State",
+    "IsOpen",
+    "Title",
+    "Headline",
+    "Summary",
+    "Sql",
+    "SqlKind",
+    "QueryIds",
+    "PlanIds",
+    "AttributionStatus",
+    "Confidence",
+    "ConfidenceReasons",
+    "Score",
+    "Shares",
+    "SharesOverDay",
+    "Waiting",
+    "Claims",
+    "Action",
+    "Fix",
+    "Verification",
+    "Caveats",
+    "Participants",
+    "WaitEdges",
+    "SharedWaits",
+    "ResponsibleParts",
+    "SeenFrom",
+    "SeenUntil",
+    "Readings",
+    "ConnectionAlias",
+    "DatabaseName",
+    "ObservedFrom",
+    "ObservedUntil",
+    "InputReadComplete",
+    "ContextIssues",
+];
+
+/// The names that the last list of columns gives, whichever way the store writes them.
+fn given_columns(definition: &str) -> Vec<&str> {
+    let list = match definition.rsplit_once("| project ") {
+        Some((_, list)) => list.split("\n| order by").next().unwrap(),
+        None => definition.rsplit_once("SELECT C.").unwrap().1.split("\nFROM").next().unwrap(),
+    };
+    let (mut depth, mut start, mut columns) = (0, 0, Vec::new());
+    for (at, letter) in list.char_indices() {
+        match letter {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                columns.push(&list[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    columns.push(&list[start..]);
+    columns.into_iter().map(|column| column_name(column.trim())).collect()
+}
+
+fn column_name(column: &str) -> &str {
+    match column.rsplit_once(" AS ") {
+        Some((_, name)) => name,
+        None => column.split('=').next().unwrap(),
+    }
+}
+
+#[test]
+fn one_question_gives_incidents_and_findings_with_the_same_columns_and_the_worst_first() {
+    let assets = configured(binding()).unwrap();
+    let whole = definition(&assets.commands, "PilotAnswersAt");
+    let given = given_columns(whole);
+    assert_eq!(given[..ANSWER.len()], ANSWER);
+    assert_eq!(given[ANSWER.len()..], ["ConfiguredRules", "AnalysisId", "RangeId"]);
+    assert!(definition(&assets.commands, "PilotAnswers").contains("PilotAnswersAt("));
+
+    let chosen = definition(&assets.commands, "PilotAnswerCases");
+    for table in ["CulpritIncidentsV1", "CulpritFindingsV1"] {
+        assert_eq!(chosen.matches(table).count(), 1, "{table} is read once to choose the cases");
+    }
+    assert!(!whole.contains("NamespaceRows"), "only the rows of the chosen cases are read whole");
+    for large in ["Participants", "Claims", "Sql", "RowContent"] {
+        assert!(!chosen.contains(large), "{large} isn't needed to choose the cases");
+    }
+    assert!(chosen.replace(' ', "").contains(&format!("Rank<={MOST_ANSWERS}")));
+    for order in [WORST_FIRST, NEWEST_FIRST] {
+        assert_eq!(chosen.matches(order).count(), 1, "the store has the order of every other list: {order}");
+    }
+    let reads = definition(&assets.commands, "PilotAnswerReads");
+    assert!(reads.contains(&OPEN_WITHOUT_NEWS_DAYS.to_string()));
 }
 
 #[test]

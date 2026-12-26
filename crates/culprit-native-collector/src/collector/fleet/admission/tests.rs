@@ -1,4 +1,5 @@
 use super::*;
+use crate::collector::capture::SOURCE_ADMISSION_START_WINDOW;
 use crate::collector::fleet::FleetCaptureOutcome;
 use crate::collector::{fleet::UnsettledReads, outbox::UnsettledCapture};
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
@@ -16,8 +17,14 @@ struct Backend {
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     async fn check_lost_read(&self, _: &str) -> culprit_protocol::lost_read::ReadEnd {
         culprit_protocol::lost_read::ReadEnd::Ended
+    }
+    async fn end_lost_read(&self, _: &str, _: &culprit_protocol::lost_read::RecordedSessions) -> bool {
+        true
     }
     async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
         Ok(UnsettledReads::default())
@@ -28,9 +35,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
     async fn discover(
         &self,
         _: &str,
-        _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        request: &IntervalDiscoveryRequest,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
+        let window = admission.start.admit(&request.budget).await.map_err(FleetMetadataFailure::not_started)?;
+        window.check_start().map_err(FleetMetadataFailure::not_started)?;
         self.calls.fetch_add(1, Ordering::SeqCst);
         Err(FleetMetadataFailure {
             error: culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, String::new()),
@@ -43,8 +52,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         request: CollectionRequest,
         _: &mut Outbox,
         _: &CancellationToken,
-        _: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
+        let window = admission.start.admit(&request.budget).await;
+        if let Err(error) = window.and_then(|window| window.check_start()) {
+            let source_work = SourceWorkState::NotStarted;
+            return FleetCaptureOutcome { result: Err(error), diagnostic: None, source_work, attempt: None };
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         let result = self
             .response
@@ -60,6 +74,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 status,
                 source_queries,
                 read_metrics: None,
+                stopped_read: None,
                 directory_synced: true,
                 files: vec![],
                 references: ReferenceCoverage::default(),
@@ -120,9 +135,9 @@ async fn expired_dispatch_has_explicit_never_started_ownership() {
         calls: AtomicU32::new(0),
     };
     let admitted = AdmittedBackend::new(&backend, Instant::now());
-    tokio::time::advance(ADMISSION_START_WINDOW).await;
+    tokio::time::advance(SOURCE_ADMISSION_START_WINDOW).await;
     let error = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
     assert_eq!(admitted.source_work(), SourceWorkState::NotStarted);
     assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
 }
@@ -142,10 +157,10 @@ async fn metadata_distinguishes_expired_admission_from_a_settled_database_refusa
         budget: CollectionBudget::default(),
     };
     let expired = AdmittedBackend::new(&backend, Instant::now());
-    tokio::time::advance(ADMISSION_START_WINDOW).await;
+    tokio::time::advance(SOURCE_ADMISSION_START_WINDOW).await;
     let failure = expired.discover("source", &interval).await.unwrap_err();
     assert_eq!(failure.source_work, Some(SourceWorkState::NotStarted));
-    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::AdmissionExpired);
     assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
 
     let admitted = AdmittedBackend::new(&backend, Instant::now());
@@ -185,7 +200,7 @@ async fn only_consistent_pre_dispatch_stops_release_the_pool() {
         Default::default(),
     )
     .unwrap();
-    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
+    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::AdmissionExpired] {
         for (status, queries, source_work) in [
             (CollectionStatus::Incomplete(stop), 0, SourceWorkState::NotStarted),
             (CollectionStatus::Incomplete(stop), 0, SourceWorkState::Quiescent),

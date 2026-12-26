@@ -19,9 +19,21 @@ pub mod reads;
 pub mod session_context;
 pub mod waits;
 
+/// After a sort that was short of a few pages SQL Server asked for up to 6,544 KB in every later run of a poll. Above
+/// 5,120 KB a statement waits in the queue for large grants, behind the very queries that the poll has to see.
+macro_rules! memory_hint {
+    () => {
+        ",USE HINT('DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK')"
+    };
+}
+pub const MEMORY_HINT: &str = memory_hint!();
+
 #[derive(Clone, Copy)]
 pub enum QueryPolicy {
-    Activity,
+    Activity {
+        /// The server knows the hint against raising the memory of a statement from run to run.
+        keeps_memory: bool,
+    },
     /// This diagnostic must not request execution workspace memory while investigating grant pressure.
     MemoryDiagnostic,
     /// Bounded opt-in metadata lookup avoids the diagnostic itself requesting hash/sort workspace memory.
@@ -30,7 +42,10 @@ pub enum QueryPolicy {
 impl QueryPolicy {
     pub fn hints(self) -> &'static str {
         match self {
-            Self::Activity => "OPTION(MAXDOP 1)",
+            Self::Activity { keeps_memory: true } => {
+                concat!("OPTION(MAXDOP 1", memory_hint!(), ")")
+            }
+            Self::Activity { keeps_memory: false } => "OPTION(MAXDOP 1)",
             Self::MemoryDiagnostic | Self::SerialMetadata => "OPTION(MAXDOP 1, LOOP JOIN)",
         }
     }
@@ -49,49 +64,6 @@ pub const REQUEST_COLUMNS: &str = r#"s.session_id,CONVERT(varchar(40),CAST(s.log
   CASE WHEN r.blocking_session_id>0 THEN CONVERT(varchar(40),CAST(b.login_time AS datetime2),126) END AS blocker_generation,
   CONVERT(varchar(16),r.query_hash,2) AS query_hash,CONVERT(varchar(128),r.sql_handle,2) AS sql_handle,
   r.statement_start_offset AS statement_start,r.statement_end_offset AS statement_end,r.database_id AS request_database_id"#;
-
-// XML selectors work on databases whose compatibility level predates OPENJSON. Values are typed and validated.
-const CURRENT_SQL_BODY: &str = r#"
-DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
-SELECT /* culprit */ i.session_id,i.session_generation,i.request_id,i.request_generation,
- CASE WHEN r.request_id IS NOT NULL AND r.sql_handle=CONVERT(varbinary(64),i.sql_handle,2)
-  AND r.statement_start_offset=i.statement_start AND r.statement_end_offset=i.statement_end THEN 1 ELSE 0 END AS matched,
- t.encrypted,fragment.source_bytes,
- CASE WHEN fragment.source_bytes<=@P2 THEN SUBSTRING(t.text COLLATE Latin1_General_100_BIN2,r.statement_start_offset/2+1,fragment.source_bytes/2) END AS payload
-FROM @ids.nodes('/activity/row') n(x)
-CROSS APPLY(SELECT x.value('@session[1]','int') AS session_id,x.value('@login[1]','varchar(40)') AS session_generation,
- x.value('@request[1]','int') AS request_id,x.value('@started[1]','varchar(40)') AS request_generation,
- x.value('@handle[1]','varchar(128)') AS sql_handle,x.value('@begin[1]','int') AS statement_start,
- x.value('@end[1]','int') AS statement_end,x.value('@database[1]','int') AS database_id) i
-LEFT JOIN sys.dm_exec_sessions s ON s.session_id=i.session_id AND s.login_time=CAST(CONVERT(datetime2,i.session_generation,126) AS datetime)
-LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND r.request_id=i.request_id
- AND r.start_time=CAST(CONVERT(datetime2,i.request_generation,126) AS datetime) AND r.database_id=i.database_id
-OUTER APPLY sys.dm_exec_sql_text(CASE WHEN r.sql_handle=CONVERT(varbinary(64),i.sql_handle,2)
- AND r.statement_start_offset=i.statement_start AND r.statement_end_offset=i.statement_end THEN r.sql_handle END) t
-OUTER APPLY(SELECT CASE WHEN r.statement_start_offset>=0 AND r.statement_start_offset<=DATALENGTH(t.text)
- AND(r.statement_end_offset=-1 OR r.statement_end_offset>=r.statement_start_offset) THEN
- CASE WHEN r.statement_end_offset=-1 OR CONVERT(bigint,r.statement_end_offset)+2>DATALENGTH(t.text) THEN DATALENGTH(t.text)-r.statement_start_offset
- ELSE CONVERT(bigint,r.statement_end_offset)-r.statement_start_offset+2 END END AS source_bytes) fragment
-"#;
-
-const PREVIOUS_BATCH_BODY: &str = r#"
-DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
-SELECT /* culprit */ i.session_id,i.session_generation,
- CASE WHEN s.session_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id=s.session_id) THEN 1 ELSE 0 END AS matched,
- t.encrypted,DATALENGTH(t.text) AS source_bytes,CASE WHEN DATALENGTH(t.text)<=@P2 THEN t.text END AS payload
-FROM @ids.nodes('/activity/row') n(x)
-CROSS APPLY(SELECT x.value('@session[1]','int') AS session_id,x.value('@login[1]','varchar(40)') AS session_generation,
- x.value('@last_start[1]','varchar(40)') AS last_request_start,x.value('@last_end[1]','varchar(40)') AS last_request_end) i
-LEFT JOIN sys.dm_exec_sessions s ON s.session_id=i.session_id AND s.login_time=CAST(CONVERT(datetime2,i.session_generation,126) AS datetime)
- AND s.last_request_start_time=CAST(CONVERT(datetime2,i.last_request_start,126) AS datetime) AND s.last_request_end_time=CAST(CONVERT(datetime2,i.last_request_end,126) AS datetime)
-LEFT JOIN sys.dm_exec_connections c ON c.session_id=s.session_id AND c.most_recent_session_id=s.session_id AND c.parent_connection_id IS NULL
-OUTER APPLY sys.dm_exec_sql_text(CASE WHEN NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests r WHERE r.session_id=s.session_id) THEN c.most_recent_sql_handle END) t
-"#;
-
-pub fn details(previous: bool, policy: QueryPolicy) -> String {
-    let body = if previous { PREVIOUS_BATCH_BODY } else { CURRENT_SQL_BODY };
-    format!("{body}{}", policy.hints())
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WaitScope {
@@ -209,17 +181,6 @@ pub fn inventory_columns(object: &str, prefix: &str, names: impl Iterator<Item =
     )
 }
 
-pub const TASK_SPACE_PERMISSION: &str = r#"CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN
-  CASE WHEN IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1
-    OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1
-    OR HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER')=1 THEN 1
-   WHEN NULLIF(CONVERT(nvarchar(32),DATABASEPROPERTYEX(DB_NAME(),'ServiceObjective')),'') IS NOT NULL
-    AND CONVERT(nvarchar(32),DATABASEPROPERTYEX(DB_NAME(),'ServiceObjective')) NOT IN('Basic','S0','S1','ElasticPool','System')
-    AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1 THEN 1 ELSE 0 END
- WHEN CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int)>=16
-  THEN CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END
- ELSE CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1 THEN 1 ELSE 0 END END"#;
-
 /// Managed service product versions do not identify their storage-engine feature generation. Require the
 /// observed function on every route; boxed SQL Server additionally needs its documented 2019+ native layout.
 pub fn supports_page_info(edition: i64, major: u32, available: bool) -> bool {
@@ -240,9 +201,8 @@ pub const BLOCKING_OUTPUT_RELATION: &str = r#" LEFT JOIN (
   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_start_offset) END AS statement_start,
   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.statement_end_offset) END AS statement_end,
   CASE WHEN COUNT_BIG(*)=1 THEN MAX(orr.database_id) END AS request_database_id
- FROM @output_cohort.nodes('/cohort/session') oc(x)
- JOIN sys.dm_exec_sessions os ON os.session_id=oc.x.value('@id[1]','int')
-  AND os.login_time=CAST(CONVERT(datetime2,oc.x.value('@login[1]','varchar(40)'),126) AS datetime)
+ FROM @output_sessions oc
+ JOIN sys.dm_exec_sessions os ON os.session_id=oc.session_id AND os.login_time=oc.login_time
  JOIN sys.dm_exec_requests orr ON orr.session_id=os.session_id AND @output_population_visible=1
  GROUP BY os.session_id,os.login_time) output_roster
  ON output_roster.session_id=b.session_id AND output_roster.login_time=b.login_time"#;

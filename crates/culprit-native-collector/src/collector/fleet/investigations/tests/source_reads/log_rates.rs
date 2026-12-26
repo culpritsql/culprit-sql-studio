@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_mssql::source_read::log_rate::LogRateLimit;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    ActivityWaitClass, DiagnosticLifecycle, NativeReadContext, NativeSourceReadScope, SourcePartition,
+    ActivityWaitClass, DiagnosticLifecycle, LocalResourceReadScope, NativeReadContext, SourcePartition,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::sync::atomic::Ordering;
@@ -13,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(in crate::collector::fleet::investigations) fn frame(
     focus: &SourceReadFocus,
-    execution: &NativeSourceReadScope,
+    execution: &LocalResourceReadScope,
 ) -> Frame {
     let (mut source, records) = hyperscale_log_component_evidence_cases().remove(0);
     source.target = focus.target.clone();
@@ -50,7 +51,7 @@ async fn fixture(cost_qualified: bool) -> Harness {
     receipt.tested_budget.max_snapshot_rows = 64;
     receipt.tested_budget.page_rows = 64;
     receipt.scope = RecipeCostScope::NativeRead(
-        NativeSourceReadScope::from_context(&harness.backend.activity.source.activity_read_context().unwrap())
+        LocalResourceReadScope::from_context(&harness.backend.activity.source.activity_read_context().unwrap())
             .unwrap()
             .into(),
     );
@@ -71,7 +72,10 @@ async fn log_episode(runtime: &mut Runtime) -> DiagnosticEpisode {
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
         .find(|episode| {
-            matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }))
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }))
+            )
         })
         .unwrap()
 }
@@ -115,10 +119,13 @@ async fn native_log_wait_routes_directly_to_one_authenticated_component_capture_
     let answered = log_episode(&mut runtime).await;
     assert_eq!(answered.first, original.first);
     assert!(answered.report.is_none(), "affected query and component limits are not a fabricated root cause");
-    assert_eq!(
-        answered.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents)),
-        Some(&capture)
-    );
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents);
+    assert_eq!(answered.source_read_capture(question), Some(&capture));
+    let SourceReadStageState::Answered { answer } = &answered.source_reads.get(question).unwrap().state else {
+        panic!("stored components have to answer")
+    };
+    let SourceReadAnswer::Mssql(MssqlAnswer::LogRate(answer)) = answer.as_ref() else { panic!() };
+    assert!(matches!(&answer.limit, LogRateLimit::Component { component, .. } if component.role == 4));
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), [2; 5], "one baseline and one component read, no compiler prerequisite");
@@ -128,15 +135,16 @@ async fn native_log_wait_routes_directly_to_one_authenticated_component_capture_
 async fn a_resolved_log_incident_still_owes_its_one_original_component_question() {
     let mut runtime = Runtime::from_fixture(fixture(true).await).await;
     let original = log_episode(&mut runtime).await;
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     let recovered = log_episode(&mut runtime).await;
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(recovered.first, original.first);
     assert!(recovered.has_owed_question());
+    let before = runtime.native_calls();
     assert!(runtime.enroll().await);
     let intent = runtime.fixture.journal.focused_intents().await.unwrap().remove(0);
     assert_eq!(intent.focus.parent(), &original.first);
-    assert_eq!(runtime.native_calls(), [2; 5], "planning reads original sealed facts without native work");
+    assert_eq!(runtime.native_calls(), before, "planning reads original sealed facts without native work");
 }
 
 #[tokio::test]

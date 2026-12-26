@@ -6,7 +6,8 @@ use crate::telemetry::SourceReadQuestion;
 use crate::{CommitPipelineFact, Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{FileKind, identity::BlockingRequestState};
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::source_observation::ReadScope;
+use culprit_protocol::source_observation::{ReadScope, ScopeProof};
+use culprit_sqlite_knowledge::evidence::SqliteFact;
 use serde_json::{Value, json};
 
 fn fact(engine: &str, kind: &str, data: Value) -> EngineFact {
@@ -42,8 +43,8 @@ fn file_health() -> EngineFact {
     let mut earlier = culprit_model::ScanReference::dated("2026-03-01T10:00:00Z");
     earlier.id = Some("private-scan".into());
     let mut fact = fact("sqlite", "file-health", json!({"wal_bytes": 4096.0, "before": null}));
-    let EngineFact::Sqlite(health) = &mut fact else { unreachable!() };
-    health.file_health_mut().before = Some(culprit_model::measurement::CounterReading {
+    let EngineFact::Sqlite(SqliteFact::FileHealth(health)) = &mut fact else { unreachable!() };
+    health.before = Some(culprit_model::measurement::CounterReading {
         at: "2026-03-01T10:00:00Z".into(),
         count: 1024.0,
         reference: Some(earlier),
@@ -75,7 +76,8 @@ fn yugabyte_history_loses_its_recorded_wording_and_gets_it_back_in_the_reader_la
         culprit_model::LocalizedText::new(culprit_model::message!("provider.yugabyte.resources.source"));
     let mut snapshot = recorded.clone();
     snapshot.clear_observation_recorded_text();
-    let source = |snapshot: &SnapshotDraft| snapshot.node_resources().unwrap().source.to_string();
+    let source =
+        |snapshot: &SnapshotDraft| crate::facts::yugabyte::node_resources(snapshot).unwrap().source.to_string();
     assert_eq!(source(&snapshot), "");
     snapshot.render_observation_messages();
     assert_eq!(source(&snapshot), source(&recorded));
@@ -84,7 +86,9 @@ fn yugabyte_history_loses_its_recorded_wording_and_gets_it_back_in_the_reader_la
 
 #[test]
 fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_node() {
-    use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+    use crate::telemetry::{
+        CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, capture_holds,
+    };
     use culprit_protocol::redact::FactShareDisposition;
 
     let source = |engine, name: &str, dataset| CollectionDescription {
@@ -102,12 +106,8 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
     };
     let coverage = fact("postgres", "retention-coverage", json!({"native_sources": [], "qualified_horizons": []}));
     let cleanup = source(engine_ids::POSTGRES, "cleanup", SnapshotDataset::Cleanup);
-    assert!(coverage.fits_unscoped_operational_source(&cleanup));
-    assert!(!coverage.fits_unscoped_operational_source(&source(
-        engine_ids::YUGABYTE,
-        "cleanup",
-        SnapshotDataset::Cleanup
-    )));
+    assert!(capture_holds(coverage.clone(), &cleanup));
+    assert!(!capture_holds(coverage, &source(engine_ids::YUGABYTE, "cleanup", SnapshotDataset::Cleanup)));
 
     let node = "0123456789abcdef0123456789abcdef";
     let mut ended = fact(
@@ -117,12 +117,8 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
                "ended_at": "2026-01-02T03:04:05Z", "reason": "temp-file-limit", "history_complete": false}),
     );
     let read = culprit_yugabyte_knowledge::evidence::ysql_operational_source(node);
-    assert!(ended.fits_unscoped_operational_source(&source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)));
-    assert!(!ended.fits_unscoped_operational_source(&source(
-        engine_ids::YUGABYTE,
-        "another-node",
-        SnapshotDataset::Operational
-    )));
+    assert!(capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)));
+    assert!(!capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, "another-node", SnapshotDataset::Operational)));
     assert!(
         matches!(ended.withdraw_for_sharing(&mut Default::default()), FactShareDisposition::OutsideSnapshot),
         "a saved row of the collector never enters a shared report"
@@ -147,8 +143,8 @@ fn a_shared_report_leaves_out_what_only_the_collector_saves() {
 #[test]
 fn a_shared_report_cuts_a_password_from_the_scan_a_file_is_compared_with() {
     let mut health = file_health();
-    let EngineFact::Sqlite(fact) = &mut health else { unreachable!() };
-    let before = fact.file_health_mut().before.as_mut().unwrap();
+    let EngineFact::Sqlite(SqliteFact::FileHealth(fact)) = &mut health else { unreachable!() };
+    let before = fact.before.as_mut().unwrap();
     before.reference.as_mut().unwrap().id = Some("password=hunter2".into());
     let database = culprit_model::DatabaseIdentity::file(engine_ids::SQLITE, "app", "/data/app.db".into());
     health.redact_for_sharing(
@@ -158,6 +154,17 @@ fn a_shared_report_cuts_a_password_from_the_scan_a_file_is_compared_with() {
         &mut crate::redact::SourceLabels::for_test(&engine_ids::SQLITE),
     );
     assert!(!serde_json::to_string(&health).unwrap().contains("hunter2"));
+}
+
+/// The row ID of a broken key can be a value of the table.
+#[test]
+fn a_row_of_sqlite_loses_its_row_ids_before_it_is_saved() {
+    let key = json!({"table": "orders", "columns": ["customer_id"], "parent": "customers", "rows": 2, "more": false,
+                     "row_ids": ["4711", "4712"]});
+    let mut row = ObservationBody::Engine(fact("sqlite", "broken-foreign-keys", json!({"keys": [key]})));
+    row.redact_sample(&culprit_sqlite_portable::PROFILE);
+    let saved = serde_json::to_string(&row).unwrap();
+    assert!(saved.contains("customer_id") && !saved.contains("471"), "{saved}");
 }
 
 /// A log file, its catalog entry and the log-rate component of a Hyperscale database.
@@ -260,6 +267,7 @@ fn a_blocking_read_keeps_the_native_fact_of_its_own_request() {
                 database_oid: Some("16384".into()),
                 database_name: Some("db".into()),
                 backend_type: Some("client backend".into()),
+                ..Default::default()
             },
         ))),
     }));
@@ -272,11 +280,8 @@ fn a_blocking_read_keeps_the_native_fact_of_its_own_request() {
         culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand::CreateIndexConcurrently;
     point.phase = "waiting for writers before build".into();
     let read = |result: crate::telemetry::ActivityBlockingFocusResult| {
-        crate::facts::postgres::focused_blocking_with_maintenance_progress(
-            snapshot.clone(),
-            result,
-            Some(point.clone()),
-        )
+        let progress = EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point.clone()));
+        crate::telemetry::SourceObservation::focused_blocking(snapshot.clone(), result, Some(progress))
     };
     assert!(read(result.clone()).covers_request());
     result.request_end = BlockingRequestState::Changed;

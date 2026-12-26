@@ -31,6 +31,16 @@ impl culprit_mssql::query_store::compilation::capture::CompilationSample for cra
         };
         Some(native)
     }
+
+    fn compilation_mut(&mut self) -> Option<&mut culprit_mssql::query_store::compilation::MssqlQueryCompilation> {
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &mut self.body
+        else {
+            return None;
+        };
+        Some(native)
+    }
 }
 
 #[cfg(test)]
@@ -163,9 +173,8 @@ mod tests {
         assert_eq!(fields[0].pointer, "/record/data/body/data/fact/data/statement");
         let DefinitionPayload::Available { text, recompile_on_execution, .. } = fields[0].payload else { panic!() };
         assert_eq!(*recompile_on_execution, Some(true));
-        assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? …");
+        assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? OPTION (RECOMPILE)");
         assert!(!text.contains("912345"));
-        assert!(!text.contains("OPTION"));
         let TelemetryRecord::Operational(crate::Observation {
             body:
                 crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
@@ -247,7 +256,7 @@ mod tests {
         assert_eq!(projected_coverage.source.as_str(), read.source);
         let admission = compiler_admission(&public).unwrap();
         assert!(admission.is_valid());
-        assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
+        assert_eq!(admission.source, culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id);
         assert_eq!(admission.observations[0].source.as_str(), admission.source);
         assert_eq!(read.source, NATIVE);
         let projected = share(&public);
@@ -282,8 +291,14 @@ mod tests {
         assert!(compiler_admission(&shared).is_none());
         assert!(!serde_json::to_string(&shared).unwrap().contains("private-compilation-foreign-source"));
         for (source, reason) in [
-            (crate::source_id::QUERY_COMPILATION, culprit_model::t!("view.compilation.invalid")),
-            (crate::source_id::COMPILATION_GATEWAYS, culprit_model::t!("view.compiler_admission.invalid")),
+            (
+                culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
+                culprit_model::t!("view.compilation.invalid"),
+            ),
+            (
+                culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
+                culprit_model::t!("view.compiler_admission.invalid"),
+            ),
         ] {
             let gap = shared.sources.iter().find(|outcome| outcome.source == source).unwrap();
             assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);

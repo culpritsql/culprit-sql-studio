@@ -35,9 +35,10 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
   const freshness = evidencePresentation(snapshot.server.engine).statistics_freshness;
   const analyzed = freshness === "per-object" ? stalest : table.last_analyze;
   const knowsStats = evidencePresentation(snapshot.server.engine).statistics_absence_known || stats.length > 0 || table.last_analyze != null;
-  const writes = [table.inserts, table.updates, table.deletes].every((v) => v == null)
-    ? null
-    : (table.inserts ?? 0) + (table.updates ?? 0) + (table.deletes ?? 0);
+  // As with the size: a counter nobody read is named in the detail, and leaves nothing to add up.
+  const counters = [table.inserts, table.updates, table.deletes];
+  const known = counters.filter((counter) => counter != null);
+  const writes = known.length === counters.length ? known.reduce((sum, counter) => sum + counter, 0) : null;
   // What the table is and holds. A fact turns amber only when a finding on this table says it needs attention.
   const facts: { label: string; why: string; warn?: boolean }[] = [];
   if (table.is_heap)
@@ -125,7 +126,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         {table.seq_scans != null && (
           <Fact label={t("ui.table_header.full_scans")} value={count(table.seq_scans)} detail={table.index_scans != null ? t("ui.table_header.index_scans", { count: count(table.index_scans) }) : null} />
         )}
-        {writes != null && writes > 0 && (
+        {(writes == null ? known.length > 0 : writes > 0) && (
           <Fact label={t("ui.table_header.writes")} value={count(writes)} detail={t("ui.table_header.writes_split", { inserts: count(table.inserts), updates: count(table.updates), deletes: count(table.deletes) })} />
         )}
         <TableSignalFacts report={report} table={table} />

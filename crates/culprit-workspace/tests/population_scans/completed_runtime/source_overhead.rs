@@ -98,8 +98,8 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
             )
             .unwrap(),
         ] {
-            assert!(!contents.contains(&expected.manifest_sha256));
-            assert!(!contents.contains(&expected.fingerprint));
+            assert!(!contents.contains(expected.manifest_sha256.as_str()));
+            assert!(!contents.contains(expected.fingerprint.as_str()));
             assert!(!contents.contains(&expected.summary.capture.observation_id));
         }
         let shared = shared_replay(&workspace, &reopened);

@@ -5,9 +5,11 @@ use crate::catalog::{
     sql::{self, CatalogWindow},
 };
 use crate::plan_cache::reads::{
-    actual, cached_definitions, cached_runtime, grants, relational_inputs, retained_definitions,
+    actual,
+    cached_definitions::{Limits, listed},
+    cached_runtime, grants, relational_inputs, retained_definitions,
 };
-use crate::query_store::reads::costs;
+use crate::query_store::reads::{compilation, costs};
 use crate::resources::{hyperscale_log_components as hyperscale, instance::pressure, reads::sql as resources};
 use culprit_model::Result;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
@@ -55,8 +57,12 @@ pub(crate) fn cached_runtime() -> Vec<String> {
 }
 
 pub(crate) fn cached_definitions(budget: &CollectionBudget) -> Result<Vec<String>> {
-    let limits = cached_definitions::Limits::from_budget(budget)?;
-    Ok(admitted(vec![cached_definitions::acquisition_sql(&limits), relational_inputs::sql::VERIFY.to_owned()]))
+    let limits = Limits::from_budget(budget)?;
+    Ok(admitted(vec![listed::ranking_sql(), listed::list_sql(&limits)]))
+}
+
+pub(crate) fn statement_definitions(budget: &CollectionBudget) -> Result<Vec<String>> {
+    Ok(admitted(vec![listed::list_sql(&Limits::from_budget(budget)?)]))
 }
 
 pub(crate) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {
@@ -70,9 +76,14 @@ pub(crate) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {
 }
 
 pub(crate) fn query_compilation() -> Vec<String> {
-    vec![costs::compilation_sql(), costs::compilation_snapshot_sql()]
+    vec![
+        costs::compilation_sql(),
+        costs::compilation_snapshot_sql(),
+        costs::heaviest_compilations_sql(),
+        compilation::RECORDING_SQL.to_owned(),
+    ]
 }
 
 pub(crate) fn log_components() -> Vec<String> {
-    vec![hyperscale::LAYOUT.to_owned(), hyperscale::COMPONENTS.to_owned()]
+    vec![hyperscale::LAYOUT.to_owned(), hyperscale::components_sql(true), hyperscale::components_sql(false)]
 }

@@ -1,3 +1,4 @@
+use crate::telemetry::EngineCondition;
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
@@ -7,6 +8,7 @@ use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
+use culprit_mysql_knowledge::own_conditions::MysqlOriginalCondition;
 use culprit_protocol::CollectionTarget;
 
 fn row(position: u32) -> MysqlErrorLogObservation {
@@ -128,7 +130,10 @@ fn an_original_incident_must_belong_to_the_declared_native_failure_population() 
     let classify = |source: &CollectionDescription, row| {
         DiagnosticOriginalCondition::from_record(source, &TelemetryRecord::Operational(row))
     };
-    assert!(matches!(classify(&source, original.clone()), Some(DiagnosticOriginalCondition::MysqlError)));
+    assert!(matches!(
+        classify(&source, original.clone()),
+        Some(DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error)))
+    ));
     let mut other = original.clone();
     other.source = "another-native-diagnostic".into();
     assert!(classify(&source, other).is_none());

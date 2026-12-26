@@ -151,6 +151,8 @@ pub struct Connections<'a> {
     pub(crate) provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
     pub(crate) ssh: &'a crate::ssh::Manager,
     pub(crate) source_gates: &'a crate::source_operation::SourceGates,
+    #[cfg(feature = "collector")]
+    pub(crate) seen_logins: &'a crate::source_operation::SeenLogins,
     pub(crate) pending_imports: &'a import::PendingImports,
     pub(crate) pending_discoveries: &'a crate::connection_preview::PendingPreview,
     #[cfg(feature = "collector")]
@@ -339,6 +341,13 @@ impl Connections<'_> {
         self.select(name)?.telemetry_recipes()
     }
 
+    /// Which reads of this connection's engine a case asks for.
+    #[cfg(feature = "collector")]
+    pub(crate) fn questions(&self, name: &str) -> Result<culprit_protocol::recipes::Questions> {
+        let engine = self.roster.require(&self.store.get(name)?.engine)?;
+        Ok(self.registration_in(engine)?.questions())
+    }
+
     pub fn qualification_component(&self, name: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         let engine = self.roster.require(&self.store.get(name)?.engine)?;
         Ok(self.registration_in(engine)?.qualification_component().cloned())
@@ -463,6 +472,7 @@ impl Connections<'_> {
     ) -> ConnectionInfo {
         let spec = stored.spec();
         let display = connstr::describe_in(&spec, is_file_route(&spec, engine));
+        let last_report = reports::latest_for_connection(&self.paths.reports_dir(&stored.id), stored, None, None);
         ConnectionInfo {
             save_warning: None,
             preference_scope: stored.preference_scope(),
@@ -478,9 +488,8 @@ impl Connections<'_> {
             has_secret: stored.auth == AuthKind::PASSWORD
                 && (stored.password_env.is_some() || stored.password_account.is_some()),
             display,
-            last_report: reports::latest_for_connection(&self.paths.reports_dir(&stored.id), stored, None, None)
-                .ok()
-                .flatten(),
+            last_report_error: last_report.as_ref().err().map(|error| error.message.clone()),
+            last_report: last_report.unwrap_or_default(),
             agent_access: stored.agent.unwrap_or_default(),
             query_log: stored.query_log.clone(),
             ssh: stored.ssh.clone(),
@@ -1251,9 +1260,9 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted(
         &self,
         name: &str,
-        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission<'_>,
     ) -> Result<std::sync::Arc<dyn Provider>> {
-        admission.window.check_start()?;
+        admission.start.window()?.check_start()?;
         let route = self.saved_route(name)?.for_collection();
         self.provider_admitted_on(&route, admission, &culprit_portable_roster::builtin_roster()).await
     }
@@ -1270,10 +1279,11 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted_on(
         &self,
         route: &SavedRoute,
-        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission<'_>,
         roster: &Roster,
     ) -> Result<std::sync::Arc<dyn Provider>> {
-        admission.window.check_start()?;
+        let window = admission.start.window()?;
+        window.check_start()?;
         let mut route = route.clone();
         route.changed = |_| culprit_model::error_detail::CollectionStop::SourceChanged.error();
         self.require_current_route(&route)?;
@@ -1281,12 +1291,15 @@ impl Connections<'_> {
             return Err((route.changed)(&route.name));
         }
         let engine = roster.require(&route.stored.engine)?;
-        let spec =
-            tokio::time::timeout_at(admission.window.start_before(), self.spec_at_route_for_engine(&route, engine))
-                .await;
+        let spec = tokio::time::timeout_at(window.start_before(), self.spec_at_route_for_engine(&route, engine)).await;
         self.require_current_route(&route)?;
-        let spec = spec.map_err(|_| culprit_model::error_detail::CollectionStop::TimedOut.error())??;
-        admission.window.check_start()?;
+        let spec = spec.map_err(|_| {
+            culprit_model::locate_error!(
+                culprit_model::error_detail::CollectionStop::AdmissionExpired.error(),
+                "source.open.deadline"
+            )
+        })??;
+        window.check_start()?;
         self.open_or_reuse_provider(&route.name, &route.revision, &spec, Some(engine))
     }
 
@@ -2257,41 +2270,42 @@ mod tests {
             .unwrap();
         ws.connections()
             .add(NewConnection {
-                name: "eus-db".into(),
-                input: "Server=tcp:rcs-eus.database.windows.net,1433;Database=rcs;User ID=reader;Password=first".into(),
+                name: "parcels-db".into(),
+                input: "Server=tcp:parcels.database.windows.net,1433;Database=parcels;User ID=reader;Password=first"
+                    .into(),
                 engine: Some(engine_ids::MSSQL),
                 ..Default::default()
             })
             .unwrap();
 
-        let p1 = ws.connections().cached_provider("eus-db").await.unwrap();
-        let p2 = ws.connections().cached_provider("eus-db").await.unwrap();
+        let p1 = ws.connections().cached_provider("parcels-db").await.unwrap();
+        let p2 = ws.connections().cached_provider("parcels-db").await.unwrap();
         assert_eq!(opened.load(Ordering::SeqCst), 1, "unchanged route and secret must reuse warm provider");
         assert!(Arc::ptr_eq(&p1, &p2));
 
-        ws.connections().set_password("eus-db", &"second".into()).unwrap();
-        let p3 = ws.connections().cached_provider("eus-db").await.unwrap();
+        ws.connections().set_password("parcels-db", &"second".into()).unwrap();
+        let p3 = ws.connections().cached_provider("parcels-db").await.unwrap();
         assert_eq!(opened.load(Ordering::SeqCst), 2, "rotated secret must open a new provider");
         assert!(!Arc::ptr_eq(&p2, &p3));
 
         uncertain.store(true, Ordering::SeqCst);
-        let p4 = ws.connections().cached_provider("eus-db").await.unwrap();
+        let p4 = ws.connections().cached_provider("parcels-db").await.unwrap();
         assert_eq!(opened.load(Ordering::SeqCst), 3, "unconfirmed shutdown must never be reused");
         assert!(!Arc::ptr_eq(&p3, &p4));
 
         uncertain.store(false, Ordering::SeqCst);
         let connection = ws.connections();
-        let admitted = connection.agent_route("eus-db").unwrap();
-        ws.connections().rename("eus-db", "previous-owner").unwrap();
+        let admitted = connection.agent_route("parcels-db").unwrap();
+        ws.connections().rename("parcels-db", "previous-owner").unwrap();
         ws.connections()
             .add(NewConnection {
-                name: "eus-db".into(),
-                input: "Server=replacement,1433;Database=rcs;User ID=reader;Password=third".into(),
+                name: "parcels-db".into(),
+                input: "Server=replacement,1433;Database=parcels;User ID=reader;Password=third".into(),
                 engine: Some(engine_ids::MSSQL),
                 ..Default::default()
             })
             .unwrap();
-        let replacement = connection.cached_provider("eus-db").await.unwrap();
+        let replacement = connection.cached_provider("parcels-db").await.unwrap();
         secrets.forgotten.lock().unwrap().clear();
         let refusal: Result<()> = Err(Error::new(ErrorCode::AuthFailed, "fixture credentials rejected"));
         let error = connection.forget_rejected(&admitted, refusal).unwrap_err();
@@ -2300,7 +2314,7 @@ mod tests {
             secrets.forgotten.lock().unwrap().as_slice(),
             [admitted.stored.password_account.as_deref().unwrap()]
         );
-        assert!(Arc::ptr_eq(&replacement, &connection.cached_provider("eus-db").await.unwrap()));
+        assert!(Arc::ptr_eq(&replacement, &connection.cached_provider("parcels-db").await.unwrap()));
     }
 }
 

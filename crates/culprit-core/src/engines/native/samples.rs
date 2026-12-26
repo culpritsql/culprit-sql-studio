@@ -17,14 +17,6 @@ pub trait NativeSamples: Send + Sync {
         observed.scope == sample.scope && sample.is_valid() && sample.key().is_ok_and(|key| key == observed.key)
     }
 
-    fn unscoped_verdict(
-        &self,
-        _source: &crate::telemetry::CollectionDescription,
-        _row: &crate::Observation,
-    ) -> culprit_model::Result<Option<bool>> {
-        Ok(None)
-    }
-
     fn wait_counter_fits_source(
         &self,
         _row: &culprit_protocol::wait_semantics::WaitCounterObservation,

@@ -511,12 +511,12 @@ class RustNames:
 
     Only literal model catalogs are read from macros. Associated items and type inference need the compiler.
     """
-    def __init__(self, modules, manifest, *, types_only=False, external_glob=None, extra_externals=(), expanded_items=False):
+    def __init__(self, modules, manifest, *, external_glob=None, extra_externals=()):
         package = tomllib.loads(manifest.read_text()) if manifest.is_file() else {}
         self.externals = {"std", "core", "alloc", *extra_externals} | {d.replace("-", "_") for d in package.get("dependencies", {})}
         self.catalogs = {}
         self.record_fields = {}
-        records, catalogs = ({}, {}) if expanded_items else model_macros(modules)
+        records, catalogs = model_macros(modules)
         self.items = {}
         self.visible = {}
         self.exports = {}
@@ -526,8 +526,6 @@ class RustNames:
             exports = self.exports.setdefault(mod.name, {})
             for decl in DECL.finditer(mod.surface):
                 public, kind, name = decl.groups()
-                if types_only and kind in {"fn", "const", "static"}:
-                    continue
                 identity = (*mod.name, name)
                 self.items[identity] = kind
                 local[name] = identity

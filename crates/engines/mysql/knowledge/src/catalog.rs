@@ -17,8 +17,10 @@ mod innodb_filename;
 mod projection;
 mod retained;
 pub use changes::{
-    CatalogChange, CatalogChangeKind, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL, RECORDED_TABLES_SQL,
-    RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change, decode_trigger_change,
+    CatalogChange, CatalogChangeKind, RECORDED_MAX_CHANGES, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL,
+    RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL, SERVER_SETS_SQL, ServerSet, ServerSets, decode_routine_change,
+    decode_setting_change, decode_table_change, decode_trigger_change, is_unsure, unknown_settings_reason,
+    unknown_settings_title,
 };
 pub use index_pages::IndexPages;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
@@ -215,6 +217,7 @@ impl Kind {
             Self::Partitions => "information_schema.partitions",
         }
     }
+    /// The first `limit` rows, in the same order each time. Without one the server picks which rows a limit keeps.
     pub fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
         let sql = match self {
             Self::Tables => tables_query(),
@@ -245,7 +248,16 @@ impl Kind {
             }
             Self::Sequences => AUTO_INCREMENT_QUERY.into(),
         };
-        format!("/* culprit */ {sql} LIMIT {limit}")
+        let order = match self {
+            // These statements have their order.
+            Self::Columns | Self::Indexes | Self::Statistics | Self::ForeignKeys => "",
+            Self::Tables | Self::Triggers | Self::Sequences => " ORDER BY name",
+            Self::Histograms => " ORDER BY table_name, column_name",
+            Self::Checks => " ORDER BY table_name, name",
+            Self::Objects => " ORDER BY name, routine_type",
+            Self::Partitions => " ORDER BY table_name, PARTITION_ORDINAL_POSITION, SUBPARTITION_ORDINAL_POSITION",
+        };
+        format!("/* culprit */ {sql}{order} LIMIT {limit}")
     }
 }
 pub fn tables_query() -> String {

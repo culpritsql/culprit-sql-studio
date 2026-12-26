@@ -23,7 +23,7 @@ use culprit_protocol::{
 };
 use culprit_read::{
     ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress,
-    ReadTaskOutcome, SettledSession, confirm_shutdown,
+    ReadTaskOutcome, ReadTime, SessionRecord, SettledSession, confirm_shutdown,
 };
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
@@ -36,7 +36,6 @@ use std::{
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
-    time::Instant,
 };
 
 pub(crate) use culprit_mysql_knowledge::reads::session::QueryRead;
@@ -46,6 +45,8 @@ pub(crate) use culprit_mysql_knowledge::reads::session::QueryRead;
 pub(crate) trait OwnedRead: QueryRead {
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<ClientReadMetrics>;
+    /// Which statement ended the read. None when the session keeps no account of its statements.
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -102,6 +103,7 @@ pub(super) struct Peer {
     client: Conn,
     control: Conn,
     initialized: bool,
+    recorded: Option<culprit_protocol::lost_read::RecordedSession>,
 }
 pub(super) struct Reply<T = Vec<Rec>> {
     peer: Option<Peer>,
@@ -128,7 +130,7 @@ impl ReadSession {
         Self::new(connector, culprit_read::application_budget(window), scope)
     }
     pub(crate) fn new(connector: Arc<Connector>, budget: CollectionBudget, scope: Scope) -> Self {
-        let mut accounting = Accounting::new(budget);
+        let mut accounting = Accounting::new(budget, connector.sessions.clone());
         let observation = connector.observation.as_ref().map(|observer| {
             let receipt = observer.reader_started(connector.owner);
             accounting.observation = Some(receipt.checkpoint);
@@ -285,6 +287,9 @@ impl OwnedRead for ReadSession {
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         ReadSession::read_metrics(self)
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        Some(self.accounting.stopped_read())
+    }
     async fn close(&mut self) -> SourceShutdown {
         ReadSession::close(self).await
     }
@@ -382,7 +387,7 @@ async fn settled_work<O: owned::Operation>(
         statement_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
-    let accounting = Accounting::new(budget);
+    let accounting = Accounting::new(budget, connector.sessions.clone());
     let task = owned::Task { connector, peer, scope: Scope::Database, operation, accounting };
     let mut reply = task.run(cancellation).await;
     if let Some(peer) = reply.peer.take() {
@@ -415,7 +420,7 @@ pub(crate) async fn preview_with_clients(
 ) -> Result<culprit_model::interactive::ResultSet> {
     let kind = owned::StatementKind::Preview;
     let preview = owned::Statement { sql: sql.into(), limit, kind, setting: Some(setting.into()) };
-    let peer = Peer { client, control, initialized: true };
+    let peer = Peer { client, control, initialized: true, recorded: None };
     settled_work(connector, Some(peer), preview, cancellation).await.result.map_err(preview_error)
 }
 

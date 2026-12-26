@@ -13,13 +13,14 @@ use crate::backup_history;
 use crate::catalog::capture::{CatalogRead, INDEX_OPERATIONS_SOURCE};
 use crate::catalog::reads::{columnstore_rowgroups, full_text_populations, missing_indexes, table_memory};
 use crate::dataset::MssqlDataset;
+use crate::deadlock_history::reads::{database, system_health};
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_point;
 use crate::local_source::Detail;
 use crate::native_failures;
 use crate::operations::{cdc, change_capture::MssqlChangeCaptureFamily, change_feed, reads::change_capture};
 use crate::plan_cache::reads::cache_entry_memory;
-use crate::plan_cache::reads::capture::retained_definitions;
+use crate::plan_cache::reads::capture::{cached_definitions, retained_definitions};
 use crate::plan_cache::reads::summary::summary_sql;
 use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
 use crate::platform;
@@ -28,6 +29,7 @@ use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
+use crate::read_use::{LogUse, ReadUse};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
 use crate::request_work::page_waits::budget;
@@ -38,18 +40,21 @@ use crate::resources::pool;
 use crate::resources::processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE};
 use crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use crate::resources::reads::numa_nodes;
+use crate::rights;
 use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner, activity, history, snapshot};
 use crate::scan::areas::{request_memory, task_space};
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
+use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
 use crate::sources::{self, ARCHIVE, SCAN_SOURCES};
 use crate::suspect_pages;
 use culprit_model::SharedResourceKind;
+use culprit_model::error::DeclaredRight;
 use culprit_protocol::DatasetFields::{self, Native};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
-use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::recipes::{DeclaredReads, RecipeSubject, rights_among};
 use culprit_protocol::scan_sources::{contains_id, same_id};
 
 /// Every column is required. A recipe that has no value for one says so in its row. The reader is private, so only this
@@ -65,7 +70,11 @@ pub struct CaptureRead {
     pub editions: &'static [i64],
     /// The sources whose coverage the capture reports.
     pub sources: &'static [&'static str],
+    /// What the login needs. A refusal names it, in the incident, in the log and in the metric.
+    pub rights: &'static [DeclaredRight],
     pub limit: CaptureLimit,
+    /// What the read says about its use of the server. The session carries it from here to the check of the load.
+    pub uses: ReadUse,
     /// Whether the recipe comes with a built-in profile that admits its statements. Without one its cost is unqualified.
     pub builtin_safety: bool,
     /// Whether a cost that was measured on a server can admit the recipe, which only a baseline has.
@@ -91,8 +100,24 @@ pub enum Selects {
     Question(MssqlQuestion),
     /// What a server retained over a window.
     QueryHistory,
-    ResourceHistory,
-    DeadlockHistory,
+    /// The view keeps its samples for this long, as its documentation says.
+    ResourceHistory {
+        keeps_seconds: u32,
+    },
+    /// Its events reach the source at most this long after they happened. No documentation says how long they stay.
+    DeadlockHistory {
+        late_by_seconds: u32,
+    },
+}
+
+impl Selects {
+    /// None where the vendor names no time.
+    pub fn keeps_seconds(self) -> Option<u32> {
+        match self {
+            Self::ResourceHistory { keeps_seconds } => Some(keeps_seconds),
+            _ => None,
+        }
+    }
 }
 
 /// The native request that answers a recipe. Workspace opens each one, and recipes can share it.
@@ -148,6 +173,11 @@ impl CaptureRead {
         self.editions.is_empty() || self.editions.contains(&edition)
     }
 
+    /// How long after it happened an event can still reach the source of this read.
+    pub fn late_by_seconds(&self) -> u32 {
+        if let Selects::DeadlockHistory { late_by_seconds } = self.selects { late_by_seconds } else { 0 }
+    }
+
     const fn runs_on_shared_resource(&self) -> bool {
         let mut index = 0;
         while index < self.subjects.len() {
@@ -160,16 +190,25 @@ impl CaptureRead {
     }
 }
 
+/// What a host registers for SQL Server.
+pub const DECLARED_READS: DeclaredReads = DeclaredReads {
+    sources: crate::sources::ALL,
+    rights: |recipe| rights_among(DECLARED.iter().map(|read| (read.id, read.rights)), recipe),
+    questions: crate::questions::QUESTIONS,
+};
+
 pub const DECLARED: &[CaptureRead] = &[
     CaptureRead {
         id: "mssql.query-history",
-        version: 8,
+        version: 11,
         purpose: RecipePurpose::Baseline,
         selects: Selects::QueryHistory,
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[read_sources::query_store::QUERY_STORE.id],
+        rights: rights::QUERY_STORE,
         limit: limits::QUERY_HISTORY,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -182,11 +221,14 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.resource-history",
         version: 4,
         purpose: RecipePurpose::Baseline,
-        selects: Selects::ResourceHistory,
+        // Approximately an hour, after a failover only what came since.
+        selects: Selects::ResourceHistory { keeps_seconds: 3_600 },
         subjects: &[RecipeSubject::Database],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[read_sources::resources::RESOURCES.id, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE],
+        rights: rights::AZURE_STATE,
         limit: limits::RESOURCE_HISTORY,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -199,11 +241,14 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.managed-instance-resource-history",
         version: 2,
         purpose: RecipePurpose::Investigation,
-        selects: Selects::ResourceHistory,
+        // Approximately 14 days.
+        selects: Selects::ResourceHistory { keeps_seconds: 14 * 86_400 },
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[platform::ENGINE_EDITION_MANAGED_INSTANCE],
         sources: &[read_sources::resources::MANAGED_INSTANCE_RESOURCES.id],
+        rights: rights::MANAGED_INSTANCE_STATE,
         limit: limits::MANAGED_INSTANCE,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -216,11 +261,14 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.pool-resource-history",
         version: 2,
         purpose: RecipePurpose::Baseline,
-        selects: Selects::ResourceHistory,
+        // Approximately 40 minutes.
+        selects: Selects::ResourceHistory { keeps_seconds: 40 * 60 },
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[read_sources::resources::POOL_RESOURCES.id],
+        rights: rights::POOL_STATE,
         limit: limits::RESOURCE_HISTORY,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -233,11 +281,13 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.deadlock-history",
         version: 4,
         purpose: RecipePurpose::Baseline,
-        selects: Selects::DeadlockHistory,
+        selects: Selects::DeadlockHistory { late_by_seconds: database::LATE_BY_SECONDS },
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[culprit_model::coverage::sources::DEADLOCKS],
+        rights: rights::STATE,
         limit: limits::DATABASE_DEADLOCKS,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -248,13 +298,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.system-health-deadlocks",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
-        selects: Selects::DeadlockHistory,
+        selects: Selects::DeadlockHistory { late_by_seconds: system_health::LATE_BY_SECONDS },
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: platform::INSTANCE_RESOURCE_EDITIONS,
         sources: &[culprit_model::coverage::sources::DEADLOCKS],
+        rights: rights::INSTANCE_STATE,
         limit: limits::SHARED_DEADLOCKS,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -265,13 +317,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-compiler-admission",
-        version: 4,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::COMPILATION_GATEWAYS.name],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(resources::compiler_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -282,13 +336,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-shared-compiler-admission",
-        version: 4,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         sources: &[sources::COMPILATION_GATEWAYS.name],
+        rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(resources::compiler_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -299,13 +355,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.page-wait-targets",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::PageWaitTargets)),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(budget::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -316,30 +374,34 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.page-wait-tasks",
-        version: 5,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitTasks),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(budget::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::PageLookup),
-            statements: |admission, _| Ok(activity::waiting_pages(admission)),
+            statements: |admission, _| Ok(activity::waiting_tasks(admission)),
         },
         reader: Reader::PagePopulation,
     },
     CaptureRead {
         id: "mssql.shared-tempdb-page-wait-targets",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::PageWaitTargets)),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
+        rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(budget::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -350,13 +412,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-page-wait",
-        version: 4,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWait),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(budget::focused_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -367,13 +431,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-page-task-holders",
-        version: 4,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageTaskHolders),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(holders::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -384,13 +450,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-page-wait-writers",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWaitWriters),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(budget::writer_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -401,13 +469,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-shared-tempdb-page-wait",
-        version: 5,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::PageWait),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
+        rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(budget::focused_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -418,13 +488,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.current-request-memory",
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::CurrentRequestMemory)),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::CURRENT_REQUEST_MEMORY.name],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(request_memory::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -435,13 +507,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-request-memory",
-        version: 7,
+        version: 9,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::RequestMemory),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::CURRENT_REQUEST_MEMORY.name],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(request_memory::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -452,13 +526,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.task-space",
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::TaskSpace)),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::TASK_SPACE.name],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(task_space::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -469,17 +545,20 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.worker-starvation",
-        version: 1,
+        version: 3,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Question(MssqlQuestion::WorkerStarvation),
         subjects: &[
             RecipeSubject::Database,
             RecipeSubject::Shared(SharedResourceKind::Instance),
             RecipeSubject::Shared(SharedResourceKind::Node),
+            RecipeSubject::Shared(SharedResourceKind::Pool),
         ],
         editions: platform::CATALOG_EDITIONS,
         sources: &[WORKER_QUEUE.id],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(resources::worker_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -501,7 +580,9 @@ pub const DECLARED: &[CaptureRead] = &[
             sources::SERVER_SETTINGS.name,
             sources::QUERY_STORE_SETTINGS.name,
         ],
+        rights: rights::STATE,
         limit: CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -518,7 +599,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[pool::settings::MSSQL_POOL_SETTINGS_SOURCE],
+        rights: rights::AZURE_STATE,
         limit: CaptureLimit::Inclusive(pool::settings::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -529,7 +612,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.memory-failures",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(Native(MssqlDataset::MemoryFailures)),
         subjects: &[
@@ -538,7 +621,9 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE, platform::ENGINE_EDITION_MANAGED_INSTANCE],
         sources: &[sources::MEMORY_FAILURES.name],
+        rights: rights::MEMORY_FAILURES,
         limit: CaptureLimit::Source(limits::memory_failure),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -555,7 +640,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[sources::WAITS.name],
+        rights: rights::POOL_STATE,
         limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -572,7 +659,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[sources::WAITS.name],
+        rights: rights::AZURE_STATE,
         limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -589,7 +678,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: platform::INSTANCE_RESOURCE_EDITIONS,
         sources: &[sources::WAITS.name],
+        rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -606,7 +697,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: platform::BOXED_EDITIONS,
         sources: &[PROCESSOR_TOPOLOGY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_HISTORY_SOURCE],
+        rights: rights::BOXED_STATE,
         limit: CaptureLimit::Inclusive(limits::process_cpu),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -623,7 +716,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: platform::INSTANCE_RESOURCE_EDITIONS,
         sources: &[MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE],
+        rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Inclusive(limits::numa_nodes),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -640,7 +735,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: platform::BOXED_EDITIONS,
         sources: &[PERFORMANCE_COUNTERS.id],
+        rights: rights::BOXED_STATE,
         limit: CaptureLimit::Inclusive(local_point::database_counter_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -657,7 +754,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: super::SUSPECT_EDITIONS,
         sources: &[suspect_pages::READ.source.name],
+        rights: suspect_pages::READ.rights,
         limit: CaptureLimit::Inclusive(limits::suspect_pages),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -674,7 +773,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[read_sources::query_store::PLAN_CACHE_USE.id],
+        rights: rights::AZURE_SERVER_STATE,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -691,7 +792,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::MISSING_INDEXES.id],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -702,7 +805,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.tuning",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::Tuning)),
         subjects: &[RecipeSubject::Database],
@@ -713,7 +816,9 @@ pub const DECLARED: &[CaptureRead] = &[
             sources::FORCED_PLANS.name,
             sources::QUERY_HINTS.name,
         ],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::query_tuning),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -734,7 +839,9 @@ pub const DECLARED: &[CaptureRead] = &[
             sources::VERSION_STORE.name,
             sources::PERSISTENT_VERSION_STORE.name,
         ],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(limits::cleanup),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -745,7 +852,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.operational",
-        version: 13,
+        version: 14,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Operational),
         subjects: &[RecipeSubject::Database],
@@ -765,7 +872,9 @@ pub const DECLARED: &[CaptureRead] = &[
             sources::PERSISTENT_VERSION_STORE.name,
             sources::CONFIGURED_LOG_RATES.name,
         ],
+        rights: rights::STATE,
         limit: CaptureLimit::Inclusive(limits::operational),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -776,7 +885,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.pool-operational",
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Operational),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
@@ -788,7 +897,9 @@ pub const DECLARED: &[CaptureRead] = &[
             sources::FILE_LATENCY.name,
             sources::TEMP_CAPACITY.name,
         ],
+        rights: rights::POOL_STATE,
         limit: CaptureLimit::Source(limits::pool_operational),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -815,7 +926,9 @@ pub const DECLARED: &[CaptureRead] = &[
             sources::PROCESSOR_TOPOLOGY.name,
             sources::COMPILATION_GATEWAYS.name,
         ],
+        rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Inclusive(limits::operational),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -832,7 +945,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::CACHE_ENTRY_MEMORY.name],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(cache_entry_memory::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -849,7 +964,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::TABLE_MEMORY.name],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(table_memory::capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -866,7 +983,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::COLUMNSTORE_ROWGROUPS.name],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(columnstore_rowgroups::capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -883,7 +1002,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::FULL_TEXT_POPULATIONS.name],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(full_text_populations::capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -900,7 +1021,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         sources: &agent_jobs::SOURCES,
+        rights: rights::AGENT_JOBS,
         limit: CaptureLimit::Source(agent_jobs::reads::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -917,7 +1040,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[cdc::MSSQL_CDC_STATUS_SOURCE, cdc::MSSQL_CDC_SCANS_SOURCE, cdc::MSSQL_CDC_ERRORS_SOURCE],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(change_capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -938,7 +1063,9 @@ pub const DECLARED: &[CaptureRead] = &[
             change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE,
             change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
         ],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(change_capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -955,7 +1082,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: platform::CATALOG_EDITIONS,
         sources: &[sources::BACKUP_HISTORY.name],
+        rights: rights::BACKUP_HISTORY,
         limit: CaptureLimit::Source(backup_history::reads::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -966,13 +1095,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.native-failures",
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(DatasetFields::NativeFailures),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: platform::INSTANCE_RESOURCE_EDITIONS,
         sources: &[read_sources::native_failures::NATIVE_FAILURES.id],
+        rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(native_failures::reads::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -989,7 +1120,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[read_sources::native_failures::NATIVE_FAILURES.id],
+        rights: rights::AZURE_STATE,
         limit: CaptureLimit::Source(native_failures::reads::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1011,7 +1144,9 @@ pub const DECLARED: &[CaptureRead] = &[
             MSSQL_HYPERSCALE_REPLICAS_SOURCE,
             MSSQL_AZURE_REPLICA_STATE_SOURCE,
         ],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(crate::replication::reads::capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1022,13 +1157,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.activity",
-        version: 8,
+        version: 13,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Activity,
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[ACTIVITY_SESSIONS_SOURCE],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(participants::census_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -1045,7 +1182,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: platform::INSTANCE_RESOURCE_EDITIONS,
         sources: &[ACTIVITY_SESSIONS_SOURCE],
+        rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(participants::census_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: true,
         sql: DeclaredSql {
@@ -1056,13 +1195,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.blocking",
-        version: 4,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Blocking,
         subjects: &[RecipeSubject::Database],
-        editions: &[platform::ENGINE_EDITION_ENTERPRISE, platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        editions: platform::CATALOG_EDITIONS,
         sources: &[blocking::SOURCE],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(participants::blocking_budget),
+        uses: ReadUse { log: LogUse::WritesNone },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1073,13 +1214,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.current-request-work",
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Investigation,
         selects: Selects::CurrentRequestWork,
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[MSSQL_CURRENT_REQUEST_WORK.id],
+        rights: rights::STATE,
         limit: CaptureLimit::Source(statements::request_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1090,13 +1233,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.current-execution-profile",
-        version: 3,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Question(MssqlQuestion::CurrentExecutionProfile),
         subjects: &[RecipeSubject::Database],
         editions: platform::CATALOG_EDITIONS,
         sources: &[CURRENT_EXECUTION_PROFILE_SOURCE],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(statements::execution_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1113,7 +1258,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[platform::ENGINE_EDITION_ENTERPRISE],
         sources: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE],
+        rights: rights::BOXED_STATE,
         limit: CaptureLimit::Source(recovery::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1130,7 +1277,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: platform::CATALOG_EDITIONS,
         sources: &[INDEX_OPERATIONS_SOURCE],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1147,7 +1296,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::TABLES.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::paged_catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1164,7 +1315,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::FOREIGN_KEYS.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1181,7 +1334,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::COLUMNS.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::paged_catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1198,7 +1353,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::STATISTICS.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::paged_catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1209,13 +1366,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.indexes",
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Indexes),
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::INDEXES.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::paged_catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1232,7 +1391,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::CHECK_CONSTRAINTS.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1249,7 +1410,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::OBJECTS.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1266,7 +1429,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::TRIGGERS.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1283,7 +1448,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::PARTITIONS.id],
+        rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1300,7 +1467,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[read_sources::activity::STATEMENT_GRANTS.id],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(Clone::clone),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1317,7 +1486,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[read_sources::query_store::PLAN_CACHE.id],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(Clone::clone),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1328,13 +1499,15 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.cached-definitions",
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::CachedDefinitions)),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[read_sources::query_store::PLAN_CACHE.id],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(Clone::clone),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1344,6 +1517,25 @@ pub const DECLARED: &[CaptureRead] = &[
         reader: Reader::Cache(CacheRead::Definitions),
     },
     CaptureRead {
+        id: "mssql.statement-definitions",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Question(MssqlQuestion::StatementDefinitions),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[STATEMENT_DEFINITIONS_SOURCE],
+        rights: rights::SERVER_STATE,
+        limit: CaptureLimit::Inclusive(cached_definitions::selected_budget),
+        uses: ReadUse::UNDECLARED,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, budget| streams::statement_definitions(budget),
+        },
+        reader: Reader::Cache(CacheRead::StatementDefinitions),
+    },
+    CaptureRead {
         id: "mssql.retained-plans",
         version: 9,
         purpose: RecipePurpose::Investigation,
@@ -1351,7 +1543,9 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[RETAINED_PLANS_SOURCE],
+        rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(retained_definitions::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1362,30 +1556,34 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.query-compilation",
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::QueryCompilation)),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[read_sources::query_store::QUERY_COMPILATION.id],
+        rights: rights::STATE,
         limit: CaptureLimit::Inclusive(compilation::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabase, Owner::AzureEndpoint]),
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::AzureEndpoint, Owner::LocalDatabase]),
             statements: |_, _| Ok(streams::query_compilation()),
         },
         reader: Reader::Logical(LogicalRead::QueryCompilation),
     },
     CaptureRead {
         id: "mssql.hyperscale-log-components",
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::HyperscaleLogComponents)),
         subjects: &[RecipeSubject::Database],
         editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
         sources: &[read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id],
+        rights: rights::AZURE_STATE,
         limit: CaptureLimit::Source(hyperscale_log_components::bounded_budget),
+        uses: ReadUse { log: LogUse::WritesNone },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1424,7 +1622,7 @@ const _: () = {
         }
         if let Selects::Focused(kind) = read.selects {
             assert!(
-                shared == focused_recipe::rules(kind).shared_execution,
+                shared == focused_recipe::rules(kind).recipe.shared_execution,
                 "a focused question runs on a shared resource only if both its rules and one of its recipes say so"
             );
         }

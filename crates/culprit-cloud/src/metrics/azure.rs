@@ -3,17 +3,18 @@ use culprit_model::cloud::{
     CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleKind, episodes,
 };
 use culprit_model::{
-    EngineId,
     error::{Error, ErrorCode, Result},
     format,
     i18n::Message,
-    key, message, t,
+    key, message,
+    profile::FlexibleIoMetric,
+    t,
 };
-use culprit_portable_roster::engine_ids;
 use serde::Deserialize;
-use serde_json::Value;
 
-use super::{CloudAssessment, Resource, Target, finish, iso, normalize_time, period_for};
+use super::{
+    Answer, Answers, CloudAssessment, FlexibleService, Gaps, Resource, Target, finish, iso, normalize_time, period_for,
+};
 use crate::discovery as discover;
 
 pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, database: &str) -> Result<Resource> {
@@ -44,7 +45,11 @@ pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, databas
     })
 }
 
-pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineId, server: &str) -> Result<Resource> {
+pub(crate) async fn resolve_azure_flexible(
+    client: &AzureCloud,
+    flexible: &FlexibleService,
+    server: &str,
+) -> Result<Resource> {
     #[derive(Deserialize)]
     struct Row {
         id: String,
@@ -54,9 +59,9 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineI
         iops: Option<f64>,
         size: Option<f64>,
     }
-    let kind = flexible_provider(engine).ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;
+    let resource_type = &flexible.resource_type;
     let query = format!(
-        "resources | where type =~ 'microsoft.{kind}/flexibleservers' and name =~ '{server}' \
+        "resources | where type =~ '{resource_type}' and name =~ '{server}' \
          | project id, name, sku = tostring(sku.name), tier = tostring(sku.tier), \
            iops = todouble(properties.storage.iops), size = todouble(properties.storage.storageSizeGB)"
     );
@@ -65,10 +70,7 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineI
             .with_hint(message!("engine.cloud.azure.sign_in_hint"))
     })?;
     Ok(Resource {
-        service: format!(
-            "Azure Database for {} flexible server",
-            if engine == &engine_ids::POSTGRES { "PostgreSQL" } else { "MySQL" }
-        ),
+        service: format!("{} flexible server", flexible.label),
         name: row.name,
         azure_id: Some(row.id),
         sku: row.sku.filter(|s| !s.is_empty()),
@@ -79,34 +81,7 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineI
     })
 }
 
-pub(crate) fn flexible_provider(engine: &EngineId) -> Option<&'static str> {
-    if engine == &engine_ids::POSTGRES {
-        Some("dbforpostgresql")
-    } else if engine == &engine_ids::MYSQL {
-        Some("dbformysql")
-    } else {
-        None
-    }
-}
-
-/// Azure's resource families, recognized from the resource type a connection declares.
-pub(super) enum DatabaseKind {
-    Sql,
-    PostgresFlexible,
-    MysqlFlexible,
-}
-
-impl DatabaseKind {
-    pub(super) fn from_resource_type(resource_type: &str) -> Option<Self> {
-        [
-            ("Microsoft.Sql/servers", Self::Sql),
-            ("Microsoft.DBforPostgreSQL/flexibleServers", Self::PostgresFlexible),
-            ("Microsoft.DBforMySQL/flexibleServers", Self::MysqlFlexible),
-        ]
-        .into_iter()
-        .find_map(|(known, kind)| known.eq_ignore_ascii_case(resource_type).then_some(kind))
-    }
-}
+pub(super) const SQL_SERVERS: &str = "Microsoft.Sql/servers";
 
 fn az_interval(period: u32) -> &'static str {
     match period {
@@ -127,7 +102,7 @@ fn azure_metrics(target: &Target) -> &'static [(&'static str, &'static str, Clou
             ("workers_percent", key!("engine.cloud.azure.series.workers"), CloudUnit::Percent),
             ("sessions_percent", key!("engine.cloud.azure.series.sessions"), CloudUnit::Percent),
         ],
-        Target::AzureFlexible { engine, .. } if engine == &engine_ids::POSTGRES => &[
+        Target::AzureFlexible { service: FlexibleService { io: FlexibleIoMetric::OperationsUsed, .. }, .. } => &[
             ("cpu_percent", key!("engine.cloud.series.cpu"), CloudUnit::Percent),
             ("memory_percent", key!("engine.cloud.azure.series.memory"), CloudUnit::Percent),
             ("disk_iops_consumed_percentage", key!("engine.cloud.azure.series.iops_used"), CloudUnit::Percent),
@@ -143,6 +118,35 @@ fn azure_metrics(target: &Target) -> &'static [(&'static str, &'static str, Clou
             ("storage_percent", key!("engine.cloud.azure.series.storage_used"), CloudUnit::Percent),
             ("active_connections", key!("engine.cloud.series.connections"), CloudUnit::Sessions),
         ],
+    }
+}
+
+/// The metrics Azure publishes for every tier. For Azure SQL Database, Culprit reads only the first of them.
+const EVERY_TIER: [&str; 3] = ["cpu_percent", "memory_percent", "storage_percent"];
+
+/// Why Culprit asked a second time, only for the metrics of [`EVERY_TIER`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Refusal {
+    /// Azure doesn't know one of the metrics for this resource, which depends on its tier.
+    MetricName,
+    /// Anything else, which says nothing about the tier.
+    Other,
+}
+
+impl Refusal {
+    /// What `error` refused, when a smaller request can still answer. Sign-in and permission stop both requests.
+    fn of(error: &Error) -> Option<Self> {
+        (error.code == ErrorCode::QueryFailed).then(|| {
+            if error.message.contains("Failed to find metric configuration") { Self::MetricName } else { Self::Other }
+        })
+    }
+
+    fn note(self, asked: &[String], skipped: &[String]) -> String {
+        let (asked, skipped) = (format::list(asked), format::list(skipped));
+        match self {
+            Self::MetricName => t!("engine.cloud.azure.note.basic_metrics", asked = asked, skipped = skipped),
+            Self::Other => t!("engine.cloud.azure.note.smaller_request", asked = asked, skipped = skipped),
+        }
     }
 }
 
@@ -179,7 +183,43 @@ async fn az_metrics(
     })
 }
 
-fn parse_az_metrics(output: std::process::Output) -> Result<Value> {
+/// What `az monitor metrics list` answers.
+#[derive(Deserialize)]
+struct MonitorAnswer {
+    value: Vec<MonitorMetric>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MonitorMetric {
+    name: MonitorName,
+    error_code: Option<String>,
+    timeseries: Option<Vec<MonitorSeries>>,
+}
+
+#[derive(Deserialize)]
+struct MonitorName {
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct MonitorSeries {
+    data: Option<Vec<MonitorBucket>>,
+}
+
+/// A time without a measurement has no average.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MonitorBucket {
+    time_stamp: String,
+    average: Option<f64>,
+}
+
+fn unreadable(what: &str) -> Error {
+    Error::internal(t!("engine.cloud.azure.unexpected_output", error = what))
+}
+
+fn parse_az_metrics(output: std::process::Output) -> Result<MonitorAnswer> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let code = if stderr.contains("az login") || stderr.contains("AADSTS") {
@@ -192,8 +232,7 @@ fn parse_az_metrics(output: std::process::Output) -> Result<Value> {
         return Err(Error::new(code, t!("engine.cloud.azure.monitor_failed", error = &stderr))
             .with_hint(message!("engine.cloud.azure.monitor_hint")));
     }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|e| Error::internal(t!("engine.cloud.azure.unexpected_output", error = e.to_string())))
+    serde_json::from_slice(&output.stdout).map_err(|e| unreadable(&e.to_string()))
 }
 
 pub(crate) async fn azure_signals(
@@ -205,47 +244,31 @@ pub(crate) async fn azure_signals(
 ) -> Result<CloudSignals> {
     let id = resource.azure_id.clone().ok_or_else(|| Error::internal(message!("engine.cloud.azure.no_id")))?;
     let period = period_for(end - start);
-    if let Target::AzureFlexible { engine, .. } = target {
-        flexible_provider(engine).ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;
-    }
     let wanted = azure_metrics(target);
     let names: Vec<&str> = wanted.iter().map(|(m, _, _)| *m).collect();
+    let mut refusal = None;
     // A metric this resource doesn't publish fails the whole call; fall back to the ones every tier has.
-    let mut notes = Vec::new();
     // Process failures (including output limits) bypass the fallback for server-rejected metric names.
-    let json = match parse_az_metrics(az_metrics(client, &id, &names, start, end, period).await?) {
-        Ok(json) => json,
-        Err(e) if e.code == ErrorCode::QueryFailed => {
-            notes.push(t!("engine.cloud.azure.note.basic_metrics"));
-            let basic: Vec<&str> = names
-                .iter()
-                .copied()
-                .filter(|m| matches!(*m, "cpu_percent" | "memory_percent" | "storage_percent"))
-                .collect();
+    let monitor = match parse_az_metrics(az_metrics(client, &id, &names, start, end, period).await?) {
+        Ok(monitor) => monitor,
+        Err(e) => {
+            refusal = Some(Refusal::of(&e).ok_or(e)?);
+            let basic: Vec<&str> = names.iter().copied().filter(|m| EVERY_TIER.contains(m)).collect();
             parse_az_metrics(az_metrics(client, &id, &basic, start, end, period).await?)?
         }
-        Err(e) => return Err(e),
     };
-    let mut raw: std::collections::BTreeMap<String, Vec<CloudPoint>> = Default::default();
-    for metric in json.get("value").and_then(|v| v.as_array()).into_iter().flatten() {
-        let name = metric.get("name").and_then(|n| n.get("value")).and_then(|v| v.as_str()).unwrap_or_default();
-        let mut points: Vec<CloudPoint> = metric
-            .get("timeseries")
-            .and_then(|t| t.as_array())
-            .into_iter()
-            .flatten()
-            .flat_map(|ts| ts.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default())
-            .filter_map(|d| {
-                Some(CloudPoint {
-                    at: normalize_time(d.get("timeStamp")?.as_str()?)?,
-                    value: d.get("average")?.as_f64()?,
-                })
-            })
-            .collect();
+    let mut raw = Answers::new();
+    for metric in monitor.value {
+        let mut points = Vec::new();
+        for bucket in metric.timeseries.into_iter().flatten().filter_map(|series| series.data).flatten() {
+            let at = normalize_time(&bucket.time_stamp).ok_or_else(|| unreadable(&bucket.time_stamp))?;
+            points.extend(bucket.average.map(|value| CloudPoint { at, value }));
+        }
         points.sort_by(|a, b| a.at.cmp(&b.at));
-        raw.insert(name.to_string(), points);
+        let status = metric.error_code.filter(|code| code != "Success");
+        raw.insert(metric.name.value, Answer { points, status });
     }
-    Ok(azure_judge(target, resource, raw, notes, start, end, period))
+    Ok(azure_judge(target, resource, raw, refusal, start, end, period))
 }
 
 /// How an Azure metric is judged: the kind of episode, the threshold, whether lower is worse, the title (and how a
@@ -255,8 +278,8 @@ type Judged = (ThrottleKind, f64, bool, (Message, String), Box<dyn Fn(f64, &str)
 pub(crate) fn azure_judge(
     target: &Target,
     resource: &Resource,
-    mut raw: std::collections::BTreeMap<String, Vec<CloudPoint>>,
-    notes: Vec<String>,
+    mut raw: Answers,
+    refusal: Option<Refusal>,
     start: f64,
     end: f64,
     period: u32,
@@ -265,12 +288,24 @@ pub(crate) fn azure_judge(
     let burstable = resource.sku_tier.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("burstable"));
     let mut series = Vec::new();
     let mut found = Vec::new();
+    let mut gaps = Gaps::default();
+    let (mut asked, mut skipped) = (Vec::new(), Vec::new());
     for (metric, label, unit) in azure_metrics(target) {
-        let points = raw.remove(*metric).unwrap_or_default();
+        let label = culprit_model::i18n::t(label, &[]);
+        // Only a burstable server has credits to spend.
+        let published = *metric != "cpu_credits_remaining" || burstable;
+        if refusal.is_some() && !EVERY_TIER.contains(metric) {
+            skipped.extend(published.then_some(label));
+            continue;
+        }
+        asked.push(label.clone());
+        let answer = raw.remove(*metric);
+        gaps.check(label.clone(), answer.as_ref(), Some(published));
+        let points = answer.unwrap_or_default().points;
         if points.is_empty() {
             continue;
         }
-        let mut s = CloudSeries::new(metric, &culprit_model::i18n::t(label, &[]), *unit, points);
+        let mut s = CloudSeries::new(metric, &label, *unit, points);
         let sku_words = sku.clone();
         // The sentence `key` says of a metric near its tier's limit.
         let limit_detail = move |key: &'static str| {
@@ -371,6 +406,7 @@ pub(crate) fn azure_judge(
         }
         series.push(s);
     }
+    gaps.unasked.extend(refusal.map(|refusal| refusal.note(&asked, &skipped)));
     let tier = [resource.sku.clone(), resource.sku_tier.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let tier = if let Some(iops) = resource.iops.filter(|i| *i > 0.0) {
         vec![tier, t!("engine.cloud.azure.tier.iops", iops = format::count(iops))]
@@ -384,7 +420,8 @@ pub(crate) fn azure_judge(
         tier,
         series,
         episodes: found,
-        notes,
+        notes: Vec::new(),
+        gaps,
         start,
         end,
         period,

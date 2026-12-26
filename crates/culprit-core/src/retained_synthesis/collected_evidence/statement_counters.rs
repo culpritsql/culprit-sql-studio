@@ -4,8 +4,10 @@
 use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
+use crate::RetainedStatements;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::*;
+use culprit_check_kit::Contributions;
 use culprit_evidence::original_projection::{
     OriginalProjectionRecord,
     analysis::report_limitations,
@@ -13,9 +15,10 @@ use culprit_evidence::original_projection::{
     statements::{CounterRoster, StatementRecord},
 };
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
-use culprit_model::locate_error;
+use culprit_model::{NativeQueryIdentity, ledger::EarlierPages, locate_error};
 use culprit_protocol::{
-    CollectionTarget, StatementCounterRead, derived_diagnosis::DerivedFindingScope, query_definitions::QueryDefinition,
+    AnalyzedHour, RecordedText, StatementCounterRead, derived_diagnosis::DerivedFindingScope,
+    query_definitions::QueryDefinition,
 };
 
 impl StatementRecord for TelemetryRecord {
@@ -44,13 +47,16 @@ pub struct EvaluatedStatementCounters {
     pub report: crate::Report,
     pub limitations: Vec<CollectedAnalysisLimitation>,
     pub query_evidence: StatementEvidence,
+    pub hour: Option<AnalyzedHour>,
 }
 
+/// `earlier` has the hours that this one is compared with.
 pub fn analyze_statement_counters_in<'a>(
     primary: &'a NativeProjection<'a>,
     originals: &[&'a NativeProjection<'a>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
+    earlier: Option<&EarlierPages>,
     roster: &Roster,
 ) -> Result<StatementCounterOutcome> {
     let counters = CounterRoster::open::<NativeRange>(primary)?;
@@ -64,31 +70,50 @@ pub fn analyze_statement_counters_in<'a>(
     culprit_model::engine_access::EngineAccess::admitted(engine.owner()).require_owner(context.target.engine())?;
     let counter_only = counters.counter_only_limits()?;
 
-    let CollectionTarget::Database(database) = &primary.source().target else {
+    if primary.source().target.database().is_none() {
+        return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
+    }
+    let report = crate::native_spec(engine.owner()).statements().report();
+    let rank = super::ranking(pipeline, engine);
+    let projected = report.map(|report| report.project_retained(&counters, originals, &rank)).transpose()?;
+    let Some(projected) = projected.flatten() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let statements = crate::native_spec(engine.owner()).statements();
-    let Some(projected) = statements.project_retained(&counters, originals)? else {
-        return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
+    let RetainedStatements { mut workload, mut ranked, limitations: observed, gap, query_evidence } = projected;
+    let ranked = super::ranked_of(workload.as_mut(), ranked.as_mut());
+    let mut hour = match primary.source().counted_history() {
+        Some(history) => super::hour_of(primary, &history.population, ranked, earlier)?,
+        None => None,
     };
+    if let Some(recorded) = hour.as_mut().and_then(|hour| hour.recorded.as_mut()) {
+        let queries = recorded.heavy.iter().flat_map(|heavy| &heavy.queries);
+        let text = |query: &NativeQueryIdentity| {
+            Some(RecordedText { query: query.clone(), row: query_evidence.definition(query)?.clone() })
+        };
+        recorded.texts = queries.filter_map(text).collect();
+    }
     let analysis_key = primary.original().key()?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
         origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs,
+        earlier,
     };
-    let mut snapshot =
-        super::snapshot(primary, database.clone(), projected.workload, projected.partial, &policy, engine)?;
+    let target = &primary.source().target;
+    let mut snapshot = super::snapshot(primary, target, workload, gap, &policy, engine)?;
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::StatementCounters, catalogs.settings_complete());
-    limitations.extend(projected.limitations);
-    let report =
-        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
+    limitations.extend(observed);
+    let captured = Some(super::captured(primary.source(), &snapshot, catalogs, None));
+    let contributions = Contributions { captured, ..Contributions::default() };
+    let report = engine.run_with_contributions(pipeline, snapshot, &contributions)?;
+    let report = finish_retained_report(report, AnalysisOrigin::RetainedInput, &mut limitations);
 
     Ok(StatementCounterOutcome::Evaluated(Box::new(EvaluatedStatementCounters {
         report,
         limitations,
-        query_evidence: projected.query_evidence,
+        query_evidence,
+        hour,
     })))
 }

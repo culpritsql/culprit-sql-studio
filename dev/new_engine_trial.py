@@ -28,8 +28,7 @@ POLICIES = "crates/engines/{}/portable/src"
 POLICY_FILES = ("advice_fragments.rs", "brief_rules.rs", "dialect.rs", "plan/redaction.rs", "profile.rs", "query_log.rs")
 NAMES = {'id: "sqlite"': 'id: "seventh"', ' label: "SQLite"': ' label: "Seventh"', 'debug_name: "Sqlite"': 'debug_name: "Seventh"'}
 # What a new engine may cost in shared files. A number here only goes down.
-TARGET = {"enum variant": 2, "dispatch arm": 1, "Core registry line": 1, "Workspace registration": 1,
-          "roster row": 1, "module line": 3, "dependency line": 2, "feature line": 2}
+TARGET = {"Core registry line": 1, "roster row": 1, "module line": 1, "dependency line": 2, "feature line": 2}
 
 
 class Edit(NamedTuple):
@@ -40,20 +39,10 @@ class Edit(NamedTuple):
 
 
 EDITS = (
-    Edit("enum variant", "crates/culprit-core/src/facts/mod.rs", "    Sqlite(SqliteFact),\n",
-         "    Seventh(culprit_seventh_knowledge::facts::SeventhFact),\n"),
-    Edit("enum variant", "crates/culprit-core/src/facts/mod.rs", "    Sqlite(Discriminant<SqliteFact>),\n",
-         "    Seventh(Discriminant<culprit_seventh_knowledge::facts::SeventhFact>),\n"),
-    Edit("dispatch arm", "crates/culprit-core/src/facts/ask.rs",
-         "(every, $($ask:tt)+) => { ask!(@ [Mssql Postgres Mysql Yugabyte Clickhouse Sqlite", " Seventh"),
     Edit("Core registry line", "crates/culprit-core/src/engines/native/registry.rs",
          "    Registration { spec: &clickhouse::ClickHouse, policy: &clickhouse::ANALYSIS_POLICY },\n",
          "    Registration { spec: &crate::engines::seventh::Seventh, policy: &crate::engines::seventh::ANALYSIS_POLICY },\n"),
-    Edit("Workspace registration", "crates/culprit-workspace/src/registry.rs",
-         "    (engine_ids::SQLITE, culprit_sqlite_provider::sources::ALL, sqlite_registration),\n",
-         '    #[cfg(feature = "seventh")]\n'
-         "    (culprit_seventh_provider::ID, culprit_seventh_provider::SOURCES, seventh::registration),\n"),
-    Edit("roster row", "crates/culprit-portable-roster/engines.toml", 'products = ["clickhouse"]\n', """
+    Edit("roster row", "crates/culprit-portable-roster/engines.toml", '\nanswers = ["samples", "request_work"]\n', """
 [[engines]]
 package = "culprit-seventh-portable"
 path = "crates/engines/seventh/portable"
@@ -65,17 +54,21 @@ presentation_rank = 6
 comparison_rank = 6
 sql_syntax = "sqlite"
 products = ["seventh"]
+host = true
+
+[engines.knowledge]
+package = "culprit-seventh-knowledge"
+fact = "facts::SeventhFact"
+over = []
+answers = []
 """),
-    Edit("module line", "crates/culprit-core/src/facts/mod.rs", "\npub mod sqlite;\n", "mod seventh;\n"),
     Edit("module line", "crates/culprit-core/src/engines/mod.rs", "\nmod postgres_family;\n", "mod seventh;\n"),
-    Edit("module line", "crates/culprit-workspace/src/registry.rs", "\nmod sqlite;\n",
-         '#[cfg(feature = "seventh")]\nmod seventh;\n'),
     Edit("dependency line", "crates/culprit-core/Cargo.toml", "\n[dependencies]\n",
          'culprit-seventh-knowledge = { path = "../engines/seventh/knowledge" }\n'),
     Edit("dependency line", "crates/culprit-workspace/Cargo.toml", "\n[dependencies]\n",
-         'culprit-seventh-provider = { path = "../engines/seventh/provider", optional = true }\n'),
-    Edit("feature line", "crates/culprit-workspace/Cargo.toml", '\nsqlite = ["dep:culprit-sqlite-provider"]\n',
-         'seventh = ["dep:culprit-seventh-provider"]\n'),
+         'culprit-seventh-host = { path = "../engines/seventh/host", optional = true }\n'),
+    Edit("feature line", "crates/culprit-workspace/Cargo.toml", '\nsqlite = ["dep:culprit-sqlite-host"]\n',
+         'seventh = ["dep:culprit-seventh-host"]\n'),
     Edit("feature line", "crates/culprit-workspace/Cargo.toml",
          '\ndefault = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse",', ' "seventh",'),
 )
@@ -157,10 +150,10 @@ def main():
     # The lock file gains the engine's packages, so this can't be a locked build.
     offline = ["--offline"] if options.offline else []
     environment = {**os.environ, "CARGO_TARGET_DIR": str(tree.with_name("target"))}
-    done = subprocess.run(["cargo", "test", *offline, "-p", "culprit-workspace", "--lib", "registry::seventh::"],
+    done = subprocess.run(["cargo", "test", *offline, "-p", "culprit-seventh-host", "--test", "scan"],
                           cwd=tree, stdout=subprocess.PIPE, text=True, env=environment)
     print(done.stdout)
-    if done.returncode or "registry::seventh::" not in done.stdout:
+    if done.returncode or "a_scan_of_the_new_engine" not in done.stdout:
         sys.exit("A new engine needs more than the edits listed here, or its scan no longer becomes a report. Give the"
                  " shared code a default for engines it doesn't know, or move the answer to the engine's own files.")
     print(", ".join(f"{count} {kind}" for kind, count in Counter(edit.kind for edit in EDITS).items()))

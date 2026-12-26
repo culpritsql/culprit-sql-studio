@@ -1,10 +1,12 @@
+import type { EngineReport } from "../gen/EngineReport";
 import type { Report } from "../gen/Report";
 import type { ReportSection } from "../gen/ReportSection";
 
-type DetailedSection = Extract<ReportSection, { detail: unknown }>;
+type DetailedSection = Extract<ReportSection, { detail: { kind: string } }>;
 type Detail = DetailedSection["detail"];
 type DetailOwner = DetailedSection["kind"];
 type DetailKind<Owner extends DetailOwner> = Extract<DetailedSection, { kind: Owner }>["detail"]["kind"];
+type OwnReport<Engine extends EngineReport["engine"]> = Extract<EngineReport, { engine: Engine }>["report"];
 type BodyByKind = { [Entry in Detail as Entry["kind"]]: Entry["body"] };
 export type SectionBody<Kind extends Detail["kind"]> = BodyByKind[Kind];
 
@@ -23,7 +25,19 @@ export function sectionBody<Owner extends DetailOwner, Kind extends DetailKind<O
   kind: Kind,
 ): SectionBody<Kind> | undefined {
   for (const section of report.sections) {
-    if (section.kind === owner && "detail" in section && matches(section.detail, kind)) return section.detail.body;
+    if ((section.kind === "native" || section.kind === "shared") && section.kind === owner && matches(section.detail, kind)) return section.detail.body;
+  }
+  return undefined;
+}
+
+/** A report that only one engine has. Its engine's own views are the only ones to ask for it. */
+export function ownReport<Engine extends EngineReport["engine"], Kind extends OwnReport<Engine>["kind"]>(
+  report: Pick<Report, "sections">,
+  engine: Engine,
+  kind: Kind,
+): Extract<OwnReport<Engine>, { kind: Kind }>["body"] | undefined {
+  for (const section of report.sections) {
+    if (section.kind === "engine" && section.detail.engine === engine && section.detail.report.kind === kind) return section.detail.report.body;
   }
   return undefined;
 }

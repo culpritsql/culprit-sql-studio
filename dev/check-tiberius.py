@@ -12,9 +12,10 @@ PACKAGE = "tiberius-0.13.0"
 ARCHIVE_SHA256 = "e07324791de2bdaed058af4aa433a0b5ec5c0beac407a9797419c19805df2415"
 INCLUDED = {"src", "tests", "examples", "Cargo.toml", "Cargo.toml.orig", "README.md",
             "LICENSE-MIT.txt", "LICENSE-APACHE.txt"}
-# Only these two files differ after applying upstream change f177f879.
+# Only these files differ. vendor/README.md says how.
 PATCHED = {
-    "src/tds/stream/token.rs": "4fa29dba657f488bd34648ccbb3cbceb8f98a82a8e539bae7269b1ee1a9fb822",
+    "src/client/connection.rs": "50336a8d23aeb201e76e141d50b2b4cba9631f1fcb61976441c2ac1707115d34",
+    "src/tds/stream/token.rs": "05e0563e9d119880f744407c6b0497cd482f905ae09ad0769f30f6a6d22a29e2",
     "tests/query.rs": "884a6b4e0684c94e7970c71c5c98ea757e315efee1ad84fbf687030ace98a4b5",
 }
 

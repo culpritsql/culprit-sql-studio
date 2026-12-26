@@ -1,13 +1,15 @@
 //! Admission decisions append revisions through the existing offline CAS owner, without replaying a baseline.
 
+use super::store::{Judged, QuarantinedInput, Rejected, rule_broken};
 use super::*;
-use crate::collector::outbox::Files;
+use crate::collector::outbox::{Files, is_missing};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 #[cfg(any(test, feature = "test-support"))]
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::{
-    CollectionTarget, DiagnosisRefusal, DiagnosticEvidenceRef, capture_digest, collector_fleet::DiagnosticAnalysisIssue,
+    CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -18,10 +20,12 @@ pub(crate) async fn set_analysis(
     status: DiagnosticAnalysisStatus,
     issue: Option<DiagnosticAnalysisIssue>,
 ) -> Result<()> {
-    update_analysis(outbox, parent, episode_id, AnalysisChange::Unfocused { status, issue }).await
+    update_analysis(outbox, parent, episode_id, AnalysisChange::Unfocused { status, issue }).await.map(drop)
 }
 
-pub(crate) async fn record_investigation(outbox: &mut Outbox, event: DiagnosticInvestigationEvent) -> Result<()> {
+/// Write down in its incident what became of a question. False if the incident can't take it. Then the refusal is
+/// counted, and nothing says any more that this happened, so whoever has more to lose than the note has to act on it.
+pub(crate) async fn record_investigation(outbox: &mut Outbox, event: DiagnosticInvestigationEvent) -> Result<bool> {
     let parent = event.intent.focus.parent().clone();
     let episode_id = event.intent.episode_id.clone();
     update_analysis(outbox, &parent, &episode_id, AnalysisChange::Investigation(Box::new(event))).await
@@ -39,16 +43,68 @@ pub(crate) async fn defer_question(
         AnalysisChange::Deferred { question: Box::new(intent.focus.clone()), issue },
     )
     .await
+    .map(drop)
 }
 
-pub(crate) async fn set_source_read_issue(
+/// Say in its incident why nobody asks this question, once. None is the incident's general question. `sample` is the
+/// input that the incidents of this database were last changed with. What the question is about may be gone, so this
+/// doesn't read it. False if that is no news to the incident, or if it can't take the reason now.
+pub(crate) async fn leave_unasked(
     outbox: &mut Outbox,
-    focus: &SourceReadFocus,
-    episode_id: &str,
+    sample: &DiagnosticCaptureRef,
+    episode: &DiagnosticEpisode,
+    followup: Option<&SourceReadFocus>,
     issue: DiagnosticAnalysisIssue,
-) -> Result<()> {
-    let question = Box::new(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) });
-    update_analysis(outbox, &focus.basis, episode_id, AnalysisChange::Deferred { question, issue }).await
+) -> Result<bool> {
+    let known = match followup {
+        Some(focus) => episode.source_reads.get_focus(focus).and_then(|stage| stage.state.issue()),
+        None => episode.issue.as_ref(),
+    };
+    if !issue.is_news(known) {
+        return Ok(false);
+    }
+    let at = culprit_collector::clock::now().to_rfc3339();
+    // One that its rules refuse is refused below, where the refusal is counted.
+    if matches!(episode.leave_unasked(followup, issue.clone(), &at), Ok(None)) {
+        return Ok(false);
+    }
+    // The next poll brings another sample.
+    let Some(sample) = sample_for(outbox, episode, sample).await? else { return Ok(false) };
+    let refused = outbox
+        .files
+        .run(|| {
+            let (sample, episode_id, followup) = (sample.clone(), episode.id.clone(), followup.cloned());
+            move |files| {
+                files.finish_leftovers()?;
+                let input = files.diagnostic_input(&sample.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+                let changed = commit_revision(files, &input, &episode_id, |episode| {
+                    episode.leave_unasked(followup.as_ref(), issue, &at)
+                });
+                lose_only_the_change(&input, &episode_id, changed)
+            }
+        })
+        .await?;
+    let saved = refused.is_none();
+    report(outbox, refused);
+    Ok(saved)
+}
+
+/// The sample that a decision about this incident is saved with. The answer to a question changes only the incident that
+/// it was asked for. When such an answer came last, the sample that saw this incident last takes its place.
+async fn sample_for(
+    outbox: &mut Outbox,
+    episode: &DiagnosticEpisode,
+    last: &DiagnosticCaptureRef,
+) -> Result<Option<DiagnosticCaptureRef>> {
+    for sample in [last, &episode.latest.capture_ref()] {
+        let held = outbox.hold_diagnostic_input(sample, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+        if let Some(input) = held
+            && input.investigation_intent()?.is_none()
+        {
+            return Ok(Some(input.parent));
+        }
+    }
+    Ok(None)
 }
 
 enum AnalysisChange {
@@ -84,13 +140,13 @@ impl AnalysisChange {
 }
 
 /// The read, the change and the commit share one lock. An archive acknowledgement between them would drop pointers
-/// that the commit compares.
+/// that the commit compares. False if the incident can't take the change.
 async fn update_analysis(
     outbox: &mut Outbox,
     parent: &DiagnosticEvidenceRef,
     episode_id: &str,
     change: AnalysisChange,
-) -> Result<()> {
+) -> Result<bool> {
     let refused = outbox
         .files
         .run(|| {
@@ -99,14 +155,37 @@ async fn update_analysis(
             move |files| change_incident(files, &parent, &episode_id, change)
         })
         .await?;
+    let saved = refused.is_none();
+    report(outbox, refused);
+    Ok(saved)
+}
+
+pub(super) fn report(outbox: &mut Outbox, refused: Option<Refused>) {
     if let Some((connection, target, refusal)) = refused {
         outbox.refused_diagnosis(&connection, &target, refusal);
     }
-    Ok(())
 }
 
 /// The connection, its database and why nothing was saved.
-type Refused = (String, CollectionTarget, DiagnosisRefusal);
+pub(super) type Refused = (String, CollectionTarget, DiagnosisRefusal);
+
+/// A change that breaks a rule is lost and counted. Its incident stays as it was, and everything else goes on. Damage to
+/// what is saved still ends the run.
+pub(super) fn lose_only_the_change(
+    input: &DiagnosticInput,
+    incident: &str,
+    changed: Judged<()>,
+) -> Result<Option<Refused>> {
+    match changed {
+        Ok(()) => Ok(None),
+        Err(Rejected::Failed(error)) if !is_missing(&error) => Err(error),
+        // It breaks a rule, or a record that it is checked against is damaged by now.
+        Err(Rejected::Rule(error) | Rejected::Failed(error)) => {
+            let refusal = DiagnosisRefusal::Incident { incident: incident.to_owned(), rule: rule_of(&error) };
+            Ok(Some((input.connection.clone(), input.source.target.clone(), refusal)))
+        }
+    }
+}
 
 fn change_incident(
     files: &mut Files,
@@ -115,34 +194,60 @@ fn change_incident(
     change: AnalysisChange,
 ) -> Result<Option<Refused>> {
     files.finish_leftovers()?;
-    let input = files.diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+    let id = &parent.capture.observation_id;
+    let input = match files.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION) {
+        // The change is checked against its record, and nobody can read that any more.
+        Err(error) if is_missing(&error) => {
+            let Some(QuarantinedInput { connection, target, rule }) = files.quarantined_input(id)? else {
+                return Err(error);
+            };
+            let refusal = DiagnosisRefusal::Incident { incident: episode_id.to_owned(), rule };
+            return Ok(Some((connection, target, refusal)));
+        }
+        input => input?,
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    if matches!(change, AnalysisChange::Unfocused { .. }) {
+        // A test wants to see the rule itself.
+        return Ok(apply(files, &input, parent, episode_id, change).map(|()| None)?);
+    }
+    let changed = apply(files, &input, parent, episode_id, change);
+    lose_only_the_change(&input, episode_id, changed)
+}
+
+fn apply(
+    files: &mut Files,
+    input: &DiagnosticInput,
+    parent: &DiagnosticEvidenceRef,
+    episode_id: &str,
+    change: AnalysisChange,
+) -> Judged<()> {
     if input.parent != parent.capture_ref() {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
     let row = input
         .rows
         .iter()
         .find(|row| row.reference == *parent)
-        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-    let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(None) };
-    let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == episode_id) else {
-        return Ok(None);
-    };
+        .ok_or_else(|| rule_broken!(DeliveryProblem::Integrity.error()))?;
+    let episodes = input.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
+    let Some(episode) = episodes.into_iter().find(|episode| episode.id == episode_id) else { return Ok(()) };
     let task_question = if let Some(task) = episode.signal.task_point() {
         if task.parent != parent {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            return Err(rule_broken!(DeliveryProblem::Integrity.error()));
         }
         let (source, native) = files.diagnostic_reference(task.page)?;
-        let plan = plan_page_task_holder_focus(&source, &native.record, task.page, &input.activity_frame()?)?;
+        let plan = plan_page_task_holder_focus(&source, &native.record, task.page, &input.activity_frame()?)
+            .map_err(Rejected::Rule)?;
         match plan {
             DiagnosticFocusPlan::Ready(focus) => Some(focus),
-            _ => return Err(locate_error!(DeliveryProblem::Integrity.error())),
+            _ => return Err(rule_broken!(DeliveryProblem::Integrity.error())),
         }
     } else {
         None
     };
     if task_question.as_ref().is_some_and(|focus| !episode.matches_focus(focus)) {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
     let matches_parent = match &change {
         AnalysisChange::Investigation(event) => event.intent.matches_parent_record(&input.source, &row.row),
@@ -166,7 +271,7 @@ fn change_incident(
                         row.row
                             .record
                             .activity_observation()
-                            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
+                            .ok_or_else(|| rule_broken!(DeliveryProblem::Integrity.error()))?,
                         parent
                     )?,
                     DiagnosticFocusPlan::Ready(_)
@@ -174,23 +279,42 @@ fn change_incident(
         }
     };
     if !matches_parent {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
-    let revision = change.revision(episode, &culprit_collector::clock::now().to_rfc3339())?;
-    let Some(revision) = revision else {
-        return Ok(None);
+    commit_revision(files, input, episode_id, |episode| {
+        change.revision(episode, &culprit_collector::clock::now().to_rfc3339())
+    })
+}
+
+/// Nothing is saved when the incident is over, or says the same already.
+fn commit_revision(
+    files: &mut Files,
+    input: &DiagnosticInput,
+    episode_id: &str,
+    revise: impl FnOnce(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>,
+) -> Judged<()> {
+    let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(()) };
+    let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == episode_id) else {
+        return Ok(());
     };
+    let Some(revision) = revise(episode).map_err(Rejected::Rule)? else { return Ok(()) };
     *episode = revision.episode.clone();
+    commit_revisions(files, input, checkpoint, vec![revision])
+}
+
+/// `checkpoint` has the incidents as these revisions leave them.
+pub(super) fn commit_revisions(
+    files: &mut Files,
+    input: &DiagnosticInput,
+    mut checkpoint: DiagnosticCheckpoint<DiagnosticEpisode>,
+    revisions: Vec<DiagnosticRevision>,
+) -> Judged<()> {
+    let Some(first) = revisions.first() else { return Ok(()) };
     checkpoint.input = input.parent.clone();
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
-    let step_id = capture_digest(&("diagnostic-admission-analysis-v1", &revision.id, &input.parent))?;
-    let update = DiagnosticUpdate {
-        historical_episodes: vec![],
-        step_id,
-        analyzed_at: revision.analyzed_at.clone(),
-        revisions: vec![revision],
-        checkpoint,
-    };
-    let refused = files.commit_change(&input, update)?;
-    Ok(refused.map(|refusal| (input.connection, input.source.target, refusal)))
+    let changed = revisions.iter().map(|revision| revision.id.as_str()).collect::<Vec<_>>();
+    let step_id = capture_digest(&("diagnostic-admission-analysis-v2", changed, &input.parent))?;
+    let analyzed_at = first.analyzed_at.clone();
+    let update = DiagnosticUpdate { historical_episodes: vec![], step_id, analyzed_at, revisions, checkpoint };
+    files.commit_change(input, update)
 }

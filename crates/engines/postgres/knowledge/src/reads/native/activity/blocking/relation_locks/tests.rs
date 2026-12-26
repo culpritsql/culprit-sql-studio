@@ -1,11 +1,14 @@
 use super::*;
 use crate::fixtures::blocking_rows::{Reader, activity_frame, metadata};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_model::blocking::OutputBlockingIssue;
+use culprit_protocol::{activity::NativeRelationLockEdge, blocking::output::OutputLock};
+use std::collections::BTreeSet;
 fn frame() -> ActivityFrame {
     activity_frame(vec![metadata(10, "42", true), metadata(20, "42", true), metadata(30, "42", false)])
 }
-fn identities() -> (BTreeMap<u32, usize>, BTreeSet<usize>) {
-    ([(10, 0), (20, 1), (30, 2)].into(), [0, 1].into())
+/// Two of the three sessions of the frame.
+fn visited() -> BTreeSet<usize> {
+    [0, 1].into()
 }
 fn row(pid: u32, mode: &str, owner: u32, pending: Option<&str>) -> Row {
     let owners = serde_json::json!([{"pid":owner.to_string(),"actor_matches":true,"active":true,"wait_event_type":null,"wait_event":null,"single_backend":true,"granted":["AccessShareLock"],"waiting":pending.into_iter().collect::<Vec<_>>() }]);
@@ -50,21 +53,22 @@ fn change(row: Row, field: &str, value: &str) -> Row {
     )
 }
 #[tokio::test]
-async fn one_focused_dispatch_retains_native_modes_and_edges_with_one_capped_lock_snapshot_and_no_sql_payload() {
+async fn one_look_at_the_locks_keeps_every_wait_and_every_lock_on_the_relations_that_somebody_waits_for() {
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     let mut reader = Reader::new(vec![Ok(vec![
         row(10, "AccessShareLock", 20, Some("AccessExclusiveLock")),
         row(20, "AccessExclusiveLock", 30, None),
     ])]);
-    assert!(!read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap());
+    assert!(!read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap());
     assert_eq!(reader.calls.len(), 1);
     let (sql, limit) = &reader.calls[0];
     assert_eq!(*limit, 2);
     assert_eq!(sql.matches("pg_catalog.pg_locks").count(), 1);
     assert_eq!(sql.matches("pg_catalog.pg_blocking_pids(").count(), 1);
-    assert!(sql.contains("WHERE l.pid IN (SELECT pid FROM current_actors) LIMIT 513"));
-    assert!(sql.contains("retained_locks AS MATERIALIZED (SELECT * FROM lock_snapshot LIMIT 512)"));
+    // A limit would leave out a lock by chance, and with it the holder. Only the owners in one answer have one.
+    assert_eq!(sql.matches("LIMIT ").count(), 1);
+    assert!(sql.contains("ORDER BY owner LIMIT 64) x"));
     for guard in [
         "a.backend_start=t.backend_start",
         "a.query_start IS NOT DISTINCT FROM t.query_start",
@@ -73,8 +77,9 @@ async fn one_focused_dispatch_retains_native_modes_and_edges_with_one_capped_loc
         "WHERE t.selected",
         "a.leader_pid IN (SELECT pid FROM targets)",
         "worker.leader_pid=a.pid",
-        "LIMIT 66",
-        "actor_size.rows<=65",
+        "WHERE l.pid IN (SELECT pid FROM current_actors) AND (l.locktype='relation' OR NOT l.granted)",
+        "(l.database,l.relation) IN (SELECT w.database,w.relation FROM waits w WHERE w.locktype='relation')",
+        "FROM relevant_locks WHERE locktype='relation' GROUP BY pid,database,relation",
     ] {
         assert!(sql.contains(guard), "{guard}");
     }
@@ -82,41 +87,66 @@ async fn one_focused_dispatch_retains_native_modes_and_edges_with_one_capped_loc
     let point = frame.locks[0].native.as_deref().unwrap();
     assert!(point.is_valid_for(&frame.records[0].facts.as_ref().unwrap().key));
     assert_eq!(point.resource.as_ref().unwrap().relation_oid, "12345");
-    assert_eq!(point.edge(&point.blockers[0]), culprit_protocol::activity::NativeRelationLockEdge::PendingOnlyConflict);
+    assert_eq!(point.edge(&point.blockers[0]), NativeRelationLockEdge::PendingOnlyConflict);
     let gate = frame.locks[1].native.as_deref().unwrap();
-    assert_eq!(gate.edge(&gate.blockers[0]), culprit_protocol::activity::NativeRelationLockEdge::GrantedConflict);
+    assert_eq!(gate.edge(&gate.blockers[0]), NativeRelationLockEdge::GrantedConflict);
 }
 #[tokio::test]
-async fn truncated_lock_or_blocker_prefix_and_changed_waiter_retain_unknown_not_a_positive_queue() {
-    for (field, value, limited) in [
-        ("snapshot_rows", "513", true),
-        ("blockers_complete", "false", true),
-        ("waiter_matches", "false", false),
-        ("single_backend", "false", false),
-        ("actor_rows", "66", true),
-    ] {
+async fn many_locks_and_many_parallel_workers_leave_the_queue_known() {
+    let mut frame = frame();
+    let visited = visited();
+    let many = |row| change(change(row, "snapshot_rows", "5000"), "actor_rows", "600");
+    let mut reader = Reader::new(vec![Ok(vec![
+        many(row(10, "AccessShareLock", 20, Some("AccessExclusiveLock"))),
+        many(row(20, "AccessExclusiveLock", 30, None)),
+    ])]);
+    assert!(!read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap(), "nothing was left out");
+    let edges: Vec<_> = frame.locks.iter().map(|lock| lock.native.as_deref().unwrap()).collect();
+    assert_eq!(edges[0].edge(&edges[0].blockers[0]), NativeRelationLockEdge::PendingOnlyConflict);
+    assert_eq!(edges[1].edge(&edges[1].blockers[0]), NativeRelationLockEdge::GrantedConflict);
+    assert_eq!((edges[0].snapshot_rows, edges[0].actor_rows), (5000, 600));
+}
+#[tokio::test]
+async fn a_cut_list_of_owners_and_a_changed_waiter_stay_unknown_and_are_no_queue() {
+    for (field, value, limited) in
+        [("blockers_complete", "false", true), ("waiter_matches", "false", false), ("single_backend", "false", false)]
+    {
         let mut frame = frame();
-        let (by_pid, visited) = identities();
+        let visited = visited();
         let mut reader = Reader::new(vec![Ok(vec![
             {
-                let mut changed = change(row(10, "AccessShareLock", 20, Some("AccessExclusiveLock")), field, value);
-                if matches!(field, "waiter_matches" | "actor_rows") {
-                    changed = change(changed, "single_backend", "false");
-                }
-                if field == "actor_rows" {
-                    let mut owners: serde_json::Value = serde_json::from_str(&changed.text("owners").unwrap()).unwrap();
-                    owners[0]["single_backend"] = serde_json::json!(false);
-                    changed = change(changed, "owners", &owners.to_string());
-                }
-                changed
+                let changed = change(row(10, "AccessShareLock", 20, Some("AccessExclusiveLock")), field, value);
+                if field == "waiter_matches" { change(changed, "single_backend", "false") } else { changed }
             },
             row(20, "AccessExclusiveLock", 30, None),
         ])]);
-        assert_eq!(read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap(), limited);
+        assert_eq!(read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap(), limited);
         let point = frame.locks[0].native.as_deref().unwrap();
-        assert_eq!(point.edge(&point.blockers[0]), culprit_protocol::activity::NativeRelationLockEdge::Unknown);
+        assert_eq!(point.edge(&point.blockers[0]), NativeRelationLockEdge::Unknown);
+        let unsent = point.output_for(&point.blockers[0].owner()).err();
+        assert_eq!(unsent, Some(OutputBlockingIssue::LockEvidenceLimited), "{field}");
         assert_eq!(reader.calls.len(), 1);
     }
+}
+#[tokio::test]
+async fn a_look_at_the_locks_may_not_contradict_itself() {
+    let mut frame = frame();
+    let visited = visited();
+    let rows = vec![row(10, "AccessShareLock", 20, None), row(20, "AccessExclusiveLock", 30, None)];
+    read(&mut Reader::new(vec![Ok(rows)]), &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap();
+    let key = &frame.records[0].facts.as_ref().unwrap().key;
+    let is_valid = |change: fn(&mut PostgresLockPoint)| {
+        let mut point = frame.locks[0].native.as_deref().unwrap().clone();
+        change(&mut point);
+        point.is_valid_for(key)
+    };
+    assert!(is_valid(|_| ()));
+    assert!(!is_valid(|point| point.waiter_matches = false), "nobody was found, but it has one process");
+    assert!(!is_valid(|point| point.actor_rows = 0));
+    assert!(!is_valid(|point| point.snapshot_rows = 0), "it names a lock without having seen one");
+    assert!(is_valid(|point| {
+        (point.snapshot_rows, point.resource, point.requested_mode) = (0, None, None);
+    }));
 }
 #[tokio::test]
 async fn missing_duplicate_foreign_or_malformed_result_and_native_failure_never_start_another_read() {
@@ -137,15 +167,15 @@ async fn missing_duplicate_foreign_or_malformed_result_and_native_failure_never_
         vec![change(first.clone(), "observed_at", "2020-01-01T05:59:59Z"), second.clone()],
     ] {
         let mut frame = frame();
-        let (by_pid, visited) = identities();
+        let visited = visited();
         let mut reader = Reader::new(vec![Ok(rows)]);
-        assert!(read(&mut reader, &mut frame, &by_pid, &visited).await.is_err());
+        assert!(read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.is_err());
         assert_eq!(reader.calls.len(), 1);
     }
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     let mut reader = Reader::new(vec![Err(CollectionStop::TimedOut.error())]);
-    let error = read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap_err();
+    let error = read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(reader.calls.len(), 1);
     assert!(frame.locks.is_empty());
@@ -153,9 +183,9 @@ async fn missing_duplicate_foreign_or_malformed_result_and_native_failure_never_
 #[test]
 fn actual_unpolled_relation_read_future_and_output_have_finite_storage_without_a_database() {
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     let mut reader = Reader::new(vec![]);
-    let future = read(&mut reader, &mut frame, &by_pid, &visited);
+    let future = read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited);
     let storage = std::mem::size_of_val(&future);
     drop(future);
     assert!(storage <= 4096, "actual read future stores {storage} bytes");
@@ -166,11 +196,11 @@ fn actual_unpolled_relation_read_future_and_output_have_finite_storage_without_a
 #[tokio::test]
 async fn matched_actor_output_wait_is_from_the_existing_lock_point_not_an_earlier_activity_wait() {
     let mut frame = frame();
-    let (by_pid, visited) = identities();
+    let visited = visited();
     // Use the active gate actor20 as owner of waiter10; its previous Activity wait was Lock, not ClientWrite.
     let native=change(row(10,"AccessExclusiveLock",20,None),"owners",&serde_json::json!([{"pid":"20","actor_matches":true,"single_backend":true,"active":true,"wait_event_type":"Client","wait_event":"ClientWrite","granted":["AccessShareLock"],"waiting":[]}]).to_string());
     let mut reader = Reader::new(vec![Ok(vec![native, row(20, "AccessExclusiveLock", 30, None)])]);
-    read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap();
+    read(&mut reader, &mut frame, MIN_LOCK_VERSION, &visited).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].0.matches("pg_catalog.pg_locks").count(), 1);
     assert!(reader.calls[0].0.contains("a.wait_event_type,a.wait_event"));
@@ -183,4 +213,12 @@ async fn matched_actor_output_wait_is_from_the_existing_lock_point_not_an_earlie
     assert_eq!(context.current_requests, Some(culprit_model::Counter::new(1)));
     assert!(context.wait_ms.is_none());
     assert_eq!(context.actor.as_ref(), frame.records[1].facts.as_ref().map(|facts| &facts.key));
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_say_since_when_somebody_waits_is_not_asked() {
+    let mut reader = Reader::new(vec![]);
+    assert!(!read(&mut reader, &mut frame(), MIN_LOCK_VERSION - 1, &visited()).await.unwrap());
+    assert!(!read(&mut reader, &mut frame(), MIN_LOCK_VERSION, &BTreeSet::new()).await.unwrap(), "nobody waits");
+    assert!(reader.calls.is_empty());
 }

@@ -1,4 +1,5 @@
 //! Portable capture framing shared by native request-work points.
+use crate::activity::{CodeIdentity, RequestWork};
 use crate::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
@@ -61,6 +62,8 @@ pub struct RequestOrigin<'a> {
     pub actor: &'a ActivityKey,
     /// Absent only when the original row recorded a request without an active statement.
     pub statement_identity: Option<&'a NativeIdentity>,
+    /// What the request ran instead, if the server named that much.
+    pub code: Option<&'a CodeIdentity>,
 }
 
 /// Owned native coordinates retained by a reader for a later acquisition.
@@ -73,6 +76,7 @@ pub struct NativeRequestOrigin {
     observed_at: String,
     actor: ActivityKey,
     statement_identity: Option<NativeIdentity>,
+    code: Option<CodeIdentity>,
 }
 
 impl NativeRequestOrigin {
@@ -84,11 +88,16 @@ impl NativeRequestOrigin {
             observed_at: &self.observed_at,
             actor: &self.actor,
             statement_identity: self.statement_identity.as_ref(),
+            code: self.code.as_ref(),
         }
     }
 }
 
 impl<'a> RequestOrigin<'a> {
+    pub fn work(&self) -> RequestWork<'a> {
+        RequestWork::new(self.statement_identity, self.code)
+    }
+
     /// A question about the statement itself cannot start from a request that had none.
     pub fn recorded_statement(&self) -> Result<&'a NativeIdentity> {
         self.statement_identity.ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
@@ -104,6 +113,7 @@ impl RequestOrigin<'_> {
             observed_at: self.observed_at.into(),
             actor: self.actor.clone(),
             statement_identity: self.statement_identity.cloned(),
+            code: self.code.cloned(),
         }
     }
 
@@ -146,10 +156,16 @@ impl RequestOrigin<'_> {
             && self.database_writable == writable
     }
 
+    /// Whether a later row, which knows nothing but the statement, still shows the work of this request.
+    fn runs(&self, statement: Option<&NativeIdentity>) -> bool {
+        match statement {
+            Some(statement) => self.work().goes_on_as(RequestWork::Statement(statement)),
+            None => self.statement_identity.is_none(),
+        }
+    }
+
     pub fn matches_point(&self, actor: &ActivityKey, statement: Option<&NativeIdentity>, observed_at: &str) -> bool {
-        actor == self.actor
-            && statement == self.statement_identity
-            && ObservationBounds::new(self.observed_at, observed_at).is_some()
+        actor == self.actor && self.runs(statement) && ObservationBounds::new(self.observed_at, observed_at).is_some()
     }
 }
 
@@ -367,6 +383,7 @@ mod tests {
             observed_at: "2026-03-04T12:00:05Z",
             actor: &actor,
             statement_identity: Some(&statement_identity),
+            code: None,
         };
         assert!(!original.scope_changed(&current));
         assert!(!original.matches_scope(&current));
@@ -389,5 +406,41 @@ mod tests {
         original.statement_identity = None;
         assert!(original.matches_point(&actor, None, "2026-03-04T12:00:05Z"));
         assert!(!original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:05Z"));
+    }
+
+    /// The later row of a request can show the statement that the server didn't name before.
+    #[test]
+    fn a_request_without_a_statement_matches_a_later_row_of_its_own_code_only() {
+        let target = crate::CollectionTarget::Database(culprit_model::DatabaseIdentity::server(
+            culprit_model::EngineId::from_static("synthetic"),
+            "shop",
+            "fixture.invalid",
+            1,
+            None,
+        ));
+        let actor = ActivityKey {
+            session: NativeActivityIdentity { id: "17".into(), generation: "session".into() },
+            request: Some(NativeActivityIdentity { id: "22".into(), generation: "request".into() }),
+            transaction: None,
+        };
+        let code = CodeIdentity::new(NativeIdentity::new("batch"));
+        let original = RequestOrigin {
+            target: &target,
+            partition: &SourcePartition::Target,
+            database_writable: None,
+            observed_at: "2026-03-04T12:00:05Z",
+            actor: &actor,
+            statement_identity: None,
+            code: Some(&code),
+        };
+        assert_eq!(original.work(), RequestWork::Code(&code));
+        assert_eq!(original.into_owned().as_origin().work(), RequestWork::Code(&code));
+        let matches = |handle: Option<&str>| {
+            let statement = handle.map(|handle| NativeIdentity::new(handle).qualified("start", "0"));
+            original.matches_point(&actor, statement.as_ref(), "2026-03-04T12:00:06Z")
+        };
+        assert!(matches(None));
+        assert!(matches(Some("batch")));
+        assert!(!matches(Some("another")));
     }
 }

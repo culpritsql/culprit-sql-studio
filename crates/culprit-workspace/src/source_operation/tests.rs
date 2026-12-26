@@ -13,6 +13,10 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_native_collector::collector::{
+    capture::{CollectionAdmissionWindow, ReadAdmission},
+    fleet::FleetSourceAdmission,
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceAdmissionRoute;
@@ -107,6 +111,7 @@ impl TelemetryProvider for FixtureProvider {
             source: "native-history".into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: None,
+            records: Some(true),
             intervals: vec![culprit_model::time::TelemetryInterval {
                 native_id: "native-interval-1".into(),
                 from: from.into(),
@@ -905,20 +910,16 @@ fn request() -> CollectionRequest {
     }
 }
 
-fn discovery_admission(
-    workspace: &Workspace,
-    name: &str,
-) -> culprit_native_collector::collector::fleet::FleetSourceAdmission {
-    culprit_native_collector::collector::fleet::FleetSourceAdmission {
-        window: culprit_native_collector::collector::capture::CollectionAdmissionWindow::new(
-            tokio::time::Instant::now(),
-            &Default::default(),
-        )
-        .unwrap(),
+fn discovery_admission(workspace: &Workspace, name: &str) -> FleetSourceAdmission<'static> {
+    FleetSourceAdmission {
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &Default::default()).unwrap(),
+        ),
         route_revision: Some(workspace.connections().route_revision(name).unwrap()),
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     }
 }
 
@@ -983,9 +984,9 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     occupied.begin().unwrap();
     let admitted = discovery_admission(&workspace, "pilot");
     let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &admitted).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::AdmissionExpired);
     assert_eq!(failure.source_work, Some(culprit_protocol::SourceWorkState::NotStarted));
-    assert!(tokio::time::Instant::now() >= admitted.window.start_before());
+    assert!(tokio::time::Instant::now() >= admitted.start.window().unwrap().start_before());
     assert_eq!(authentication.0.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(!gate.is_closed(), "timing out a ready permit waiter cannot settle or fence its current owner");
@@ -1209,6 +1210,10 @@ struct BlockingAnalysis {
     wake: std::sync::Condvar,
 }
 impl culprit_core::Check for BlockingAnalysis {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.offline-analysis").expect("declared check ID"),
@@ -1478,7 +1483,7 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     let result = observation.finish_call(scan.await).into_result();
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
     assert!(result.is_err());
-    assert!(ws.reports().history(&replacement.name).unwrap().is_empty());
+    assert!(ws.reports().history(&replacement.name).unwrap().reports.is_empty());
 }
 
 #[tokio::test]
@@ -1976,9 +1981,9 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         let history = ws.reports().history("orders").unwrap();
         if concurrent_edit {
             assert!(result.is_err());
-            assert!(history.is_empty());
+            assert!(history.reports.is_empty());
         } else {
-            assert_eq!(history[0].id, result.unwrap().snapshot.id);
+            assert_eq!(history.reports[0].id, result.unwrap().snapshot.id);
             ws.connections().require_current_route(&successor).unwrap();
         }
     }
@@ -2014,6 +2019,10 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
 struct RevokeDuringAnalysis(crate::store::Store);
 
 impl culprit_core::Check for RevokeDuringAnalysis {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("fixture.revoke").expect("declared check ID"),
@@ -2053,7 +2062,7 @@ async fn revoking_access_during_analysis_does_not_publish_a_report() {
         "scan",
     );
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
-    assert!(crate::reports::report_ids(&directory).is_empty());
+    assert!(crate::reports::report_ids(&directory).unwrap().is_empty());
     assert!(!directory.exists());
 }
 
@@ -2099,7 +2108,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
         assert_same_refusal(source.deadlocks(24.0).await.err().unwrap(), &hidden, "deadlocks");
         assert_same_refusal(source.query_progress("1").await.err().unwrap(), &hidden, "query_progress");
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
-        assert!(ws.reports().history("pilot").unwrap().is_empty());
+        assert!(ws.reports().history("pilot").unwrap().reports.is_empty());
     }
 }
 

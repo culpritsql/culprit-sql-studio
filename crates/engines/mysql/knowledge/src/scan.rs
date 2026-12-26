@@ -14,6 +14,7 @@ mod replica;
 pub mod signals;
 pub mod statement_outcomes;
 pub use replica::error_label;
+pub(crate) use replica::project_channel;
 
 use crate::{
     galera::ClusterHealth, jobs::EventAcquisition, native_failures::error_log::MysqlErrorLogSnapshot,

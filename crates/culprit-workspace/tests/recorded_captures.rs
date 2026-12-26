@@ -1,6 +1,14 @@
 //! Reproduce retained originals and CLI and MCP inputs from the same native builders.
 //! Re-record explicitly with CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 and the recorded_captures tests.
 use crate::capture_fixtures as native;
+use culprit_core::telemetry::{
+    CollectionDescription, CollectionSelection, ExportedRecord, SourceReadExecutionScope, SourceReadFocus,
+    TelemetryRecord,
+};
+use culprit_model::CaptureIdentity;
+use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::fixture_admission::{
     cases::*,
     recorded::{
@@ -10,8 +18,14 @@ use culprit_workspace::fixture_admission::{
 };
 use flate2::{Compression, GzBuilder};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::value::{RawValue, to_raw_value};
-use std::{collections::BTreeMap, fmt::Debug};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Debug,
+};
 
 #[derive(Default)]
 struct Corpus(BTreeMap<String, Box<RawValue>>);
@@ -73,6 +87,80 @@ fn retained_originals_match_their_native_builders() {
         "clickhouse_source",
         native::current_request_work::clickhouse_current_request_work_evidence().0,
     );
+    let definition = native::mysql_metadata_context::metadata_lock_original();
+    check_retained_original("mysql_metadata_lock_question", question(definition.focus, definition.execution));
+    let recovery = native::readable_secondary_recovery::readable_secondary_original(engine_ids::POSTGRES);
+    check_retained_original("postgres_secondary_recovery_question", question(recovery.focus, recovery.execution));
+    let metadata = native::transaction_metadata::transaction_metadata_original(TransactionMetadataWait::Subtransaction);
+    check_retained_original("postgres_transaction_metadata_question", question(metadata.focus, metadata.execution));
+}
+
+/// What the tests of SQL Server's adapter read.
+#[cfg(all(feature = "mssql", debug_assertions))]
+#[tokio::test]
+async fn retained_inputs_of_sql_servers_adapter_match_their_native_builders() {
+    use native::{
+        activity, cache_entry_memory, current_execution_profile as profile, investigations,
+        object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence},
+        output_grant, page_task_holders, page_writers, query_compilation_followup, readable_secondary_recovery,
+        relational_input_question as relational, temporary_resources, worker_starvation,
+    };
+    let [cache_entry, _] = cache_entry_memory::cache_entry_memory_comparison_evidence();
+    check_retained_original("mssql_cache_entry_memory", cache_entry);
+    let holders = page_task_holders::PageTaskHolderCase::QualifiedBoth;
+    check_retained_original("mssql_page_task_holders", page_task_holders::page_task_holder_evidence(holders));
+    let writers = page_writers::PageWriterCase::TargetWriter;
+    check_retained_original("mssql_page_writers", page_writers::page_writer_evidence(writers));
+    check_retained_original("mssql_retained_plan", tvp_loop_evidence(TvpLoopCase::MissingBinding));
+    check_retained_original("mssql_scalar_blocking", activity::scalar_blocking_activity_evidence());
+    check_retained_original("mssql_worker_queue", worker_starvation::worker_starvation_basis(false));
+    check_retained_original("mssql_shared_worker_queue", worker_starvation::worker_starvation_basis(true));
+    check_retained_original("mssql_temporary_space", temporary_resources::temporary_resource_basis());
+
+    for (name, wait) in [
+        ("mssql_compiler_wait", investigations::compiler_admission::compiler_admission_investigation_fixture()),
+        ("mssql_request_memory_wait", investigations::memory::request_memory_investigation_fixture()),
+    ] {
+        let focus = wait.intent.focus.activity_participant().unwrap();
+        check_retained_original(name, (&wait.baseline_source, &wait.baseline_record, focus));
+    }
+    check_retained_original("mssql_page_wait_investigation", investigations::investigation_fixture().intent);
+
+    let compiled = query_compilation_followup::query_compilation_followup_original();
+    check_retained_original("mssql_compilation_history_question", question(compiled.focus, compiled.execution));
+    let recovery = readable_secondary_recovery::readable_secondary_original(engine_ids::MSSQL);
+    check_retained_original("mssql_secondary_recovery_question", question(recovery.focus, recovery.execution));
+    let output = output_grant::output_grant_original();
+    check_retained_original("mssql_output_grant_question", (output.source, output.focus, output.execution));
+    let running = profile::current_execution_profile_fixture(profile::ExecutionProfileCase::Observed);
+    check_retained_original("mssql_execution_profile_question", (running.basis_source, running.focus));
+    let read_twice = TvpLoopCase::RepeatedAccess;
+    let asked = relational::relational_input_question_fixture(read_twice);
+    check_retained_original("mssql_relational_input_question", (asked.activity_source, asked.focus));
+    let owner = scripted_plan_owner().await;
+    let asked = relational::relational_input_question_fixture_for_owner(read_twice, &owner);
+    check_retained_original("mssql_cached_plan_question", (owner, asked.focus));
+}
+
+/// The database that the scripted server of the adapter's tests has.
+#[cfg(all(feature = "mssql", debug_assertions))]
+async fn scripted_plan_owner() -> culprit_protocol::NativeReadContext {
+    use culprit_mssql::row::Val;
+    use culprit_mssql_provider::native_test_support::scripted;
+    let database = scripted::replace(
+        &scripted::database_context(3),
+        &[
+            ("observed_at", Val::Text("2020-01-01T12:00:03Z".into())),
+            ("selected_database_id", Val::Int(7)),
+            ("catalog_database_id", Val::Int(7)),
+            ("updateability", Val::Text("READ_WRITE".into())),
+        ],
+    );
+    scripted::cache::original_owner(scripted::instance_metadata(), scripted::instance_epoch(100), database).await
+}
+
+fn question(focus: SourceReadFocus, execution: SourceReadExecutionScope) -> CollectionSelection {
+    CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) }
 }
 
 #[test]
@@ -87,6 +175,70 @@ fn front_door_inputs_match_native_builders() {
     assert_eq!(recorded.keys().collect::<Vec<_>>(), inputs.0.keys().collect::<Vec<_>>());
     for (name, original) in inputs.0 {
         assert!(recorded[&name].get() == original.get(), "recorded front-door capture changed: {name}");
+    }
+}
+
+/// The recorded rows are masked, so a placeholder stands where a value was.
+fn put_a_value_back(saved: &mut Value, value: &str) {
+    match saved {
+        Value::String(text) if text.contains('?') => {
+            *text = text.replace("'?'", &format!("'{value}'")).replace('?', value);
+        }
+        Value::Array(entries) => entries.iter_mut().for_each(|entry| put_a_value_back(entry, value)),
+        Value::Object(fields) => {
+            fields.values_mut().for_each(|field| put_a_value_back(field, value));
+            // A row is refused at once if the digest of a text isn't that of the text.
+            if let (Some(Value::String(text)), true) = (fields.get("text"), fields.contains_key("redaction_version")) {
+                let digest = culprit_model::plan::digest(text.as_bytes());
+                fields.insert("sha256".into(), digest.into());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every reference to a saved row has its digest, and incidents show their references. If a value could change it, somebody
+/// could try values until one fits.
+#[test]
+fn a_value_that_is_hidden_in_a_saved_row_never_changes_the_digest_of_the_row() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let captures = recorded::read_originals().into_iter().flat_map(|(name, saved)| {
+        type Capture = (CollectionDescription, Vec<TelemetryRecord>);
+        let captures: Vec<Capture> = serde_json::from_str::<Capture>(saved.get())
+            .map(|capture| vec![capture])
+            .or_else(|_| serde_json::from_str(saved.get()))
+            .unwrap_or_default();
+        captures.into_iter().map(move |capture| (name.clone(), capture))
+    });
+    let identity = CaptureIdentity { observation_id: "capture".into(), revision: None };
+    let mut compared = HashMap::<TelemetryStream, usize>::new();
+    for (name, (source, records)) in captures {
+        let owner = roster.require(&source.target.engine()).unwrap();
+        for record in records {
+            let with = |value: &str| -> TelemetryRecord {
+                let mut saved = serde_json::to_value(&record).unwrap();
+                put_a_value_back(&mut saved, value);
+                serde_json::from_value(saved).unwrap()
+            };
+            let [first, second] = ["41", "42"].map(with);
+            if first == second {
+                continue;
+            }
+            let stream = record.stream();
+            let save = |record| ExportedRecord::new_in(&source, &identity, record, owner).unwrap();
+            let (first, second) = (save(first), save(second));
+            assert!(first == second, "{name}: a row of {stream:?} is saved with a value");
+            assert_eq!(first.payload_sha256().unwrap(), second.payload_sha256().unwrap());
+            *compared.entry(stream).or_default() += 1;
+        }
+    }
+    for stream in [
+        TelemetryStream::ActivityObservations,
+        TelemetryStream::QueryDefinitions,
+        TelemetryStream::OperationalSamples,
+        TelemetryStream::ObjectDefinitions,
+    ] {
+        assert!(compared.contains_key(&stream), "no recorded row of {stream:?} hides a value: {compared:?}");
     }
 }
 

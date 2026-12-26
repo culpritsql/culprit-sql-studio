@@ -6,7 +6,6 @@ use culprit_model::{
     ActivityKey, Counter, Error, MeasurementScope, ObservationBounds, Result, SourceState,
     identity::BlockingRequestState,
     ids::valid_evidence_key,
-    plan::digest,
     resources::{CleanupHolder, CleanupHorizon},
     time::canonical_time,
 };
@@ -19,7 +18,7 @@ mod answer;
 pub mod continuation;
 pub mod incident;
 pub mod prerequisite;
-pub use answer::TransactionMetadataAnswer;
+pub use answer::{PostgresAnswer, TransactionMetadataAnswer};
 pub mod report;
 mod slru_comparison;
 use culprit_protocol::ActivityWaitClass;
@@ -141,7 +140,7 @@ pub fn query(version: u32, focus_pid: u32, limit: usize) -> Result<String> {
         ORDER BY (a.pid={focus_pid}) DESC,a.pid"#
     );
     Ok(metadata_query(
-        true,
+        crate::backend_activity::view_columns(version),
         ",a.native_backend_id::text AS native_backend_id,a.native_cached_subxids::text AS native_cached_subxids,a.native_overflowed::text AS native_overflowed,(SELECT native_slrus FROM slru_points) AS native_slrus",
         &selection,
         limit,
@@ -453,8 +452,8 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        serde_json::to_vec(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
-            .map(|bytes| digest(&bytes))
+        culprit_model::Digest::json(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
+            .map(culprit_model::Digest::into_string)
             .map_err(|_| culprit_model::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {

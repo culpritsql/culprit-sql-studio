@@ -98,6 +98,7 @@ async fn a_session_that_ended_keeps_saying_why() {
     ] {
         let server = Server::start(behavior).await;
         let profile = culprit_read::NativeProfileGuard::new(Arc::new(Approved));
+        let approved = culprit_mysql_knowledge::reads::capture::profile::measured::EVERY;
         let connector = Connector::new(&ConnectionSpec {
             engine: Some(culprit_mysql_knowledge::ID),
             host: "127.0.0.1".into(),
@@ -107,7 +108,7 @@ async fn a_session_that_ended_keeps_saying_why() {
             ..Default::default()
         })
         .unwrap()
-        .with_profile(crate::MysqlNativeProfile::new(profile.clone(), None));
+        .with_profile(crate::MysqlNativeProfile::new(profile.clone(), None).approved_for(approved));
         let budget = CollectionBudget { statement_timeout_ms: 500, ..Default::default() };
         let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
         profile.check_connection(Some(1)).unwrap();
@@ -119,4 +120,140 @@ async fn a_session_that_ended_keeps_saying_why() {
         assert_eq!(later.diagnostic(), ended.diagnostic());
         assert_eq!(reader.close().await, shutdown);
     }
+}
+
+fn connector_to(server: &crate::scripted_server::Server) -> Arc<Connector> {
+    let connector = Connector::new(&ConnectionSpec {
+        engine: Some(culprit_mysql_knowledge::ID),
+        host: "127.0.0.1".into(),
+        port: Some(server.port),
+        user: Some("reader".into()),
+        options: [("ssl-mode".to_owned(), "DISABLED".to_owned())].into(),
+        ..Default::default()
+    });
+    Arc::new(connector.unwrap())
+}
+
+#[tokio::test]
+async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
+    use crate::interruptions::{Behavior, TABLE};
+    let server = crate::scripted_server::Server::start(Behavior::Answer).await;
+    let connector = connector_to(&server);
+    connector.sessions.keep_in(culprit_read::slow_record::SlowRecord::taking(Duration::from_millis(2_500)));
+    let budget = CollectionBudget { total_timeout_ms: 2_000, statement_timeout_ms: 1_900, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget, Scope::Server);
+    // The collector also saves that a read may be running, and nothing is asked until then.
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    reader.read(&format!("SELECT id FROM {TABLE}"), vec![], 1).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_connection_is_written_down_before_its_first_read_and_can_be_asked_about() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    use culprit_protocol::lost_read::ReadEnd;
+    let server = Server::start(Behavior::Answer).await;
+    let connector = connector_to(&server);
+    let read = async || {
+        let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
+        for _ in 0..2 {
+            reader.read(&format!("SELECT id FROM {TABLE}"), vec![], 1).await.unwrap();
+        }
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        reader.query_count()
+    };
+    let without = read().await;
+    let sent = server.log();
+    assert!(!sent.iter().any(|sql| sql.contains("@@hostname")), "nobody writes it down: {sent:?}");
+
+    let journal = Arc::new(culprit_read::QuestionSessions::default());
+    connector.sessions.keep_in(journal.clone());
+    assert_eq!(read().await, without, "a name isn't one of the operation's reads");
+    let sent = server.log().split_off(sent.len());
+    let first = |text: &str| sent.iter().position(|sql| sql.contains(text)).unwrap();
+    assert_eq!(sent.iter().filter(|sql| sql.contains("@@hostname")).count(), 1, "{sent:?}");
+    assert!(first("@@hostname") < first(TABLE), "{sent:?}");
+    let sessions = journal.sessions();
+    assert_eq!((sessions.known.len(), sessions.opening, sessions.unnamed), (1, 0, false));
+    assert_eq!(crate::lost_read::check(&connector, &sessions).await.end, ReadEnd::Ended);
+}
+
+/// A connector to this server that names its connections in the journal.
+fn recorded(port: u16) -> (Arc<Connector>, Arc<culprit_read::QuestionSessions>) {
+    let connector = Connector::new(&ConnectionSpec {
+        engine: Some(culprit_mysql_knowledge::ID),
+        host: "127.0.0.1".into(),
+        port: Some(port),
+        user: Some("reader".into()),
+        options: [("ssl-mode".to_owned(), "DISABLED".to_owned())].into(),
+        ..Default::default()
+    });
+    let journal = Arc::new(culprit_read::QuestionSessions::default());
+    let connector = connector.unwrap();
+    connector.sessions.keep_in(journal.clone());
+    (Arc::new(connector), journal)
+}
+
+/// MySQL's limit ends a `SELECT` that runs, and MariaDB's everything that runs. So the record has to say which statement
+/// was on its way.
+#[tokio::test]
+async fn the_record_of_a_lost_read_says_whether_the_server_ends_its_last_statement() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    let select = format!("SELECT id FROM {TABLE}");
+    // The limit of the scripted server, and its time-out for sending.
+    let ends = Some(Duration::from_secs(20 + 60));
+    for (behavior, sql, parameters, [mysql, mariadb]) in [
+        (Behavior::LoseConnection, select.clone(), vec![], [ends, ends]),
+        (Behavior::LoseConnection, format!("SHOW INDEX FROM {TABLE}"), vec![], [None, ends]),
+        // Lost while the statement is prepared, and then while it runs.
+        (Behavior::LoseConnection, format!("{select} WHERE id=?"), vec![Value::Int(1)], [None, None]),
+        (Behavior::LoseAfterRow, format!("{select} WHERE id=?"), vec![Value::Int(1)], [ends, ends]),
+    ] {
+        for (version, ends) in [("8.4.0", mysql), ("11.8.0-MariaDB", mariadb)] {
+            let server = Server::start_release(behavior, version).await;
+            let (connector, journal) = recorded(server.port);
+            let mut reader = ReadSession::new(connector, CollectionBudget::default(), Scope::Server);
+            assert!(reader.read(&sql, parameters.clone(), 1).await.is_err());
+            assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+            assert_eq!(journal.sessions().longest_statement(), ends, "{version} {behavior:?} {sql}");
+        }
+    }
+}
+
+/// It runs under another limit than the one that was read back, or under none.
+#[tokio::test]
+async fn no_limit_ends_the_own_statement_of_a_person() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    let (read, change) = (format!("SELECT id FROM {TABLE}"), format!("UPDATE {TABLE} SET id=1"));
+    for (kind, sql) in [(StatementKind::Read, &read), (StatementKind::Preview, &read), (StatementKind::Change, &change)]
+    {
+        for version in ["8.4.0", "11.8.0-MariaDB"] {
+            let server = Server::start_release(Behavior::LoseConnection, version).await;
+            let (connector, journal) = recorded(server.port);
+            assert!(statement(connector, sql.clone(), 1, kind).await.is_err());
+            let sessions = journal.sessions();
+            assert_eq!((sessions.known.len(), sessions.longest_statement()), (1, None), "{version} {sql}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_never_answers_a_login_was_sent_nothing() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (connector, journal) = recorded(silent.local_addr().unwrap().port());
+    let budget = CollectionBudget { statement_timeout_ms: 200, total_timeout_ms: 200, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget, Scope::Server);
+    assert!(reader.read("SELECT 1", vec![], 1).await.is_err());
+    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed, "the login may still come through");
+    let sessions = journal.sessions();
+    assert_eq!((sessions.opening, sessions.logins, sessions.known.len()), (0, 1, 0));
 }

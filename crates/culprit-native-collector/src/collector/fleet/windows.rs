@@ -31,16 +31,8 @@ pub(super) fn request(
         {
             return Err(locate_error!(state_failed()));
         }
-        match &schedule.collection {
-            ScheduledCollection::ResourceHistory { window_seconds, overlap_seconds }
-            | ScheduledCollection::DeadlockHistory { window_seconds, overlap_seconds } => {
-                let (from, until) = request.bounds()?;
-                if until - from > TimeDelta::seconds(i64::from(window_seconds + overlap_seconds)) {
-                    return Err(locate_error!(state_failed()));
-                }
-            }
-            _ => {}
-        }
+        // A request that began under another period ends with the window it has. No request may have a longer one than its
+        // own rules allow.
         return Ok((request.clone(), checkpoint.pending_gap.clone()));
     }
     let mut gap = None;
@@ -74,14 +66,14 @@ pub(super) fn request(
             boundary = boundary.max(oldest + overlap);
             if boundary >= end {
                 // What was read stays read, so the next window waits until the clock has passed it again.
-                return Err(locate_error!(CollectionStop::SourceNotReady.error(), "fleet.window.clock_moved_back"));
+                return Err(locate_error!(CollectionStop::ClockMovedBack.error(), "fleet.window.clock_moved_back"));
             }
             let from = (boundary - overlap).to_rfc3339();
             let until = (boundary + window).min(end).to_rfc3339();
             if matches!(schedule.collection, ScheduledCollection::ResourceHistory { .. }) {
                 CollectionSelection::ResourceHistory { from, until }
             } else {
-                CollectionSelection::DeadlockHistory { from, until }
+                CollectionSelection::DeadlockHistory { from, until, after: checkpoint.events.clone() }
             }
         }
         ScheduledCollection::QueryHistory { .. } => return Err(locate_error!(state_failed())),

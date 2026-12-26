@@ -1,13 +1,13 @@
 //! Owned SQL Server 2022 worker-starvation native acceptance:
 //! 1. Genuine `max worker threads = 128` saturation burst:
 //!    - Proves diagnostic worker unavailability (`!= Complete`) on an already-warmed isolated `Pool` during full saturation.
-//!    - Captures a positive native worker queue in an operational snapshot
-//!      through `Outbox` while the burst still sends requests.
+//!    - Captures the work queues of the schedulers through `Outbox` while the burst still sends requests. Many tasks wait
+//!      there, so the second read in a row opens the incident of the instance.
 //! 2. Ends the burst while sustained lock-waiting (`WORKER_LOCK_WAITER_APP`) and parallel
 //!    (`WORKER_PARALLEL_APP`) contributors remain active -> captures `Outbox`-authenticated `SourceRead(WorkerStarvation)`
 //!    (`CollectionStatus::Complete`, `SourceShutdown::Quiescent`).
 //! 3. Releases the blocker gate and resets `max worker threads = 0` -> captures post-intervention `Snapshot(Operational)`
-//!    (`QueueKind::WorkerTasks == "0"`) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
+//!    (no scheduler has a waiting task) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
 
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_mssql::{
@@ -19,7 +19,7 @@ use culprit_mssql::{
 };
 
 use super::*;
-use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
+use crate::registry::mssql_server_tests::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_model::limits::OperationGuard;
@@ -74,16 +74,29 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         "full 128-worker saturation must block diagnostic worker execution despite an already-open TCP connection: {started:?}"
     );
 
-    // The burst sends requests until `drain_burst`, so this capture finds a queue however long it takes.
+    // The burst sends requests until `drain_burst`, so these captures find a queue however long they take.
     let shared_subject = CollectionSubject::Shared { resource: started.instance.clone() };
     let op_sel = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    let basis = Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation))
-        .await
-        .inspect_err(|error| report_failure("worker scheduler burst capture", error))?;
-    let queue_during_burst = worker_queue_count(&basis)?;
-    assert!(queue_during_burst > 0, "the sealed scheduler original must observe native work queued during the burst");
-    let (episode, focus, execution) = build_worker_question(&basis)
-        .inspect_err(|error| report_failure("worker bind original scheduler row", error))?;
+    // Nobody polls an instance, so these two reads alone have to open its incident and to ask who holds the workers. The
+    // reads of its databases wait until the server has less to do.
+    let (mut checkpoint, mut opened, mut queue_during_burst, mut schedulers) = (None, None, Vec::new(), Vec::new());
+    for _ in 0..2 {
+        let read =
+            Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation))
+                .await
+                .inspect_err(|error| report_failure("worker scheduler burst capture", error))?;
+        queue_during_burst.push(worker_queue_count(&read)?);
+        let update = observe_queue(&read, checkpoint.as_ref())?;
+        opened = worker_question(&read, &update)
+            .inspect_err(|error| report_failure("worker bind original scheduler row", error))?;
+        checkpoint = Some(update.checkpoint);
+        schedulers.push(read);
+    }
+    let checkpoint = checkpoint.expect("two reads");
+    assert!(checkpoint.watch.is_none(), "no poll took part");
+    assert_eq!(checkpoint.episodes.len(), 1, "one incident for all schedulers: {queue_during_burst:?}");
+    let (episode, focus, execution) = opened.expect("the second read opens the incident");
+    let [first, basis] = &schedulers[..] else { panic!("two reads") };
 
     Box::pin(fixture.drain_burst(cancellation))
         .await
@@ -107,12 +120,15 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         queue_after_recovery, 0,
         "releasing the gate and resetting max worker threads must clear scheduler work_queue_count"
     );
+    let quiet = observe_queue(&post_op, Some(&checkpoint))?.checkpoint;
+    let [not_over_yet] = &quiet.episodes[..] else { panic!("the shortage can still come back: {:?}", quiet.episodes) };
+    assert_eq!(not_over_yet.lifecycle, DiagnosticLifecycle::Uncertain, "one quiet read right after it doesn't end it");
 
-    for cap in [&basis, &worker_cap, &post_op] {
+    for cap in [first, basis, &worker_cap, &post_op] {
         Box::pin(captures.verify_retained(cap)).await?;
     }
 
-    let reopened = Box::pin(reopen_all(&captures, [&basis, &worker_cap, &post_op]))
+    let reopened = Box::pin(reopen_all(&captures, [basis, &worker_cap, &post_op]))
         .await
         .inspect_err(|error| report_failure("worker exact originals reopen", error))?;
     let refs = reopened.captures().collect::<Vec<_>>();
@@ -159,23 +175,17 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     let active_gold = synthesize(&reopened, &[&active_hist], &[r_basis, r_worker])?;
     active_gold.validate()?;
     let [active_inc] = active_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(active_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(active_inc.case.status, DerivedAttributionStatus::Unestablished);
+    let others = active_inc.others();
     assert!(
-        active_inc.culprit_queries.is_empty(),
-        "once the transient queue drains before census, sustained holders remain candidates rather than false culprits"
+        others.iter().all(|other| other.all_roles() == [Role::Context].into()),
+        "once the transient queue drains before census, sustained holders are shown and not blamed"
     );
-    assert!(!active_inc.candidate_queries.is_empty());
-    assert!(active_inc.candidate_queries.iter().any(|q| {
-        q.causal_role.is_none()
-            && q.caller.as_ref().and_then(|c| c.client.as_ref()).and_then(|cl| cl.application.as_deref())
-                == Some(WORKER_PARALLEL_APP)
-    }));
-    assert!(active_inc.candidate_queries.iter().any(|q| {
-        q.causal_role.is_none()
-            && q.caller.as_ref().and_then(|c| c.client.as_ref()).and_then(|cl| cl.application.as_deref())
-                == Some(WORKER_LOCK_WAITER_APP)
-    }));
-    assert!(active_inc.mechanism.as_ref().unwrap().contains(report.summary.as_str()));
+    for name in [WORKER_PARALLEL_APP, WORKER_LOCK_WAITER_APP] {
+        let is_it = |client: &ActivityClient| client.application.as_deref() == Some(name);
+        assert!(others.iter().any(|other| other.client.as_ref().is_some_and(is_it)), "{name}");
+    }
+    assert!(active_inc.claimed().contains(report.summary.as_str()));
     assert!(active_inc.entry.reasons.iter().any(|reason| reason == &t!("view.worker_starvation.units")));
 
     // Stopped Gold when the diagnostic worker itself timed out during full 128-worker saturation.
@@ -195,8 +205,8 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     let stopped_gold = synthesize(&reopened, &[&stopped_hist], &[r_basis])?;
     stopped_gold.validate()?;
     let [stopped_inc] = stopped_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(stopped_inc.entry.lifecycle, DiagnosticLifecycle::Uncertain);
-    assert!(stopped_inc.culprit_queries.is_empty() && stopped_inc.candidate_queries.is_empty());
+    assert_eq!(stopped_inc.entry.lifecycle, DiagnosticLifecycle::Active);
+    assert!(stopped_inc.others().is_empty());
     assert!(
         stopped_inc
             .entry
@@ -215,6 +225,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         "assigned_workers": report.evidence.assigned_workers,
         "observed_tasks": report.evidence.observed_tasks,
         "source_queries": [
+            first.manifest.source_queries,
             basis.manifest.source_queries,
             worker_cap.manifest.source_queries,
             post_op.manifest.source_queries,
@@ -288,7 +299,7 @@ fn worker_queue_count(op_cap: &Captured) -> Result<u64> {
             body: culprit_core::ObservationBody::CounterSet(sample),
             ..
         }) = &r.record
-            && source == culprit_core::source_id::SCHEDULERS
+            && source == culprit_mssql::read_sources::resources::SCHEDULERS.id
             && let Ok(point) = MssqlSchedulerPoint::from_sample(sample)
         {
             let value = |name| {
@@ -308,31 +319,28 @@ fn worker_queue_count(op_cap: &Captured) -> Result<u64> {
     Ok(total)
 }
 
-fn build_worker_question(basis: &Captured) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope)> {
-    let source = basis.source()?;
-    let refs = (0..basis.records.len()).map(|i| basis.reference(i)).collect::<Result<Vec<_>>>()?;
-    let rows = basis
-        .records
-        .iter()
-        .zip(&refs)
-        .map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.record })
-        .collect::<Vec<_>>();
-    let observed =
-        observe_diagnostic_original(source, &basis.capture_ref()?, &rows, None, &[], &chrono::Utc::now().to_rfc3339())?;
-    let episode = observed
-        .checkpoint
-        .episodes
-        .into_iter()
-        .map(|ep| ep.finish_original_observation_planning())
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .find(|ep| {
-            ep.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).ok().flatten().is_some()
-        })
-        .ok_or_else(|| culprit_model::error::Error::invalid("positive native queue could not bind a worker episode"))?;
-    let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))?.unwrap();
-    let execution = SourceReadExecutionScope::from_context(focus.question, &focus.original_context(source)?)?;
-    Ok((episode, focus, execution))
+/// What the collector makes of this read after what it knew before.
+fn observe_queue(read: &Captured, before: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {
+    let refs = (0..read.records.len()).map(|i| read.reference(i)).collect::<Result<Vec<_>>>()?;
+    let rows = read.records.iter().zip(&refs);
+    let rows = rows.map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.record });
+    let (rows, at) = (rows.collect::<Vec<_>>(), chrono::Utc::now().to_rfc3339());
+    observe_diagnostic_original(read.source()?, &read.capture_ref()?, &rows, before, &[], &at)
+}
+
+type WorkerQuestion = (DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope);
+
+/// The incident about the queue and what the collector asks about it. `None` if this read opened none.
+fn worker_question(read: &Captured, update: &DiagnosticObservationUpdate) -> Result<Option<WorkerQuestion>> {
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
+    for episode in &update.checkpoint.episodes {
+        let episode = episode.clone().finish_original_observation_planning()?;
+        let Some(focus) = episode.source_read_focus(question)? else { continue };
+        let execution =
+            SourceReadExecutionScope::from_context(focus.question, &focus.original_context(read.source()?)?)?;
+        return Ok(Some((episode, focus, execution)));
+    }
+    Ok(None)
 }
 
 fn build_worker_answer(

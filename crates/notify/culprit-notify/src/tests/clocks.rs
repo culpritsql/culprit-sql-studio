@@ -70,7 +70,7 @@ fn regression_novelty_uses_the_first_observation_across_permutations_and_restart
     let events = evaluator.evaluate(&batch, &mut state).unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].observed_at, NOON);
-    assert!(events[0].culprit_query.is_none());
+    assert!(events[0].statement.is_none());
     assert_eq!(state.regressions["res-1"][&batch.regressions[0].regression_id], backfill);
     assert_eq!(state.regressions["res-1"]["recent"], NOON);
 
@@ -201,7 +201,7 @@ fn finding_recovery_preserves_the_observation_that_opened_the_alert_across_resta
     assert_eq!(recovery.environment, opening.environment);
     assert_eq!(recovery.database_name, opening.database_name);
     assert_eq!(recovery.engine, opening.engine);
-    assert!(recovery.culprit_query.is_none());
+    assert!(recovery.statement.is_none());
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn a_complete_assessment_must_be_newer_to_resolve_and_prevents_reopening_on_repl
     let path = dir.path().join("notify-dedup.json");
     let bytes = std::fs::read(&path).unwrap();
     let mut saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(saved["format"], "culprit.notify.v5");
+    assert_eq!(saved["format"], "culprit.notify.v6");
     assert_eq!(saved["state"]["assessed_until"]["res-1"], LATER);
     let mut replayed = store.load().unwrap().state;
     saved["format"] = "culprit.notify.v4".into();

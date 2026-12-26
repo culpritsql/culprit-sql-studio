@@ -5,6 +5,7 @@ use crate::collector::{
     outbox::{CompletedCaptureBudget, OutboxDelivery},
     synthesis::{AutomaticSynthesis, SynthesisTurn},
 };
+use culprit_collector::{ending::Ended, failing::Stage};
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
     error::Result,
@@ -40,44 +41,59 @@ pub(super) async fn run(
     cancellation: &CancellationToken,
     health: &CollectorHealth,
     reporter: &dyn ServiceReporter,
-) -> Result<()> {
+) -> Result<(), Ended> {
+    let records = delivery.records().clone();
     while !cancellation.is_cancelled() {
-        let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout)?;
-        let work = delivery.synthesize_pending(automatic, guard.handle(), ());
-        let turn = match settle(cancellation, guard, work).await {
-            Err(error) if cancelled(&error, cancellation) => return Ok(()),
-            Err(error) => deferral(error)?,
-            Ok(turn) => turn,
-        };
-        if matches!(turn, SynthesisTurn::Committed { .. } | SynthesisTurn::Failed { .. }) {
-            delivery.free_room();
-        }
-        health.synthesis(&turn)?;
-        reporter.synthesis(&turn)?;
-        if cancellation.is_cancelled() {
-            return Ok(());
-        }
-        let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout)?;
-        let backlog = delivery.synthesis_backlog(guard.handle(), ());
-        let backlog = match settle(cancellation, guard, backlog).await {
-            Err(error) if cancelled(&error, cancellation) => return Ok(()),
-            Err(error) => {
-                let deferred = deferral(error)?;
-                health.synthesis(&deferred)?;
-                reporter.synthesis(&deferred)?;
-                pause(cancellation).await;
+        if !records.waits(Stage::Synthesis, Stage::Synthesis.word()) {
+            let done = turn(&delivery, automatic, cancellation, health, reporter).await;
+            if records.turn(Stage::Synthesis, true, done).await?.unwrap_or_default() {
+                tokio::task::yield_now().await;
                 continue;
             }
-            Ok(backlog) => backlog,
-        };
-        health.synthesis_backlog(&backlog)?;
-        if matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. }) {
-            tokio::task::yield_now().await;
-        } else {
-            pause(cancellation).await;
         }
+        pause(cancellation).await;
     }
     Ok(())
+}
+
+/// Whether more waits, so that the next turn follows at once.
+async fn turn(
+    delivery: &OutboxDelivery,
+    automatic: &AutomaticSynthesis,
+    cancellation: &CancellationToken,
+    health: &CollectorHealth,
+    reporter: &dyn ServiceReporter,
+) -> Result<bool> {
+    let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout)?;
+    let work = delivery.synthesize_pending(automatic, guard.handle(), ());
+    let turn = match settle(cancellation, guard, work).await {
+        Err(error) if cancelled(&error, cancellation) => return Ok(false),
+        Err(error) => deferral(error)?,
+        Ok(turn) => turn,
+    };
+    if matches!(turn, SynthesisTurn::Committed { .. } | SynthesisTurn::Failed { .. }) {
+        delivery.free_room();
+    }
+    health.synthesis(&turn)?;
+    reporter.synthesis(&turn)?;
+    if cancellation.is_cancelled() {
+        return Ok(false);
+    }
+    let guard = OperationGuard::new(ANALYSIS_BUDGET.timeout)?;
+    let backlog = delivery.synthesis_backlog(guard.handle(), ());
+    match settle(cancellation, guard, backlog).await {
+        Err(error) if cancelled(&error, cancellation) => Ok(false),
+        Err(error) => {
+            let deferred = deferral(error)?;
+            health.synthesis(&deferred)?;
+            reporter.synthesis(&deferred)?;
+            Ok(false)
+        }
+        Ok(backlog) => {
+            health.synthesis_backlog(&backlog)?;
+            Ok(matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. }))
+        }
+    }
 }
 
 fn deferral(error: culprit_model::error::Error) -> Result<SynthesisTurn> {

@@ -6,11 +6,11 @@ use super::{
     transaction_metadata_result_at,
 };
 use culprit_core::telemetry::DiagnosticCheckpointPart;
-use culprit_core::telemetry::PostgresDiagnosticSignal;
 use culprit_core::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticRevision, DiagnosticSignal, PostgresAnswer, SourceReadAnswer, SourceReadStageState,
 };
+use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
@@ -150,7 +150,7 @@ fn original(
     (
         DiagnosticCaptureRef {
             capture,
-            manifest_sha256: manifest,
+            manifest_sha256: manifest.into(),
             source_scope_id: source.captured_range().unwrap().scope_id,
         },
         exports,
@@ -198,6 +198,9 @@ pub fn transaction_metadata_continuation_history(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![episode],
     };
     let update = observe_diagnostic_activity(
@@ -216,7 +219,9 @@ pub fn transaction_metadata_continuation_history(
         .find(|episode| {
             matches!(
                 episode.signal,
-                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                DiagnosticSignal::Engine(EngineSignal::Postgres(
+                    PostgresDiagnosticSignal::TransactionMetadataWait { .. }
+                ))
             )
         })
         .unwrap();
@@ -254,6 +259,9 @@ pub fn transaction_metadata_continuation_history(
         input: capture.clone(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -270,7 +278,7 @@ pub fn transaction_metadata_continuation_history(
             records: 1,
             checkpoint_records: 1,
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
-            refusal: None,
+            refusals: Default::default(),
         }),
     };
     let records = vec![

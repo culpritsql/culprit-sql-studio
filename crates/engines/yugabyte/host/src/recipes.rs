@@ -1,0 +1,93 @@
+//! Native YSQL declarations and dispatch use the same routes; PostgreSQL wire sharing grants no extra sources.
+
+use crate::captures::{self, YugabytePageBinding};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_protocol::recipes::RecipeSubject;
+use culprit_read::{FrozenSource, SnapshotSource};
+
+use culprit_yugabyte_provider::{
+    YugabyteProvider,
+    recipes::{REGISTRATIONS, Registration, Route},
+};
+
+fn collection(route: Route) -> TelemetryCollection {
+    match route {
+        Route::Activity => TelemetryCollection::Activity,
+        Route::MaintenanceProgress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
+        Route::Operational => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
+        Route::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
+    }
+}
+fn selector(route: Route) -> RecipeSelector {
+    match route {
+        Route::MaintenanceProgress => RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress),
+        _ => RecipeSelector::Collection(collection(route)),
+    }
+}
+fn open_route(route: Route, driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+    match route {
+        Route::Activity => Ok(Box::new(FrozenSource::bind(
+            Box::new(driver.read_activity(&request.budget)),
+            captures::bind_yugabyte_activity,
+            request,
+        )?)),
+        Route::MaintenanceProgress => {
+            let origin = captures::yugabyte_progress_origin(request)?;
+            Ok(Box::new(FrozenSource::bind(
+                Box::new(driver.read_progress(origin.into_owned(), &request.budget)),
+                captures::bind_yugabyte_progress,
+                request,
+            )?))
+        }
+        Route::Operational => {
+            let native = driver.read_operational(&request.budget);
+            Ok(Box::new(SnapshotSource::new(native, captures::YugabyteOperationalBinding, request)?))
+        }
+        Route::Snapshot(recipe) => {
+            let native = driver.read_page_stream(recipe, &request.budget);
+            Ok(Box::new(SnapshotSource::new(native, YugabytePageBinding, request)?))
+        }
+    }
+}
+
+fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
+    RecipeDescriptor {
+        id: registration.id.into(),
+        version: registration.version,
+        late_by_seconds: 0,
+        purpose: registration.purpose,
+        selector: selector(registration.route),
+        subjects: vec![RecipeSubject::Database],
+        budget: registration.limit.clone(),
+        admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
+    }
+}
+fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {
+    selector(registration.route).matches(request) && RecipeSubject::Database.accepts(&request.subject)
+}
+fn bounded_request(registration: &Registration, request: &CollectionRequest) -> CollectionRequest {
+    request.within(&registration.limit)
+}
+
+pub(super) fn declarations() -> Vec<RecipeDescriptor> {
+    REGISTRATIONS.iter().map(bind_descriptor).collect()
+}
+
+pub(super) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+    request.validate()?;
+    request.subject.require_database()?;
+    let registration =
+        REGISTRATIONS.iter().find(|registration| accepts(registration, request)).ok_or_else(unsupported)?;
+    let bounded = bounded_request(registration, request);
+    bounded.budget.validate()?;
+    open_route(registration.route, driver, &bounded)
+}
+
+fn unsupported() -> Error {
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
+}
+
+#[cfg(test)]
+mod tests;

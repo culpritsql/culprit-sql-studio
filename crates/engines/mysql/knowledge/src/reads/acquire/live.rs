@@ -1,20 +1,24 @@
 //! Process-list reads and native action authority share the same held database identity.
-use super::deadlocks::BlockingEvidence;
-use crate::reads::{
-    Flavor,
-    native::{
-        self,
-        local_context::{self as context, Context},
-        locks::LiveLockWait,
+use super::deadlocks::{BlockingEvidence, LastStatements};
+use crate::{
+    innodb_transactions::waits_for_a_row,
+    reads::{
+        Flavor,
+        native::{
+            self,
+            local_context::{self as context, Context},
+            locks::LiveLockWait,
+        },
+        session::{QueryRead, Rec, TAG, Target, Value},
     },
-    session::{QueryRead, Rec, TAG, Target, Value},
+    scan::pressure::observation,
 };
 use culprit_model::{
-    ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message, session_number, t,
-    time::canonical_time,
+    ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message,
+    plan::PayloadUnavailable, session_number, t, time::canonical_time,
 };
-use culprit_protocol::{NativeReadContext, Session, SessionActionTarget};
-use std::collections::HashMap;
+use culprit_protocol::{NativeReadContext, Session, SessionActionTarget, SessionStatementContext};
+
 pub struct LiveReply {
     pub notes: Vec<ReportText>,
     pub taken_at: String,
@@ -150,7 +154,7 @@ impl LiveRows {
         &self,
         taken_at: String,
         mut blocking: BlockingEvidence,
-        last_statements: HashMap<String, String>,
+        last_statements: LastStatements,
         grammar: &GrammarProfile,
     ) -> LiveReply {
         let mut sessions = Vec::new();
@@ -189,7 +193,7 @@ impl LiveRows {
         &self,
         r: &Rec,
         blocking: &BlockingEvidence,
-        last_statements: &HashMap<String, String>,
+        last_statements: &LastStatements,
         grammar: &GrammarProfile,
     ) -> ProjectedSession {
         let id = r.string("id");
@@ -204,8 +208,11 @@ impl LiveRows {
         }
         .to_owned();
         let wait = if active { r.text("state").filter(|s| !s.is_empty()) } else { None };
+        let transaction_state = r.text("trx_state");
+        let row_wait = active && waits_for_a_row(transaction_state.as_deref());
         let blocked = blocking.blockers.contains_key(&id);
-        let waiting_on_lock = native::activity::waiting_on_lock(wait.as_deref(), blocked);
+        // Who blocks it is a read of its own, which can fail or come too late. The wait is there without it.
+        let waiting_on_lock = native::activity::waiting_on_lock(wait.as_deref(), blocked || row_wait);
         let raw_wait = wait.as_deref().unwrap_or_default().to_ascii_lowercase();
         let unresolved_metadata = !blocked && raw_wait.contains("metadata lock");
         let wait_class = active.then_some(if waiting_on_lock == Some(true) {
@@ -215,10 +222,20 @@ impl LiveRows {
         } else {
             "Running"
         });
+        let current = r.text("info").filter(|sql| !sql.is_empty());
+        // What an idle session in a transaction ran last. Its locks can come from any statement of the transaction.
+        let sql = match &current {
+            Some(sql) => Ok(sql.clone()),
+            None if !active && in_transaction => last_statements.of(&id),
+            None if active => Err(PayloadUnavailable::Missing),
+            None => Err(PayloadUnavailable::NotCollected),
+        };
+        let (sql, sql_unavailable) = Session::sql_or_reason(sql, None);
         let session = Session {
             resource_usage: None,
             progress_eligible: None,
-            sql_context: None,
+            sql_context: sql.as_ref().map(|_| SessionStatementContext::of_statement(current.is_some())),
+            code: None,
             activity_key: None,
             action_target: self.target(r),
             blocked_by: blocking.blockers.get(&id).cloned(),
@@ -228,20 +245,22 @@ impl LiveRows {
             database: r.text("db"),
             command: active.then(|| command.to_uppercase()),
             waiting_on_lock,
-            wait: wait.map(|w| with_progress(w, r)),
-            wait_ms: None,
+            // The process list calls it "updating". The scan has the same words for it.
+            wait: if row_wait {
+                Some(observation(wait, transaction_state).1)
+            } else {
+                wait.map(|w| with_progress(w, r))
+            },
+            wait_ms: r.number("row_wait_ms").filter(|_| row_wait),
             wait_resources: blocking.resources.get(&id).cloned(),
             elapsed_ms: r.number("ms").or_else(|| r.number("seconds").map(|s| s * 1000.0)),
             transaction_ms,
             cpu_ms: None,
             reads: None,
-            // An idle session in a transaction shows its last statement: usually what took the locks.
-            sql: r
-                .text("info")
-                .filter(|s| !s.is_empty())
-                .or_else(|| in_transaction.then(|| last_statements.get(&id).cloned()).flatten()),
+            sql,
+            sql_unavailable,
             maintenance: if active {
-                r.text("info").filter(|s| !s.is_empty()).and_then(|raw| {
+                current.and_then(|raw| {
                     culprit_model::StatementMaintenance::classify_for_grammar(&raw, grammar).maintenance_kind()
                 })
             } else {
@@ -282,6 +301,8 @@ fn unresolved_metadata_lock() -> ReportText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+
     #[test]
     fn native_wait_state_drives_lock_counts_before_progress_is_rendered() {
         let live = LiveRows {
@@ -291,6 +312,7 @@ mod tests {
                     ("command", "Query".into()),
                     ("state", "Waiting for table metadata lock".into()),
                     ("progress", 25.0_f64.into()),
+                    ("info", "SELECT 7".into()),
                 ]),
                 Rec::from_values(vec![("id", "8".into()), ("command", "Sleep".into()), ("trx_ms", 1_000.0_f64.into())]),
             ],
@@ -299,7 +321,7 @@ mod tests {
         };
         let blocking =
             BlockingEvidence { blockers: HashMap::new(), locks: vec![], resources: HashMap::new(), notes: vec![] };
-        let latest = HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]);
+        let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
         let result =
             live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar());
         assert_eq!(result.wait_counts, vec![("Lock".into(), 1)]);
@@ -308,8 +330,57 @@ mod tests {
         assert_eq!(result.sessions[0].wait.as_deref(), Some("Waiting for table metadata lock · 25%"));
         assert_eq!(result.sessions[1].state, "idle in transaction");
         assert_eq!(result.sessions[1].sql.as_deref(), Some("SELECT 42"));
+        assert_eq!(
+            result.sessions.iter().map(|session| session.sql_context).collect::<Vec<_>>(),
+            [Some(SessionStatementContext::CurrentRequest), Some(SessionStatementContext::PreviousStatement)],
+            "the last statement of an idle session doesn't run now"
+        );
         assert!(result.session_actions.is_empty());
     }
+    #[test]
+    fn only_an_idle_session_in_a_transaction_shows_what_it_ran_last() {
+        let shown = |command: &str, transaction_ms: Option<f64>| {
+            let row = vec![("id", "8".into()), ("command", command.into()), ("trx_ms", transaction_ms.into())];
+            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let blocking =
+                BlockingEvidence { blockers: HashMap::new(), locks: vec![], resources: HashMap::new(), notes: vec![] };
+            let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            let session = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar).sessions.remove(0);
+            (session.sql, session.sql_unavailable)
+        };
+        assert_eq!(shown("Sleep", Some(1_000.0)), (Some("SELECT 42".into()), None));
+        assert_eq!(shown("Sleep", None), (None, Some(PayloadUnavailable::NotCollected)), "it holds nothing");
+        assert_eq!(
+            shown("Query", Some(1_000.0)),
+            (None, Some(PayloadUnavailable::Missing)),
+            "it runs another statement now"
+        );
+    }
+
+    #[test]
+    fn a_session_waits_for_a_lock_if_innodb_says_so_or_if_its_blocker_is_known() {
+        let waits = |transaction: &str, blocker: Option<&str>| {
+            let row = vec![
+                ("id", "8".into()),
+                ("command", "Query".into()),
+                ("state", "updating".into()),
+                ("trx_state", transaction.into()),
+            ];
+            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let blockers = blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect();
+            let blocking = BlockingEvidence { blockers, locks: vec![], resources: HashMap::new(), notes: vec![] };
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            let latest = LastStatements::found(HashMap::new());
+            let seen = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar);
+            (seen.sessions[0].waiting_on_lock, seen.wait_counts)
+        };
+        let lock = || (Some(true), vec![("Lock".to_owned(), 1)]);
+        assert_eq!(waits("LOCK WAIT", None), lock(), "who blocks it couldn't be read");
+        assert_eq!(waits("RUNNING", Some("7")), lock());
+        assert_eq!(waits("RUNNING", None), (None, vec![("Running".to_owned(), 1)]));
+    }
+
     #[test]
     fn native_progress_and_unresolved_metadata_are_rendered_in_english() {
         assert_eq!(progress_label("altering table".into(), None, None, None), "altering table");
@@ -325,7 +396,7 @@ mod tests {
         assert_eq!(progress_label("copy to tmp table".into(), Some(50.0), None, None), "copy to tmp table · 50%");
         assert_eq!(
             unresolved_metadata_lock(),
-            "A metadata-lock wait is visible but its holder could not be resolved. Check sys.schema_table_lock_waits, \
+            "A metadata-lock wait is visible but its holder could not be resolved. Check performance_schema.metadata_locks, \
              metadata-lock instrumentation and this login's visibility; an unresolved blocker is not an unblocked \
              session."
         );

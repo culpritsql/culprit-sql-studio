@@ -84,7 +84,9 @@ impl Owner {
                 return vec![crate::instance::IDENTITY.to_owned(), crate::instance::EPOCH.to_owned()];
             }
             Self::AzureIdentity => return vec![azure_query_detail(GovernanceProjection::Identity)],
-            Self::Pool => vec![platform, pool::pool_identity_query(), sql::POOL.latest()],
+            Self::Pool => {
+                vec![platform, pool::pool_identity_query(), local_source::process::start_query(), sql::POOL.latest()]
+            }
             Self::AzureHistory => {
                 return vec![platform, azure_query_detail(GovernanceProjection::Identity), sql::DATABASE.latest()];
             }

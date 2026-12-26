@@ -42,6 +42,8 @@ fn source(engine: EngineId, nested: bool, complete: bool) -> CollectionDescripti
             })
         } else {
             SourceObservation::QueryHistory(QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 population_binding: QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,

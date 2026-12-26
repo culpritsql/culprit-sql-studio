@@ -4,7 +4,7 @@ use super::{
 };
 use crate::request_work::{
     execution_profile::{MssqlExecutionOperators, MssqlExecutionProfiles},
-    original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
+    original::MssqlCurrentRequestWork,
 };
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::{
@@ -14,7 +14,7 @@ use culprit_protocol::{
 
 pub(super) fn request<'a>(fields: &mut DefinitionFields<'a, '_>, request: Option<&'a impl StatementPayload>) {
     if let Some(request) = request {
-        fields.add(Sql, "request/statement", request.recorded_statement());
+        fields.add_request("request", request);
     }
 }
 
@@ -23,7 +23,7 @@ fn page<'a, Request: StatementPayload>(
     page: Option<&'a PageWaitObservation<Request>>,
 ) {
     if let Some(page) = page {
-        fields.add(Sql, "page/request/statement", page.request.recorded_statement());
+        fields.add_request("page/request", &page.request);
     }
 }
 
@@ -32,7 +32,7 @@ impl<Request: StatementPayload> PageTaskHolderObservation<Request> {
         page(fields, self.page.as_deref());
         for (bound, point) in [("before", &self.before), ("after", &self.after)] {
             if let Some(request) = &point.holder.request {
-                fields.add(Sql, format_args!("{bound}/holder/request/statement"), request.recorded_statement());
+                fields.add_request(format_args!("{bound}/holder/request"), &**request);
             }
         }
     }
@@ -44,7 +44,7 @@ impl<Request: StatementPayload> PageWaitWriterObservation<Request> {
         for (index, candidate) in self.candidates.iter().enumerate() {
             fields.add(Plan, format_args!("candidates/{index}/plan"), &candidate.plan);
             if let Some(request) = &candidate.request {
-                fields.add(Sql, format_args!("candidates/{index}/request/statement"), request.recorded_statement());
+                fields.add_request(format_args!("candidates/{index}/request"), request);
             }
         }
     }
@@ -57,9 +57,9 @@ pub(super) fn current_work<'a>(
 ) {
     fields.add(Sql, "statement", statement);
     if let Some(work) = work
-        && let MssqlCurrentRequestPlan::Observed { plan, .. } = &work.current_plan
+        && let Some(shown) = work.current_plan.shown()
     {
-        fields.add(Plan, "work/current_plan/plan", plan);
+        fields.add(Plan, "work/current_plan/plan", shown.plan);
     }
 }
 

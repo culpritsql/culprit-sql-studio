@@ -17,7 +17,7 @@ fn the_script_replaces_views_that_run_with_the_rights_of_the_caller() {
     let text = assets.commands.join("\n");
     assert!(text.contains("SQL SECURITY INVOKER") && !text.contains("arg_max("));
     assert!(assets.script.starts_with("CREATE OR REPLACE VIEW ") && assets.script.ends_with(";\n"));
-    assert_eq!(assets.examples.len(), 23);
+    assert_eq!(assets.examples.len(), 27);
     let originals = text.find("PilotConsistentOriginals").unwrap();
     let basis = text.find("PilotHeadBasis").unwrap();
     let heads = text.find("PilotHeads").unwrap();
@@ -48,6 +48,22 @@ fn resources_read_the_single_shared_completeness_owner_after_its_dependencies_ar
     for name in ["IncidentRows", "FindingRows", "ChangeRows"] {
         assert!(position(name) < completeness);
     }
+}
+
+/// ClickHouse plans a view again for each of its uses, with everything below it.
+#[test]
+fn the_status_asks_for_its_rows_once_and_a_head_checks_only_its_incidents() {
+    let assets = configured(binding()).unwrap();
+    let uses = |view: &str, used: &str| {
+        let start = format!("CREATE OR REPLACE VIEW Pilot{view} SQL SECURITY INVOKER AS");
+        let command = assets.commands.iter().find(|command| command.starts_with(&start)).unwrap();
+        command.matches(&format!(" Pilot{used}(asof=")).count()
+    };
+    assert_eq!((uses("Status", "StatusRows"), uses("StatusRows", "Completeness")), (1, 1));
+    assert_eq!((uses("HeadBasis", "IncidentCompleteness"), uses("HeadBasis", "Completeness")), (1, 0));
+    let read = ["Headers", "IncidentRows", "FindingRows", "ChangeRows"];
+    assert_eq!(read.map(|rows| uses("IncidentCompleteness", rows)), [1, 1, 0, 0]);
+    assert_eq!(read.map(|rows| uses("Completeness", rows)), [1; 4]);
 }
 
 #[test]
@@ -165,6 +181,7 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
         "OriginalIntervalFrom",
         "OriginalIntervalUntil",
         "FirstRecordedObservation",
+        "SeenFrom",
         "InterpretationRecordedAt",
     ] {
         assert!(alert.contains(field), "{field}");
@@ -175,6 +192,34 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
             && query.contains("ContextIssues")
     );
     assert!(query.contains("State!='observed'") && query.contains("InputReadComplete"));
+}
+
+#[test]
+fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_and_one_view_says_so() {
+    let assets = configured(binding()).unwrap();
+    let definition = |name: &str| {
+        let start = format!("CREATE OR REPLACE VIEW Pilot{name} ");
+        assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
+    };
+    let analyses = definition("Analyses");
+    let order = "ORDER BY isNull(RecordedAt),ConfiguredRules desc,RecordedAt desc,AnalysisId desc";
+    assert_eq!(analyses.matches(order).count(), 2);
+    let cases = definition("AnswerCases");
+    let order = "(PARTITION BY CaseId,Revision ORDER BY ConfiguredRules desc,RecordedAt desc,AnalysisId desc,";
+    assert!(
+        cases.find(order).unwrap() < cases.find("AS Readings").unwrap(),
+        "one analysis of a revision is one reading"
+    );
+    assert!(!definition("AnswerReads").contains("rules_version"), "an older analysis can be the only one");
+    for view in ["HeadBasis", "HistoryWindow"] {
+        assert!(definition(view).contains("AnalysisRank=1 AND isNotNull(RecordedAt)"), "{view}");
+    }
+    let readers = assets.commands.iter().filter(|command| command.contains("FROM PilotAnalyses("));
+    assert_eq!(readers.count(), 2, "the originals and the history");
+    assert!(definition("Heads").contains("BodyVersions=1"), "copies of one analysis that contradict each other");
+    for window in ["IncidentWindow", "HistoryWindow", "NewIncidentWindow"] {
+        assert!(definition(window).contains("OtherRulesVersions"), "{window}");
+    }
 }
 
 #[test]
@@ -189,4 +234,13 @@ fn every_view_is_installed_after_the_ones_that_it_reads() {
             assert!(!command.contains(&format!("{later}(")), "{} reads {later}", installed[at]);
         }
     }
+}
+
+/// A collector that lost its journal reads the last hour again.
+#[test]
+fn a_deadlock_that_was_captured_twice_is_one_row() {
+    let assets = configured(binding()).unwrap();
+    let rows =
+        assets.commands.iter().find(|command| command.contains("VIEW CulpritDeadlocksV1NamespaceRows ")).unwrap();
+    assert!(rows.contains("max(CaptureSequence) OVER (PARTITION BY SourceId,RecordId) AS HeadSequence"), "{rows}");
 }

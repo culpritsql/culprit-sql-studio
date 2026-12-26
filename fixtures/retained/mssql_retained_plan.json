@@ -1,0 +1,130 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "private-cache-machine-canary",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-cache-instance-canary",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "native-cache-epoch-a"
+    },
+    "source": "object-definition-capture",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": "retained-plans",
+          "observed_from": "2020-01-01T12:00:00Z",
+          "observed_until": "2020-01-01T12:00:01Z",
+          "records": 1,
+          "sources": [
+            {
+              "source": "native-object-definitions",
+              "state": "collected",
+              "records": 1,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "object-definitions",
+      "data": {
+        "source": "native-object-definitions",
+        "key": "c54a6207c3cce2208a7067e9b10f7442679201ad11ea871e82f0171506a4d1a7",
+        "version": "cb185fb12f8e08415bc959123f972ef97e17d965fa9dff28c83baf6d81742454",
+        "fact": {
+          "kind": "engine",
+          "data": {
+            "engine": "mssql",
+            "fact": {
+              "kind": "mssql-retained-plan",
+              "data": {
+                "context": {
+                  "identity": {
+                    "plan_handle": "0x01020304",
+                    "sql_handle": "0x05060708",
+                    "statement_start_bytes": 0,
+                    "statement_end_bytes": -1,
+                    "created_without_offset": "2020-01-01T11:00:00.003",
+                    "plan_generation": "1"
+                  },
+                  "database_id": 7,
+                  "query_hash": "0x0123456789ABCDEF",
+                  "origin": "application",
+                  "monitoring_template_id": null,
+                  "source_text_bytes": "230",
+                  "source_text_complete": true
+                },
+                "statement": {
+                  "source_utf16_bytes": "230",
+                  "native_sha256": "07e77fa4b63f15721389e978465adddfcbebbb45f3cf8657d715c0dbe4faec92",
+                  "payload": {
+                    "state": "available",
+                    "text": "SELECT r.value, i.id FROM @Rows AS r JOIN dbo.Items AS i ON r.value = i.id WHERE r.value > ? AND i.is_active = ?",
+                    "sha256": "49a25a039249154a7d23593d0aa9b3fcb49cd5df26e9587bf6a93797f545f64c",
+                    "redaction_version": 2,
+                    "recompile_on_execution": false
+                  }
+                },
+                "module_parameters": {
+                  "database_id": 7,
+                  "object_id": 1999,
+                  "module_number": 1,
+                  "sql_handle": "0x05060708",
+                  "table_parameters": {
+                    "@Rows": [
+                      "dbo",
+                      "RowsType"
+                    ]
+                  }
+                },
+                "statement_executions": "9007199254740993",
+                "last_start_without_offset": "2020-01-01T11:59:58.003",
+                "database_last_query_plan_stats": true,
+                "batch_plan": {
+                  "source_utf16_bytes": "7026",
+                  "native_sha256": "5b52ecc670445a82f2fddb00911321b828bf489b339b86d4ea73e26f716e4c39",
+                  "payload": {
+                    "state": "available",
+                    "text": "<ShowPlanXML Version=\"1.539\" Build=\"16.0.1000.6\" xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"><BatchSequence><Batch><Statements><StmtSimple StatementId=\"1\" StatementText=\"SELECT r.value, i.id FROM @Rows AS r JOIN dbo.Items AS i ON r.value = i.id WHERE r.value &gt; ? AND i.is_active = ?\" QueryHash=\"0x0123456789ABCDEF\" StatementType=\"SELECT\" StatementSubTreeCost=\"31\"><QueryPlan><RelOp NodeId=\"0\" PhysicalOp=\"Nested Loops\" LogicalOp=\"Inner Join\" Parallel=\"false\" EstimateRows=\"100\" EstimatedTotalSubtreeCost=\"30\">\n        <OutputList><ColumnReference Table=\"[@Rows]\" Alias=\"[r]\" Column=\"value\" /><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[Items]\" Alias=\"[i]\" Column=\"id\" /></OutputList>\n        <RunTimeInformation><RunTimeCountersPerThread Thread=\"0\" ActualRows=\"10000\" ActualExecutions=\"1\" ActualEndOfScans=\"1\" /></RunTimeInformation><NestedLoops Optimized=\"false\"><OuterReferences><ColumnReference Table=\"[@Rows]\" Alias=\"[r]\" Column=\"value\" /></OuterReferences><RelOp NodeId=\"1\" PhysicalOp=\"Table Scan\" LogicalOp=\"Table Scan\" Parallel=\"false\" EstimateRows=\"100\" EstimatedRowsRead=\"100\" EstimatedTotalSubtreeCost=\"1\">\n        <OutputList><ColumnReference Table=\"[@Rows]\" Alias=\"[r]\" Column=\"value\" /></OutputList>\n        <RunTimeInformation><RunTimeCountersPerThread Thread=\"0\" ActualRows=\"10000\" ActualExecutions=\"1\" ActualEndOfScans=\"1\" ActualRowsRead=\"20000\" /></RunTimeInformation><TableScan Ordered=\"false\" Storage=\"RowStore\"><DefinedValues><DefinedValue><ColumnReference Table=\"[@Rows]\" Alias=\"[r]\" Column=\"value\" /></DefinedValue></DefinedValues>\n        <Object Table=\"[@Rows]\" Alias=\"[r]\" /><Predicate><ScalarOperator ScalarString=\"[r].[value]&gt;(?)\"><Compare CompareOp=\"GT\"><ScalarOperator><Identifier><ColumnReference Table=\"[@Rows]\" Alias=\"[r]\" Column=\"value\" /></Identifier></ScalarOperator><ScalarOperator><Const ConstValue=\"(?)\" /></ScalarOperator></Compare></ScalarOperator></Predicate>\n        </TableScan></RelOp>\n        <RelOp NodeId=\"2\" PhysicalOp=\"Index Seek\" LogicalOp=\"Index Seek\" Parallel=\"false\" EstimateRows=\"1\" EstimatedRowsRead=\"200\" EstimatedTotalSubtreeCost=\"28\">\n        <OutputList><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[Items]\" Alias=\"[i]\" Column=\"id\" /></OutputList>\n        <RunTimeInformation><RunTimeCountersPerThread Thread=\"0\" ActualRows=\"10000\" ActualExecutions=\"10000\" ActualEndOfScans=\"10000\" ActualRowsRead=\"2000000\" /></RunTimeInformation><IndexScan Ordered=\"true\" Storage=\"RowStore\"><Object Database=\"[db]\" Schema=\"[dbo]\" Table=\"[Items]\" Index=\"[IX_Items_id]\" Alias=\"[i]\" IndexKind=\"NonClustered\" />\n        <Predicate><ScalarOperator ScalarString=\"[i].[is_active]=(?)\"><Compare CompareOp=\"EQ\"><ScalarOperator><Identifier><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[Items]\" Alias=\"[i]\" Column=\"is_active\" /></Identifier></ScalarOperator><ScalarOperator><Const ConstValue=\"(?)\" /></ScalarOperator></Compare></ScalarOperator></Predicate>\n        <SeekPredicates><SeekPredicateNew><SeekKeys><Prefix ScanType=\"EQ\"><RangeColumns><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[Items]\" Alias=\"[i]\" Column=\"id\" /></RangeColumns><RangeExpressions><ScalarOperator ScalarString=\"[r].[value]\"><Identifier><ColumnReference Table=\"[@Rows]\" Alias=\"[r]\" Column=\"value\" /></Identifier></ScalarOperator></RangeExpressions></Prefix></SeekKeys></SeekPredicateNew></SeekPredicates>\n        </IndexScan></RelOp></NestedLoops></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>",
+                    "sha256": "93d867162de208d60970e0550b1fde786fbb59200cf766074608a401dd70f957",
+                    "redaction_version": 2
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+]

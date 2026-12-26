@@ -1,7 +1,9 @@
 //! Finite worker-resource questions use the held Activity reader and its source/participant/SQL owners.
 //! All native errors stop this source; a missing request never means ended/recovered under filtered visibility.
 use super::participants::{Check, RequestState};
-use super::{ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows};
+use super::{
+    ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
+};
 use crate::request_work::execution_profile::MssqlSelectedWorkerPoint;
 use crate::request_work::task_space::{TaskRequestCheck, TaskRequestContext, TaskRequestState};
 use crate::request_work::workers::{
@@ -9,11 +11,11 @@ use crate::request_work::workers::{
     NativeWorkerStarvationPoint, WorkerReadScope,
 };
 use crate::row::NativeRow;
-use crate::row::{boolean, integer, invalid_data};
+use crate::row::{boolean, decode_row, integer, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, t};
+use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, t};
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +35,7 @@ struct Population {
     frame: ActivityFrame,
     tasks_limited: bool,
     waits_limited: bool,
+    partly_visible: bool,
 }
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_worker_starvation(&mut self, expected: &WorkerReadScope) -> Result<Capture> {
@@ -41,6 +44,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         self.observed = true;
         let owner = super::database_context::initial(self).await?;
+        owner.require_server()?;
         if !owner.is_qualified() || owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
@@ -62,15 +66,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             })
             .map(|(index, _)| population.frame.records[*index].facts.key.clone())
             .collect::<BTreeSet<_>>();
-        let detail = self
-            .enrich_using_policy(
-                &mut population.frame,
-                &selected,
-                false,
-                self.options.budget.max_sql_bytes,
-                super::sql::QueryPolicy::SerialMetadata,
-            )
-            .await?;
+        let detail = self.enrich(&mut population.frame, &selected, false, self.options.budget.max_sql_bytes).await?;
         // The shared enrichment owner can preserve optional SQL failure for interactive callers. This source
         // must not dispatch checks after a native error or silently reacquire a replacement session/SET.
         if let ActivityDetailStatus::Unavailable { code } = detail {
@@ -82,7 +78,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let requests = checked_requests(population.frame, &before, &after);
         let final_owner = super::database_context::recheck(self, &owner).await?;
         let context = execution_context(&owner, &final_owner, expected)?;
-        let worker_scope = owner.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+        let worker_scope = match &context.target {
+            CollectionTarget::Shared(shared) => shared.clone(),
+            _ => owner.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?,
+        };
         let point = NativeWorkerStarvationPoint {
             context,
             worker_scope,
@@ -92,6 +91,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             requests,
             tasks_limited: population.tasks_limited,
             waits_limited: population.waits_limited,
+            partly_visible: population.partly_visible,
         };
         if !point.is_valid() {
             return Err(invalid_data());
@@ -148,9 +148,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !owner.matches_frame(&context) || ObservationBounds::new(&owner.activity.at, &context.at).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        if !boolean(first, "worker_visibility")? {
-            return Err(refused(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.workers.visibility"))));
-        }
+        let documented = boolean(first, "worker_visibility")?;
         let mut tasks = Vec::new();
         let mut waits = Vec::new();
         let mut seen_wait_tasks = BTreeSet::new();
@@ -159,7 +157,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let mut wait_rows = 0;
         for row in &native {
             if context != ActivityContext::decode(row, &self.host, self.port, self.options.identity)?
-                || !boolean(row, "worker_visibility")?
+                || boolean(row, "worker_visibility")? != documented
             {
                 return Err(CollectionStop::SourceChanged.error());
             }
@@ -181,10 +179,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             if !retain {
                 continue;
             }
-            let row = decode::row(row, kind)?;
+            let (row, unread) = decode_row(row, |row| decode::row(row, kind))?;
+            self.unread.extend(unread);
             if let Some(request) = row.request {
                 if let Some(previous) = requests.get(&request.facts.key) {
-                    if previous.facts.statement_identity != request.facts.statement_identity {
+                    if previous.facts.work() != request.facts.work() {
                         return Err(CollectionStop::SourceChanged.error());
                     }
                 } else {
@@ -198,6 +197,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 waits.push(wait);
             }
         }
+        // Without the documented right SQL Server may answer with a part. An empty part can't mean that nothing ran.
+        if !documented && task_rows + wait_rows == 0 {
+            return Err(refused(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.workers.visibility"))));
+        }
         let frame = ActivityFrame { context: context.clone(), records: requests.into_values().collect() };
         frame.validate()?;
         Ok(Population {
@@ -207,6 +210,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             frame,
             tasks_limited: task_rows > cap,
             waits_limited: wait_rows > cap,
+            partly_visible: !documented,
         })
     }
     pub async fn verify_worker_starvation(
@@ -218,22 +222,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
         Ok(owner.same_source(&after) && ObservationBounds::new(until, &after.activity.at).is_some())
     }
 }
-/// The workers belong to the whole server. Rights on one database are often not enough to see them, so a refusal names
-/// the right that is missing.
-fn refused(error: Error) -> Error {
-    if error.code == ErrorCode::PermissionDenied {
-        error.with_hint(t!("provider.mssql.workers.permissions"))
-    } else {
-        error
-    }
-}
 fn execution_context(
     before: &crate::local_source::Context,
     after: &crate::local_source::Context,
     expected: &WorkerReadScope,
 ) -> Result<NativeReadContext> {
     let mut context = before.completed(after)?;
-    if matches!(expected, WorkerReadScope::Shared(_)) {
+    if let WorkerReadScope::Shared(scope) = expected
+        && scope.target.kind == SharedResourceKind::Pool
+    {
+        context.partition = before.partition_of_pool(&scope.target)?;
+        context.target = CollectionTarget::Shared(scope.target.clone());
+        context.database_writable = None;
+    } else if matches!(expected, WorkerReadScope::Shared(_)) {
         let owner = before.source_instance().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         let partition = if let Some(instance) = &before.instance {
             if after.instance.as_ref() != Some(instance) {

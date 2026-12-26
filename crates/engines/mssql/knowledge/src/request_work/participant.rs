@@ -5,12 +5,9 @@ use culprit_model::{
 
 use culprit_model::ObservationBounds;
 use culprit_protocol::activity::{
-    ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestPoint, RequestSession,
+    ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestCode, RequestPoint, RequestSession, RequestWork,
 };
-use culprit_protocol::derived_diagnosis::{
-    CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
-};
-use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeReadContext};
+use culprit_protocol::{ActivityWaitClass, NativeReadContext};
 
 /// The database and native observation interval come from the same measured request read.
 /// Keep the checked interval when inspecting a population so every point uses the same bounds.
@@ -33,34 +30,6 @@ impl<'a> RequestCapture<'a> {
     }
 }
 
-/// A current statement and a native relationship are separate facts. The latter
-/// identifies a request at this point, never the SQL that acquired the resource.
-pub enum RequestParticipant<'a, Request> {
-    Statement { request: &'a Request, sql: DefinitionPayload },
-    Actor { request: &'a Request, role: culprit_model::derived_diagnosis::DerivedCausalRoleKind },
-}
-
-impl<N: Clone, L> RequestParticipant<'_, RequestPoint<N, L>> {
-    /// Bind an already qualified relationship to its enclosing native observation.
-    /// No current request text is attributed to the act of acquiring a resource.
-    pub fn bind<Cached: CachedStatementEvidence>(
-        self,
-        receipt: &DiagnosticEvidenceRef,
-    ) -> culprit_model::Result<DerivedIncidentQuery<N, Cached>> {
-        match self {
-            Self::Statement { request, sql } => {
-                Ok(DerivedIncidentQuery::from_qualified_statement(request, sql, receipt.clone()))
-            }
-            Self::Actor { request, role } => DerivedIncidentQuery::actor(
-                vec![receipt.clone()],
-                DerivedQueryIdentity::Activity { actor: request.key.clone(), statement: None },
-                role,
-                DerivedCaller::from_qualified_request(request, receipt),
-            ),
-        }
-    }
-}
-
 pub trait RequestObservation {
     fn is_valid(&self) -> bool;
     fn key(&self) -> &ActivityKey;
@@ -71,6 +40,10 @@ pub trait RequestObservation {
         self.statement().is_available()
     }
     fn statement_identity(&self) -> Option<&NativeIdentity>;
+    fn code(&self) -> Option<&RequestCode>;
+    fn work(&self) -> RequestWork<'_> {
+        RequestWork::new(self.statement_identity(), self.code().map(|code| &code.identity))
+    }
     fn fits_database(&self, database: &str) -> bool;
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile);
     fn has_established_session(&self) -> bool;
@@ -91,6 +64,9 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoi
     }
     fn statement_identity(&self) -> Option<&NativeIdentity> {
         self.statement_identity.as_ref()
+    }
+    fn code(&self) -> Option<&RequestCode> {
+        self.code.as_ref()
     }
     fn fits_database(&self, database: &str) -> bool {
         self.database_context_is_consistent(database)
@@ -149,13 +125,20 @@ fn local_wait<N: RequestSession, L: ActivityLock>(
 ) -> Option<&culprit_protocol::activity::ActivityWait<L>> {
     if focus.target.engine() != crate::ID
         || !focus.is_valid()
-        || focus.statement_identity.is_none()
+        || focus.original.work() == RequestWork::Unnamed
         || focus.original.scope != ActivityScopeBasis::RequestDatabase
         || focus.partition.native_epoch().is_none()
     {
         return None;
     }
     focus.original.wait.as_ref()
+}
+
+/// The coordinator of a parallel plan waits here for its worker tasks. A page that one of them waits for shows only in
+/// the tasks. Any other wait, or none, doesn't say that the request is serial.
+pub fn waits_for_its_workers<N, L>(request: &RequestPoint<N, L>) -> bool {
+    let wait = request.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
+    wait.and_then(crate::activity::waits::native_class) == Some(culprit_model::waits::WaitClass::Parallelism)
 }
 
 pub(super) fn is_result_output(native: &str) -> bool {

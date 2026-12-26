@@ -63,9 +63,24 @@ pub struct Observation {
 }
 
 impl StatementObservation for Observation {
-    fn statement_point(&self) -> Option<culprit_protocol::StatementPoint<'_>> {
-        let ObservationBody::StatementCounters(sample) = &self.body else { return None };
-        culprit_protocol::StatementPoint::bind(self.observed_sample(), sample)
+    fn counted_statements(&self) -> Option<culprit_protocol::CountedStatements<'_>> {
+        use culprit_protocol::{CountedStatements, ShownStatements, StatementPoint, StatementPopulation};
+        let observed = self.observed_sample();
+        match &self.body {
+            ObservationBody::StatementCounters(sample) => {
+                StatementPoint::bind(observed, sample).map(|point| CountedStatements::Listed(vec![point]))
+            }
+            ObservationBody::StatementCounterBlock(block) => block.points(observed).map(CountedStatements::Listed),
+            ObservationBody::StatementPopulation(all) => {
+                let own = observed.is_plain_at(all.scope) && self.key == StatementPopulation::KEY;
+                (own && all.is_valid()).then_some(CountedStatements::All(all))
+            }
+            ObservationBody::ShownStatements(shown) => {
+                let own = observed.is_plain_at(shown.scope) && self.key == ShownStatements::KEY;
+                (own && shown.is_valid()).then_some(CountedStatements::Shown(shown))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -119,13 +134,6 @@ impl Observation {
     pub fn declared_sample(sample: DeclaredSample) -> Self {
         let (source, key) = sample.coordinates();
         Self::sample(source.to_owned(), key.to_owned(), ObservationBody::DeclaredSample(sample))
-    }
-
-    /// Borrow a plain keyed counter sample. Additional acquisition coordinates describe a different envelope.
-    pub(crate) fn plain_counter_sample(&self, source: &str) -> Option<&NativeCounterSet> {
-        let ObservationBody::CounterSet(point) = &self.body else { return None };
-        (self.source == source && self.observed_sample().is_plain_at(point.scope) && self.key == point.key().ok()?)
-            .then_some(point)
     }
 
     pub fn from_counters(source: impl Into<SourceId>, counters: NativeCounterSet) -> Result<Self> {
@@ -209,7 +217,10 @@ impl Observation {
     pub fn is_valid_sample(&self) -> bool {
         let sample = self.observed_sample();
         match &self.body {
-            ObservationBody::StatementCounters(_) => self.statement_point().is_some(),
+            ObservationBody::StatementCounters(_)
+            | ObservationBody::StatementCounterBlock(_)
+            | ObservationBody::StatementPopulation(_)
+            | ObservationBody::ShownStatements(_) => self.counted_statements().is_some(),
             ObservationBody::Engine(fact) => fact.sample_payload().is_some_and(|owner| sample.matches_payload(owner)),
             ObservationBody::DeclaredSample(point) => {
                 sample.is_plain_at(MeasurementScope::Database)
@@ -261,6 +272,12 @@ pub enum ObservationBody {
     CounterSet(Box<NativeCounterSet>),
     CatalogCounters(Box<NativeCatalogCounters>),
     StatementCounters(Box<StatementCounterSample>),
+    /// Many statements of the same read.
+    StatementCounterBlock(Box<culprit_protocol::StatementCounterBlock>),
+    /// How many statements the server had, if the read lists only some of them.
+    StatementPopulation(Box<culprit_protocol::StatementPopulation>),
+    /// The SQL of the statements that lead the read, if a session has shown it.
+    ShownStatements(Box<culprit_protocol::ShownStatements>),
     RuntimeDistribution(Box<StatementRuntimeDistribution>),
     DiagnosticRevision(Box<DiagnosticRevision>),
     DeclaredSample(DeclaredSample),
@@ -341,6 +358,9 @@ impl ObservationBody {
             },
             Self::CounterSample(sample) => sample.scope,
             Self::StatementCounters(sample) => sample.scope,
+            Self::StatementCounterBlock(block) => block.scope(),
+            Self::StatementPopulation(all) => all.scope,
+            Self::ShownStatements(shown) => shown.scope,
             Self::CounterSet(set) => set.scope,
             Self::CatalogCounters(point) => point.counters.scope,
             Self::RuntimeDistribution(point) => point.scope,
@@ -371,6 +391,9 @@ impl ObservationBody {
             Self::CounterSet(counters) => <dyn crate::NativeSamples>::portable_counter_set_is_valid(counters, sample),
             Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
             Self::StatementCounters(_)
+            | Self::StatementCounterBlock(_)
+            | Self::StatementPopulation(_)
+            | Self::ShownStatements(_)
             | Self::Engine(_)
             | Self::DeclaredSample(_)
             | Self::Space(_)
@@ -393,6 +416,7 @@ impl ObservationBody {
         match self {
             Self::CatalogCounters(counters) => counters.catalog.redact(profile.grammar()),
             Self::Engine(fact) => fact.redact_sample(profile.grammar()),
+            Self::ShownStatements(shown) => shown.redact(profile.grammar()),
             // The archive refuses these. They belong to a scan (`accepts_portable_sample`).
             Self::Space(_)
             | Self::Counter(_)
@@ -408,6 +432,8 @@ impl ObservationBody {
             | Self::CounterSample(_)
             | Self::CounterSet(_)
             | Self::StatementCounters(_)
+            | Self::StatementCounterBlock(_)
+            | Self::StatementPopulation(_)
             | Self::RuntimeDistribution(_)
             | Self::DiagnosticRevision(_)
             | Self::DeclaredSample(DeclaredSample::SuspectPages(_)) => {}
@@ -432,6 +458,14 @@ impl ObservationBody {
             .flatten()
             .collect(),
             Self::Engine(fact) => fact.definition_fields("/record/data/body/data/fact/data"),
+            Self::ShownStatements(shown) => {
+                let fields = shown.definitions.iter().enumerate().map(|(at, definition)| DefinitionReference {
+                    kind: DefinitionContentKind::Sql,
+                    pointer: format!("/record/data/body/data/definitions/{at}/sql").into(),
+                    payload: &definition.sql,
+                });
+                fields.collect()
+            }
             // They name no definition. A new kind of row has to be judged here.
             Self::Space(_)
             | Self::Counter(_)
@@ -446,6 +480,8 @@ impl ObservationBody {
             | Self::CounterSample(_)
             | Self::CounterSet(_)
             | Self::StatementCounters(_)
+            | Self::StatementCounterBlock(_)
+            | Self::StatementPopulation(_)
             | Self::RuntimeDistribution(_)
             | Self::DiagnosticRevision(_)
             | Self::DeclaredSample(_) => Vec::new(),
@@ -593,8 +629,9 @@ impl crate::SnapshotDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::Observation;
-    use culprit_model::MeasurementScope;
+    use super::{Observation, ObservationBody, StatementObservation};
+    use culprit_model::{MeasurementScope, NativeQueryIdentity, plan::DefinitionPayload, workload::StatementOrigin};
+    use culprit_protocol::{CountedStatements, ShownStatements, query_definitions::QueryDefinition};
 
     #[test]
     fn saved_observations_require_explicit_scope_for_database_and_server_evidence() {
@@ -608,6 +645,32 @@ mod tests {
             assert_eq!(serde_json::from_value::<Observation>(saved.clone()).unwrap().scope, expected);
             saved.as_object_mut().unwrap().remove("scope");
             assert!(serde_json::from_value::<Observation>(saved).is_err());
+        }
+    }
+
+    #[test]
+    fn the_sql_of_a_read_counts_for_what_its_counters_count_for() {
+        for (scope, other) in
+            [(MeasurementScope::Database, MeasurementScope::Node), (MeasurementScope::Node, MeasurementScope::Database)]
+        {
+            let definition = QueryDefinition {
+                id: "0".repeat(64),
+                origin: StatementOrigin::Application,
+                monitoring_template_id: None,
+                identity: NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() },
+                variant_family: None,
+                context: Default::default(),
+                context_available: false,
+                source_text_bytes: None,
+                sql: DefinitionPayload::from_redacted_text("SELECT 1".into()),
+            };
+            let shown = ShownStatements { scope, definitions: vec![definition] };
+            let row =
+                Observation::sample("statements", ShownStatements::KEY, ObservationBody::ShownStatements(shown.into()));
+            assert_eq!(row.scope, scope);
+            assert!(matches!(row.counted_statements(), Some(CountedStatements::Shown(_))));
+            assert!(Observation { scope: other, ..row.clone() }.counted_statements().is_none());
+            assert!(Observation { key: "all".into(), ..row }.counted_statements().is_none());
         }
     }
 }

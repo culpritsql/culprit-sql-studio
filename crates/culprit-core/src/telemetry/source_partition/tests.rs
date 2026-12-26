@@ -52,6 +52,7 @@ fn source(partition: SourcePartition) -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed("native-activity".into(), 1, complete),
         }),
@@ -120,6 +121,8 @@ fn role_is_observed_state_and_native_restart_changes_scope_without_creating_anot
 fn target_history_has_one_database_namespace_independent_of_native_replica_cohorts() {
     let mut target = source(SourcePartition::Target);
     target.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
+        recording: culprit_protocol::IntervalRecording::Throughout,
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,

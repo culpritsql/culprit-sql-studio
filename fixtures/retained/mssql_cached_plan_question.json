@@ -1,0 +1,141 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "shop",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "fixture-machine",
+          "qualifiers": {
+            "kind": "sql-server-network-machine"
+          }
+        },
+        "native": {
+          "id": "fixture-machine\\NATIVE",
+          "qualifiers": {
+            "kind": "sql-server-instance"
+          }
+        }
+      },
+      "epoch": "844248f46546de0bba7e419c3d5e1c9d954cc7241fff3f2428216f35e9112c3b"
+    },
+    "observed_from": "2020-01-01T12:00:03.000000000Z",
+    "observed_until": "2020-01-01T12:00:03.000000000Z",
+    "database_writable": true
+  },
+  {
+    "basis": {
+      "capture": {
+        "observation_id": "relational-adverse-activity",
+        "revision": {
+          "outbox_id": "controlled-relational-question-outbox",
+          "owner_epoch": "1",
+          "sequence": "1"
+        }
+      },
+      "manifest_sha256": "c199c6c21647c3c288cebd528e1393a1e9537a59e5ab12d4e1fb91d889a70501",
+      "source_scope_id": "5ae1bebaa7ac15d0728a7c83a5a6c03de42f57d92fc5e057dcb505c3fa4759dc",
+      "stream": "activity-observations",
+      "native_key": {
+        "kind": "activity",
+        "data": {
+          "session": {
+            "id": "42",
+            "generation": "2020-01-01T10:00:00.0030000"
+          },
+          "request": {
+            "id": "0",
+            "generation": "2020-01-01T11:59:00.0030000"
+          },
+          "transaction": null
+        }
+      },
+      "batch_id": "b932525d7c0f792426b6d448277bb09c1938706bd0f335097ef16e25a0999bf9",
+      "record_id": "6662e7d9366c143da1ddd2bca96d2fd51d192a4d2cca043e1d4358f45a16df89",
+      "payload_sha256": "fe21e54fa3e8409375aeaba14fe10cc95904dcd112ff2d61c610b1cc3f18a55d",
+      "representation_version": 8,
+      "row_ordinal": 0
+    },
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "shop",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "question": {
+      "mssql": "relational-input-context"
+    },
+    "prerequisite": {
+      "kind": "mssql",
+      "proof": {
+        "kind": "observed-current-request-plan",
+        "observation": {
+          "capture": {
+            "observation_id": "relational-current-work",
+            "revision": {
+              "outbox_id": "controlled-relational-question-outbox",
+              "owner_epoch": "1",
+              "sequence": "2"
+            }
+          },
+          "manifest_sha256": "08a838db7ff25f5c7097ac28b9a1bb5788935e31a5e695d990dabf0f772684a9",
+          "source_scope_id": "964bae99df550cf6c1d67ec90c7fe13f1c16e02ef6a38e4e67ea883fd21fb61c",
+          "stream": "operational-samples",
+          "native_key": {
+            "kind": "operational",
+            "data": {
+              "source": "mssql-current-request-work",
+              "key": "7e03150e72d8f52c4f4e0649f334663fc05adcc93083de1895bd183d25cfc5ef"
+            }
+          },
+          "batch_id": "200cf66562ec131df9e957793079cede438fce1c5a4a96cd68e6cdd4b8805d25",
+          "record_id": "d75d2c3f4c14422278c2dee4c1fc0f3dae0b92f01c10f1e7307e6746cfd6d600",
+          "payload_sha256": "fb247e0c328295bd0a66a1a3843a3183e04f7da093ea309c321df869397ca42d",
+          "representation_version": 8,
+          "row_ordinal": 0
+        },
+        "context": {
+          "identity": {
+            "plan_handle": "0x01020304",
+            "sql_handle": "0x05060708",
+            "statement_start_bytes": 0,
+            "statement_end_bytes": -1,
+            "created_without_offset": "2020-01-01T11:00:00.003",
+            "plan_generation": "1"
+          },
+          "database_id": 7,
+          "query_hash": "0x0123456789ABCDEF",
+          "origin": "application",
+          "monitoring_template_id": null,
+          "source_text_bytes": "230",
+          "source_text_complete": true
+        },
+        "observed_from": "2020-01-01T12:00:01.2Z",
+        "observed_until": "2020-01-01T12:00:01.4Z"
+      }
+    }
+  }
+]

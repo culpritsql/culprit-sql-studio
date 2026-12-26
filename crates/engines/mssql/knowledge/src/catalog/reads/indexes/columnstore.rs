@@ -4,7 +4,7 @@ use crate::catalog::indexes::{
 };
 use crate::catalog::sql::{CatalogWindow, index_page};
 use crate::catalog::visibility::index_column_capability as capability;
-use crate::row::{NativeRow, invalid_data, optional_integer};
+use crate::row::{NativeRow, invalid_data};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlCatalogIndexColumn;
 use serde::Deserialize;
@@ -31,11 +31,8 @@ pub(super) fn query(parts: QueryParts, window: CatalogWindow) -> String {
         capability("clustering", "sys.index_columns", "data_clustering_ordinal", "tinyint", 17, false),
     ]
     .join("\n");
-    let before = crate::sql_parameter::nested_sql(&format!(
-        "{}\n{}",
-        crate::statement_origin::OWN_QUERY_MARKER,
-        parts.before_configuration
-    ));
+    let before =
+        crate::sql_parameter::nested_sql(&crate::statement_origin::nested_beginning(&parts.before_configuration));
     let columns = crate::sql_parameter::nested_sql(&parts.before_ordinals);
     let after = crate::sql_parameter::nested_sql(&parts.after_ordinals);
     format!(
@@ -116,8 +113,7 @@ pub(super) fn configuration(
     columns: Vec<MssqlColumnstoreColumn>,
 ) -> Result<Option<Box<MssqlColumnstoreConfiguration>>> {
     let compression_delay_availability = crate::catalog::visibility::availability(row, "compression_availability")?;
-    let compression_delay_minutes =
-        optional_integer(row, "compression_delay")?.map(crate::row::narrow::<u32>).transpose()?;
+    let compression_delay_minutes = crate::row::optional_code::<u32>(row, "compression_delay")?;
     let column_store_order_availability = crate::catalog::visibility::availability(row, "ordering_availability")?;
     let data_clustering_availability = crate::catalog::visibility::availability(row, "clustering_availability")?;
     let configuration = MssqlColumnstoreConfiguration {

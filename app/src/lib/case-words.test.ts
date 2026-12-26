@@ -1,0 +1,72 @@
+import { expect, test } from "bun:test";
+import type { DerivedParticipant } from "../gen/DerivedParticipant";
+import type { DerivedSighting } from "../gen/DerivedSighting";
+import type { DerivedStatement } from "../gen/DerivedStatement";
+import type { RecordedShare } from "../gen/RecordedShare";
+import { warehouseIncidentCase } from "../test/warehouse-incidents";
+import { gapWords, impactWords, partInCase, sightingWords, statementWords, waitWords } from "./case-words";
+
+const participant = (): DerivedParticipant => structuredClone(warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!);
+
+test("a refused read names every right that would have helped", () => {
+  const session = participant();
+  const gap = { reason: { kind: "refused" as const, refusal: { kind: "missing-right" as const, rights: ["VIEW FIRST", "VIEW SECOND"] } }, when: [] };
+  const words = gapWords(gap, session);
+  expect(words).toContain("VIEW FIRST"); expect(words).toContain("VIEW SECOND");
+});
+
+test("a dispute names both statements and calls neither of them responsible", () => {
+  const session = participant();
+  const when = { kind: "look" as const, at: "2026-11-22T10:00:00Z" };
+  const ran = (id: string): DerivedStatement => {
+    const known = session.statements[0]!;
+    if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+    return { ...known.statement, identity: { kind: "native", data: { id, qualifiers: {} } } };
+  };
+  const proven = (id: string) => ({ statement: ran(id), relations: [{ when, request: null, transaction: null, held: null }], proof: { kind: "running-task" as const }, evidence: session.evidence });
+  session.statements = [
+    { kind: "disputed", statement: proven("0xa1"), against: [{ kind: "native", data: { id: "0xb2", qualifiers: {} } }] },
+    { kind: "disputed", statement: proven("0xb2"), against: [{ kind: "native", data: { id: "0xa1", qualifiers: {} } }] },
+  ];
+  const words = statementWords(session.statements[0]!, session);
+  expect(words).toContain("0xa1"); expect(words).toContain("0xb2");
+  expect(words).toContain("At most one of them can be right."); expect(words).not.toContain("is responsible");
+});
+
+test("a share of all rows with a usable number says how many have none", () => {
+  const known: RecordedShare = {
+    measure: { kind: "elapsed" }, own: 600, own_extent: "exact", of: "recorded-statements", whole: 800, whole_extent: "exact",
+    from: "2030-05-06T04:00:00Z", until: "2030-05-06T05:00:00Z", periods: 1, expected_periods: 1, calls: null, also_in_callers: false, earlier: null,
+  };
+  const words = (share: RecordedShare) => impactWords({ score: 1, waiting: null, shares: [], over_day: [share] }).join(" ");
+  expect(words({ ...known, whole_unread: 3 })).toContain("3 rows have no usable number for this.");
+  expect(words({ ...known, whole_unread: 1 })).toContain("One row has no usable number for this.");
+  expect(words(known)).not.toContain("usable number");
+});
+
+test("a session on another node is named with its node", () => {
+  const session = { ...participant(), roles: [] };
+  expect(partInCase({ ...session, unseen: { "on-node": { node: "node-2" } } })).toContain("a session on node node-2");
+  expect(partInCase({ ...session, unseen: "no-session-shows-it" })).toContain("No session of this node shows this transaction");
+});
+
+test("a count of everybody who waited says that not all of them are named", () => {
+  const seen: DerivedSighting = {
+    observed_at: "2026-11-22T10:00:00Z", waited: false, state: "idle-in-transaction", native_state: null, command: null, database: "shop",
+    elapsed_ms: null, last_request_started_ms: null, last_request_ended_ms: null, logged_in_ms: null, reserved_memory_bytes: null, wait: null, waiters: null,
+    transaction: null, evidence: participant().evidence[0]!,
+  };
+  const nothing = sightingWords(seen);
+  expect(sightingWords({ ...seen, waiters: { at_least: 0, longest_ms: null } })).toBe(nothing);
+  const timed = sightingWords({ ...seen, waiters: { at_least: 14, longest_ms: "40000" } });
+  expect(timed).toContain("At least 14 requests in the whole cluster waited for it. The longest had waited 40");
+  expect(sightingWords({ ...seen, waiters: { at_least: 1, longest_ms: null } })).not.toContain("longest");
+});
+
+test("a blocker that follows from the others is told as such", () => {
+  const { participants } = warehouseIncidentCase().report.incidents[0]!.case;
+  const edge = participants.edges.find((edge) => edge.blocker.kind === "participant")!;
+  const sentence = "everybody there whose blocker it named waited for";
+  expect(waitWords({ ...edge, basis: "concluded" }, participants)).toContain(sentence);
+  expect(waitWords({ ...edge, basis: "engine-reported" }, participants)).not.toContain(sentence);
+});

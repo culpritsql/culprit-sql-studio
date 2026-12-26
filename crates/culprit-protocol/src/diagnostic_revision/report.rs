@@ -7,6 +7,9 @@ use ts_rs::TS;
 pub trait NativeAnswer {
     fn inputs(&self) -> DiagnosticInputs<'_>;
     fn roles_are_valid(&self) -> bool;
+    /// Whether the question reached the server while there was still something to see. What was read later can be worth
+    /// showing, but it doesn't answer the question.
+    fn came_in_time(&self) -> bool;
 }
 
 /// A typed reference to a durable result keeps rendering language-neutral and avoids copying native evidence.
@@ -19,6 +22,11 @@ pub enum DiagnosticReport<Verdict, Native> {
     OriginalObservation {
         observation: DiagnosticEvidenceRef,
         peers: Vec<DiagnosticEvidenceRef>,
+        /// So many more rows of the same read show the same trouble. They count, but only the ones that show most of it are
+        /// listed.
+        left_out: u32,
+        /// The rows with the text of what was measured, if another capture has it.
+        definitions: Vec<DiagnosticEvidenceRef>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         verdict: Option<Verdict>,
@@ -47,10 +55,15 @@ impl<Verdict: Copy, Native> DiagnosticReport<Verdict, Native> {
 }
 
 impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
+    /// Whether it answers the question that it belongs to.
+    pub fn came_in_time(&self) -> bool {
+        if let Self::Native(answer) = self { answer.came_in_time() } else { true }
+    }
+
     fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
-            Self::OriginalObservation { observation, peers, .. } => {
-                DiagnosticInputs::from_observation(observation, peers)
+            Self::OriginalObservation { observation, peers, definitions, .. } => {
+                DiagnosticInputs { context: definitions, ..DiagnosticInputs::from_observation(observation, peers) }
             }
             Self::Blocking { observation, participants } => {
                 DiagnosticInputs::from_observation(observation, participants)
@@ -68,6 +81,10 @@ impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
         self.inputs().prerequisite
     }
 
+    pub fn definitions(&self) -> &[DiagnosticEvidenceRef] {
+        if let Self::OriginalObservation { definitions, .. } = self { definitions } else { &[] }
+    }
+
     /// Every contributing row participates in pinning, validation and immutable history.
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         self.inputs().references()
@@ -79,6 +96,7 @@ impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
             Self::Blocking { .. } => inputs.valid_blocking_population(),
             Self::OriginalObservation { .. } => {
                 inputs.same_stream_participants()
+                    && inputs.context_of_other_captures()
                     && matches!(
                         inputs.observation.native_key,
                         NativeRecordIdentity::Operational { .. }
@@ -101,3 +119,6 @@ impl<Verdict, Native: NativeAnswer> super::DiagnosticReferences for DiagnosticRe
         Self::references(self)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,18 +1,19 @@
 use std::sync::Arc;
 
 use super::checks::context::CheckContext;
-use culprit_check_kit::{Contributions, engine_policy::AnalysisPolicies};
+use culprit_check_kit::{Contributions, captured::Captured, engine_policy::AnalysisPolicies};
 
 use super::{checks::BuiltinCheck, portable::ScanInputs};
 use crate::SnapshotDraft as Snapshot;
 use crate::{Check, Finding, ResolvedSnapshot};
 use culprit_model::error::Result;
 use culprit_model::{
-    CheckEngines, CheckId, EngineRefusal,
+    CheckEngines, CheckId, EngineRefusal, SharedResourceIdentity,
     check_evidence::CheckEvidence,
     engine_access::{CheckPlans, EngineAccess},
     finding::CheckInfo,
 };
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 
 /// One ordered registration for a Kit diagnosis or an embedding application’s extension.
 #[derive(Clone)]
@@ -37,6 +38,14 @@ impl RegisteredCheck {
         match &self.0 {
             Registration::Builtin(check) => &check.declaration().id,
             Registration::Extension { id, .. } => id,
+        }
+    }
+
+    /// Who or what can be responsible for the problem that it finds.
+    pub(crate) fn responsible(&self) -> Responsibility {
+        match &self.0 {
+            Registration::Builtin(check) => check.declaration().responsible,
+            Registration::Extension { check, .. } => check.responsible(),
         }
     }
 
@@ -72,9 +81,40 @@ impl RegisteredCheck {
         }
     }
 
-    pub(super) fn evidence_in(&self, snapshot: &Snapshot, access: EngineAccess) -> CheckEvidence {
+    /// Whether the check may judge this server, or a database if there is none. A check from outside can't say that it
+    /// judges a whole server.
+    pub fn judges(&self, whole_server: Option<&SharedResourceIdentity>) -> bool {
         match &self.0 {
-            Registration::Builtin(check) => check.evidence_in(snapshot, access),
+            Registration::Builtin(check) => check.declaration().judges.covers(whole_server),
+            Registration::Extension { .. } => whole_server.is_none(),
+        }
+    }
+
+    /// Whether a capture that brings this has the check's own evidence. One from outside doesn't declare any.
+    pub fn reads(&self, captured: &Captured) -> bool {
+        match &self.0 {
+            Registration::Builtin(check) => captured.is_for(check.declaration().requires),
+            Registration::Extension { .. } => true,
+        }
+    }
+
+    /// Whether the check is about this scan. One from outside doesn't declare its evidence, so it runs with every
+    /// capture of a database.
+    pub(super) fn is_for(&self, scan: &culprit_check_kit::Scan<'_>) -> bool {
+        match &self.0 {
+            Registration::Builtin(check) => scan.is_for(check.declaration()),
+            Registration::Extension { .. } => self.judges(scan.whole_server()),
+        }
+    }
+
+    pub(super) fn evidence_in(
+        &self,
+        snapshot: &Snapshot,
+        access: EngineAccess,
+        contributions: &Contributions,
+    ) -> CheckEvidence {
+        match &self.0 {
+            Registration::Builtin(check) => check.evidence_in(snapshot, access, contributions),
             Registration::Extension { check, .. } => check.evidence_in(snapshot, access),
         }
     }

@@ -1,7 +1,7 @@
 //! Read a bounded retained-event window and verify its original owner before publication.
-use super::{ConfiguredDatabaseSession, native, system_health};
+use super::{ConfiguredDatabaseSession, continued::Limits, native, native::Covered, system_health};
 use crate::{
-    activity::profile::{ActivityReadApproval, supports_builtin_census},
+    activity::profile::ActivityReadApproval,
     database_identity::profile,
     deadlock_history::DeadlockHistoryHeader,
     resources::reads::admission::admit_resources,
@@ -25,11 +25,19 @@ const ENVELOPE_ALLOWANCE: usize = 4096;
 pub struct EventRequest {
     subject: CollectionSubject,
     bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
+    after: Option<String>,
     budget: CollectionBudget,
 }
 
 impl EventRequest {
-    pub fn new(subject: &CollectionSubject, from: &str, until: &str, budget: CollectionBudget) -> Result<Self> {
+    /// `after` is where the last read of these events ended, in the words of its answer.
+    pub fn new(
+        subject: &CollectionSubject,
+        from: &str,
+        until: &str,
+        after: Option<&str>,
+        budget: CollectionBudget,
+    ) -> Result<Self> {
         subject.validate()?;
         budget.validate()?;
         match subject {
@@ -50,7 +58,7 @@ impl EventRequest {
             culprit_protocol::MAX_HISTORY_WINDOW_SECONDS,
             || culprit_model::Error::invalid(culprit_model::t!("collection.invalid_interval")),
         )?;
-        Ok(Self { subject: subject.clone(), bounds, budget })
+        Ok(Self { subject: subject.clone(), bounds, after: after.map(str::to_owned), budget })
     }
 
     pub fn budget(&self) -> &CollectionBudget {
@@ -68,6 +76,8 @@ pub struct EventRead<R> {
     description: Option<DeadlockHistoryHeader>,
     owner: Option<EventOwner>,
     positions: Option<Vec<String>>,
+    /// Why the events couldn't be read. The first page says it, because only then does somebody ask for them.
+    refused: Option<culprit_model::Error>,
     records: Vec<DeadlockEvent>,
     offset: usize,
 }
@@ -96,6 +106,7 @@ impl<R: SqlServerSession> EventRead<R> {
             description: None,
             owner: None,
             positions: None,
+            refused: None,
             records: vec![],
             offset: 0,
         }
@@ -111,21 +122,19 @@ impl<R: SqlServerSession> EventRead<R> {
         self.description = None;
         self.owner = None;
         self.positions = None;
+        self.refused = None;
         self.records.clear();
         self.offset = 0;
     }
-    fn builtin(&self) -> bool {
-        matches!(self.approval, Some(ActivityReadApproval::Builtin(_)))
-    }
     fn check_platform(&self, edition: i64, major: u32) -> Result<()> {
-        if self.builtin() && !supports_builtin_census(edition, major) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        Ok(())
+        self.approval.as_ref().map_or(Ok(()), |approval| approval.check_release(edition, major))
     }
-    async fn page(&mut self) -> Result<EventPage> {
+    fn page(&mut self) -> Result<EventPage> {
+        if let Some(error) = self.refused.take() {
+            return Err(error);
+        }
         if self.positions.is_none() {
-            self.load().await?;
+            return Err(invalid_data());
         }
         let mut end = self.offset;
         let mut bytes = 0usize;
@@ -157,10 +166,10 @@ impl<R: SqlServerSession> EventRead<R> {
         Ok(Some(canonical_time(&text(row, "observed_at")?)?))
     }
 
-    async fn read_native(&mut self) -> Result<Vec<native::Event>> {
+    async fn read_native(&mut self) -> Result<Covered> {
         let (from, until) = self.request.bounds;
-        let limit = self.request.budget.max_snapshot_rows as usize + 1;
-        let events = match self.owner.as_mut().ok_or_else(invalid_data)? {
+        let deadlocks = self.request.budget.max_snapshot_rows as usize;
+        let covered = match self.owner.as_mut().ok_or_else(invalid_data)? {
             EventOwner::Database { physical, session: Some(session) } => {
                 admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
                 session
@@ -168,22 +177,27 @@ impl<R: SqlServerSession> EventRead<R> {
                     .await
                     .map_err(|failure| failure.error)?
             }
-            EventOwner::Database { session: None, .. } => vec![],
-            EventOwner::Instance { target, .. } => {
-                target.events(&mut self.io, &from.to_rfc3339(), &until.to_rfc3339(), limit, false).await?
+            EventOwner::Database { session: None, .. } => Covered::default(),
+            EventOwner::Instance { instance, target } => {
+                // Half of the read's bytes, so that its other answers have room too.
+                let limits = Limits { deadlocks, bytes: self.request.budget.total_bytes / 2 };
+                let epoch = target.capture_epoch(instance)?;
+                let after = self.request.after.as_deref();
+                target.new_events(&mut self.io, &epoch, after, self.request.bounds, limits).await?
             }
         };
-        if events.len() > self.request.budget.max_snapshot_rows as usize {
+        if covered.events.len() > deadlocks {
             return Err(CollectionStop::RowLimit.error());
         }
-        Ok(events)
+        Ok(covered)
     }
     fn same_positions(&self, events: &[native::Event]) -> bool {
         self.positions.as_ref().is_some_and(|original| original.iter().eq(events.iter().map(|event| &event.position)))
     }
 
-    async fn load(&mut self) -> Result<()> {
-        let events = self.read_native().await?;
+    /// Read the events and say in the header which part of the window they cover.
+    async fn load(&mut self, history: &mut EventHistoryDescription) -> Result<()> {
+        let Covered { events, retained_from, read_until, next } = self.read_native().await?;
         let positions = events.iter().map(|event| event.position.clone()).collect();
         let mut records = Vec::new();
         for event in events {
@@ -207,6 +221,7 @@ impl<R: SqlServerSession> EventRead<R> {
         }
         self.positions = Some(positions);
         self.records = records;
+        (history.retained_from, history.read_until, history.next) = (retained_from, read_until, next);
         Ok(())
     }
 
@@ -263,9 +278,6 @@ impl<R: SqlServerSession> EventRead<R> {
                     return Err(CollectionStop::SourceChanged.error());
                 }
                 let target = system_health::ConfiguredTarget::read(&mut self.io).await?;
-                if self.builtin() {
-                    target.ensure_bounded_footprint()?;
-                }
                 if ObservationBounds::new(&initial_at, target.observed_at()).is_none() {
                     return Err(CollectionStop::SourceChanged.error());
                 }
@@ -297,7 +309,7 @@ impl<R: SqlServerSession> EventRead<R> {
             }
         };
         let (from, until) = self.request.bounds;
-        let value = DeadlockHistoryHeader {
+        let mut value = DeadlockHistoryHeader {
             partition,
             target,
             history: EventHistoryDescription {
@@ -306,11 +318,14 @@ impl<R: SqlServerSession> EventRead<R> {
                 observed_at: at,
                 retained_from: None,
                 history_complete: false,
+                read_until: None,
+                next: None,
                 unavailable_error,
             },
         };
         self.initial_at = Some(initial_from);
         self.owner = Some(owner);
+        self.refused = self.load(&mut value.history).await.err();
         self.description = Some(value.clone());
         Ok(value)
     }
@@ -326,7 +341,7 @@ impl<R: SqlServerSession> EventRead<R> {
         if stream != TelemetryStream::DeadlockEvents || cursor != expected.as_deref() {
             return Err(invalid_data());
         }
-        self.page().await
+        self.page()
     }
     pub async fn recheck(&mut self) -> Result<bool> {
         if let Some(profile) = self.profile() {
@@ -366,21 +381,19 @@ impl<R: SqlServerSession> EventRead<R> {
                 return Ok(current_session.is_none() && self.positions.as_deref() == Some(&[]));
             }
             return match self.read_native().await {
-                Ok(events) => Ok(self.same_positions(&events)),
+                Ok(covered) => Ok(self.same_positions(&covered.events)),
                 Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => Ok(false),
                 Err(error) => Err(error),
             };
         }
-        let events = self.read_native().await?;
+        // SQL Server only adds to its files. So the events that were read stay the same ones, and what can change is the
+        // server behind the connection and the configuration of the files.
         let EventOwner::Instance { instance: original, target: original_target } =
             self.owner.as_ref().ok_or_else(invalid_data)?
         else {
             return Err(invalid_data());
         };
         let current_target = system_health::ConfiguredTarget::read(&mut self.io).await?;
-        if self.builtin() {
-            current_target.ensure_bounded_footprint()?;
-        }
         let (current, at) = crate::instance::read(&mut self.io).await?;
         let owner_matches = original.as_ref() == &current
             && original_target.confirmed_by(&current_target)
@@ -403,7 +416,7 @@ impl<R: SqlServerSession> EventRead<R> {
             )?;
         }
 
-        Ok(owner_matches && self.same_positions(&events))
+        Ok(owner_matches && self.refused.is_none() && self.positions.is_some())
     }
     pub async fn close(&mut self) -> SourceShutdown {
         self.retire_observation();

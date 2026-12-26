@@ -5,10 +5,13 @@ use culprit_core::telemetry::{
 };
 use culprit_model::{
     ComponentVersion, EngineId,
-    error::{Error, Result},
+    error::{DeclaredRight, Error, Result},
 };
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_protocol::recipes::recipe_catalog_is_valid;
+use culprit_protocol::recipes::{Questions, recipe_catalog_is_valid};
+#[cfg(feature = "collector")]
+use culprit_provider_contract::CostQualification;
+use culprit_provider_contract::{BuiltinSafety, ProviderDeclaration};
 use std::sync::Arc;
 #[cfg(all(test, feature = "collector"))]
 mod profile;
@@ -38,15 +41,7 @@ pub type RecipeQualificationIssuer = Arc<
         + Sync,
 >;
 
-pub type BuiltinSafetyVerifier =
-    Arc<dyn Fn(&culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> + Send + Sync>;
-
-/// The normal observed path never invokes an unverified/eager constructor. Configuration work is client-only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProviderConstructionPolicy {
-    Unverified,
-    DeferredNativeWork,
-}
+pub use culprit_provider_contract::{BuiltinSafetyVerifier, ProviderConstructionPolicy};
 
 #[derive(Clone)]
 pub struct ProviderRegistration {
@@ -54,6 +49,8 @@ pub struct ProviderRegistration {
     factory: ProviderFactory,
     construction: ProviderConstructionPolicy,
     recipes: Vec<RecipeDescriptor>,
+    rights: fn(&str) -> &'static [DeclaredRight],
+    questions: Questions,
     builtin_safety: Option<(ComponentVersion, BuiltinSafetyVerifier)>,
     #[cfg(feature = "collector")]
     profile_selectors: Vec<RecipeSelector>,
@@ -79,6 +76,8 @@ impl ProviderRegistration {
             factory,
             construction,
             recipes,
+            rights: |_| &[],
+            questions: Questions::NONE,
             builtin_safety: None,
             #[cfg(feature = "collector")]
             profile_selectors: Vec::new(),
@@ -89,12 +88,85 @@ impl ProviderRegistration {
         })
     }
 
+    /// The registration of an installed engine. The connection's owner is checked here, once for every engine.
+    pub(crate) fn declared(declaration: ProviderDeclaration) -> Result<Self> {
+        let (expected, open) = (declaration.engine.clone(), declaration.open);
+        let factory: ProviderFactory = Arc::new(move |spec, context| {
+            let owner = crate::registry::driver_owner(spec, &context, expected.clone())?;
+            open(spec, owner, context)
+        });
+        Self::declared_with(declaration, factory)
+    }
+
+    /// The same registration with another way to open the engine. The tests put a scripted server there.
+    pub(crate) fn declared_with(declaration: ProviderDeclaration, factory: ProviderFactory) -> Result<Self> {
+        let ProviderDeclaration {
+            engine,
+            reads,
+            construction,
+            open: _,
+            recipes,
+            builtin_safety,
+            profile_selectors,
+            cost_qualification,
+        } = declaration;
+        let mut registration = Self::new(engine, factory, construction, recipes)?
+            .with_rights(reads.rights)
+            .with_questions(reads.questions);
+        if let Some(BuiltinSafety { component, verifier }) = builtin_safety {
+            registration = registration.with_builtin_safety(component, verifier)?;
+        }
+        #[cfg(feature = "collector")]
+        if !profile_selectors.is_empty() {
+            registration = registration.with_profile_selectors(profile_selectors)?;
+        }
+        #[cfg(feature = "collector")]
+        if let Some(CostQualification { open, assess }) = cost_qualification {
+            let expected = registration.engine.clone();
+            registration = registration.with_native_qualification_issuer(
+                Arc::new(move |spec, request| {
+                    let context = ProviderReadContext::unobserved();
+                    open(spec, crate::registry::driver_owner(spec, &context, expected.clone())?, request)
+                }),
+                Arc::new(move |evidence| assess(evidence.manifest, evidence.captured.source())),
+            )?;
+        }
+        // Only a collector schedules reads by profile, and measures them for that.
+        #[cfg(not(feature = "collector"))]
+        drop((profile_selectors, cost_qualification));
+        Ok(registration)
+    }
+
     pub fn engine(&self) -> &EngineId {
         &self.engine
     }
 
     pub fn telemetry_recipes(&self) -> &[RecipeDescriptor] {
         &self.recipes
+    }
+
+    /// What the login needs for each read. An installed engine always says so, in the table of the registry. Without it, a
+    /// refusal shows only what the server said.
+    pub fn with_rights(mut self, rights: fn(&str) -> &'static [DeclaredRight]) -> Self {
+        self.rights = rights;
+        self
+    }
+
+    /// Which of its reads a case asks for. Without it, the collector asks nothing about a case of this engine.
+    pub fn with_questions(mut self, questions: Questions) -> Self {
+        self.questions = questions;
+        self
+    }
+
+    pub fn questions(&self) -> Questions {
+        self.questions
+    }
+
+    /// What the login needs for the read that answers this request. A request that no registered read answers has no
+    /// declaration.
+    pub fn rights_for(&self, request: &culprit_core::telemetry::CollectionRequest) -> &'static [DeclaredRight] {
+        let recipe = self.recipes.iter().find(|recipe| recipe.accepts(request));
+        recipe.map_or(&[], |recipe| (self.rights)(&recipe.id))
     }
 
     /// Trusted source code supplies this verifier. Structural/deserialized policy data cannot install it.

@@ -25,10 +25,6 @@ pub trait NativePressure: Send + Sync {
         culprit_checks::worker_pressure::WordsPolicy::NEUTRAL
     }
 
-    fn has_positive_worker_queue(&self, _row: &crate::Observation) -> bool {
-        false
-    }
-
     /// Only the native source owner defines connection-counter populations and optional same-read clocks.
     fn connection_outcome_profile(
         &self,

@@ -243,6 +243,25 @@ fn period_comparisons_and_unpartitioned_layouts_use_the_same_native_population_r
         crate::query_store::reads::page_server::Availability::NotApplicable,
         population,
     );
-    assert!(replica.contains("CAST(NULL AS int) AS is_forced"));
-    assert!(!replica.contains("p.is_forced_plan"));
+    // The flag is set for a plan that is forced for any group, so only a plan without it is known.
+    assert!(replica.contains("CASE WHEN MAX(CAST(p.is_forced_plan AS int))=0 THEN 0 END AS is_forced"));
+}
+
+#[test]
+fn each_hour_says_which_plans_are_not_forced() {
+    use crate::query_store::fragment::QueryStoreFragment;
+    use crate::query_store::reads::fixture::{record, runtime_row};
+    use crate::query_store::reads::{catalog_sql, layout::NativeLayout};
+    let sql = |replicas| {
+        let layout = NativeLayout::decode(&replace(&layout_row(), &[("replicas", Val::Int(replicas))])).unwrap();
+        catalog_sql::runtime(catalog_sql::HistoryStep::First, &layout)
+    };
+    assert!(sql(0).contains(" CAST(p.is_forced_plan AS int) AS is_forced"));
+    assert!(sql(1).contains(" CASE WHEN CAST(p.is_forced_plan AS int)=0 THEN 0 END AS is_forced"));
+    for (read, known) in [(Val::Int(0), Some(false)), (Val::Int(1), Some(true)), (Val::Null, None)] {
+        let row = replace(&runtime_row(1_000), &[("is_forced", read)]);
+        let read = record(&row, culprit_protocol::TelemetryStream::QueryRuntime, Default::default()).unwrap();
+        let QueryStoreFragment::QueryRuntime(read) = read else { panic!("runtime") };
+        assert_eq!(read.is_forced, known);
+    }
 }

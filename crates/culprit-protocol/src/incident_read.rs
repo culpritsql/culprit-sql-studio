@@ -5,6 +5,9 @@ use crate::{
 use serde::Serialize;
 use ts_rs::TS;
 
+mod interpretation;
+pub use interpretation::{IncidentInterpretation, OtherInterpretation};
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
@@ -28,7 +31,7 @@ pub struct IncidentEvidenceRelationship<Role, Catalog> {
     pub catalog: Option<Catalog>,
     pub availability: IncidentEvidenceAvailability,
 }
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -60,8 +63,11 @@ pub struct IncidentReadReport<Incident, Description, History, Role, Catalog> {
     pub recorded_before: String,
     /// Completion of this bounded Gold/ancestry read; never complete native history or population coverage.
     pub discovery_complete: bool,
-    /// The same canonical derived contract used by synthesis, CLI, MCP and desktop.
+    /// The same canonical derived contract used by synthesis, CLI, MCP and desktop. Each recorded revision is here
+    /// once, however many versions of the rules analyzed it.
     pub incidents: Vec<Incident>,
+    /// Where the analysis of a revision comes from. A revision that only the current rules analyzed has no entry.
+    pub interpretations: Vec<IncidentInterpretation>,
     /// Original synthesis metadata preserves independent input completeness, clocks and rules per capture.
     pub analyses: Vec<IncidentAnalysisContext<Description>>,
     pub history: History,
@@ -72,6 +78,13 @@ pub struct IncidentReadReport<Incident, Description, History, Role, Catalog> {
     /// this is not a complete measurement of remote CPU/I/O or native source cost.
     pub archive_work: CollectedEvidenceMetrics,
     pub candidate_rows: u32,
+}
+
+impl<Incident, Description, History, Role, Catalog> IncidentReadReport<Incident, Description, History, Role, Catalog> {
+    /// What there is to say about where the shown analysis of a revision comes from.
+    pub fn interpretation(&self, analysis_id: &str, revision_id: &str) -> Option<&IncidentInterpretation> {
+        self.interpretations.iter().find(|shown| shown.analysis_id == analysis_id && shown.revision_id == revision_id)
+    }
 }
 
 pub const MAX_DIAGNOSTIC_ANCESTRY_LINKS: usize = 1024;
@@ -102,6 +115,16 @@ pub enum DiagnosticAncestryTarget<'a> {
     Record(&'a DiagnosticEvidenceRef),
     Capture(&'a DiagnosticCaptureRef),
 }
+
+impl DiagnosticAncestryTarget<'_> {
+    pub fn capture_ref(self) -> DiagnosticCaptureRef {
+        match self {
+            Self::Record(row) => row.capture_ref(),
+            Self::Capture(capture) => capture.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DiagnosticAncestryReference<'a> {
     pub role: DiagnosticAncestryRole,

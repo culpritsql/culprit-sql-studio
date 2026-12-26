@@ -1,21 +1,21 @@
 //! Every field of a snapshot and of its rows, each masked or passed to `public`.
 
 use super::{Snapshot, SnapshotShare};
+use crate::ObservationBody;
 use crate::model::{IndexStat, TableStat};
-use crate::{NativeIndexFacts, NativeTableFacts, ObservationBody};
 use culprit_model::catalog::{ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo};
 use culprit_model::identity::ScanReference;
+use culprit_model::own_facts::ShareOwn;
 use culprit_model::redact::{
     public, redact_catalog_settings, redact_identity, redact_measurement, redact_native_identity,
-    redact_partition_parent, redact_reference, redact_resource_identity, redact_space_usage,
-    redact_table_storage_partitions, sanitize_partition_expiry,
+    redact_partition_parent, redact_reference, redact_space_usage, redact_table_storage_partitions,
+    sanitize_partition_expiry,
 };
 use culprit_model::resources::{CountBaseline, OperationalCounter, SizeBaseline};
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::sql::redact_expression_for_grammar;
 use culprit_model::workload::{LoggedFailure, QueryFamily};
-use culprit_model::{MissingCapability, ServerInfo, SharedResourceIdentity, hide_secrets};
-use culprit_mssql::catalog::{index_operations::contention::IndexContention, projection::MssqlIndexExt};
+use culprit_model::{MissingCapability, ServerInfo, hide_secrets};
 
 /// Fields an earlier pass masked, because withdrawing one read also records a gap in the coverage fields.
 fn masked<T>(_: T) {}
@@ -124,7 +124,9 @@ impl SnapshotShare<'_> {
         redact_catalog_settings(settings);
 
         public(waits);
-        self.redaction.snapshot_facts(native, grammar);
+        if let Some(own) = native {
+            own.share(grammar);
+        }
         for QueryFamily { key, sample, variants, executions, total_time_ms, cached_bytes, query_ids } in query_families
         {
             public((key, variants, executions, total_time_ms, cached_bytes, query_ids));
@@ -167,6 +169,9 @@ impl SnapshotShare<'_> {
             | ObservationBody::CounterSet(_)
             | ObservationBody::CatalogCounters(_)
             | ObservationBody::StatementCounters(_)
+            | ObservationBody::StatementCounterBlock(_)
+            | ObservationBody::StatementPopulation(_)
+            | ObservationBody::ShownStatements(_)
             | ObservationBody::RuntimeDistribution(_)
             | ObservationBody::DiagnosticRevision(_)
             | ObservationBody::DeclaredSample(_) => {}
@@ -176,12 +181,6 @@ impl SnapshotShare<'_> {
     fn reference(&self, reference: Option<&mut ScanReference>) {
         if let Some(reference) = reference {
             redact_reference(reference);
-        }
-    }
-
-    fn resource_owner(&self, owner: Option<&mut SharedResourceIdentity>) {
-        if let Some(owner) = owner {
-            redact_resource_identity(owner);
         }
     }
 
@@ -298,44 +297,15 @@ impl SnapshotShare<'_> {
             // Only facts recomputed from the original tables survive, never a stored `partition_expiry`.
             redact_table_storage_partitions(storage, grammar);
         }
-        // Names, settings and counts, so nothing of the customer's data. A new engine has to be judged here.
-        match native {
-            None | Some(NativeTableFacts::Mssql(_) | NativeTableFacts::Postgres(_) | NativeTableFacts::Yugabyte(_)) => {
-            }
+        if let Some(own) = native {
+            own.share(grammar);
         }
     }
 
     fn index(&mut self, index: &mut IndexStat) {
         let IndexStat { base, native } = index;
-        // Settings, counts and column names, so nothing of the customer's data. A new engine has to be judged here.
-        let contention = match native {
-            None | Some(NativeIndexFacts::Yugabyte(_)) => None,
-            Some(NativeIndexFacts::Mssql(facts)) => {
-                let MssqlIndexExt { columnstore, configuration, contention } = &mut **facts;
-                public((columnstore, configuration));
-                contention.as_mut()
-            }
-        };
-        if let Some(contention) = contention {
-            let IndexContention {
-                source_owner,
-                reset,
-                row_lock_waits,
-                row_lock_wait_ms,
-                page_lock_waits,
-                page_lock_wait_ms,
-                page_latch_waits,
-                page_latch_wait_ms,
-                lock_escalations,
-                lock_escalation_attempts,
-                leaf_inserts,
-                sequential_key,
-                optimize_for_sequential_key,
-            } = contention;
-            public((reset, row_lock_waits, row_lock_wait_ms, page_lock_waits, page_lock_wait_ms, page_latch_waits));
-            public((page_latch_wait_ms, lock_escalations, lock_escalation_attempts, leaf_inserts, sequential_key));
-            public(optimize_for_sequential_key);
-            self.resource_owner(source_owner.as_mut());
+        if let Some(own) = native {
+            own.share(self.profile.grammar());
         }
         culprit_check_kit::index_filter::redact_index_stat(
             base,

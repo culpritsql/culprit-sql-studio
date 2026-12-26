@@ -3,9 +3,12 @@ use culprit_core::telemetry::*;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeActivityIdentity,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
-    plan::{DefinitionPayload, digest},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
-use culprit_protocol::{DiagnosticEvidenceRef, SessionStatementContext, SourcePartition, activity::ActivityCounters};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, SessionStatementContext, SourcePartition,
+    activity::{ActivityCounters, PreviousRequest},
+};
 
 struct Original {
     read: ActivityCensusRead,
@@ -92,7 +95,7 @@ fn exact_original_receipts_preserve_their_own_context_but_reject_same_key_substi
     for field in ["manifest", "capture", "ordinal", "payload"] {
         let mut substituted = original.reference.clone();
         match field {
-            "manifest" => substituted.manifest_sha256 = digest(b"another manifest"),
+            "manifest" => substituted.manifest_sha256 = digest(b"another manifest").into(),
             "capture" => {
                 let mut capture = original.reference.capture.clone();
                 capture.observation_id = "another-capture".into();
@@ -112,7 +115,7 @@ fn exact_original_receipts_preserve_their_own_context_but_reject_same_key_substi
                 substituted.validate_canonical_record(frame.source(), &exported.record).unwrap();
             }
             "ordinal" => substituted.row_ordinal = 1,
-            _ => substituted.payload_sha256 = digest(b"another payload"),
+            _ => substituted.payload_sha256 = digest(b"another payload").into(),
         }
         assert!(substituted.is_valid(), "{field}: the foreign receipt is structurally valid");
         assert!(referenced_participant(&frame, &substituted).is_err(), "{field}");
@@ -132,6 +135,32 @@ fn a_known_negative_original_is_raw_context_without_current_statement_or_graph_a
         graph_participant(&frame, &original.read.observations[0].key, Some(SessionStatementContext::CurrentRequest))
             .is_err()
     );
+}
+
+#[test]
+fn an_idle_session_shows_its_last_statement_beside_the_current_one_it_doesnt_have() {
+    let original = Original::new(false);
+    let mut row = original.read.observations[0].clone();
+    row.key.request = None;
+    row.request_counters = None;
+    row.idle = true;
+    row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let text = DefinitionPayload::from_redacted_text("UPDATE orders SET total = ?".into());
+    row.previous = Some(PreviousRequest::Statement { text });
+    let shown = |authority| {
+        crate::presentation::local_capture::participant_with_authority(
+            &row,
+            "2026-11-13T10:00:00Z",
+            Some(&row.statement),
+            authority,
+            None,
+        )
+    };
+    let value = shown(true);
+    assert!(value["statement"].is_null());
+    assert_eq!(value["previous"]["context"], "previous-statement");
+    assert_eq!(value["previous"]["statement"]["preview"], "UPDATE orders SET total = ?");
+    assert!(shown(false).get("previous").is_none(), "another session can have the same number");
 }
 
 #[test]

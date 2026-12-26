@@ -143,6 +143,10 @@ struct Policy {
     calls: Arc<AtomicUsize>,
 }
 impl Check for Policy {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse(self.id).unwrap(),
@@ -960,7 +964,9 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
 #[test]
 fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
     let mut s = snapshot();
-    crate::check_analysis::record(&mut s, "settings", SourceState::Collected, None);
+    for source in ["settings", "advice settings"] {
+        crate::check_analysis::record(&mut s, source, SourceState::Collected, None);
+    }
     assert!(matches!(
         {
             let snapshot: &culprit_core::SnapshotDraft = &s;
@@ -1193,6 +1199,7 @@ fn a_finding_keeps_its_id_in_a_loose_file_and_in_a_saved_report() {
 fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
     for check in ["jit-overhead", "log-volume"] {
         let mut s = snapshot();
+        crate::check_analysis::record(&mut s, "query costs", SourceState::Collected, None);
         let w = s.workload.as_mut().unwrap();
         w.queries.truncate(1);
         let q = &mut w.queries[0];

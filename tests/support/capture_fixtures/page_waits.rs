@@ -33,7 +33,7 @@ use culprit_protocol::{
 pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (mut manifest, _) = fixture();
-    let source_id = culprit_core::source_id::PAGE_WAIT_TARGETS;
+    let source_id = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id;
     manifest.source.source = source_id.into();
     let first = observation("61", "5:1:42", WaitResourceKind::MemoryPage, 42);
     let mut io = observation("62", "5:1:55", WaitResourceKind::PageIo, 55);
@@ -149,7 +149,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         member: Some(resource.clone()),
         epoch: Some("native-tempdb-process-epoch".into()),
     };
-    let mut first = observation("81", "2:1:42", WaitResourceKind::MemoryPage, 42);
+    let mut first = observation("81", "2:1:1", WaitResourceKind::MemoryPage, 1);
     first.request.statement_identity = first.statement_identity.clone();
     first.observed_address.as_mut().unwrap().database_id = 2;
     let scope = PageTargetScope::SharedResource {
@@ -184,14 +184,18 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
     let mut source = manifest.source;
     source.target = CollectionTarget::Shared(resource);
     source.partition = partition;
-    source.source = culprit_core::source_id::PAGE_WAIT_TARGETS.into();
+    source.source = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 1,
-            sources: vec![StateSourceCoverage::observed(culprit_core::source_id::PAGE_WAIT_TARGETS.into(), 1, false)],
+            sources: vec![StateSourceCoverage::observed(
+                culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
+                1,
+                false,
+            )],
         },
         culprit_core::facts::MssqlFact::PageWaitTargetsScope { database_writable: None, original_activity: None },
     );
@@ -205,7 +209,8 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         unreachable!()
     };
     snapshot.records = 0;
-    snapshot.sources[0] = StateSourceCoverage::observed(culprit_core::source_id::PAGE_WAIT_TARGETS.into(), 0, false);
+    snapshot.sources[0] =
+        StateSourceCoverage::observed(culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(), 0, false);
     let mut unavailable = empty.clone();
     let SourceObservation::Snapshot {
         snapshot,
@@ -216,7 +221,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         unreachable!()
     };
     snapshot.sources[0] = StateSourceCoverage::unavailable(
-        culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         culprit_model::ErrorCode::PermissionDenied,
         None,
     );
@@ -279,6 +284,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         culprit_core::facts::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
                 focus,
+                waiters: None,
                 observed_from: snapshot.observed_from.clone(),
                 observed_until: snapshot.observed_until.clone(),
                 source: FocusSourceState::Matched,
@@ -545,12 +551,13 @@ fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) 
         resources: None,
     });
     PageWaitObservation {
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         index_operations: None,
         observed_from: "2020-01-01T12:00:00.250000000Z".into(),
         observed_until: "2020-01-01T12:00:00.750000000Z".into(),
         request,
         task_wait: None,
+        read_once: None,
         before_check: Some(PageWaitRecheck {
             observed_at: "2020-01-01T12:00:00.300000000Z".into(),
             request: PageWaitRequestState::SameStatement,

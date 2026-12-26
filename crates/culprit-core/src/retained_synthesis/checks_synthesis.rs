@@ -6,8 +6,11 @@ use crate::retained_synthesis::RetainedAccess;
 use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, Engine, error::Error, finding::SubjectKind, locate_error};
-use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
+use culprit_model::{Result, Roster, error_detail::DeliveryProblem, ledger::EarlierPages};
+use culprit_protocol::{
+    blocking::SeenWaits,
+    derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription, participants::DerivedWhen},
+};
 
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
@@ -35,17 +38,39 @@ use crate::retained_synthesis::{
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
 use culprit_protocol::{
-    EvaluationSink, IncidentDatabaseSelector, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
-    synthesis_output_budget::OutputBudget,
+    EvaluationSink, IncidentDatabaseSelector, ProjectedEvidence, ProjectedFindings, ReplayOrigin, ReplaySource,
+    SynthesisProjection,
 };
-#[cfg(test)]
-mod incident_queries;
 mod incidents;
 pub mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
 // Revision 31 explains a page wait from the poll that recorded it, also when no follow-up could look at it.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-31");
+// Revision 34 publishes why no check looked for findings in a capture.
+// Revision 33 takes the statement of a repeated Query Store failure from the newest capture of its hour that has it.
+// Revision 35 puts everybody who took part into one case and decides once what is known about the responsible statement.
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-35");
+
+/// What is still known of earlier analyses. Only a collector keeps it.
+#[derive(Clone, Copy, Default)]
+pub struct EarlierAnalyses<'a> {
+    /// What was read of the hours before the primary, or `None` where nobody keeps it.
+    pub hours: Option<&'a EarlierPages>,
+    pub answers: Option<&'a EarlierAnswers>,
+    /// The short waits that the polls of the primary's hours saw.
+    pub polls: &'a [SeenWaits],
+}
+
+/// The last answers about the incidents of the primary. Somebody who repeats an analysis elsewhere gets the same result with
+/// the answer that it names as its earlier one.
+#[derive(Clone, Debug, Default)]
+pub struct EarlierAnswers {
+    pub kept: Vec<DerivedIncident>,
+    /// The incidents that had one, for which there was no room.
+    pub not_kept: Vec<String>,
+    /// Those of other incidents of the same database or server, if one of the primary's can need them.
+    pub others: Vec<DerivedIncident>,
+}
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,
@@ -76,18 +101,23 @@ impl ChecksSynthesizer {
             option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
         )
     }
+    /// Whether the rules that this build ships made the analysis.
+    pub fn analyzed(description: &culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription) -> bool {
+        description.rules_version == BUILTIN_RULES_VERSION && description.analyzer == Self::builtin_analyzer()
+    }
     /// The replay service selects the ordered original proofs. Complete the cross-record authority
     /// checks before consulting the roster, running any check or returning a native projection.
     pub fn prepare<'a>(
         &'a self,
         selection: SelectedOriginals<'a, TelemetryRecord>,
         roster: &'a Roster,
+        earlier: EarlierAnalyses<'a>,
     ) -> Result<NativeReplay<'a>> {
         let primary = selection.primary();
         let originals = selection.all();
         let revisions = if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
             let revisions = super::incident_history::retained(primary)?;
-            Some(incidents::Batch::prepare(revisions, originals)?)
+            Some(incidents::Batch::prepare(revisions, originals, earlier.answers)?)
         } else {
             None
         };
@@ -100,7 +130,13 @@ impl ChecksSynthesizer {
         let context = CatalogContext::project_selection(catalog.selection, &engine.id(), projection)?;
         let (standalone_catalog, catalogs) = match role {
             culprit_protocol::synthesis_catalog::CatalogRole::Primary => {
-                let report = collected_evidence::catalog_findings::analyze_selected(primary, context, builder, engine)?;
+                let report = collected_evidence::catalog_findings::analyze_selected(
+                    primary,
+                    context,
+                    earlier.hours,
+                    builder,
+                    engine,
+                )?;
                 (Some(Box::new(report)), CatalogContext::default())
             }
             culprit_protocol::synthesis_catalog::CatalogRole::Companion => (None, context),
@@ -122,6 +158,8 @@ impl ChecksSynthesizer {
             catalogs,
             changes,
             change_issues: settings.issues,
+            earlier_hours: earlier.hours,
+            polls: earlier.polls,
         })
     }
 }
@@ -150,11 +188,11 @@ pub struct NativeReplay<'a> {
     catalogs: CatalogContext,
     changes: ChangePlan<'a, TelemetryRecord, crate::JobExecutionIdentity>,
     change_issues: Vec<DerivedContextIssue>,
+    earlier_hours: Option<&'a EarlierPages>,
+    polls: &'a [SeenWaits],
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
-    type Session = SessionNativeContext;
-    type Cached = culprit_mssql::plan_cache::runtime::CachedStatementContext;
     type Finding = crate::Finding;
     type JobIdentity = crate::JobExecutionIdentity;
 
@@ -176,11 +214,11 @@ impl SynthesisProjection for NativeReplay<'_> {
     fn project(
         self,
         description: &DerivedDiagnosisDescription,
-        budget: &mut OutputBudget,
         evaluations: &mut dyn EvaluationSink,
     ) -> Result<ProjectedEvidence<Self>> {
         let incidents =
-            self.revisions.as_ref().map(|batch| incidents::project(&self, batch, description, budget)).transpose()?;
+            self.revisions.as_ref().map(|batch| incidents::project(&self, batch, description)).transpose()?;
+        let (incidents, refused) = incidents.unzip();
         let Self {
             selection,
             revisions: _,
@@ -191,15 +229,30 @@ impl SynthesisProjection for NativeReplay<'_> {
             catalogs,
             changes,
             change_issues: _,
+            earlier_hours,
+            polls,
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
         let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-        let rows = FindingRows::new(description, database, engine.owner().spec(), budget);
-        let mut context = FindingContext { pipeline: builder, engine, rows, evaluations, evaluated: false };
+        let rows = FindingRows::new(description, database, engine.owner().spec());
+        let mut context = FindingContext {
+            pipeline: builder,
+            engine,
+            rows,
+            looked_at: DerivedWhen::measured(&description.observed_from, &description.observed_until)
+                .ok_or_else(invalid)?,
+            evaluations,
+            evaluated: false,
+            earlier: earlier_hours,
+            hours: Vec::new(),
+            read: collected_evidence::own::read_of(primary)?,
+            server: collected_evidence::own::server_of(primary.source())?,
+            seen: Vec::new(),
+        };
         let meaning = declared_meaning(primary.source())?;
         if primary.source().query_history().is_some() {
-            queries::findings(&selection, &catalogs, &mut context)?;
+            queries::findings(&selection, &catalogs, polls, &mut context)?;
         } else if statement_counters::supports(primary) {
             statement_counters::project(primary, originals, &catalogs, &mut context)?;
         } else if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some())
@@ -210,9 +263,16 @@ impl SynthesisProjection for NativeReplay<'_> {
         } else if let Some(projection) = primary_settings {
             settings::findings(*projection, &mut context)?;
         }
-        let findings = context.evaluated.then(|| context.rows.finish());
-        let changes = changes.project(description, engine.owner().grammar(), budget)?;
-        Ok(ProjectedEvidence { incidents, findings, changes })
+        let FindingContext { rows, evaluated, hours, .. } = context;
+        let findings = if evaluated {
+            let mut findings = rows.finish();
+            culprit_checks::rank_by(&mut findings, |row| &row.finding);
+            ProjectedFindings::Evaluated(findings)
+        } else {
+            collected_evidence::own::without_findings(primary.source())
+        };
+        let changes = changes.project(description, engine.owner().grammar())?;
+        Ok(ProjectedEvidence { incidents, findings, changes, hours, refused: refused.unwrap_or_default() })
     }
 }
 

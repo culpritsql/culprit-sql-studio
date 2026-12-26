@@ -2,8 +2,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Counter, DatabaseIdentity, ErrorCode, NativeQueryIdentity, ObservationWindow, Result, StateSourceCoverage,
-    UtcInstant,
+    Counter, DatabaseIdentity, ErrorCode, NativeQueryIdentity, ObservationWindow, Result, SourceFailure,
+    StateSourceCoverage, UtcInstant,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -71,8 +71,12 @@ impl Default for StatementOutcomeRead {
 }
 
 impl StatementOutcomeRead {
-    pub fn unavailable(code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
-        Self { context: None, source: StateSourceCoverage::unavailable(SUMMARY.into(), code, stopped), points: vec![] }
+    pub fn unavailable(failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
+        Self {
+            context: None,
+            source: StateSourceCoverage::unavailable(SUMMARY.into(), failure, stopped),
+            points: vec![],
+        }
     }
 
     pub fn new(database: DatabaseIdentity, points: Vec<DigestPoint>) -> Result<Self> {

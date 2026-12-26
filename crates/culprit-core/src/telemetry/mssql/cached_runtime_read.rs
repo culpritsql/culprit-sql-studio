@@ -1,6 +1,6 @@
 //! Bind the closed observation and tagged dataset to the native cache authority.
 use super::{CollectionDescription, SnapshotDataset};
-use crate::telemetry::{NativeDataset, SourceObservation, TelemetryRecord};
+use crate::telemetry::{NativeDataset, TelemetryRecord};
 use culprit_mssql::plan_cache::runtime::{
     CachedStatementRuntime,
     read::{RuntimeSample, StatementRecord, StatementSnapshot, StatementSource},
@@ -41,11 +41,7 @@ impl StatementSource for CollectionDescription {
     }
 
     fn plain_cache_header(&self) -> bool {
-        matches!(
-            self.observation,
-            SourceObservation::Snapshot { header: None, scope: None, .. }
-                | SourceObservation::PagedSnapshot { header: None, scope: None, .. }
-        )
+        self.observation.is_plain_state()
     }
 
     fn cache_read(&self) -> Option<CacheRead> {

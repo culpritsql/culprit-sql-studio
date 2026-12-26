@@ -24,13 +24,16 @@ struct QueryTouch<'a> {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(SharedCheck::ScanHeavy, Category::Indexes, &[Requirement::Tables(TableMeasure::Scans)], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.scan_heavy.info.title"),
-                description: culprit_model::t!("check.scan_heavy.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        SharedCheck::ScanHeavy,
+        Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
+        &[Requirement::Tables(TableMeasure::Scans)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.scan_heavy.info.title"),
+            description: culprit_model::t!("check.scan_heavy.info.description"),
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::ScanHeavy);
@@ -120,9 +123,8 @@ fn examined_reads_whole(profile: &culprit_model::Profile, touch: QueryTouch<'_>,
     if examined < table_rows * 0.1 {
         return Some(false);
     }
-    (examined >= table_rows * 0.5
-        && culprit_model::sql::tables_in_for_grammar(&touch.query.text, profile.grammar()).len() == 1)
-        .then_some(true)
+    let names_one_table = |text| culprit_model::sql::tables_in_for_grammar(text, profile.grammar()).len() == 1;
+    (examined >= table_rows * 0.5 && touch.query.whole_text().is_some_and(names_one_table)).then_some(true)
 }
 
 /// The sentence for statements with no WHERE that read the table in full: on purpose, and nothing an index on a
@@ -227,9 +229,10 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             })
             .peekable();
         let named = touching.peek().is_some();
-        let (whole, scanning): (Vec<_>, Vec<_>) = touching
+        let (scanning, unfiltered): (Vec<_>, Vec<_>) = touching
             .filter(|touch| reading_in_full(touch, grammar))
-            .partition(|touch| !culprit_model::sql::code_for_grammar(&touch.query.text, grammar).has("where"));
+            .partition(|touch| culprit_model::sql::code_for_grammar(&touch.query.text, grammar).has("where"));
+        let whole: Vec<_> = unfiltered.into_iter().filter(|touch| touch.query.whole_text().is_some()).collect();
         let table_rows = t.rows.unwrap_or(0.0);
         let (by_plan, rest): (Vec<_>, Vec<_>) =
             scanning.iter().copied().partition(|touch| touch.access == TableAccess::PlanScan);

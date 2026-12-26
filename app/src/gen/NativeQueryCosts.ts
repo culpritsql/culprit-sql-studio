@@ -6,4 +6,4 @@ import type { DocdbStatementMetrics } from "./DocdbStatementMetrics";
 /**
  * What only one engine measures about a statement's runs.
  */
-export type NativeQueryCosts = { "engine": "clickhouse", "facts": ClickHouseQueryResources } | { "engine": "mssql", "facts": CompileHistory } | { "engine": "yugabyte", "facts": DocdbStatementMetrics };
+export type NativeQueryCosts = { "engine": "mssql", "facts": CompileHistory } | { "engine": "yugabyte", "facts": DocdbStatementMetrics } | { "engine": "clickhouse", "facts": ClickHouseQueryResources };

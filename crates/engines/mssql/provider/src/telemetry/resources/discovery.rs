@@ -10,5 +10,5 @@ pub(crate) async fn discover_resources(
     budget.validate()?;
     let mut reader = Session::collection(pool, budget.clone())?;
     let result = discover(&mut reader, kind).await;
-    reader.finish(result).await
+    reader.finish_located(result, StoppedRead::ended()).await
 }

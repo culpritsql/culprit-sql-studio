@@ -31,8 +31,7 @@ fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_lim
     assert_eq!(native(&mut row).statement.recompile_on_execution(), Some(true));
     let case = repeated_recompile(native(&mut row)).unwrap();
     assert_eq!(case.total_milliseconds, 12_000.0);
-    assert_eq!(case.statement, "SELECT id FROM dbo.orders WHERE customer_id = ? …");
-    assert!(!case.statement.contains("OPTION"));
+    assert_eq!(case.statement, "SELECT id FROM dbo.orders WHERE customer_id = ? OPTION (RECOMPILE)");
     assert!(!case.statement.contains("91234"));
     let source = SourceOutcome {
         source: culprit_model::SourceId::parse(row.source.as_ref()).unwrap(),
@@ -44,10 +43,9 @@ fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_lim
         report.entries[0].title,
         culprit_model::t!(
             "view.compilation.entry.recompile_title",
-            statement = "SELECT id FROM dbo.orders WHERE customer_id = ? …"
+            statement = "SELECT id FROM dbo.orders WHERE customer_id = ? OPTION (RECOMPILE)"
         )
     );
-    assert!(!report.entries[0].title.contains("OPTION"));
     assert!(report.entries[0].explanation.contains(&culprit_model::format::duration(12_000.0)));
     assert!(report.entries[0].investigation.contains("keep the hint if"));
     assert!(report.limitations.iter().any(|text| text.as_str() == culprit_model::t!("view.compilation.limit.policy")));

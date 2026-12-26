@@ -1,14 +1,10 @@
 //! Some native conditions need the rest of their capture to qualify an individual row.
 use super::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, ProviderIncidentSource,
-    Result, TelemetryRecord,
+    ByRow, CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, Result,
+    TelemetryRecord, shared_extent,
 };
-use crate::telemetry::ActivityEvidence;
-use culprit_clickhouse_knowledge::evidence::ClickHouseInsertFailures;
-use culprit_model::NativeActivityIdentity;
-use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
-use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
-use culprit_postgres_knowledge::retention::cleanup::CleanupRoster;
+use crate::facts::EngineFact;
+use culprit_check_kit::incident_limit::Extent;
 use culprit_protocol::DiagnosticOriginals;
 use std::collections::BTreeSet;
 
@@ -21,9 +17,10 @@ pub(in crate::telemetry) struct OriginalCaptureClassifier<'a> {
 enum CaptureContext<'a> {
     IndependentRows,
     NativeFailures(crate::facts::NativeFailureRead<'a>),
-    Cleanup(Option<CleanupRoster<'a>>),
-    AsyncInserts(Option<ClickHouseInsertFailures>),
-    TemporaryAllocations(BTreeSet<NativeActivityIdentity>),
+    /// What only all rows together show.
+    OfAllRows(ByRow<'a>),
+    /// The source and the key of the rows that show nothing by themselves.
+    LeftOut(BTreeSet<(&'a str, &'a str)>),
 }
 
 impl<'a> OriginalCaptureClassifier<'a> {
@@ -43,57 +40,45 @@ impl<'a> OriginalCaptureClassifier<'a> {
         originals: &DiagnosticOriginals<'a, TelemetryRecord>,
     ) -> Result<Self> {
         let source = originals.source();
-        let rows = originals.rows();
+        let records: Vec<_> = originals.rows().iter().map(|row| row.record).collect();
         let context = match kind {
-            DiagnosticSourceKind::Provider(ProviderIncidentSource::Postgres(PostgresIncidentFamily::Cleanup)) => {
-                CaptureContext::Cleanup(
-                    source
-                        .cleanup_capture()
-                        .and_then(|capture| capture.qualify(rows.iter().map(|row| row.record.cleanup_row()))),
-                )
-            }
-            DiagnosticSourceKind::ClickHouseOperational => {
-                CaptureContext::AsyncInserts(culprit_clickhouse_knowledge::health::original::repeated_insert_context(
-                    &source.source,
-                    rows.iter().filter_map(|row| row.record.clickhouse_observation()),
-                ))
-            }
-            DiagnosticSourceKind::TaskSpace => {
-                CaptureContext::TemporaryAllocations(ActivityEvidence::observed_session_generation_refusals_for_engine(
-                    rows.iter().filter_map(|row| row.record.operational()?.body.task_allocation()?.request.as_ref()),
-                    &source.target.engine(),
-                )?)
-            }
+            DiagnosticSourceKind::Provider(family) => match family.incidents_of_all(source, &records) {
+                Some(incidents) => CaptureContext::OfAllRows(incidents),
+                None => return Self::single(kind, source),
+            },
+            DiagnosticSourceKind::Engine(family) => CaptureContext::LeftOut(family.left_out(source, &records)?),
             _ => return Self::single(kind, source),
         };
         Ok(Self { kind, source, context })
     }
 
+    /// How far a trouble goes in all rows of the read that show it.
+    pub(in crate::telemetry) fn extent(&self, rows: &[&TelemetryRecord]) -> Extent {
+        rows.iter().filter_map(|row| row.operational()).fold(Extent::default(), |all, row| {
+            all.and(
+                shared_extent(self.source, row).unwrap_or_else(|| {
+                    row.body.engine_fact().map_or_else(Extent::default, EngineFact::incident_extent)
+                }),
+            )
+        })
+    }
+
     pub(in crate::telemetry) fn condition(&self, row: &TelemetryRecord) -> Option<DiagnosticOriginalCondition> {
         match &self.context {
             CaptureContext::NativeFailures(read) => return read.incident(row),
-            CaptureContext::Cleanup(roster) => {
-                let pin = roster.as_ref()?.pin(row.cleanup_row()?)?;
-                return Some(DiagnosticOriginalCondition::Provider {
-                    incident: ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon {
-                        pin: Box::new(pin),
-                    }),
-                });
+            CaptureContext::OfAllRows(incidents) => {
+                let row = row.operational()?;
+                let incident =
+                    ProviderIncident::Engine(incidents.get(&(row.source.as_str(), row.key.as_str()))?.clone());
+                return Some(DiagnosticOriginalCondition::Provider { incident });
             }
-            CaptureContext::AsyncInserts(Some(failures))
-                if row.clickhouse_observation().is_some_and(|p| failures.is_represented(p)) =>
+            CaptureContext::LeftOut(rows)
+                if row.operational().is_some_and(|row| rows.contains(&(row.source.as_str(), row.key.as_str()))) =>
             {
                 return None;
             }
-            _ => {}
+            CaptureContext::LeftOut(_) | CaptureContext::IndependentRows => {}
         }
-        let condition = DiagnosticOriginalCondition::from_qualified_record(self.kind, self.source, row)?;
-        if let (CaptureContext::TemporaryAllocations(refused), DiagnosticOriginalCondition::Mssql(native)) =
-            (&self.context, &condition)
-            && native.temporary_allocation_session().is_some_and(|session| refused.contains(session))
-        {
-            return None;
-        }
-        Some(condition)
+        DiagnosticOriginalCondition::from_qualified_record(self.kind, self.source, row)
     }
 }

@@ -18,6 +18,7 @@ pub enum Identity {
     CatalogDatabase(Box<DatabaseAcquisition>),
     Instance(instance::Context),
     Pool(pool::Context),
+    PoolServed(Box<pool::ServedPool>),
     PoolCurrent(Box<pool::CurrentContext>),
     PoolNative(Box<pool::native::Context>),
 }
@@ -29,6 +30,7 @@ impl Identity {
             Self::CatalogDatabase(owner) => owner.target(),
             Self::Instance(context) => CollectionTarget::Shared(context.identity.clone()),
             Self::Pool(context) => CollectionTarget::Shared(context.identity.clone()),
+            Self::PoolServed(pool) => pool.target(),
             Self::PoolCurrent(context) => CollectionTarget::Shared(context.point.pool.clone()),
             Self::PoolNative(context) => CollectionTarget::Shared(context.current.point.pool.clone()),
         }
@@ -41,16 +43,18 @@ impl Identity {
                 member: Some(context.identity.clone()),
                 epoch: Some(context.capture_epoch()?),
             },
-            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
-                SourcePartition::Target
-            }
+            Self::PoolServed(pool) => pool.partition(),
+            Self::PoolNative(context) => context.partition(),
+            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) => SourcePartition::Target,
         })
     }
     pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {
         let (from, writable) = match self {
             Self::LocalDatabase(owner) => (owner.activity.at.as_str(), owner.activity.writable),
             Self::Database { .. } => (from, Some(true)),
-            Self::Instance(_) | Self::Pool(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => (from, None),
+            Self::Instance(_) | Self::Pool(_) | Self::PoolServed(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
+                (from, None)
+            }
             Self::CatalogDatabase(_) => return Err(CollectionStop::SourceChanged.error()),
         };
         let context = NativeReadContext {
@@ -69,7 +73,7 @@ impl Identity {
                 crate::resources::reads::instance_admission::admit_instance_resources(reader).await
             }
             Self::Database { .. } => crate::resources::reads::admission::admit_resources(reader).await,
-            Self::Pool(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
+            Self::Pool(_) | Self::PoolServed(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
                 crate::resources::reads::admission::admit_pool_resources(reader).await
             }
             Self::Instance(_) => return Ok(()),
@@ -135,6 +139,7 @@ impl Identity {
                 Ok(Self::CatalogDatabase(Box::new(original.recheck(reader, host, port).await?)))
             }
             Self::PoolCurrent(original) => Ok(Self::PoolCurrent(Box::new(original.recheck(reader).await?))),
+            Self::PoolServed(original) => Ok(Self::PoolServed(Box::new(original.recheck(reader).await?))),
             Self::PoolNative(original) => Ok(Self::PoolNative(Box::new(original.recheck(reader).await?))),
             Self::Database { .. } => {
                 let (database, physical) = profile::identity(reader, host, port).await?;
@@ -214,6 +219,7 @@ impl DatabaseAuthority {
 }
 
 fn require_local_database(context: &local_source::Context) -> Result<()> {
+    context.require_server()?;
     if !matches!(context.source_instance(), Some(member) if member.kind == SharedResourceKind::Instance) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
@@ -262,7 +268,7 @@ pub async fn read_detail<R: SqlServerSession>(
         }
         CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool => {
             profile::ensure_supported(reader).await?;
-            Identity::Pool(pool::identity(reader).await?.0.pool.ok_or_else(|| CollectionStop::SourceChanged.error())?)
+            Identity::PoolServed(Box::new(pool::ServedPool::read(reader).await?))
         }
         _ => return Err(invalid_data()),
     };
@@ -271,3 +277,6 @@ pub async fn read_detail<R: SqlServerSession>(
     }
     Ok(SubjectRead { identity, configured_log_rates })
 }
+
+#[cfg(test)]
+mod tests;

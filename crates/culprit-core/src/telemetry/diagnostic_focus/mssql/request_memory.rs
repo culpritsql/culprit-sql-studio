@@ -3,7 +3,8 @@ use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
     DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
-use crate::telemetry::ActivityRequestMemoryFocusResult;
+use crate::telemetry::{ActivityRequestMemoryFocusResult, EngineDiagnosis};
+use culprit_mssql::own_focus;
 use culprit_mssql::request_work::memory::{MAX_REQUEST_MEMORY_OBSERVATIONS, receipts::GrantReceipts};
 
 impl CollectionDescription {
@@ -50,9 +51,12 @@ pub fn analyze_diagnostic_memory(
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let (result, receipts) = source.request_memory_input(input, rows)?;
-    checkpoint.apply(
+    let update = checkpoint.apply(
         [&result.focus.parent],
-        |before| before.analysis.needs_work() && before.matches_request_memory_focus(&result.focus),
-        |before| result.grant_analysis(receipts.as_ref(), &before.latest),
-    )
+        |before| {
+            before.analysis.needs_work() && before.is_valid() && own_focus::asks_about_memory(before, &result.focus)
+        },
+        |before| Ok(result.memory_analysis(input, receipts.as_ref(), &before.latest)?.map(EngineDiagnosis::from)),
+    )?;
+    super::super::blocking::with_texts_remembered(update, result.read(input).as_ref())
 }

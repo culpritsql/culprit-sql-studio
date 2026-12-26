@@ -91,12 +91,17 @@ where
         }
         match (report, self, point) {
             (
-                Report::PageWait { blocking_contexts, .. },
+                Report::PageWait { blocking_contexts, after_wait, .. },
                 Self::FocusedPageWaitScope { result },
                 Self::PageWait(page),
-            ) => (signal.identifies_page_wait(&result.focus) && result.accepts_observation(page)).then_some(
-                ReportObservation::Page(PageEvidence::Wait { page, participant: request, contexts: blocking_contexts }),
-            ),
+            ) => (signal.identifies_page_wait(&result.focus)
+                && result.accepts_observation(page)
+                && (!after_wait || page.came_after_wait()))
+            .then_some(ReportObservation::Page(PageEvidence::Wait {
+                page,
+                participant: request,
+                contexts: blocking_contexts,
+            })),
             (Report::PageWaitWriters { blocking_contexts, .. }, _, _) => {
                 let PageFollowup::Writers { focus, .. } = self.page_followup(context, Some(point))? else {
                     return None;

@@ -177,19 +177,19 @@ pub fn page_task_holder_fixture(case: PageTaskHolderCase) -> PageTaskHolderFixtu
         after_task: (case != PageTaskHolderCase::PermissionUnavailable).then_some(after_task),
         after,
     };
-    let mut coverage = StateSourceCoverage::observed(culprit_core::source_id::PAGE_WAIT_TARGETS.into(), 1, false);
+    let mut coverage =
+        StateSourceCoverage::observed(culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(), 1, false);
     match case {
         PageTaskHolderCase::PermissionUnavailable | PageTaskHolderCase::SqlUnavailable => {
             coverage.error_code = Some(culprit_model::ErrorCode::PermissionDenied);
             coverage.stopped = Some(CollectionStop::SourceUnavailable);
         }
-        PageTaskHolderCase::OversizedSql => coverage.stopped = Some(CollectionStop::ByteLimit),
         _ => {}
     }
     let source = CollectionDescription {
         target: original.page_source.target.clone(),
         partition: original.page_source.partition.clone(),
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {

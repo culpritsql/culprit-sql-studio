@@ -1,23 +1,21 @@
-//! Optional native questions wait for sealed evidence that is absent or that the archive lost. They never repair it or
-//! acknowledge it, and a damaged local file still stops the run.
+//! Optional native questions wait for sealed evidence that is absent, damaged or lost by the archive. They never repair it
+//! or acknowledge it.
 
 use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachable};
-use crate::collector::diagnostics::resolve_evidence;
-use crate::collector::outbox::Outbox;
+use crate::collector::diagnostics::{ArchiveWait, resolve_evidence};
+use crate::collector::outbox::{Outbox, is_missing};
 use culprit_core::telemetry::*;
-use culprit_model::error_detail::OutboxProblem;
-use culprit_model::{Error, ErrorDetail, Result};
+use culprit_model::{Error, Result};
 use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
-use tokio_util::sync::CancellationToken;
 
 pub(super) async fn resolve_optional_evidence(
     outbox: &mut Outbox,
     connection: &str,
     reference: &DiagnosticEvidenceRef,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    cancellation: &CancellationToken,
+    wait: &dyn ArchiveWait,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
-    match resolve_evidence(outbox, connection, reference, recovery, cancellation).await {
+    match resolve_evidence(outbox, connection, reference, recovery, wait).await {
         Err(error) if evidence_unavailable(&error) => Ok(None),
         evidence => evidence,
     }
@@ -30,11 +28,11 @@ pub(super) async fn resolve_question(
     connection: &str,
     question: &DiagnosticFocus,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    cancellation: &CancellationToken,
+    wait: &dyn ArchiveWait,
 ) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
     let mut asked_about = None;
     for reference in question.references() {
-        let evidence = resolve_optional_evidence(outbox, connection, reference, recovery, cancellation).await?;
+        let evidence = resolve_optional_evidence(outbox, connection, reference, recovery, wait).await?;
         if evidence.is_none() {
             return Ok(None);
         }
@@ -46,58 +44,72 @@ pub(super) async fn resolve_question(
 }
 
 pub(super) fn evidence_unavailable(error: &Error) -> bool {
-    error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) || unreachable(error) || is_unusable(error)
+    is_missing(error) || unreachable(error) || is_unusable(error)
+}
+
+/// What a question may run on: the provider's own rule, or a cost that a read has shown.
+#[derive(Debug, PartialEq)]
+#[expect(clippy::large_enum_variant, reason = "it is only kept in a box")]
+pub(super) enum Authority<'a> {
+    Builtin(&'a BuiltinRecipeSafety),
+    Measured { receipt: &'a RecipeCostReceipt, source: CollectionDescription, row: ExportedRecord },
+}
+impl Authority<'_> {
+    /// Asks the provider whether it still holds. The evidence isn't read again.
+    pub(super) fn refusal(
+        &self,
+        backend: &dyn crate::collector::fleet::FleetBackend<BuiltinCaptureFiles>,
+        connection: &str,
+    ) -> Result<Option<DiagnosticAnalysisIssue>> {
+        let (holds, refusal) = match self {
+            Self::Builtin(policy) => {
+                (backend.verify_builtin_safety(connection, policy)?, DiagnosticAnalysisIssue::PolicyChanged)
+            }
+            Self::Measured { receipt, source, row } => {
+                (backend.verify_cost(connection, receipt, source, row)?, DiagnosticAnalysisIssue::CostUnqualified)
+            }
+        };
+        Ok((!holds).then_some(refusal))
+    }
 }
 
 /// One outcome owner keeps unconfirmed/missing evidence distinct from an actual verifier refusal.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum ExecutionAdmissionStatus {
-    Verified,
+#[derive(Debug, PartialEq)]
+pub(super) enum ExecutionAdmissionStatus<'a> {
+    Verified(Box<Authority<'a>>),
     EvidenceUnavailable,
     Refused(DiagnosticAnalysisIssue),
 }
 
 /// Resolve native-cost evidence only for measured authority. Built-in safety is revalidated by the selected
 /// trusted source registration, with the same authenticated parent/focus and native capture guards.
-pub(super) async fn verify_execution_admission(
+pub(super) async fn verify_execution_admission<'a>(
     backend: &dyn crate::collector::fleet::FleetBackend<BuiltinCaptureFiles>,
     outbox: &mut Outbox,
     connection: &str,
-    admission: &RecipeExecutionAdmission,
+    admission: &'a RecipeExecutionAdmission,
     recovery: Option<&dyn RecoveryStore<NativeRange>>,
-    cancellation: &CancellationToken,
-) -> Result<ExecutionAdmissionStatus> {
-    if cancellation.is_cancelled() || !admission.is_valid() {
+    wait: &dyn ArchiveWait,
+) -> Result<ExecutionAdmissionStatus<'a>> {
+    if wait.cancellation().is_cancelled() || !admission.is_valid() {
         return Ok(ExecutionAdmissionStatus::EvidenceUnavailable);
     }
-    match admission {
-        RecipeExecutionAdmission::BuiltinSafety { policy, .. } => {
-            backend.verify_builtin_safety(connection, policy).map(|verified| {
-                if verified {
-                    ExecutionAdmissionStatus::Verified
-                } else {
-                    ExecutionAdmissionStatus::Refused(DiagnosticAnalysisIssue::PolicyChanged)
-                }
-            })
-        }
+    let authority = match admission {
+        RecipeExecutionAdmission::BuiltinSafety { policy, .. } => Authority::Builtin(policy),
         RecipeExecutionAdmission::Measured { receipt } => {
-            let Some((source, row)) =
-                resolve_optional_evidence(outbox, connection, &receipt.evidence, recovery, cancellation).await?
-            else {
-                return Ok(ExecutionAdmissionStatus::EvidenceUnavailable);
-            };
-            if cancellation.is_cancelled() {
-                return Ok(ExecutionAdmissionStatus::EvidenceUnavailable);
-            }
-            backend.verify_cost(connection, receipt, &source, &row).map(|verified| {
-                if verified {
-                    ExecutionAdmissionStatus::Verified
-                } else {
-                    ExecutionAdmissionStatus::Refused(DiagnosticAnalysisIssue::CostUnqualified)
+            let evidence = resolve_optional_evidence(outbox, connection, &receipt.evidence, recovery, wait);
+            match evidence.await? {
+                Some((source, row)) if !wait.cancellation().is_cancelled() => {
+                    Authority::Measured { receipt, source, row }
                 }
-            })
+                _ => return Ok(ExecutionAdmissionStatus::EvidenceUnavailable),
+            }
         }
-    }
+    };
+    Ok(match authority.refusal(backend, connection)? {
+        Some(issue) => ExecutionAdmissionStatus::Refused(issue),
+        None => ExecutionAdmissionStatus::Verified(Box::new(authority)),
+    })
 }
 
 #[cfg(test)]
@@ -108,6 +120,7 @@ mod tests {
     use super::*;
     use crate::collector::fleet::investigations::tests::support::Harness;
     use std::sync::atomic::Ordering;
+    use tokio_util::sync::CancellationToken;
     #[tokio::test]
     async fn a_false_builtin_verifier_is_a_policy_refusal_while_measured_cost_refusal_keeps_its_real_meaning() {
         for builtin in [false, true] {

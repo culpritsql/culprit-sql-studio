@@ -54,13 +54,13 @@ async fn actual_local_mcp_table_memory_route_preserves_canonical_values_and_qual
         if let Some(entry) = entries.first() {
             let origin = DiagnosticCaptureRef {
                 capture: fixture.manifest.capture.clone(),
-                manifest_sha256: manifest_digest(&fixture),
+                manifest_sha256: manifest_digest(&fixture).into(),
                 source_scope_id: fixture.manifest.description.as_ref().unwrap().captured_range().unwrap().scope_id,
             };
             let expected = digest(
                 format!(
                     "local-snapshot-entry:{}:{}:{}:{}",
-                    origin.manifest_sha256,
+                    origin.manifest_sha256.as_str(),
                     origin.source_scope_id,
                     origin.capture.observation_id,
                     target.key().unwrap()

@@ -1,9 +1,9 @@
 //! Identity, observation authority and SQL for native activity reads.
 pub mod action;
-#[cfg(feature = "plan-codecs")]
 pub mod held;
 pub mod waits;
 use crate::row::{NativeRow, integer, invalid_data, text};
+use culprit_model::error::SourceRefusal;
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result};
@@ -23,6 +23,7 @@ pub const CURRENT_DATABASE_SCOPE: i64 = 1;
 pub mod census_scope;
 pub mod fields;
 mod idle_connections;
+pub mod optional_parts;
 pub mod page_server_reads;
 pub mod session_context;
 pub mod sql;
@@ -47,6 +48,8 @@ pub struct ActivityContext {
     pub at: String,
     pub writable: Option<bool>,
     pub replica_id: Option<String>,
+    /// The service tier that Azure SQL Database reports. The other products don't have one.
+    pub database_edition: Option<String>,
     pub request_page_server_read_capability: page_server_reads::Availability,
 }
 impl ActivityContext {
@@ -72,13 +75,11 @@ impl ActivityContext {
             ErrorCode::PermissionDenied,
             culprit_model::t!("provider.mssql.activity.visibility", grant = grant),
         )
+        .with_refusal(SourceRefusal::missing_right(crate::rights::STATE))
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
     }
     pub fn observed(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {
-        let version = crate::SqlServerVersion::from_native(
-            integer(row, "edition")?,
-            crate::row::narrow(integer(row, "major")?)?,
-        )?;
+        let version = crate::SqlServerVersion::from_native(integer(row, "edition")?, crate::row::code(row, "major")?)?;
         let edition = version.engine_edition();
         if identity == IdentityDetail::AzureDatabase && !edition.is_azure_database() {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.azure_sql_only")));
@@ -86,7 +87,9 @@ impl ActivityContext {
         let database_wide = crate::row::boolean(row, "database_wide")?;
         let mut database = DatabaseIdentity::server(crate::ID, &text(row, "database_name")?, host, port, None);
         let replica_id = crate::replica::id(row, "replica_id")?;
+        let mut database_edition = None;
         let epoch = if identity == IdentityDetail::AzureDatabase {
+            database_edition = crate::row::optional_text(row, "database_edition")?;
             database.incarnation = Some(text(row, "incarnation")?);
             Some(digest(
                 &serde_json::to_vec(&(
@@ -110,6 +113,7 @@ impl ActivityContext {
                 at: canonical_time(&text(row, "observed_at")?)?,
                 writable: crate::row::database_writable(row)?,
                 replica_id,
+                database_edition,
                 request_page_server_read_capability: page_server_reads::capability(row)?,
             },
             database_wide,
@@ -122,6 +126,7 @@ impl ActivityContext {
             && self.epoch == other.epoch
             && self.writable == other.writable
             && self.replica_id == other.replica_id
+            && self.database_edition == other.database_edition
             && self.request_page_server_read_capability == other.request_page_server_read_capability
     }
 }

@@ -69,6 +69,9 @@ impl CaptureSource<BuiltinCaptureFiles> for NativeFixture {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         Ok(SourceCompletion::Verified)
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.closed.store(true, Ordering::SeqCst);
         SourceShutdown::Quiescent
@@ -305,7 +308,7 @@ async fn original_artifact_admission_rejects_duplicate_unidentified_rows_forged_
         let changed = format!("{}\n", lines.join("\n")).into_bytes();
         std::fs::write(&path, &changed).unwrap();
         file.bytes = changed.len().try_into().unwrap();
-        file.sha256 = Some(digest(&changed));
+        file.sha256 = Some(digest(&changed).into());
         std::fs::write(lease.directory().join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
         let error = lease.finish().await.unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)), "{change}");

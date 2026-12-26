@@ -66,16 +66,16 @@ fn built_in_recognizers_preserve_the_host_matrix_for_all_engines() {
 }
 
 #[test]
-fn azure_resource_types_are_matched_without_ascii_case_and_unknown_types_are_declined() {
+fn the_sql_servers_of_azure_are_matched_without_ascii_case_and_unknown_services_are_declined() {
     let azure = test_support::azure();
     let aws = test_support::aws();
     let mut connection =
-        test_support::connection("fixture", engine_ids::POSTGRES, "shop.postgres.database.azure.com", None);
-    connection.host_policy.azure_resource_type = Some("microsoft.dbforpostgresql/flexibleservers");
+        test_support::connection("fixture", engine_ids::MSSQL, "shop.database.windows.net", Some("orders"));
+    connection.host_policy.azure.as_mut().unwrap().resource_type = "microsoft.sql/SERVERS";
     assert!(MetricsProvider::recognizes(&azure, &connection));
     assert!(PostureProvider::recognizes(&azure, &connection));
 
-    connection.host_policy.azure_resource_type = Some("Microsoft.Example/flexibleServers");
+    connection.host_policy.azure.as_mut().unwrap().resource_type = "Microsoft.Example/servers";
     assert!(!MetricsProvider::recognizes(&azure, &connection));
     assert!(!PostureProvider::recognizes(&azure, &connection));
     assert!(!MetricsProvider::recognizes(&aws, &connection));

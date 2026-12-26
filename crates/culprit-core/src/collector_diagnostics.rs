@@ -2,29 +2,31 @@
 
 use crate::telemetry::diagnostic_custody::{DiagnosticRoute, diagnostic_route};
 use crate::telemetry::*;
+use culprit_checks::blocking::{EarlierRuns, RunLimits};
 use culprit_model::{
     Result,
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
 };
+use culprit_protocol::blocking::ShortWait;
 use culprit_protocol::collector_diagnostics::RetainedRoute;
-use culprit_protocol::{
-    DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest, collector_fleet::ActivityPolicy,
-};
-use std::collections::BTreeMap;
+use culprit_protocol::{DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type DiagnosticUpdate =
     culprit_protocol::collector_diagnostics::DiagnosticUpdate<DiagnosticEpisode, DiagnosticInvestigationIntent>;
 
-/// The update to commit, and why it has no findings, or not all of them, when the sample couldn't be used in full.
+/// The update to commit, and everything that it is missing because a part of the sample couldn't be used.
 pub struct Diagnosis {
     pub update: DiagnosticUpdate,
-    pub refusal: Option<DiagnosisRefusal>,
+    pub refusals: BTreeSet<DiagnosisRefusal>,
+    /// What the poll saw below the limits of an incident.
+    pub short_waits: Vec<ShortWait>,
 }
 
 impl From<DiagnosticUpdate> for Diagnosis {
     fn from(update: DiagnosticUpdate) -> Self {
-        Self { update, refusal: None }
+        Self { update, refusals: BTreeSet::new(), short_waits: Vec::new() }
     }
 }
 
@@ -46,7 +48,20 @@ pub struct DiagnosticAnalysisInput<'a> {
 }
 
 impl DiagnosticAnalysisInput<'_> {
-    fn step_id(&self, policy: &ActivityPolicy, route: &DiagnosticRoute<'_>) -> Result<String> {
+    /// The work of this poll whose earlier runs [`Self::analyze`] needs to know. Empty for any other capture.
+    pub fn runs_to_look_up(&self) -> Result<BTreeSet<EarlierRuns>> {
+        if !matches!(diagnostic_route(self.source, self.investigation)?, Some(DiagnosticRoute::Activity)) {
+            return Ok(BTreeSet::new());
+        }
+        let Some(poll) = self.source.observation.activity() else { return Ok(BTreeSet::new()) };
+        let at = culprit_model::UtcInstant::parse(&poll.at)
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
+        let rows = DiagnosticActivityRow::from_originals(self.rows)?;
+        let before = self.checkpoint.and_then(|checkpoint| checkpoint.watch.as_ref());
+        Ok(culprit_checks::blocking::runs_to_look_up(rows.iter().map(|row| row.observation), before, &at))
+    }
+
+    fn step_id(&self, limits: RunLimits<'_>, route: &DiagnosticRoute<'_>) -> Result<String> {
         if let DiagnosticRoute::Focused(analysis, _) = route
             && let Some(RetainedRoute::PairedActivity(activity)) = analysis.retained_route()
         {
@@ -65,22 +80,30 @@ impl DiagnosticAnalysisInput<'_> {
             self.checkpoint,
             self.original_history,
             self.historical_episodes,
-            matches!(route, DiagnosticRoute::Activity).then_some(policy),
+            matches!(route, DiagnosticRoute::Activity).then(|| {
+                (
+                    limits.policy,
+                    limits.known().map(|known| {
+                        known.iter().map(|(run, usual)| (&run.key, run.began.0, usual)).collect::<Vec<_>>()
+                    }),
+                )
+            }),
         ))
     }
 
-    pub fn analyze(self, policy: &ActivityPolicy, analyzed_at: &str) -> Result<Diagnosis> {
+    pub fn analyze<'l>(self, limits: impl Into<RunLimits<'l>>, analyzed_at: &str) -> Result<Diagnosis> {
+        let limits = limits.into();
         if self.controller_version != DIAGNOSTIC_CONTROLLER_VERSION {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let route = diagnostic_route(self.source, self.investigation)?
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        let step_id = self.step_id(policy, &route)?;
+        let step_id = self.step_id(limits, &route)?;
         let mut history_missing = false;
         let update = match route {
             DiagnosticRoute::Activity => {
                 let rows = DiagnosticActivityRow::from_originals(self.rows)?;
-                observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, policy, analyzed_at)?
+                observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, limits, analyzed_at)?
                     .into_commit()
             }
             DiagnosticRoute::Focused(analysis, intent) => analysis.interpret(
@@ -97,7 +120,9 @@ impl DiagnosticAnalysisInput<'_> {
             DiagnosticRoute::RecordedExecution => {
                 let previous = self.checkpoint.ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
                 DiagnosticCheckpoint::check_observation(Some(previous), &self.source.target, self.parent, analyzed_at)?;
-                DiagnosticFocusUpdate::publish(&previous.target, self.parent, previous.episodes.clone(), Vec::new())?
+                let (watch, ended, recorded) = previous.remembered();
+                let (target, episodes) = (&previous.target, previous.episodes.clone());
+                DiagnosticFocusUpdate::publish(target, self.parent, watch, ended, recorded, episodes, Vec::new())?
             }
             DiagnosticRoute::Original(_) => {
                 let mut original = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?;
@@ -105,7 +130,7 @@ impl DiagnosticAnalysisInput<'_> {
                     history_missing = original.leave_out_unknown(|group| history.contains_key(group))?;
                 }
                 original
-                    .with_replication_history(self.checkpoint, self.replication_predecessors)?
+                    .with_history(self.checkpoint, self.replication_predecessors)?
                     .with_counter_predecessors(self.counter_predecessors)?
                     .observe(self.checkpoint, self.historical_episodes, analyzed_at)?
                     .into_commit()
@@ -117,7 +142,12 @@ impl DiagnosticAnalysisInput<'_> {
         let continued =
             |episode: &&DiagnosticEpisode| update.revisions.iter().any(|revision| revision.episode.id == episode.id);
         Ok(Diagnosis {
-            refusal: update.refusal.or(history_missing.then_some(DiagnosisRefusal::HistoryMissing)),
+            short_waits: update.short_waits,
+            refusals: update
+                .refusal
+                .into_iter()
+                .chain(history_missing.then_some(DiagnosisRefusal::HistoryMissing))
+                .collect(),
             update: DiagnosticUpdate {
                 step_id,
                 analyzed_at: culprit_model::UtcInstant::parse(analyzed_at)

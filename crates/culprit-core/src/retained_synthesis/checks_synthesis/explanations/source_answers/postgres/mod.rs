@@ -1,20 +1,18 @@
 //! A prior transaction capture supplies counters. Only this read supplies participants.
-use super::{AnswerCapture, DiagnosticEpisode, Explanation, IncidentReferences, PostgresAnswer, Result, invalid};
+use super::{DiagnosticEpisode, ExplainedAnswer, Explanation, IncidentReferences, Result, VerifiedAnswer, invalid};
 use crate::analysis::transaction_metadata::{SlruOriginal, comparison::endpoints};
 use crate::telemetry::{
     NativeDataset, PostgresPrerequisite, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
     SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
 };
 use culprit_model::locate_error;
-use culprit_postgres_knowledge::transaction_metadata::incident::CounterFollowup;
+use culprit_postgres_knowledge::transaction_metadata::{PostgresAnswer, incident::CounterFollowup};
 use culprit_postgres_portable::capture::{PostgresDataset, PostgresQuestion};
 
-impl PostgresAnswer {
-    pub(super) fn retained_explanation(
+impl ExplainedAnswer for PostgresAnswer {
+    fn explain(
         &self,
-        result: &AnswerCapture<'_>,
-        originals: &IncidentReferences<'_>,
-        episode: &DiagnosticEpisode,
+        &VerifiedAnswer { result, originals, episode, .. }: &VerifiedAnswer<'_, '_>,
     ) -> Result<Explanation> {
         let Self::TransactionMetadata(answer) = self;
         let selected = answer.observation.as_ref().map(|reference| result.record(reference)).transpose()?.flatten();

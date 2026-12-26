@@ -260,9 +260,9 @@ fn object(name: String) -> SectionCell {
     SectionCell::name(name)
 }
 
-fn entry(title: String, explanation: LocalizedText, values: Vec<SectionValue>) -> SectionEntry {
+fn entry(name: String, explanation: LocalizedText, values: Vec<SectionValue>) -> SectionEntry {
     SectionEntry {
-        title: LocalizedText::engine(title),
+        title: message!("provider.sqlite.catalog_section.entry", name = name).into(),
         explanation,
         values,
         investigation: vec![],

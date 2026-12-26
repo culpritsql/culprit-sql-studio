@@ -4,11 +4,12 @@ use super::{
 };
 use crate::telemetry::CapturedActivity;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, NativeActivityIdentity};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, NativeActivityIdentity, NativeIdentity};
 use culprit_mssql::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityProgress, ActivityWaitOwner, UnknownWaitOwner,
-    activity::ActivityCounters, collector_fleet::ActivityPolicy,
+    activity::{ActivityCounters, CodeContent, CodeIdentity, CodePhase, PreviousRequest, RequestCode},
+    collector_fleet::ActivityPolicy,
 };
 mod session_authority;
 
@@ -38,6 +39,8 @@ pub(crate) fn native_session_context(row: &mut ActivityObservation, state: &str,
             has_current_request: !row.idle,
             request_connection_id: None,
             idle_connection: None,
+            request: None,
+            transaction: None,
         }))),
     }));
 }
@@ -95,8 +98,10 @@ pub(crate) fn request(id: &str) -> ActivityObservation {
         wait: None,
         query_hash: None,
         statement_identity: None,
+        code: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        previous: None,
         statement_maintenance: None,
     }
 }
@@ -212,7 +217,9 @@ fn untracked_wait_owners_and_unobserved_sessions_are_not_invented_blocker_nodes(
 }
 #[test]
 fn reused_sessions_inside_a_read_and_duplicate_request_identities_invalidate_the_observation() {
-    let first = request("1");
+    let mut first = request("1");
+    // Longer than the five minutes from which a request counts.
+    first.elapsed_ms = Some(Counter::new(400_000));
     let mut reused = first.clone();
     reused.key.session.generation = "2020-01-01T07:05:00.1533333".into();
     assert!(
@@ -312,6 +319,41 @@ fn request_age_never_supplies_wait_duration_and_unknown_lock_measurements_stay_u
         row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL).is_empty(),
         "an unidentified long native wait is not a lock verdict"
     );
+}
+
+#[test]
+fn what_an_idle_session_ran_last_is_masked_and_archived_as_the_one_text_of_its_row() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
+    let raw = || DefinitionPayload::from_redacted_text("UPDATE orders SET note = 'secret'".into());
+    let mut row = request("1");
+    row.key.request = None;
+    row.request_counters = None;
+    row.statement_identity = None;
+    row.idle = true;
+    row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let batch = RequestCode {
+        identity: CodeIdentity::new(NativeIdentity::new("last batch")),
+        content: CodeContent::Batch { text: raw() },
+        phase: CodePhase::Unknown,
+    };
+    for (previous, place) in [
+        (PreviousRequest::Statement { text: raw() }, "/record/data/previous/text"),
+        (PreviousRequest::Code { code: batch }, "/record/data/previous/code/content/text"),
+    ] {
+        row.previous = Some(previous);
+        assert!(row.is_valid());
+        let mut masked = row.clone();
+        masked.redact_for_grammar(grammar);
+        let text = masked.previous.as_ref().unwrap().text().unwrap();
+        assert!(
+            matches!(text, DefinitionPayload::Available { text, .. } if !text.contains("secret") && text.contains("orders"))
+        );
+        let record = crate::telemetry::TelemetryRecord::from(masked.clone());
+        let payloads: Vec<_> = record.definition_payloads().collect();
+        assert_eq!(payloads.iter().map(|payload| payload.pointer.as_ref()).collect::<Vec<_>>(), [place]);
+        assert_eq!(payloads[0].payload, text);
+    }
 }
 
 #[test]

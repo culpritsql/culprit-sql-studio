@@ -1,18 +1,14 @@
 //! Native statement identity, database ownership and provenance shared by cache projections.
 pub mod acquisition_frame;
 pub mod details;
-#[cfg(feature = "plan-codecs")]
 mod statement;
 use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
-use crate::row::{
-    NativeRow, RowError, integer, invalid_data, optional_boolean, optional_count, optional_text, signed_integer, text,
-};
+use crate::row::{NativeRow, RowError, integer, invalid_data, optional_boolean, optional_count, optional_text, text};
 use culprit_model::Result;
 use culprit_model::dialect::GrammarProfile;
 use culprit_protocol::CollectionStop;
 pub use details::read as details;
 pub use details::{selectors_per_read as detail_selectors_per_read, sql as detail_sql};
-#[cfg(feature = "plan-codecs")]
 pub use statement::native_statement_from_prefix;
 
 pub fn relation() -> &'static str {
@@ -69,10 +65,7 @@ pub fn statement_plan_relation(cache: &str, plan: &str) -> String {
 }
 
 /// Select the bounded native statement set before optional plan payload functions are requested.
-pub fn selected_statements() -> String {
-    selected_statements_for(false)
-}
-pub fn selected_statements_for(selected: bool) -> String {
+pub fn selected_statements(selected: bool) -> String {
     let mut sql = format!(
         "SELECT TOP (@P1) qs.plan_handle,qs.sql_handle,qs.statement_start_offset,qs.statement_end_offset,qs.creation_time,qs.plan_generation_num,qs.query_hash,qs.query_plan_hash,qs.execution_count,qs.last_execution_time,CAST(pa.value AS int) AS compilation_database_id,st.text,st.dbid,st.objectid,st.number,st.encrypted {} WHERE {}",
         relation(),
@@ -97,12 +90,12 @@ pub fn context_in(row: &NativeRow, grammar: &GrammarProfile) -> Result<CachedSta
         identity: CachedStatementIdentity {
             plan_handle: text(row, "plan_handle")?,
             sql_handle: text(row, "sql_handle")?,
-            statement_start_bytes: crate::row::narrow(integer(row, "statement_start_offset")?)?,
-            statement_end_bytes: crate::row::narrow(signed_integer(row, "statement_end_offset")?)?,
+            statement_start_bytes: crate::row::code(row, "statement_start_offset")?,
+            statement_end_bytes: crate::row::code(row, "statement_end_offset")?,
             created_without_offset: crate::sql_time::native_time(&text(row, "creation_time")?)?,
             plan_generation: integer(row, "plan_generation_num")?.to_string(),
         },
-        database_id: crate::row::narrow(integer(row, "database_id")?)?,
+        database_id: crate::row::code(row, "database_id")?,
         query_hash: optional_text(row, "query_hash")?,
         origin: provenance.origin,
         monitoring_template_id: provenance.template_id,

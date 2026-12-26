@@ -261,6 +261,17 @@ pub fn same_statement<P, C, V, W, Q, D, X, Y>(query: &QueryStat<P, C, V, W>, ori
         && query.plan.is_some() == original.plan.is_some()
 }
 
+/// The admitted plan of each statement. A plan may only stand beside the statement that it was recorded for.
+pub fn admitted_plans<'a, F: NativePlanFacts, C, V, W>(
+    base: &culprit_model::SnapshotBase,
+    originals: &'a [QueryStat<PlanWire<F>, C, V, W>],
+    admission: CheckPlans<'_>,
+) -> culprit_model::Result<Vec<Option<&'a culprit_model::plan::PortablePlan>>> {
+    verify_plan_rows(base, originals)?;
+    let admitted = |query| Some(check_query_plan_view(query, Some(admission))?.wire().portable());
+    Ok(originals.iter().map(admitted).collect())
+}
+
 /// Verify the complete positional join before any plan can contribute to
 /// a finding. Roster admission still determines which plans supply evidence.
 pub fn verify_plan_rows<F: NativePlanFacts, C, V, W>(

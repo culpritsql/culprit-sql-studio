@@ -1,25 +1,31 @@
 use super::{
     ActivityBlockingStatus, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription,
-    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, ExportedRecord,
-    MeasurementScope, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe,
+    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal,
+    ExportedRecord, MeasurementScope, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
+    limits::resource_waiters, observe,
 };
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDiagnosticSignal;
+use crate::telemetry::EngineDiagnosis;
+use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticOriginalRow, DiagnosticReport,
-    ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, analyze_diagnostic_memory,
+    ActivityFrameEvidence, ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus,
+    DiagnosticOriginalRow, DiagnosticReport, ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticFocus,
+    SessionNativeContext, activity::tests::native_session_context, analyze_diagnostic_memory,
 };
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::Counter;
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::activity::session_context::MssqlRequestExecution;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::activity::{ChainAnswer, ChainMember};
 use culprit_protocol::collector_fleet::MissingIdentity;
 
 fn memory_actor() -> ActivityObservation {
@@ -32,11 +38,25 @@ fn memory_actor() -> ActivityObservation {
     row
 }
 
-pub(super) fn memory_frame(
-    sequence: u64,
-    rows: Vec<ActivityObservation>,
-    complete: bool,
-) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+/// The server has set this much memory aside for the request.
+pub(super) fn reserve(row: &mut ActivityObservation, bytes: u64) {
+    native_session_context(row, "running", "2020-01-01T07:00:00.1533333");
+    let native = row.session_context.as_mut().and_then(|session| session.native.as_deref_mut());
+    let Some(SessionNativeContext::Mssql(native)) = native else { panic!("a session of SQL Server") };
+    native.request = Some(MssqlRequestExecution {
+        transaction_id: None,
+        nest_level: None,
+        statement_handle: None,
+        statement_context: None,
+        plan_hash: None,
+        reserved_memory_bytes: Some(Counter::new(bytes)),
+    });
+}
+
+/// One poll, with its rows.
+pub(super) type Poll = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
+
+pub(super) fn memory_frame(sequence: u64, rows: Vec<ActivityObservation>, complete: bool) -> Poll {
     let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut input, rows) = super::frame(sequence, rows, complete);
     source.partition = SourcePartition::InstanceLocal {
@@ -70,7 +90,10 @@ pub(super) fn memory_frame(
 }
 
 fn focus(update: &DiagnosticObservationUpdate) -> ActivityRequestFocus {
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::RequestMemory { focus }) = &update.focuses[0].1
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::RequestMemory {
+        focus,
+        ..
+    })) = &update.focuses[0].1
     else {
         panic!()
     };
@@ -139,7 +162,8 @@ fn captured(
                 membership,
                 subject: (membership == RequestMemoryMembership::Observed).then(|| value.identity.clone()),
                 resource: None,
-                peers: vec![],
+                peers: 0,
+                others: None,
             }),
         ),
     };
@@ -152,7 +176,7 @@ fn captured(
                 sequence: "20".into(),
             }),
         },
-        manifest_sha256: digest(b"sealed grant result"),
+        manifest_sha256: digest(b"sealed grant result").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let rows = references(&source, &input, if count == 0 { vec![] } else { vec![value] });
@@ -245,7 +269,7 @@ fn with_peers(
         panic!()
     };
     result.resource = subject.resource.clone();
-    result.peers = observations.iter().map(|row| row.identity.clone()).collect();
+    result.peers = observations.len() as u32;
     observations.push(subject);
     snapshot.records = observations.len() as u32;
     snapshot.sources[0] = StateSourceCoverage::observed(source.source.clone(), snapshot.records, true);
@@ -261,7 +285,7 @@ fn a_typed_execution_grant_wait_creates_a_question_without_parsing_native_wait_n
     assert_eq!(observed.checkpoint.episodes.len(), 1);
     assert!(matches!(
         observed.checkpoint.episodes[0].signal,
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. })
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }))
     ));
     assert_eq!(focus(&observed).original, baseline.2[0].1);
     let mut unclassified = memory_actor();
@@ -300,7 +324,10 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
         assert_eq!(episode.first, observed.checkpoint.episodes[0].first);
         assert_eq!(episode.latest, observed.checkpoint.episodes[0].latest);
         assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Analyzed);
-        assert!(matches!(episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { .. }))));
+        assert!(matches!(
+            episode.report,
+            Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory { .. })))
+        ));
         assert!(episode.recovery.is_none());
         assert!(update.revisions[0].inputs.contains(&focus(&observed).parent));
     }
@@ -309,7 +336,10 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
 #[test]
 fn no_matching_or_unverified_grant_never_proves_the_original_request_disappeared() {
     let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
-    for membership in [RequestMemoryMembership::NotObserved, RequestMemoryMembership::Unverified] {
+    for (membership, issue) in [
+        (RequestMemoryMembership::NotObserved, DiagnosticAnalysisIssue::NativeContextGone),
+        (RequestMemoryMembership::Unverified, DiagnosticAnalysisIssue::EvidenceUnavailable),
+    ] {
         let (source, input, _) = captured(focus(&observed), membership);
         let update =
             analyze_diagnostic_memory(&source, &input, &[], &observed.checkpoint, "2020-01-01T01:00:00Z", None)
@@ -317,7 +347,7 @@ fn no_matching_or_unverified_grant_never_proves_the_original_request_disappeared
         let episode = &update.revisions[0].episode;
         assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
         assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-        assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+        assert_eq!(episode.issue, Some(issue));
         assert!(episode.recovery.is_none() && episode.report.is_none());
     }
 }
@@ -332,7 +362,7 @@ fn the_original_subject_is_found_by_native_identity_and_every_peer_receipt_enter
         analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
             .unwrap();
     let revision = &update.revisions[0];
-    let DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { observation, peers }) =
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory { observation, peers })) =
         revision.episode.report.as_ref().unwrap()
     else {
         panic!()
@@ -344,7 +374,8 @@ fn the_original_subject_is_found_by_native_identity_and_every_peer_receipt_enter
     );
     assert!(revision.inputs.len() <= MAX_DIAGNOSTIC_INPUTS);
     assert!(revision.is_valid());
-    assert!(serde_json::to_vec(&source).unwrap().len() < 128 * 1024);
+    let described = |peers| serde_json::to_vec(&with_peers(focus(&baseline), peers).0).unwrap().len();
+    assert!(described(199) < described(1) + 16, "a long queue has room in the file that describes its capture");
     assert_eq!(revision.episode.lifecycle, baseline.checkpoint.episodes[0].lifecycle);
     assert_eq!(revision.episode.latest, baseline.checkpoint.episodes[0].latest);
 }
@@ -372,10 +403,10 @@ fn a_larger_plugin_roster_preserves_raw_evidence_and_records_explicit_analysis_b
 fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order() {
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, _, rows) = with_peers(focus(&baseline), 2);
-    let report = DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory {
+    let report = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
         observation: rows[2].0.clone(),
         peers: vec![rows[0].0.clone(), rows[1].0.clone()],
-    });
+    }));
     let records = grant_records(&rows);
     let mut reversed = super::original_rows(&rows, &records);
     reversed.reverse();
@@ -396,10 +427,10 @@ fn focused_grant_receipts_cannot_claim_a_position_outside_their_read() {
     let (source, input, mut rows) = with_peers(focus(&baseline), 1);
     rows[0].0.row_ordinal = rows.len() as u32;
     assert!(rows[0].0.is_valid());
-    let detached = DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory {
+    let detached = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
         observation: rows[1].0.clone(),
         peers: vec![rows[0].0.clone()],
-    });
+    }));
     assert!(!detached.is_valid());
     let records = grant_records(&rows);
     let native = super::original_rows(&rows, &records);
@@ -564,4 +595,62 @@ fn memory_and_compilation_waits_still_need_the_statement_that_asked() {
             "{class:?}"
         );
     }
+}
+
+/// Whoever has much of the memory waits for nothing, and those who wait have often ended before anybody asks.
+#[test]
+fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it() {
+    let mut rows = resource_waiters(ActivityWaitClass::ExecutionGrant, 60, 3, 1_000);
+    for (row, statement) in rows.iter_mut().zip(["report", "import", "report"]) {
+        row.statement_identity = Some(NativeIdentity::new(statement));
+    }
+    let mut holder = memory_actor();
+    reserve(&mut holder, 8_589_934_592);
+    holder.key.session.id = "70".into();
+    holder.statement_identity = Some(NativeIdentity::new("rebuild"));
+    holder.wait = None;
+    rows.push(holder);
+    let [poll, later] = [1, 3].map(|minute| memory_frame(minute, rows.clone(), true));
+    let opened = observe(&poll, None).checkpoint;
+    let question = |checkpoint: &DiagnosticCheckpoint, poll: &Poll| {
+        let [episode] = checkpoint.episodes.as_slice() else { panic!("one shortage, one incident") };
+        let rows = poll.2.iter().map(|(reference, row)| (reference, row));
+        let all = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
+        let DiagnosticFocusPlan::Ready(question) = episode.plan_original_population_focus(&all).unwrap() else {
+            panic!("it still asks about the memory")
+        };
+        assert!(question.is_valid());
+        let selection = question.activity_selection().unwrap();
+        assert_eq!(DiagnosticFocus::from_selection(&selection).as_ref(), Some(&*question));
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus, others })) =
+            *question
+        else {
+            panic!("a question about memory")
+        };
+        (*focus, others)
+    };
+    let (focus, asked) = question(&opened, &poll);
+    let asked = asked.expect("nobody knows their statements yet");
+    let others = asked.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(others, ["70", "61"], "who has the memory comes first, and the third runs the same as the first");
+
+    let text = DefinitionPayload::from_redacted_text("SELECT orders".into());
+    let own = ChainMember::of(&focus.original);
+    let said = std::iter::once(&own).chain(&asked.members);
+    let said = said.map(|one| ChainAnswer { statement: text.clone(), ..ChainAnswer::about(one) }).collect();
+    let (mut source, input, _) = captured(focus.clone(), RequestMemoryMembership::NotObserved);
+    let SourceObservation::Snapshot {
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedRequestMemoryScope { result })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!("a read about memory")
+    };
+    result.others = Some(focus.take_answers(&asked, said, vec![]));
+    let update = analyze_diagnostic_memory(&source, &input, &[], &opened, "2020-01-01T01:00:00Z", None).unwrap();
+    let episode = &update.checkpoint.episodes[0];
+    assert_eq!((episode.answers.len(), episode.report.is_none()), (1, true));
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "nobody has seen the grants");
+    let still_short = observe(&later, Some(&update.checkpoint)).checkpoint;
+    assert_eq!(question(&still_short, &later).1, None, "it asks about the grants again, but not about the texts");
 }

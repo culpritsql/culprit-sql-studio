@@ -39,11 +39,16 @@ pub enum FactSummary<'a> {
     Replica(&'a ReportText),
 }
 
+/// What the request waited for.
+pub(super) fn stage_words(stage: CommitPipelineStage) -> Message {
+    Message::catalog(mechanism_key(stage), &[])
+}
+
 pub fn render<Fact>(
     report: &mut CommitPipelineReport<Fact>,
     describe: fn(&Fact) -> (&CommitPipelineOriginal, FactSummary<'_>),
 ) {
-    report.mechanism = report.stage.map(|stage| ReportText::from(Message::catalog(mechanism_key(stage), &[])));
+    report.mechanism = report.stage.map(|stage| ReportText::from(stage_words(stage)));
     report.limitations = vec![
         ReportText::from(message!("view.commit_pipeline.limit.point")),
         ReportText::from(message!("view.commit_pipeline.limit.cause")),
@@ -53,6 +58,9 @@ pub fn render<Fact>(
         ReportText::from(message!("view.commit_pipeline.limit.absence")),
         ReportText::from(message!("view.commit_pipeline.limit.maintenance")),
     ];
+    if matches!(report.stage, Some(CommitPipelineStage::RateGovernance { .. })) {
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.small_writers")));
+    }
     if report.inputs.iter().any(|input| {
         matches!(input.binding, CommitPipelineContextBinding::Unqualified | CommitPipelineContextBinding::Foreign)
     }) {

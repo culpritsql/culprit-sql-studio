@@ -7,6 +7,7 @@ use crate::{
         projection::{MssqlIndexPresentation, ProjectedIndex, ProjectedTable},
     },
     facts::MssqlFact,
+    native_time::latest_utc,
     read_sources::catalog as sources,
 };
 use culprit_model::{
@@ -16,7 +17,7 @@ use culprit_model::{
     message,
     plan::DefinitionPayload,
 };
-use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
+use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::{
     DatasetFields, ProjectedCatalog, ProjectedCatalogRow, synthesis_catalog::coverage::CatalogCoverage,
 };
@@ -145,15 +146,17 @@ fn project_index_presentation(index: &MssqlIndexSnapshot) -> Option<MssqlIndexPr
             payload: DefinitionPayload::Available { text, .. },
         }) => (
             Some(text.clone()),
-            Some(IndexFilterFacts {
-                fingerprint: fingerprint.as_str().to_owned(),
-                matching_queries: vec![],
-                equalities: None,
-            }),
+            Some(IndexFilterFacts { fingerprint: fingerprint.clone(), matching_queries: vec![], equalities: None }),
         ),
         Some(_) => return None,
     };
-    Some(MssqlIndexPresentation { filter, filter_facts, last_read: None })
+    let counters_since = match &index.usage {
+        MssqlIndexUsage::Observed(usage) => usage.reset.at().map(str::to_owned),
+        MssqlIndexUsage::NotCollected | MssqlIndexUsage::NotApplicable => None,
+    };
+    // Its table changes whenever one of its indexes is created.
+    let created_at_latest = latest_utc(&index.parent_modified_without_offset);
+    Some(MssqlIndexPresentation { filter, filter_facts, last_read: None, counters_since, created_at_latest })
 }
 
 /// Project a retained SQL Server column definition, refusing unavailable default expressions.

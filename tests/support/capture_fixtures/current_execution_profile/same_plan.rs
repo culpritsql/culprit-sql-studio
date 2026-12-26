@@ -1,0 +1,48 @@
+//! Several sessions that run the same statement, each with an incident of its own.
+use super::{
+    ActivityRequestFocus, DiagnosticEpisode, ExecutionProfileCase, ExecutionProfileFixture, TelemetryRecord,
+    basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
+};
+use crate::capture_fixtures::activity::running_mssql_session;
+use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStageState};
+use culprit_mssql::activity::session_context::MssqlRequestExecution;
+
+/// The incident of one session, and what a live plan of its request says. SQL Server names the plan by a hash.
+pub fn session_with_plan(session: &str, plan: &str) -> ExecutionProfileFixture {
+    let (source, mut records) = basis_with_exchange_wait(None);
+    let TelemetryRecord::Activity(actor) = &mut records[0] else { panic!() };
+    actor.key.session.id = session.into();
+    actor.query_hash = Some("0123456789ABCDEF".into());
+    let request = MssqlRequestExecution {
+        transaction_id: None,
+        nest_level: None,
+        statement_handle: None,
+        statement_context: None,
+        plan_hash: Some(plan.into()),
+        reserved_memory_bytes: None,
+    };
+    actor.session_context = Some(Box::new(running_mssql_session(actor, Some(request))));
+    assert!(actor.is_valid());
+    fixture_from_basis((source, records), |focus, execution| {
+        current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed)
+    })
+}
+
+impl ExecutionProfileFixture {
+    /// The incident with its open question.
+    pub fn asked(&self) -> DiagnosticEpisode {
+        self.episode.enroll_source_read(self.focus.clone()).unwrap()
+    }
+
+    /// The incident after its own read.
+    pub fn answered(&self) -> DiagnosticEpisode {
+        let answer = SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(self.answer.clone())));
+        let state = SourceReadStageState::Answered { answer: Box::new(answer) };
+        let asking = self.asked().transition_source_read(&self.focus, SourceReadStageState::Collecting).unwrap();
+        asking.transition_source_read(&self.focus, state).unwrap()
+    }
+
+    pub fn request(&self) -> &ActivityRequestFocus {
+        &self.focus.execution_prerequisite().unwrap().request
+    }
+}

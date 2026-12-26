@@ -1,13 +1,9 @@
 use crate::analysis::views::jobs::executions::RecordedExecutions;
-use crate::{
-    JobEntry, JobEntryKind, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection, JobExecutionTime,
-    JobsReport, telemetry::TimescaleJobsSnapshot,
-};
+use crate::{JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, telemetry::TimescaleJobsSnapshot};
 use culprit_model::{Result, reports::jobs::MAX_JOB_EXECUTION_ENTRIES};
 use culprit_postgres_knowledge::timescale::jobs::{
     ScheduleEntry,
     evidence::{SchedulerRow, TimescaleJobPoint},
-    recorded::RunIdentity,
 };
 
 impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
@@ -22,18 +18,7 @@ impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
                 let Some((_, _, TimescaleJobPoint::Run(point))) = binding.row.scheduler_point() else {
                     return Ok(None);
                 };
-                Ok(Some(binding.attach(
-                    point.recorded_execution()?,
-                    |identity| match identity {
-                        RunIdentity::History(run) => JobExecutionIdentity::TimescaleHistory(run),
-                        RunIdentity::Error(error) => JobExecutionIdentity::TimescaleError(error),
-                    },
-                    |clock| JobExecutionTime::Utc {
-                        started_at: clock.started_at,
-                        reported_until: clock.reported_until,
-                    },
-                    JobExecutionDiagnostics::Postgres,
-                )))
+                Ok(Some(binding.attach(point.recorded_execution()?)))
             },
         )
     }

@@ -92,7 +92,7 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![crate::telemetry::bind_postgres_maintenance(pg_point(), source).unwrap()],
+        observations: vec![crate::Observation::engine_sample(source, pg_point().key().unwrap(), pg_point().into())],
     }
 }
 
@@ -163,7 +163,11 @@ fn ysql_snapshot() -> MaintenanceProgressSnapshot {
             tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
-    input.observations = vec![crate::telemetry::bind_yugabyte_maintenance(ysql, input.source.clone()).unwrap()];
+    input.observations = vec![crate::Observation::engine_sample(
+        input.source.as_str(),
+        ysql.key().unwrap(),
+        culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(Box::new(ysql)).into(),
+    )];
     input
 }
 

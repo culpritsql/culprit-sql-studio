@@ -27,6 +27,14 @@ pub struct StatementGrantReference {
     pub identity: CachedStatementIdentity,
 }
 
+impl StatementGrantReference {
+    /// The keys, the handles and the place of the original row stay. The text of the statement is only in that row.
+    pub fn hide_secrets(&mut self) {
+        let Self { snapshot_key: _, observation_key: _, capture, identity: _ } = self;
+        capture.hide_secrets();
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct StatementGrantReport {
@@ -193,24 +201,31 @@ impl CachedStatementIdentity {
         nonzero_handle(&self.sql_handle)
     }
     pub fn is_valid(&self) -> bool {
-        let handle = |value: &str| {
-            value.strip_prefix("0x").is_some_and(|hex| {
-                !hex.is_empty()
-                    && hex.len() <= 128
-                    && hex.len().is_multiple_of(2)
-                    && hex.bytes().all(|v| v.is_ascii_hexdigit())
-            })
-        };
-        handle(&self.plan_handle)
-            && handle(&self.sql_handle)
+        valid_handle(&self.plan_handle)
+            && valid_handle(&self.sql_handle)
             && Counter::from_native_decimal(&self.plan_generation).is_some()
             && valid_local_time(&self.created_without_offset)
-            && self.statement_start_bytes.is_multiple_of(2)
-            && (self.statement_end_bytes == -1
-                || self.statement_end_bytes >= 0
-                    && (self.statement_end_bytes as u32).is_multiple_of(2)
-                    && self.statement_end_bytes as u32 >= self.statement_start_bytes)
+            && valid_statement_range(self.statement_start_bytes, self.statement_end_bytes)
     }
+}
+
+/// Where a statement stands in its text, which has two bytes for each unit. `-1` is the end of the text.
+pub fn valid_statement_range(start: u32, end: i32) -> bool {
+    start.is_multiple_of(2) && (end == -1 || u32::try_from(end).is_ok_and(|end| end.is_multiple_of(2) && end >= start))
+}
+
+/// A handle that names a text or a plan. The server writes zeros where it has none.
+pub fn names_an_entry(handle: &str) -> bool {
+    valid_handle(handle) && nonzero_handle(handle)
+}
+
+fn valid_handle(value: &str) -> bool {
+    value.strip_prefix("0x").is_some_and(|hex| {
+        !hex.is_empty()
+            && hex.len() <= 128
+            && hex.len().is_multiple_of(2)
+            && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
 
 fn nonzero_handle(value: &str) -> bool {
@@ -236,7 +251,7 @@ impl<EvidenceRef> CompletedSpillReference<EvidenceRef> {
 
 #[cfg(test)]
 mod tests {
-    use super::CachedStatementIdentity;
+    use super::{CachedStatementIdentity, names_an_entry, valid_handle, valid_statement_range};
 
     #[test]
     fn statement_comparison_uses_canonical_coordinates_and_never_equates_two_rejected_keys() {
@@ -258,5 +273,30 @@ mod tests {
         current.statement_start_bytes = 1;
         assert!(current.key().is_err());
         assert!(!current.same_statement(&current));
+    }
+
+    #[test]
+    fn a_statement_begins_and_ends_on_a_whole_character_and_never_ends_before_it_begins() {
+        for (start, end) in [(0, -1), (6, -1), (0, 0), (6, 6), (6, 8), (0, i32::MAX - 1)] {
+            assert!(valid_statement_range(start, end), "{start} to {end}");
+        }
+        for (start, end) in [(1, -1), (7, 8), (0, 7), (0, i32::MAX), (8, 6), (2, 0), (0, -2), (0, i32::MIN)] {
+            assert!(!valid_statement_range(start, end), "{start} to {end}");
+        }
+    }
+
+    #[test]
+    fn a_handle_is_whole_bytes_in_hex_and_names_an_entry_unless_it_is_only_zeros() {
+        let longest = format!("0x{}", "aF".repeat(64));
+        for handle in ["0x01", "0x020000009c", longest.as_str()] {
+            assert!(valid_handle(handle) && names_an_entry(handle), "{handle}");
+        }
+        for zeros in ["0x00", "0x0000"] {
+            assert!(valid_handle(zeros) && !names_an_entry(zeros), "{zeros}");
+        }
+        let too_long = format!("{longest}01");
+        for wrong in ["", "0x", "02", "0x1", "0x012", "0x0g", "0X01", " 0x01", "0x01 0", too_long.as_str()] {
+            assert!(!valid_handle(wrong) && !names_an_entry(wrong), "{wrong}");
+        }
     }
 }

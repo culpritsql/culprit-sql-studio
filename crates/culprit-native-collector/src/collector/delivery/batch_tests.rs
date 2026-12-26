@@ -170,6 +170,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange<NativeRange> {
             at: "2020-01-01T06:00:00Z".into(),
             scope: culprit_model::MeasurementScope::Database,
             native_rows: 0,
+            counted: Default::default(),
             observations: 0,
             coverage: StateSourceCoverage::collected("activity".into(), 0),
         }),
@@ -199,6 +200,8 @@ pub(super) fn empty_query_history(root: &Path) -> PreparedRange<NativeRange> {
         source: "query-store".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
             population_catalog: None,
@@ -255,7 +258,7 @@ pub(super) fn empty_diagnostics_for_version(
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             parent: parent.clone(),
             controller_version,
             step_id,
@@ -272,6 +275,9 @@ pub(super) fn empty_diagnostics_for_version(
         input: parent,
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     part.id = part.expected_id().unwrap();

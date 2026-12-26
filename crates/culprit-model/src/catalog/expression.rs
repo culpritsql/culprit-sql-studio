@@ -1,5 +1,5 @@
 use crate::{
-    Digest,
+    Digest, OriginalDigest,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use serde::{Deserialize, Serialize};
@@ -12,14 +12,14 @@ pub const MAX_CATALOG_EXPRESSION_BYTES: usize = 16 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CatalogExpression {
-    pub native_sha256: Option<Digest>,
+    pub native_sha256: Option<OriginalDigest>,
     pub payload: DefinitionPayload,
 }
 impl CatalogExpression {
     /// Keep a revision witness for an observed definition whose SQL is never collected.
     pub fn version_only(raw: &str) -> Self {
         Self {
-            native_sha256: Some(Digest::sha256(raw.as_bytes())),
+            native_sha256: Some(Digest::sha256(raw.as_bytes()).into()),
             payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         }
     }
@@ -45,7 +45,7 @@ impl CatalogExpression {
             };
         }
         Self {
-            native_sha256: Some(Digest::sha256(raw.as_bytes())),
+            native_sha256: Some(Digest::sha256(raw.as_bytes()).into()),
             payload: Self::bounded_payload(raw, maximum_bytes, redact),
         }
     }
@@ -66,7 +66,8 @@ impl CatalogExpression {
         self.native_sha256.take().is_some()
     }
     pub fn is_valid(&self) -> bool {
-        self.payload.is_valid()
+        self.native_sha256.as_ref().is_none_or(OriginalDigest::is_valid)
+            && self.payload.is_valid()
             && match &self.payload {
                 DefinitionPayload::Available { text, .. } => text.len() <= MAX_CATALOG_EXPRESSION_BYTES,
                 DefinitionPayload::Unavailable { .. } => true,

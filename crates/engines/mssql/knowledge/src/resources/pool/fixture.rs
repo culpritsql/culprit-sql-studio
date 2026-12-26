@@ -1,5 +1,10 @@
 //! The elastic pool member a reader is connected to.
+use super::{
+    MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority, MssqlPoolNativeLimitation,
+    MssqlPoolNativeMember, MssqlPoolNativeScope,
+};
 use crate::row::{NativeRow, Val};
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
 pub fn identity_row() -> NativeRow {
     NativeRow::of(&[
@@ -14,4 +19,52 @@ pub fn identity_row() -> NativeRow {
         ("dtu_limit", Val::Null),
         ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
     ])
+}
+
+/// Two looks at the same member of a pool, at the beginning and at the end of a read.
+pub fn authority(from: &str, until: &str) -> MssqlPoolCurrentAuthority {
+    let point = |at: &str| MssqlPoolCurrentPoint {
+        pool: SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("server").qualified("kind", "azure-sql-logical-server"),
+            native: NativeIdentity::new("pool"),
+        },
+        member: NativeIdentity::new("server")
+            .qualified("logical_database_guid", "11111111-1111-1111-1111-111111111111")
+            .qualified("physical_database_guid", "22222222-2222-2222-2222-222222222222"),
+        database_id: 5,
+        database_name: "shop".into(),
+        engine_edition: 5,
+        native_tier: Some("General Purpose".into()),
+        server_performance_state: Some(true),
+        database_writable: true,
+        observed_at: at.into(),
+    };
+    MssqlPoolCurrentAuthority { before: point(from), after: point(until), native: None }
+}
+
+/// The same looks around a read of the pool's process. Without `start` the login may not see the process.
+pub fn of_process(from: &str, until: &str, start: Option<&str>) -> MssqlPoolCurrentAuthority {
+    let mut authority = authority(from, until);
+    let before = match start {
+        Some(start) => MssqlPoolNativeScope::Observed {
+            process_epoch: culprit_model::plan::digest(start.as_bytes()),
+            anchor_replica_id: None,
+            members: vec![MssqlPoolNativeMember {
+                database_id: authority.before.database_id,
+                database_name: authority.before.database_name.clone(),
+                identity: authority.before.member.clone(),
+                workload_group_id: 3,
+            }],
+        },
+        None => {
+            authority.before.server_performance_state = Some(false);
+            authority.after.server_performance_state = Some(false);
+            MssqlPoolNativeScope::Unavailable { reason: MssqlPoolNativeLimitation::VisibilityUnavailable }
+        }
+    };
+    authority.native = Some(Box::new(MssqlPoolNativeAuthority { after: before.key().expect("a small scope"), before }));
+    assert!(authority.is_valid());
+    authority
 }

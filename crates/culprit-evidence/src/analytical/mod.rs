@@ -9,6 +9,7 @@ pub mod prepared;
 pub mod projection;
 pub mod publication;
 pub mod query_helpers;
+pub mod ranked_answers;
 pub mod read_store;
 pub mod receipts;
 pub mod schema;

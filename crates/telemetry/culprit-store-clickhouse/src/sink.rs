@@ -132,6 +132,8 @@ mod tests {
             from: "2026-11-22T11:00:00Z".into(),
             until: "2026-11-22T12:00:00Z".into(),
         });
+        let analyses = store.window_analyses(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
+        assert!(analyses.rows.is_empty());
         let unanalyzed = store.unanalyzed_intervals(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(unanalyzed.rows.is_empty());
 
@@ -148,12 +150,15 @@ mod tests {
         let incidents = store.incident_candidates(&contract, &incident_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(incidents.rows.is_empty());
 
-        let fleet_query =
-            FleetResourceQuery { selection: WarehouseFleetRequest::default(), recovery_store_id: "b".repeat(64) };
+        let fleet_query = FleetResourceQuery {
+            selection: WarehouseFleetRequest::default(),
+            recovery_store_id: "b".repeat(64),
+            name: None,
+        };
         let fleet = store.fleet_candidates(&contract, &fleet_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(fleet.rows.is_empty());
 
-        assert_eq!(query.0.load(Ordering::SeqCst), 4);
+        assert_eq!(query.0.load(Ordering::SeqCst), 5);
     }
 
     /// Answers with these rows, whatever the question.

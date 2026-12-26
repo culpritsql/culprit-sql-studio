@@ -56,7 +56,7 @@ fn capture(name: &str) -> DiagnosticCaptureRef {
             }),
         },
         source_scope_id: "1".repeat(64),
-        manifest_sha256: "a".repeat(64),
+        manifest_sha256: "a".repeat(64).into(),
     };
     assert!(capture.is_valid());
     capture

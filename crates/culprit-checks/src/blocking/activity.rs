@@ -7,11 +7,11 @@ use super::graph::Graph;
 use culprit_model::{
     Counter, Digest, Result,
     error_detail::CollectionStop,
-    plan::{ActivityClient, DefinitionPayload},
+    plan::{ActivityClient, DefinitionPayload, shown_text},
 };
 use culprit_protocol::{
     NativeReadContext, Session, SessionStatementContext,
-    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner},
+    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner, PreviousRequest},
     blocking::{Blocking, BlockingClassifier},
 };
 
@@ -72,12 +72,26 @@ fn number(value: Option<Counter>) -> Option<f64> {
     value.map(|value| value.get() as f64)
 }
 fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Session {
+    let current =
+        (row.key.request.is_some() && row.statement.is_available()).then_some(SessionStatementContext::CurrentRequest);
+    let ended = row.previous.as_ref().and_then(PreviousRequest::text);
+    let previous = row.previous.as_ref().filter(|_| ended.is_some_and(DefinitionPayload::is_available));
+    // Without any text, the reason is that of what the session ran last, if the server was asked for it.
+    let sql = if previous.is_none() && row.statement.is_available() {
+        &row.statement
+    } else {
+        ended.unwrap_or(&row.statement)
+    };
+    let shown = match sql {
+        DefinitionPayload::Available { text, cut_by_source, .. } => Ok(shown_text(text, *cut_by_source).into_owned()),
+        DefinitionPayload::Unavailable { reason } => Err(*reason),
+    };
+    let (sql, sql_unavailable) = Session::sql_or_reason(shown, row.code.as_ref());
     let client = row.client.as_ref().map(ActivityClient::shown).unwrap_or_default();
     Session {
         resource_usage: None,
         progress_eligible: None,
-        sql_context: (row.key.request.is_some() && matches!(&row.statement, DefinitionPayload::Available { .. }))
-            .then_some(SessionStatementContext::CurrentRequest),
+        sql_context: current.or_else(|| previous.map(PreviousRequest::context)),
         activity_key: Some(row.key.clone()),
         id: row.key.session.id.clone(),
         action_target: None,
@@ -95,10 +109,9 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
         transaction_ms: number(row.transaction_age_ms),
         cpu_ms: None,
         reads: None,
-        sql: match &row.statement {
-            DefinitionPayload::Available { text, .. } => Some(text.clone()),
-            _ => None,
-        },
+        sql,
+        code: row.code.clone(),
+        sql_unavailable,
         maintenance: (row.is_valid()
             && !row.idle
             && row.key.request.is_some()
@@ -116,10 +129,14 @@ mod tests {
     use crate::blocking::made_up_engine::{
         ENGINE, Point, context, idle_session, index, request, session_owner, waits_on,
     };
-    use culprit_model::{StatementMaintenance, dialect::MaintenanceKind, plan::ActivityClient};
+    use culprit_model::{
+        NativeIdentity, StatementMaintenance,
+        dialect::MaintenanceKind,
+        plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    };
     use culprit_protocol::{
         ActivityWaitOwner, NativeReadContext, SessionStatementContext, SourcePartition, TransactionWaitOwner,
-        activity::{ActivityIndex, LockWait},
+        activity::{ActivityIndex, CodeContent, CodeIdentity, CodePhase, LockWait, PreviousRequest, RequestCode},
         blocking::{Blocking, HeadKind},
     };
     use std::convert::Infallible;
@@ -189,6 +206,22 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_is_only_ahead_in_the_queue_is_not_presented_as_the_holder() {
+        let mut rows = waiting();
+        waits_on(&mut rows[1], vec![]);
+        let chain = graph(&rows).chains.remove(0);
+        assert_eq!((chain.head.as_str(), chain.head_kind), ("43", HeadKind::Waiting));
+        assert!(chain.advice.contains("Whom session 43 waits for"), "{}", chain.advice);
+
+        // Once its own blocker is known, that one is the head and the session ahead is between them.
+        let holder = request("44");
+        rows[1].wait.as_mut().unwrap().owners = vec![session_owner(&holder)];
+        let [waiter, ahead] = rows;
+        let chain = graph(&[waiter, ahead, holder]).chains.remove(0);
+        assert_eq!((chain.head.as_str(), chain.head_kind, chain.waiters), ("44", HeadKind::Running, 2));
+    }
+
+    #[test]
     fn two_locked_objects_leave_the_wait_without_one() {
         let mut rows = waiting();
         rows[0].wait.as_mut().unwrap().resources = Some(vec![lock("shop.orders"), lock("shop.users")]);
@@ -232,6 +265,62 @@ mod tests {
             let head = graph.chains[0].tree.context.as_ref().unwrap();
             assert_eq!((head.maintenance, head.sql_context), (kind, current));
             assert_eq!((head.elapsed_ms, head.sql.as_deref()), (Some(4000.0), Some("SELECT 43")));
+        }
+    }
+
+    #[test]
+    fn an_idle_head_shows_what_it_ran_last_as_that_and_never_as_what_it_runs() {
+        let text = || DefinitionPayload::from_redacted_text("UPDATE orders SET total = ?".into());
+        let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+        for (previous, sql, context) in [
+            (
+                PreviousRequest::Statement { text: text() },
+                Some("UPDATE orders SET total = ?"),
+                Some(SessionStatementContext::PreviousStatement),
+            ),
+            (
+                PreviousRequest::Code {
+                    code: RequestCode {
+                        identity: CodeIdentity::new(NativeIdentity::new("last batch")),
+                        content: CodeContent::Batch { text: text() },
+                        phase: CodePhase::Unknown,
+                    },
+                },
+                Some("UPDATE orders SET total = ?"),
+                Some(SessionStatementContext::PriorSessionBatch),
+            ),
+            (PreviousRequest::Statement { text: unread }, None, None),
+        ] {
+            let reason = if sql.is_none() { Some(PayloadUnavailable::Restricted) } else { None };
+            let mut holder = idle_session("43");
+            holder.open_transactions = Some(1);
+            holder.previous = Some(previous);
+            let mut waiter = request("42");
+            waits_on(&mut waiter, vec![session_owner(&holder)]);
+            let graph = graph(&[waiter, holder]);
+            let head = graph.chains[0].tree.context.as_ref().unwrap();
+            assert_eq!((head.sql.as_deref(), head.sql_context, head.sql_unavailable), (sql, context, reason));
+            assert!(!graph.chains[0].headline.contains("UPDATE"), "{}", graph.chains[0].headline);
+        }
+    }
+
+    #[test]
+    fn a_blocker_without_a_current_statement_shows_its_code_and_no_statement() {
+        let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into()) };
+        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+        for content in [batch, module, CodeContent::Unknown] {
+            let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+            let code = Some(RequestCode { identity, content, phase: CodePhase::Compiling });
+            let mut rows = waiting();
+            rows[1].statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+            rows[1].statement_identity = None;
+            rows[1].code = code.clone();
+            let graph = graph(&rows);
+            let head = &graph.chains[0].tree;
+            let shown = head.context.as_ref().unwrap();
+            assert_eq!((&shown.sql, &shown.code, shown.sql_unavailable), (&None, &code, None));
+            let waiter = head.children[0].context.as_ref().unwrap();
+            assert!(waiter.sql.is_some() && waiter.code.is_none());
         }
     }
 

@@ -93,7 +93,7 @@ fn the_same_source_native_identity_and_sql_in_another_capture_stay_unverified() 
     let mut definitions = fixture.definition_read(1).unwrap();
     definitions.capture.observation_id = "different-original-capture".into();
     definitions.capture.revision.as_mut().unwrap().sequence = "2".into();
-    definitions.manifest_sha256 = digest(b"different-original-manifest");
+    definitions.manifest_sha256 = digest(b"different-original-manifest").into();
     let rows = rows(&fixture, &definitions);
     let report = fixture.runtime_report_with_reads(&rows, 1, true, &runtime, &definitions).unwrap();
     assert_eq!(statement(&report).binding, QueryStoreStatementBinding::SourceUnverified);
@@ -110,11 +110,11 @@ fn a_same_capture_claim_requires_both_original_parents_and_their_unchanged_manif
         let mut definitions = fixture.definition_read(1).unwrap();
         let original_rows = fixture.rows();
         match field {
-            "missing-manifest" => definitions.manifest_sha256.clear(),
-            "missing-source" => definitions.source_sha256.clear(),
+            "missing-manifest" => definitions.manifest_sha256 = Default::default(),
+            "missing-source" => definitions.source_sha256 = Default::default(),
             "missing-stream" => definitions.streams.clear(),
-            "manifest" => definitions.manifest_sha256 = digest(b"foreign-definition-manifest"),
-            "source" => definitions.source_sha256 = digest(b"foreign-definition-source"),
+            "manifest" => definitions.manifest_sha256 = digest(b"foreign-definition-manifest").into(),
+            "source" => definitions.source_sha256 = digest(b"foreign-definition-source").into(),
             _ => definitions.streams[0].rows = 2,
         }
         assert!(fixture.runtime_report_with_reads(&original_rows, 1, true, &runtime, &definitions).is_err(), "{field}");
@@ -200,7 +200,7 @@ fn changed_native_incarnations_and_receipts_never_repair_the_original_reference(
     }
     let fixture = captured_fixture();
     let mut rows = fixture.rows();
-    rows[0].reference.payload_sha256 = digest(b"foreign-canonical-body");
+    rows[0].reference.payload_sha256 = digest(b"foreign-canonical-body").into();
     assert!(fixture.runtime_report(&rows, 1, true).is_err());
 }
 

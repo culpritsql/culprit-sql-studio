@@ -2,7 +2,7 @@
 
 use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy};
-use culprit_check_kit::evidence::requirements::EvidencePolicy;
+use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy};
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
     insight_rules: crate::plan_labels::PLAN_RULES,
@@ -19,10 +19,12 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::ChattyQuery,
         SharedCheck::Config,
         SharedCheck::ConnectionChurn,
+        SharedCheck::ContentionShare,
         SharedCheck::Deadlocks,
         SharedCheck::DuplicateIndex,
         SharedCheck::FailingQuery,
         SharedCheck::FilteredScan,
+        SharedCheck::GrowingWork,
         SharedCheck::HeldCleanup,
         SharedCheck::IntegrityCheckOverdue,
         SharedCheck::OperationalErrors,
@@ -40,10 +42,12 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::UnencryptedConnections,
         SharedCheck::UnindexedForeignKey,
         SharedCheck::UnusedIndex,
+        SharedCheck::WorkShare,
         SharedCheck::WorkerPressure,
     ],
     connection_churn: Some(&crate::connection_churn::RULE),
     statements: crate::failure_advice::STATEMENT_POLICY,
+    recorded_statements: Some(&crate::recorded_statements::DigestStatements),
     large_value_advice: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: ForeignKeyWords::NONE,
@@ -63,7 +67,11 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
-    settings_sources: &[crate::reads::sources::SERVER_VARIABLES.name, crate::reads::sources::GLOBAL_STATUS.name],
+    declared: crate::reads::sources::ALL,
+    settings_sources: &[
+        (crate::reads::sources::SERVER_VARIABLES.name, NeededBy::Every),
+        (crate::reads::sources::GLOBAL_STATUS.name, NeededBy::Every),
+    ],
     operational_sources: &[crate::reads::sources::REDO_PRESSURE.name],
     per_node_index_usage_source: None,
     counts_cancelled_runs: false,

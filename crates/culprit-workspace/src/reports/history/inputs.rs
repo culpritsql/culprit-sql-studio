@@ -1,11 +1,11 @@
 //! Classify history failures while the reader still knows which input it was opening.
-use crate::reports::{self, ReportSummary, SnapshotFileHeader};
+use crate::reports::{self, ReportSummary, SnapshotFileHeader, SnapshotHeader};
 use culprit_checks::history::trends::Counters;
 use culprit_core::SnapshotDraft as Snapshot;
 use culprit_model::{Error, ErrorCode, Roster, error::FailureClass};
 use std::{io::ErrorKind, path::Path};
 
-pub(super) type ReadResult<T> = Result<T, ReadFailure>;
+pub(in crate::reports) type ReadResult<T> = Result<T, ReadFailure>;
 
 pub(in crate::reports) enum ReadFailure {
     MissingSidecar,
@@ -44,17 +44,29 @@ fn sidecar(path: &Path) -> ReadResult<Vec<u8>> {
     })
 }
 
+/// A summary that isn't there, or that another version wrote, points to no report. One that can't be read says nothing
+/// about the reports, so it is an error that names the file.
+pub(in crate::reports) fn present<T>(path: &Path, read: ReadResult<T>) -> culprit_model::error::Result<Option<T>> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(ReadFailure::MissingSidecar | ReadFailure::Incompatible) => Ok(None),
+        Err(ReadFailure::Unreadable) => Err(reports::unreadable_summary(path)),
+    }
+}
+
 pub(in crate::reports) fn summary(path: &Path) -> ReadResult<ReportSummary> {
     pointer(path).map(|pointer| pointer.summary)
 }
 
 pub(in crate::reports) fn pointer(path: &Path) -> ReadResult<reports::StoredSummary> {
     let bytes = sidecar(path)?;
-    let mut pointer: reports::StoredSummary = serde_json::from_slice(&bytes).map_err(|_| ReadFailure::Unreadable)?;
-    let summary = &mut pointer.summary;
-    if summary.format != culprit_core::SNAPSHOT_FORMAT {
+    // Look at the format first, because another version can also lack or rename a field.
+    let header: SnapshotHeader = serde_json::from_slice(&bytes).map_err(|_| ReadFailure::Unreadable)?;
+    if header.format != Some(culprit_core::SNAPSHOT_FORMAT) {
         return Err(ReadFailure::Incompatible);
     }
+    let mut pointer: reports::StoredSummary = serde_json::from_slice(&bytes).map_err(|_| ReadFailure::Unreadable)?;
+    let summary = &mut pointer.summary;
     if !reports::valid_report_id(&summary.id) {
         return Err(ReadFailure::Unreadable);
     }

@@ -553,6 +553,7 @@ pub const BUILTIN_POLICIES: &[RefinePolicy] = &[
     RefinePolicy::Maintenance(maintenance::Policy::Statistics),
     RefinePolicy::Maintenance(maintenance::Policy::Slot),
     RefinePolicy::Coverage(coverage::Policy::Heavy),
+    RefinePolicy::Coverage(coverage::Policy::Statement),
     // Statements whose cost is behind them.
     RefinePolicy::Lifecycle(lifecycle::Policy::Stopped),
     RefinePolicy::Lifecycle(lifecycle::Policy::Creation),

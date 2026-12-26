@@ -1,152 +1,21 @@
 use super::*;
 use crate::activity::ReadOptions;
-use crate::instance::test_support::{epoch, metadata};
-use crate::read::{ReadError, ReadResult};
+use crate::read::ReadError;
 use crate::resources::test_support::refusal;
 use crate::resources::test_support::replace;
-use crate::value::{Rec, Val};
+use crate::value::Val;
 use culprit_model::Counter;
-use culprit_model::{CaptureIdentity, CaptureRevision, ErrorCode, NativeIdentity, plan::NodeKind};
-use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{cache, guard};
-use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
-use culprit_protocol::{
-    CollectionBudget, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, SourceShutdown,
-    TelemetryStream, batch_id, request_work::NativeRequestOrigin,
+use culprit_model::{ErrorCode, plan::NodeKind};
+use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{
+    cache, guard, native_focus_for_role, native_focus_for_statement,
 };
+pub(crate) use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{
+    focus_on, layout, native_focus, profile, replies, task,
+};
+use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use std::sync::atomic::Ordering;
 
-fn native_parent(origin: &NativeRequestOrigin) -> DiagnosticEvidenceRef {
-    let capture = CaptureIdentity {
-        observation_id: "controlled-native-execution-parent".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: "controlled-native-execution-outbox".into(),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    let reference = DiagnosticEvidenceRef {
-        batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
-        capture,
-        manifest_sha256: culprit_model::plan::digest(b"controlled-native-execution-manifest"),
-        source_scope_id: culprit_model::plan::digest(b"controlled-native-execution-scope"),
-        stream: TelemetryStream::ActivityObservations,
-        native_key: NativeRecordIdentity::Activity(origin.as_origin().actor.clone()),
-        record_id: culprit_model::plan::digest(b"controlled-native-execution-record"),
-        payload_sha256: culprit_model::plan::digest(b"controlled-native-execution-payload"),
-        representation_version: REPRESENTATION_VERSION,
-        row_ordinal: 0,
-    };
-    assert!(reference.is_valid());
-    reference
-}
-
-pub(crate) async fn native_focus() -> NativeExecutionFocus {
-    native_focus_for_role(true).await
-}
-async fn native_focus_for_role(writable: bool) -> NativeExecutionFocus {
-    native_focus_for_statement(writable, None).await
-}
-async fn native_focus_for_statement(writable: bool, statement: Option<&NativeIdentity>) -> NativeExecutionFocus {
-    focus_on(
-        culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::native_origin_for_statement(
-            writable, statement,
-        )
-        .await,
-    )
-}
-pub(crate) fn focus_on(origin: NativeRequestOrigin) -> NativeExecutionFocus {
-    let parent = native_parent(&origin);
-    NativeExecutionFocus { origin, parent }
-}
-
-pub(crate) fn layout(visible: bool, available: bool) -> Rec {
-    Rec::of(&[
-        ("metadata_visibility", Val::Bool(visible)),
-        ("last_actual", Val::Int(1)),
-        ("live_xml", Val::Int(1)),
-        ("profiles", Val::Int(1)),
-        ("thread_profiles", Val::Int(i64::from(available))),
-        ("request_page_server_read_capability", Val::Int(2)),
-    ])
-}
-pub(crate) fn task(at: &str, address: i64) -> Rec {
-    replace(
-        &culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::row(3),
-        &[
-            ("observed_at", Val::Text(at.into())),
-            ("session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
-            ("request_generation", Val::Text("2020-01-01T05:59:00.0030000".into())),
-            ("transaction_id", Val::Null),
-            ("transaction_start", Val::Null),
-            ("sql_handle", Val::Text("AABB".into())),
-            ("worker_task_address", Val::Text(format!("{address:016X}"))),
-            ("worker_current_task_address", Val::Text(format!("{address:016X}"))),
-            ("assigned_worker_address", Val::Text(format!("{:016X}", address + 100))),
-            ("worker_execution_context_id", Val::Int(address)),
-            ("blocking_session_id", Val::Int(0)),
-            ("wait_type", Val::Text("CXCONSUMER".into())),
-        ],
-    )
-}
-pub(crate) fn profile(thread: i64, rows: i64) -> Rec {
-    Rec::of(&[
-        ("row_kind", Val::Text("profile".into())),
-        ("profiles_observed_from", Val::Text("2020-01-01T06:00:00.3Z".into())),
-        ("node_id", Val::Int(0)),
-        ("thread_id", Val::Int(thread)),
-        ("task_address", Val::Text(format!("{thread:016X}"))),
-        ("physical_operator_name", Val::Text("Table Scan".into())),
-        ("row_count", Val::Int(rows)),
-        ("actual_read_row_count", Val::Int(rows)),
-        ("estimate_row_count", Val::Int(100)),
-        ("elapsed_time_ms", Val::Int(12)),
-        ("cpu_time_ms", Val::Int(0)),
-        ("logical_read_count", Val::Int(2)),
-        ("physical_read_count", Val::Null),
-        ("read_ahead_count", Val::Null),
-        ("write_page_count", Val::Int(0)),
-        ("end_of_scan_count", Val::Int(0)),
-        ("scan_count", Val::Int(1)),
-        ("rebind_count", Val::Int(0)),
-        ("rewind_count", Val::Int(0)),
-        ("open_time", Val::Int(0)),
-        ("close_time", Val::Int(0)),
-        ("database_id", Val::Int(7)),
-        ("object_id", Val::Int(101)),
-        ("index_id", Val::Int(0)),
-    ])
-}
-pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
-    vec![
-        Ok(vec![metadata()]),
-        Ok(vec![epoch(100)]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::authority(
-            "2020-01-01T06:00:00Z",
-            Some("READ_WRITE"),
-        )]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(
-            "2020-01-01T06:00:00.1Z",
-        )]),
-        Ok(vec![task("2020-01-01T06:00:00.15Z", 1), task("2020-01-01T06:00:00.15Z", 2)]),
-        Ok(vec![layout(true, true)]),
-        Ok(vec![cache("2020-01-01T06:00:00.2Z", 4)]),
-        Ok(vec![profile(1, 1), profile(2, 9007199254740993), guard()]),
-        Ok(vec![task("2020-01-01T06:00:00.6Z", 1), task("2020-01-01T06:00:00.6Z", 2)]),
-        Ok(vec![cache("2020-01-01T06:00:00.7Z", 4)]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(
-            "2020-01-01T06:00:00.8Z",
-        )]),
-        Ok(vec![culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row(
-            &crate::cached_statements::context(&cache("2020-01-01T06:00:00.7Z", 4)).unwrap(),
-        )]),
-        Ok(vec![metadata()]),
-        Ok(vec![epoch(100)]),
-        Ok(vec![culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::authority(
-            "2020-01-01T06:00:01Z",
-            Some("READ_WRITE"),
-        )]),
-    ]
-}
 pub(crate) fn reader(
     io: culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::Io,
 ) -> ActivityReader<culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::Io> {
@@ -196,8 +65,7 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
             &point.context,
             &point.work,
             &point.statement,
-            &point.workers_before,
-            &point.workers_after,
+            &point.workers,
             &point.profiles,
             &point.relational_inputs,
         ))

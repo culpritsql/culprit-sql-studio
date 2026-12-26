@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::SourceCompletion;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::Error;
@@ -45,7 +46,7 @@ pub(super) fn request() -> CollectionRequest {
         budget: CollectionBudget::default(),
     }
 }
-pub(super) fn source() -> CollectionDescription {
+pub(in crate::collector) fn source() -> CollectionDescription {
     let mut database =
         culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None);
     database.incarnation = Some("native-fixture-guid".into());
@@ -55,6 +56,8 @@ pub(super) fn source() -> CollectionDescription {
         source: "query_store".into(),
         observation: culprit_core::telemetry::SourceObservation::QueryHistory(
             culprit_protocol::QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,
@@ -139,6 +142,7 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
                 ),
             ],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: Some("2020-01-01T06:01:00Z".into()),
             last_execution_at: Some("2020-01-01T06:59:00Z".into()),
         })],
@@ -208,28 +212,48 @@ async fn seal_source_records(
     description: CollectionDescription,
     page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
 ) -> CollectionManifest {
+    seal_requested_records(lease, request(), description, page).await
+}
+
+async fn seal_requested_records(
+    lease: &mut CaptureLease<'_>,
+    request: CollectionRequest,
+    description: CollectionDescription,
+    page: impl Fn(TelemetryStream) -> Vec<TelemetryRecord>,
+) -> CollectionManifest {
+    let streams = request.collection().streams().to_vec();
     let mut files = crate::collector::record_verification::create_bound(
         crate::collector::capture::test_capture_admission(),
         lease.directory(),
-        request(),
+        request,
         lease.identity().clone(),
         None,
         lease.binding_seal(),
     )
     .unwrap();
     lease.source_started().await.unwrap();
+    // A history that names its server is confirmed with what was read of it at the end.
+    let completion = match description.query_history() {
+        Some(history) if description.observation.requires_completion() => {
+            SourceCompletion::QueryHistory(Box::new(history.clone()))
+        }
+        _ => SourceCompletion::Verified,
+    };
     files.describe(description).unwrap();
-    for (index, stream) in request().collection().streams().iter().copied().enumerate() {
+    for (index, stream) in streams.into_iter().enumerate() {
         files.begin_page(index).unwrap();
         assert!(files.write_page(index, &page(stream)).unwrap().is_none());
         files.seal(index).unwrap();
     }
-    files.confirm_source(culprit_core::telemetry::SourceCompletion::Verified).unwrap();
+    files.confirm_source(completion).unwrap();
     lease.source_closed(SourceShutdown::Quiescent).await.unwrap();
     files.finish(0).unwrap()
 }
 pub(crate) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
-    let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
+    complete_for(outbox, "fixture").await
+}
+pub(crate) async fn complete_for(outbox: &mut Outbox, connection: &str) -> CollectionManifest {
+    let mut lease = outbox.reserve(connection, &request()).await.unwrap();
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
     manifest
@@ -251,6 +275,8 @@ fn marked_query_history(engine: &culprit_model::EngineId) -> (CollectionDescript
                 from: from.to_rfc3339(),
                 until: until.to_rfc3339(),
             },
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,

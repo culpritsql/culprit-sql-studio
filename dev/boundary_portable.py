@@ -43,11 +43,12 @@ PROFILE_RECORDS = {
 } | {("products", "ProductDescriptor"), ("presentation", "TextSpec"), ("plan_policy", "PlanPolicy")}
 PROFILE_PORTABLE_INPUTS = {"ServerPolicyInput", "PlanCostInput", "ConnectionSignalInput", "WaitPolicyPeriod", "TypeParameters"}
 PROFILE_SURFACE_TYPES |= PROFILE_PORTABLE_INPUTS | {identity[-1] for identity in PROFILE_RECORDS if identity[-1] != "Profile"} | {
-    "Capability", "Platform", "PlanningStep", "ReadUnit", "StatisticsFreshness", "WriteLog", "WriteRows",
+    "Capability", "Platform", "PlanningStep", "ReadUnit", "RunEnd", "StatisticsFreshness", "WriteLog", "WriteRows",
     "IdentifierQuote", "PredicateCase", "DashCommentRule", "HashLineComment", "LineCommentEnd", "SettingTextLiteral", "PreviewLimit", "Backslash",
     "DollarQuote", "UnicodeQuotes", "DoubleQuote", "SqlToken", "MaintenanceKind", "HistogramStrategy", "IndexVisibility", "LineCommentKind",
-    "ImplicitBoundaryException", "JsonKeyRole", "PropKeyRole", "RedactCutClause", "CounterReturn", "TextMeasure",
-    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal", "RdsTag", "FlexibleEntraSource",
+    "ImplicitBoundaryException", "JsonKeyRole", "PropKeyRole", "RedactCutClause", "OwnSyntax", "SyntaxToken", "SyntaxPart", "ReadSyntax", "CounterReturn", "TextMeasure",
+    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal", "RdsTag", "FlexibleEntraSource", "AddressFormat", "AuthKind",
+    "ReadStatementParameters", "FlexibleIoMetric",
 }
 
 PROFILE_STATIC_TYPES = {

@@ -33,7 +33,7 @@ fn local_partition() -> SourcePartition {
         epoch: Some("native-process".into()),
     }
 }
-fn original(qualified: bool) -> Frame {
+fn original(second: u32, qualified: bool) -> Frame {
     let mut waiter = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT id FROM orders",
         culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES])
@@ -64,7 +64,7 @@ fn original(qualified: bool) -> Frame {
         owners: vec![],
         resources: None,
     });
-    let mut frame = baseline(0, vec![waiter]);
+    let mut frame = baseline(second, vec![waiter]);
     frame.source.target =
         culprit_model::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None).into();
     frame.source.partition = if qualified { local_partition() } else { SourcePartition::Target };
@@ -78,6 +78,14 @@ fn original(qualified: bool) -> Frame {
     native.coverage.source = frame.source.source.clone();
     native.population = ActivityPopulation::ClientBackends;
     frame
+}
+
+/// This poll doesn't say how long a request has waited. So only the second one with the same wait starts an incident.
+async fn seen_twice(harness: &mut Harness, qualified: bool) -> CaptureIdentity {
+    harness.capture(original(0, qualified)).await;
+    let second = harness.capture(original(5, qualified)).await;
+    assert_eq!(harness.work(2).await, 2);
+    second
 }
 
 fn lock_episode(checkpoint: &DiagnosticCheckpoint) -> &DiagnosticEpisode {
@@ -128,6 +136,7 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
         generation: Some(owner.key.session.generation.clone()),
     }];
     let result = ActivityBlockingFocusResult {
+        chain: Default::default(),
         binding: if focus.partition == SourcePartition::Target {
             FocusedRequestBinding::UnverifiedOriginalScope
         } else {
@@ -159,6 +168,7 @@ fn observed(focus: ActivityRequestFocus, end: BlockingRequestState) -> Frame {
                     scope: culprit_model::MeasurementScope::Database,
                     population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                     native_rows: 2,
+                    counted: Default::default(),
                     observations: 2,
                     coverage: StateSourceCoverage::observed("postgres-blocking".into(), 2, false),
                 },
@@ -177,11 +187,13 @@ fn policies() -> DiagnosticPolicies {
             vec![RecipeDescriptor {
                 id: "postgres.blocking".into(),
                 version: 1,
+                late_by_seconds: 0,
                 purpose: RecipePurpose::Investigation,
                 selector: RecipeSelector::Focused(FocusedRecipeKind::Blocking),
                 subjects: vec![RecipeSubject::Database],
                 budget: CollectionBudget::default(),
                 admission: RecipeAdmission::Unqualified,
+                keeps_seconds: None,
             }],
         )
         .unwrap()
@@ -191,8 +203,7 @@ fn policies() -> DiagnosticPolicies {
 async fn a_real_sealed_qualified_parent_defers_cost_then_a_single_explicit_closure_preserves_all_history_and_pins() {
     let mut harness = Harness::new().await;
     harness.policies = policies();
-    let baseline = harness.capture(original(true)).await;
-    assert_eq!(harness.work(1).await, 1);
+    let baseline = seen_twice(&mut harness, true).await;
     let before = lock_episode(&harness.checkpoint().await).clone();
     assert_eq!(before.issue, Some(DiagnosticAnalysisIssue::CostUnqualified));
     let focus = focus(&harness, &baseline).await;
@@ -242,8 +253,7 @@ async fn a_real_sealed_qualified_parent_defers_cost_then_a_single_explicit_closu
 async fn current_member_authority_and_a_final_disappearance_never_upgrade_or_resolve_the_original_incident() {
     for qualified in [false, true] {
         let mut harness = Harness::new().await;
-        let baseline = harness.capture(original(qualified)).await;
-        assert_eq!(harness.work(1).await, 1);
+        let baseline = seen_twice(&mut harness, qualified).await;
         let before = lock_episode(&harness.checkpoint().await).clone();
         let focus = focus(&harness, &baseline).await;
         let selected = harness.capture(observed(focus.clone(), BlockingRequestState::Missing)).await;
@@ -259,14 +269,14 @@ async fn current_member_authority_and_a_final_disappearance_never_upgrade_or_res
         let input =
             harness.outbox.diagnostic_input(&selected.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         assert_eq!(input.rows.len(), 2, "independently useful current raw facts survive either original-scope outcome");
-        assert_eq!(harness.calls.counts(), [2, 2, 2, 2]);
+        assert_eq!(harness.calls.counts(), [3, 3, 3, 3]);
     }
 }
 
 #[tokio::test]
 async fn an_explicit_current_frame_without_a_prior_controller_checkpoint_does_not_create_a_retroactive_episode() {
     let mut harness = Harness::new().await;
-    let original = harness.capture(original(true)).await;
+    let original = harness.capture(original(0, true)).await;
     let focus = focus(&harness, &original).await;
     let captured = harness.capture(observed(focus, BlockingRequestState::SameStatement)).await;
     let input = harness.outbox.diagnostic_input(&captured.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();

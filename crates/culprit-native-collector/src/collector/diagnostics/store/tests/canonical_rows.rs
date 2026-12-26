@@ -56,7 +56,7 @@ fn stop_rewriting(files: &mut Files) {
 }
 fn change_elapsed(record: &mut TelemetryRecord) {
     match record {
-        TelemetryRecord::Activity(row) => row.elapsed_ms = Some(culprit_model::Counter::new(90_001)),
+        TelemetryRecord::Activity(row) => row.elapsed_ms = Some(culprit_model::Counter::new(390_001)),
         TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -64,7 +64,7 @@ fn change_elapsed(record: &mut TelemetryRecord) {
                 )),
             ..
         }) => {
-            page.request.elapsed_ms = Some(culprit_model::Counter::new(90_001));
+            page.request.elapsed_ms = Some(culprit_model::Counter::new(390_001));
         }
         _ => panic!("elapsed counter fixture"),
     }
@@ -109,7 +109,7 @@ fn activity_inputs_and_direct_references_use_verified_originals_when_same_length
             assert!(fired.load(Ordering::SeqCst), "the actual post-hash journal boundary must be exercised");
             stop_rewriting(&mut files);
             let error = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap_err();
-            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
             assert_eq!(files.journal.capture(&capture.observation_id).unwrap().state, OutboxCaptureState::Quarantined);
         }
     }
@@ -157,7 +157,7 @@ fn a_shared_owner_never_resigns_a_changed_counter_under_the_original_manifest_re
     assert_eq!(actual.payload_sha256().unwrap(), original.payload_sha256().unwrap());
     assert_ne!(actual.payload_sha256().unwrap(), changed.payload_sha256().unwrap());
     stop_rewriting(&mut files);
-    assert!(files.diagnostic_owner(&capture).is_err());
+    assert!(files.diagnostic_owner(&capture).unwrap().is_none(), "a changed counter names no owner");
     assert_eq!(files.journal.capture(&capture.observation_id).unwrap().state, OutboxCaptureState::Quarantined);
 }
 
@@ -172,6 +172,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         source: FocusSourceState::Matched,
         request: request_state,
         wait: if with_row { PageWaitRelation::OriginalObserved } else { PageWaitRelation::Unqualified },
+        waiters: None,
     };
     let page = PageWaitObservation {
         task_wait: None,
@@ -188,6 +189,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         resolution: PageWaitResolution::Unavailable,
         target: None,
         index_operations: None,
+        read_once: None,
     };
     let rows = if with_row {
         vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -330,7 +332,7 @@ fn restored_originals_stay_on_their_checksummed_journal_path_without_reopening_l
             |row| row.get(0),
         )
         .unwrap();
-    let changed = recorded.replace("90000", "90001");
+    let changed = recorded.replace("390000", "390001");
     assert_ne!(recorded, changed);
     assert_eq!(recorded.len(), changed.len());
     restored

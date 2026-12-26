@@ -22,12 +22,14 @@ enum EpochPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StoreLifecycle {
     recovered: bool,
+    /// The archive still has something for this queue.
+    restoring: bool,
     phase: EpochPhase,
 }
 
 impl StoreLifecycle {
     pub const fn initial() -> Self {
-        Self { recovered: false, phase: EpochPhase::Unopened }
+        Self { recovered: false, restoring: false, phase: EpochPhase::Unopened }
     }
 
     pub const fn is_recovered(self) -> bool {
@@ -43,10 +45,14 @@ impl StoreLifecycle {
         }
     }
 
-    /// Until the first read, nothing here can be newer than what the archive still gives back. Delivery already runs by
-    /// then, because it may have to make the room.
+    /// Until the first read, nothing here can be newer than what the archive still gives back. The same holds later for
+    /// each database whose new samples wait for that.
     pub const fn allows_restoration(self) -> bool {
-        !self.native_reservation_started()
+        self.restoring || !self.native_reservation_started()
+    }
+
+    pub fn restores(&mut self, restoring: bool) {
+        self.restoring = restoring;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -142,5 +148,9 @@ mod tests {
         assert!(state.allows_restoration());
         state.record_reservation(7, false);
         assert!(!state.allows_restoration(), "a new sample may already have its diagnosis");
+        state.restores(true);
+        assert!(state.allows_restoration(), "the new samples of these databases wait");
+        state.restores(false);
+        assert!(!state.allows_restoration());
     }
 }

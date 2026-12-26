@@ -64,7 +64,6 @@ pub fn permission(major: u32) -> &'static str {
     if major >= 16 { PERFORMANCE_STATE } else { STATE }
 }
 
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> Vec<String> {
     [PERFORMANCE_STATE, STATE]
         .into_iter()

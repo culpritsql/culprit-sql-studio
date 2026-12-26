@@ -33,6 +33,7 @@ pub fn bound(
         ("login", "reader@%".into()),
         ("performance_schema", 1u64.into()),
         ("read_only", u64::from(readonly).into()),
+        ("innodb_read_only", 0u64.into()),
         ("observed_at", at.into()),
     ])])];
     if flavor == Flavor::Mysql || crate::reads::native::local_context::has_mariadb_uid(version) {

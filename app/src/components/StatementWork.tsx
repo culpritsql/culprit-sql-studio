@@ -6,6 +6,7 @@ import { key, t } from "../lib/i18n";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { observationRows } from "../lib/observation-rows";
 import type { StatementCounterSnapshot } from "../lib/observations";
+import { statementPoints } from "../lib/statement-points";
 import { NativeReference, NativeTime, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 import { ReadPeriod } from "./ui/When";
@@ -17,15 +18,13 @@ const STANDARD_OUTCOMES: readonly string[] = [key("view.statement_work.outcome.e
 
 /** Counts and explanations come from Rust. Only the exact native point can supply its displayed context. */
 export function StatementWork({ evidence, report }: { evidence: StatementCounterSnapshot; report: StatementWorkReport }) {
-  const rows = observationRows(evidence.observations, evidence.source, (row) => row.key ?? "");
+  const points = observationRows(evidence.observations.flatMap(statementPoints), evidence.source, (point) => queryKey(point.identity));
   return <ObservationList collapseEntries source={evidence.source} report={report} scope={t("ui.statement_work.scope")}
     entriesLabel={t("ui.statement_work.inspect")}
     time={evidence.context && <ReadPeriod from={evidence.context.observed_from} until={evidence.context.observed_until} />}
     renderEntry={(entry) => {
-      const row = rows.get(entry.observation_key);
-      const native = row?.body.kind === "statement-counters" ? row.body.data : null;
+      const native = points.get(queryKey(entry.identity));
       const matches = evidence.source === report.source && entry.source === evidence.source && native
-        && queryKey(native.identity) === queryKey(entry.identity)
         && native.scope === entry.scope && native.observed_at === entry.observed_at && sameReset(native.reset, entry.reset);
       return matches ? <StatementPoint key={entry.observation_key} entry={entry} />
         : <div className="operational-card" key={entry.observation_key}><p>{t("ui.memory_failures.missing_row")}</p></div>;

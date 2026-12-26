@@ -31,6 +31,8 @@ pub fn progress(progress: &QueryProgress) -> Result<Value> {
 }
 
 /// What a reader needs of a session to follow it: not what identifies it to the database, nor what may be done to it.
+/// `sql_context` says whether the SQL still runs. `code` is there when the server named no current statement. With
+/// neither of the two, `sql_unavailable` says why.
 const SESSION: &[&str] = &[
     "id",
     "state",
@@ -43,6 +45,10 @@ const SESSION: &[&str] = &[
     "elapsed_ms",
     "transaction_ms",
     "sql",
+    "sql_context",
+    "code.phase",
+    "code.content",
+    "sql_unavailable",
     "maintenance",
 ];
 const CHAIN: &[&str] = &[
@@ -56,6 +62,10 @@ const CHAIN: &[&str] = &[
     "wait_type",
     "headline",
     "advice",
+    // The tree has the sessions already.
+    "case.status",
+    "case.headline",
+    "case.confidence",
 ];
 
 /// The sessions running now, the blocked ones first and then the longest running, of which `limit` are listed. How many
@@ -156,8 +166,16 @@ pub fn list_waits(record: &mut Value) {
         }
     }
     if let Some(Value::Object(pressure)) = record.get_mut("pressure") {
+        let unlisted: u64 = pressure
+            .get("unlisted_files")
+            .and_then(Value::as_array)
+            .map_or(0, |others| others.iter().filter_map(|others| others["files"].as_u64()).sum());
+        let listed = pressure.get("files").and_then(Value::as_array).map_or(0, Vec::len);
         *pressure =
             keep(Value::Object(std::mem::take(pressure)), &["signals", "files", "replicas", "oldest_transaction"]);
+        if unlisted > 0 {
+            pressure.insert("files_total".into(), json!(listed as u64 + unlisted));
+        }
     }
     keep_in_rows(record, "/pressure/signals", SIGNAL);
     keep_in_rows(record, "/pressure/files", FILE);
@@ -355,6 +373,8 @@ pub fn plan_listed(plan: Value) -> Value {
     const ACTUAL: &[&str] = &[
         "elapsed_ms",
         "cpu_ms",
+        "udf_elapsed_ms",
+        "udf_cpu_ms",
         "logical_reads",
         "physical_reads",
         "rows",
@@ -516,7 +536,7 @@ pub enum FindingDetail {
 pub fn finding(report: &Published<'_>, finding: &Finding, detail: FindingDetail) -> Result<Value> {
     const LISTED: &[&str] =
         &["id", "severity", "confidence", "category", "title", "impact.label", "impact.db_time_share", "inactive"];
-    const WHOLE: &[&str] = &["actionability", "queries", "fix"];
+    const WHOLE: &[&str] = &["actionability", "queries", "fix", "facts.case"];
     let record = culprit_model::present_json_value(finding, report.policy.advice_presentation())?;
     let fields = match detail {
         FindingDetail::Listed => LISTED.to_vec(),
@@ -597,7 +617,8 @@ fn value(record: impl Serialize) -> Result<Value> {
     serde_json::to_value(record).map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())
 }
 
-/// The named fields of a record. `plan.kind` keeps one field of a record inside it.
+/// The named fields of a record. `plan.kind` keeps one field of a record inside it. A field that the record leaves out,
+/// because it has no value, isn't there either.
 fn keep(record: Value, fields: &[&str]) -> Map<String, Value> {
     let Value::Object(mut record) = record else { return Map::new() };
     let mut kept = Map::new();
@@ -611,9 +632,10 @@ fn keep(record: Value, fields: &[&str]) -> Map<String, Value> {
                 let into = kept.entry(outer).or_insert_with(|| Value::Object(Map::new()));
                 into.as_object_mut().expect("a record").extend(from.remove_entry(inner));
             }
-            missing => {
-                kept.insert(outer.into(), missing.map_or(Value::Null, |value| value.clone()));
+            Some(empty) => {
+                kept.insert(outer.into(), empty.take());
             }
+            None => {}
         }
     }
     kept
@@ -748,6 +770,23 @@ mod tests {
     }
 
     #[test]
+    fn the_files_of_a_scan_say_how_many_were_read_also_when_the_scan_does_not_list_them() {
+        let total = |listed: usize, unlisted: Value| {
+            let mut record = json!({ "pressure": { "files": vec![json!({ "name": "data" }); listed] } });
+            if !unlisted.is_null() {
+                record["pressure"]["unlisted_files"] = unlisted;
+            }
+            super::list_waits(&mut record);
+            assert!(record["pressure"].get("unlisted_files").is_none());
+            assert_eq!(record["pressure"]["files"].as_array().unwrap().len(), listed.min(12));
+            record["pressure"].get("files_total").and_then(Value::as_u64)
+        };
+        assert_eq!(total(12, Value::Null), None);
+        assert_eq!(total(24, Value::Null), Some(24));
+        assert_eq!(total(24, json!([{ "files": 2 }, { "files": 5 }])), Some(31));
+    }
+
+    #[test]
     fn the_heaviest_statements_say_how_many_the_scan_has_when_they_are_not_all() {
         let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
         let admitted = crate::fixture_admission::admit_report(&report);
@@ -796,9 +835,40 @@ mod tests {
         }
         let waiter = &short["tree"]["children"][0]["context"];
         assert_eq!(waiter["sql"], "SELECT 1");
-        for (name, value) in waiter.as_object().unwrap() {
-            assert_eq!(*value, whole["tree"]["children"][0]["context"][name], "{name}");
+        only_leaves_out(waiter, &whole["tree"]["children"][0]["context"], "waiter");
+    }
+
+    #[test]
+    fn a_field_without_a_value_is_written_as_in_its_record() {
+        use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
+        let mut live: culprit_core::LiveState = serde_json::from_value(json!({
+            "taken_at": "2026-01-01T12:00:00Z", "session_actions": [], "waits": [], "notes": [],
+            "sessions": [
+                { "id": "10", "state": "running", "sql": "SELECT 1" },
+                { "id": "20", "state": "running", "blocked_by": "10", "waiting_on_lock": true },
+            ],
+        }))
+        .unwrap();
+        live.sessions[1].code = Some(RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+            content: CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 2".into()) },
+            phase: CodePhase::Compiling,
+        });
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
+        live.blocking = culprit_core::blocking::analyze_in(owner, &live.sessions, &[], &[]);
+
+        let listed = super::live(&live, 2).unwrap()["sessions"].clone();
+        let tree = super::blocking_listed(&live).unwrap()["chains"][0]["tree"].clone();
+        for (waiter, head) in [(&listed[0], &listed[1]), (&tree["children"][0]["context"], &tree["context"])] {
+            only_leaves_out(waiter, &json!(live.sessions[1]), "waiter");
+            only_leaves_out(head, &json!(live.sessions[0]), "head");
+            assert_eq!((head.get("code"), head.get("blocked_by")), (None, Some(&Value::Null)));
+            assert_eq!((&waiter["code"]["phase"], waiter["code"].get("identity")), (&json!("compiling"), None));
         }
+        let query = super::keep(json!({ "id": "1", "plan": null }), &["id", "plan.kind", "text.words"]);
+        assert_eq!(Value::Object(query), json!({ "id": "1", "plan": null }));
     }
 
     #[test]
@@ -889,6 +959,20 @@ mod tests {
             json!([["CPUCreditBalance", true, 3.0, 2.0, 3.0], ["CPUUtilization", false, 3.0, 4.0, 3.0]]),
             "a series without a point has nothing to say"
         );
+    }
+
+    #[test]
+    fn an_agent_reads_when_a_plan_ran_and_the_time_in_its_functions() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let ran = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1}}"#;
+        let mut plan = crate::plan_io::read(ran, &roster).unwrap();
+        let facts = plan.facts_mut();
+        (facts.udf_elapsed_ms, facts.udf_cpu_ms) = (Some(450.0), Some(500.0));
+        facts.last_run_at = Some(culprit_model::UtcInstant::parse("2020-01-01T08:01:00Z").unwrap());
+        let view = culprit_portable_roster::PlanView::resolve(&plan, &roster).unwrap();
+        let listed = super::plan_listed(json!({ "actual": super::actual(view).unwrap() }));
+        let shown = ["last_run_at", "udf_elapsed_ms", "udf_cpu_ms"].map(|fact| listed["actual"][fact].clone());
+        assert_eq!(shown, [json!("2020-01-01T08:01:00Z"), json!(450.0), json!(500.0)]);
     }
 
     #[test]

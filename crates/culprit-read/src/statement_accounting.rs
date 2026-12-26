@@ -1,7 +1,9 @@
 //! Bounded, engine-aware accounting shared by owned native readers. No driver or scheduling dependencies.
 use crate::ReadProgress;
 use culprit_model::{
+    MeasurementScope, Result,
     dialect::GrammarProfile,
+    error::{StoppedRead, StoppedStatement, TimeLimit},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_protocol::{
@@ -15,12 +17,47 @@ use std::{
 };
 // Leave room for every explicit unavailable state, including JSON escaping and enum metadata.
 const UNAVAILABLE_PREVIEW_ALLOWANCE: usize = 128;
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
+}
+/// A statement that ran out of time before its own limit was cut off by the limit of the whole read.
+fn reached_limit(elapsed_ms: f64, statement_timeout: Option<Duration>) -> TimeLimit {
+    if statement_timeout.is_some_and(|most| elapsed_ms >= ms(most)) { TimeLimit::Statement } else { TimeLimit::Capture }
+}
+
+/// For a read that no capture belongs to: its own error says where it stopped, and whether the stop was confirmed.
+pub fn locate_stop<T>(result: Result<T>, read: Option<StoppedRead>) -> Result<T> {
+    result.map_err(|error| {
+        let stop_confirmed = CollectionStop::from_error(&error) != CollectionStop::CancellationUnconfirmed;
+        error.with_stopped_read(read.map(|read| StoppedRead { stop_confirmed, ..read }))
+    })
+}
+
 #[derive(Default)]
 struct State {
     active: u32,
     untracked: u32,
     shortest: Option<Duration>,
+    last: Option<LastStatement>,
+    passed_loads: Vec<MeasurementScope>,
     templates: BTreeMap<String, Accumulator>,
+}
+impl State {
+    /// Each page asks again, and each load is named once.
+    fn passed_loads(&mut self, loads: &[MeasurementScope]) {
+        for load in loads {
+            if !self.passed_loads.contains(load) {
+                self.passed_loads.push(*load);
+            }
+        }
+    }
+}
+#[derive(Clone)]
+struct LastStatement {
+    account: StoppedStatement,
+    failed: bool,
+    /// The stop that its reader asked for.
+    asked: Option<CollectionStop>,
 }
 struct Accumulator {
     statement: DefinitionPayload,
@@ -82,11 +119,40 @@ impl ReadMetricsRecorder {
         Some(id)
     }
     pub fn finish(&self, id: Option<&str>, elapsed: Duration, progress: &ReadProgress, outcome: &ReadTaskOutcome) {
+        self.record(id, elapsed, progress, outcome, true);
+    }
+    /// A statement that only cleans up after a read, such as a rollback. The read had ended before it.
+    pub fn finish_cleanup(
+        &self,
+        id: Option<&str>,
+        elapsed: Duration,
+        progress: &ReadProgress,
+        outcome: &ReadTaskOutcome,
+    ) {
+        self.record(id, elapsed, progress, outcome, false);
+    }
+    fn record(
+        &self,
+        id: Option<&str>,
+        elapsed: Duration,
+        progress: &ReadProgress,
+        outcome: &ReadTaskOutcome,
+        is_read: bool,
+    ) {
         let Ok(mut state) = self.state.lock() else { return };
         state.active = state.active.saturating_sub(1);
         let round_trip = state.shortest;
         if !outcome.failed {
             state.shortest = Some(round_trip.map_or(elapsed, |shortest| shortest.min(elapsed)));
+        }
+        let first_row_ms = progress.first_row().map(|first| ms(first.min(elapsed)));
+        if is_read {
+            state.last = id.map(|id| {
+                let round_trip_ms = round_trip.map(ms);
+                let account =
+                    StoppedStatement { template_id: id.into(), elapsed_ms: ms(elapsed), first_row_ms, round_trip_ms };
+                LastStatement { account, failed: outcome.failed, asked: outcome.stop_cause }
+            });
         }
         let Some(metric) = id.and_then(|id| state.templates.get_mut(id)) else { return };
         metric.completed = metric.completed.saturating_add(1);
@@ -102,16 +168,39 @@ impl ReadMetricsRecorder {
         }
         metric.rows = metric.rows.saturating_add(progress.rows.load(Ordering::Relaxed));
         metric.bytes = metric.bytes.saturating_add(progress.bytes.load(Ordering::Relaxed));
-        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
         metric.elapsed_ms += ms(elapsed);
         if metric.slowest.is_none_or(|(before, _)| elapsed > before) {
             let timing = StatementTiming {
-                first_row_ms: progress.first_row().map(|first| ms(first.min(elapsed))),
+                first_row_ms,
                 last_row_ms: progress.drained.load(Ordering::Relaxed).then(|| ms(elapsed)),
                 round_trip_ms: round_trip.map(ms),
             };
             metric.slowest = Some((elapsed, timing));
         }
+    }
+    /// The source measured these loads, and they were low enough to go on.
+    pub fn passed_loads(&self, loads: &[MeasurementScope]) {
+        if let Ok(mut state) = self.state.lock() {
+            state.passed_loads(loads);
+        }
+    }
+    /// The last statement, if it failed, and the stop that its reader asked for. Without one the server ended it.
+    pub fn stopped(&self) -> Option<(StoppedStatement, Option<CollectionStop>)> {
+        self.last().filter(|last| last.failed).map(|last| (last.account, last.asked))
+    }
+    /// All that the statements themselves say about a read that ended early. Which part they were in, its caller knows.
+    pub fn stopped_read(&self, statement_timeout: Option<Duration>) -> StoppedRead {
+        let (statement, asked) = self.stopped().unzip();
+        let out_of_time = statement.as_ref().filter(|_| asked.flatten() == Some(CollectionStop::TimedOut));
+        let limit = out_of_time.map(|statement| reached_limit(statement.elapsed_ms, statement_timeout));
+        StoppedRead { statement, limit, ..StoppedRead::ended() }
+    }
+    /// The last statement, if it ended well. Only its reader can say that it couldn't use the answer.
+    pub fn answered(&self) -> Option<StoppedStatement> {
+        self.last().filter(|last| !last.failed).map(|last| last.account)
+    }
+    fn last(&self) -> Option<LastStatement> {
+        self.state.lock().ok()?.last.clone()
     }
     pub fn snapshot(&self) -> Option<ClientReadMetrics> {
         let state = self.state.lock().ok()?;
@@ -150,6 +239,7 @@ impl ReadMetricsRecorder {
             connection_work: None,
             active_tasks: state.active,
             untracked_tasks: state.untracked,
+            passed_loads: state.passed_loads.clone(),
             templates,
         })
     }
@@ -175,3 +265,6 @@ impl ReadTaskOutcome {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 //! Explicitly configured database-scoped deadlock evidence. Never read Azure's internal `dl` session:
 //! https://learn.microsoft.com/azure/azure-sql/database/xevent-db-diff-from-svr#best-practices
-use super::native::{Event, EventRead, ReadFailure};
+use super::native::{Covered, Event, EventRead, ReadFailure};
 use crate::row::{NativeRow, integer, invalid_data, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -16,6 +16,8 @@ pub mod fixture;
 pub const SESSION: &str = "culprit_deadlocks";
 const MAX_MEMORY_KIB: i64 = 1024;
 const MAX_EVENTS: usize = crate::deadlock_history::DATABASE_RING_EVENTS as usize;
+/// The session has to hand over its events within five seconds, and a window ends ten seconds ago.
+pub const LATE_BY_SECONDS: u32 = 0;
 pub const MAX_XML_BYTES: i64 = 4 * 1024 * 1024;
 // Across consecutive reads of one active XE session, create_time can move by two SQL datetime
 // ticks. A stop/start can reuse its address. Require the original address and bound clock drift
@@ -166,7 +168,7 @@ impl ConfiguredSession {
         database_identity: &str,
         from: &str,
         until: &str,
-    ) -> EventRead<Vec<Event>> {
+    ) -> EventRead<Covered> {
         let rows = io
             .query(
                 &target_sql(),
@@ -208,13 +210,13 @@ impl ConfiguredSession {
             ))
             .map_err(|_| invalid_data())?,
         );
-        let (mut events, current) = decode_with_parser(&xml, target, &source, from, until, self.maximum_events)?;
+        let (mut covered, current) = decode_with_parser(&xml, target, &source, from, until, self.maximum_events)?;
         match self.original {
             Some(original) => original.verify(current)?,
             None => self.original = Some(current),
         }
-        events.sort_by(|a, b| (&a.at, a.offset.len(), &a.offset).cmp(&(&b.at, b.offset.len(), &b.offset)));
-        Ok(events)
+        covered.events.sort_by(|a, b| (&a.at, a.offset.len(), &a.offset).cmp(&(&b.at, b.offset.len(), &b.offset)));
+        Ok(covered)
     }
 }
 
@@ -226,8 +228,8 @@ pub async fn read_with_parser<R: SqlServerSession>(
     limit: usize,
     newest_first: bool,
 ) -> EventRead<Vec<Event>> {
-    let mut events =
-        ConfiguredSession::probe(io).await?.ok_or_else(setup_required)?.events(io, database, from, until).await?;
+    let mut session = ConfiguredSession::probe(io).await?.ok_or_else(setup_required)?;
+    let mut events = session.events(io, database, from, until).await?.events;
     if newest_first {
         events.reverse();
     }
@@ -261,7 +263,7 @@ fn decode_with_parser(
     from: &str,
     until: &str,
     maximum_events: usize,
-) -> EventRead<(Vec<Event>, RingWitness)> {
+) -> EventRead<(Covered, RingWitness)> {
     let from = culprit_model::parse_utc_instant(from).map_err(|_| invalid_data())?;
     let until = culprit_model::parse_utc_instant(until).map_err(|_| invalid_data())?;
     if from >= until {
@@ -346,12 +348,14 @@ fn decode_with_parser(
             events.push(Event { position, file_id: source.to_owned(), offset: sequence.to_string(), at, graphs });
         }
         // A cumulative drop or overwrite predating the window must not suppress future
-        // observations. When loss could have erased the entire selected interval, refuse
-        // to report a successful empty read. Positive observations remain recent-only.
-        if events.is_empty() && !retained_before_window && witness.observed_loss(expected) {
-            return Err(CollectionStop::RetentionGap.error());
+        // observations. Without an event from before the window, loss may have taken its beginning:
+        // all of it if nothing is left, else the time before the oldest event.
+        let mut retained_from = None;
+        if !retained_before_window && witness.observed_loss(expected) {
+            let oldest = events.iter().min_by_key(|event: &&Event| &event.at);
+            retained_from = Some(oldest.ok_or_else(|| CollectionStop::RetentionGap.error())?.at.clone());
         }
-        Ok((events, witness))
+        Ok((Covered { events, retained_from, ..Default::default() }, witness))
     })
     .map_err(|error| ReadFailure { error, parser })
 }

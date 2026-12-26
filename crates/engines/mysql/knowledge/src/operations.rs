@@ -229,15 +229,34 @@ pub fn connection_outcome_profile(source: &str, counters: &NativeCounterSet) -> 
     })
 }
 
-pub const WAITS_QUERY: &str =
+/// The waits for the definition of a table.
+pub const METADATA_LOCKS: &str = "wait/lock/metadata/sql/mdl";
+
+/// The name of the waits for the definition of a table, on a server that measures them. A read of the waits has their
+/// row even if there was none, so that nothing was waited for is something it can say.
+macro_rules! measured_metadata_locks {
+    () => {
+        "(SELECT NAME FROM performance_schema.setup_instruments
+            WHERE NAME='wait/lock/metadata/sql/mdl' AND ENABLED='YES' AND TIMED='YES')"
+    };
+}
+pub(crate) use measured_metadata_locks;
+
+/// The counters of waits, files and tables start with the most expensive ones, so a limit leaves out the cheapest.
+pub const WAITS_QUERY: &str = concat!(
     "SELECT w.EVENT_NAME AS event, w.COUNT_STAR AS tasks, w.SUM_TIMER_WAIT AS wait_ps, i.TIMED AS timed
     FROM performance_schema.events_waits_summary_global_by_event_name w
     LEFT JOIN performance_schema.setup_instruments i ON i.NAME=w.EVENT_NAME
-    WHERE w.COUNT_STAR>0 AND w.EVENT_NAME NOT IN ('idle','wait/io/table/sql/handler')";
+    WHERE (w.COUNT_STAR>0 OR w.EVENT_NAME=",
+    measured_metadata_locks!(),
+    ") AND w.EVENT_NAME NOT IN ('idle','wait/io/table/sql/handler')
+    ORDER BY w.SUM_TIMER_WAIT DESC, w.COUNT_STAR DESC, w.EVENT_NAME"
+);
 pub const FILES_QUERY: &str = "SELECT FILE_NAME AS file_name, EVENT_NAME AS event_name,
     COUNT_READ AS read_count, SUM_TIMER_READ AS read_ps, SUM_NUMBER_OF_BYTES_READ AS read_bytes,
     COUNT_WRITE AS write_count, SUM_TIMER_WRITE AS write_ps, SUM_NUMBER_OF_BYTES_WRITE AS write_bytes
-    FROM performance_schema.file_summary_by_instance WHERE COUNT_READ+COUNT_WRITE>0";
+    FROM performance_schema.file_summary_by_instance WHERE COUNT_READ+COUNT_WRITE>0
+    ORDER BY SUM_TIMER_WAIT DESC, COUNT_STAR DESC, FILE_NAME";
 pub fn innodb_query(flavor: Flavor, version: &str, limit: usize) -> String {
     let enabled = match flavor {
         Flavor::Mysql => "STATUS='enabled'",
@@ -246,12 +265,14 @@ pub fn innodb_query(flavor: Flavor, version: &str, limit: usize) -> String {
     let member = crate::reads::member_expression(flavor, version);
     format!(
         "/* culprit */ SELECT NAME AS name, COUNT AS value, TYPE AS native_type, CAST({enabled} AS CHAR) AS enabled,
-            COUNT_RESET AS count_reset, DATE_FORMAT(TIME_ENABLED,'%Y-%m-%dT%H:%i:%sZ') AS enabled_at,
-            DATE_FORMAT(TIME_RESET,'%Y-%m-%dT%H:%i:%sZ') AS reset_at,
+            COUNT_RESET AS count_reset, DATE_FORMAT({enabled_at},'%Y-%m-%dT%H:%i:%sZ') AS enabled_at,
+            DATE_FORMAT({reset_at},'%Y-%m-%dT%H:%i:%sZ') AS reset_at,
             DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at, {member} AS member,
             CASE WHEN NAME='{INNODB_HISTORY_LENGTH}' THEN @@GLOBAL.{INNODB_PURGE_LIMIT} END AS purge_limit
          FROM information_schema.INNODB_METRICS WHERE NAME IN
-            ('lock_deadlocks','lock_timeouts','trx_rseg_history_len','log_waits','buffer_pool_wait_free') LIMIT {limit}"
+            ('lock_deadlocks','lock_timeouts','trx_rseg_history_len','log_waits','buffer_pool_wait_free') LIMIT {limit}",
+        enabled_at = crate::server_clock::utc("TIME_ENABLED"),
+        reset_at = crate::server_clock::utc("TIME_RESET")
     )
 }
 
@@ -305,14 +326,18 @@ pub fn global_status_query() -> String {
 
 pub const TABLE_IO_QUERY: &str = "/* culprit */ SELECT OBJECT_NAME AS name, COUNT_FETCH AS fetches,
     COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
-    FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA=? LIMIT ?";
-pub const TRANSACTIONS_QUERY: &str =
-    "/* culprit */ SELECT trx_id AS id, CAST(trx_mysql_thread_id AS CHAR) AS session_id,
-    trx_state AS state, trx_isolation_level AS isolation_level,
-    DATE_FORMAT(trx_started,'%Y-%m-%dT%H:%i:%s') AS started_without_offset,
-    TIMESTAMPDIFF(MICROSECOND,trx_started,NOW(6)) DIV 1000 AS age_ms,
-    trx_rows_locked AS rows_locked, trx_rows_modified AS rows_modified
-    FROM information_schema.INNODB_TRX LIMIT ?";
+    FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA=?
+    ORDER BY SUM_TIMER_WAIT DESC, COUNT_STAR DESC, OBJECT_NAME LIMIT ?";
+pub fn transactions_query(limit: usize) -> String {
+    format!(
+        "/* culprit */ SELECT trx_id AS id, CAST(trx_mysql_thread_id AS CHAR) AS session_id,
+            trx_state AS state, trx_isolation_level AS isolation_level,
+            DATE_FORMAT(trx_started,'%Y-%m-%dT%H:%i:%s') AS started_without_offset, {age} DIV 1000 AS age_ms,
+            trx_rows_locked AS rows_locked, trx_rows_modified AS rows_modified
+         FROM information_schema.INNODB_TRX ORDER BY trx_started, trx_id LIMIT {limit}",
+        age = crate::server_clock::age("MICROSECOND", "trx_started")
+    )
+}
 
 /// Decode the native spelling and optional counter independently of host publication.
 pub fn decode_status(row: &impl crate::reads::NativeEvidenceRow) -> Result<(String, &'static Status, Option<Counter>)> {
@@ -369,7 +394,7 @@ impl WaitRow {
         self.wait_ps.filter(|_| self.timed == Some(true))
     }
     pub fn is_valid(&self) -> bool {
-        label(&self.event) && self.tasks.get() > 0
+        label(&self.event) && (self.tasks.get() > 0 || self.event == METADATA_LOCKS)
     }
 }
 

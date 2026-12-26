@@ -2,17 +2,21 @@
 use crate::{
     admission_history::MysqlConnectionRefusalInterval,
     digest_history::MysqlDigestRegression,
-    incidents::{GaleraFailure, GroupMemberFailure, MysqlIncidentFamily},
+    incidents::{GaleraFailure, GroupMemberFailure, MysqlIncidentFamily, MysqlVerdict},
     innodb_purge::InnodbPurgeBacklog,
     innodb_waits::InnodbWaitInterval,
-    member_history::{ReplicationMemberIdentity, ReplicationMemberInterval},
+    member_history::{ReplicationMemberCondition, ReplicationMemberIdentity, ReplicationMemberInterval},
     replication_trends::ReplicationMemberFailure,
     thread_pool,
 };
-use culprit_model::{i18n::Message, message};
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
+use culprit_model::{NativeQueryIdentity, i18n::Message, message};
 use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequenceHeadroom};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::own_incidents::{IncidentDetail, OwnIncident};
+use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -55,8 +59,11 @@ pub enum MysqlDiagnosticIncident {
     },
 }
 
-impl MysqlDiagnosticIncident {
-    pub fn family(&self) -> MysqlIncidentFamily {
+impl OwnIncident for MysqlDiagnosticIncident {
+    type Family = MysqlIncidentFamily;
+    type Verdict = MysqlVerdict;
+
+    fn family(&self) -> MysqlIncidentFamily {
         match self {
             Self::ChannelStopped(_) => MysqlIncidentFamily::Channels,
             Self::MysqlDigestRegression { .. } => MysqlIncidentFamily::Digests,
@@ -74,6 +81,14 @@ impl MysqlDiagnosticIncident {
         }
     }
 
+    fn explained_by(&self, MysqlVerdict::SourcePurgedGtids: &MysqlVerdict) -> Option<IncidentDetail> {
+        let Self::ChannelStopped(failure) = self else { return None };
+        let purged = failure.purged_gtid_subject()?;
+        Some(IncidentDetail { explanation: purged.explanation(), investigation: Some(purged.investigation()) })
+    }
+}
+
+impl MysqlDiagnosticIncident {
     pub fn from_thread_group(point: &thread_pool::MariadbThreadGroup) -> Option<Self> {
         (point.is_valid() && point.stalled_with_waiters())
             .then_some(Self::ThreadPoolGroupStalled { group: point.group })
@@ -89,6 +104,44 @@ impl MysqlDiagnosticIncident {
             ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Unreachable } => {
                 Self::GroupMemberUnreachable { member: member.into() }
             }
+        }
+    }
+}
+
+impl LimitedIncident for MysqlDiagnosticIncident {
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::ChannelStopped(_) => IncidentLimit::Once("the replica gets no more changes"),
+            Self::MysqlDigestRegression { .. } => IncidentLimit::SLOWER,
+            Self::ConnectionRefusals { .. } | Self::InnodbWaits { .. } => IncidentLimit::COUNTER,
+            Self::ReplicationMemberChange { interval } => match interval.condition {
+                ReplicationMemberCondition::WriteConflicts => IncidentLimit::COUNTER,
+                ReplicationMemberCondition::FlowControl => {
+                    IncidentLimit::Decided("the cluster stopped writes for a part of the time")
+                }
+            },
+            Self::InnodbPurgeBacklog { .. } => IncidentLimit::Decided("the limit that the server is configured with"),
+            Self::AutoIncrementBoundary { .. } => IncidentLimit::Decided("the last tenth of the numbers"),
+            // The server calls a group stalled only after a while, so one look is enough to see that they wait.
+            Self::ThreadPoolGroupStalled { .. } => IncidentLimit::CROWD,
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => {
+                IncidentLimit::Once("the node answers no more queries")
+            }
+            Self::GroupMemberUnreachable { .. } | Self::GroupMemberError { .. } => {
+                IncidentLimit::Once("the group has one member less")
+            }
+        }
+    }
+
+    fn incident_extent(&self) -> Extent {
+        let times = |count: Option<u64>| Extent { count, ..Extent::default() };
+        match self {
+            Self::MysqlDigestRegression { regression } => regression.more_time(),
+            Self::ConnectionRefusals { interval } => times(interval.increase()),
+            Self::InnodbWaits { interval } => times(interval.increase()),
+            Self::ReplicationMemberChange { interval } => times(interval.conflicts()),
+            _ => Extent::default(),
         }
     }
 }
@@ -131,6 +184,13 @@ impl NativeIncident for MysqlDiagnosticIncident {
         }
     }
 
+    fn statement(&self) -> Option<&NativeQueryIdentity> {
+        match self {
+            Self::MysqlDigestRegression { regression } => Some(&regression.digest),
+            _ => None,
+        }
+    }
+
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             Self::ChannelStopped(_)
@@ -153,6 +213,28 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::MysqlDigestRegression { regression } => regression.recorded_details(),
             Self::ReplicationMemberChange { interval } => interval.recorded_details(),
             _ => Vec::new(),
+        }
+    }
+
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::ChannelStopped(_) => crate::who::CHANNEL,
+            Self::MysqlDigestRegression { .. } => culprit_check_kit::who::MEASURED_STATEMENT,
+            Self::ConnectionRefusals { .. } => crate::who::REFUSED_CONNECTIONS,
+            Self::InnodbPurgeBacklog { .. } => crate::who::OLD_VERSIONS,
+            Self::InnodbWaits { .. } => crate::who::STORAGE_ENGINE_WAITS,
+            Self::ReplicationMemberChange { .. } => crate::who::MEMBER_CHANGE,
+            // The column is what has to change.
+            Self::AutoIncrementBoundary { .. } => Responsibility::ItsSubject,
+            Self::ThreadPoolGroupStalled { .. } => crate::who::THREAD_POOL,
+            Self::GaleraNonPrimary
+            | Self::GaleraDisconnected
+            | Self::GroupMemberUnreachable { .. }
+            | Self::GroupMemberError { .. } => crate::who::CLUSTER,
         }
     }
 

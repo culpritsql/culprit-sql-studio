@@ -1,6 +1,7 @@
 //! Genuine canonical stage/commit/projection proofs feed the actual database/time service. No native source runs.
 
 use super::{super::IncidentRequest, lifecycle::fixture::Fixture};
+use crate::disclosure_probe;
 use culprit_core::evidence::CommittedRange;
 use culprit_model::plan::digest;
 use culprit_model::{
@@ -20,11 +21,16 @@ use culprit_protocol::{
     DiagnosticLifecycle, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap, NativeRecordIdentity,
     PublishedResourceSelector, SourcePartition, TelemetryStream,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
-    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{
+        DERIVED_DIAGNOSIS_SOURCE, DerivedCase, DerivedDiagnosisDescription, DerivedInputReference,
+        participants::{DerivedSharedWait, DerivedWaitCount},
+    },
+    reports::incident_history_report::IncidentHistoryEntry,
 };
 
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
+use serde_json::json;
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
 
@@ -35,7 +41,99 @@ pub(super) struct Scenario {
     original: DiagnosticEvidenceRef,
     empty: DiagnosticCaptureRef,
 }
+/// Two recorded revisions of one incident with their originals. Nothing has analyzed them yet.
+struct Recorded {
+    fixture: Fixture,
+    target: CollectionTarget,
+    /// An analysis of both. A test changes what differs from it.
+    description: DerivedDiagnosisDescription,
+    entries: Vec<IncidentHistoryEntry>,
+    original: DiagnosticEvidenceRef,
+    empty: DiagnosticCaptureRef,
+}
+impl Recorded {
+    async fn analyze(
+        &self,
+        mut description: DerivedDiagnosisDescription,
+        entries: &[IncidentHistoryEntry],
+        sequence: u64,
+    ) -> CommittedRange {
+        description.counts.incidents = entries.len() as u32;
+        description.analysis_id = description.expected_analysis_id().unwrap();
+        let incidents =
+            entries.iter().map(|entry| incident(&description, &self.target, &self.original, entry)).collect();
+        let derived =
+            DerivedDiagnosis { description: description.clone(), incidents, findings: vec![], changes: vec![] };
+        derived.validate().unwrap();
+        let source = CollectionDescription {
+            target: self.target.clone(),
+            partition: SourcePartition::Target,
+            source: DERIVED_DIAGNOSIS_SOURCE.into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::DerivedDiagnosis(Box::new(description)),
+        };
+        self.fixture.append_capture(source, derived.into_records().collect(), sequence).await
+    }
+    fn request(&self) -> IncidentRequest {
+        let around = "2020-01-01T12:00:00Z";
+        let budget = IncidentRequest::default_budget();
+        let mut request = IncidentRequest::around(self.target.database().unwrap(), around, budget).unwrap();
+        request.recorded_before = "2020-01-01T13:00:00Z".into();
+        request
+    }
+}
+fn incident(
+    description: &DerivedDiagnosisDescription,
+    target: &CollectionTarget,
+    original: &DiagnosticEvidenceRef,
+    entry: &IncidentHistoryEntry,
+) -> DerivedIncident {
+    let mut nobody = culprit_checks::case::Case::default();
+    nobody
+        .share(DerivedSharedWait {
+            observed_at: "2020-01-01T12:00:00Z".into(),
+            resource: disclosure_probe::locked_row(),
+            object: Some("dbo.orders".into()),
+            object_seen_at: None,
+            object_kind: None,
+            being_changed: None,
+            by_type: vec![DerivedWaitCount { wait_type: "LCK_M_U".into(), waiters: 1 }],
+            longest_ms: None,
+            evidence: vec![original.clone()],
+        })
+        .unwrap();
+    let unknown = nobody.judge(culprit_checks::case::who::LOCK_HOLDER);
+    DerivedIncident {
+        analysis_id: description.analysis_id.clone(),
+        engine: target.engine(),
+        database: target.database().map(|database| IncidentDatabaseSelector::from_route(database).unwrap()),
+        display: description.display.clone(),
+        entry: entry.clone(),
+        original_interval: None,
+        revision_reference: entry.original.clone().unwrap(),
+        victim_summary: entry.title.to_string(),
+        earlier: None,
+        case: DerivedCase::new(unknown.verdict, Vec::new(), unknown.participants),
+        developer_action: entry.next_step.to_string(),
+        verification: entry.next_step.to_string(),
+        messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages::for_entry(
+            entry,
+            None,
+            None,
+            entry.next_step.message(),
+        ),
+    }
+}
 pub(super) async fn scenario() -> Scenario {
+    let recorded = recorded().await;
+    let gold = recorded.analyze(recorded.description.clone(), &recorded.entries, 100004).await;
+    let rows = recorded.fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
+    recorded.fixture.candidate_pages(vec![rows.clone(), rows]);
+    let request = recorded.request();
+    let Recorded { fixture, original, empty, .. } = recorded;
+    Scenario { fixture, request, gold, original, empty }
+}
+async fn recorded() -> Recorded {
     let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let fixture = Fixture::capture(source.clone(), rows).await;
     let cancellation = CancellationToken::new();
@@ -91,8 +189,7 @@ pub(super) async fn scenario() -> Scenario {
         let diagnostic = session.read(&range.manifest().range_id, &[EvidenceFamily::OperationalSamples]).await.unwrap();
         history_entries.extend(crate::collected_resources::incident_history(&diagnostic).unwrap().report.entries);
     }
-    let database = IncidentDatabaseSelector::from_route(source.target.database().unwrap()).unwrap();
-    let mut description = DerivedDiagnosisDescription {
+    let description = DerivedDiagnosisDescription {
         analysis_id: String::new(),
         analyzer: ComponentVersion::package("controlled-canonical-synthesis", "1", None),
         rules_version: "1".into(),
@@ -129,6 +226,7 @@ pub(super) async fn scenario() -> Scenario {
         finding_evaluations: Default::default(),
         change_evaluations: vec![],
         context_issues: vec![],
+        left_out: None,
         output_coverage: DerivedOutputCoverageSet {
             incidents: DerivedOutputCoverage::Evaluated,
             findings: DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::AnalysisSourceUnavailable },
@@ -137,54 +235,7 @@ pub(super) async fn scenario() -> Scenario {
             },
         },
     };
-    description.analysis_id = description.expected_analysis_id().unwrap();
-    let incidents = history_entries
-        .iter()
-        .map(|entry| DerivedIncident {
-            analysis_id: description.analysis_id.clone(),
-            database: Some(database.clone()),
-            display: description.display.clone(),
-            entry: entry.clone(),
-            original_interval: None,
-            revision_reference: entry.original.clone().unwrap(),
-            victim_summary: entry.title.to_string(),
-            affected_queries: vec![],
-            culprit_queries: vec![],
-            candidate_queries: vec![],
-            attribution_status: DerivedAttributionStatus::Unestablished,
-            mechanism: None,
-            developer_action: entry.next_step.to_string(),
-            verification: entry.next_step.to_string(),
-            caller: None,
-            messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages::for_entry(
-                entry,
-                None,
-                None,
-                None,
-                entry.next_step.message(),
-            ),
-        })
-        .collect::<Vec<_>>();
-    let derived = DerivedDiagnosis { description: description.clone(), incidents, findings: vec![], changes: vec![] };
-    derived.validate().unwrap();
-    let gold_source = CollectionDescription {
-        target: source.target.clone(),
-        partition: SourcePartition::Target,
-        source: DERIVED_DIAGNOSIS_SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::DerivedDiagnosis(Box::new(description)),
-    };
-    let gold = fixture.append_capture(gold_source, derived.into_records().collect(), 100004).await;
-    let rows = fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
-    fixture.candidate_pages(vec![rows.clone(), rows]);
-    let mut request = IncidentRequest::around(
-        source.target.database().unwrap(),
-        "2020-01-01T12:00:00Z",
-        IncidentRequest::default_budget(),
-    )
-    .unwrap();
-    request.recorded_before = "2020-01-01T13:00:00Z".into();
-    Scenario { fixture, request, gold, original, empty }
+    Recorded { fixture, target: source.target, description, entries: history_entries, original, empty }
 }
 async fn append_revision(
     fixture: &Fixture,
@@ -200,6 +251,9 @@ async fn append_revision(
         input: parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: revision.episode.retained_in_checkpoint().then(|| revision.episode.clone()).into_iter().collect(),
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -209,7 +263,7 @@ async fn append_revision(
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             parent,
             controller_version: revision.controller_version,
             step_id: digest(format!("controlled-step-{sequence}").as_bytes()),
@@ -233,7 +287,7 @@ async fn append_revision(
 fn capture_ref(range: &CommittedRange) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
         capture: range.manifest().capture.clone(),
-        manifest_sha256: range.manifest().capture_manifest_sha256.clone(),
+        manifest_sha256: range.manifest().capture_manifest_sha256.clone().into(),
         source_scope_id: range.manifest().source.captured_range().unwrap().scope_id,
     }
 }
@@ -256,13 +310,8 @@ async fn database_around_resolves_exact_revision_ancestry_recovery_and_empty_ori
     assert!(report.relationships.iter().any(|link| link.capture == scenario.empty
         && link.reference.is_none()
         && link.availability == IncidentEvidenceAvailability::Authenticated));
-    assert!(
-        report
-            .incidents
-            .iter()
-            .all(|row| row.culprit_queries.is_empty()
-                && row.attribution_status == DerivedAttributionStatus::Unestablished)
-    );
+    let is_unestablished = |row: &DerivedIncident| row.case.status == DerivedAttributionStatus::Unestablished;
+    assert!(report.incidents.iter().all(is_unestablished));
     assert_eq!(*scenario.fixture.profiles.0.lock().unwrap(), before, "native credentials are never requested");
     assert_eq!(scenario.fixture.store.candidate_requests.lock().unwrap().len(), 2);
     assert_eq!(
@@ -275,6 +324,20 @@ async fn database_around_resolves_exact_revision_ancestry_recovery_and_empty_ori
     {
         assert!(!json.contains(secret));
     }
+}
+
+/// The command line, an agent and the archive's viewer all get an incident from this read. The operator's store keeps the
+/// hash of a locked row, because nothing else says that two incidents wait for the same one.
+#[tokio::test]
+async fn only_the_store_has_the_hash_of_the_row_that_an_incident_waits_for() {
+    let scenario = scenario().await;
+    let rows = scenario.fixture.rows_for(&scenario.gold, TelemetryStream::DerivedIncidents);
+    assert!(json!(rows).to_string().contains(disclosure_probe::KEY_HASH));
+
+    let report = scenario.fixture.service.incident(&scenario.request, &CancellationToken::new()).await.unwrap();
+    let read = json!(report).to_string();
+    assert_eq!(disclosure_probe::violation(&read), None);
+    assert!(read.contains(disclosure_probe::LOCKED_ROW), "{read}");
 }
 #[tokio::test]
 async fn changed_original_archive_manifest_cannot_become_a_successful_incident() {
@@ -424,4 +487,50 @@ async fn an_uncommitted_native_ancestor_keeps_verified_incident_revisions_and_re
     assert!(report.gaps.iter().any(|gap| matches!(gap, IncidentReadGap::CaptureUnavailable { capture, gaps }
         if *capture == original.capture_ref() && gaps.iter().any(|gap| gap.reason == EvidenceGapReason::OriginalNotCommitted))));
     assert_eq!(scenario.fixture.objects.active.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn each_revision_is_read_once_however_many_versions_of_the_rules_analyzed_it() {
+    use crate::capture_fixtures::analyses_of_a_revision::{CASES, CURRENT};
+    use culprit_core::retained_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+    let minute = |day: i64| format!("2020-01-01T12:{:02}:00Z", 10 + day);
+    let version = |rules: &'static str| if rules == CURRENT { BUILTIN_RULES_VERSION } else { rules };
+    for case in CASES {
+        let recorded = recorded().await;
+        let mut candidates = Vec::new();
+        for (sequence, saved) in (100_010..).zip(case.saved) {
+            let mut description = recorded.description.clone();
+            description.analyzer = ChecksSynthesizer::builtin_analyzer();
+            description.rules_version = version(saved.rules).into();
+            description.recorded_at = minute(saved.day);
+            let entry = recorded.entries.iter().find(|entry| entry.revision.get() == saved.revision).unwrap();
+            let range = recorded.analyze(description, std::slice::from_ref(entry), sequence).await;
+            let rows = recorded.fixture.rows_for(&range, TelemetryStream::DerivedIncidents);
+            candidates.push(((saved.revision, range.manifest().range_id.clone()), rows));
+        }
+        candidates.sort_by(|(left, _), (right, _)| left.cmp(right));
+        let page = candidates.into_iter().flat_map(|(_, rows)| rows).collect::<Vec<_>>();
+        recorded.fixture.candidate_pages(vec![page.clone(), page]);
+        let report = recorded.fixture.service.incident(&recorded.request(), &CancellationToken::new()).await.unwrap();
+        let mut found = Vec::new();
+        for incident in &report.incidents {
+            let revision = &incident.entry.revision_id;
+            let entry = report.interpretation(&incident.analysis_id, revision);
+            let analysis =
+                |saved: &&culprit_core::IncidentAnalysisContext| saved.description.analysis_id == incident.analysis_id;
+            let rules = &report.analyses.iter().find(analysis).unwrap().description.rules_version;
+            assert_eq!(entry.is_none_or(|entry| entry.by_current_rules), rules == BUILTIN_RULES_VERSION);
+            let others = entry.map_or(&[][..], |entry| &entry.others);
+            // Only the name of the rules differs, so all of them say the same.
+            assert!(others.iter().all(|other| other.same_result), "{}", case.name);
+            found.push((incident.entry.revision.get(), rules.clone(), others.len() as u64));
+        }
+        found.sort();
+        let expected =
+            case.shown.iter().map(|shown| (shown.revision, version(shown.rules).to_owned(), shown.other_analyses));
+        assert_eq!(found, expected.collect::<Vec<_>>(), "{}", case.name);
+        let shown = case.shown.iter().map(|shown| shown.rules).collect::<std::collections::BTreeSet<_>>();
+        let analyses = report.analyses.iter().map(|analysis| analysis.description.rules_version.as_str());
+        assert!(analyses.into_iter().all(|rules| shown.iter().any(|shown| version(shown) == rules)), "{}", case.name);
+    }
 }

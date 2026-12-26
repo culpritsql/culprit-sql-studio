@@ -4,6 +4,7 @@ use super::{
     TelemetryStream,
 };
 use crate::telemetry::ActivityObservation;
+use crate::telemetry::EngineFocus;
 use crate::telemetry::{
     ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
     SourceObservation, StateSnapshotDescription,
@@ -18,7 +19,7 @@ use culprit_model::{
     plan::digest,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests};
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
@@ -56,14 +57,15 @@ fn focus() -> ActivityWaitFocus {
             database_writable: None,
             partition: culprit_protocol::SourcePartition::Target,
             parent: DiagnosticEvidenceRef {
+                origin: Default::default(),
                 batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
                 capture,
-                manifest_sha256: digest(b"manifest"),
+                manifest_sha256: digest(b"manifest").into(),
                 source_scope_id: digest(b"scope"),
                 stream: TelemetryStream::ActivityObservations,
                 native_key: NativeRecordIdentity::Activity(original.key.clone()),
                 record_id: digest(b"record"),
-                payload_sha256: digest(b"payload"),
+                payload_sha256: digest(b"payload").into(),
                 representation_version: REPRESENTATION_VERSION,
                 row_ordinal: 0,
             },
@@ -144,10 +146,24 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
     dropped.statement_identity = None;
     assert!(!dropped.is_valid(), "a recorded statement can't be left out either");
 
-    for field in ["clock", "role", "epoch", "receipt"] {
+    let fields = ["clock", "role", "epoch", "receipt", "other row", "row", "source", "target", "partition"];
+    for field in fields {
         let mut changed = wait.clone();
-        let mut reference = receipt.clone();
+        let (mut original, mut row, mut reference) = (original.clone(), row.clone(), receipt.clone());
         match field {
+            "other row" => reference.row_ordinal += 1,
+            "row" => row.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(2)),
+            "source" => original.source = "another-reader".into(),
+            "target" => {
+                let mssql = culprit_portable_roster::engine_ids::MSSQL;
+                let other =
+                    culprit_model::identity::DatabaseIdentity::server(mssql, "other", "fixture.invalid", 1433, None);
+                original.target = other.into();
+            }
+            "partition" => {
+                let epoch = Some("another-instance".into());
+                original.partition = SourcePartition::InstanceLocal { member: None, epoch };
+            }
             "clock" => changed.participant.original_observed_at = snapshot.observed_from.clone(),
             "role" => changed.participant.database_writable = None,
             "epoch" => changed.participant.epoch = "different-epoch".into(),
@@ -314,6 +330,11 @@ fn retained_request_selections_require_parent_authentication_independently_of_di
     }
 }
 
+/// The question of a poll with one request.
+fn only(request: ActivityRequestSelector) -> AskedRequests {
+    AskedRequests { named: vec![request], left_out: 0 }
+}
+
 #[test]
 fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_an_activity_focus() {
     let parent = focus().participant.parent.capture_ref();
@@ -321,10 +342,10 @@ fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_a
         crate::facts::mssql::page_wait_tasks_selection(
             parent.clone(),
             Box::new(super::super::native_read_context::tests::read_context()),
-            vec![ActivityRequestSelector {
+            only(ActivityRequestSelector {
                 key: focus().participant.original.key,
                 statement_identity: focus().participant.statement_identity.unwrap(),
-            }],
+            }),
         ),
         CollectionSelection::Diagnostics {
             parent,
@@ -401,6 +422,23 @@ fn qualify_page_request(original: &mut ActivityRequestFocus) {
     };
 }
 
+/// The union adds nothing to what is saved, so the fields of the question alone say whose it is.
+#[test]
+fn a_question_of_one_engine_keeps_its_saved_form_and_its_engine() {
+    let question = super::DiagnosticFocus::from(focus());
+    let own = Option::<&super::MssqlDiagnosticFocus>::from(match &question {
+        super::DiagnosticFocus::Engine(own) => own,
+        other => panic!("{other:?}"),
+    });
+    let saved = serde_json::to_value(&question).unwrap();
+    assert_eq!(saved["kind"], "page-wait");
+    assert_eq!(saved, serde_json::to_value(own.unwrap()).unwrap());
+    assert_eq!(serde_json::from_value::<super::DiagnosticFocus>(saved).unwrap(), question);
+    let mssql = culprit_portable_roster::engine_ids::MSSQL;
+    culprit_model::OwnerVisitor::walk(&question, &mut |id| *id == mssql).unwrap();
+    assert!(culprit_model::OwnerVisitor::walk(&question, &mut |_| false).is_err());
+}
+
 #[test]
 fn page_and_task_questions_require_an_original_sql_server_request() {
     use super::{DiagnosticFocus, MssqlDiagnosticFocus};
@@ -419,11 +457,11 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
             database_writable: request.database_writable,
         };
         assert!(context.has_qualified_local_owner());
-        let tasks = DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
-            original_requests: vec![ActivityRequestSelector {
+        let tasks = DiagnosticFocus::own(MssqlDiagnosticFocus::PageWaitTasks {
+            original_requests: only(ActivityRequestSelector {
                 key: request.original.key.clone(),
                 statement_identity: request.statement_identity.clone().unwrap(),
-            }],
+            }),
             original_context: Box::new(context),
             focus: Box::new(request.clone()),
         });
@@ -432,8 +470,11 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
         assert_eq!((page.is_valid(), tasks.is_valid()), (expected, expected));
 
         // The serialized request can be submitted without constructing a DiagnosticFocus.
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests }) =
-            &tasks
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+            focus,
+            original_context,
+            original_requests,
+        })) = &tasks
         else {
             unreachable!()
         };
@@ -479,10 +520,10 @@ fn page_wait_tasks_require_the_original_activity_owner_and_ordered_native_clock(
                 observed_until: at.clone(),
                 database_writable: Some(true),
             }),
-            vec![ActivityRequestSelector {
+            only(ActivityRequestSelector {
                 key: participant.original.key.clone(),
                 statement_identity: participant.statement_identity.clone().unwrap(),
-            }],
+            }),
         ),
         budget: CollectionBudget::default(),
     };
@@ -511,7 +552,7 @@ fn page_wait_tasks_require_the_original_activity_owner_and_ordered_native_clock(
     let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else { unreachable!() };
     *epoch = Some("restarted".into());
     let mut replaced = original.clone();
-    replaced.manifest_sha256 = digest(b"another-original");
+    replaced.manifest_sha256 = digest(b"another-original").into();
     for mismatched in [
         restarted,
         receipt(Some(replaced), Some(true), &at),
@@ -545,6 +586,7 @@ fn a_valid_foreign_request_cannot_claim_sql_server_focus_results_by_copying_wait
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     assert!(!result.is_valid());
     assert!(!result.permits_page_lookup());
@@ -566,7 +608,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
     let mut source = CollectionDescription {
         target: original.target.clone(),
         partition: original.partition.clone(),
-        source: crate::source_id::COMPILATION_GATEWAYS.into(),
+        source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -574,7 +616,10 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
                 observed_from: "2020-01-01T00:00:01Z".into(),
                 observed_until: "2020-01-01T00:00:02Z".into(),
                 records: 0,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::COMPILATION_GATEWAYS.into(), 0)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
+                    0,
+                )],
             },
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result: Box::new(ActivityCompilationAdmissionFocusResult {
@@ -583,7 +628,8 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
                     observed_until: "2020-01-01T00:00:02Z".into(),
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::NotObserved,
-                    gateways: vec![],
+                    gateways: 0,
+                    waiters: None,
                 }),
             }),
         ),
@@ -614,7 +660,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
     else {
         unreachable!()
     };
-    result.focus.parent.manifest_sha256 = digest(b"another original capture");
+    result.focus.parent.manifest_sha256 = digest(b"another original capture").into();
     assert!(result.is_valid());
     assert_ne!(source.captured_range().unwrap().scope_id, scope);
     assert_ne!(source.scoped_id("native-observation", &"native-row").unwrap(), record);
@@ -674,6 +720,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
                     source: FocusSourceState::Matched,
                     request: PageWaitRequestState::Missing,
                     wait: PageWaitRelation::Unqualified,
+                    waiters: None,
                 }),
             }),
         ),
@@ -699,7 +746,7 @@ fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_re
         let mut changed = first.clone();
         match field {
             "ordinal" => changed.participant.parent.row_ordinal += 1,
-            "manifest" => changed.participant.parent.manifest_sha256 = digest(b"another manifest"),
+            "manifest" => changed.participant.parent.manifest_sha256 = digest(b"another manifest").into(),
             "source" => changed.participant.source = "another native source".into(),
             "epoch" => changed.participant.epoch = "another source incarnation".into(),
             "clock" => changed.participant.original_observed_at = "2020-01-01T00:00:01Z".into(),
@@ -724,6 +771,7 @@ fn source_mismatch_or_disappeared_wait_never_authorizes_page_lookup() {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     assert!(result.permits_page_lookup());
     for wait in [PageWaitRelation::NoLongerObserved, PageWaitRelation::Different, PageWaitRelation::Unqualified] {
@@ -751,6 +799,7 @@ fn later_lookup_bounds_cannot_move_the_original_native_observation_forward() {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     assert!(!result.is_valid());
     result.observed_from = "2020-01-01T00:00:00Z".into();
@@ -773,6 +822,7 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     let mut page = PageWaitObservation {
         source: "focused-page-fixture".into(),
@@ -789,6 +839,7 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
         resolution: PageWaitResolution::UnverifiedSource,
         target: None,
         index_operations: None,
+        read_once: None,
     };
     assert!(page.is_valid());
     assert!(result.accepts_observation(&page));
@@ -799,7 +850,7 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
         execution_context_id: 1,
         task_address: "0000000000000001".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some(culprit_model::Counter::new(1)),
+        wait_duration_ms: Some(culprit_model::Counter::new(1_000)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,
@@ -817,7 +868,9 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
     use crate::telemetry::{PageWaitWriterFocus, TelemetryCollection};
     use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
     use culprit_protocol::{
-        PagePrerequisite, collection_selection::SelectionTarget, source_observation::SnapshotProof,
+        collection_selection::SelectionTarget,
+        own_focus::BuildsOn,
+        source_observation::{ScopeProof, SnapshotProof},
     };
 
     let mut wait = focus();
@@ -832,7 +885,8 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
             membership: RequestMemoryMembership::NotObserved,
             subject: None,
             resource: None,
-            peers: vec![],
+            peers: 0,
+            others: None,
         }),
     });
     assert_eq!(memory.scope_activity_focus(), Some(&request));
@@ -862,8 +916,7 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
         candidates: vec![],
     })));
     assert_eq!(writers.selection_activity_focus(), Some(&request));
-    let Some(PagePrerequisite::Writers(waiting)) = writers.page_prerequisite() else {
-        panic!("the page the request waited for")
-    };
-    assert_eq!(waiting.waiter, wait);
+    let from = writers.built_from().unwrap();
+    assert_eq!((from.poll, from.row), (request.parent.capture_ref(), Some(&request.parent)));
+    assert!(memory.built_from().is_none(), "its request is the only row that it goes back to");
 }

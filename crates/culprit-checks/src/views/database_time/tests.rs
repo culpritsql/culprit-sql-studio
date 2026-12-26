@@ -20,6 +20,8 @@ pub(in crate::views) fn workload(minutes: usize, times: &[Option<f64>]) -> Workl
         window_hours: Some((minutes * count) as f64 / 60.0),
         total_time_ms: times.iter().flatten().sum(),
         total_cpu_ms: None,
+        recorded_totals: None,
+        contributors: None,
         total_executions: executions.iter().flatten().sum(),
         query_count: 0.0,
         queries: Vec::new(),

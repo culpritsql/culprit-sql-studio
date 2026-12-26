@@ -1,18 +1,21 @@
 //! One activity row before and after the host binds its session and lock evidence.
 
 use super::selection::ActivityTiming;
+use crate::blocking::Contended;
 use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, StatementMaintenance,
+    derived_diagnosis::DerivedUnseen,
     identity::valid_activity_label,
-    plan::{ActivityClient, DefinitionPayload},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitOwner,
+    ActivityWaitClass, ActivityWaitOwner, CodeIdentity, CodePhase, CountedWaiters, MAX_QUESTION_TEXT_BYTES,
+    PreviousRequest, RequestCode, RequestWork, RunKey, RunningRequest, TransactionLog, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -35,6 +38,31 @@ pub trait ActivitySession {
     fn key_has_session_generation_authority(_key: &ActivityKey) -> bool {
         false
     }
+    /// The transaction that this session has open, as the server names it. `None` if the read has no name of it.
+    fn open_transaction(&self) -> Option<&str>;
+    /// When the last request of the session began and ended.
+    fn last_request(&self) -> Option<(&str, &str)> {
+        None
+    }
+    /// How many statements wait for this session. `None` if the server didn't count them.
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        None
+    }
+    /// Why this read has no session for a transaction that the request waits for. `None` if the server didn't say.
+    fn unseen_owner(&self, _transaction: &str) -> Option<&DerivedUnseen> {
+        None
+    }
+    /// What the server's query history calls the current statement, if the server said so while it ran.
+    fn history_name(&self) -> Option<NativeIdentity>;
+    /// Whether the server can still say what a statement was after the request that ran it is over.
+    fn remembers_ended_work(&self) -> bool;
+    /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
+    /// names only a part of what the request runs.
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
+    /// The memory that the server has set aside for the current statement, if it says so.
+    fn reserved_memory(&self) -> Option<Counter>;
+    /// What the open transaction of the session has written to the log so far, if the server says it.
+    fn transaction_log(&self) -> Option<TransactionLog>;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -69,22 +97,72 @@ pub struct ActivityPoint<Session, Lock> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement_identity: Option<NativeIdentity>,
+    /// What the request ran if the server named no current statement in it, and else the procedure around the statement,
+    /// if somebody read its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<RequestCode>,
     pub client: Option<ActivityClient>,
+    /// The text of the current statement. A whole batch isn't one, and stays with `code`. What an idle session ran last
+    /// isn't one either, and stays with `previous`.
     pub statement: DefinitionPayload,
-    /// Typed maintenance classification derived once at ingress from the original statement text
-    /// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
+    /// Only for a session that runs nothing. `None` if nobody asked the server for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<PreviousRequest>,
+    /// Typed maintenance classification derived once at ingress, from the original statement text before S5 cuts
+    /// maintenance statements, or from what the server calls the work if it doesn't show the text. Carries only a closed
+    /// enum, never SQL text or relation names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement_maintenance: Option<StatementMaintenance>,
 }
 
 impl<Session, Lock> crate::StatementPayload for ActivityPoint<Session, Lock> {
-    fn recorded_statement(&self) -> &DefinitionPayload {
-        &self.statement
+    fn recorded_text(&self) -> (&'static str, &DefinitionPayload) {
+        let [statement, batch, previous, previous_batch] = super::ACTIVITY_TEXTS;
+        if let Some(text) = self.code.as_ref().and_then(RequestCode::batch) {
+            return (batch, text);
+        }
+        let ended = self.previous.as_ref().and_then(|request| match request {
+            PreviousRequest::Statement { text } => Some((previous, text)),
+            PreviousRequest::Code { code } => code.batch().map(|text| (previous_batch, text)),
+        });
+        ended.unwrap_or((statement, &self.statement))
     }
 }
 
 impl<Session, Lock> ActivityPoint<Session, Lock> {
+    /// The text of what the session runs now: its statement, or the whole batch if the server named no statement.
+    pub fn current_text(&self) -> &DefinitionPayload {
+        self.code.as_ref().and_then(RequestCode::batch).unwrap_or(&self.statement)
+    }
+
+    /// What the server named of the request instead of a statement.
+    pub fn code_without_a_statement(&self) -> Option<&CodeIdentity> {
+        self.code.as_ref().filter(|_| self.statement_identity.is_none()).map(|code| &code.identity)
+    }
+
+    /// The row as a question about it names it.
+    pub(super) fn with_a_short_text(mut self) -> Self {
+        let previous = self.previous.as_mut().and_then(|request| match request {
+            PreviousRequest::Statement { text } => Some(text),
+            PreviousRequest::Code { code } => code.batch_mut(),
+        });
+        let texts = [Some(&mut self.statement), self.code.as_mut().and_then(RequestCode::batch_mut), previous];
+        let mut room = MAX_QUESTION_TEXT_BYTES;
+        for payload in texts.into_iter().flatten() {
+            let DefinitionPayload::Available { text, .. } = payload else { continue };
+            // As the file has it, because a line break or a quote takes two characters there.
+            let written = serde_json::to_string(text).map_or(usize::MAX, |text| text.len());
+            match room.checked_sub(written) {
+                Some(left) => room = left,
+                None => *payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal },
+            }
+        }
+        self
+    }
+
     /// A wait from a blocking reference or another database cannot identify this request.
     pub fn request_wait(&self) -> Option<&ActivityWait<Lock>> {
         self.key.request.as_ref()?;
@@ -92,6 +170,80 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             return None;
         }
         self.wait.as_ref()
+    }
+
+    /// Whether it waits for the same as others.
+    pub fn waits_for(&self, contended: &Contended) -> bool {
+        self.request_wait().is_some_and(|wait| match contended {
+            Contended::Resource(resource) => wait.identified_resources.contains(resource),
+            Contended::Shortage(class) => wait.class == Some(*class),
+        })
+    }
+
+    /// Nobody makes this request wait. Its own statement asked for a pause.
+    pub fn is_pausing(&self) -> bool {
+        self.request_wait().is_some_and(|wait| wait.class == Some(ActivityWaitClass::OwnPause))
+    }
+
+    /// What tells the open transaction of this session from its next one. The server's own name of it stays the same
+    /// whether the session runs something or not, and the key of a running request names none.
+    pub fn open_transaction(&self) -> Option<&str>
+    where
+        Session: ActivitySession,
+    {
+        self.session_context.open_transaction().or(self.key.transaction.as_deref())
+    }
+
+    /// How many statements wait for this session, if the server counts them. It can name fewer.
+    pub fn counted_waiters(&self) -> Option<CountedWaiters>
+    where
+        Session: ActivitySession,
+    {
+        self.session_context.counted_waiters()
+    }
+
+    /// When a session that runs nothing began and ended its last request.
+    pub fn last_request(&self) -> Option<(&str, &str)>
+    where
+        Session: ActivitySession,
+    {
+        if self.idle { self.session_context.last_request() } else { None }
+    }
+
+    /// Whether the server can still say what this session ran when somebody asks later.
+    pub fn can_be_named_later(&self) -> bool
+    where
+        Session: ActivitySession,
+    {
+        let is_named = self.work() != RequestWork::Unnamed || self.last_request().is_some();
+        is_named && self.session_context.remembers_ended_work()
+    }
+
+    /// What tells the work of this row from what the same session did before and after.
+    pub fn work_name(&self) -> Option<WorkName>
+    where
+        Session: ActivitySession,
+    {
+        WorkName::of(self.work(), self.last_request())
+    }
+
+    /// What recognizes another run of this request. Empty for a session that runs nothing.
+    pub fn run_keys(&self) -> Vec<RunKey>
+    where
+        Session: ActivitySession,
+    {
+        if self.key.request.is_none() {
+            return vec![];
+        }
+        self.session_context.run_keys(RunningRequest {
+            work: self.work(),
+            query_hash: self.query_hash.as_deref(),
+            client: self.client.as_ref(),
+        })
+    }
+
+    pub fn work(&self) -> RequestWork<'_> {
+        RequestWork::new(self.statement_identity.as_ref(), self.code_without_a_statement())
     }
 
     /// Bind native context and locks without decoding, cloning or reinterpreting a row.
@@ -119,8 +271,10 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             wait: self.wait.map(|wait| wait.map_native(lock)),
             query_hash: self.query_hash,
             statement_identity: self.statement_identity,
+            code: self.code,
             client: self.client,
             statement: self.statement,
+            previous: self.previous,
             statement_maintenance: self.statement_maintenance,
         }
     }
@@ -139,8 +293,10 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             elapsed_ms: self.elapsed_ms,
             query_hash: self.query_hash.as_deref(),
             statement_identity: self.statement_identity.as_ref(),
+            code: self.code.as_ref(),
             client: self.client.as_ref(),
             statement: &self.statement,
+            previous: self.previous.as_ref(),
         }
     }
 
@@ -172,16 +328,21 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             wait,
             query_hash,
             statement_identity,
+            code,
             client,
             statement,
+            previous,
             statement_maintenance,
         } = self;
         public((session_context, blocking_status, waiting_on_lock, key, idle, scope, state, database, command));
         public((last_request_age_ms, open_transactions, elapsed_ms, transaction_age_ms, session_counters));
-        public((request_counters, wait, query_hash, statement_identity));
+        public((request_counters, wait, query_hash, statement_identity, statement_maintenance));
+        if let Some(code) = code {
+            code.redact_for_grammar(grammar);
+        }
         statement.redact_for_grammar(grammar);
-        if !statement.is_available() {
-            *statement_maintenance = None;
+        if let Some(previous) = previous {
+            previous.redact_for_grammar(grammar);
         }
         if let Some(client) = client {
             client.hide_secrets();
@@ -196,8 +357,16 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             elapsed_ms: self.elapsed_ms,
             waiting_on_lock: self.waiting_on_lock,
             wait_elapsed_ms: self.wait.as_ref().and_then(|wait| wait.elapsed_ms),
+            is_maintenance: self.is_maintenance(),
+            known_limit_ms: None,
         }
     }
+
+    /// Only the statement that runs now counts, so a procedure isn't maintenance because of an earlier one.
+    pub fn is_maintenance(&self) -> bool {
+        self.statement_maintenance.and_then(StatementMaintenance::maintenance_kind).is_some()
+    }
+
     pub fn blocking_uncertain(&self, policy: &crate::collector_fleet::ActivityPolicy) -> bool {
         self.timing().blocking_uncertain(&self.key, policy, false)
     }
@@ -229,9 +398,47 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
             None => S::key_has_session_generation_authority(key),
         }
     }
+    fn open_transaction(&self) -> Option<&str> {
+        self.as_deref().and_then(S::open_transaction)
+    }
+    fn last_request(&self) -> Option<(&str, &str)> {
+        self.as_deref().and_then(S::last_request)
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.as_deref().and_then(S::counted_waiters)
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        self.as_deref().and_then(|session| session.unseen_owner(transaction))
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        self.as_deref().and_then(S::history_name)
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        self.as_deref().is_some_and(S::remembers_ended_work)
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        self.as_deref().map(|session| session.run_keys(request)).unwrap_or_default()
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.as_deref().and_then(S::reserved_memory)
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        self.as_deref().and_then(S::transaction_log)
+    }
 }
 
 impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameEntry for ActivityPoint<Session, Lock> {
+    fn is_kind(&self, kind: super::SessionKind) -> bool {
+        kind.includes(self)
+    }
+
     fn blocking_owners(&self) -> &[ActivityWaitOwner] {
         self.wait.as_ref().map_or(&[], |wait| wait.owners.as_slice())
     }
@@ -279,8 +486,10 @@ pub struct ActivityIdentity<'a> {
     pub elapsed_ms: Option<Counter>,
     pub query_hash: Option<&'a str>,
     pub statement_identity: Option<&'a NativeIdentity>,
+    pub code: Option<&'a RequestCode>,
     pub client: Option<&'a ActivityClient>,
     pub statement: &'a DefinitionPayload,
+    pub previous: Option<&'a PreviousRequest>,
 }
 
 impl ActivityIdentity<'_> {
@@ -295,6 +504,14 @@ impl ActivityIdentity<'_> {
             && (self.request_counters.is_some() == self.key.request.is_some())
             && self.query_hash.is_none_or(valid_activity_label)
             && self.statement_identity.is_none_or(|identity| self.key.request.is_some() && identity.is_valid())
+            && self.code.is_none_or(|code| {
+                let fits = match self.statement_identity {
+                    Some(statement) => code.surrounds(statement),
+                    None => code.phase != CodePhase::Running && !self.statement.is_available(),
+                };
+                self.key.request.is_some() && fits && code.is_valid()
+            })
+            && self.previous.is_none_or(|previous| self.idle && !self.statement.is_available() && previous.is_valid())
             && self.client.is_none_or(ActivityClient::is_valid)
             && self.statement.is_valid()
     }
@@ -303,9 +520,13 @@ impl ActivityIdentity<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::activity::{ActivitySessionContext, NativeSessionDetails};
+    use crate::activity::{
+        ActivitySessionContext, CodeContent, CodeIdentity, CodePhase, CountedSessions, NativeSessionDetails,
+        SessionKind,
+    };
     use culprit_model::{NativeActivityIdentity, identity::SessionLifecycle};
 
+    #[derive(Clone, Debug, PartialEq)]
     struct StrictSession(bool);
 
     impl ActivitySession for StrictSession {
@@ -314,6 +535,26 @@ mod tests {
         }
         fn has_session_generation_authority(&self, _: &ActivityKey) -> bool {
             self.0
+        }
+        fn open_transaction(&self) -> Option<&str> {
+            None
+        }
+        fn history_name(&self) -> Option<NativeIdentity> {
+            None
+        }
+        fn remembers_ended_work(&self) -> bool {
+            false
+        }
+
+        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+            None
+        }
+
+        fn transaction_log(&self) -> Option<crate::activity::TransactionLog> {
+            None
+        }
+        fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+            vec![]
         }
     }
 
@@ -329,6 +570,29 @@ mod tests {
         fn has_established_generation(&self, key: &ActivityKey) -> bool {
             self.0 && !key.session.generation.is_empty()
         }
+        fn open_transaction(&self) -> Option<&str> {
+            None
+        }
+        fn history_name(&self) -> Option<NativeIdentity> {
+            None
+        }
+        fn remembers_ended_work(&self) -> bool {
+            false
+        }
+
+        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+            None
+        }
+
+        fn transaction_log(&self) -> Option<crate::activity::TransactionLog> {
+            None
+        }
+        fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+            vec![]
+        }
+        fn plan_id(&self) -> Option<&str> {
+            None
+        }
     }
 
     struct DefaultNative;
@@ -340,6 +604,29 @@ mod tests {
         fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
             true
         }
+        fn open_transaction(&self) -> Option<&str> {
+            None
+        }
+        fn history_name(&self) -> Option<NativeIdentity> {
+            None
+        }
+        fn remembers_ended_work(&self) -> bool {
+            false
+        }
+
+        fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+            None
+        }
+
+        fn transaction_log(&self) -> Option<crate::activity::TransactionLog> {
+            None
+        }
+        fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+            vec![]
+        }
+        fn plan_id(&self) -> Option<&str> {
+            None
+        }
     }
 
     fn key(generation: &str) -> ActivityKey {
@@ -348,6 +635,112 @@ mod tests {
             request: None,
             transaction: None,
         }
+    }
+
+    type Row = ActivityPoint<Option<Box<StrictSession>>, std::convert::Infallible>;
+
+    fn idle_row() -> Row {
+        ActivityPoint {
+            session_context: None,
+            blocking_status: ActivityBlockingStatus::Known,
+            waiting_on_lock: None,
+            key: key("2026-01-01T00:00:00"),
+            idle: true,
+            scope: ActivityScopeBasis::RequestDatabase,
+            state: "suspended".into(),
+            database: None,
+            command: None,
+            last_request_age_ms: None,
+            open_transactions: None,
+            elapsed_ms: None,
+            transaction_age_ms: None,
+            session_counters: ActivityCounters::default(),
+            request_counters: None,
+            wait: None,
+            query_hash: None,
+            statement_identity: None,
+            code: None,
+            client: None,
+            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
+            previous: None,
+            statement_maintenance: None,
+        }
+    }
+
+    #[test]
+    fn a_session_that_a_read_adds_counts_under_every_kind_that_it_is_and_that_the_server_counts() {
+        let counted = |of: [Option<u32>; 4]| {
+            let [waiting_for_lock, waiting, running, idle_in_transaction] = of;
+            CountedSessions { waiting_for_lock, waiting, running, idle_in_transaction }
+        };
+        let added = |to: [Option<u32>; 4], row: &Row| {
+            let mut sessions = counted(to);
+            sessions.add(row);
+            sessions
+        };
+        let all = [Some(1); 4];
+        let idle = idle_row();
+        assert_eq!(added(all, &idle), counted(all), "it has nothing open");
+        let holder = Row { open_transactions: Some(1), ..idle_row() };
+        assert_eq!(added(all, &holder), counted([Some(1), Some(1), Some(1), Some(2)]));
+        let mut running = Row { idle: false, ..idle_row() };
+        running.key.request = Some(NativeActivityIdentity { id: "1".into(), generation: "1".into() });
+        assert_eq!(added(all, &running), counted([Some(1), Some(1), Some(2), Some(1)]));
+        running.wait = Some(ActivityWait {
+            class: None,
+            identified_resources: vec![],
+            native_type: None,
+            elapsed_ms: None,
+            owners: vec![],
+            resources: None,
+        });
+        assert_eq!(added(all, &running), counted([Some(1), Some(2), Some(2), Some(1)]));
+        running.waiting_on_lock = Some(true);
+        assert_eq!(added(all, &running), counted([Some(2), Some(2), Some(2), Some(1)]));
+        assert_eq!(added([Some(1), None, None, None], &running), counted([Some(2), None, None, None]));
+    }
+
+    #[test]
+    fn requests_wait_for_the_same_if_the_server_names_the_same_thing_or_the_same_kind_of_shortage() {
+        use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+        let page =
+            |id: &str| ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new(id) };
+        let mut row = Row { idle: false, ..idle_row() };
+        row.wait = Some(ActivityWait {
+            class: Some(ActivityWaitClass::WorkerQueue),
+            identified_resources: vec![page("1:7")],
+            native_type: None,
+            elapsed_ms: None,
+            owners: vec![],
+            resources: None,
+        });
+        let waits = |row: &Row| {
+            [
+                Contended::Resource(page("1:7")),
+                Contended::Shortage(ActivityWaitClass::WorkerQueue),
+                Contended::Resource(page("1:8")),
+                Contended::Shortage(ActivityWaitClass::ExecutionGrant),
+            ]
+            .map(|contended| row.waits_for(&contended))
+        };
+        assert_eq!(waits(&row), [false; 4], "a session without a request waits for nothing");
+        row.key.request = Some(NativeActivityIdentity { id: "1".into(), generation: "1".into() });
+        assert_eq!(waits(&row), [true, true, false, false]);
+        row.scope = ActivityScopeBasis::OtherDatabase;
+        assert_eq!(waits(&row), [false; 4], "a request of another database");
+    }
+
+    #[test]
+    fn a_list_has_everybody_of_a_kind_if_it_has_as_many_as_the_server_counted() {
+        let mut waiter = Row { idle: false, waiting_on_lock: Some(true), ..idle_row() };
+        waiter.key.request = Some(NativeActivityIdentity { id: "1".into(), generation: "1".into() });
+        let rows = [waiter, idle_row()];
+        let has_all = |waiting_for_lock| {
+            let counted = CountedSessions { waiting_for_lock, ..CountedSessions::default() };
+            counted.are_all_in(SessionKind::WaitsForLock, rows.iter())
+        };
+        assert!(has_all(Some(1)) && !has_all(Some(2)));
+        assert!(!has_all(None), "nobody counted them");
     }
 
     #[test]
@@ -397,5 +790,141 @@ mod tests {
             native: Some(Box::new(DefaultNative)),
         };
         assert!(!default_ctx.has_session_generation_authority(&key));
+    }
+
+    #[test]
+    fn a_question_takes_along_only_as_much_text_as_it_has_room_for() {
+        use culprit_model::plan::PayloadUnavailable;
+        let text = |sql: String| DefinitionPayload::from_redacted_text(sql);
+        let in_original = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
+        let half = MAX_QUESTION_TEXT_BYTES / 2;
+        let row = |statement: &DefinitionPayload, previous: &DefinitionPayload| {
+            let mut row = idle_row();
+            row.statement = statement.clone();
+            row.previous = Some(PreviousRequest::Statement { text: previous.clone() });
+            row
+        };
+        // Quotes stand around each of them in the file.
+        let short = text("x".repeat(half - 2));
+        assert_eq!(row(&short, &short).with_a_short_text(), row(&short, &short), "both fit");
+        let longer = text("x".repeat(half));
+        assert_eq!(row(&short, &longer).with_a_short_text(), row(&short, &in_original), "the first one took its room");
+        assert_eq!(row(&text("x".repeat(9 * half)), &longer).with_a_short_text(), row(&in_original, &longer));
+        let lines = text("\n".repeat(half));
+        assert_eq!(row(&lines, &short).with_a_short_text(), row(&in_original, &short), "a line break takes two");
+        let asked = row(&longer, &longer).with_a_short_text();
+        assert_eq!(asked.clone().with_a_short_text(), asked, "a question about a question's row is the same one");
+    }
+
+    #[test]
+    fn a_row_has_a_statement_or_only_its_code_and_one_text() {
+        use crate::StatementPayload;
+        use culprit_model::plan::PayloadUnavailable;
+        let text = |sql: &str| DefinitionPayload::from_redacted_text(sql.into());
+        let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let batch = RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("batch")),
+            content: CodeContent::Batch { text: text("the whole batch") },
+            phase: CodePhase::Unknown,
+        };
+        let of_batch = NativeIdentity::new("statement");
+        let counters = ActivityCounters::default();
+        let valid = |running: bool,
+                     statement_identity: Option<&NativeIdentity>,
+                     code: Option<&RequestCode>,
+                     statement: &DefinitionPayload| {
+            let mut key = key("2026-01-01T00:00:00");
+            key.request =
+                running.then(|| NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01".into() });
+            ActivityIdentity {
+                key: &key,
+                idle: false,
+                state: "suspended",
+                database: Some("shop"),
+                command: Some("SELECT"),
+                last_request_age_ms: None,
+                transaction_age_ms: None,
+                session_counters: &counters,
+                request_counters: running.then_some(&counters),
+                elapsed_ms: None,
+                query_hash: None,
+                statement_identity,
+                code,
+                client: None,
+                statement,
+                previous: None,
+            }
+            .is_valid()
+        };
+        assert!(valid(true, None, Some(&batch), &missing));
+        assert!(valid(true, Some(&of_batch), None, &text("one statement")));
+        assert!(!valid(false, None, Some(&batch), &missing), "a session that runs nothing");
+        assert!(!valid(true, Some(&of_batch), Some(&batch), &missing), "a statement and a batch");
+        assert!(!valid(true, None, Some(&batch), &text("the whole batch")), "a batch in the place of a statement");
+        let procedure = |handle: &str, phase| RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new(handle)),
+            content: CodeContent::module(NativeIdentity::new("7"), Some("shop.close_day".into()), None),
+            phase,
+        };
+        let around = procedure("statement", CodePhase::Running);
+        assert!(valid(true, Some(&of_batch), Some(&around), &text("one statement")));
+        assert!(valid(true, Some(&of_batch), Some(&around), &missing));
+        assert!(!valid(true, None, Some(&around), &missing), "it surrounds a statement that nobody named");
+        for other in [procedure("another", CodePhase::Running), procedure("statement", CodePhase::Ended)] {
+            assert!(!valid(true, Some(&of_batch), Some(&other), &text("one statement")), "{other:?}");
+        }
+        let nameless = CodeIdentity::new(NativeIdentity::new(""));
+        assert!(!valid(true, None, Some(&RequestCode { identity: nameless, ..batch.clone() }), &missing));
+
+        let mut row = Row { idle: false, code: Some(batch), ..idle_row() };
+        assert_eq!(row.recorded_text(), ("code/content/text", &text("the whole batch")));
+        assert_eq!(row.current_text(), &text("the whole batch"));
+        row.code.as_mut().unwrap().content = CodeContent::Unknown;
+        assert_eq!(row.recorded_text(), ("statement", &missing));
+
+        row.code = None;
+        row.idle = true;
+        let ended = text("UPDATE orders SET total = ?");
+        let code = |content| {
+            let identity = CodeIdentity::new(NativeIdentity::new("last batch"));
+            PreviousRequest::Code { code: RequestCode { identity, content, phase: CodePhase::Unknown } }
+        };
+        for (previous, recorded) in [
+            (PreviousRequest::Statement { text: ended.clone() }, ("previous/text", &ended)),
+            (PreviousRequest::Statement { text: missing.clone() }, ("previous/text", &missing)),
+            (code(CodeContent::Batch { text: ended.clone() }), ("previous/code/content/text", &ended)),
+            (code(CodeContent::module(NativeIdentity::new("7"), None, None)), ("statement", &missing)),
+        ] {
+            row.previous = Some(previous.clone());
+            assert!(row.is_valid(), "{previous:?}");
+            assert_eq!(row.recorded_text(), recorded);
+            assert_eq!(row.current_text(), &missing, "what ended doesn't run");
+        }
+        let nameless = CodeIdentity::new(NativeIdentity::new(""));
+        let unknown = RequestCode { identity: nameless, content: CodeContent::Unknown, phase: CodePhase::Unknown };
+        row.previous = Some(PreviousRequest::Code { code: unknown });
+        assert!(!row.is_valid(), "a handle that names nothing");
+        row.previous = Some(PreviousRequest::Statement { text: ended.clone() });
+        row.statement = ended.clone();
+        assert!(!row.is_valid(), "an idle session runs no statement beside its last one");
+        row.statement = missing;
+        row.idle = false;
+        assert!(!row.is_valid(), "only an idle session has a last statement");
+    }
+
+    #[test]
+    fn what_a_session_ran_last_is_labelled_like_its_kind() {
+        use crate::SessionStatementContext::{CurrentRequest, PreviousStatement, PriorSessionBatch};
+        let text = DefinitionPayload::from_redacted_text("SELECT ?".into());
+        let identity = CodeIdentity::new(NativeIdentity::new("last batch"));
+        let code = RequestCode { identity, content: CodeContent::Unknown, phase: CodePhase::Unknown };
+        assert_eq!(PreviousRequest::Statement { text }.context(), PreviousStatement);
+        let unnamed = PreviousRequest::Code { code: code.clone() };
+        assert_eq!((unnamed.context(), unnamed.module()), (PriorSessionBatch, None));
+        let content = CodeContent::module(NativeIdentity::new("7"), Some("shop.close_day".into()), None);
+        let named = PreviousRequest::Code { code: RequestCode { content, ..code } };
+        assert_eq!(named.module(), Some("shop.close_day"));
+        assert_eq!(crate::SessionStatementContext::of_statement(true), CurrentRequest);
+        assert_eq!(crate::SessionStatementContext::of_statement(false), PreviousStatement);
     }
 }

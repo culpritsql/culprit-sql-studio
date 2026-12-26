@@ -1,23 +1,17 @@
 //! Project qualified cluster status into its owner diagnosis.
 
-use crate::analysis::checks::context::CheckContext;
-use crate::{Finding, SnapshotDraft as Snapshot};
+use crate::{Finding, SnapshotDraft as Snapshot, analysis::checks::context::CheckContext};
 use culprit_check_kit::Contributed;
-use culprit_model::SnapshotBase;
 
 use culprit_mysql_knowledge::checks::ClusterHealthDiagnosis;
 
-/// Any one of them can be what is wrong, so finding nothing proves nothing until all are known.
 fn has_cluster_health(snapshot: &Snapshot) -> bool {
-    crate::facts::mysql::cluster_health(snapshot).is_some_and(|health| {
-        [health.ready, health.connected, health.primary_component].iter().all(Option::is_some)
-            && health.flow_control_paused.is_some()
-    })
+    crate::facts::mysql::cluster_health(snapshot).is_some_and(culprit_mysql_knowledge::galera::ClusterHealth::is_known)
 }
 
 check!(ClusterHealthCheck: culprit_mysql_knowledge::checks::CLUSTER_HEALTH, kit = run, observes = has_cluster_health);
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> ClusterHealthDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> ClusterHealthDiagnosis {
     let health = crate::facts::mysql::cluster_health(source.wire()).cloned();
     ClusterHealthDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), health))
 }

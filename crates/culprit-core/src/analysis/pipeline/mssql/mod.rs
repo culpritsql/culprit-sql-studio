@@ -66,20 +66,4 @@ pub(super) fn explained_page_waits(
     admit_explanation(snapshot, source_id, culprit_model::message!("view.page_waits.invalid_capture"), result)
 }
 
-pub(super) fn explained_task_space(
-    snapshot: &mut Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-) -> Option<culprit_mssql_portable::reports::task_space::TaskSpaceReport> {
-    let captured = crate::facts::mssql::task_space(snapshot)?;
-    let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
-    let result = if captured.is_valid_for_database(&snapshot.server.database) {
-        let rows: Vec<_> = captured.observations.iter().collect();
-        culprit_mssql::request_work::task_space::report::explain(&rows, source, access.grammar())
-    } else {
-        Err(culprit_model::error::Error::invalid(culprit_model::t!("view.task_space.invalid_capture")))
-    };
-    let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, culprit_model::message!("view.task_space.invalid_capture"), result)
-}
-
 pub(super) mod operational_sections;

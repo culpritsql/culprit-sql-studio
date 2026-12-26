@@ -19,12 +19,9 @@ async fn canonical_parallel_operator_read_context_reaches_gold_with_affected_que
     let result = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
     result.validate().unwrap();
     let incident = &result.incidents[0];
-    assert!(!incident.affected_queries.is_empty() && !incident.candidate_queries.is_empty());
-    assert!(incident.culprit_queries.is_empty());
-    assert!(
-        incident.affected_queries.iter().chain(&incident.candidate_queries).all(|query| query.causal_role.is_none())
-    );
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    is_the_profiled_request(incident, &basis, &profile);
+    assert!(incident.others().is_empty() && incident.blames_no_statement());
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     assert!(incident.developer_action.contains(&t!("view.execution_profile.operator_context.read_action")));
     assert!(incident.verification.contains(&t!("view.execution_profile.operator_context.read_verify")));
     assert!(
@@ -34,14 +31,7 @@ async fn canonical_parallel_operator_read_context_reaches_gold_with_affected_que
             .iter()
             .any(|text| text.as_str() == t!("view.execution_profile.operator_context.independent"))
     );
-    let query = incident
-        .candidate_queries
-        .iter()
-        .find(|query| query.evidence.iter().any(|reference| reference.capture == *profile.capture()))
-        .unwrap();
-    assert!(query.causal_role.is_none() && query.sql.is_available());
-    assert!(query.caller.as_ref().is_some_and(|caller| caller.evidence.capture == *basis.capture()));
-    assert!(incident.mechanism.as_ref().unwrap().contains("dbo.items"));
+    assert!(incident.claimed().contains("dbo.items"));
     let copy: DerivedDiagnosis = serde_json::from_slice(&serde_json::to_vec(&result).unwrap()).unwrap();
     assert_eq!(copy, result);
 }
@@ -63,16 +53,9 @@ async fn canonical_parallel_lock_and_ambiguous_or_recycled_points_never_invent_a
         let result = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
         result.validate().unwrap();
         let incident = &result.incidents[0];
-        assert!(incident.culprit_queries.is_empty());
-        assert!(!incident.candidate_queries.is_empty());
-        assert!(
-            incident
-                .affected_queries
-                .iter()
-                .chain(&incident.candidate_queries)
-                .all(|query| query.causal_role.is_none())
-        );
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+        is_the_profiled_request(incident, &basis, &profile);
+        assert!(incident.others().is_empty() && incident.blames_no_statement());
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         if matches!(case, Case::LockOwnerUnknown) {
             assert!(incident.developer_action.contains(&t!("view.execution_profile.operator_context.lock_action")));
         }
@@ -127,6 +110,9 @@ async fn parallel_operator_context_survives_resolution_and_never_claims_live_dop
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: active_rev.episode.scope.target.clone(),
         input: active_rev.episode.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![active_rev.episode.clone()],
     };
     let resolved_rev = observe_diagnostic_activity(
@@ -150,8 +136,8 @@ async fn parallel_operator_context_survives_resolution_and_never_claims_live_dop
     resolved.validate().unwrap();
     let [res_inc] = resolved.incidents.as_slice() else { panic!() };
     assert_eq!(res_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(res_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert!(res_inc.culprit_queries.is_empty());
-    assert_eq!(res_inc.mechanism, active_inc.mechanism);
+    assert_eq!(res_inc.case.status, DerivedAttributionStatus::Unestablished);
+    is_the_profiled_request(res_inc, &basis, &profile);
+    assert_eq!(res_inc.claimed(), active_inc.claimed());
     assert_eq!(res_inc.developer_action, active_inc.developer_action);
 }

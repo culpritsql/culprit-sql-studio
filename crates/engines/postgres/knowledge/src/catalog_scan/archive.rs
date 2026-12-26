@@ -1,11 +1,15 @@
 //! PostgreSQL catalog interpretation after selection and original receipt validation.
 use super::{project_archived_index, project_sequence, project_table};
-use crate::family::retained_catalog::Relations;
+use crate::{
+    family::retained_catalog::{Relations, recorded_flag},
+    timescale::managed_schema,
+};
 use culprit_model::{
-    catalog::{NativeCatalogCounters, StatisticsInfo},
+    catalog::{IndexStat, NativeCatalogCounters, StatisticsInfo},
     native_counters::{NativeCounterSet, counter_number},
 };
 use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as Row};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Archive {
@@ -64,22 +68,39 @@ impl Archive {
     }
 
     pub fn indexes<'a>(&self, rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
-        self.relations.indexes(rows, |native, filter, names| {
+        self.relations.indexes(rows, |native, texts, names| {
             let def = &native.catalog;
             if def.object_type != "pg_index" {
                 return None;
             }
-            project_archived_index(&def.properties, def.identity.qualifiers.get("table_oid")?, filter, names, |key| {
-                counter_number(&native.counters, key)
-            })
+            let table = def.identity.qualifiers.get("table_oid")?;
+            let counter = |key: &str| counter_number(&native.counters, key);
+            let mut index = project_archived_index(&def.properties, table, texts, names, counter)?;
+            if counts_all_reads(&index, &def.properties) {
+                let scans = native.counters.counters.iter().find(|counter| counter.key == "idx_scan");
+                index.counters_since = scans.and_then(|scans| scans.reset.at()).map(str::to_owned);
+            } else {
+                (index.reads, index.scans) = (None, None);
+            }
+            Some(index)
         })
     }
+}
+
+/// TimescaleDB keeps the rows of a table in chunks that inherit from it. So nobody reads the table's own index, and the one
+/// of a chunk only for as long as somebody asks for its days.
+fn counts_all_reads(index: &IndexStat, properties: &BTreeMap<String, String>) -> bool {
+    recorded_flag(properties, "table_has_children") == Some(false) && !managed_schema(&index.schema)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Archive, NativeCatalogCounters, NativeCounterSet, Row, tables};
-    use culprit_model::{MeasurementScope, NativeIdentity, catalog::NativeCatalogDefinition};
+    use culprit_model::{
+        MeasurementScope, NativeIdentity, ResetMarker,
+        catalog::NativeCatalogDefinition,
+        native_counters::{CounterUnit, NativeCounterSample},
+    };
 
     fn sample() -> NativeCounterSet {
         NativeCounterSet {
@@ -123,11 +144,11 @@ mod tests {
                     ("indisprimary".into(), "f".into()),
                     ("indisexclusion".into(), "f".into()),
                     ("indisunique".into(), "f".into()),
-                    ("expressions_md5".into(), "recorded".into()),
                 ]
                 .into(),
                 definition: None,
                 predicate: None,
+                digests: [("expressions".to_owned(), "9e107d9d372bb6826bd81d3542a419d6".into())].into(),
             },
             counters: sample(),
         }
@@ -158,13 +179,52 @@ mod tests {
         }
     }
 
+    /// A finding names the keys, and whoever reads it could confirm a guess of the expression with its digest.
+    #[test]
+    fn expressions_among_the_keys_compare_by_a_label_and_never_show_their_digest() {
+        let digests = ["9e107d9d372bb6826bd81d3542a419d6", "e4d909c290d0fb1ca068ffaddf22cbd0"];
+        let rows = [digests[0], digests[0], digests[1]].map(|digest| {
+            let mut row = recorded_index();
+            row.catalog.digests.insert("expressions".into(), digest.into());
+            row
+        });
+        let projected = Archive::default().indexes(rows.iter().map(Some));
+        let keys = projected.rows.iter().map(|(_, row)| {
+            let Row::Index(index) = row else { panic!("an index") };
+            index.columns[0].as_str()
+        });
+        let keys: Vec<_> = keys.collect();
+        assert_eq!(keys, ["([expression]#1:0) DESC", "([expression]#1:0) DESC", "([expression]#2:0) DESC"]);
+    }
+
+    #[test]
+    fn the_reads_of_a_table_that_is_kept_in_children_are_unknown_and_the_others_say_since_when_they_count() {
+        let read = |schema: &str, has_children: Option<&str>| {
+            let mut index = recorded_index();
+            index.catalog.properties.insert("schema_name".into(), schema.into());
+            index.catalog.properties.extend(has_children.map(|has| ("table_has_children".into(), has.into())));
+            let (scope, view) = (MeasurementScope::Database, "pg_stat_user_indexes");
+            let mut scans = NativeCounterSample::gauge("idx_scan", 0, CounterUnit::Count, scope, view, "idx_scan");
+            scans.reset = ResetMarker::At("2026-05-01T00:00:00Z".into());
+            index.counters.counters.push(scans);
+            let mut projected = Archive::default().indexes([Some(&index)]);
+            let Some((_, Row::Index(index))) = projected.rows.pop() else { panic!("an index") };
+            (index.reads, index.scans, index.counters_since)
+        };
+        let known = (Some(0.0), Some(0.0), Some("2026-05-01T00:00:00Z".into()));
+        assert_eq!(read("sales", Some("f")), known);
+        for (schema, has_children) in [("sales", Some("t")), ("sales", None), ("_timescaledb_internal", Some("f"))] {
+            assert_eq!(read(schema, has_children), (None, None, None), "{schema} {has_children:?}");
+        }
+    }
+
     #[test]
     fn a_known_but_unavailable_predicate_never_becomes_an_unfiltered_index() {
         let mut sample = recorded_index();
         let archive = Archive::default();
         let projected = archive.indexes([Some(&sample)]);
         assert!(projected.complete && projected.rows.len() == 1);
-        sample.catalog.properties.insert("predicate_md5".into(), "recorded".into());
+        sample.catalog.digests.insert("predicate".into(), "e4d909c290d0fb1ca068ffaddf22cbd0".into());
         let invalid = archive.indexes([Some(&sample)]);
         assert!(!invalid.complete && invalid.rows.is_empty());
     }

@@ -56,6 +56,24 @@ fn fixture(depth: usize) -> PortablePlan {
     }
 }
 
+#[test]
+fn an_operator_has_run_only_with_its_rows_and_a_whole_number_of_runs() {
+    let node = fixture(1).root;
+    let has_run = |act_rows, act_executions| PlanNode { act_rows, act_executions, ..node.clone() }.has_run();
+    assert!(has_run(Some(0.0), Some(1.0)) && has_run(Some(0.99), Some(3.0)));
+    for (rows, runs) in [
+        (None, Some(1.0)),
+        (Some(-1.0), Some(1.0)),
+        (Some(f64::INFINITY), Some(1.0)),
+        (Some(7.0), None),
+        (Some(7.0), Some(0.0)),
+        (Some(7.0), Some(1.5)),
+        (Some(7.0), Some(f64::NAN)),
+    ] {
+        assert!(!has_run(rows, runs), "{rows:?} rows in {runs:?} runs");
+    }
+}
+
 struct Admission(Cell<usize>);
 
 impl PlanAdmission for Admission {

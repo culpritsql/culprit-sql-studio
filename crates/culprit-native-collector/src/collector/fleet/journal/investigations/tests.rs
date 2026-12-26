@@ -83,7 +83,7 @@ fn result(name: &str) -> DiagnosticCaptureRef {
                 sequence: "2".into(),
             }),
         },
-        manifest_sha256: digest(format!("manifest:{name}").as_bytes()),
+        manifest_sha256: digest(format!("manifest:{name}").as_bytes()).into(),
         source_scope_id: digest(b"focused-page-source-scope"),
     }
 }
@@ -320,6 +320,57 @@ async fn completed_receipt_survives_restart_and_rejects_a_new_parent_without_ret
     );
 }
 
+/// The incident goes on, so the question has the same key when the right has been granted.
+#[tokio::test]
+async fn a_question_that_the_server_refused_can_be_asked_again_in_the_same_words() {
+    let fixture = Fixture::new();
+    let (journal, mut scheduler) = fixture.initialize().await;
+    let intent = investigation_fixture().intent;
+    let stage = intent.episode_stage_key().unwrap();
+    let reason = DiagnosticAnalysisIssue::Refused {
+        refusal: culprit_model::error::SourceRefusal::missing_right(&[
+            culprit_model::error::DeclaredRight::everywhere("VIEW DATABASE STATE"),
+        ]),
+    };
+    for _ in 0..2 {
+        let job = enqueue(&fixture, &journal, &mut scheduler, &intent).await;
+        assert!(matches!(journal.focused_stage(&stage).await.unwrap(), Some(FocusedStage::Outstanding)));
+        let cancelled = scheduler.cancel_focused(&job.key, Duration::ZERO, wall(0)).unwrap();
+        scheduler.persisted(journal.cancel_focused(cancelled, reason.clone()).await.unwrap()).unwrap();
+        let Some(FocusedStage::Cancelled { key, may_be_asked_again: true }) =
+            journal.focused_stage(&stage).await.unwrap()
+        else {
+            panic!("a refused question")
+        };
+        assert_eq!(key, job.key);
+    }
+}
+
+/// Its read has a result that nobody can use. So nothing remembers it as the answer, also after a restart.
+#[tokio::test]
+async fn a_question_whose_result_nobody_can_use_is_as_open_as_one_without_a_result() {
+    let fixture = Fixture::new();
+    let (journal, mut scheduler) = fixture.initialize().await;
+    baseline(&journal, &mut scheduler).await;
+    let intent = investigation_fixture().intent;
+    let stage = intent.episode_stage_key().unwrap();
+    let job = enqueue(&fixture, &journal, &mut scheduler, &intent).await;
+    assert!(matches!(reserve(&journal, &mut scheduler, 60).await, Work::Focused(_)));
+    finish(&journal, &mut scheduler, 65, Outcome::FocusedComplete { result: result("unusable") }).await;
+    let retired = scheduler.retire_focused(&job.key, elapsed(65), wall(65)).unwrap();
+    let reason = DiagnosticAnalysisIssue::NotPlanned { rule: Some("fixture".into()) };
+    scheduler.persisted(journal.cancel_focused(retired, reason.clone()).await.unwrap()).unwrap();
+    let receipt = journal.focused_receipt(&stage).await.unwrap().unwrap();
+    assert_eq!(receipt.settlement, FocusedSettlement::Cancelled { reason });
+    drop(journal);
+
+    let (journal, mut scheduler) = fixture.reopen(65).await;
+    let again = scheduler.enqueue_focus(fixture.focused_job(&intent), Duration::ZERO, wall(65)).unwrap();
+    let FocusEnrollment::Enqueued(again) = again else { panic!("nothing of it is left") };
+    scheduler.persisted(journal.enqueue_focused(intent, *again).await.unwrap()).unwrap();
+    assert!(matches!(journal.focused_stage(&stage).await.unwrap(), Some(FocusedStage::Outstanding)));
+}
+
 #[tokio::test]
 async fn only_a_new_validated_intent_can_replace_a_never_started_cancellation() {
     let fixture = Fixture::new();
@@ -423,6 +474,7 @@ async fn an_oversized_original_statement_cannot_consume_unbounded_journal_metada
         text,
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     assert!(intent.is_valid(), "the metadata owner enforces its own byte ceiling");
     let update = enrollment(&mut scheduler, fixture.focused_job(&intent), 0);

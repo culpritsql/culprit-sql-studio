@@ -380,6 +380,52 @@ mod tests {
     }
 
     #[test]
+    fn a_blocker_shows_what_its_text_is_when_it_runs_no_statement() {
+        use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+        use culprit_protocol::{
+            SessionStatementContext,
+            activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
+        };
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let shown = |head: culprit_protocol::Session| {
+            let mut live = live();
+            live.sessions = vec![head, session("10", Some("20"))];
+            live.blocking = culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &[], &[]);
+            let listed = crate::view::live(&live, test_policy()).unwrap()["sessions"].clone();
+            let head = listed.as_array().unwrap().iter().find(|session| session["id"] == "20").unwrap().clone();
+            let blocker = blocking(&live, test_policy()).unwrap()["chains"][0]["tree"]["context"].clone();
+            for field in ["sql_context", "code/phase", "code/content/kind"].map(|field| format!("/{field}")) {
+                assert_eq!(blocker.pointer(&field), head.pointer(&field), "{field}");
+            }
+            blocker
+        };
+        let mut idle = session("20", None);
+        idle.sql = Some("UPDATE orders SET total = 1".into());
+        idle.sql_context = Some(SessionStatementContext::PreviousStatement);
+        assert_eq!(shown(idle)["sql_context"], "previous-statement");
+
+        let mut compiling = session("20", None);
+        compiling.sql = None;
+        compiling.sql_context = None;
+        let text = format!("{};{}", "SELECT 1", " SELECT customer FROM orders;".repeat(40));
+        compiling.code = Some(RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+            content: CodeContent::Batch { text: DefinitionPayload::from_redacted_text(text) },
+            phase: CodePhase::Compiling,
+        });
+        let compiling = shown(compiling);
+        assert!(compiling["sql"].is_null());
+        assert_eq!(
+            (&compiling["code"]["phase"], &compiling["code"]["content"]["kind"]),
+            (&json!("compiling"), &json!("batch"))
+        );
+        let batch = compiling["code"]["content"]["text"]["text"].as_str().unwrap();
+        assert!(batch.starts_with("SELECT") && batch.chars().count() <= SQL_CLIP, "{batch}");
+        assert!(compiling["code"].get("identity").is_none(), "nobody can follow the handle");
+    }
+
+    #[test]
     fn an_unqualified_intermediate_owner_cannot_recover_client_sql_or_timing_by_id() {
         let mut live = live();
         let mut middle = session("20", Some("30"));

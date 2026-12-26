@@ -1,7 +1,4 @@
-use super::{
-    FocusedRequestResult, MaintenanceProgressSnapshot, StateSourceCoverage, bind_postgres_maintenance,
-    bind_yugabyte_maintenance,
-};
+use super::{FocusedRequestResult, MaintenanceProgressSnapshot, StateSourceCoverage};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
@@ -104,7 +101,11 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![bind_postgres_maintenance(base_pg_point(), "pg_stat_progress_create_index").unwrap()],
+        observations: vec![crate::Observation::engine_sample(
+            "pg_stat_progress_create_index",
+            base_pg_point().key().unwrap(),
+            base_pg_point().into(),
+        )],
     }
 }
 
@@ -228,6 +229,7 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 1),
         }),
@@ -374,7 +376,11 @@ fn ysql_snapshot() -> MaintenanceProgressSnapshot {
             tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
-    snapshot.observations = vec![bind_yugabyte_maintenance(ysql, snapshot.source.clone()).unwrap()];
+    snapshot.observations = vec![crate::Observation::engine_sample(
+        snapshot.source.as_str(),
+        ysql.key().unwrap(),
+        culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(Box::new(ysql)).into(),
+    )];
     assert!(!snapshot.is_valid(), "a YSQL point can't belong to a PostgreSQL server");
     snapshot.context.target = culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::YUGABYTE,
@@ -482,39 +488,6 @@ fn a_missing_maintenance_row_still_requires_a_declared_native_source() {
 }
 
 #[test]
-fn the_maintenance_route_preserves_its_distinct_native_command_source_and_original_receipt() {
-    use culprit_postgres_knowledge::request_work::acquisition::{PostgresProgressFrame, ProgressRead};
-    use culprit_protocol::request_work::FocusedRequestRead;
-    let mut original = snapshot();
-    let focus = focus(&original);
-    original.result.focus = Some(Box::new(focus.clone()));
-    original.result.binding = FocusedRequestBinding::Matched;
-    assert!(original.is_valid());
-    let request = crate::telemetry::CollectionRequest {
-        subject: culprit_protocol::CollectionSubject::Database,
-        selection: crate::telemetry::CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::MaintenanceProgress,
-            focus,
-        ),
-        budget: Default::default(),
-    };
-    let read = ProgressRead {
-        actor: None,
-        sql: None,
-        progress: PostgresProgressFrame::Maintenance(FocusedRequestRead {
-            context: original.context.clone(),
-            coverage: original.coverage.clone(),
-            outcome: original.result.outcome(),
-            observations: vec![base_pg_point()],
-        }),
-    };
-    let frame = crate::read_adapter::bind_postgres_focused_frame(read, &request).unwrap();
-    assert_ne!(frame.description.source, original.coverage.source);
-    assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&source(&original)).unwrap());
-    assert_eq!(frame.records, vec![crate::telemetry::TelemetryRecord::Operational(original.observations[0].clone())]);
-}
-
-#[test]
 fn maintenance_progress_requires_database_scope_on_the_snapshot_export_and_reopened_row() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut input = snapshot();
@@ -618,6 +591,7 @@ fn private_progress() -> MaintenanceProgressSnapshot {
         sha256: culprit_model::Digest::sha256(b"CREATE INDEX ix ON sample(value) WHERE value = 'private-canary'"),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     point
 }

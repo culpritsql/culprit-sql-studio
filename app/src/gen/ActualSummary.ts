@@ -5,7 +5,11 @@ import type { WorkerSkew } from "./WorkerSkew";
 /**
  * The headline numbers of an actual plan, for the CLI and agents.
  */
-export type ActualSummary = { triggers: Array<TriggerTiming>, elapsed_ms: number | null, cpu_ms: number | null, logical_reads: number | null, physical_reads: number | null, rows: number | null, memory_granted_kb: number | null, memory_used_kb: number | null, spilled: boolean, 
+export type ActualSummary = { triggers: Array<TriggerTiming>, elapsed_ms: number | null, cpu_ms: number | null, 
+/**
+ * The part of `elapsed_ms` and of `cpu_ms` that the statement spent in scalar functions, where the engine says it.
+ */
+udf_elapsed_ms?: number, udf_cpu_ms?: number, logical_reads: number | null, physical_reads: number | null, rows: number | null, memory_granted_kb: number | null, memory_used_kb: number | null, spilled: boolean, 
 /**
  * The operator that spent the most time of its own, and that time.
  */
@@ -13,4 +17,9 @@ slowest_node: number | null, slowest_ms: number | null,
 /**
  * The operator whose row count was furthest from the estimate (×, signed like `PlanNode::misestimate`).
  */
-worst_estimate_node: number | null, worst_estimate: number | null, timed: boolean, operator_time_ms: number | null, spill_pages: number | null, skew: WorkerSkew | null, last_run_at: string | null, workers: number | null, };
+worst_estimate_node: number | null, worst_estimate: number | null, timed: boolean, operator_time_ms: number | null, spill_pages: number | null, skew: WorkerSkew | null, 
+/**
+ * When the last completed run started. The rows can come from a newer run that hasn't completed: SQL Server
+ * sometimes keeps the plan of a run that is still going or was stopped.
+ */
+last_run_at: string | null, workers: number | null, };

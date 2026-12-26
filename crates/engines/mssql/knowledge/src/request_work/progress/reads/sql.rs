@@ -3,6 +3,7 @@
 use crate::activity::reads::held::page_server_reads::Availability;
 use crate::activity::reads::held::participants::CHECK_COLUMNS;
 use crate::activity::reads::held::{ESTABLISHED_SESSION_SQL, page_server_reads};
+use crate::changing_modules;
 
 pub const MAX_NODES: usize = 4096;
 const SCOPE_COLUMNS:&str="DB_ID() AS selected_database_id,DB_NAME() AS selected_database_name,@@SPID AS reader_session_id,
@@ -13,13 +14,16 @@ pub fn request(live_xml: bool, availability: Availability) -> String {
     let live = if live_xml {
         // The DMF takes a session, but returns independent request/SQL/plan keys. A matching session alone is
         // insufficient under MARS. Do not enable profiling or accept another request's XML.
-        "OUTER APPLY(SELECT sx.query_plan FROM sys.dm_exec_query_statistics_xml(r.session_id) sx
-          WHERE sx.session_id=r.session_id AND sx.request_id=r.request_id
-          AND sx.sql_handle=r.sql_handle AND sx.plan_handle=r.plan_handle) live"
+        changing_modules::alone(
+            "SELECT @live=CONVERT(nvarchar(max),sx.query_plan) FROM @selected r CROSS APPLY(SELECT TOP (1) x.query_plan \
+             FROM sys.dm_exec_query_statistics_xml(r.session_id) x WHERE x.session_id=r.session_id \
+             AND x.request_id=r.request_id AND x.sql_handle=r.sql_handle AND x.plan_handle=r.plan_handle) sx \
+             OPTION(MAXDOP 1,LOOP JOIN)",
+            "SET @live=NULL",
+        )
     } else {
-        ""
+        String::new()
     };
-    let live_column = if live_xml { "CONVERT(nvarchar(max),live.query_plan)" } else { "CAST(NULL AS nvarchar(max))" };
     format!(
         r#"
 DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();
@@ -44,19 +48,22 @@ BEGIN
  SELECT 1 AS request_count,CAST(0 AS bit) AS session_established,CONVERT(varchar(40),@at,126)+'Z' AS observed_at;
  RETURN;
 END;
-SELECT 1 AS request_count,r.session_established,{CHECK_COLUMNS},{SCOPE_COLUMNS},{capability} AS request_page_server_read_capability,
+DECLARE @live nvarchar(max);
+{live}{bodies}SELECT 1 AS request_count,r.session_established,{CHECK_COLUMNS},{SCOPE_COLUMNS},{capability} AS request_page_server_read_capability,
  r.status,r.command,r.wait_type,r.wait_time,r.total_elapsed_time AS elapsed_ms,r.cpu_time AS cpu_ms,r.logical_reads,r.percent_complete,
  r.page_server_reads AS request_page_server_reads,{availability} AS request_page_server_read_availability,
  CONVERT(varchar(18),r.query_hash,1) AS query_hash,
- SUBSTRING(t.text,r.statement_start_offset/2+1,
-  (CASE r.statement_end_offset WHEN -1 THEN DATALENGTH(t.text) ELSE r.statement_end_offset END-r.statement_start_offset)/2+1) AS statement_text,
- {live_column} AS live_plan,qp.query_plan AS cached_plan
+ SUBSTRING(body.text,r.statement_start_offset/2+1,
+  (CASE r.statement_end_offset WHEN -1 THEN DATALENGTH(body.text) ELSE r.statement_end_offset END-r.statement_start_offset)/2+1) AS statement_text,
+ @live AS live_plan,body.query_plan AS cached_plan,
+ CONVERT(bit,CASE WHEN body.text_changing=1 OR body.plan_changing=1 THEN 1 ELSE 0 END) AS being_changed
 FROM @selected r CROSS APPLY(SELECT 0 AS ordinal)a CROSS APPLY(SELECT r.session_generation AS login_time)s
-OUTER APPLY sys.dm_exec_sql_text(r.sql_handle)t
-{live}
-OUTER APPLY sys.dm_exec_text_query_plan(r.plan_handle,r.statement_start_offset,r.statement_end_offset)qp
+JOIN @bodies body ON body.ordinal=0
 OPTION(MAXDOP 1);
 "#,
+        bodies = changing_modules::bodies(
+            "SELECT 0,sql_handle,plan_handle,statement_start_offset,statement_end_offset FROM @selected"
+        ),
         page_server_reads = page_server_reads::column(availability, "r"),
         availability = page_server_reads::current_availability(availability),
         capability = page_server_reads::CAPABILITY,

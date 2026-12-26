@@ -17,12 +17,14 @@ use crate::request_work::memory::{
     MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
     RequestGrantAssociation,
 };
-use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_count, optional_counter, optional_text, text};
+use crate::row::{
+    NativeRow, RowError, decode_row, integer, invalid_data, optional_count, optional_counter, optional_text, text,
+};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use culprit_model::coverage::UnreadCount;
 use culprit_model::plan::DefinitionPayload;
-use culprit_model::{ActivityKey, MeasurementScope, NativeIdentity, Result, SharedResourceKind};
+use culprit_model::{MeasurementScope, NativeIdentity, Result, SharedResourceKind};
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,12 +38,15 @@ pub struct MemoryFrame {
     pub complete_scope: bool,
     activity: ActivityFrame,
     grants: Vec<NativeExecutionGrant>,
+    /// The columns whose number a grant or its request lacks.
+    unread: BTreeMap<NativeIdentity, Vec<String>>,
 }
 pub struct MemoryCapture {
     pub owner: crate::local_source::Context,
     pub context: ActivityContext,
     pub complete_scope: bool,
     pub observations: Vec<NativeExecutionGrant>,
+    pub unread_counts: Vec<UnreadCount>,
 }
 impl MemoryFrame {
     pub fn grants(&self) -> &[NativeExecutionGrant] {
@@ -55,7 +60,9 @@ impl MemoryFrame {
         let context = self.context.clone();
         let owner = self.owner.clone();
         let complete_scope = self.complete_scope;
-        Ok(MemoryCapture { context, owner, complete_scope, observations: self.into_observations()? })
+        let unread_counts =
+            crate::row::unread_counts(self.grants.iter().filter_map(|grant| self.unread.get(&grant.identity)));
+        Ok(MemoryCapture { context, owner, complete_scope, observations: self.into_observations()?, unread_counts })
     }
     pub fn into_observations(self) -> Result<Vec<NativeExecutionGrant>> {
         let mut requests = self
@@ -152,13 +159,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let mut records = Vec::new();
         let mut grants = Vec::new();
-        let mut identities = BTreeSet::new();
+        let mut unread = BTreeMap::new();
         for row in &native {
             if context != self.decode_memory_context(row, identity)? {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            let Some((grant, request)) = decode(row, &context, &layout)? else { continue };
-            if !identities.insert(grant.identity.clone()) {
+            let (grant, columns) = decode_row(row, |row| decode(row, &context, &layout))?;
+            let Some((grant, request)) = grant else { continue };
+            if unread.insert(grant.identity.clone(), columns).is_some() {
                 return Err(invalid_data());
             }
             grants.push(grant);
@@ -173,20 +181,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         activity.validate()?;
         let complete_scope = initial.is_qualified()
             && grants.iter().all(|row| row.request_association == RequestGrantAssociation::GenerationChecked);
-        Ok(MemoryFrame { context, owner: initial, complete_scope, activity, grants })
+        Ok(MemoryFrame { context, owner: initial, complete_scope, activity, grants, unread })
     }
     pub async fn enrich_memory(&mut self, frame: &mut MemoryFrame) -> Result<ActivityDetailStatus> {
         let selected = frame.activity.keys();
-        self.enrich_memory_for(frame, &selected).await
-    }
-    async fn enrich_memory_for(
-        &mut self,
-        frame: &mut MemoryFrame,
-        selected: &BTreeSet<ActivityKey>,
-    ) -> Result<ActivityDetailStatus> {
         let limit = self.options.budget.max_sql_bytes.min(16 * 1024);
-        self.enrich_using_policy(&mut frame.activity, selected, false, limit, super::sql::QueryPolicy::MemoryDiagnostic)
-            .await
+        self.enrich(&mut frame.activity, &selected, false, limit).await
     }
     pub async fn verify_memory_context(&mut self, initial: &crate::local_source::Context) -> Result<NativeReadContext> {
         let (current, native_context) = crate::local_source::read_again(
@@ -267,10 +267,10 @@ fn decode(
     row: &NativeRow,
     context: &ActivityContext,
     layout: &fields::Layout,
-) -> Result<Option<(NativeExecutionGrant, Option<ActivityRecord>)>> {
+) -> Result<Option<(NativeExecutionGrant, Option<ActivityRecord>)>, RowError> {
     let Some(session) = optional_counter(row, "grant_session_id")? else { return Ok(None) };
     if session == "0" {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     let request_id = integer(row, "grant_request_id")?.to_string();
     let requested = native_time(row, "grant_requested_without_offset")?.ok_or_else(invalid_data)?;
@@ -337,7 +337,7 @@ fn decode(
         }
     }
     if !grant.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(Some((grant, request)))
 }

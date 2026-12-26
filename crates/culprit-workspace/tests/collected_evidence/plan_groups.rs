@@ -44,6 +44,9 @@ async fn per_plan_extrema_and_optional_costs_require_every_original_fragment() {
     let (source, mut records) = query_cohort_evidence(QueryCohortCase::PlanVariation);
     let slow = plan_id(&records, "47");
     let fast = plan_id(&records, "8");
+    for id in ["fragment-1", "fragment-3"] {
+        runtime(&mut records, id).is_forced = Some(false);
+    }
     let fragment = runtime(&mut records, "fragment-2");
     fragment.metrics[0].minimum = None;
     fragment.metrics[0].maximum = None;
@@ -68,14 +71,28 @@ async fn per_plan_extrema_and_optional_costs_require_every_original_fragment() {
     assert!(slow.first_seen.is_none() && slow.last_seen.is_none());
     assert_eq!(slow.stddev_time_ms, None, "mixed native deviations have no declared pooling convention");
     assert_eq!(slow.cpu_time_ms, None);
-    assert_eq!(slow.is_forced, None);
+    assert_eq!(slow.is_forced, None, "one of its two rows doesn't say it");
     let fast = query.plans.iter().find(|plan| plan.id == fast).unwrap();
     assert_eq!(fast.executions, 40.0);
     assert_eq!(fast.min_time_ms, Some(10.0));
     assert_eq!(fast.max_time_ms, Some(10.0));
     assert_eq!(fast.stddev_time_ms, Some(0.0));
     assert_eq!(fast.cpu_time_ms, Some(200.0));
-    assert_eq!(fast.is_forced, None);
+    assert_eq!(fast.is_forced, Some(false));
+}
+
+#[tokio::test]
+async fn a_saved_plan_is_forced_if_one_of_its_rows_says_so() {
+    let (source, mut records) = query_cohort_evidence(QueryCohortCase::PlanVariation);
+    let slow = plan_id(&records, "47");
+    for (id, forced) in [("fragment-1", false), ("fragment-2", true), ("fragment-3", false)] {
+        runtime(&mut records, id).is_forced = Some(forced);
+    }
+    let fixture = Fixture::new(source, records).await;
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
+    for plan in &one(&analysis).plans {
+        assert_eq!(plan.is_forced, Some(plan.id == slow));
+    }
 }
 
 #[tokio::test]
@@ -161,7 +178,7 @@ async fn a_wait_for_a_third_plan_cannot_join_through_the_query_cohort_alone() {
     wait.key.native.qualifiers.insert("plan_id".into(), third.identity.plan_id.clone());
     wait.key.references.plan =
         Some(NativeDefinitionReference { native: third.identity.native(), definition_id: Some(third.id.clone()) });
-    wait.total = MeasurementValue::count(4000);
+    wait.total = Some(MeasurementValue::count(4000));
     records.extend([TelemetryRecord::PlanDefinition(third), TelemetryRecord::QueryWaits(wait)]);
     let fixture = Fixture::new(source, records).await;
     let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();

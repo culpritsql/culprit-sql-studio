@@ -46,7 +46,6 @@ pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
         | MssqlCaptureAnalysis::FullTextPopulations
         | MssqlCaptureAnalysis::BackupHistory
         | MssqlCaptureAnalysis::RequestMemory
-        | MssqlCaptureAnalysis::TaskSpace
         | MssqlCaptureAnalysis::CompletedSpills => false,
     }
 }
@@ -121,10 +120,6 @@ pub(super) fn snapshot_with(
         MssqlSnapshotReport::RequestMemory(report) => {
             super::requires_query_grant(policy)?;
             request_memory(analysis, report)?
-        }
-        MssqlSnapshotReport::TaskSpace(report) => {
-            super::requires_query_grant(policy)?;
-            task_space(analysis, report)?
         }
         MssqlSnapshotReport::CompletedSpills(report) => {
             super::requires_query_grant(policy)?;
@@ -274,36 +269,6 @@ fn native_workload_group_tempdb(grant: &culprit_core::telemetry::ExecutionGrantO
             })),
         })
     })
-}
-
-fn task_space(
-    analysis: &LocalSnapshotAnalysis,
-    report: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
-) -> Result<Value> {
-    let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TaskSpace(task))) = single_source_fact(analysis, &entry.observation_key)? else {
-            return Err(DeliveryProblem::Integrity.error());
-        };
-
-        let mut value = wire::task_space::entry_details(entry);
-        value["reference"] = json!(reference(analysis, &entry.observation_key));
-        value["native_observation"] = json!({
-            "observed_at":task.observed_at,"bytes_per_page":task.bytes_per_page,
-            "user_allocated_pages":task.user_allocated_pages,"user_deallocated_pages":task.user_deallocated_pages,
-            "internal_allocated_pages":task.internal_allocated_pages,"internal_deallocated_pages":task.internal_deallocated_pages,
-            "request_context":task.request_context(),
-        });
-        Ok(value)
-    }).collect::<Result<Vec<_>>>()?;
-    Ok(summary(
-        &report.title,
-        &report.summary,
-        report.source_state,
-        report.source_reason.as_deref(),
-        &report.limitations,
-        report.entries.len(),
-        entries,
-    ))
 }
 
 fn completed_spills(

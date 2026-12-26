@@ -2,9 +2,11 @@
 
 use super::*;
 use crate::capture_fixtures::current_execution_profile::{
-    ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result,
+    ExecutionProfileCase, ExecutionProfileFixture, current_execution_profile_fixture, current_execution_profile_result,
+    same_plan::session_with_plan,
 };
-use culprit_model::t;
+use culprit_core::telemetry::DiagnosticOriginalRow;
+use culprit_model::{StateSourceCoverage, t};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 async fn captures(
@@ -38,13 +40,28 @@ async fn captures_with_context(
     )
     .await
 }
-async fn captures_from_fixture(
-    fixture: crate::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
-    sequence: u64,
-    include_context: bool,
-    build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
-) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
-    let basis = retained(fixture.basis_source, vec![fixture.basis.record], sequence).await;
+
+/// The incident of one request with its counters, and the question about its plan, which nobody has asked yet.
+struct Slow {
+    basis: EvidenceCapture,
+    work: EvidenceCapture,
+    episode: DiagnosticEpisode,
+    focus: SourceReadFocus,
+}
+
+async fn slow_request(fixture: ExecutionProfileFixture, sequence: u64) -> Slow {
+    slow_request_beside(vec![], fixture, sequence).await
+}
+
+/// The poll also saw these sessions.
+async fn slow_request_beside(others: Vec<TelemetryRecord>, fixture: ExecutionProfileFixture, sequence: u64) -> Slow {
+    let mut source = fixture.basis_source;
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.observations += others.len() as u32;
+    snapshot.native_rows = snapshot.observations;
+    snapshot.coverage = StateSourceCoverage::collected(snapshot.coverage.source.clone(), snapshot.observations);
+    let rows = std::iter::once(fixture.basis.record).chain(others).collect();
+    let basis = retained(source, rows, sequence).await;
     let original = basis.verified_original().unwrap();
     let first = original.reference(0).unwrap();
     let mut work_source = fixture.work_source;
@@ -78,6 +95,30 @@ async fn captures_from_fixture(
     )
     .unwrap()
     .unwrap();
+    drop(original);
+    drop(detail);
+    Slow { basis, work, episode, focus }
+}
+
+async fn captures_from_fixture(
+    fixture: ExecutionProfileFixture,
+    sequence: u64,
+    include_context: bool,
+    build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
+) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
+    answered(slow_request(fixture, sequence).await, sequence, include_context, build_result).await
+}
+
+async fn answered(
+    slow: Slow,
+    sequence: u64,
+    include_context: bool,
+    build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
+) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
+    let Slow { basis, work, mut episode, focus } = slow;
+    let original = basis.verified_original().unwrap();
+    let detail = work.verified_original().unwrap();
+    let work_ref = detail.reference(0).unwrap();
     if include_context {
         let retained = SourceReadFocus::from_followup_input(
             SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
@@ -127,41 +168,34 @@ async fn captures_from_fixture(
     let recorded = history(episode, sequence + 3).await;
     (basis, work, captured, recorded)
 }
+/// The request that was slow, with its client and SQL, seen first in the activity and then in its profile.
+fn is_the_profiled_request(incident: &DerivedIncident, basis: &EvidenceCapture, profile: &EvidenceCapture) {
+    let request = incident.only(Role::Affected);
+    assert!(request.client.is_some() && request.statements.iter().any(|known| known.statement().sql.is_available()));
+    assert!(request.sightings.iter().any(|seen| seen.evidence.capture == *basis.capture()));
+    assert!(request.receipts().any(|receipt| receipt.capture == *profile.capture()));
+}
 #[tokio::test]
-async fn canonical_profile_uses_one_pure_gold_owner_and_keeps_affected_candidate_and_unknown_culprits_distinct() {
+async fn canonical_profile_uses_one_pure_gold_owner_and_adds_its_text_and_row_to_the_affected_request() {
     let (basis, work, profile, history) = captures(ExecutionProfileCase::Observed, 890_001).await;
     let diagnosis = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
     diagnosis.validate().unwrap();
     let incident = &diagnosis.incidents[0];
-    assert!(!incident.affected_queries.is_empty());
-    assert!(incident.affected_queries.iter().all(|query| query.causal_role.is_none()));
+    is_the_profiled_request(incident, &basis, &profile);
     assert!(
-        incident
-            .candidate_queries
-            .iter()
-            .any(|query| matches!(query.identity, Some(DerivedQueryIdentity::Activity { .. }))
-                && query.sql.is_available())
-    );
-    assert!(
-        incident.culprit_queries.is_empty(),
+        incident.others().is_empty() && incident.blames_no_statement(),
         "a profiled victim/task wait or uneven row count does not identify harmful SQL or a blocker generation"
     );
-    let candidate = incident
-        .candidate_queries
-        .iter()
-        .find(|query| matches!(query.identity, Some(DerivedQueryIdentity::Activity { .. })))
-        .unwrap();
-    assert!(candidate.caller.as_ref().is_some_and(|caller| caller.evidence.capture == *basis.capture()));
-    assert!(incident.mechanism.as_ref().unwrap().contains("9007199254740993"));
-    assert!(incident.mechanism.as_ref().unwrap().contains("PAGEIOLATCH_SH"));
+    assert!(incident.claimed().contains("9007199254740993"));
+    assert!(incident.claimed().contains("PAGEIOLATCH_SH"));
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
     assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.execution_profile.population")));
     let read: DerivedDiagnosis = serde_json::from_slice(&serde_json::to_vec(&diagnosis).unwrap()).unwrap();
     assert_eq!(read, diagnosis);
 }
 #[tokio::test]
-async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_borrow_a_culprit_or_silently_become_complete()
- {
+async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_blame_anyone_or_silently_become_complete()
+{
     for case in [
         ExecutionProfileCase::ChangedRequest,
         ExecutionProfileCase::Unavailable,
@@ -171,7 +205,7 @@ async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_bor
         let (basis, work, profile, history) = captures(case, 890_011).await;
         let diagnosis = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
         diagnosis.validate().unwrap();
-        assert!(diagnosis.incidents[0].culprit_queries.is_empty());
+        assert!(diagnosis.incidents[0].others().is_empty());
         if matches!(
             case,
             ExecutionProfileCase::ChangedRequest | ExecutionProfileCase::Unavailable | ExecutionProfileCase::Empty
@@ -186,9 +220,9 @@ async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_bor
             );
         }
         let missing = project(&[&history, &basis, &work], vec![]).unwrap();
-        assert!(missing.incidents[0].culprit_queries.is_empty());
+        assert!(missing.incidents[0].others().is_empty());
         assert!(
-            !missing.incidents[0].mechanism.as_ref().is_some_and(|text| text.contains("9007199254740993")),
+            !missing.incidents[0].claimed().contains("9007199254740993"),
             "serialized answer counts cannot replace a missing original profile"
         );
     }
@@ -196,16 +230,8 @@ async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_bor
 #[tokio::test]
 async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
     let (basis, work, profile, history) = captures(ExecutionProfileCase::Observed, 890_021).await;
-    let recorded = history.verified_original().unwrap();
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
-        ..
-    }) = &recorded.records()[0].row().record
-    else {
-        panic!()
-    };
-    assert_reopened_task_limit(&revision.episode, &profile, MssqlQuestion::CurrentExecutionProfile);
-    let mut episode = revision.episode.clone();
+    let mut episode = revision(&history);
+    assert_reopened_task_limit(&episode, &profile, MssqlQuestion::CurrentExecutionProfile);
     let mut stages = episode.source_reads.iter().cloned().collect::<Vec<_>>();
     let stage = stages
         .iter_mut()
@@ -229,6 +255,90 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
                 .is_err()
         );
     }
+}
+
+fn revision(history: &EvidenceCapture) -> DiagnosticEpisode {
+    let recorded = history.verified_original().unwrap();
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+        ..
+    }) = &recorded.records()[0].row().record
+    else {
+        panic!()
+    };
+    revision.episode.clone()
+}
+
+/// The answer rests on the counters of the request that was asked about, and that one has an incident of its own.
+#[tokio::test]
+async fn an_incident_that_takes_over_the_live_plan_of_another_request_shows_its_numbers() {
+    const PLAN: &str = "00000000000000AB";
+    let observed = |focus: &SourceReadFocus, execution: &SourceReadExecutionScope| {
+        current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed)
+    };
+    let asked = session_with_plan("42", PLAN);
+    let (basis, work, profile, history_of_asked) = captures_from_fixture(asked, 890_031, false, observed).await;
+    let asked = revision(&history_of_asked);
+    let own = slow_request(session_with_plan("43", PLAN), 890_041).await;
+    let waits = own.episode.enroll_source_read(own.focus.clone()).unwrap();
+    let taken = waits.answered_by(&asked).unwrap().expect("both do the same work");
+    let recorded = history(taken, 890_045).await;
+
+    let diagnosis = project(&[&recorded, &own.basis, &own.work, &basis, &work, &profile], vec![]).unwrap();
+    diagnosis.validate().unwrap();
+    let [incident] = diagnosis.incidents.as_slice() else { panic!("one incident") };
+    assert!(incident.claimed().contains("9007199254740993"));
+    let whose = t!("view.incident_history.shared_answer", session = "42");
+    assert!(incident.entry.reasons.iter().any(|reason| reason == &whose), "{:?}", incident.entry.reasons);
+    let sessions = incident.case.participants.entries.iter().map(|entry| entry.id()).collect::<Vec<_>>();
+    assert_eq!(sessions, ["43"], "the other request isn't part of this incident");
+
+    // Both run the same statement with the same plan, so only the request itself tells them apart.
+    let (focus, _) = asked.source_reads.answers().next().unwrap();
+    let (theirs, ours) = (work.verified_original().unwrap(), own.work.verified_original().unwrap());
+    let (at, not_at) = (theirs.reference(0).unwrap(), ours.reference(0).unwrap());
+    let [their_row, our_row] = [(&at, &theirs), (&not_at, &ours)]
+        .map(|(reference, work)| DiagnosticOriginalRow { reference, record: &work.records()[0].row().record });
+    assert!(focus.asked_about(theirs.source(), &their_row));
+    let mut moved = focus.clone();
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(proof)) =
+        &mut moved.prerequisite
+    else {
+        panic!()
+    };
+    *proof.observation = not_at.clone();
+    assert!(!moved.asked_about(ours.source(), &our_row));
+}
+
+/// One incident of a poll refers to the counters of another request. That costs only this one.
+#[tokio::test]
+async fn an_incident_with_the_evidence_of_another_one_costs_only_itself() {
+    let observed = |focus: &SourceReadFocus, execution: &SourceReadExecutionScope| {
+        current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed)
+    };
+    let fixture = session_with_plan("42", "00000000000000AB");
+    let (basis, work, profile, asked) = captures_from_fixture(fixture, 890_051, false, observed).await;
+    let own = slow_request(session_with_plan("43", "00000000000000AB"), 890_061).await;
+    let mut wrong = own.episode.clone();
+    let observation = work.verified_original().unwrap().reference(0).unwrap();
+    wrong.report = Some(DiagnosticReport::CurrentRequestWork { observation });
+    let revisions = [revision(&asked), wrong.clone()]
+        .map(|episode| DiagnosticRevision::between(None, episode, "2020-01-01T12:00:20Z").unwrap().unwrap());
+    let recorded = history_revisions(revisions.into(), 890_065).await;
+
+    let captures = [&recorded, &basis, &work, &profile, &own.basis, &own.work];
+    let diagnosis = project(&captures, vec![]).unwrap();
+    diagnosis.validate().unwrap();
+    let of = |id: &str| diagnosis.incidents.iter().find(|incident| incident.entry.episode_id == id).unwrap();
+    let (whole, wrong) = (of(&revision(&asked).id), of(&wrong.id));
+    assert_eq!(diagnosis.incidents.len(), 2);
+    is_the_profiled_request(whole, &basis, &profile);
+    assert!(whole.claimed().contains("9007199254740993") && !goes_without_evidence(whole));
+
+    assert!(goes_without_evidence(wrong) && wrong.blames_no_statement());
+    let sessions = wrong.case.participants.entries.iter().map(|entry| entry.id()).collect::<Vec<_>>();
+    assert_eq!(sessions, ["43"], "it shows what the poll saw, and never the other request");
+    assert!(wrong.case.captures().all(|capture| capture.capture == *own.basis.capture()));
 }
 
 mod relational_inputs;

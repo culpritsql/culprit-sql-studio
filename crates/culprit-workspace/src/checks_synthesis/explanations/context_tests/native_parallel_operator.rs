@@ -6,14 +6,14 @@
 //! 3. Comparable intervention: under the exact same held `tenant = 0` row locks, selective index seek on `tenant = 7`
 //!    completes immediately with exact matching row count (`100`) without scanning `tenant = 0` pages.
 //! 4. Gate release retires the parallel actor -> ended `CurrentExecutionProfile` + post-recovery `Activity` -> canonical
-//!    reopen -> active & resolved Gold `DerivedDiagnosis` (`CandidatesOnly`, zero `culprit_queries`, table + predicate +
+//!    reopen -> active & resolved Gold `DerivedDiagnosis` (only the affected request, table + predicate +
 //!    conditional lock remedy, and explicit non-skew / independent-endpoint caveats).
 
 use culprit_mssql::request_work::execution_profile::{ExecutionTaskWaitKind, ParallelOperatorContextGap};
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
 use super::*;
-use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
+use crate::registry::mssql_server_tests::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_model::limits::OperationGuard;
@@ -53,7 +53,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Cancell
 
     let basis =
         Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
-    let policy = ActivityPolicy { blocked_after_ms: 30_000, running_after_ms: 1000 };
+    let policy = ActivityPolicy { blocked_after_ms: 30_000, running_after_ms: Some(1000) };
     let (episode, participant) = select_parallel_request(&basis, &identity, &policy)?;
 
     let work = Box::pin(capture(
@@ -153,27 +153,18 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Cancell
     let active_gold = synthesize(&reopened, &[&active_hist], &[r_basis, r_work, r_profiled])?;
     active_gold.validate()?;
     let [inc] = active_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert!(inc.culprit_queries.is_empty());
-    assert!(!inc.affected_queries.is_empty() && !inc.candidate_queries.is_empty());
-    assert!(inc.mechanism.as_ref().unwrap().contains("culprit_parallel_items"));
+    assert_eq!(inc.case.status, DerivedAttributionStatus::Unestablished);
+    assert!(inc.blames_no_statement());
+    assert!(inc.claimed().contains("culprit_parallel_items"));
     assert!(inc.developer_action.contains(&t!("view.execution_profile.operator_context.lock_action")));
     assert!(inc.verification.contains(&t!("view.execution_profile.operator_context.lock_verify")));
     assert!(
         inc.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.operator_context.independent"))
     );
     assert!(inc.entry.reasons.iter().any(|reason| reason == &t!("view.execution_profile.operator_context.not_skew")));
-    let selected = inc
-        .candidate_queries
-        .iter()
-        .find(|q| {
-            q.sql.is_available()
-                && q.caller.as_ref().is_some_and(|c| {
-                    c.client.as_ref().and_then(|cl| cl.application.as_deref()) == Some(PARALLEL_APPLICATION)
-                })
-        })
-        .expect("candidate query must retain native SQL and caller");
-    assert!(selected.causal_role.is_none());
+    let affected = inc.only(Role::Affected);
+    assert_eq!(affected.client.as_ref().unwrap().application.as_deref(), Some(PARALLEL_APPLICATION));
+    assert!(affected.statements.iter().any(|known| known.statement().sql.is_available()));
 
     let resolved_rev = resolve_episode(r_recovered, &answered_ep, &policy)?;
     let res_hist = history_revision(resolved_rev, 994_101).await;
@@ -193,7 +184,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Cancell
             ended.manifest.source_queries,
             recovered.manifest.source_queries,
         ],
-        "gold_attribution": inc.attribution_status,
+        "gold_attribution": inc.case.status,
         "culprit_claimed": false,
         "native_cost_qualified": false,
     }))?;
@@ -266,7 +257,7 @@ fn select_parallel_request(
         source,
         &basis.capture_ref()?,
         &diag_rows,
-        None,
+        Some(&a_second_earlier(source, &basis.capture_ref()?)),
         policy,
         &chrono::Utc::now().to_rfc3339(),
     )?;
@@ -355,6 +346,9 @@ fn resolve_episode(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![episode.clone()],
     };
     let update = observe_diagnostic_activity(

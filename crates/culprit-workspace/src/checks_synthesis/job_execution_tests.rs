@@ -4,6 +4,7 @@ use culprit_model::reports::jobs::NativeJobIdentity;
 
 use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE;
 
+use super::case_reading::{Ran, TakingPart, judged};
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::SnapshotDraft;
@@ -12,14 +13,14 @@ use culprit_model::plan::digest;
 use culprit_model::{
     ActivityScopeBasis, JobExecutionLabelOrigin, JobExecutionStatus,
     coverage::SourceState,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedOutputCoverage},
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDisplayContext, DerivedOutputCoverage, DerivedParticipantRole,
+    },
     events::EventKind,
     plan::ActivityClient,
     reports::jobs::JobExecutionPlacement,
 };
-use culprit_protocol::{
-    ActivityWaitOwner, NativeRecordIdentity, TelemetryStream, derived_diagnosis::DerivedChangeEvaluation,
-};
+use culprit_protocol::{NativeRecordIdentity, TelemetryStream, derived_diagnosis::DerivedChangeEvaluation};
 
 use crate::capture_fixtures::job_executions::JobExecutionCase as Case;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -217,7 +218,7 @@ async fn summary_retry_and_step_records_are_not_summed_as_runs_or_attached_to_cu
         crate::collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert_eq!((report.executions.assessment.run_records, report.executions.assessment.step_records), (1, 2));
     assert!(report.executions.events.is_empty());
-    assert!(report.executions.entries.iter().any(|entry|matches!(&entry.diagnostics,JobExecutionDiagnostics::Mssql(culprit_mssql::agent_jobs::recorded::AgentExecutionDiagnostics {retries_attempted,native_status:2,..}) if retries_attempted=="2")));
+    assert!(report.executions.entries.iter().any(|entry|matches!(&entry.diagnostics,JobExecutionDiagnostics::Engine(culprit_core::EngineRunDiagnostics::Mssql(culprit_mssql::agent_jobs::recorded::AgentRunDiagnostics::Message(culprit_mssql::agent_jobs::recorded::AgentExecutionDiagnostics {retries_attempted,native_status:2,..}))) if retries_attempted=="2")));
     let edited = read_case(Case::AgentEditedDefinition).await;
     let report =
         crate::collected_resources::jobs_in(&edited, &culprit_portable_roster::builtin_roster()).unwrap().report;
@@ -241,11 +242,15 @@ async fn native_local_dst_zero_unknown_and_restart_do_not_acquire_utc_or_sql_ses
             assert!(!matches!(entry.time, JobExecutionTime::Utc { .. }));
             match (&entry.time, case) {
                 (
-                    JobExecutionTime::MssqlLocal(culprit_mssql::agent_jobs::recorded::AgentHistoryTime {
-                        started_without_offset,
-                        duration_seconds,
-                        ..
-                    }),
+                    JobExecutionTime::Engine(culprit_core::EngineRunTime::Mssql(
+                        culprit_mssql::agent_jobs::recorded::AgentRunTime::History(
+                            culprit_mssql::agent_jobs::recorded::AgentHistoryTime {
+                                started_without_offset,
+                                duration_seconds,
+                                ..
+                            },
+                        ),
+                    )),
                     Case::AgentZeroDate,
                 ) => {
                     assert!(started_without_offset.is_none());
@@ -465,11 +470,13 @@ async fn source_qualified_agent_active_windows_publish_bounded_utc_changes_and_w
     assert_eq!(job.status, JobExecutionStatus::InProgress);
     assert_eq!(
         job.reference.native,
-        JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
-            job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
-            agent_session_id: "2147483647".into(),
-            started_without_offset: "2026-11-15T13:59:00.000".into(),
-        })
+        JobExecutionIdentity::Mssql(culprit_mssql::agent_jobs::recorded::AgentRunIdentity::Active(
+            culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+                job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
+                agent_session_id: "2147483647".into(),
+                started_without_offset: "2026-11-15T13:59:00.000".into(),
+            }
+        ))
     );
     assert!(!serde_json::to_string(&output).unwrap().contains("2026-11-15T13:59:00.000Z"));
     for unconfirmed in [Case::AgentRestart, Case::AgentActiveUnconfirmedService, Case::AgentActiveChangedLayout] {
@@ -480,17 +487,26 @@ async fn source_qualified_agent_active_windows_publish_bounded_utc_changes_and_w
             .executions
             .entries
             .iter()
-            .find(|entry| matches!(entry.reference.native, JobExecutionIdentity::MssqlAgentActive(_)))
+            .find(|entry| {
+                matches!(
+                    entry.reference.native,
+                    JobExecutionIdentity::Mssql(culprit_mssql::agent_jobs::recorded::AgentRunIdentity::Active(_))
+                )
+            })
             .unwrap();
         assert_eq!(active.placement, JobExecutionPlacement::NativeLocal, "{unconfirmed:?}");
         assert!(
             matches!(
                 &active.time,
-                JobExecutionTime::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveTime {
-                    observed_from: None,
-                    observed_until: None,
-                    ..
-                })
+                JobExecutionTime::Engine(culprit_core::EngineRunTime::Mssql(
+                    culprit_mssql::agent_jobs::recorded::AgentRunTime::Active(
+                        culprit_mssql::agent_jobs::recorded::AgentActiveTime {
+                            observed_from: None,
+                            observed_until: None,
+                            ..
+                        }
+                    )
+                ))
             ),
             "{unconfirmed:?}"
         );
@@ -521,20 +537,15 @@ async fn sql_agent_tsql_step_caller_correlates_blocking_query_without_blaming_un
     let blocking_capture = blocking_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let original = blocking_capture.verified_original().unwrap();
     let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-    assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
-    assert_eq!(explanation.culprits.len(), 1);
-    let culprit = &explanation.culprits[0];
+    assert_eq!(judged(&explanation).verdict.status, DerivedAttributionStatus::ActorOnly);
+    let head = explanation.only(DerivedParticipantRole::HeadBlocker);
+    assert_eq!(head.session_id().as_deref(), Some("43"));
     assert_eq!(
-        culprit.caller.as_ref().and_then(|caller| {
-            culprit_core::telemetry::SessionNativeContext::reported_agent_step(
-                &culprit_portable_roster::engine_ids::MSSQL,
-                caller,
-            )
-        }),
+        culprit_core::telemetry::SessionNativeContext::reported_agent_step(
+            &culprit_portable_roster::engine_ids::MSSQL,
+            head.client.as_ref().unwrap(),
+        ),
         Some(ReportedMssqlAgentStep { job_id: "10111213-2021-3031-4041-505152535455".into(), step_id: "2".into() })
-    );
-    assert!(
-        matches!(&culprit.identity, Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session { id, .. })) if id == "43" && id != "2147483647")
     );
 
     // An unrelated concurrent active Agent job (`aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb` != `10111213-...`) stays a

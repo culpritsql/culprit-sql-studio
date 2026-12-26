@@ -61,6 +61,25 @@ pub const TABLES: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.tables"),
     delivers: &[Capability::TableStats],
 };
+/// performance_schema's I/O summary per table: rows inserted, updated and deleted.
+pub const TABLE_WRITES: Source = Source {
+    name: culprit_model::coverage::sources::TABLE_WRITES,
+    reads: culprit_model::catalog_key!("provider.mysql.source.table_writes"),
+    delivers: &[],
+};
+/// performance_schema's I/O summary per index, for no index: rows read by full table scans.
+pub const FULL_SCANS: Source = Source {
+    name: "full-scans",
+    reads: culprit_model::catalog_key!("provider.mysql.source.full_scans"),
+    delivers: &[],
+};
+/// mysql.innodb_table_stats and innodb_index_stats: when a table was last analyzed, and the size of each index. Many
+/// logins can't read them.
+pub const INNODB_STATISTICS: Source = Source {
+    name: "innodb-statistics",
+    reads: culprit_model::catalog_key!("provider.mysql.source.innodb_statistics"),
+    delivers: &[],
+};
 pub const COLUMNS: Source = Source {
     name: culprit_model::coverage::sources::COLUMNS,
     reads: culprit_model::catalog_key!("provider.mysql.source.columns"),
@@ -107,6 +126,18 @@ pub const CONNECTION_LIMIT: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.connection_limit"),
     delivers: &[],
 };
+/// This session and the others that Culprit has open, which the connections in use are counted without.
+pub const OWN_SESSIONS: Source = Source {
+    name: "own-sessions",
+    reads: culprit_model::catalog_key!("provider.mysql.source.own_sessions"),
+    delivers: &[],
+};
+/// Max_used_connections_time (MySQL 5.7.5+, newer MariaDB releases): when the most connections were open.
+pub const CONNECTION_PEAK: Source = Source {
+    name: "connection-peak",
+    reads: culprit_model::catalog_key!("provider.mysql.source.connection_peak"),
+    delivers: &[],
+};
 /// information_schema.INNODB_METRICS: the undo logs that wait for purge. Needs PROCESS, which many logins don't have.
 pub const UNDO_HISTORY: Source = Source {
     name: "undo-history",
@@ -121,12 +152,27 @@ pub const OPEN_TRANSACTIONS: Source = Source {
 };
 
 /// The connection the signals below are read on.
-pub const SIGNALS: Source =
-    Source { name: "signals", reads: culprit_model::catalog_key!("provider.mysql.source.signals"), delivers: &[] };
+pub const SIGNALS: Source = Source {
+    name: culprit_model::coverage::sources::SIGNALS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.signals"),
+    delivers: &[],
+};
 /// Errors and warnings per statement digest.
 pub const QUERY_ERRORS: Source = Source {
     name: culprit_model::coverage::sources::QUERY_ERRORS,
     reads: culprit_model::catalog_key!("provider.mysql.source.query_errors"),
+    delivers: &[],
+};
+/// performance_schema's statement history: which errors a digest ended with.
+pub const ERROR_CODES: Source = Source {
+    name: "error-codes",
+    reads: culprit_model::catalog_key!("provider.mysql.source.error_codes"),
+    delivers: &[],
+};
+/// performance_schema's statement history and the slow query log: a statement with values, to plan its digest by.
+pub const SAMPLE_STATEMENTS: Source = Source {
+    name: "sample-statements",
+    reads: culprit_model::catalog_key!("provider.mysql.source.sample_statements"),
     delivers: &[],
 };
 /// Column histograms (MySQL 8's COLUMN_STATISTICS, MariaDB's column_stats).
@@ -165,6 +211,28 @@ pub const SERVER_VARIABLES: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.server_variables"),
     delivers: &[],
 };
+/// Uptime: when the server started, which is when its counters began.
+pub const SERVER_START: Source = Source {
+    name: "server-start",
+    reads: culprit_model::catalog_key!("provider.mysql.source.server_start"),
+    delivers: &[],
+};
+/// AURORA_VERSION(): whether the server is Amazon Aurora.
+pub const PLATFORM: Source =
+    Source { name: "platform", reads: culprit_model::catalog_key!("provider.mysql.source.platform"), delivers: &[] };
+/// The replication status, or read_only where a login can't read that. A replica counts only its own reads, so index use
+/// says nothing while the role is unknown.
+pub const SERVER_ROLE: Source = Source {
+    name: "server-role",
+    reads: culprit_model::catalog_key!("provider.mysql.source.server_role"),
+    delivers: &[Capability::IndexUsage],
+};
+/// MariaDB's userstat, which counts index reads while performance_schema is off.
+pub const USERSTAT: Source = Source {
+    name: "userstat",
+    reads: culprit_model::catalog_key!("provider.mysql.source.userstat"),
+    delivers: &[Capability::IndexUsage],
+};
 /// SHOW REPLICA STATUS (or SLAVE STATUS): asynchronous channels.
 pub const REPLICATION: Source = Source {
     name: culprit_model::coverage::sources::REPLICATION,
@@ -189,7 +257,11 @@ pub const ALL: &[Source] = &[
     LIVE_LOCKS,
     METADATA_LOCKS,
     STATEMENTS,
+    SAMPLE_STATEMENTS,
     TABLES,
+    TABLE_WRITES,
+    FULL_SCANS,
+    INNODB_STATISTICS,
     COLUMNS,
     INDEXES,
     FOREIGN_KEYS,
@@ -198,16 +270,23 @@ pub const ALL: &[Source] = &[
     GLOBAL_STATUS,
     RUNNING_STATEMENTS,
     CONNECTION_LIMIT,
+    OWN_SESSIONS,
+    CONNECTION_PEAK,
     UNDO_HISTORY,
     OPEN_TRANSACTIONS,
     SIGNALS,
     QUERY_ERRORS,
+    ERROR_CODES,
     HISTOGRAMS,
     TRIGGERS,
     PARTITIONS,
     FILE_LATENCY,
     CONNECTIONS,
     SERVER_VARIABLES,
+    SERVER_START,
+    PLATFORM,
+    SERVER_ROLE,
+    USERSTAT,
     REPLICATION,
 ];
 
@@ -231,6 +310,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
     others: &[crate::replication_trends::CHANNEL_SOURCE],
     retained_plans: None,
+    query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
         session_memory: &[SESSION_MEMORY.name],
@@ -240,4 +320,5 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         native_failures: &[NATIVE_FAILURES.name, SCHEDULED_EVENTS.name],
         shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
     },
+    in_app: &[("MYSQL_SCHEDULED_EVENTS", SCHEDULED_EVENTS.name), ("SESSION_MEMORY", SESSION_MEMORY.name)],
 };

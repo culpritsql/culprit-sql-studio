@@ -1,5 +1,5 @@
 //! Native scan and decode qualification against an owned database on disposable loopback SQL Server.
-//! Composed snapshot assertions run through Workspace's installed binding in `registry::mssql::scan::full_scan`.
+//! Composed snapshot assertions run through the installed binding in `scan::full_scan` of `culprit-mssql-host`.
 use super::*;
 use crate::{
     conn::Pool,
@@ -329,7 +329,7 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
     assert!(!object.modified_without_offset.ends_with('Z'));
     let events =
         culprit_mssql_knowledge::catalog::reads::changes::changes(&mut reader, "2000-01-01T00:00:00Z").await.unwrap();
-    assert!(events.iter().any(|event| event.title().render().contains("scan_fixture")));
+    assert!(events.iter().any(|event| event.title.render().contains("scan_fixture")));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -341,11 +341,7 @@ async fn verify_cached_definitions(pool: &Arc<Pool>) {
     };
     let mut reader = ReadSession::application(pool.clone());
     let limits = cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-    let rows = reader
-        .query(&cached_definitions::select_sql(&limits), vec![Parameter::Integer(501)], 501)
-        .await
-        .map_err(ReadError::into_error)
-        .unwrap();
+    let rows = cached_definitions::listed::rows(&mut reader, &limits, 501).await.unwrap();
     let definitions = rows
         .iter()
         .map(|row| {

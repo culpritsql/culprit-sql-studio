@@ -1,0 +1,607 @@
+//! What a case says about one participant, one statement or one wait, sentence by sentence. The command line and the tools
+//! print these. The app has the same messages.
+use crate::{blocking::transaction_name, work_share::kind};
+use culprit_model::{
+    Counter, LocalizedText, NativeQueryIdentity, Unit,
+    derived_diagnosis::{
+        AnsweredStatementKind, DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis,
+        DerivedObjectKind, DerivedPartKind, DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState,
+        DerivedUnseen, DerivedWaitBasis,
+    },
+    finding::Confidence,
+    i18n::{Message, MessageValue},
+    message,
+    workload::{
+        family::{StatementFamily, WorkExtent},
+        share::RecordedShare,
+    },
+};
+use culprit_protocol::{
+    ActivityWaitOwner,
+    activity::CountedWaiters,
+    derived_diagnosis::{
+        DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
+        participants::{
+            DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
+            DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation, DerivedSharedWait,
+            DerivedSighting, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
+            DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen,
+            ResponsiblePart,
+        },
+    },
+};
+
+fn duration(elapsed: Counter) -> MessageValue {
+    MessageValue::Duration(elapsed.get() as f64)
+}
+
+/// What a sentence of the case may be used for. Every view shows it with the sentence.
+pub fn claim(claim: &DerivedClaim) -> Message {
+    let kind = match claim.kind {
+        DerivedClaimKind::Observed => message!("view.case.claim.observed"),
+        DerivedClaimKind::Supports => message!("view.case.claim.supports"),
+        DerivedClaimKind::Hypothesis => message!("view.case.claim.hypothesis"),
+    };
+    message!("view.case.said", kind = kind, text = claim.text.message())
+}
+
+/// How sure the answer is, and why.
+pub fn confidence(confidence: &DerivedConfidence) -> Vec<Message> {
+    let level = MessageValue::keyword(match confidence.level {
+        Confidence::High => "high",
+        Confidence::Medium => "medium",
+        Confidence::Low => "low",
+    });
+    let reasons = confidence.reasons.iter().map(LocalizedText::message);
+    std::iter::once(message!("view.case.confidence", level = level)).chain(reasons).collect()
+}
+
+/// For a view that shows the sessions or the statement itself: who is responsible, why nobody can say more, and what may
+/// explain it. Nothing if the case names nobody.
+pub fn in_short(case: &DerivedCase) -> Vec<Message> {
+    let named = &case.participants;
+    if named.entries.is_empty() && named.parts.is_empty() {
+        return Vec::new();
+    }
+    let headline = case.headline.iter().map(LocalizedText::message);
+    let parts = named.parts.iter().flat_map(|part| responsible_part(part, named));
+    let reasons = case.confidence.reasons.iter().map(LocalizedText::message);
+    headline.chain(parts).chain(reasons).chain(case.claims.iter().map(claim)).collect()
+}
+
+/// How many waited at once and for how long, and of which recorded work it did most. Nothing if neither is known.
+pub fn impact(impact: &DerivedImpact) -> Vec<Message> {
+    let waited = impact.waiting.iter().flat_map(waiting);
+    let shares = || impact.shares.iter().chain(&impact.over_day);
+    let any = |holds: fn(&RecordedShare) -> bool| shares().any(holds);
+    let lost = any(|share| [share.own_extent, share.whole_extent].contains(&WorkExtent::AtLeast));
+    let limits = [
+        lost.then(|| message!("view.case.impact.lost")),
+        any(|share| share.also_in_callers).then(|| message!("view.case.impact.in_callers")),
+    ];
+    waited.chain(shares().flat_map(recorded_share)).chain(limits.into_iter().flatten()).collect()
+}
+
+/// A share always stands with both amounts, because a large part of very little is little.
+fn recorded_share(share: &RecordedShare) -> Vec<Message> {
+    let amount = |amount: f64| match share.measure.unit() {
+        Unit::Ms => MessageValue::Duration(amount),
+        _ => MessageValue::Count(amount),
+    };
+    let had = message!(
+        "view.case.impact.share",
+        from = MessageValue::Timestamp(share.from.clone()),
+        until = MessageValue::Timestamp(share.until.clone()),
+        share = MessageValue::Percent(share.ratio()),
+        of = message!("check.work_share.of", of = MessageValue::keyword(kind(share.measure))),
+        own = amount(share.own),
+        whole = amount(share.whole)
+    );
+    let calls = share.calls.zip(share.per_call()).map(|(calls, each)| {
+        message!("view.case.impact.calls", calls = MessageValue::Count(calls), each = amount(each))
+    });
+    let count = |periods: u32| MessageValue::Count(f64::from(periods));
+    let read = (share.periods < share.expected_periods).then(|| {
+        message!("view.case.impact.periods", read = count(share.periods), all = count(share.expected_periods))
+    });
+    std::iter::once(had).chain(calls).chain(read).chain(whole_unread(share)).collect()
+}
+
+/// Why a share can be smaller than it says: some rows of the source aren't in the whole.
+pub fn whole_unread(share: &RecordedShare) -> Option<Message> {
+    let rows = share.whole_unread?;
+    Some(message!("view.case.impact.unread", n = rows, count = MessageValue::Count(f64::from(rows))))
+}
+
+/// Whether a number can be too small.
+pub(super) fn at_least(can_be_more: bool) -> MessageValue {
+    MessageValue::keyword(if can_be_more { "yes" } else { "no" })
+}
+
+fn waiting(waiting: &DerivedWaiting) -> Vec<Message> {
+    let waited = message!(
+        "view.case.impact.waited",
+        at = MessageValue::Timestamp(waiting.observed_at.clone()),
+        least = at_least(waiting.at_least),
+        n = waiting.requests,
+        count = MessageValue::Count(f64::from(waiting.requests))
+    );
+    let longest = waiting.longest_ms.map(|longest| message!("view.case.impact.longest", longest = duration(longest)));
+    std::iter::once(waited).chain(longest).collect()
+}
+
+/// How far the cause is known.
+pub fn status(status: Status) -> Message {
+    match status {
+        Status::Unestablished => message!("view.case.status.unestablished"),
+        Status::ActorOnly => message!("view.case.status.actor_only"),
+        Status::CandidatesOnly => message!("view.case.status.candidates_only"),
+        Status::Narrowed => message!("view.case.status.narrowed"),
+        Status::PartConfirmed => message!("view.case.status.part_confirmed"),
+        Status::StatementConfirmed => message!("view.case.status.statement_confirmed"),
+    }
+}
+
+/// Sessions are known to have had a part in it, and not more.
+pub(super) fn contributed(sessions: usize) -> Message {
+    message!("view.case.status.contributed", n = sessions, count = MessageValue::Count(sessions as f64))
+}
+
+/// What a participant is called.
+pub fn who(participant: &DerivedParticipant) -> Message {
+    let session = |id: &str| message!("view.case.who.session", id = MessageValue::name(id));
+    match &participant.actor {
+        Some(DerivedActor::Activity(key)) => session(&key.session.id),
+        Some(DerivedActor::Shared { key, .. }) => {
+            message!("view.case.who.shared", id = MessageValue::name(&key.session.id))
+        }
+        Some(DerivedActor::WaitOwner(ActivityWaitOwner::Transaction { native_id, owner })) => {
+            transaction_name(*owner, native_id)
+        }
+        Some(DerivedActor::WaitOwner(
+            ActivityWaitOwner::Session { id, .. } | ActivityWaitOwner::Unknown { native_id: id, .. },
+        )) => session(id),
+        None => message!("view.case.who.measured"),
+    }
+}
+
+/// When something was seen or measured.
+pub(crate) fn when(when: &DerivedWhen) -> Message {
+    let at = |at: &String| MessageValue::Timestamp(at.clone());
+    match when {
+        DerivedWhen::Look { at: moment } => message!("view.case.when.look", at = at(moment)),
+        DerivedWhen::Measured { from, until } => {
+            message!("view.case.when.measured", from = at(from), until = at(until))
+        }
+        DerivedWhen::Unknown => message!("view.case.when.unknown"),
+    }
+}
+
+/// For which times the sentence before it is known.
+fn seen_at<'w>(times: impl IntoIterator<Item = &'w DerivedWhen>) -> Message {
+    let mut told: Vec<&DerivedWhen> = Vec::new();
+    for when in times {
+        if !told.contains(&when) {
+            told.push(when);
+        }
+    }
+    told.sort_by(|one, other| one.in_order(other));
+    message!("view.case.when.seen", when = Message::list(told.into_iter().map(when).collect()))
+}
+
+/// What it did in the case, and why nothing more is known about it. If it did something else at another time, each part
+/// has its time.
+pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
+    let unseen = participant.unseen.as_ref().map(|reason| match reason {
+        DerivedUnseen::NotVisible => message!("view.case.unseen.not_visible"),
+        DerivedUnseen::NotListed => message!("view.case.unseen.not_listed"),
+        DerivedUnseen::OnNode { node } => message!("view.case.unseen.on_node", node = MessageValue::name(node)),
+        DerivedUnseen::NoSessionShowsIt => message!("view.case.unseen.no_session_shows_it"),
+    });
+    let mut roles: Vec<Message> = Vec::new();
+    for role in participant.all_roles() {
+        roles.push(role_message(role));
+        let times: Vec<_> = participant.roles.iter().filter(|at| at.roles.contains(&role)).map(|at| &at.when).collect();
+        if times.len() < participant.roles.len() {
+            roles.push(seen_at(times));
+        }
+    }
+    roles.into_iter().chain(unseen).collect()
+}
+
+fn role_message(role: Role) -> Message {
+    match role {
+        Role::Affected => message!("view.case.role.affected"),
+        Role::IntermediateBlocker => message!("view.case.role.intermediate_blocker"),
+        Role::HeadBlocker => message!("view.case.role.head_blocker"),
+        Role::LastKnownBlocker => message!("view.case.role.last_known_blocker"),
+        Role::Holder => message!("view.case.role.holder"),
+        Role::Contributor => message!("view.case.role.contributor"),
+        Role::Context => message!("view.case.role.context"),
+    }
+}
+
+/// What it did at one moment.
+pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
+    let at = MessageValue::name(&seen.observed_at);
+    let mut words = vec![match seen.state {
+        Some(DerivedSessionState::Running) => message!("view.case.seen.running", at = at),
+        Some(DerivedSessionState::Waiting) => message!("view.case.seen.waiting", at = at),
+        Some(DerivedSessionState::Committing) => message!("view.case.seen.committing", at = at),
+        Some(DerivedSessionState::TransactionRequest) => message!("view.case.seen.transaction_request", at = at),
+        Some(DerivedSessionState::Idle) => message!("view.case.seen.idle", at = at),
+        Some(DerivedSessionState::IdleInTransaction) => message!("view.case.seen.idle_in_transaction", at = at),
+        None => message!("view.case.seen.unknown", at = at),
+    }];
+    if let Some(database) = &seen.database {
+        words.push(message!("view.case.seen.database", database = MessageValue::name(database)));
+    }
+    if let Some(wait) = &seen.wait {
+        let elapsed = wait.elapsed_ms.map(duration);
+        words.extend(wait.wait_type.as_deref().map(MessageValue::state_word).map(|wait_type| match elapsed {
+            Some(elapsed) => message!("view.case.seen.wait_for", wait_type = wait_type, elapsed = elapsed),
+            None => message!("view.case.seen.wait", wait_type = wait_type),
+        }));
+        let resources = wait.resources.iter().map(|resource| MessageValue::name(&resource.native.id));
+        words.extend(resources.map(|resource| message!("view.case.seen.resource", resource = resource)));
+    }
+    if let Some(reserved) = seen.reserved_memory_bytes.filter(|reserved| reserved.get() > 0) {
+        words.push(message!("view.case.seen.reserved_memory", size = MessageValue::Bytes(reserved.get() as f64)));
+    }
+    let log = seen.transaction.as_ref().and_then(|transaction| transaction.log_bytes);
+    if let Some(log) = log.filter(|log| log.get() > 0) {
+        words.push(message!("view.case.seen.transaction_log", size = MessageValue::Bytes(log.get() as f64)));
+    }
+    words.extend(seen.waiters.filter(|waiters| waiters.at_least > 0).map(waited_for));
+    words
+}
+
+/// How many waited for it, as the server counts them.
+fn waited_for(waiters: CountedWaiters) -> Message {
+    let (n, count) = (waiters.at_least, MessageValue::Count(f64::from(waiters.at_least)));
+    match waiters.longest_ms {
+        Some(longest) => {
+            message!("view.case.seen.waited_for_longest", n = n, count = count, longest = duration(longest))
+        }
+        None => message!("view.case.seen.waited_for", n = n, count = count),
+    }
+}
+
+/// What its SQL may be used for, why, and for which times that is known.
+pub fn statement(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
+    let relations: Vec<&DerivedRelation> = match known {
+        Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => Vec::new(),
+        Statement::Supported { support, .. } => support.iter().flat_map(|reason| &reason.relations).collect(),
+        Statement::Disputed { statement, .. } | Statement::Responsible { statement } => {
+            statement.relations().iter().collect()
+        }
+    };
+    let when = (!relations.is_empty()).then(|| seen_at(relations.into_iter().map(|relation| &relation.when)));
+    let read_at = known.statement().text_from.as_ref().map(|text| MessageValue::Timestamp(text.read_at.clone()));
+    let read_at = read_at.map(|at| message!("view.case.statement.text_from", at = at));
+    why(known, of).into_iter().chain(when).chain(read_at).collect()
+}
+
+pub(super) fn why(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
+    match known {
+        Statement::Suffered { .. } => vec![message!("view.case.statement.suffered")],
+        Statement::Current { .. } => vec![message!("view.case.statement.current")],
+        Statement::Previous { .. } => vec![message!("view.case.statement.previous")],
+        Statement::Supported { support, .. } => std::iter::once(message!("view.case.statement.supported"))
+            .chain(support.iter().map(|reason| support_message(&reason.why)))
+            .collect(),
+        Statement::Disputed { statement, against } => {
+            let others = Message::list(against.iter().map(|other| named(of, other)).collect());
+            vec![
+                message!("view.case.statement.disputed", this = name_of(statement.statement()), others = others),
+                proof_message(statement.proof()),
+            ]
+        }
+        Statement::Responsible { statement } => {
+            vec![message!("view.case.statement.responsible"), proof_message(statement.proof())]
+        }
+    }
+}
+
+/// The same in a list, which shows one statement of each case. There, nobody may take a statement that waited for the one
+/// that is responsible.
+pub fn answered(kind: AnsweredStatementKind) -> Message {
+    match kind {
+        AnsweredStatementKind::Responsible => message!("view.case.statement.responsible"),
+        AnsweredStatementKind::Supported => message!("view.case.statement.supported"),
+        AnsweredStatementKind::Possible => message!("view.case.statement.possible"),
+        AnsweredStatementKind::Suffered => message!("view.case.statement.suffered"),
+        AnsweredStatementKind::Current => message!("view.case.statement.current"),
+        AnsweredStatementKind::Previous => message!("view.case.statement.previous"),
+    }
+}
+
+/// What a sentence calls one of its statements, if it has to tell it from another one.
+pub(super) fn named(of: &DerivedParticipant, identity: &DerivedStatementIdentity) -> Message {
+    let is_it = |known: &&Statement| known.statement().identity.as_ref() == Some(identity);
+    let found = of.statements.iter().find(is_it).map(|known| name_of(known.statement()));
+    found.unwrap_or_else(|| message!("view.case.statement.name.unknown"))
+}
+
+/// Its number in the query history if that is known, or else its hash, or the server's own name for it.
+fn name_of(statement: &DerivedStatement) -> Message {
+    let query = statement.history.as_ref().and_then(|found| match found {
+        DerivedHistoryMatch::Exact { query, .. } => Some(query),
+        _ => None,
+    });
+    let query = query.or(match &statement.identity {
+        Some(DerivedStatementIdentity::QueryHistory(query) | DerivedStatementIdentity::StatementCounters(query)) => {
+            Some(query)
+        }
+        _ => None,
+    });
+    match (query, &statement.query_hash, &statement.identity) {
+        (Some(query), _, _) => message!("view.case.statement.name.query", id = MessageValue::name(&query.query_id)),
+        (None, Some(hash), _) => message!("view.case.statement.name.hash", hash = MessageValue::name(hash)),
+        (None, None, Some(DerivedStatementIdentity::Native(native))) => {
+            message!("view.case.statement.name.native", id = MessageValue::name(&native.id))
+        }
+        (None, None, _) => message!("view.case.statement.name.unknown"),
+    }
+}
+
+fn support_message(support: &DerivedStatementSupport) -> Message {
+    match support {
+        DerivedStatementSupport::WritesBlockedObject => message!("view.case.support.writes_blocked_object"),
+        DerivedStatementSupport::OwnTransaction => message!("view.case.support.own_transaction"),
+        DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ServerListed } => {
+            message!("view.case.support.last_request_listed")
+        }
+        DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ConcludedFromTransaction } => {
+            message!("view.case.support.last_request_concluded")
+        }
+        DerivedStatementSupport::LastRequestChangesObject => {
+            message!("view.case.support.last_request_changes_object")
+        }
+        DerivedStatementSupport::SeenOnObject { observed_at, .. } => {
+            message!("view.case.support.seen_on_object", at = MessageValue::name(observed_at))
+        }
+        DerivedStatementSupport::WaitedInRing => message!("view.case.support.waited_in_ring"),
+        DerivedStatementSupport::HeldScarceResource => message!("view.case.support.held_scarce_resource"),
+        DerivedStatementSupport::WritesLog => message!("view.case.support.writes_log"),
+        DerivedStatementSupport::WritesLogAlone => message!("view.case.support.writes_log_alone"),
+        DerivedStatementSupport::OwnPlan => message!("view.case.support.own_plan"),
+        DerivedStatementSupport::MeasuredWork => message!("view.case.support.measured_work"),
+        DerivedStatementSupport::FoundByCheck => message!("view.case.support.found_by_check"),
+    }
+}
+
+fn proof_message(proof: &DerivedStatementProof) -> Message {
+    match proof {
+        DerivedStatementProof::MeasuredWork => message!("view.case.proof.measured_work"),
+        DerivedStatementProof::QueuedRequest => message!("view.case.proof.queued_request"),
+        DerivedStatementProof::RunningTask => message!("view.case.proof.running_task"),
+        DerivedStatementProof::StatementReservation => message!("view.case.proof.statement_reservation"),
+        DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed } => {
+            message!("view.case.proof.listed_lock")
+        }
+        DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ConcludedFromTransaction } => {
+            message!("view.case.proof.concluded_lock")
+        }
+    }
+}
+
+/// Which queries and plans of the query history it is, and how sure that is.
+pub fn in_history(found: &DerivedHistoryMatch) -> Vec<Message> {
+    let list = |queries: &[NativeQueryIdentity]| {
+        MessageValue::list(&queries.iter().map(|query| query.query_id.clone()).collect::<Vec<_>>())
+    };
+    match found {
+        DerivedHistoryMatch::NoMatch { .. } => vec![message!("view.case.history.none")],
+        DerivedHistoryMatch::Ambiguous { queries, omitted_queries, .. } => {
+            let fit = message!("view.case.history.ambiguous", queries = list(queries));
+            std::iter::once(fit).chain(more_queries(*omitted_queries)).collect()
+        }
+        DerivedHistoryMatch::Family { queries, omitted_queries, .. } => {
+            let same = message!("view.case.history.family", queries = list(queries));
+            std::iter::once(same).chain(more_queries(*omitted_queries)).collect()
+        }
+        DerivedHistoryMatch::Recorded { family, .. } => recorded_as(family),
+        DerivedHistoryMatch::Exact { query, plans, .. } => {
+            let plans = plans.iter().map(|plan| {
+                let id = MessageValue::name(&plan.identity.plan_id);
+                match plan.link {
+                    DerivedPlanLink::Running => message!("view.case.history.plan_running", plan = id),
+                    DerivedPlanLink::Historical => message!("view.case.history.plan_historical", plan = id),
+                }
+            });
+            let query = message!("view.case.history.query", query = MessageValue::name(&query.query_id));
+            std::iter::once(query).chain(plans).collect()
+        }
+    }
+}
+
+fn more_queries(omitted: u32) -> Option<Message> {
+    let count = MessageValue::Count(f64::from(omitted));
+    (omitted > 0).then(|| message!("view.case.history.more", n = omitted, count = count))
+}
+
+/// Each of its queries with the plans that it had.
+fn recorded_as(family: &StatementFamily) -> Vec<Message> {
+    let named: Vec<_> = family.members.iter().map(|member| member.query.query_id.clone()).collect();
+    let queries = family.members.len() + family.omitted.as_ref().map_or(0, |rest| rest.members as usize);
+    let all = message!(
+        "view.case.history.recorded",
+        n = queries,
+        count = MessageValue::Count(queries as f64),
+        queries = MessageValue::list(&named)
+    );
+    let plans: Vec<_> =
+        family.members.iter().flat_map(|member| &member.plans).map(|plan| plan.plan_id.clone()).collect();
+    let plans = (!plans.is_empty()).then(|| message!("view.case.history.plans", plans = MessageValue::list(&plans)));
+    std::iter::once(all).chain(plans).collect()
+}
+
+/// The few statements that come into question, and for which times that is known.
+pub fn narrowing(few: &DerivedNarrowing) -> Vec<Message> {
+    vec![narrowed(few), seen_at(few.relations.iter().map(|relation| &relation.when))]
+}
+
+/// The few statements that come into question, if not one of them is known to be it.
+pub(super) fn narrowed(narrowing: &DerivedNarrowing) -> Message {
+    message!(
+        "view.case.narrowed",
+        object = MessageValue::name(&narrowing.object),
+        n = narrowing.checked,
+        count = MessageValue::Count(f64::from(narrowing.checked))
+    )
+}
+
+/// Why none of its statements could be proven. With several looks at it, also for which of them.
+pub fn gaps(participant: &DerivedParticipant) -> Vec<Vec<Message>> {
+    let several = participant.roles.len() > 1;
+    let gaps = participant.unproven.iter();
+    gaps.map(|gap| std::iter::once(unproven(&gap.reason)).chain(several.then(|| seen_at(&gap.when))).collect())
+        .collect()
+}
+
+pub(super) fn unproven(reason: &DerivedUnproven) -> Message {
+    match reason {
+        DerivedUnproven::StatementChanged => message!("view.case.unproven.statement_changed"),
+        DerivedUnproven::Ended => message!("view.case.unproven.ended"),
+        DerivedUnproven::WaitEnded => message!("view.case.unproven.wait_ended"),
+        DerivedUnproven::EarlierStatements => message!("view.case.unproven.earlier_statements"),
+        DerivedUnproven::NotOfTheStatement => message!("view.case.unproven.not_of_the_statement"),
+        DerivedUnproven::AnotherHolderPossible => message!("view.case.unproven.another_holder_possible"),
+        DerivedUnproven::NoCurrentStatement => message!("view.case.unproven.no_current_statement"),
+        DerivedUnproven::Indistinguishable => message!("view.case.unproven.indistinguishable"),
+        DerivedUnproven::Refused { refusal } => message!("view.case.unproven.refused", reason = refusal.message()),
+        DerivedUnproven::QueuedBehindAnother => message!("view.case.unproven.queued_behind_another"),
+        DerivedUnproven::StartNotShown => message!("view.case.unproven.start_not_shown"),
+        DerivedUnproven::InsideAnotherStatement => message!("view.case.unproven.inside_another_statement"),
+        DerivedUnproven::AnswerIncomplete => message!("view.case.unproven.answer_incomplete"),
+        DerivedUnproven::NotAsked => message!("view.case.unproven.not_asked"),
+        DerivedUnproven::UntestedLock { native_kind } => {
+            message!("view.case.unproven.untested_lock", kind = MessageValue::state_word(native_kind))
+        }
+        DerivedUnproven::UntestedSituation { native_kind } => {
+            message!("view.case.unproven.untested_situation", kind = MessageValue::state_word(native_kind))
+        }
+        DerivedUnproven::ReadStopped { stop } => message!("view.case.unproven.read_stopped", reason = stop.message()),
+    }
+}
+
+/// How it is known whom somebody waited for, if the server didn't say so of that one.
+pub(super) fn concluded(blocker: Message) -> Message {
+    message!("view.case.wait.concluded", blocker = blocker)
+}
+
+/// Who waited for whom, and for what.
+pub fn wait(edge: &DerivedWaitEdge, case: &DerivedParticipants) -> Vec<Message> {
+    // The case is valid only if both ends of a wait are in it.
+    let name = |id: &str| case.get(id).map_or_else(|| Message::from(id), who);
+    let waiter = name(&edge.waiter);
+    let blocker = match &edge.blocker {
+        DerivedWaitBlocker::Participant { id } => Some(name(id)),
+        DerivedWaitBlocker::Unknown { .. } => None,
+    };
+    let named = blocker.clone();
+    let elapsed = edge.elapsed_ms.map(duration);
+    let mut words = vec![match (blocker, elapsed) {
+        (Some(blocker), Some(elapsed)) => {
+            message!("view.case.wait.named_for", waiter = waiter, blocker = blocker, elapsed = elapsed)
+        }
+        (Some(blocker), None) => message!("view.case.wait.named", waiter = waiter, blocker = blocker),
+        (None, Some(elapsed)) => message!("view.case.wait.unknown_for", waiter = waiter, elapsed = elapsed),
+        (None, None) => message!("view.case.wait.unknown", waiter = waiter),
+    }];
+    if edge.basis == DerivedWaitBasis::Concluded
+        && let Some(blocker) = named
+    {
+        words.push(concluded(blocker));
+    }
+    if let Some(wait_type) = &edge.wait_type {
+        words.push(message!("view.case.wait.type", wait_type = MessageValue::state_word(wait_type)));
+    }
+    if let Some(object) = &edge.object {
+        let object = object_of(edge.object_kind, object);
+        words.push(match &edge.index {
+            Some(index) => message!("view.case.wait.index", object = object, index = MessageValue::name(index)),
+            None => message!("view.case.wait.object", object = object),
+        });
+    }
+    let mode = |mode: &Option<String>| mode.as_deref().map(MessageValue::state_word);
+    match (mode(&edge.mode), mode(&edge.held_mode)) {
+        (Some(mode), Some(held)) => words.push(message!("view.case.wait.modes", mode = mode, held = held)),
+        (Some(mode), None) => words.push(message!("view.case.wait.mode", mode = mode)),
+        (None, Some(held)) => words.push(message!("view.case.wait.held", held = held)),
+        (None, None) => {}
+    }
+    words.extend(being_changed(edge.being_changed));
+    words
+}
+
+/// Its name, and what it is if the server said so.
+fn object_of(kind: Option<DerivedObjectKind>, name: &str) -> Message {
+    let kind = MessageValue::keyword(match kind {
+        Some(DerivedObjectKind::Table) => "table",
+        Some(DerivedObjectKind::View) => "view",
+        Some(DerivedObjectKind::Procedure) => "procedure",
+        Some(DerivedObjectKind::Function) => "function",
+        Some(DerivedObjectKind::Trigger) => "trigger",
+        Some(DerivedObjectKind::Other) | None => "other",
+    });
+    message!("view.case.wait.object_of", kind = kind, name = MessageValue::name(name))
+}
+
+/// Only what the locks show. If nobody could list them, nothing is said, because it can be true all the same.
+fn being_changed(changed: Option<bool>) -> Option<Message> {
+    (changed == Some(true)).then(|| message!("view.case.wait.being_changed"))
+}
+
+/// How many waited for one thing at one moment.
+pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
+    let waiters = wait.by_type.iter().map(|kind| kind.waiters).fold(0, u32::saturating_add);
+    let (count, at) = (MessageValue::Count(f64::from(waiters)), MessageValue::name(&wait.observed_at));
+    let resource = MessageValue::name(&wait.resource.native.id);
+    let waited = match &wait.object {
+        Some(object) => {
+            let object = object_of(wait.object_kind, object);
+            message!(
+                "view.case.shared_wait.object",
+                n = waiters,
+                count = count,
+                resource = resource,
+                object = object,
+                at = at
+            )
+        }
+        None => message!("view.case.shared_wait.resource", n = waiters, count = count, resource = resource, at = at),
+    };
+    match being_changed(wait.being_changed) {
+        Some(changed) => Message::paragraph(vec![waited, changed]),
+        None => waited,
+    }
+}
+
+/// What is responsible without being a statement or a session, and how that is known.
+pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> Vec<Message> {
+    let name = MessageValue::name(part.name());
+    let mut words = vec![match part.kind() {
+        DerivedPartKind::Job => message!("view.case.part.job", name = name),
+        DerivedPartKind::Setting => message!("view.case.part.setting", name = name),
+        DerivedPartKind::SchemaChange => message!("view.case.part.schema_change", name = name),
+        DerivedPartKind::Maintenance => message!("view.case.part.maintenance", name = name),
+        DerivedPartKind::ServiceLimit => message!("view.case.part.service_limit", name = name),
+    }];
+    words.extend(part.value().map(|value| message!("view.case.part.value", value = MessageValue::name(value))));
+    words.extend(part.object().map(|object| message!("view.case.part.object", object = MessageValue::name(object))));
+    words.push(match part.proof() {
+        DerivedPartProof::EngineReported => message!("view.case.part.engine_reported"),
+        DerivedPartProof::ReachedLimit => message!("view.case.part.reached_limit"),
+        DerivedPartProof::FoundByCheck => message!("view.case.part.found_by_check"),
+        DerivedPartProof::RanAsParticipant { participant, .. } => {
+            let worker = case.get(participant).map_or_else(|| Message::from(participant.as_str()), who);
+            message!("view.case.part.ran_as", who = worker)
+        }
+    });
+    words
+}
+
+#[cfg(test)]
+mod tests;

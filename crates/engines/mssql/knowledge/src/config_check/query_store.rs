@@ -61,6 +61,7 @@ fn shared_case(case: native::QueryStoreCase) -> ConfigCase {
                 native::ReadOnlyFix::Capture => CaptureModeRemedy::AutomaticCapture,
                 native::ReadOnlyFix::Disk => CaptureModeRemedy::Disk,
                 native::ReadOnlyFix::Wait => CaptureModeRemedy::Wait,
+                native::ReadOnlyFix::Resume => CaptureModeRemedy::Resume,
             },
             maximum_mib: max_mb,
         },
@@ -239,10 +240,17 @@ fn read_only_words(db: &str, reason: u64, fix: CaptureModeRemedy, max: Option<f6
         CaptureModeRemedy::Wait => {
             (t!("check.config.query_store_read_only.fix.wait"), database_option(db, frag::RESUME_QUERY_STORE))
         }
+        CaptureModeRemedy::Resume => {
+            (t!("check.config.query_store_read_only.fix.set"), database_option(db, frag::RESUME_QUERY_STORE))
+        }
     };
     setting_words(
         t!("check.config.query_store_read_only.title"),
-        t!("check.config.query_store_read_only.summary", why = why),
+        if fix == CaptureModeRemedy::Resume {
+            t!("check.config.query_store_read_only.summary_set")
+        } else {
+            t!("check.config.query_store_read_only.summary", why = why)
+        },
         Fix { summary, sql: Some(sql), cost: None },
     )
 }

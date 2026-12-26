@@ -3,10 +3,10 @@ use super::*;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::held::worker_starvation::{decode, sql};
 use crate::request_work::workers::WorkerStarvationEvidence;
-use crate::row::{Val, replace};
+use crate::row::{Val, lacks, names, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::{FakeRead, refusal};
-use culprit_model::ErrorCode;
+use culprit_model::{ErrorCode, SourceState};
 use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown};
 
 async fn expected_from_owner() -> WorkerReadScope {
@@ -105,9 +105,9 @@ async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_an
 #[tokio::test]
 async fn permission_unknown_role_and_transport_generation_change_cannot_publish_a_worker_point() {
     let expected = expected_from_owner().await;
-    let mut denied = replies(3);
-    denied[3] = Ok(vec![replace(&row(3), &[("worker_visibility", Val::Int(0))])]);
-    let mut reader = activity_reader(denied);
+    let mut changed = replies(3);
+    changed[3] = Ok(vec![row(3), replace(&row(3), &[("worker_visibility", Val::Int(0))])]);
+    let mut reader = activity_reader(changed);
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
     assert_eq!(reader.session().calls.len(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -115,12 +115,51 @@ async fn permission_unknown_role_and_transport_generation_change_cannot_publish_
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+#[tokio::test]
+async fn a_pool_is_asked_only_in_the_process_that_was_read_as_its_own() {
+    use culprit_model::{NativeIdentity, SharedResourceIdentity};
+    use culprit_protocol::source_read::SharedReadAuthority;
+
+    let pool = SharedResourceIdentity {
+        engine: crate::ID,
+        kind: SharedResourceKind::Pool,
+        namespace: NativeIdentity::new("fixture-server"),
+        native: NativeIdentity::new("fixture-pool"),
+    };
+    let mut io = FakeRead::new(replies(5)).with_generation(1);
+    let owner = crate::local_source::Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
+    let served = NativeReadContext {
+        target: CollectionTarget::Shared(pool.clone()),
+        partition: owner.partition_of_pool(&pool).unwrap(),
+        observed_from: owner.activity.at.clone(),
+        observed_until: owner.activity.at.clone(),
+        database_writable: None,
+    };
+    let asked = |context: &NativeReadContext| {
+        WorkerReadScope::Shared(crate::source_read::SharedResourceReadScope::from_context(context).unwrap())
+    };
+    let mut reader = activity_reader(replies(5));
+    let point = reader.capture_worker_starvation(&asked(&served)).await.unwrap().point;
+    assert_eq!((&point.worker_scope, &point.context.target), (&pool, &served.target));
+    assert_eq!(point.context.partition, served.partition);
+    assert_eq!(point.tasks.len(), 1);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+
+    let another = SourcePartition::InstanceLocal { member: Some(pool), epoch: Some("another start".into()) };
+    let restarted = NativeReadContext { partition: another, ..served };
+    let mut reader = activity_reader(replies(5));
+    let refused = reader.capture_worker_starvation(&asked(&restarted)).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_os_workers")));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
 /// The collector's login has rights on its databases alone, and a pool shows its workers only to a server role.
 #[tokio::test]
 async fn a_login_without_server_rights_learns_which_right_shows_the_workers() {
     let context = context_from_owner(5, false).await;
     let expected = WorkerReadScope::Local(LocalResourceReadScope::from_context(&context).unwrap());
-    let hidden = Ok(vec![replace(&row(5), &[("worker_visibility", Val::Int(0))])]);
+    let nothing = [("worker_visibility", Val::Int(0)), ("worker_row_kind", Val::Null)];
+    let hidden = Ok(vec![replace(&row(5), &nothing)]);
     for answer in
         [hidden, Err(refusal(ErrorCode::PermissionDenied, 297)), Err(refusal(ErrorCode::PermissionDenied, 300))]
     {
@@ -133,6 +172,30 @@ async fn a_login_without_server_rights_learns_which_right_shows_the_workers() {
         assert_eq!(reader.query_count(), 3, "nothing is asked after the refusal");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+/// The documentation can ask for more than the server does. What it answers then counts, but only as a part.
+#[tokio::test]
+async fn workers_shown_without_the_documented_right_are_kept_as_a_part() {
+    let expected = expected_from_owner().await;
+    for (right, complete) in [(0, false), (1, true)] {
+        let mut answered = replies(3);
+        answered[3] = Ok(vec![replace(&row(3), &[("worker_visibility", Val::Int(right))])]);
+        let mut reader = activity_reader(answered);
+        let point = reader.capture_worker_starvation(&expected).await.unwrap().point;
+        assert_eq!(point.tasks.len(), 1);
+        assert_eq!(point.partly_visible, !complete);
+        assert_eq!(point.is_complete_scope(), complete);
+        assert_eq!(point.coverage().state == SourceState::Collected, complete);
+        assert_eq!(WorkerStarvationEvidence::from_point(&point).unwrap().partly_visible, !complete);
+        let sql = &reader.session().calls[3].sql;
+        assert!(!sql.contains("@worker_visibility=1"), "SQL Server decides what it shows");
+    }
+    // With the right, an empty answer means that there was nothing.
+    let mut empty = replies(3);
+    empty[3] = Ok(vec![replace(&row(3), &[("worker_row_kind", Val::Null)])]);
+    empty.drain(4..7);
+    let point = activity_reader(empty).capture_worker_starvation(&expected).await.unwrap().point;
+    assert!(point.tasks.is_empty() && point.is_complete_scope());
 }
 #[test]
 fn nullable_worker_endpoint_and_sessionless_wait_decode_do_not_borrow_a_request_or_caller() {
@@ -208,4 +271,47 @@ fn task_wait_projection_bounds_multi_edge_parallel_waiting_rows_to_one_row_per_t
         "parallel exchange coordinators emit multiple sys.dm_os_waiting_tasks rows for one task_address"
     );
     assert!(!query.contains("LEFT JOIN sys.dm_os_waiting_tasks"));
+}
+
+#[tokio::test]
+async fn a_number_that_a_worker_or_its_request_lacks_does_not_end_the_question() {
+    use crate::activity::reads::held::telemetry::HeldRequest;
+    let expected = expected_from_owner().await;
+    let mut replies = replies(3);
+    replies[3] =
+        Ok(vec![replace(&row(3), &[("worker_scheduler_queue_count", Val::Int(-1)), ("request_cpu_ms", Val::Int(-1))])]);
+    let (read, _) = expected.observe(&mut activity_reader(replies)).await.unwrap();
+    assert_eq!(read.point.tasks[0].scheduler_work_queue_count, None);
+    assert_eq!(read.point.requests[0].observation.request_counters.as_ref().unwrap().cpu_ms, None);
+    let coverage = read.coverage();
+    assert_eq!(coverage.unread_counts, [lacks("request_cpu_ms", 1), lacks("worker_scheduler_queue_count", 1)]);
+    assert!(coverage.is_valid());
+}
+
+/// Without its session, a task would look like one of the server itself.
+#[tokio::test]
+async fn an_impossible_id_of_a_worker_ends_the_question_and_is_named() {
+    let expected = expected_from_owner().await;
+    for column in ["worker_session_id", "worker_request_id", "worker_scheduler_id"] {
+        let mut replies = replies(3);
+        replies[3] = Ok(vec![replace(&row(3), &[(column, Val::Int(1 << 40))])]);
+        let refused = activity_reader(replies).capture_worker_starvation(&expected).await.err().unwrap();
+        assert!(names(&refused, column), "{column}: {refused:?}");
+    }
+}
+
+/// A busy server has more tasks than the read returns, and a new connection has a task without a session.
+#[test]
+fn a_limited_read_returns_the_largest_requests_and_the_longest_waits() {
+    use crate::activity::reads::held::{IdentityDetail, page_server_reads::Availability};
+    let of = |selection| sql::observation_for(IdentityDetail::Endpoint, Availability::NotApplicable, selection);
+    let shared = of(sql::WorkerSelection::Shared);
+    let (tasks, waits) = shared.split_once("UNION ALL").unwrap();
+    let place = |text: &str| tasks.find(text).unwrap_or_else(|| panic!("{text} in {tasks}"));
+    let most_tasks = place("COUNT(*) OVER(PARTITION BY session_id,request_id) DESC");
+    assert!(place("ORDER BY CASE WHEN session_id IS NULL THEN 1 ELSE 0 END") < most_tasks);
+    assert!(most_tasks < place(") task\n"), "the order decides which tasks are returned");
+    assert!(waits.contains("ORDER BY wait_duration_ms DESC) waiter"));
+    assert!(waits.contains("OR task.exec_context_id IS NULL AND waiter.exec_context_id IS NULL)"));
+    assert!(!of(sql::WorkerSelection::Request).contains("COUNT(*) OVER"), "one request needs no order");
 }

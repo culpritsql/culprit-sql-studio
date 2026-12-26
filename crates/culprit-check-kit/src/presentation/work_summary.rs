@@ -1,0 +1,105 @@
+//! One brief human report: what it says, how its sources ended, its first entries and its first limitation.
+use super::text;
+use culprit_model::{SourceOutcome, SourceState, t};
+
+pub const OBSERVATION_DETAIL_CHARS: usize = 1024;
+
+pub struct Summary<'a, Text> {
+    pub title: &'a str,
+    pub summary: &'a str,
+    pub source: SourceQualification<'a>,
+    pub limitations: &'a [Text],
+}
+
+pub enum SourceQualification<'a> {
+    Single { state: Option<SourceState>, reason: Option<&'a str> },
+    Multiple(&'a [SourceOutcome]),
+}
+
+pub fn native_work_summary<'a>(
+    summary: Summary<'a, impl AsRef<str>>,
+    entries: impl Iterator<Item = (&'a str, Vec<String>)>,
+) -> String {
+    render_summary(summary, |text| append_native_work_entries(text, entries))
+}
+
+pub fn append_native_work_entries<'a>(text: &mut String, entries: impl Iterator<Item = (&'a str, Vec<String>)>) {
+    // Bound observations and each field independently; an earlier timing field must not hide later memory,
+    // statement-binding or verification evidence in the same structured observation.
+    let details = entries.map(|(title, fields)| {
+        let fields = fields.iter().map(|field| text::brief_detail(field, OBSERVATION_DETAIL_CHARS)).collect::<Vec<_>>();
+        t!(
+            "evidence.cli.observation_entry",
+            title = text::brief_detail(title, OBSERVATION_DETAIL_CHARS),
+            explanation = fields.join("\n")
+        )
+    });
+    text::append_brief_items(text, details)
+}
+
+pub fn render_summary(report: Summary<'_, impl AsRef<str>>, append_entries: impl FnOnce(&mut String)) -> String {
+    let mut text = format!("{}\n{}", report.title, report.summary);
+    match report.source {
+        SourceQualification::Single { state, reason } => append_single_source(&mut text, state, reason),
+        SourceQualification::Multiple(sources) => append_native_sources(&mut text, sources),
+    }
+    append_entries(&mut text);
+    // Pure views put their general observation qualification first; words never drive a decision here.
+    if let Some(limitation) = report.limitations.first() {
+        text.push('\n');
+        text.push_str(limitation.as_ref());
+    }
+    text
+}
+
+pub fn append_single_source(text: &mut String, state: Option<SourceState>, reason: Option<&str>) {
+    let qualification = match state {
+        Some(SourceState::Collected | SourceState::Empty) => None,
+        Some(SourceState::Partial) => Some(t!("evidence.cli.source_partial")),
+        Some(SourceState::Unavailable | SourceState::NotApplicable) => Some(t!("evidence.cli.source_unavailable")),
+        None => Some(t!("evidence.cli.source_unknown")),
+    };
+    for line in qualification.iter().map(String::as_str).chain(reason) {
+        text.push('\n');
+        text.push_str(line);
+    }
+}
+
+pub fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
+    if sources.is_empty() {
+        append_single_source(text, None, None);
+    }
+    for source in sources {
+        let message = match source.state {
+            SourceState::Collected => culprit_model::key!("evidence.cli.native_source.collected"),
+            SourceState::Empty => culprit_model::key!("evidence.cli.native_source.empty"),
+            SourceState::Partial => culprit_model::key!("evidence.cli.native_source.partial"),
+            SourceState::Unavailable => culprit_model::key!("evidence.cli.native_source.unavailable"),
+            SourceState::NotApplicable => culprit_model::key!("evidence.cli.native_source.not_applicable"),
+        };
+        text.push('\n');
+        text.push_str(&culprit_model::i18n::t(message, &[("source", source.source.as_str().into())]));
+        if let Some(reason) = &source.reason {
+            text.push('\n');
+            text.push_str(reason.text());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_field_is_cut_and_the_next_one_stays() {
+        let text = |length: usize| {
+            let mut text = String::new();
+            let fields = vec!["x".repeat(length), "memory".into()];
+            append_native_work_entries(&mut text, [("title", fields)].into_iter());
+            text
+        };
+        let whole = "x".repeat(1_024);
+        assert!(text(1_024).ends_with(&format!("{whole}\nmemory")));
+        assert!(text(1_025).ends_with(&format!("{whole}…\nmemory")));
+    }
+}

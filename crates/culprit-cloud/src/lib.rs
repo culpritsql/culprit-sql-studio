@@ -7,8 +7,9 @@ pub mod providers;
 use async_trait::async_trait;
 use culprit_model::error::HttpFailure;
 use culprit_model::{
-    Roster,
+    Profile, Roster,
     error::{Error, ErrorCode, Result},
+    profile::FlexibleIoMetric,
     t,
 };
 pub use discovery::{Cloud, DiscoveredDatabase, DiscoveryResult};
@@ -31,7 +32,28 @@ pub struct CloudConnection {
 #[derive(Clone, Copy, Debug)]
 pub struct CloudHostPolicy {
     pub entra_suffixes: &'static [&'static str],
-    pub azure_resource_type: Option<&'static str>,
+    /// Azure's own service for this engine.
+    pub azure: Option<AzureService>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AzureService {
+    pub resource_type: &'static str,
+    /// Such as `Azure Database for MySQL`.
+    pub label: &'static str,
+    /// `None` unless the service runs flexible servers.
+    pub flexible_io: Option<FlexibleIoMetric>,
+}
+
+impl CloudHostPolicy {
+    pub fn new(profile: &Profile) -> Self {
+        let azure = profile.azure_discovery().map(|azure| AzureService {
+            resource_type: azure.resource_type,
+            label: profile.azure_database_label(),
+            flexible_io: azure.flexible.map(|flexible| flexible.io_metric),
+        });
+        Self { entra_suffixes: profile.entra_allowed_host_suffixes(), azure }
+    }
 }
 
 pub struct JsonReply {

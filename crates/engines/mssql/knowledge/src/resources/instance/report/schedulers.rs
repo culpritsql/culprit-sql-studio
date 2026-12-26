@@ -52,7 +52,7 @@ pub fn explain_source_samples(
     report.native_source = Some(coverage.clone());
     report.native_rows = Some(coverage.records);
     report.read_complete = Some(read_complete);
-    report.source_reason = coverage.error_code.map(|_| message!("view.schedulers.source_error").into());
+    report.source_reason = coverage.failure_message(|_| message!("view.schedulers.source_error")).map(Into::into);
     if !read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Empty | SourceState::Partial) {
         report.source_state = SourceState::Partial;
         report.limitations.push(t!("view.schedulers.limit.read"));
@@ -60,8 +60,8 @@ pub fn explain_source_samples(
     if !context.has_qualified_local_owner() {
         report.limitations.push(t!("view.schedulers.limit.owner"));
     }
-    if pool.is_some() {
-        report.limitations.push(t!("view.pool_operational.limit.scope"));
+    if let Some(native) = pool.and_then(|authority| authority.native.as_deref()) {
+        report.limitations.extend(native.before.limitations().iter().map(Message::render));
     }
     qualify(&mut report);
     Ok(report)
@@ -281,6 +281,7 @@ fn invalid() -> Error {
 mod tests {
     use std::collections::BTreeMap;
 
+    use culprit_check_kit::incident_limit::Extent;
     use culprit_model::{
         ErrorCode, NativeIdentity, SharedResourceIdentity,
         native_counters::{MeasurementValue, NativeCounterSample},
@@ -383,25 +384,30 @@ mod tests {
 
     #[test]
     fn only_a_visible_online_scheduler_with_a_positive_typed_worker_queue_can_trigger_followup() {
-        use crate::resources::schedulers::positive_worker_queue;
+        use crate::resources::schedulers::waiting_for_a_worker;
 
         let mut row = sample(0);
         row.properties.insert("is_online".into(), "1".into());
-        assert!(!positive_worker_queue(&row), "the scheduler is hidden");
+        assert!(waiting_for_a_worker(&row).is_none(), "the scheduler is hidden");
         row.properties.insert("status".into(), "VISIBLE ONLINE".into());
-        assert!(positive_worker_queue(&row));
+        assert_eq!(
+            waiting_for_a_worker(&row),
+            Some(Extent::times(9_007_199_254_740_993)),
+            "and nobody measured a time"
+        );
         row.properties.insert("is_online".into(), "0".into());
-        assert!(!positive_worker_queue(&row), "the online flag is required");
+        assert!(waiting_for_a_worker(&row).is_none(), "the online flag is required");
 
         row.properties.insert("is_online".into(), "1".into());
         row.counters.iter_mut().find(|c| c.key == "work_queue_count").unwrap().value = MeasurementValue::count(0);
-        assert!(!positive_worker_queue(&row));
+        assert_eq!(waiting_for_a_worker(&row), Some(Extent::times(0)), "nobody waits here");
         row.counters.retain(|c| c.key != "work_queue_count");
-        assert!(!positive_worker_queue(&row), "an undeclared gap is malformed");
+        let unknown = Some(Extent::default());
+        assert_eq!(waiting_for_a_worker(&row), unknown, "an undeclared gap is malformed");
         row.properties.insert("native_null_columns".into(), r#"["work_queue_count"]"#.into());
-        assert!(!positive_worker_queue(&row), "native null supplies no positive count");
+        assert_eq!(waiting_for_a_worker(&row), unknown, "native null supplies no count");
         row.properties.insert("work_queue_count".into(), "2".into());
-        assert!(!positive_worker_queue(&row), "text cannot replace a counter");
+        assert_eq!(waiting_for_a_worker(&row), unknown, "text cannot replace a counter");
     }
 
     #[test]
@@ -446,6 +452,27 @@ mod tests {
         assert!(report.entries.is_empty());
         assert_eq!(report.native_source.as_ref().unwrap().error_code, Some(ErrorCode::PermissionDenied));
         assert!(report.source_reason.is_some());
+    }
+
+    #[test]
+    fn a_pool_whose_schedulers_nobody_may_see_names_the_right_and_counts_nobody() {
+        let (from, until) = ("2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z");
+        let hidden = crate::resources::pool::fixture::of_process(from, until, None);
+        let context = NativeReadContext {
+            target: CollectionTarget::Shared(hidden.before.pool.clone()),
+            partition: hidden.partition(),
+            observed_from: from.into(),
+            observed_until: until.into(),
+            database_writable: Some(true),
+        };
+        let failure = culprit_model::SourceFailure::missing(crate::rights::POOL_STATE);
+        let coverage =
+            StateSourceCoverage::unavailable(crate::read_sources::resources::SCHEDULERS.id.into(), failure, None);
+        let report = explain_source_samples(context, &coverage, &[], true, Some(&hidden)).unwrap();
+        assert_eq!((report.source_state, report.entries.len()), (SourceState::Unavailable, 0));
+        assert_eq!(report.summary, t!("view.schedulers.summary.unavailable"), "that isn't an empty queue");
+        assert!(report.source_reason.unwrap().contains("##MS_ServerStateReader##"));
+        assert!(report.limitations.contains(&t!("view.pool_operational.limit.visibility")));
     }
 
     #[test]

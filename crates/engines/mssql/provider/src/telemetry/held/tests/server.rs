@@ -4,13 +4,14 @@ use crate::instance::test_support::{epoch, metadata};
 use crate::read::{NativeRead, NativeStreamRead, ReadBatch, ReadError, ReadResult};
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
+use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
 use culprit_mssql_knowledge::{
-    activity::reads::page_server_reads::Availability,
+    activity::reads::{optional_parts::OptionalPart, page_server_reads::Availability},
     instance::AUTHORITY_CHECKS,
     local_source::{self, Detail},
     safety::Admission,
-    session::SqlServerSession,
+    session::{SqlServerSession, scripted::refusal},
     sql_parameter::SqlParameter,
 };
 use culprit_protocol::CollectionStop;
@@ -121,6 +122,8 @@ impl Server {
         ScriptedSession {
             server: self,
             answers,
+            refuses: None,
+            lacks: &[],
             query_limit: u32::MAX,
             sent: Vec::new(),
             stream: Vec::new(),
@@ -134,6 +137,10 @@ pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
 pub(in crate::telemetry) struct ScriptedSession {
     pub(super) server: Server,
     answers: Vec<Answer>,
+    /// The login lacks the right for every statement with this part.
+    pub(super) refuses: Option<&'static str>,
+    /// It runs nothing of a statement with one of these parts, and is asked again without it.
+    pub(super) lacks: &'static [OptionalPart],
     pub(in crate::telemetry) query_limit: u32,
     pub(in crate::telemetry) sent: Vec<String>,
     stream: Vec<Rec>,
@@ -172,6 +179,15 @@ impl SqlServerSession for ScriptedSession {
         if let Some(row) = self.server.proves(sql) {
             return Ok(vec![row]);
         }
+        if let Some(part) = self.lacks.iter().find(|part| part.taken_out_of(sql) != sql) {
+            return Err(match part {
+                OptionalPart::MemoryHint => refusal(ErrorCode::QueryFailed, 10715),
+                OptionalPart::Transactions => refusal(ErrorCode::PermissionDenied, 300),
+            });
+        }
+        if self.refuses.is_some_and(|part| sql.contains(part)) {
+            return Err(refusal(ErrorCode::PermissionDenied, 300));
+        }
         let asked = parameters.iter().fold(sql.to_owned(), |asked, parameter| match parameter {
             SqlParameter::Text(text) => asked + "\n" + text,
             _ => asked,
@@ -183,6 +199,17 @@ impl SqlServerSession for ScriptedSession {
             let listed =
                 |id| parameters.iter().any(|one| matches!(one, SqlParameter::Integer(listed) if *listed == id));
             rows.retain(|row| listed(crate::read::integer(row, "id").unwrap()));
+        }
+        if self.lacks.contains(&OptionalPart::Transactions) {
+            let unknown =
+                ["transaction_id", "transaction_start", "transaction_opened_by_user", "transaction_log_bytes"];
+            let without = |row: &Rec| {
+                let row = replace(row, &unknown.map(|column| (column, Val::Null)));
+                // The database of the transaction comes first, and then the one of its session.
+                let is_listed_for_it = crate::read::integer(&row, "scope_basis").is_ok_and(|basis| basis == 2);
+                if is_listed_for_it { replace(&row, &[("scope_basis", Val::Int(3))]) } else { row }
+            };
+            rows = rows.iter().map(without).collect();
         }
         Ok(rows)
     }

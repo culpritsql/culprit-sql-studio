@@ -7,8 +7,9 @@ use culprit_check_kit::{
 use culprit_model::{Severity, UtcInstant, measurement::CounterReading, workload::LoggedFailure};
 
 use crate::{
-    checks::{ConfigDiagnosis, diagnoses},
+    checks::{bind_config, diagnoses},
     file::SqliteFileHealth,
+    foreign_keys::{BrokenForeignKey, BrokenForeignKeys},
 };
 
 fn healthy() -> ScanFixture {
@@ -47,12 +48,44 @@ fn a_file_that_is_mostly_free_pages_reports() {
             .setting("page_count", &of.to_string())
             .setting("freelist_count", &pages.to_string())
             .admit();
-        findings(&fixture, &ConfigDiagnosis)
+        findings(&fixture, &bind_config(fixture.origin(), None))
     };
     assert_reports("config:sqlite-free-pages", Severity::Low, free(4_096, 16_384));
 
     assert_eq!(severity(free(4_095, 4_095)), None, "under 16 MB");
     assert_eq!(severity(free(4_096, 16_385)), None, "under a quarter of the file");
+}
+
+#[test]
+fn rows_that_break_a_foreign_key_report() {
+    let broken = |keys: Option<Vec<BrokenForeignKey>>| {
+        let fixture = healthy().admit();
+        let broken = keys.map(|keys| BrokenForeignKeys { keys });
+        findings(&fixture, &bind_config(fixture.origin(), broken.as_ref()))
+    };
+    let key = BrokenForeignKey {
+        table: "orders".into(),
+        columns: vec!["customer_id".into()],
+        parent: "customers".into(),
+        rows: 1,
+        more: false,
+        row_ids: vec!["7".into()],
+    };
+    assert_reports("config:sqlite-foreign-keys", Severity::Medium, broken(Some(vec![key.clone()])));
+
+    // Two metrics for each key: how many rows it has, and which.
+    let shown = |keys: Vec<BrokenForeignKey>| {
+        let found = broken(Some(keys)).remove(0);
+        found.metrics.into_iter().map(|metric| metric.text).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(vec![key.clone(); 5]).len(), 10);
+    assert_eq!(shown(vec![key.clone(); 6]).len(), 10, "the fix asks SQLite for the others");
+    let row_ids = |rows| shown(vec![BrokenForeignKey { rows, ..key.clone() }]).pop().flatten();
+    assert_eq!(row_ids(1).as_deref(), Some("7"));
+    assert_eq!(row_ids(2).as_deref(), Some("7, …"), "one of two");
+
+    assert_eq!(severity(broken(Some(vec![]))), None, "every row has its parent");
+    assert_eq!(severity(broken(None)), None, "nobody looked");
 }
 
 #[test]

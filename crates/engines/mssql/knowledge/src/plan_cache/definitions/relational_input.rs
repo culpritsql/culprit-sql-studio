@@ -27,7 +27,7 @@ pub struct MssqlRelationalInputBinding {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlRelationalInputProof {
     pub source_scope: String,
-    pub input_sha256: String,
+    pub input_sha256: OriginalDigest,
     #[serde(deserialize_with = "bindings")]
     pub bindings: Vec<MssqlRelationalInputBinding>,
 }
@@ -77,12 +77,12 @@ impl MssqlRelationalInputProof {
             return Err(culprit_model::locate_error!(invalid()));
         }
         bindings.sort_by_key(|binding| binding.node_id);
-        Ok(Self { input_sha256: content_digest(&source_scope, &bindings)?, source_scope, bindings })
+        Ok(Self { input_sha256: content_digest(&source_scope, &bindings)?.into(), source_scope, bindings })
     }
 
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.source_scope)
-            && valid_digest(&self.input_sha256)
+            && self.input_sha256.is_valid()
             && (1..=MAX_MSSQL_RELATIONAL_INPUT_BINDINGS).contains(&self.bindings.len())
             && self.bindings.windows(2).all(|pair| pair[0].node_id < pair[1].node_id)
             && self.bindings.iter().all(|binding| {

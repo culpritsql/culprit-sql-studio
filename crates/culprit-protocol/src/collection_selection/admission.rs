@@ -5,6 +5,7 @@ use crate::{
     CollectionRequestFields, CollectionSubject, DatasetFields, NativeDatasetRules, RequestBinding, SourcePartition,
     TelemetryCollection,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus},
+    event_history::valid_position,
     history_bounds, invalid_page,
     source_read::{ReadQuestion, SelectedRead, SharedReadAuthority, SourceReadExecutionScope},
     valid_key,
@@ -28,7 +29,7 @@ pub trait SnapshotAdmission<Row>: NativeDatasetRules {
 impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution>> {
     pub fn focus(&self) -> Option<&ActivityRequestFocus<Row>>
     where
-        Target: SelectionTarget<Row>,
+        Target: SelectionTarget<D, Row>,
     {
         self.selection.focus()
     }
@@ -45,7 +46,7 @@ impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelecti
         match &self.selection {
             CollectionSelection::QueryHistory { from, until }
             | CollectionSelection::ResourceHistory { from, until }
-            | CollectionSelection::DeadlockHistory { from, until } => history_bounds(from, until),
+            | CollectionSelection::DeadlockHistory { from, until, .. } => history_bounds(from, until),
             _ => Err(Error::invalid(t!("collection.invalid_interval"))),
         }
     }
@@ -67,8 +68,7 @@ where
 
     pub fn local_read(&self, native: Focus::Question) -> Result<(&Focus, &crate::LocalResourceReadScope)> {
         let (focus, execution) = self.selected_read(native)?;
-        let SourceReadExecutionScope::Local(scope) = execution else { return Err(invalid_page()) };
-        Ok((focus, scope))
+        Ok((focus, execution.local().ok_or_else(invalid_page)?))
     }
 
     /// The frozen result must have been collected on the admitted owner.
@@ -88,7 +88,7 @@ where
     N: RequestSession,
     L: ActivityLock,
     D: SnapshotAdmission<RequestPoint<N, L>>,
-    Target: SelectionTarget<RequestPoint<N, L>, Dataset = D>,
+    Target: SelectionTarget<D, RequestPoint<N, L>>,
     Focus: SelectedRead<Dataset = D, Question: ReadQuestion<SharedAuthority = Shared>>,
     Shared: SharedReadAuthority,
 {
@@ -125,10 +125,10 @@ where
                 }
                 true
             }
-            CollectionSelection::Activity { focus: None } => true,
-            CollectionSelection::Activity { focus: Some(focus) } => {
+            CollectionSelection::Activity { focus: None, chain } => chain.is_empty(),
+            CollectionSelection::Activity { focus: Some(focus), chain } => {
                 self.subject.require_database()?;
-                focus.is_blocking_focus()
+                focus.has_others_to_ask_about() && focus.accepts_chain(chain)
             }
             CollectionSelection::Snapshot { dataset, input } => {
                 return validate_snapshot(*dataset, input.as_ref(), &self.subject);
@@ -137,6 +137,7 @@ where
                 parent.is_valid() && *controller_version > 0 && valid_digest(step_id)
             }
             CollectionSelection::DerivedDiagnosis { analysis_id } => valid_digest(analysis_id),
+            CollectionSelection::DeadlockHistory { after: Some(position), .. } if !valid_position(position) => false,
             CollectionSelection::QueryHistory { .. }
             | CollectionSelection::ResourceHistory { .. }
             | CollectionSelection::DeadlockHistory { .. } => return self.bounds().map(drop),
@@ -145,7 +146,7 @@ where
     }
 }
 
-fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<Row, Dataset = D>>(
+fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<D, Row>>(
     dataset: DatasetFields<D>,
     input: Option<&SnapshotInput<Row, Target>>,
     subject: &CollectionSubject,

@@ -39,7 +39,7 @@ mod tests {
         let mut a = snapshot.indexes[0].clone();
         a.kind = "lsm".into();
         a.columns = vec!["tenant_id".into()];
-        a.native = Some(crate::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+        a.native = Some(crate::NativeIndexFacts::from(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
             hash_columns: vec!["tenant_id".into()],
             tablets: Some(3),
         }));

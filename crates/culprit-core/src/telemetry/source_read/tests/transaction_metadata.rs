@@ -1,9 +1,9 @@
 //! Canonical model originals exercise two observations; none qualifies native source cost.
 use super::{
-    CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticInvestigationIntent,
-    DiagnosticLifecycle, DiagnosticRevision, NativeIdentity, RecipeAdmission, RecipeCostScope, SourceObservation,
-    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
+    CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
+    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRevision, NativeIdentity, RecipeAdmission,
+    RecipeCostScope, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
@@ -80,24 +80,18 @@ fn the_single_transaction_metadata_receipt_keeps_its_source_ordinal_and_nullable
 }
 
 #[test]
-fn an_authentic_capture_cannot_replace_the_required_transaction_metadata_answer() {
+fn a_stored_result_without_an_answer_never_settles_a_question() {
     let trial = trial();
     let question = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
     let answered = trial.checkpoint.episodes.iter().find_map(|episode| episode.source_reads.get(question)).unwrap();
     let capture = trial.answer.result;
-    assert!(capture.is_source_result_for(&answered.focus.basis));
     assert_eq!(answered.result(), Some(&capture));
-    let mut collecting = answered.clone();
-    collecting.state = SourceReadStageState::Collecting;
-    let mut stages = SourceReadStages::from_stages(vec![collecting.clone()]).unwrap();
-    let bare_capture = SourceReadStageState::Captured { capture };
-    assert!(stages.transition(&answered.focus, bare_capture.clone(), DiagnosticLifecycle::Active).is_err());
-    assert_eq!(stages.get(question), Some(&collecting));
-    collecting.state = bare_capture;
-    let wire = serde_json::to_vec(&[collecting]).unwrap();
-    assert!(serde_json::from_slice::<SourceReadStages>(&wire).is_err());
-    stages.transition(&answered.focus, answered.state.clone(), DiagnosticLifecycle::Active).unwrap();
-    assert_eq!(stages.get(question), Some(answered));
+    let mut wire = serde_json::to_value([answered]).unwrap();
+    assert!(serde_json::from_value::<SourceReadStages>(wire.clone()).is_ok());
+    wire[0]["state"] = serde_json::json!({ "kind": "captured", "capture": capture });
+    assert!(serde_json::from_value::<SourceReadStages>(wire).is_err());
+    let outcome = crate::telemetry::DiagnosticInvestigationOutcome::Captured { capture, found: None };
+    assert!(outcome.source_read_state::<SourceReadAnswer>().is_none());
 }
 
 #[test]
@@ -157,7 +151,7 @@ fn a_third_observation_or_changed_same_ordinal_focus_cannot_replace_either_stage
     let focus = continuation(&episode, &source, &row, &reference);
     let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
     let mut changed = focus.clone();
-    changed.basis.payload_sha256 = digest(b"changed same ordinal");
+    changed.basis.payload_sha256 = digest(b"changed same ordinal").into();
     assert!(enrolled.enroll_source_read(changed).is_err());
     assert!(
         SourceReadFocus::from_followup_input(focus.question, &enrolled, &source, &reference, &row).unwrap().is_none()
@@ -402,6 +396,21 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
     assert!(SourceReadFocus::from_followup_input(focus.question, &later, &source, &reference, &row).unwrap().is_none());
 }
 #[test]
+fn a_child_only_signal_does_not_acquire_phantom_primary_debt_after_its_stage_stops() {
+    let trial = trial();
+    let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
+    let focus = continuation(&episode, &source, &row, &reference);
+    let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
+    let stopped = enrolled
+        .transition_source_read(&focus, SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::Unsupported })
+        .unwrap();
+    assert_eq!(stopped.analysis, DiagnosticAnalysisStatus::Pending);
+    assert!(!stopped.has_owed_question());
+    let mut invented_primary = stopped.clone();
+    invented_primary.analysis = DiagnosticAnalysisStatus::Analyzed;
+    assert!(DiagnosticRevision::between(Some(&stopped), invented_primary, "2020-01-01T12:01:12Z").is_err());
+}
+#[test]
 fn recovery_stops_unstarted_continuation_without_erasing_first_or_clearing_inflight_work() {
     let trial = trial();
     let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
@@ -417,7 +426,7 @@ fn recovery_stops_unstarted_continuation_without_erasing_first_or_clearing_infli
             )
             .unwrap(),
     ] {
-        let recovered = recover(original, "2020-01-01T12:02:00Z");
+        let recovered = recover_after_quiet_minutes(&trial, original, "2020-01-01T12:17:00Z");
         assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
         assert!(recovered.recovery.is_some());
         assert_eq!(recovered.source_reads.get(focus.question), Some(&first));
@@ -429,7 +438,7 @@ fn recovery_stops_unstarted_continuation_without_erasing_first_or_clearing_infli
         ));
     }
     let collecting = enrolled.transition_source_read(&focus, SourceReadStageState::Collecting).unwrap();
-    let recovered = recover(collecting, "2020-01-01T12:02:00Z");
+    let recovered = recover_after_quiet_minutes(&trial, collecting, "2020-01-01T12:17:00Z");
     assert_eq!(recovered.source_reads.get(focus.question), Some(&first));
     assert_eq!(recovered.source_reads.get_focus(&focus).unwrap().state, SourceReadStageState::Collecting);
     assert!(recovered.has_owed_question(), "recovery is not an acknowledgement of native cancellation");

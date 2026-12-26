@@ -1,26 +1,36 @@
 //! An episode can nominate only the native question justified by its signal and report.
 //! The same borrowed evidence constrains a restored stage, before its rows are reopened.
-use super::{CompilationAdmissionReport, CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion};
+use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion};
 use crate::{
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
-    operations::transactions::MssqlCleanupTransaction,
-    query_store::identity::same_query_incarnation,
+    operations::{compiler_receipts::CompilationAdmissionReport, transactions::MssqlCleanupTransaction},
+    query_store::{failure::QueryHistoryFailure, identity::same_query_incarnation},
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
 use culprit_protocol::{
-    DiagnosticEvidenceRef,
+    DiagnosticEvidenceRef, QueryIdGeneration,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     source_read::FollowupOrigin,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum ReadTrigger<'a> {
     Admission(&'a CompilationAdmissionReport),
-    History(&'a NativeIdentity),
-    Cleanup { session: &'a NativeActivityIdentity, transaction: &'a NativeActivityIdentity },
+    /// A query of which many runs failed, far more than usual.
+    History {
+        query: &'a NativeQueryIdentity,
+        query_ids: QueryIdGeneration,
+    },
+    Cleanup {
+        session: &'a NativeActivityIdentity,
+        transaction: &'a NativeActivityIdentity,
+    },
     WorkerQueue,
     LogRate,
-    ClientOutput { key: &'a ActivityKey, statement: &'a NativeIdentity },
+    ClientOutput {
+        key: &'a ActivityKey,
+        statement: &'a NativeIdentity,
+    },
     CurrentWork(&'a DiagnosticEvidenceRef),
 }
 
@@ -36,7 +46,6 @@ impl<'a> ReadTrigger<'a> {
 
     pub fn from_original(condition: &'a MssqlOriginalCondition) -> Option<Self> {
         match condition {
-            MssqlOriginalCondition::QueryHistory { query, .. } => Some(Self::History(query)),
             MssqlOriginalCondition::CleanupBoundary { session, transaction } => {
                 Some(Self::Cleanup { session, transaction })
             }
@@ -57,16 +66,14 @@ impl<'a> ReadTrigger<'a> {
         }
     }
 
-    /// Clone the admitted report or identities only when their question was actually selected.
+    /// Clone the admitted receipt or identities only when their question was actually selected.
     pub fn nominate<Row>(self, question: MssqlQuestion) -> Option<MssqlPrerequisite<Row>> {
         Some(match (self, question) {
             (Self::Admission(report), MssqlQuestion::CompilationHistory) => {
-                MssqlPrerequisite::CompilationAdmission { report: Box::new(report.clone()) }
+                MssqlPrerequisite::CompilationAdmission { observation: Box::new(report.observation.clone()) }
             }
-            (Self::History(query), MssqlQuestion::CompilationHistory) => {
-                MssqlPrerequisite::ObservedQueryHistoryFailure {
-                    query: NativeQueryIdentity { query_id: query.id.clone(), qualifiers: query.qualifiers.clone() },
-                }
+            (Self::History { query, query_ids }, MssqlQuestion::CompilationHistory) => {
+                MssqlPrerequisite::ObservedQueryHistoryFailure { query: query.clone(), query_ids }
             }
             (Self::WorkerQueue, MssqlQuestion::WorkerStarvation) => MssqlPrerequisite::ObservedWorkerQueue,
             (Self::LogRate, MssqlQuestion::HyperscaleLogComponents) => MssqlPrerequisite::ObservedLogRateWait,
@@ -82,12 +89,13 @@ impl<'a> ReadTrigger<'a> {
 
     pub fn accepts<N: RequestSession, L: ActivityLock>(self, proof: &MssqlPrerequisite<RequestPoint<N, L>>) -> bool {
         match (self, proof) {
-            (Self::Admission(original), MssqlPrerequisite::CompilationAdmission { report }) => {
-                original == report.as_ref()
+            (Self::Admission(original), MssqlPrerequisite::CompilationAdmission { observation }) => {
+                original.observation == **observation
             }
-            (Self::History(original), MssqlPrerequisite::ObservedQueryHistoryFailure { query }) => {
-                query.query_id == original.id && query.qualifiers == original.qualifiers
-            }
+            (
+                Self::History { query: original, query_ids: owner },
+                MssqlPrerequisite::ObservedQueryHistoryFailure { query, query_ids },
+            ) => query == original && owner == *query_ids,
             (
                 Self::Cleanup { session: original_session, transaction: original_transaction },
                 MssqlPrerequisite::ObservedCleanupBoundary { session, transaction },
@@ -112,20 +120,17 @@ impl<'a> ReadTrigger<'a> {
 impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
     /// The episode stores exact identities. A physical Query Store row may express the same compile time
     /// with a different UTC offset, so reopening a row uses native incarnation equality.
+    pub fn matches_failure(&self, failure: &QueryHistoryFailure<'_>) -> bool {
+        let Self::ObservedQueryHistoryFailure { query, .. } = self else { return false };
+        let NativeIdentity { id, qualifiers } = failure.query.clone();
+        same_query_incarnation(query, &NativeQueryIdentity { query_id: id, qualifiers })
+    }
+
     pub fn matches_original_condition(
         &self,
-        condition: MssqlOriginalCondition,
+        condition: &MssqlOriginalCondition,
         boundary: Option<&MssqlCleanupTransaction>,
     ) -> bool {
-        if let Self::ObservedQueryHistoryFailure { query } = self {
-            let MssqlOriginalCondition::QueryHistory { query: original, .. } = condition else {
-                return false;
-            };
-            return same_query_incarnation(
-                query,
-                &NativeQueryIdentity { query_id: original.id, qualifiers: original.qualifiers },
-            );
-        }
         if let Self::ObservedCleanupBoundary { session, transaction } = self
             && !boundary.is_some_and(|oldest| {
                 oldest.needs_cleanup_investigation() && oldest.session == *session && oldest.transaction == *transaction
@@ -133,7 +138,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
         {
             return false;
         }
-        ReadTrigger::from_original(&condition).is_some_and(|trigger| trigger.accepts(self))
+        ReadTrigger::from_original(condition).is_some_and(|trigger| trigger.accepts(self))
     }
 }
 
@@ -149,6 +154,6 @@ impl<Row> MssqlPrerequisite<Row> {
     }
 
     pub fn recorded_execution_request(&self) -> Option<&ActivityRequestFocus<Row>> {
-        if let Self::ObservedCurrentExecutionRequest(proof) = self { Some(&proof.request) } else { None }
+        self.execution().map(|proof| proof.request.as_ref())
     }
 }

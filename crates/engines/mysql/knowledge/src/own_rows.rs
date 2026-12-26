@@ -1,0 +1,60 @@
+//! Which rows a saved capture of MySQL or MariaDB may hold.
+
+use crate::{
+    capture_dataset::MysqlCaptureDataset, facts::MysqlFact, reads::native::operational::counter_set_fits,
+    session_memory::SessionMemorySnapshot, source_question::MysqlQuestion, synthesis::accepts_runtime_distribution,
+};
+use culprit_model::Result;
+use culprit_protocol::{
+    DatasetFields, TelemetryCollection,
+    captured_snapshot::OperationalSource,
+    own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow},
+};
+
+impl<Observed, Read, Focus> FactOwner for MysqlFact<Observed, Read, Focus> {
+    type Dataset = MysqlCaptureDataset;
+    type Question = MysqlQuestion;
+    const MEMBER_READS: Option<MemberReads<MysqlCaptureDataset>> = None;
+}
+
+impl<Observed, Read, Focus, Source, Row> OwnRows<Source, Row> for MysqlFact<Observed, Read, Focus>
+where
+    Source: RowSource<Row> + OperationalSource<Row, NativeDataset: From<MysqlCaptureDataset> + PartialEq>,
+    Row: StoredRow,
+{
+    fn scope_holds(&self, source: &Source, row: RowView<'_, Self, Row>) -> Result<bool> {
+        let accepted = |snapshot| self.accepts_scoped_sample(source, snapshot, row.own);
+        Ok(source.operational_header().is_some_and(accepted))
+    }
+
+    fn row_fits(source: &Source, rows: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
+        // Its one question is about activity, which has rows of its own kind.
+        let RowsOf::Dataset(dataset) = rows else { return Ok(RowFits::No) };
+        let (target, _) = source.target_partition();
+        let (sample, body) = (row.row.sample(), row.row.shared_body());
+        if let DatasetFields::Native(dataset) = dataset {
+            let Some(snapshot) = source.operational_header().filter(|_| source.is_bare() && sample.is_plain()) else {
+                return Ok(RowFits::No);
+            };
+            return Ok(match (dataset, row.own, body) {
+                (MysqlCaptureDataset::SessionMemory, Some(Self::SessionMemory(point)), _) => {
+                    SessionMemorySnapshot::accepts_allocation(target, snapshot, point)
+                }
+                (MysqlCaptureDataset::RuntimeDistributions, _, Some(SharedBody::RuntimeDistribution(point))) => {
+                    accepts_runtime_distribution(target, snapshot, point)
+                }
+                _ => false,
+            }
+            .into());
+        }
+        if let Some(SharedBody::Counters(set)) = body {
+            let collection = TelemetryCollection::Snapshot(dataset);
+            return Ok(counter_set_fits(target, collection, sample.source.as_str(), set).into());
+        }
+        // The rest of MySQL's facts come with a scope, a request or a scan.
+        Ok(row.judge_own(|_| false))
+    }
+}
+
+#[cfg(test)]
+mod tests;

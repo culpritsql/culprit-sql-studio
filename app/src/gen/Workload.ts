@@ -9,6 +9,8 @@ import type { PlanVariant } from "./PlanVariant";
 import type { PortablePlan } from "./PortablePlan";
 import type { QueryCosts } from "./QueryCosts";
 import type { QueryStat } from "./QueryStat";
+import type { RankedStatements } from "./RankedStatements";
+import type { RecordedTotals } from "./RecordedTotals";
 import type { RuntimePopulationCatalog } from "./RuntimePopulationCatalog";
 import type { Timeline } from "./Timeline";
 import type { WaitClass } from "./WaitClass";
@@ -44,7 +46,16 @@ windowed: boolean,
  * history (SQLite). Its period is what the log's own timestamps span, which may have ended long before the scan;
  * a log without timestamps covers a period nobody can say. `None` when the database's statistics are the source.
  */
-log: string | null, window_start: string | null, window_end: string | null, window_hours: number | null, total_time_ms: number, total_cpu_ms: number | null, total_executions: number, query_count: number, queries: Array<QueryStat<P, C, V, W>>, 
+log: string | null, window_start: string | null, window_end: string | null, window_hours: number | null, total_time_ms: number, total_cpu_ms: number | null, total_executions: number, query_count: number, 
+/**
+ * The same for the other measures. `None` when the source gives no totals for them.
+ */
+recorded_totals?: RecordedTotals, 
+/**
+ * The statements that did most of the recorded work, each with all of its queries. `None` when the source doesn't
+ * say which queries are the same statement, or for several intervals: each one is ranked on its own.
+ */
+contributors?: RankedStatements, queries: Array<QueryStat<P, C, V, W>>, 
 /**
  * Database time across the window, oldest first. `None` when the source keeps no history and Culprit has no
  * earlier scans of this connection to compare with.

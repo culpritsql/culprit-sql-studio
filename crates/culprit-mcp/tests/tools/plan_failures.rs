@@ -341,7 +341,7 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
     assert!(body["deadlocks"].as_array().unwrap().is_empty(), "{body}");
-    assert!(body["note"].as_str().unwrap().contains("readable absolute native event-file configuration"), "{body}");
+    assert!(body["note"].as_str().unwrap().contains("couldn't read the event file"), "{body}");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
 
@@ -368,6 +368,7 @@ async fn sql_server_last_actual_plan_errors_are_safe_with_stats_access() {
             ("incarnation", Text("logical-guid")),
             ("physical_incarnation", Text("physical-guid")),
             ("replica_id", Text("91487244-730d-4b83-8e49-d482241c7288")),
+            ("database_edition", Text("Hyperscale")),
             ("updateability", Text("READ_WRITE")),
             ("observed_at", Text(at)),
             ("native_observed_at", Text("2020-01-01T08:00:00")),
@@ -423,6 +424,7 @@ async fn sql_server_last_actual_plan_errors_are_safe_with_stats_access() {
                 ("module_object_id", Null),
                 ("module_number", Null),
                 ("last_start_without_offset", Text("2020-01-01T08:00:00.003")),
+                ("last_start_at", Text("2020-01-01T06:00:00Z")),
                 ("query_store_query_id", Int(7)),
                 ("query_store_definition_plan_id", Int(9)),
                 ("query_store_context_settings_id", Int(1)),
@@ -638,6 +640,7 @@ mod mysql_progress_peer {
                 ("login", Some("fixture@localhost")),
                 ("performance_schema", Some("1")),
                 ("read_only", Some("0")),
+                ("innodb_read_only", Some("0")),
                 ("observed_at", Some("2020-01-01T06:00:00Z")),
             ]
         } else if sql.contains("SELECT VERSION()") {
@@ -687,10 +690,10 @@ mod mysql_progress_peer {
                 ("end_event_id", None),
                 ("request_db", Some("db")),
                 ("query_hash", Some("native-digest")),
+                ("statement_event", Some("statement/sql/select")),
                 ("observed_at", Some("2020-01-01T06:00:00.000000Z")),
             ]
         } else if sql.contains("data_lock_waits")
-            || sql.contains("schema_table_lock_waits")
             || sql.contains("metadata_locks")
             || sql.contains("setup_instruments")
             || sql.contains("events_statements_history")
@@ -717,6 +720,7 @@ mod mysql_progress_peer {
                 ("end_event_id", None),
                 ("request_db", Some("db")),
                 ("query_hash", Some("native-digest")),
+                ("statement_event", Some("statement/sql/select")),
                 ("observed_at", Some("2020-01-01T06:00:00Z")),
                 ("sql_text", Some("SELECT 1")),
                 ("sql_text_bytes", Some("8")),
@@ -753,7 +757,7 @@ async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audi
     let f = fixture("saved-plan-shape");
     f.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
     let dir = f.ws.reports().directory("replay-demo").unwrap();
-    let id = reports::latest_summary(&dir, None).unwrap().id;
+    let id = reports::latest_summary(&dir, None).unwrap().unwrap().id;
     let path = dir.join(format!("{id}.json"));
     let mut stored: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     stored.as_object_mut().unwrap().remove("_culprit_store");

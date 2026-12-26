@@ -8,7 +8,7 @@ use crate::scan::pressure::ScanPressure as Pressure;
 use crate::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload, ScanCatalog};
 use crate::statements as pg_statements;
 use culprit_model::catalog::{ConstraintIssue, Setting, TableStorage};
-use culprit_model::{Coverage, resources::FileIo};
+use culprit_model::{Bounded, Coverage, resources::FileIo};
 use culprit_protocol::text_query::ArrayParameter;
 use culprit_protocol::text_query::{QueryRead, query, query_one};
 
@@ -50,7 +50,7 @@ pub async fn collect(
             }
         }
     }
-    if let Some(list) = coverage.read(&sources::CONSTRAINTS, constraints(client).await) {
+    if let Some(list) = coverage.read_bounded(&sources::CONSTRAINTS, constraints(client).await) {
         catalog.constraints = list;
     }
     for setting in coverage.read(&sources::ADVICE_SETTINGS, advice_settings(client).await).unwrap_or_default() {
@@ -60,7 +60,7 @@ pub async fn collect(
     }
     let pressure = pressure.get_or_insert_with(Pressure::default);
     if let Some(files) = coverage.read(&sources::FILE_LATENCY, files(client, probe.version_num).await) {
-        pressure.base.files = files;
+        pressure.base.keep_files(files);
     }
     let replication = crate::PostgresRead::Replication.source();
     if probe.version_num >= 100_000
@@ -124,10 +124,11 @@ async fn storage(
         .collect()
 }
 
-/// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much.
+/// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much. It asks for
+/// no more rows than the session takes: one more would stop the statement, and end its connection.
 async fn bloat(client: &mut impl QueryRead) -> culprit_model::Result<HashMap<(String, String), f64>> {
     let limit = culprit_model::limits::MAX_RESULT_ROWS;
-    let sql = maintenance::bloat_sql(u32::try_from(limit + 1).unwrap_or(u32::MAX));
+    let sql = maintenance::bloat_sql(u32::try_from(limit).unwrap_or(u32::MAX));
     let rows = query(client, &sql).await?;
     if rows.len() >= limit {
         return Err(culprit_protocol::CollectionStop::RowLimit.error());
@@ -135,13 +136,16 @@ async fn bloat(client: &mut impl QueryRead) -> culprit_model::Result<HashMap<(St
     Ok(maintenance::bloat_estimates(&rows))
 }
 
-async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Vec<ConstraintIssue>> {
-    use crate::family::catalog::{DefinitionKind, DefinitionRead, DefinitionText};
+async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Bounded<ConstraintIssue>> {
+    use crate::family::catalog::{CatalogRow, DefinitionKind, DefinitionRead, DefinitionText};
 
-    let rows = DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld, 100_001)
+    DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld)
         .acquire(|sql, limit| async move { client.query(&sql, limit).await })
-        .await?;
-    Ok(rows.into_iter().filter_map(|row| crate::catalog_scan::project_check_constraint(&row.properties)).collect())
+        .await?
+        .read_as(|rows| {
+            let issue = |row: CatalogRow| crate::catalog_scan::project_check_constraint(&row.properties);
+            Ok(rows.into_iter().filter_map(issue).collect())
+        })
 }
 
 async fn advice_settings(client: &mut impl QueryRead) -> culprit_model::Result<Vec<Setting>> {
@@ -206,10 +210,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_bloat_estimate_from_a_cut_list_is_refused() {
-        let rows = vec![Row::from_fields([]); culprit_model::limits::MAX_RESULT_ROWS];
-        let mut reader = Reader { replies: [Ok(rows)].into(), ..Reader::default() };
+        let limit = culprit_model::limits::MAX_RESULT_ROWS;
+        let rows = |count| Ok(vec![Row::from_fields([]); count]);
+        let mut reader = Reader { replies: [rows(limit), rows(limit - 1)].into(), ..Reader::default() };
         let error = super::bloat(&mut reader).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+        assert!(super::bloat(&mut reader).await.is_ok());
+        // The session stops a statement that returns more.
+        assert!(reader.calls[0].ends_with(&format!(" LIMIT {limit}")), "{}", reader.calls[0]);
     }
 
     // Without stats_reset (PostgreSQL 15+ until the first reset) how long the counts ran is unknown: no rate, but the

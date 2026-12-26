@@ -135,6 +135,7 @@ impl PostgresRecoveryConflictKind {
 mod locks;
 pub use locks::{PostgresRelationLockMode, PostgresRelationLockTag};
 mod point;
+pub(crate) use point::MIN_RECOVERY_VERSION;
 pub use point::{
     ConflictCounter, MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresRecoveryEndpoint,
     PostgresRecoveryProcess, PostgresRecoveryRelationEdge, RecoveryConflicts, RecoveryReplay, ReplayFacts,

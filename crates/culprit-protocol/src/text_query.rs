@@ -83,6 +83,11 @@ pub trait QueryRead: Send {
     fn connection_generation(&self) -> Option<u64> {
         None
     }
+    /// The connection went with the last statement. Its transaction, locks and prepared statements can't be reached any
+    /// more, so there is nothing left to clean up.
+    fn connection_ended(&self) -> bool {
+        false
+    }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>>;
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(|_| ())
@@ -100,13 +105,17 @@ pub trait MeteredQuery: QueryRead {
     fn queries(&self) -> u32;
 }
 
-/// A declaration's hard SQL cap can hide the lookahead row at the largest budget.
-pub fn check_declaration_limit(rows: usize, requested: usize) -> Result<()> {
+/// A read whose later statements can get less time than the budget gives each of them.
+pub trait TimedQuery: QueryRead {
+    /// Never gives a statement more time than it had.
+    fn shorten_statements(&mut self, most: std::time::Duration);
+}
+
+/// Whether a statement that asks for one row more than `requested` left out rows. At the largest budget a declaration's
+/// hard SQL cap hides that one row.
+pub fn left_out_rows(rows: usize, requested: usize) -> bool {
     let maximum = CollectionBudget::upper_limits().max_snapshot_rows as usize;
-    if requested >= maximum && rows >= maximum {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    Ok(())
+    rows > requested || requested >= maximum && rows >= maximum
 }
 
 pub async fn query(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Vec<Row>> {
@@ -131,8 +140,12 @@ pub async fn query_bounded(
 }
 
 /// A source that can attach a count of notices to a bounded read.
+#[async_trait::async_trait]
 pub trait NoticeRead: QueryRead {
     fn notices(&self) -> u64;
+    /// Say that the next reads have a deadline of their own. A session that goes on after a read that was stopped logs
+    /// in again here, because a login that a deadline cuts short closes the source.
+    async fn before_deadline(&mut self) {}
 }
 
 #[cfg(feature = "native-test-support")]

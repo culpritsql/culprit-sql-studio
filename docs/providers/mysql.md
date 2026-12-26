@@ -62,6 +62,10 @@ Culprit never modifies `setup_consumers`, `setup_instruments` or global variable
 
 Digest quantiles, native latency histograms and `slow_log` samples keep their own independent sample counts and reset epochs. Internal temporary table counts, on-disk temporary table counts and sort-merge passes are projected directly from the digest summary without guessing spilled byte volumes or sizing `tmp_table_size`.
 
+`mysql.slow_log` has each run by the clock of the session that ran it. Culprit converts it by the server's `time_zone`, so a run of a session that chose another zone is off by the difference.
+
+In the hour that repeats when clocks go back, a local time of the server doesn't name one moment. The age of a transaction that began in that hour is unknown, and a run in the slow log can be off by an hour.
+
 For a long-running request, the automatic follow-up checks the current stage's thread and parent statement event.
 A native disk temporary-table copy or conversion stage reports its elapsed time when the instrument is timed.
 The timer covers that stage, including CPU and waits. The digest counters alone provide counts. [MySQL stage timing](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-events-stages-current-table.html) · [MariaDB native stages](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/buffers-caches-and-threads/thread-states/general-thread-states)
@@ -69,9 +73,15 @@ The timer covers that stage, including CPU and waits. The digest counters alone 
 
 ## Live activity and waits
 
-Live combines `PROCESSLIST`, `information_schema.INNODB_TRX` and lock-wait views (`performance_schema.data_lock_waits` on MySQL 8.0+, `sys.innodb_lock_waits` / `INNODB_LOCK_WAITS` on 5.7) alongside `sys.schema_table_lock_waits` metadata-lock blocking.
+Live combines `PROCESSLIST`, `information_schema.INNODB_TRX` and lock-wait views (`performance_schema.data_lock_waits` on MySQL 8.0+, `INNODB_LOCK_WAITS` on 5.7 and MariaDB) with `performance_schema.metadata_locks`, the server's list of locks on tables.
+
+That list says who has a lock and who waits, but not who waits for whom. Culprit works it out with rules that were tried on MySQL 5.7, 8.0 and 8.4 and on MariaDB 10.6, 10.11 and 11.8. A request can wait for a session that has the table, or stay behind another request that came first: when an open transaction has a table and an `ALTER TABLE` waits for it, every later `SELECT` waits behind the `ALTER`. The answer then names the `ALTER` in front and the transaction at the head. MySQL 5.7 and MariaDB list a lock as the session first asked for it, also after an `ALTER` made it stronger. If only one session can be in the way, Culprit names it. Otherwise it says that the list doesn't show it. `python3 dev/mysql/table-lock-trials.py <image> <name>` tries the rules on another release.
+
+The collector's poll reads `INNODB_TRX` as well, because the process list calls a session that waits for a row "updating". Without `PROCESS` the server refuses that list: the poll goes on, but it can't tell who waits for a row or who has a transaction open, and says so.
 
 - **Blocker SQL recovery**: When an idle-in-transaction blocker has an empty `PROCESSLIST` query, Culprit inspects `events_statements_history` to surface the earlier statement holding the lock.
+- **The collector's follow-up on a lock wait**: On MySQL and MariaDB it first reads who waits for whom and checks that answer. One last query then brings the SQL of the other sessions. For one that runs nothing it's the last statement, with its start and how long it took. That's context: any statement of its transaction can have taken the lock. If the last query runs out of time or is refused, the incident says which and why, and keeps the rest.
+- **Waits for metadata locks since the start**: `metadata-lock-waits` reports a server whose sessions waited a minute an hour or more for metadata locks, on average since it started. A scan and the collector's `operational` capture take the time from `events_waits_summary_global_by_event_name`. The counter doesn't say what was waited for, and `GET_LOCK` waits there too, so it stays a Low finding. If the instrument `wait/lock/metadata/sql/mdl` is off, as MySQL 5.7 ships it, Culprit says that it couldn't judge.
 - **Live plan & stage progress**: Uses `EXPLAIN FOR CONNECTION <id>` and `performance_schema` stage instruments where enabled. Outside `prod`, Studio exposes both `KILL QUERY` (cancel) and `KILL` (terminate).
 - **Lock timers & deadlocks**: Digest `SUM_LOCK_TIME` (exported in exact picoseconds for Fleet, displayed in milliseconds in scans) reflects MySQL 8.0.28+'s corrected row + table lock accounting without claiming historical parity on 5.7. InnoDB exposes the latest detected deadlock (`SHOW ENGINE INNODB STATUS`), which Culprit parses into a participant lock graph without claiming complete incident retention.
 

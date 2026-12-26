@@ -18,8 +18,8 @@ use culprit_model::{
     ids::valid_evidence_key as valid_key, locate_error, runtime_measurement::StatementReferences,
 };
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    NativeSourceReadScope,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
+    NativeRecordIdentity,
 };
 use culprit_protocol::{query_definitions::StatementReferencesExt, source_read::SnapshotReceipts};
 mod report;
@@ -120,10 +120,10 @@ impl QueryCompilationAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        let scope = NativeSourceReadScope::from_context(&self.result_context);
+        let scope = LocalResourceReadScope::from_context(&self.result_context);
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.matches_runtime_population()
-            && scope.is_ok_and(|scope| scope.matches_context(&self.basis_context))
+            && scope.is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
             && valid_key(&self.original_interval.native_id)
             && ObservationBounds::new(&self.original_interval.from, &self.original_interval.until).is_some()
             && self.unresolved == QueryCompilationGap::ALL

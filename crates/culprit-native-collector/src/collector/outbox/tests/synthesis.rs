@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::synthesis::{SynthesisInput, SynthesisRequest, Synthesizer};
+use crate::collector::synthesis::{Synthesis, SynthesisInput, SynthesisRequest, Synthesizer};
 use culprit_model::analysis_provenance::AnalysisOrigin;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{CheckId, ComponentVersion, FindingId};
@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStatus, DiagnosticCaptureRef, IncidentDatabaseSelector, OutboxCaptureState, SourceShutdown,
     SourceWorkState, TelemetryStream,
-    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{DerivedCase, DerivedDiagnosisDescription, DerivedInputReference},
 };
 use std::sync::{
     Arc, Mutex,
@@ -26,7 +26,8 @@ fn original(root: &Path, manifest: &CollectionManifest) -> DiagnosticCaptureRef 
         capture: manifest.capture.clone(),
         manifest_sha256: digest(
             &fs::read(root.join("captures").join(&manifest.capture.observation_id).join("manifest.json")).unwrap(),
-        ),
+        )
+        .into(),
         source_scope_id: manifest.description.as_ref().unwrap().captured_range().unwrap().scope_id,
     }
 }
@@ -45,7 +46,7 @@ impl Synthesizer for ControlledAnalysis {
     fn rules_version(&self) -> &str {
         "controlled-1"
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         let mut description = DerivedDiagnosisDescription {
             analysis_id: String::new(),
             analyzer: self.analyzer(),
@@ -69,6 +70,7 @@ impl Synthesizer for ControlledAnalysis {
             finding_evaluations: Default::default(),
             change_evaluations: vec![],
             context_issues: input.derived_context_issues(),
+            left_out: None,
             output_coverage: DerivedOutputCoverageSet {
                 incidents: DerivedOutputCoverage::ContextUnavailable {
                     reason: DerivedOutputGap::NoDiagnosticRevisions,
@@ -82,7 +84,7 @@ impl Synthesizer for ControlledAnalysis {
         description.analysis_id = description.expected_analysis_id()?;
         let mut reference = input.primary().reference(0)?;
         if self.invalid_reference {
-            reference.payload_sha256 = digest(b"not-the-authenticated-row");
+            reference.payload_sha256 = digest(b"not-the-authenticated-row").into();
         }
         let check = CheckId::parse("controlled")?;
         let finding = culprit_model::finding::Finding {
@@ -121,10 +123,21 @@ impl Synthesizer for ControlledAnalysis {
                     .map(IncidentDatabaseSelector::from_route)
                     .transpose()?,
                 display: input.display().clone(),
+                identity: culprit_checks::cause::identify(
+                    culprit_checks::cause::Places {
+                        own: &input.primary().source().target.telemetry_id()?,
+                        server: None,
+                    },
+                    &finding,
+                    |_| None,
+                )?,
                 finding: finding.into(),
                 inputs: vec![reference],
-                query: None,
-                cause: None,
+                unlinked_inputs: None,
+                case: {
+                    let judged = culprit_checks::case::Case::default().judge(culprit_checks::case::who::LOCK_HOLDER);
+                    DerivedCase::new(judged.verdict, vec![], judged.participants)
+                },
                 guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
             }],
             description,
@@ -134,7 +147,7 @@ impl Synthesizer for ControlledAnalysis {
         if let Some(guard) = &self.cancel {
             drop(guard.lock().unwrap().take());
         }
-        Ok(diagnosis)
+        Ok(diagnosis.into())
     }
 }
 fn analyzer() -> Arc<dyn Synthesizer> {
@@ -267,7 +280,7 @@ async fn a_self_consistent_reply_cannot_reorder_originals_or_replace_approved_di
         .delivery()
         .with_synthesis_inputs(selected(primary, vec![context]), operation.handle(), (), |input| {
             let analyzer = analyzer();
-            let original = analyzer.synthesize(&input)?;
+            let original = analyzer.synthesize(&input)?.diagnosis;
             let component = analyzer.analyzer();
             input.validate_diagnosis(&original, &component)?;
             let accepts = |mut output: DerivedDiagnosis| -> Result<bool> {
@@ -354,7 +367,7 @@ async fn a_known_committed_diagnosis_keeps_its_receipt_after_caller_cancellation
         .delivery()
         .with_synthesis_worker(selected(parent, vec![]), handle.clone(), (), move |files, read, input| {
             let analyzer = ControlledAnalysis { invalid_reference: false, cancel: None };
-            let diagnosis = analyzer.synthesize(&input)?;
+            let diagnosis = analyzer.synthesize(&input)?.diagnosis;
             let receipt =
                 files.commit_synthesized_output(&input, diagnosis, &analyzer.analyzer(), None, &|| read.check())?;
             drop(operation);
@@ -383,7 +396,7 @@ async fn cancellation_during_local_stream_writes_cannot_be_recovered_as_a_comple
         .delivery()
         .with_synthesis_worker(selected(parent.clone(), vec![]), handle, (), move |files, read, input| {
             let analyzer = ControlledAnalysis { invalid_reference: false, cancel: None };
-            let diagnosis = analyzer.synthesize(&input)?;
+            let diagnosis = analyzer.synthesize(&input)?.diagnosis;
             let check = || {
                 for entry in fs::read_dir(directory.join("captures")).unwrap() {
                     let path = entry.unwrap().path().join("manifest.json");
@@ -427,8 +440,8 @@ impl Synthesizer for OversizedAnalysis {
     fn rules_version(&self) -> &str {
         "controlled-1"
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let mut output = ControlledAnalysis { invalid_reference: false, cancel: None }.synthesize(input)?;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        let mut output = ControlledAnalysis { invalid_reference: false, cancel: None }.synthesize(input)?.diagnosis;
         let mut row = output.findings.remove(0);
         row.finding.summary = "x".repeat(80 * 1024);
         output.findings = (0..256)
@@ -440,7 +453,7 @@ impl Synthesizer for OversizedAnalysis {
             .collect::<Result<_>>()?;
         output.description.counts.findings = 256;
         output.validate()?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 #[tokio::test]

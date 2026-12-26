@@ -33,7 +33,7 @@ fn data() -> Report {
     culprit_core::facts::mssql::set_compiler_admission(
         &mut data.snapshot,
         Some(CompilerAdmissionSnapshot {
-            source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
+            source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
             context: Some(NativeReadContext {
                 target: culprit_model::identity::DatabaseIdentity::server(
                     culprit_portable_roster::engine_ids::MSSQL,
@@ -52,7 +52,7 @@ fn data() -> Report {
                 database_writable: None,
             }),
             observations: vec![culprit_core::Observation::sample(
-                culprit_core::source_id::COMPILATION_GATEWAYS,
+                culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
                 waiter.key().unwrap(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                     culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter.clone())),

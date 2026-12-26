@@ -131,8 +131,8 @@ fn driver_and_server_errors() {
     );
     assert_eq!(
         server(1222, "Lock request time out period exceeded."),
-        "Database operation failed: Timed out (code 1222) | A lock wait exceeded Culprit's 2 second limit; the server is busy \
-         or something is blocking."
+        "Database operation failed: Timed out (code 1222) | Another session has locked something that this statement \
+         needs, for example to change a table or a procedure. Culprit waits only a short time for a lock. Try again later."
     );
     assert_eq!(
         server(300, "VIEW SERVER STATE permission was denied"),
@@ -254,7 +254,7 @@ fn probe() -> Probe {
         can_view_definition: Some(false),
         login: "reader".into(),
         user: "reader".into(),
-        started_at: None,
+        started_at: Ok(None),
         query_store: QueryStoreProbe::Present(QueryStoreState {
             actual: "READ_WRITE".into(),
             options: Default::default(),
@@ -399,7 +399,7 @@ fn deadlock_sources() {
     );
     assert_eq!(
         culprit_model::t!("provider.mssql.deadlocks.configured_file_unavailable"),
-        "Shared deadlock collection needs one readable absolute native event-file configuration. The available metadata does not establish that path."
+        "Culprit couldn't read the event file of SQL Server's system_health session. It needs one file that the session names by its file name alone or by its full path."
     );
     let unreadable = said(&parse_deadlock_xml("not xml", "pasted").unwrap_err());
     assert!(unreadable.starts_with("This isn't a deadlock graph Culprit can read: "), "{unreadable}");

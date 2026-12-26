@@ -1,12 +1,9 @@
 //! A finding names typed catalog objects. Only their projected native positions can
 //! supply receipts. A display subject, category or sibling object never supplies one.
-use super::super::{OriginalProjection, invalid};
+use super::super::{OriginalProjection, finding::FindingLinks, invalid};
 use super::rows::CatalogRows;
-use culprit_model::{Result, error_detail::DeliveryProblem, finding::CatalogObjectRef, locate_error};
-use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, ProjectedCatalog, RetainedRecord,
-    derived_diagnosis::MAX_DERIVED_REFERENCES,
-};
+use culprit_model::{Result, finding::CatalogObjectRef, locate_error};
+use culprit_protocol::{DiagnosticCaptureRef, ProjectedCatalog, RetainedRecord};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 /// Each admitted catalog has one stream. Positions index the projection input,
@@ -64,59 +61,66 @@ impl CatalogProvenance {
         self.objects.entry(object).or_default().extend(positions.into_iter().map(|position| (input, position)));
     }
 
-    fn positions(&self, objects: &[CatalogObjectRef]) -> Result<BTreeSet<(u16, u32, usize)>> {
-        let rows = objects.iter().filter_map(|object| self.objects.get(object)).flatten();
-        super::super::finding::selected_positions(rows.map(|&(input, position)| {
-            let ordinal = self
-                .inputs
-                .get(&input)
-                .and_then(|bound| bound.ordinals.get(position))
-                .ok_or_else(|| locate_error!(invalid()))?;
-            Ok((input, *ordinal, position))
-        }))
+    /// The positions of the rows in this input that say something about the object.
+    pub fn rows_of(&self, input: u16, object: &CatalogObjectRef) -> impl Iterator<Item = usize> {
+        let rows = self.objects.get(object).into_iter().flatten();
+        rows.filter(move |(of, _)| *of == input).map(|&(_, position)| position)
+    }
+
+    /// Each row with the number of rows that its object has before it. So one row of every object comes before the
+    /// second row of any of them, and an object with many rows doesn't take the links of the others.
+    fn positions(&self, objects: &[CatalogObjectRef]) -> Result<BTreeMap<(u16, u32, usize), usize>> {
+        let mut positions = BTreeMap::new();
+        for rows in objects.iter().filter_map(|object| self.objects.get(object)) {
+            let located = rows.iter().map(|&(input, position)| {
+                let ordinal = self
+                    .inputs
+                    .get(&input)
+                    .and_then(|bound| bound.ordinals.get(position))
+                    .ok_or_else(|| locate_error!(invalid()))?;
+                Ok((input, *ordinal, position))
+            });
+            for (before, row) in located.collect::<Result<BTreeSet<_>>>()?.into_iter().enumerate() {
+                positions.entry(row).and_modify(|rank: &mut usize| *rank = before.min(*rank)).or_insert(before);
+            }
+        }
+        Ok(positions)
     }
 
     /// Keep a query's measured inputs first, followed by the companion rows that
     /// establish the finding's explicitly named objects. The bound covers both.
-    pub fn complete_inputs<Row: RetainedRecord>(
+    pub fn complete_links<Row: RetainedRecord>(
         &self,
         originals: &[&OriginalProjection<'_, Row>],
         objects: &[CatalogObjectRef],
-        mut inputs: Vec<DiagnosticEvidenceRef>,
-    ) -> Result<Vec<DiagnosticEvidenceRef>> {
-        let catalog = self.references(originals, objects)?;
-        if inputs.len() > MAX_DERIVED_REFERENCES.saturating_sub(catalog.len()) {
-            return Err(DeliveryProblem::Capacity.error());
-        }
-        inputs.extend(catalog);
-        Ok(inputs)
+        measured: FindingLinks,
+    ) -> Result<FindingLinks> {
+        Ok(measured.with_objects(self.references(originals, objects)?))
     }
 
     pub fn references<Row: RetainedRecord>(
         &self,
         originals: &[&OriginalProjection<'_, Row>],
         objects: &[CatalogObjectRef],
-    ) -> Result<Vec<DiagnosticEvidenceRef>> {
-        self.positions(objects)?
-            .into_iter()
-            .map(|(input, ordinal, position)| {
-                let original = originals.get(usize::from(input)).ok_or_else(|| locate_error!(invalid()))?;
-                if self.inputs.get(&input).is_none_or(|bound| bound.capture != *original.original())
-                    || original.records().get(position).is_none_or(|row| row.row_ordinal() != ordinal)
-                {
-                    return Err(locate_error!(invalid()));
-                }
-                original.reference(position)
-            })
-            .collect()
+    ) -> Result<FindingLinks> {
+        FindingLinks::choose(self.positions(objects)?, |(input, ordinal, position)| {
+            let original = originals.get(usize::from(input)).ok_or_else(|| locate_error!(invalid()))?;
+            if self.inputs.get(&input).is_none_or(|bound| bound.capture != *original.original())
+                || original.records().get(position).is_none_or(|row| row.row_ordinal() != ordinal)
+            {
+                return Err(locate_error!(invalid()));
+            }
+            original.reference(position)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::original_projection::tests::receipt;
+    use crate::original_projection::tests::{captured, fixture, receipt};
     use culprit_model::catalog::{ConstraintIssue, ConstraintKind, IndexStat, TableStat};
+    use culprit_model::error_detail::DeliveryProblem;
     use culprit_protocol::ProjectedCatalogRow as Row;
 
     fn constraint(kind: ConstraintKind, disabled: bool, inheritance_child: bool) -> Row {
@@ -160,8 +164,9 @@ mod tests {
         let check = &rows.constraints[1];
         assert_eq!(check.kind, ConstraintKind::Check);
         assert!(!check.disabled && !check.inheritance_child);
-        assert_eq!(provenance.positions(&[object]).unwrap(), BTreeSet::from([(0, 0, 0), (1, 1, 2), (1, 2, 0)]));
-        assert_eq!(provenance.positions(&[name_only]).unwrap(), BTreeSet::from([(1, 0, 1)]));
+        let positions = |object| provenance.positions(&[object]).unwrap().into_keys().collect::<Vec<_>>();
+        assert_eq!(positions(object), [(0, 0, 0), (1, 1, 2), (1, 2, 0)]);
+        assert_eq!(positions(name_only), [(1, 0, 1)]);
     }
 
     #[test]
@@ -189,6 +194,21 @@ mod tests {
     }
 
     #[test]
+    fn an_object_links_only_to_the_row_of_the_capture_that_named_it() {
+        let (first, second) = (fixture(1), fixture(2));
+        let table = CatalogObjectRef::Table { schema: "sales".into(), table: "orders".into() };
+        let mut provenance = CatalogProvenance::default();
+        provenance.bind(0, &captured(&first, 4)).unwrap();
+        provenance.record(table.clone(), 0, [0]);
+        let links = |original| provenance.references(&[&original], std::slice::from_ref(&table));
+        let (named, unlinked) = links(captured(&first, 4)).unwrap().finish();
+        assert_eq!(named.iter().map(|row| row.row_ordinal).collect::<Vec<_>>(), [4]);
+        assert_eq!(unlinked, None);
+        assert!(links(captured(&second, 4)).is_err(), "another capture");
+        assert!(links(captured(&first, 5)).is_err(), "another row of the same capture");
+    }
+
+    #[test]
     fn typed_catalog_links_respect_native_ordinals_and_delimited_names() {
         let mut provenance = admitted(vec![2, 0, 1]);
         let table = CatalogObjectRef::Table { schema: "a.b".into(), table: "c".into() };
@@ -197,11 +217,11 @@ mod tests {
         provenance.record(other, 0, [1]);
         provenance.record(table.clone(), 0, [2]);
         let positions = provenance.positions(&[table.clone(), table]).unwrap();
-        assert_eq!(positions.into_iter().collect::<Vec<_>>(), [(0, 1, 2), (0, 2, 0)]);
+        assert_eq!(positions.into_iter().collect::<Vec<_>>(), [((0, 1, 2), 0), ((0, 2, 0), 1)]);
     }
 
     #[test]
-    fn invalid_or_excess_catalog_positions_are_never_silently_truncated() {
+    fn a_position_that_the_original_does_not_have_is_refused() {
         let object = CatalogObjectRef::Sequence { name: "orders".into() };
         let objects = std::slice::from_ref(&object);
         for (index, position) in [(0, 1), (1, 0)] {
@@ -209,14 +229,20 @@ mod tests {
             provenance.record(object.clone(), index, [position]);
             assert_eq!(provenance.positions(objects).unwrap_err().detail, DeliveryProblem::Integrity.error().detail);
         }
+    }
 
-        let mut provenance = admitted((0..=MAX_DERIVED_REFERENCES as u32).collect());
-        for position in 0..MAX_DERIVED_REFERENCES {
-            provenance.record(object.clone(), 0, [position]);
-        }
-        provenance.record(object.clone(), 0, [0]);
-        assert_eq!(provenance.positions(objects).unwrap().len(), MAX_DERIVED_REFERENCES);
-        provenance.record(object.clone(), 0, [MAX_DERIVED_REFERENCES]);
-        assert_eq!(provenance.positions(objects).unwrap_err().detail, DeliveryProblem::Capacity.error().detail);
+    #[test]
+    fn each_object_ranks_its_first_row_before_the_second_row_of_any_other() {
+        let sequence = |name: &str| CatalogObjectRef::Sequence { name: name.into() };
+        let mut provenance = admitted((0..5).collect());
+        provenance.record(sequence("partitioned"), 0, [3, 0, 1, 2, 0]);
+        provenance.record(sequence("small"), 0, [4]);
+        provenance.record(sequence("shares a row"), 0, [2]);
+        let ranks = |names: [&str; 3]| provenance.positions(&names.map(sequence)).unwrap().into_values();
+        assert!(ranks(["partitioned", "small", "shares a row"]).eq([0, 1, 0, 3, 0]));
+        assert!(
+            ranks(["shares a row", "small", "partitioned"]).eq([0, 1, 0, 3, 0]),
+            "the order of the names adds nothing"
+        );
     }
 }

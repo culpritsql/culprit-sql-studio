@@ -1,6 +1,7 @@
 use super::{PageWaitObservation, PageWaitSnapshot};
-use crate::telemetry::TelemetryRecord;
+use crate::telemetry::{ActivityObservation, TelemetryRecord};
 use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION, digest};
+use culprit_mssql::activity::MssqlActivityPoint;
 use culprit_mssql::request_work::page_waits::{MappedPageIdentity, MappedPageTarget};
 use culprit_mssql::test_support::page_waits::{self as fixtures, SOURCE, target};
 mod index_operations;
@@ -9,12 +10,24 @@ mod writers;
 pub(super) use culprit_mssql::test_support::page_waits::shared_target;
 pub(super) use writers::bind_participant;
 
+/// The fixtures have no session context and no lock, so nothing of SQL Server's own needs a place here.
+pub(super) fn bind_point(point: MssqlActivityPoint) -> ActivityObservation {
+    assert!(point.session_context.is_none() && point.waiting_on_lock.is_none());
+    point.map_native(|_| None, |_| unreachable!())
+}
+
 fn observation() -> PageWaitObservation {
-    crate::facts::mssql::bind_page_wait(fixtures::observation())
+    fixtures::observation().map_request(bind_point)
 }
 
 fn snapshot() -> PageWaitSnapshot {
-    crate::facts::mssql::bind_page_wait_snapshot(fixtures::snapshot())
+    let read = fixtures::snapshot();
+    PageWaitSnapshot {
+        source: read.source,
+        observed_from: read.observed_from,
+        observed_until: read.observed_until,
+        observations: read.observations.into_iter().map(|row| row.map_request(bind_point)).collect(),
+    }
 }
 
 #[test]
@@ -27,6 +40,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     value.request.client = Some(ActivityClient {
         application: Some("page-application-canary".into()),
@@ -85,6 +99,7 @@ fn a_shared_page_wait_shows_its_client_and_hides_the_values_of_its_statement() {
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     row.request.client = Some(ActivityClient {
         application: Some("page-application-canary".into()),

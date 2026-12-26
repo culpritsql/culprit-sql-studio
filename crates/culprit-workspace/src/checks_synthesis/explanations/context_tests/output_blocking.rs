@@ -28,7 +28,7 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     let DiagnosticFocusPlan::Ready(focus) = episode.plan_focus(original.source(), victim, &reference).unwrap() else {
         panic!()
     };
-    let DiagnosticFocus::Blocking { focus } = *focus else { panic!() };
+    let DiagnosticFocus::Blocking { focus, .. } = *focus else { panic!() };
     let mut source = fixture.source;
     let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
         &mut source.observation
@@ -38,41 +38,11 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     result.focus = *focus;
     drop(original);
     let captured = retained(source, fixture.records, sequence + 1).await;
-    let output = captured.verified_original().unwrap();
-    let references =
-        (0..output.records().len()).map(|position| output.reference(position).unwrap()).collect::<Vec<_>>();
-    let rows = references
-        .iter()
-        .zip(output.records())
-        .map(|(reference, row)| {
-            let TelemetryRecord::Activity(observation) = &row.row().record else { panic!() };
-            DiagnosticActivityRow { reference, observation }
-        })
-        .collect::<Vec<_>>();
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: basis.source().target.clone(),
-        input: basis.verified_original().unwrap().original().clone(),
-        episodes: vec![episode],
-    };
-    let answered = analyze_diagnostic_blocking(
-        output.source(),
-        output.original(),
-        &rows,
-        &checkpoint,
-        "2020-01-01T12:00:10Z",
-        None,
-    )
-    .unwrap()
-    .revisions
-    .into_iter()
-    .find(|revision| matches!(revision.episode.signal, DiagnosticSignal::LockWait { .. }))
-    .unwrap();
-    drop(output);
+    let answered = blocking_answer(&basis, &captured, episode, "2020-01-01T12:00:10Z");
     (basis, captured, answered)
 }
 #[tokio::test]
-async fn canonical_output_blocking_keeps_native_session_culprits_and_contextual_sql_separate_for_both_native_contracts()
+async fn canonical_output_blocking_names_the_session_that_blocks_and_blames_none_of_its_sql_for_both_native_contracts()
 {
     for (index, case) in [Case::Mssql, Case::MissingSql, Case::PgRelation, Case::PgSessionOnly].into_iter().enumerate()
     {
@@ -106,26 +76,15 @@ async fn canonical_output_blocking_keeps_native_session_culprits_and_contextual_
         let diagnosis = project(&[&history, &basis, &result], vec![]).unwrap();
         diagnosis.validate().unwrap();
         let [incident] = diagnosis.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(
-            incident
-                .culprit_queries
-                .iter()
-                .any(|query| query.identity == Some(DerivedQueryIdentity::NativeWaitOwner(proof.owner.owner.clone())))
-        );
-        assert!(incident.culprit_queries.iter().all(|query| !query.sql.is_available()));
-        assert!(incident.culprit_queries.iter().any(|query| {
-            query
-                .caller
-                .as_ref()
-                .and_then(|caller| caller.client.as_ref())
-                .and_then(|client| client.application.as_deref())
-                == Some("db-reported-output-owner")
-        }));
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        let head = incident.only(Role::HeadBlocker);
+        assert_eq!(head.session_id(), proof.owner.owner.session().map(|session| session.id));
+        assert!(incident.blames_no_statement());
+        assert_eq!(head.client.as_ref().unwrap().application.as_deref(), Some("db-reported-output-owner"));
         if case == Case::MissingSql {
-            assert!(incident.candidate_queries.is_empty());
+            assert!(head.statements.iter().all(|known| !known.statement().sql.is_available()));
         }
-        assert!(incident.mechanism.is_some());
+        assert!(!incident.claimed().is_empty());
         assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
         assert!(!serde_json::to_string(&diagnosis).unwrap().contains("output-lock-private-canary"));
         assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.cause")));
@@ -180,7 +139,7 @@ fn mars_unknown_rosters_unrelated_output_ended_partial_parallel_and_missing_proo
         Case::Ended,
         Case::Partial,
         Case::Parallel,
-        Case::LockPrefix,
+        Case::OwnerPrefix,
         Case::MissingDetails,
     ] {
         let fixture = output_blocking_fixture(case);
@@ -249,6 +208,9 @@ async fn resolution_retires_work_but_preserves_the_exact_historical_output_depen
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![episode.clone()],
     };
     let update = observe_diagnostic_activity(
@@ -273,8 +235,8 @@ async fn resolution_retires_work_but_preserves_the_exact_historical_output_depen
     let diagnosis = project(&[&history, &answered, &basis, &result, &empty], vec![]).unwrap();
     let current =
         diagnosis.incidents.iter().find(|incident| incident.entry.lifecycle == DiagnosticLifecycle::Resolved).unwrap();
-    assert!(current.mechanism.is_some());
-    assert!(!current.culprit_queries.is_empty());
+    assert!(!current.claimed().is_empty());
+    assert!(!current.with(Role::HeadBlocker).is_empty());
     assert!(current.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.point")));
 }
 
@@ -285,13 +247,8 @@ async fn output_blocking_never_infers_http_loops_network_faults_or_sustained_dur
         let hist = history_revision(revision, 952_002 + (idx as u64) * 10).await;
         let diagnosis = project(&[&hist, &basis, &result], vec![]).unwrap();
         let [incident] = diagnosis.incidents.as_slice() else { panic!() };
-        let combined = format!(
-            "{}\n{}\n{}",
-            incident.mechanism.as_deref().unwrap_or_default(),
-            incident.developer_action,
-            incident.verification
-        )
-        .to_ascii_lowercase();
+        let combined = format!("{}\n{}\n{}", incident.claimed(), incident.developer_action, incident.verification)
+            .to_ascii_lowercase();
         for forbidden in ["http", "microservice", "packet loss", "nic ", "buffer every"] {
             assert!(
                 !combined.contains(forbidden),

@@ -3,7 +3,7 @@
 use culprit_model::{CaptureIdentity, ErrorCode, Result, error_detail::CollectionStop, locate_error, plan::digest};
 use culprit_protocol::read_metrics::ReadCost;
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, SourceWorkState,
+    CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, PoolRest, RestReason, SourceWorkState,
     collector_fleet::{self, MAX_TARGET_SCHEDULES},
 };
 use std::{
@@ -15,11 +15,16 @@ mod cadence;
 mod catalog;
 mod checkpoint;
 mod deadlines;
+mod early_retry;
+mod expiring;
 mod focus;
+mod moment;
+mod poll_gaps;
+mod pressure;
 mod restore;
 use super::admission_state::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
-    JobState, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
+    JobState, LiveRequest, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
     MIN_RESOURCE_GAP_SECONDS, NextBatch, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate, WorkKey,
     focus_family_key, state_failed, valid_attempt, valid_wall,
 };
@@ -28,8 +33,12 @@ pub(super) use checkpoint::native_reservation;
 use deadlines::{LastReads, PeriodicDeadlines, Rank};
 pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
+use moment::Moment;
+pub use pressure::LoadCheck;
+use pressure::{AskedRead, Pressure};
 
-type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
+pub(super) type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
+pub(super) type FleetTarget<N> = collector_fleet::FleetTarget<DatasetFields<N>>;
 pub(super) type FleetSchedule<N> = collector_fleet::FleetSchedule<DatasetFields<N>>;
 pub(super) type ScheduledCollection<N> = collector_fleet::ScheduledCollection<DatasetFields<N>>;
 
@@ -63,6 +72,8 @@ pub enum HistoryLane {
 struct ScheduledJob<N> {
     job: Job<N>,
     due: Duration,
+    /// How long it had been due already when this run began. Its next renewal ends that.
+    late_by: Duration,
     /// Like readiness, the first attempt is local to this run. Durable attempts still own backoff.
     awaiting_first_attempt: bool,
     /// A failed batch is still the next one.
@@ -70,7 +81,23 @@ struct ScheduledJob<N> {
     protected_deadline: Duration,
     attempts: u32,
     failures: u32,
+    /// How much sooner than usual this read comes back after a failure. Zero for any other wait.
+    early_by: Duration,
     turn: u64,
+    /// When it last started in this run, how long it held the slot at most, and whether that includes a complete read.
+    /// The batches of one hour of query history take very different times.
+    last_start: Option<Duration>,
+    /// When it was last refused in this run because a load was too high.
+    refused_at: Duration,
+    longest: Duration,
+    is_measured: bool,
+    /// How long its last complete read held the slot. The next run begins with that.
+    took: Option<Duration>,
+    /// How many of its last admissions in a row expired before it could start.
+    expired: u32,
+    has_load_check: bool,
+    /// When its source drops the oldest data that nobody has read yet, as far as that is known.
+    loses_at: Option<Duration>,
 }
 pub enum Outcome {
     Complete,
@@ -83,8 +110,13 @@ pub enum Outcome {
     ReadUnavailable,
     /// The read has ended, and what failed is its own: its page, its size or its reach. Its next try may work.
     ReadFailed,
-    /// Admission expired or was canceled before any native work. Only this job owes a retry.
+    /// The read was canceled before any native work, or it was clear without the server that it can't be answered, for
+    /// example because the saved connection can't be used. Only this job owes a retry.
     NotStarted,
+    /// The collector wasn't ready to start the read in time, so it sent nothing and nobody owes a rest. The next try
+    /// comes at once and gets an admission of its own. The next ones wait for a minute and then longer each time, but not
+    /// longer than the period, because a collector that is never ready in time would do nothing else.
+    AdmissionExpired,
     /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
     NoRoom,
     /// The read has ended, and it doesn't show whether it or its server was the reason. After a poll the whole pool
@@ -98,6 +130,7 @@ pub enum Outcome {
     Expired {
         resume: bool,
     },
+    /// The source refused the read because a load was too high. The read stays due and waits only for that load.
     Pressure,
     Skipped {
         more: bool,
@@ -116,6 +149,8 @@ pub enum Outcome {
 pub enum FocusRetry {
     More,
     NotStarted,
+    /// [`Outcome::AdmissionExpired`].
+    AdmissionExpired,
     NoRoom,
     Withheld,
     /// [`Outcome::ReadUnavailable`] or [`Outcome::ReadFailed`].
@@ -131,6 +166,7 @@ enum OutcomeKind {
     Withheld,
     NotReady,
     NotStarted,
+    AdmissionExpired,
     NoRoom,
     /// Only the read itself failed, which says nothing about the pool.
     LocalFailure,
@@ -142,17 +178,25 @@ enum OutcomeKind {
     },
 }
 impl OutcomeKind {
+    /// Nothing was sent, so there is nothing to rest from.
+    fn sent_nothing(self) -> bool {
+        matches!(self, Self::NotStarted | Self::AdmissionExpired | Self::NoRoom | Self::Withheld)
+    }
     fn failures_after(self, previous: u32) -> Result<u32> {
         match self {
-            Self::Failed | Self::Stopped | Self::NotStarted | Self::LocalFailure | Self::Pressure => {
+            Self::Failed | Self::Stopped | Self::NotStarted | Self::LocalFailure => {
                 previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
             }
-            Self::NotReady | Self::NoRoom | Self::Withheld => Ok(previous),
+            Self::NotReady | Self::NoRoom | Self::Withheld | Self::AdmissionExpired | Self::Pressure => Ok(previous),
             Self::Complete | Self::Skipped { .. } => Ok(0),
         }
     }
 }
 impl Outcome {
+    /// Nothing was sent, so this says nothing about the server.
+    pub fn sent_nothing(&self) -> bool {
+        self.kind().sent_nothing()
+    }
     /// Whether an unfinished read concerns only itself, or the server that its whole pool shares. A new kind of stop
     /// doesn't compile until it is decided here. A read that may still run always concerns the server.
     pub fn after_stop(stopped: CollectionStop, code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> Self {
@@ -164,8 +208,9 @@ impl Outcome {
         match stopped {
             CollectionStop::Pressure | CollectionStop::PressureUnavailable => Self::Pressure,
             _ if may_still_run => Self::Failed,
+            CollectionStop::AdmissionExpired => Self::AdmissionExpired,
             CollectionStop::TimedOut | CollectionStop::Cancelled if never_ran => Self::NotStarted,
-            CollectionStop::SourceNotReady => Self::NotReady,
+            CollectionStop::SourceNotReady | CollectionStop::ClockMovedBack => Self::NotReady,
             // The server answered. The answer can't be used, is larger than its budget or lacks a part.
             CollectionStop::InvalidPage
             | CollectionStop::PageLimit
@@ -174,6 +219,16 @@ impl Outcome {
             | CollectionStop::RowLimit
             | CollectionStop::MissingDefinitions
             | CollectionStop::RetentionGap => Self::ReadFailed,
+            // The saved connection is wrong, or it is known without its server that the read can't be answered there.
+            CollectionStop::SourceUnavailable
+                if never_ran
+                    && matches!(
+                        code,
+                        Some(ErrorCode::InvalidInput | ErrorCode::Unsupported | ErrorCode::PermissionDenied)
+                    ) =>
+            {
+                Self::NotStarted
+            }
             CollectionStop::SourceUnavailable => Self::after_error(code),
             // The server may be slow or another one by now. A long read also runs into its time limit on a healthy one,
             // and finds a table that somebody has just changed.
@@ -215,6 +270,9 @@ impl Outcome {
                 OutcomeKind::LocalFailure
             }
             Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
+            Self::AdmissionExpired | Self::FocusedRetry { reason: FocusRetry::AdmissionExpired, .. } => {
+                OutcomeKind::AdmissionExpired
+            }
             Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
             Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
             Self::ReadStopped | Self::FocusedRetry { reason: FocusRetry::Stopped, .. } => OutcomeKind::Stopped,
@@ -228,21 +286,20 @@ impl Outcome {
 struct ResourceAdmission {
     due: Duration,
     batch_due: Duration,
+    /// What it rests for until `batch_due`.
+    batch_reason: RestReason,
     focus_due: Duration,
     poll_due: Duration,
-    pressure_failures: u32,
+    /// The rest after the last question. No other one puts it off. Not saved: after a restart, it's all of `batch_due`.
+    question_rests_until: Duration,
+    /// No early retry of a failed read starts before.
+    retry_due: Duration,
+    pressure: Pressure,
     attempts: u64,
     max_reservation: Duration,
     last_reads: LastReads,
-    /// Whether the last turn went to a poll. A restart begins with one.
-    polled_last: bool,
-}
-impl ResourceAdmission {
-    /// None while the pool owes nobody a turn. After it was full it rests longer than a read may wait, so every read but
-    /// a poll would be owed one. Those that are refused would then take each turn, and no poll could end the rest.
-    fn owed(&self) -> Option<&LastReads> {
-        (self.pressure_failures == 0 || self.polled_last).then_some(&self.last_reads)
-    }
+    /// Whether it was at its limit for the last question, and no other read but polls has had a turn since. Not saved.
+    refused_question: bool,
 }
 /// A read that could start now, if there is room for it.
 pub enum Due<'a, N> {
@@ -251,6 +308,12 @@ pub enum Due<'a, N> {
 }
 struct Admission {
     key: WorkKey,
+    /// How long only its pool's rest kept it from starting.
+    rested: Option<PoolRest>,
+    /// What was left of that rest at its start. The pool rests for as long after it, on top of what it asks for itself.
+    postponed: Duration,
+    /// Since when it could have started.
+    ready: Duration,
     started: Duration,
     waiting_focus: Option<Duration>,
 }
@@ -265,6 +328,12 @@ pub struct Scheduler<N> {
     /// Targets that aren't what their progress belongs to. Each waits alone.
     held_targets: BTreeSet<String>,
     families: BTreeMap<String, Duration>,
+    /// When a kind of question last had an answer about a statement in this run, by the family of the question.
+    statements: BTreeMap<(String, String), Duration>,
+    /// How long each kind of question held the slot at most in this run, by its recipe.
+    questions: BTreeMap<String, Duration>,
+    /// When each database was last asked in this run what a lock wait can't wait for.
+    asked_before_polls: BTreeMap<String, Duration>,
     sequence: u64,
     active: Option<Admission>,
     completed: Option<WorkKey>,
@@ -330,15 +399,26 @@ impl<N: Clone + Eq> Scheduler<N> {
                         let due = jitter(&job, 0);
                         let turn = jobs.len() as u64;
                         let protected_deadline = catalog::deadline(&job.schedule, due)?;
+                        let has_load_check = ScheduledJob::may_have_load_check(&job.schedule.collection);
                         jobs.push(ScheduledJob {
                             job,
                             due,
+                            late_by: Duration::ZERO,
                             awaiting_first_attempt: true,
                             continuation: None,
                             protected_deadline,
                             attempts: 0,
                             failures: 0,
+                            early_by: Duration::ZERO,
                             turn,
+                            last_start: None,
+                            refused_at: Duration::ZERO,
+                            longest: Duration::ZERO,
+                            is_measured: false,
+                            took: None,
+                            expired: 0,
+                            has_load_check,
+                            loses_at: None,
                         });
                     }
                 }
@@ -357,6 +437,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             held: BTreeSet::new(),
             held_targets: BTreeSet::new(),
             families,
+            statements: BTreeMap::new(),
+            questions: BTreeMap::new(),
+            asked_before_polls: BTreeMap::new(),
             sequence,
             active: None,
             completed: None,
@@ -366,9 +449,17 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn schedules(&self) -> impl Iterator<Item = &FleetSchedule<N>> {
         self.jobs.iter().map(|pending| &pending.job.schedule)
     }
+    /// Every read that comes back by itself.
+    pub fn periodic_jobs(&self) -> impl Iterator<Item = &Job<N>> {
+        self.jobs.iter().map(|pending| &pending.job)
+    }
     /// The resource that this connection's reads share with others, if this shard reads it.
     pub fn resource_of(&self, connection: &str) -> Option<&str> {
         self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
+    }
+    /// Whether this shard reads anything of this resource.
+    pub fn reads_from(&self, resource: &str) -> bool {
+        self.resources.contains_key(resource)
     }
     pub fn is_all_held(&self) -> bool {
         self.jobs.iter().all(|pending| self.is_held(&pending.job))
@@ -389,8 +480,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
     /// The journal keys of everything that is scheduled for this target.
     pub fn keys_of(&self, target: &str) -> Vec<String> {
-        let jobs = self.jobs.iter().map(|pending| &pending.job);
-        jobs.filter(|job| job.target == target).map(|job| job.key.clone()).collect()
+        self.periodic_jobs().filter(|job| job.target == target).map(|job| job.key.clone()).collect()
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn take(&mut self, now: Duration) -> Result<Option<Work<N>>> {
@@ -413,16 +503,26 @@ impl<N: Clone + Eq> Scheduler<N> {
             return Err(locate_error!(state_failed()));
         }
         let deadlines = self.deadlines(now, &allowed);
-        let scheduled = self
-            .jobs
-            .iter()
-            .enumerate()
-            .filter(|(_, pending)| {
-                self.periodic_admission_at(pending, now, &deadlines) == Some(now)
-                    && fits(Due::Scheduled(&pending.job.schedule))
-            })
-            .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
-            .map(|(index, pending)| (deadlines.rank(pending, now), index));
+        let starts = |pending: &ScheduledJob<N>| {
+            self.periodic_admission_at(pending, now, &deadlines) == Some(now)
+                && fits(Due::Scheduled(&pending.job.schedule))
+        };
+        // Only a poll goes before a question about an incident. But a full pool refuses one question after the other,
+        // for hours. After each refusal, a read that the pool owes a turn goes before its next question.
+        let goes_before_questions = |pending: &&ScheduledJob<N>| {
+            matches!(deadlines.rank(pending, now), Rank::Owed | Rank::Expiring | Rank::Overdue)
+                && self.resources.get(&pending.job.resource).is_some_and(|pool| pool.refused_question)
+                && starts(pending)
+        };
+        let reads_first = self.jobs.iter().filter(goes_before_questions);
+        let reads_first = reads_first.map(|pending| pending.job.resource.as_str()).collect::<BTreeSet<_>>();
+        let goes_before_polls = |question: &FocusedAdmission| {
+            !reads_first.contains(question.job.resource.as_str())
+                && deadlines.question_goes_first_at(question).is_some_and(|at| at <= now)
+        };
+        let follows_its_poll = |question: &FocusedAdmission| {
+            self.follows_its_poll(question) && deadlines.leaves_polls(now, self.question_takes(&question.job))
+        };
         let follow_up = self
             .focused
             .iter()
@@ -430,19 +530,49 @@ impl<N: Clone + Eq> Scheduler<N> {
                 self.focus_admission_at(pending, now, &allowed, &deadlines) == Some(now)
                     && fits(Due::Focused(&pending.job))
             })
-            .max_by_key(|(key, pending)| (pending.precedence(), Reverse(*key)))
-            .map(|(key, _)| key.clone())
-            .filter(|_| scheduled.is_none_or(|(rank, _)| rank < Rank::FollowUp));
+            .max_by_key(|(key, pending)| {
+                let waits_for_read = reads_first.contains(pending.job.resource.as_str());
+                let first = (follows_its_poll(pending), goes_before_polls(pending));
+                (!waits_for_read, first, self.precedence(pending, now), Reverse(*key))
+            });
+        let scheduled = self
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, pending)| {
+                let goes_before = |question: &FocusedAdmission| {
+                    let is_ahead = goes_before_polls(question) || follows_its_poll(question);
+                    let rank = deadlines.rank(pending, now);
+                    (rank == Rank::Poll && !is_ahead)
+                        || (rank == Rank::Expiring && !self.goes_before_expiring(question, pending))
+                        || deadlines.goes_before_question_at(pending).is_some_and(|at| at <= now)
+                        || (pending.job.resource == question.job.resource && goes_before_questions(pending))
+                };
+                follow_up.is_none_or(|(_, question)| goes_before(question)) && starts(pending)
+            })
+            .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
+            .map(|(index, _)| index);
+        let follow_up = follow_up.filter(|_| scheduled.is_none()).map(|(key, _)| key.clone());
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
-        let work = if let Some(key) = follow_up {
+        let mut postponed = Duration::ZERO;
+        let (rested, ready, work) = if let Some(key) = follow_up {
+            let question = self.focused.get(&key);
+            let ready = question.map_or(now, |pending| self.focus_ready_at(pending));
+            let pool = question.and_then(|pending| self.resources.get(&pending.job.resource));
+            postponed = pool.map_or(Duration::ZERO, |pool| pool.batch_due.saturating_sub(now));
+            let rested = question.and_then(|pending| self.rest_before_question(pending, postponed));
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
-            Work::Focused(pending.job.clone())
+            if pending.job.live.as_ref().is_some_and(|live| live.before_polls) {
+                self.asked_before_polls.insert(pending.job.target.clone(), now);
+            }
+            (rested, ready, Work::Focused(pending.job.clone()))
         } else {
-            let Some((_, index)) = scheduled else { return Ok(None) };
+            let Some(index) = scheduled else { return Ok(None) };
             self.jobs[index].turn = self.sequence;
-            Work::Scheduled(self.jobs[index].job.clone())
+            let pending = &self.jobs[index];
+            (self.rest_before(pending), self.periodic_ready_at(pending), Work::Scheduled(pending.job.clone()))
         };
         self.sequence = next_sequence;
         let waiting_focus = self
@@ -458,14 +588,14 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .map(|pending| native_reservation(&pending.job.budget))
             .max();
-        self.active = Some(Admission { key: work.key(), started: now, waiting_focus });
+        self.active = Some(Admission { key: work.key(), rested, postponed, ready, started: now, waiting_focus });
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
-        self.finish_with_cost(now, outcome, ReadCost::default())
+        self.settle(now, outcome, ReadCost::default(), &LoadCheck::default())
     }
-    pub fn finish_with_cost(&mut self, now: Duration, outcome: Outcome, cost: ReadCost) -> Result<()> {
-        if matches!(outcome.kind(), OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld)
+    pub fn settle(&mut self, now: Duration, outcome: Outcome, cost: ReadCost, load: &LoadCheck) -> Result<()> {
+        if outcome.kind().sent_nothing()
             && (cost != ReadCost::default()
                 || matches!(outcome, Outcome::FocusedRetry { source_work, .. } if source_work != SourceWorkState::NotStarted))
         {
@@ -478,18 +608,32 @@ impl<N: Clone + Eq> Scheduler<N> {
                     return Err(locate_error!(state_failed()));
                 }
                 let index = self.static_index(key)?;
-                let completion = self.completion(index, now, &outcome, cost)?;
+                let completion = self.completion(index, now, &outcome, cost, load)?;
                 self.resources.insert(completion.job.job.resource.clone(), completion.resource);
                 if let Some(due) = completion.family_due {
                     self.families.insert(completion.job.job.family.clone(), due);
                 }
                 self.jobs[index] = completion.job;
             }
-            WorkKey::Focused { key } => self.finish_focus(key, now, &outcome, cost)?,
+            WorkKey::Focused { key } => {
+                let elapsed = self.elapsed(now)?;
+                self.finish_focus(key, now, &outcome, cost, load)?;
+                self.asked_for(key, &outcome, elapsed);
+                self.answered_about(key, &outcome, now);
+            }
         }
         self.active = None;
         self.completed = Some(active);
         Ok(())
+    }
+    /// How long the work that was just taken had to wait for its turn, although it could have started.
+    pub fn waited(&self) -> Duration {
+        self.active.as_ref().map_or(Duration::ZERO, |work| work.started.saturating_sub(work.ready))
+    }
+    /// How long the pool of the work that was just taken still had to rest, when nothing else kept that work waiting, and
+    /// how much of its rest comes only after that work.
+    pub fn rested(&self) -> Option<PoolRest> {
+        self.active.as_ref()?.rested
     }
     /// The seconds that the work which has just finished has to wait at least, for itself and for its resource.
     pub fn rest(&self, now: Duration) -> Option<u32> {
@@ -503,16 +647,37 @@ impl<N: Clone + Eq> Scheduler<N> {
         let admitted = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
         now.checked_sub(admitted.started).ok_or_else(|| locate_error!(state_failed()))
     }
-    fn completion(&self, index: usize, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<Completion<N>> {
+    fn completion(
+        &self,
+        index: usize,
+        now: Duration,
+        outcome: &Outcome,
+        cost: ReadCost,
+        load: &LoadCheck,
+    ) -> Result<Completion<N>> {
         let mut pending = self.jobs[index].clone();
         let elapsed = self.elapsed(now)?;
+        let was_early = pending.is_early_at(now.saturating_sub(elapsed));
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let kind = outcome.kind();
         pending.awaiting_first_attempt &= matches!(kind, OutcomeKind::NoRoom);
+        pending.had_turn(kind, now.saturating_sub(elapsed), elapsed);
         pending.failures = kind.failures_after(pending.failures)?;
         pending.continuation = pending.continuation_after(outcome)?;
-        let delay = pending.next_delay(outcome);
-        pending.due = now.saturating_add(delay);
+        pending.has_load_check =
+            load.is_measured() || (pending.has_load_check && !matches!(kind, OutcomeKind::Complete));
+        // A refused read stays due since then.
+        if !matches!(kind, OutcomeKind::Pressure) {
+            let usual = pending.next_delay(outcome);
+            let delay = pending.early_retry(outcome, usual).unwrap_or(usual);
+            if !matches!(kind, OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
+                pending.early_by = usual - delay;
+            }
+            pending.due = now.saturating_add(delay);
+            pending.late_by = Duration::ZERO;
+        }
+        pending.expired =
+            if matches!(kind, OutcomeKind::AdmissionExpired) { pending.expired.saturating_add(1) } else { 0 };
         if matches!(kind, OutcomeKind::Complete) {
             pending.due = self.renewed_deadline(&pending, now);
         }
@@ -521,13 +686,19 @@ impl<N: Clone + Eq> Scheduler<N> {
         let is_poll = ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident;
         let mut spacing = cadence::Spacing::periodic(schedule, elapsed, cost);
         if is_poll && self.is_taking_turn(&pending.job.resource, now) {
-            spacing.batch = ScheduleClass::poll_gap();
+            (spacing.batch, spacing.focus) = (ScheduleClass::poll_gap(), ScheduleClass::poll_gap());
         }
         let reservation = native_reservation(&schedule.budget);
         let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation, is_poll)?;
-        if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
+        if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
+            resource.refused_question &= is_poll;
+            if was_early && !matches!(kind, OutcomeKind::NotStarted | OutcomeKind::Pressure) {
+                resource.retry_due = now.saturating_add(early_retry::POOL_GAP);
+            }
         }
+        let read = AskedRead { target: &pending.job.target, is_poll, has_check: pending.has_load_check };
+        resource.learn(kind, load, read, now);
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
     }
@@ -566,7 +737,19 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
     /// When a poll first saw the live request, as long as nothing was asked about it yet.
     pub fn first_question_since(&self, key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.focused.get(key).and_then(FocusedAdmission::first_seen_at)
+        self.focused.get(key).and_then(FocusedAdmission::live).map(|live| live.first_seen_at)
+    }
+    /// Whether a question about an incident could be asked now.
+    pub fn has_question(
+        &self,
+        now: Duration,
+        allowed: impl Fn(&FocusedJob) -> bool,
+        fits: impl Fn(Due<'_, N>) -> bool,
+    ) -> bool {
+        let deadlines = self.deadlines(now, &allowed);
+        self.focused.values().any(|pending| {
+            self.focus_admission_at(pending, now, &allowed, &deadlines) == Some(now) && fits(Due::Focused(&pending.job))
+        })
     }
     /// How long until the next activity or deadlock poll is due. A held one comes later.
     pub fn until_next_poll(&self, now: Duration) -> Duration {
@@ -589,7 +772,12 @@ impl<N: Clone + Eq> Scheduler<N> {
             return None;
         }
         let at = self.focus_ready_at(pending).max(now);
-        deadlines.permits(&pending.job, at).then_some(at)
+        // The first question about a live request can't wait for an opening that costly polls may never leave.
+        let in_time = self.may_hurry(pending) && deadlines.leaves_polls(at, self.question_takes(&pending.job));
+        if in_time || deadlines.permits(&pending.job, at) {
+            return Some(at);
+        }
+        deadlines.question_goes_first_at(pending).map(|first| first.max(at))
     }
     fn static_index(&self, key: &str) -> Result<usize> {
         self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(|| locate_error!(state_failed()))
@@ -616,30 +804,14 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         resource.max_reservation = resource.max_reservation.max(reservation);
-        if !matches!(
-            outcome,
-            OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld
-        ) {
-            resource.polled_last = is_poll;
+        if !matches!(outcome, OutcomeKind::Skipped { .. }) && !outcome.sent_nothing() {
             let poll_delay = match outcome {
-                OutcomeKind::Pressure => {
-                    resource.pressure_failures = resource.pressure_failures.saturating_add(1);
-                    failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures)
-                }
-                OutcomeKind::Complete => {
-                    resource.pressure_failures = 0;
+                // The reads behind it wait for what it cost, and the polls no longer than after a good read. What shares
+                // a load that was too high also waits for that.
+                OutcomeKind::Complete | OutcomeKind::LocalFailure | OutcomeKind::NotReady | OutcomeKind::Pressure => {
                     ScheduleClass::poll_gap()
                 }
-                // The reads behind it wait for what it cost, and the polls no longer than after a good read.
-                OutcomeKind::LocalFailure | OutcomeKind::NotReady if resource.pressure_failures == 0 => {
-                    ScheduleClass::poll_gap()
-                }
-                OutcomeKind::Stopped if !is_poll && resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
-                OutcomeKind::Stopped => failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures),
-                // It doesn't prove that a full pool has room again.
-                OutcomeKind::LocalFailure | OutcomeKind::NotReady => {
-                    failure_delay(MIN_RESOURCE_GAP_SECONDS, resource.pressure_failures)
-                }
+                OutcomeKind::Stopped if !is_poll => ScheduleClass::poll_gap(),
                 // Also what the state on disk says while a read runs, in case the process ends before the read does.
                 _ => RESOURCE_GAP,
             };
@@ -647,27 +819,62 @@ impl<N: Clone + Eq> Scheduler<N> {
             let slow_server = if matches!(outcome, OutcomeKind::Stopped) { RESOURCE_GAP } else { Duration::ZERO };
             let batch_delay = poll_delay.max(slow_server).max(spacing.batch);
             let focus_delay = batch_delay.max(spacing.focus);
-            resource.focus_due =
-                resource.focus_due.max(now.checked_add(focus_delay).ok_or_else(|| locate_error!(state_failed()))?);
-            let delay = focus_delay.max(spacing.heavy);
-            let due = now.checked_add(delay).ok_or_else(|| locate_error!(state_failed()))?;
-            resource.due = resource.due.max(due);
-            resource.batch_due =
-                resource.batch_due.max(now.checked_add(batch_delay).ok_or_else(|| locate_error!(state_failed()))?);
+            let after = |delay: Duration| {
+                let rest = delay.checked_add(spacing.postponed);
+                rest.and_then(|rest| now.checked_add(rest)).ok_or_else(|| locate_error!(state_failed()))
+            };
+            resource.focus_due = resource.focus_due.max(after(focus_delay)?);
+            resource.due = resource.due.max(after(focus_delay.max(spacing.heavy))?);
+            let batch_due = after(batch_delay)?;
+            if batch_due > resource.batch_due {
+                // The longer part of the rest names the reason.
+                if batch_delay >= spacing.postponed {
+                    let is_measured = spacing.batch > poll_delay.max(slow_server);
+                    resource.batch_reason = if is_measured { spacing.reason } else { RestReason::Pause };
+                }
+                resource.batch_due = batch_due;
+            }
         }
         Ok(resource)
     }
     fn periodic_ready_at(&self, pending: &ScheduledJob<N>) -> Duration {
+        self.held_until(pending).max(self.pool_ready_for(pending))
+    }
+    /// Without the rest of its pool.
+    fn held_until(&self, pending: &ScheduledJob<N>) -> Duration {
         pending
             .due
-            .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
-                match ScheduleClass::for_schedule(&pending.job.schedule) {
-                    ScheduleClass::Incident => state.poll_due,
-                    ScheduleClass::Background if ScheduleClass::short_batch(&pending.job.schedule) => state.batch_due,
-                    ScheduleClass::Background => state.due,
-                }
-            }))
             .max(self.families.get(&pending.job.family).copied().unwrap_or_default())
+            .max(self.early_turn(pending))
+            .max(self.load_allows_at(pending))
+    }
+    fn pool_ready_for(&self, pending: &ScheduledJob<N>) -> Duration {
+        self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
+            match ScheduleClass::for_schedule(&pending.job.schedule) {
+                ScheduleClass::Incident => state.poll_due,
+                ScheduleClass::Background if ScheduleClass::short_batch(&pending.job.schedule) => state.batch_due,
+                ScheduleClass::Background => state.due,
+            }
+        })
+    }
+    fn rest_before(&self, pending: &ScheduledJob<N>) -> Option<PoolRest> {
+        let pool = self.resources.get(&pending.job.resource)?;
+        pool.rest_between(self.held_until(pending), self.pool_ready_for(pending), Duration::ZERO)
+    }
+}
+
+impl ResourceAdmission {
+    /// The rest that work found in this pool which could have started without it, and what this work puts off.
+    fn rest_between(&self, held_until: Duration, rests_until: Duration, postponed: Duration) -> Option<PoolRest> {
+        let rest = rests_until.saturating_sub(held_until);
+        if rest.is_zero() && postponed.is_zero() {
+            return None;
+        }
+        // The other deadlines are later only because of a fixed pause.
+        let is_batch = rests_until == self.batch_due || !postponed.is_zero();
+        let millis = |rest: Duration| u64::try_from(rest.as_millis()).unwrap_or(u64::MAX);
+        let reason = if is_batch { self.batch_reason } else { RestReason::Pause };
+        Some(PoolRest { ms: millis(rest), postponed_ms: millis(postponed), reason })
     }
 }
 
@@ -701,6 +908,14 @@ impl<N> ScheduledJob<N> {
         if matches!(outcome.kind(), OutcomeKind::Skipped { more: true } | OutcomeKind::NoRoom) {
             return Duration::ZERO;
         }
+        if matches!(outcome.kind(), OutcomeKind::AdmissionExpired) {
+            // Each try holds up every other read for five seconds.
+            if self.expired == 0 {
+                return Duration::ZERO;
+            }
+            let every = Duration::from_secs(u64::from(self.job.schedule.every_seconds));
+            return failure_delay(MIN_RESOURCE_GAP_SECONDS, self.expired).min(every);
+        }
         if matches!(outcome, Outcome::Expired { resume: true })
             || matches!(outcome, Outcome::ContinueBatch(_)) && self.continuation.is_some()
         {
@@ -716,9 +931,13 @@ impl<N> ScheduledJob<N> {
     }
 }
 fn jitter<N>(job: &Job<N>, attempt: u32) -> Duration {
+    spread(job, attempt, u64::from(job.schedule.jitter_seconds))
+}
+/// Up to so many seconds, the same in every run and another number for each job and attempt.
+fn spread<N>(job: &Job<N>, attempt: u32, most: u64) -> Duration {
     let hash = digest(format!("{}:{attempt}", job.key).as_bytes());
     let random = u64::from_str_radix(&hash[..16], 16).expect("SHA-256 is hexadecimal");
-    Duration::from_secs(random % (u64::from(job.schedule.jitter_seconds) + 1))
+    Duration::from_secs(random % (most + 1))
 }
 fn failure_delay(period_seconds: u32, failures: u32) -> Duration {
     let period = Duration::from_secs(u64::from(period_seconds));

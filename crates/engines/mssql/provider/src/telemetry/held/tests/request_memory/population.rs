@@ -21,7 +21,7 @@ fn reader(final_context: Rec) -> GrantReader<FakeRead> {
             Ok(vec![context()]),
             Ok(columns()),
             Ok(vec![row(), other]),
-            Ok(vec![details(42, "SELECT * FROM t WHERE x=42"), details(43, "SELECT * FROM t WHERE x=43")]),
+            Ok(vec![details(0, "SELECT * FROM t WHERE x=42")]),
             Ok(vec![final_context]),
         ],
         IdentityDetail::AzureDatabase,

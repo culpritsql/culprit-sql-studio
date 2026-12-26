@@ -173,6 +173,13 @@ pub fn is_execution_grant_wait(native: &str) -> bool {
 
 pub const COMPILATION_ADMISSION_WAIT: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
 
+/// A request in one of these waits for nobody: its own statement asked for the pause. Microsoft documents the first two.
+/// The others are for its internal use, and what they are for is known from their names and from the procedures that have
+/// them: the health check that a cluster repeats, and a client that watches an event session.
+/// <https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-wait-stats-transact-sql>
+const OWN_PAUSES: [&str; 4] =
+    ["WAITFOR", "BROKER_RECEIVE_WAITFOR", "SP_SERVER_DIAGNOSTICS_SLEEP", "XE_LIVE_TARGET_TVF"];
+
 pub fn activity_wait_class(native: &str) -> Option<ActivityWaitClass> {
     if is_execution_grant_wait(native) {
         Some(ActivityWaitClass::ExecutionGrant)
@@ -182,6 +189,8 @@ pub fn activity_wait_class(native: &str) -> Option<ActivityWaitClass> {
         Some(ActivityWaitClass::CompilationAdmission)
     } else if native == "LOG_RATE_GOVERNOR" || matches!(mechanism(native), Some(WaitMechanism::LogRateGovernance(_))) {
         Some(ActivityWaitClass::LogRateGovernance)
+    } else if OWN_PAUSES.contains(&native) {
+        Some(ActivityWaitClass::OwnPause)
     } else {
         None
     }
@@ -393,10 +402,19 @@ mod tests {
             sql: None,
             maintenance: None,
             sql_context: None,
+            code: None,
+            sql_unavailable: None,
             activity_key: None,
             action_target: None,
             resource_usage: None,
             progress_eligible: None,
+        }
+    }
+
+    #[test]
+    fn a_pause_of_its_own_says_nothing_about_performance_either() {
+        for wait in OWN_PAUSES {
+            assert!(!relevant(wait), "{wait}");
         }
     }
 

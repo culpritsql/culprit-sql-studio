@@ -96,7 +96,7 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> S
         )
     };
     match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
+        Some(limit) => format!("{sql} ORDER BY c.oid LIMIT {limit}"),
         None => sql,
     }
 }
@@ -199,6 +199,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
                 x.indkey::text AS native_keys, x.indnkeyatts::text AS native_key_count,
                 x.indclass::text AS native_opclasses, x.indcollation::text AS native_collations,
                 x.indoption::text AS native_options, x.indisvalid AS native_valid, x.indislive AS native_live,
+                t.relhassubclass AS table_has_children,
                 (x.indpred IS NOT NULL) AS has_predicate,
                 md5(x.indpred::text) AS predicate_md5, md5(x.indexprs::text) AS expressions_md5
          FROM pg_index x
@@ -215,7 +216,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
         null_place = crate::family::catalog::NULL_PLACE,
     );
     match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
+        Some(limit) => format!("{sql} ORDER BY i.oid LIMIT {limit}"),
         None => sql,
     }
 }
@@ -349,10 +350,13 @@ pub fn decode_table(row: &impl NativeRow, database_oid: &str) -> Result<TableEvi
 pub struct IndexEvidence {
     pub identity: NativeIdentity,
     pub properties: BTreeMap<String, String>,
+    pub digests: BTreeMap<String, culprit_model::OriginalDigest>,
     pub definition: Option<String>,
     pub predicate: Option<String>,
     pub has_predicate: bool,
     pub scans: Option<u64>,
+    /// The latest that its scans can be counted since.
+    pub counted_since: Option<String>,
     pub estimated_bytes: Option<u64>,
     pub index_name: String,
 }
@@ -376,6 +380,7 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         "indisready",
         "native_valid",
         "native_live",
+        "table_has_children",
         "native_keys",
         "native_key_count",
         "native_opclasses",
@@ -398,13 +403,19 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         Some("f" | "false" | "off" | "0") => false,
         _ => return Err(invalid()),
     };
+    let digests = crate::family::catalog::take_digests(
+        &mut properties,
+        [("predicate_md5", "predicate"), ("expressions_md5", "expressions")],
+    );
     Ok(IndexEvidence {
         identity,
         properties,
+        digests,
         definition: optional("definition"),
         predicate: optional("filter"),
         has_predicate,
         scans: optional_count("idx_scan")?,
+        counted_since: optional("counted_since"),
         estimated_bytes: optional_count("estimated_bytes")?,
         index_name: text(row, "index_name")?.to_owned(),
     })
@@ -447,6 +458,7 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         last_read: optional("last_read"),
         definition: optional("definition"),
         created_at_latest: None,
+        unread_days: None,
         partition_of: optional("partition_of"),
         opclasses: opclasses(optional("key_opclasses").as_deref()),
         counters_since: number("idx_scan").and(optional("counted_since")),
@@ -521,7 +533,7 @@ mod tests {
 pub fn project_archived_index(
     properties: &BTreeMap<String, String>,
     table_oid: &str,
-    filter: Option<String>,
+    texts: crate::family::retained_catalog::IndexTexts,
     columns: &BTreeMap<(String, u32), String>,
     counter: impl Fn(&str) -> Option<f64>,
 ) -> Option<IndexStat> {
@@ -532,7 +544,7 @@ pub fn project_archived_index(
         key_count: properties.get("native_key_count")?,
         attribute_count: None,
         options: properties.get("native_options")?,
-        expression_digest: properties.get("expressions_md5").map(String::as_str),
+        expressions: texts.expressions.as_deref(),
     }
     .resolve(table_oid, columns)?;
     use crate::family::retained_catalog::recorded_flag;
@@ -549,7 +561,7 @@ pub fn project_archived_index(
         kind: prop("kind"),
         columns: key_cols,
         include: include_cols,
-        filter,
+        filter: texts.filter,
         is_unique: recorded_flag(properties, "indisunique")?,
         is_primary_key: recorded_flag(properties, "indisprimary")?,
         is_exclusion: recorded_flag(properties, "indisexclusion")?,
@@ -567,6 +579,7 @@ pub fn project_archived_index(
         last_read: None,
         definition: None,
         created_at_latest: None,
+        unread_days: None,
         partition_of: properties.get("partition_of").cloned(),
         opclasses,
         counters_since: None,
@@ -604,7 +617,7 @@ pub fn sequence_query(limit: Option<usize>) -> String {
  ) own ON true
  WHERE s.schemaname NOT IN ('pg_catalog', 'information_schema')";
     match limit {
-        Some(limit) => format!("{sql} LIMIT {limit}"),
+        Some(limit) => format!("{sql} ORDER BY sc.oid LIMIT {limit}"),
         None => sql.into(),
     }
 }

@@ -15,6 +15,7 @@ macro_rules! export_bindings {
 }
 
 pub mod actual;
+pub mod adapter_capture;
 pub mod collector_diagnostics;
 mod collector_outbox;
 pub mod dialect;
@@ -30,6 +31,7 @@ pub mod redact;
 #[doc(hidden)]
 pub mod retained_synthesis;
 pub mod signals;
+pub mod supplied_logs;
 pub mod synthesis_report;
 pub mod telemetry;
 pub mod warehouse_projection;
@@ -43,8 +45,8 @@ pub use engines::{
     NativeEngineSpec, NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports,
     NativePageSummarizer, NativePressure, NativeQueryHistory, NativeReplication, NativeRequests,
     NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, QualifiedDiagnosticInput,
-    ReplicationDetails, RetainedJobContext, RetainedStatements, SharingGap, native_spec,
+    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, ReplicationDetails,
+    RetainedJobContext, RetainedStatements, SharingGap, StatementReport, native_spec,
 };
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};
@@ -80,6 +82,7 @@ mod provider_observation;
 mod published_resources;
 mod recipe_qualification;
 pub mod reports;
+pub use reports::own::{EngineReport, EngineReportKind};
 pub use reports::sections::{NativeDetail, ReportSection, SectionSet, SharedDetail, is_declared_section};
 pub mod runtime_population;
 mod snapshot_opt_in;
@@ -96,10 +99,7 @@ pub use crate::commit_pipeline::{CommitPipelineFact, CommitPipelineReport};
 pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
 pub use crate::coverage::source_id;
 pub use crate::dashboard::DashboardLive;
-pub use crate::derived_diagnosis::{
-    DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
-    DerivedQueryIdentity,
-};
+pub use crate::derived_diagnosis::{DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident};
 pub type ChangeEvent = culprit_model::events::ChangeEvent<crate::JobExecutionIdentity>;
 pub use crate::facts::EngineFact;
 pub use crate::finding_facts::FindingFacts;
@@ -119,8 +119,9 @@ pub use crate::snapshot_opt_in::SnapshotOptIn;
 pub type IndexConfigurationReport =
     culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport<crate::telemetry::NativeDataset>;
 pub use crate::reports::jobs_report::{
-    JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionEvent, JobExecutionIdentity,
-    JobExecutionProjection, JobExecutionReference, JobExecutionTime, JobsReport,
+    EngineRunDiagnostics, EngineRunTime, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics,
+    JobExecutionEvent, JobExecutionIdentity, JobExecutionProjection, JobExecutionReference, JobExecutionTime,
+    JobsReport,
 };
 pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};

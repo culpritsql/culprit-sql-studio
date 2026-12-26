@@ -1,10 +1,10 @@
 use crate::catalog::reads::settings::fixture::{assert_outcome, identity, options, probe_coverage};
 use crate::probe::reads::QueryStoreProbe;
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadError;
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refusal};
 use crate::sources;
-use culprit_model::{Capability, Coverage, ErrorDetail, SourceState, message, t};
+use culprit_model::{Capability, Coverage, ErrorCode, ErrorDetail, SourceState, message, t};
 use culprit_protocol::CollectionStop;
 
 #[tokio::test]
@@ -89,6 +89,24 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
     let mut native = FakeRead::new(vec![Ok(vec![replace(&row, &[("rds", Val::Null)])]), Ok(vec![])]);
     let error = crate::probe::reads::run(&mut native).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+}
+
+#[tokio::test]
+async fn a_start_time_that_could_not_be_read_is_a_gap_and_not_a_silent_blank() {
+    let started = NativeRow::of(&[("started_at", Val::Text("2026-03-04T11:00:00Z".into()))]);
+    let refused = || Err(refusal(ErrorCode::PermissionDenied, 300));
+    for (reply, started_at, gap) in
+        [(Ok(vec![started]), Some("2026-03-04T11:00:00Z"), false), (Ok(vec![]), None, false), (refused(), None, true)]
+    {
+        let mut native = FakeRead::new(vec![Ok(vec![identity(Some("12"), "12.0.2000.8", 2)]), reply]);
+        let probe = crate::probe::reads::run(&mut native).await.unwrap();
+        let mut coverage = Coverage::default();
+        crate::scan::coverage::server_start(&mut coverage, &probe);
+        let outcomes = coverage.outcomes();
+        let outcome = outcomes.iter().find(|outcome| outcome.source == sources::SERVER_START.name);
+        assert_eq!(outcome.map(|outcome| outcome.state), gap.then_some(SourceState::Unavailable));
+        assert_eq!(probe.started_at.unwrap_or_default().as_deref(), started_at);
+    }
 }
 
 #[tokio::test]

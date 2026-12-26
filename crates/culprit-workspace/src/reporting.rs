@@ -1,7 +1,7 @@
 //! Saved analysis and derived report views. Replay binds the selected report to saved metadata.
 //! It never opens a provider.
 
-use crate::{ReportSummary, analysis, export, reports, store::Paths};
+use crate::{analysis, export, reports, store::Paths};
 use culprit_core::analysis::DigestView;
 use culprit_core::{Check, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::IndexAdvice;
@@ -187,8 +187,6 @@ impl crate::Workspace {
     }
 }
 
-const ROUTE_REPORT_DENIED: &str = "workspace.report.route_denied";
-
 pub(crate) fn report_route_denied(name: &str) -> Error {
     culprit_model::locate_error!(crate::store::connection_not_found(name), "workspace.report.route_denied")
 }
@@ -196,7 +194,7 @@ pub(crate) fn report_route_denied(name: &str) -> Error {
 impl crate::agent::AgentRead<'_> {
     /// Distinguish an unavailable saved owner from an invalid selected report or missing selector.
     pub fn report_scope_denied(error: &Error) -> bool {
-        error.diagnostic().and_then(|d| d.locator()) == Some(ROUTE_REPORT_DENIED)
+        crate::store::is_connection_not_found(error)
     }
 }
 
@@ -595,7 +593,7 @@ impl Reports<'_> {
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
     pub fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::SnapshotDraft>> {
         let (dir, row) = self.try_reports_target(name)?;
-        let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
+        let Some(summary) = reports::latest_summary(&dir, None)? else { return Ok(None) };
         let path = reports::report_path(&dir, &summary.id)?;
         let snapshot = reports::load_snapshot_for_history(&path, self.roster)?;
         reports::require_saved_owner(&snapshot, row.as_ref())?;
@@ -603,7 +601,7 @@ impl Reports<'_> {
         Ok(Some(snapshot))
     }
 
-    pub fn history(&self, name: &str) -> Result<Vec<ReportSummary>> {
+    pub fn history(&self, name: &str) -> Result<reports::SavedReports> {
         reports::list(&self.directory(name)?)
     }
 
@@ -627,18 +625,14 @@ impl Reports<'_> {
         let target = name.filter(|_| report.is_none()).map(|name| self.try_reports_target(name)).transpose()?;
         let directory = target.as_ref().map(|(dir, _)| dir.as_path());
         let row = target.as_ref().and_then(|(_, row)| row.as_ref());
-        let history: Vec<_> = directory
-            .map(reports::list)
-            .transpose()?
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|summary| summary.workload_population.is_none())
-            .collect();
+        let saved = directory.map(reports::list).transpose()?.unwrap_or_default();
+        let history: Vec<_> = saved.reports.iter().filter(|summary| summary.workload_population.is_none()).collect();
         let current_path = match (report, name) {
             (Some(path), _) => path.to_path_buf(),
             (None, Some(name)) => {
-                let latest = history.first().ok_or_else(|| no_saved_report(name))?;
-                reports::report_path(directory.expect("selected saved directory"), &latest.id)?
+                let directory = directory.expect("selected saved directory");
+                let latest = saved.newest(directory)?.ok_or_else(|| no_saved_report(name))?;
+                reports::report_path(directory, &latest.id)?
             }
             (None, None) => {
                 return Err(Error::invalid(t!("engine.reporting.digest_nothing"))
@@ -831,7 +825,7 @@ fn report_path_at(
     route: Option<&crate::connection::SavedRoute>,
 ) -> Result<std::path::PathBuf> {
     let path = reports::report_path(directory, report_id)?;
-    if !reports::report_ids(directory).iter().any(|id| id == report_id) {
+    if !reports::report_ids(directory)?.iter().any(|id| id == report_id) {
         let public_id = route.map_or(report_id, |bound| bound.selector_for_error(report_id));
         return Err(no_saved_report_id(name, public_id));
     }

@@ -1,23 +1,17 @@
 //! Settled native originals from the common scan shared by every selected Query Store population.
-#[cfg(feature = "plan-codecs")]
 pub mod acquisition;
-#[cfg(feature = "plan-codecs")]
 pub mod areas;
 pub mod catalog;
 pub mod coverage;
-#[cfg(feature = "plan-codecs")]
 mod populations;
 pub mod resources;
-#[cfg(feature = "plan-codecs")]
 mod server;
-#[cfg(feature = "plan-codecs")]
 pub mod signals;
 
-#[cfg(all(feature = "plan-codecs", feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 pub mod fixtures {
     pub use super::populations::{WorkloadPart, acquire, collect_workload, failed_part};
 }
-#[cfg(feature = "plan-codecs")]
 fn target(sessions: &impl ScanSessions, probe: &crate::probe::Probe) -> culprit_protocol::CollectionTarget {
     let (host, port) = sessions.endpoint();
     culprit_model::DatabaseIdentity::server(crate::ID, &probe.database, host, port, None).into()
@@ -38,8 +32,10 @@ use culprit_model::catalog::IndexUsageScope;
 
 impl MssqlScanOriginals {
     /// The sys.dm_db_index_usage_stats counters describe the connected member only.
+    pub const INDEX_USAGE_SCOPE: IndexUsageScope = IndexUsageScope::ConnectedMember;
+
     pub fn index_usage_scope(&self) -> IndexUsageScope {
-        IndexUsageScope::ConnectedMember
+        Self::INDEX_USAGE_SCOPE
     }
 }
 
@@ -245,6 +241,8 @@ mod tests {
             window_hours: None,
             total_time_ms: 10.0,
             total_cpu_ms: None,
+            recorded_totals: None,
+            contributors: None,
             total_executions: 2.0,
             query_count: 1.0,
             queries: Vec::new(),

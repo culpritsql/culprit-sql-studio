@@ -156,7 +156,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
         assert!(result.is_err(), "{cause}");
         assert_eq!(state.factories.load(Ordering::SeqCst), usize::from(cause == "unconfirmed"));
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
-        assert!(workspace.reports().history("shop").unwrap().is_empty());
+        assert!(workspace.reports().history("shop").unwrap().reports.is_empty());
     }
 }
 #[tokio::test]

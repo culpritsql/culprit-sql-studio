@@ -431,8 +431,7 @@ mod receipt_tests {
     use culprit_protocol::read_metrics::ClientReadMetrics;
 
     fn measurement() -> crate::SourceReadMetrics {
-        let client =
-            ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] };
+        let client = ClientReadMetrics::default();
         let session: SourceSessionWork = MssqlSessionReadWork {
             qualification_work: None,
             settlement: NativeReadSettlement::Unconfirmed,

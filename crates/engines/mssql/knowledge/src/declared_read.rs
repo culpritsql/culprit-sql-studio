@@ -69,7 +69,7 @@ pub struct SelectedRead<E: EngineTypes> {
 pub struct DeclaredRead<E: EngineTypes, Section> {
     pub source: Source,
     pub query: &'static str,
-    pub permissions: &'static [&'static str],
+    pub rights: &'static [culprit_model::error::DeclaredRight],
     pub scan: ScanPolicy,
     pub available: fn(SqlServerVersion, ReadRoute) -> bool,
     pub recipe: CaptureRecipe<E>,

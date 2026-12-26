@@ -1,4 +1,5 @@
 //! One finite selected-database projection serves scans, settings and the existing Operational clock read.
+use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, is_missing_right};
 use crate::catalog::database_properties::{
     DatabasePosture, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
 };
@@ -61,7 +62,7 @@ pub fn query_with_context(context_columns: &str, execution_parameters: &str) -> 
          SET /* culprit */ @culprit_database_properties+={suffix};\n\
          BEGIN TRY EXEC /* culprit */ sys.sp_executesql @culprit_database_properties{execution_parameters}; END TRY\n\
          BEGIN CATCH\n\
-          IF ERROR_NUMBER() NOT IN(207,208,229,297,300) THROW;\n\
+          IF ERROR_NUMBER() NOT IN(207,208,{MISSING_RIGHT_ERRORS}) THROW;\n\
           {fallback};\n\
          END CATCH;"
     )
@@ -109,7 +110,7 @@ fn decode(row: &NativeRow, at: &str) -> Result<DatabasePropertiesObservation> {
     match integer(row, "property_error_number")? {
         0 => {}
         207 | 208 => return Err(unavailable(ErrorCode::Unsupported)),
-        229 | 297 | 300 => return Err(unavailable(ErrorCode::PermissionDenied)),
+        error if is_missing_right(error) => return Err(unavailable(ErrorCode::PermissionDenied)),
         _ => return Err(invalid_data()),
     }
     let Some(catalog_id) = optional_integer(row, "catalog_database_id")? else {
@@ -159,9 +160,7 @@ fn decode(row: &NativeRow, at: &str) -> Result<DatabasePropertiesObservation> {
         distributor: optional_boolean(row, "is_distributor")?,
         accelerated_recovery_enabled: optional_boolean(row, "is_accelerated_database_recovery_on")?,
         last_good_checkdb_without_offset: optional_text(row, "last_good_checkdb_without_offset")?,
-        target_recovery_time_seconds: optional_integer(row, "target_recovery_time_in_seconds")?
-            .map(crate::row::narrow::<u32>)
-            .transpose()?,
+        target_recovery_time_seconds: crate::row::optional_code::<u32>(row, "target_recovery_time_in_seconds")?,
     };
     point.is_valid().then_some(point).ok_or_else(invalid_data)
 }
@@ -169,7 +168,7 @@ fn code(row: &NativeRow, number: &str, description: &str) -> Result<DatabaseProp
     Ok(DatabasePropertyCode { code: byte(row, number)?, description: optional_text(row, description)? })
 }
 fn byte(row: &NativeRow, name: &str) -> Result<Option<u8>> {
-    optional_integer(row, name)?.map(crate::row::narrow::<u8>).transpose()
+    Ok(crate::row::optional_code::<u8>(row, name)?)
 }
 fn unavailable(code: ErrorCode) -> Error {
     Error::new(code, culprit_model::t!("view.database_properties.unavailable"))

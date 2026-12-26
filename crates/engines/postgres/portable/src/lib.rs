@@ -8,6 +8,7 @@ use culprit_model::EngineId;
 
 mod dialect;
 mod profile;
+mod server_address;
 #[cfg(feature = "native-profile")]
 mod signal_rules;
 mod timescale;
@@ -34,6 +35,71 @@ mod tests {
         assert!(std::ptr::eq(PLAN_POLICY.grammar(), PROFILE.grammar()));
         assert_eq!(PLAN_POLICY.read_per_run_key(), PROFILE.reporting.statement_metrics.reads_label);
         assert_eq!(PLAN_POLICY.requires_sharding_for_index_catalog(), PROFILE.requires_sharding_for_index_catalog());
+    }
+
+    #[test]
+    fn a_call_shows_its_procedure_and_hides_the_values_in_its_brackets() {
+        for (sql, shown) in [
+            ("CALL close_day()", "CALL close_day()"),
+            ("CALL close_day(day.id, /* Ada */ 'Ada')", "CALL close_day(day.id, /* … */ '?')"),
+            ("CALL /* Ada */ close_day(5, 'Ad", "CALL /* … */ close_day(?, …"),
+            ("CALL app.close_day($1, 5, 'Ada')", "CALL app.close_day($1, ?, '?')"),
+            (
+                "call shop.app.close_day(p_day => DATE '2030-05-06', p_force => true, p_note => NULL)",
+                "call shop.app.close_day(p_day => DATE '?', p_force => ?, p_note => ?)",
+            ),
+            (
+                r#"CALL "App"."Close Day"(upper('ada'), $$late$$); CALL app.b(-1)"#,
+                r#"CALL "App"."Close Day"(upper('?'), '?'); CALL app.b(-?)"#,
+            ),
+        ] {
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(sql, PROFILE.grammar()), shown);
+        }
+    }
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_body() {
+        for (sql, shown) in [
+            (
+                "CREATE OR REPLACE FUNCTION app.close_day(p text DEFAULT 'secret') RETURNS int AS $$ SELECT 7; $$ LANGUAGE sql",
+                "CREATE OR REPLACE FUNCTION app.close_day …",
+            ),
+            (r#"CREATE PROCEDURE "Close Day"() LANGUAGE sql AS 'SELECT 7'"#, r#"CREATE PROCEDURE "Close Day" …"#),
+            ("CREATE FUNCTION app.close_day(p text DEFAULT 'secr", "CREATE FUNCTION app.close_day …"),
+            ("CREATE FUNCTION app.close_day /* secret */ () AS $$ SELECT 'secr", "CREATE FUNCTION app.close_day …"),
+            ("ALTER FUNCTION app.close_day(int) SET app.key = 'secret'", "ALTER FUNCTION app.close_day …"),
+            (
+                "CREATE TRIGGER audit AFTER INSERT OR UPDATE OF total ON app.orders WHEN (new.id = 7) EXECUTE FUNCTION f('secret')",
+                "CREATE TRIGGER audit AFTER INSERT OR UPDATE OF total ON app.orders …",
+            ),
+            (
+                "CREATE CONSTRAINT TRIGGER audit AFTER DELETE ON orders EXECUTE FUNCTION f('secret')",
+                "CREATE CONSTRAINT TRIGGER audit AFTER DELETE ON orders …",
+            ),
+            (
+                "CREATE OR REPLACE VIEW app.open_orders AS SELECT id FROM app.orders WHERE state = 'secret'",
+                "CREATE OR REPLACE VIEW app.open_orders AS SELECT id FROM app.orders WHERE state = '?'",
+            ),
+            (
+                "DROP FUNCTION IF EXISTS app.close_day(int, text), f CASCADE",
+                "DROP FUNCTION IF EXISTS app.close_day(int, text), f CASCADE",
+            ),
+            ("DROP TRIGGER audit ON app.orders", "DROP TRIGGER audit ON app.orders"),
+            ("CREATE DATABASE shop", "CREATE DATABASE shop"),
+            ("ALTER DATABASE shop SET app.key = 'secret'", "ALTER DATABASE shop …"),
+            ("CREATE ROLE ada LOGIN PASSWORD 'secret'", "CREATE ROLE ada …"),
+            (r#"ALTER USER "Ada" PASSWORD 'secret'"#, r#"ALTER USER "Ada" …"#),
+            ("CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION ada", "CREATE SCHEMA IF NOT EXISTS app …"),
+            ("CREATE EXTENSION IF NOT EXISTS pg_trgm", "CREATE EXTENSION IF NOT EXISTS pg_trgm"),
+            ("ALTER SERVER s OPTIONS (SET host 'secret')", "ALTER SERVER s …"),
+            ("CREATE TABLESPACE ts LOCATION '/secret'", "CREATE TABLESPACE ts …"),
+            ("ALTER SYSTEM SET app.key = 'secret'", "ALTER SYSTEM …"),
+            ("DROP ROLE ada", "DROP ROLE ada"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, PROFILE.grammar());
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, PROFILE.grammar()), shown);
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.config.sqlite_foreign_keys.title": "b4d020535d18f3b70dcffd17ce400c11493414fb37f2d3baf6d2ea6252840964",
+      "check.config.sqlite_foreign_keys.title": "511f24b9372f609b4d5daee167d26aab8b09e857f3c70b0839115619887cda6a",
       "check.config.sqlite_free_pages.title": "d4c1dccc6c32528b332f30d9770f355ab4643fe7a346129253e7989ecacd47c0",
       "check.config.sqlite_index_statistics.title": "22a08504fc798eedfc5e41e74e8170978fde6e89410912662b5188525429d101",
       "check.config.sqlite_statistics.title": "4aec5aa59d16c7cad1b6d6e5e2fe3ab764fbd09af20d776670befa2615c7cfb3",
@@ -11,13 +11,14 @@
       "check.sqlite_wal.info.title": "53d47cace3f4ea6ed2acd70845c378d0ef258886caec31a2754d4569805e83b4",
       "check.sqlite_wal.title": "3cac3231cedfc9ff701031795133fa907d28f09368217cd36a01eb0fefa9beba",
       "common.bring_back.sqlite": "f1c9e930043b37b84dda7f1644024798b21fd9ffcbfe51dd4384a6c49f025327",
+      "provider.sqlite.catalog_section.entry": "5e291d7bcb2dd847587ba2740ddd82717d198a9dca7b016fe26ab84acf58d856",
       "ui.schema_model.virtual_missing": "5c327710ef8740d0c2b55020fddf41fd19fb1b13b9ade58d1079a036ad7806dd",
       "view.dashboard.replication.none_sqlite": "5b718db3693abe72657d3f433c79c3cc59284e71f653600ec6836f4a7c68a676",
       "view.dashboard.waits.sqlite": "61bec10b3847e52680a985efcd98052c06a70f95cf5e48f210d022c5b6592fac",
       "view.waits.source.sqlite": "cafa80b397636cf3b9b8bb5ffe5cc63840ea2a1eefcfc80a9ebc9e214a85fa41"
     }
   },
-  "check.config.sqlite_foreign_keys.title": "已声明外键约束，但 PRAGMA foreign_keys 为 OFF",
+  "check.config.sqlite_foreign_keys.title": "{count} {n, plural, other {个}}外键存在没有父行的行",
   "check.config.sqlite_free_pages.title": "数据库文件中有 {size} 为空闲页（占 {share}）",
   "check.config.sqlite_index_statistics.title": "{n, plural, other {{table} 有 {count} 个索引缺少优化器统计信息}}",
   "check.config.sqlite_statistics.title": "SQLite 没有统计信息可用于在此文件的索引之间做出选择",
@@ -27,6 +28,7 @@
   "check.sqlite_wal.info.title": "SQLite WAL 文件大小与增长",
   "check.sqlite_wal.title": "SQLite WAL 文件占用 {size}",
   "common.bring_back.sqlite": "{index} 已包含这些键列，在 SQLite 中只能通过重建索引来恢复；如果此前是因为无查询读取而将其搁置，那么下方的查询现在将会用到它。",
+  "provider.sqlite.catalog_section.entry": "{name}",
   "ui.schema_model.virtual_missing": "未采集虚拟表的原始定义。重建前请先从数据库中读取其定义。",
   "view.dashboard.replication.none_sqlite": "SQLite 文件没有副本，不会发生复制滞后。",
   "view.dashboard.waits.sqlite": "SQLite 不记录等待事件：它没有服务器进程，等待锁的写入操作会在应用端收到 SQLITE_BUSY。",

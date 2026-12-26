@@ -7,17 +7,17 @@ use super::{
 use crate::backend_activity::CapturedBackend;
 use culprit_model::{
     ActivityKey, Result, SourceState,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     i18n::MessageValue,
     identity::BlockingRequestState,
     locate_error, message,
-    plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
     activity::{ActivityLock, RequestPoint},
     derived_diagnosis::{
-        CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
         explanation::IncidentExplanation,
+        participants::{DerivedActor, DerivedParticipant, DerivedWhen},
     },
     reports::incident_history_report::IncidentHistoryEvidence,
 };
@@ -41,9 +41,9 @@ impl CounterFollowup<'_> {
         }
     }
 
-    fn describe<Q>(
+    fn describe(
         &self,
-        incident: &mut IncidentExplanation<Q>,
+        incident: &mut IncidentExplanation,
         initial_time: Option<&str>,
         endpoints: &[SlruEndpoint<'_>],
     ) -> Result<()> {
@@ -88,17 +88,18 @@ impl CounterFollowup<'_> {
 }
 
 impl TransactionMetadataAnswer {
-    /// The original cache participant may supply a statement. An observed xmin
+    /// A session whose cache overflowed is shown with what it ran then. An observed xmin
     /// holder can only supply a session and client, never its current SQL.
-    pub fn retained_explanation<N: CapturedBackend + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+    pub fn retained_explanation<N: CapturedBackend + Clone, L: ActivityLock>(
         &self,
         point: Option<&PostgresTransactionMetadata<RequestPoint<N, L>>>,
         continuation: CounterFollowup<'_>,
         mut endpoints: Vec<SlruEndpoint<'_>>,
-    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
+    ) -> Result<IncidentExplanation> {
         endpoints.retain(|endpoint| continuation.selects(self, endpoint.reference()));
         let report = report::explain(self, point, &endpoints)?;
         let mut incident = IncidentExplanation::from_messages(
+            DerivedClaimKind::Observed,
             report.summary.into_message(),
             report.investigation.into_message(),
             report.verify.into_message(),
@@ -124,7 +125,9 @@ impl TransactionMetadataAnswer {
                 && actor.key.request.is_some()
                 && report.observed_overflows.contains(&actor.key.session)
             {
-                incident.candidates.push(DerivedIncidentQuery::from_qualified_request(&cache.actor, reference.clone()));
+                let (role, at) = ([Role::Contributor], &point.observed_at);
+                let overflowed = DerivedParticipant::from_activity(&cache.actor, role, at, None, reference.clone());
+                incident.participants.add(overflowed)?;
             }
         }
         for observed in &report.observed_xmin_sources {
@@ -134,25 +137,17 @@ impl TransactionMetadataAnswer {
                 .client
                 .as_ref()
                 .filter(|client| client.application.is_some() || client.user.is_some() || client.host.is_some());
-            incident.candidates.push(DerivedIncidentQuery {
-                causal_role: None,
-                identity: Some(DerivedQueryIdentity::Activity {
-                    actor: ActivityKey { session: session.clone(), request: None, transaction: None },
-                    statement: None,
-                }),
-                sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                caller: client.map(|client| DerivedCaller::from_client(client.clone(), reference.clone())),
-                evidence: vec![reference.clone()],
-            });
-        }
-        if incident.candidates.iter().any(|candidate| !candidate.is_valid()) {
-            return Err(locate_error!(invalid()));
+            let actor = ActivityKey { session: session.clone(), request: None, transaction: None };
+            let when = DerivedWhen::look(&point.observed_at);
+            let retains = DerivedParticipant::new(Some(DerivedActor::Activity(actor)), when, [Role::Contributor])
+                .reported_by(client.cloned(), reference.clone());
+            incident.participants.add(retains)?;
         }
         Ok(incident)
     }
 }
 
-fn record<Q>(incident: &mut IncidentExplanation<Q>, reference: &DiagnosticEvidenceRef) {
+fn record(incident: &mut IncidentExplanation, reference: &DiagnosticEvidenceRef) {
     if !incident.context_evidence.iter().any(|row| row.reference.as_ref() == Some(reference)) {
         incident.context_evidence.push(IncidentHistoryEvidence {
             label: message!("view.transaction_metadata.slru.evidence").into(),

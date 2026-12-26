@@ -11,6 +11,7 @@ pub struct IndexWriteCost {
     table: String,
     period: CounterPeriod,
     observation: WriteCostObservation,
+    /// Absent where the sentence can't say "a day" either.
     daily: Option<f64>,
 }
 
@@ -45,12 +46,7 @@ impl IndexWriteCost {
         } else {
             WriteCostObservation::Writes { total: writes, days, measured_per_day }
         };
-        Some(Self {
-            table: format!("{schema}.{table}"),
-            period,
-            observation,
-            daily: super::table_writes_per_day(writes, days),
-        })
+        Some(Self { table: format!("{schema}.{table}"), period, observation, daily: reading.per_day(writes) })
     }
 
     /// The displayed period and the numeric projection use the same counters.
@@ -90,3 +86,6 @@ impl IndexWriteCost {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

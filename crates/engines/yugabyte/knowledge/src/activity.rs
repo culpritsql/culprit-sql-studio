@@ -1,20 +1,40 @@
 //! Native YSQL activity layouts for held local reads and bounded live observations.
 
 pub mod local;
-use crate::family::activity::{self, ActivityRow};
-use culprit_model::{ClientName, Counter, ErrorDetail, Result, message, plan::ActivityClient};
+use crate::family::{
+    activity::{self, ActivityRow, LockWaits, UserNames, ViewColumns},
+    session_text::TextColumns,
+    statement_texts::sessions_name_statements,
+};
+use culprit_model::{
+    ClientName, Counter, ErrorDetail, Result, message,
+    plan::{ActivityClient, PayloadUnavailable},
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow};
 use std::future::Future;
 
 const LIVE_ROWS: usize = 1_000;
 const BACKENDS: &str = "'client backend','yb-conn-mgr worker connection'";
+/// A session that waits for the row of another transaction shows `RPCWait: TableWrite` here, like any other write.
+/// Only `yb_lock_status` and the session history know better.
+const LOCK_WAITS: LockWaits = LockWaits::Hidden;
+/// The view looks for the user of each session in the catalog, which other servers can have. Medians of 15 polls on
+/// YugabyteDB 2026.1.2 with one server, in milliseconds:
+///
+/// | sessions, users | name from the view | looked up by number |
+/// |---|---|---|
+/// | 143, 2 | 51 | 2.8 |
+/// | 283, 22 | 127 to 233 | 7.7 |
+const COLUMNS: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::LookedUp };
 
-pub fn selected_query(limit: usize) -> String {
-    activity::query_layout(false, BACKENDS, ",a.yb_backend_xid::text AS transaction_id", limit)
+/// `compatibility` is the release of PostgreSQL that the server is built on.
+pub fn selected_query(compatibility: u32, limit: usize) -> String {
+    let columns = ViewColumns { query_id: sessions_name_statements(compatibility), ..COLUMNS };
+    activity::query_layout(columns, BACKENDS, ",a.yb_backend_xid::text AS transaction_id", LOCK_WAITS, limit)
 }
 
 pub fn target_query(pid: u32) -> String {
-    activity::target_query(false, pid, "'client backend'", "")
+    activity::target_query(COLUMNS, pid, "'client backend'", "")
 }
 
 /// Guarded local backend signal. Bound `$1::text[]` carries `[backend_start, node]` for Terminate
@@ -44,6 +64,11 @@ pub fn signal_backend_sql(action: culprit_model::SessionAction, database_oid: u3
 pub fn node_id(value: &str) -> Option<String> {
     let value = value.replace('-', "").to_ascii_lowercase();
     (value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())).then_some(value)
+}
+
+/// A process is only known by its node, because every node counts its own.
+pub(crate) fn session_id(node: &str, process: impl std::fmt::Display) -> String {
+    format!("{node}/{process}")
 }
 
 fn relation(cluster: bool) -> &'static str {
@@ -81,21 +106,28 @@ where
     Ok(LiveLayout { cluster, node: flag("node")?, transaction: flag("transaction_id")? })
 }
 
+const LIVE_STATEMENT: TextColumns =
+    TextColumns { text: "live_query", bytes: "live_query_bytes", cut: "live_query_cut" };
+
+fn max_statement_bytes() -> usize {
+    CollectionBudget::default().max_sql_bytes as usize
+}
+
 fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
     let relation = relation(layout.cluster);
     let node = if layout.cluster && layout.node { "a.server_uuid::text" } else { "NULL::text" };
     let transaction = if layout.transaction { "a.yb_backend_xid::text" } else { "NULL::text" };
-    let max_sql_bytes = CollectionBudget::default().max_sql_bytes;
     let extras = format!(
         ",{node} AS node,{transaction} AS transaction_id,a.state AS live_state,
-        a.client_addr::text AS live_host,
-        CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS live_query"
+        a.client_addr::text AS live_host,{}{}",
+        LIVE_STATEMENT.select("true", max_statement_bytes()),
+        activity::counted_columns()
     );
-    let selection = format!(
-        "SELECT * FROM {relation} WHERE datid={database_oid} AND backend_type IN ({BACKENDS})
+    let sessions = format!(
+        "{relation} WHERE datid={database_oid} AND backend_type IN ({BACKENDS})
          AND COALESCE(application_name,'') <> 'culprit'"
     );
-    activity::metadata_query(false, &extras, &selection, LIVE_ROWS + 1, "")
+    activity::metadata_query(COLUMNS, &extras, &activity::most_useful_first(&sessions, LOCK_WAITS), LIVE_ROWS + 1, "")
 }
 
 /// Presentation fields remain available when a visible backend has no qualified request generation.
@@ -111,14 +143,15 @@ pub struct LiveRow {
     pub waiting_on_lock: bool,
     pub elapsed_ms: Option<f64>,
     pub transaction_ms: Option<f64>,
-    pub statement: Option<String>,
+    pub statement: std::result::Result<String, PayloadUnavailable>,
     pub actor: Option<ActivityRow>,
 }
 
 pub struct LiveActivity {
     pub at: String,
     pub rows: Vec<LiveRow>,
-    pub limited: bool,
+    /// How many sessions the server had. `rows` can have fewer.
+    pub native_rows: u32,
 }
 
 pub async fn acquire_live<R, F>(
@@ -133,7 +166,11 @@ where
 {
     let sql = live_query(database_oid, &layout);
     let read =
-        activity::acquire(&database_oid.to_string(), LIVE_ROWS, |cap| query(sql, cap)).await.map_err(|error| {
+        activity::acquire(&database_oid.to_string(), culprit_yugabyte_portable::PROFILE.grammar(), LIVE_ROWS, |cap| {
+            query(sql, cap)
+        })
+        .await
+        .map_err(|error| {
             if error.detail == Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)) {
                 error.with_message(message!("provider.yugabyte.error.malformed_session"))
             } else {
@@ -153,7 +190,8 @@ where
             };
             let milliseconds =
                 |alias| field(alias).and_then(|value| Counter::parse(value).ok()).map(|value| value.get() as f64);
-            LiveRow {
+            let text = LIVE_STATEMENT.read(&row, max_statement_bytes())?;
+            Ok(LiveRow {
                 pid: field("pid").unwrap_or_default().into(),
                 node: if layout.cluster {
                     layout.node.then(|| field("node").and_then(node_id)).flatten()
@@ -177,12 +215,12 @@ where
                     == culprit_model::waits::WaitClass::Lock,
                 elapsed_ms: (state == Some("active")).then(|| milliseconds("elapsed_ms")).flatten(),
                 transaction_ms: milliseconds("transaction_ms"),
-                statement: field("live_query").filter(|sql| *sql != "<insufficient privilege>").map(str::to_owned),
+                statement: text.map_or(Err(PayloadUnavailable::Missing), |text| text.shown()),
                 actor,
-            }
+            })
         })
-        .collect();
-    Ok(LiveActivity { at: read.observed_at, rows, limited: read.limited })
+        .collect::<Result<_>>()?;
+    Ok(LiveActivity { at: read.observed_at, rows, native_rows: read.native_rows })
 }
 
 /// Only the native type/event establishes a category. A missing event is unknown, not measured CPU time.
@@ -268,7 +306,6 @@ mod tests {
                 "wait_event_type" => Some(Some("Lock")),
                 "wait_event" => Some(Some("tuple")),
                 "elapsed_ms" => Some(Some("20")),
-                "live_query" => Some(None),
                 _ => None,
             }
         }
@@ -313,7 +350,7 @@ mod tests {
             }))
             .unwrap();
             assert_eq!(live.at, culprit_model::time::canonical_time(AT).unwrap());
-            assert!(!live.limited);
+            assert_eq!(live.native_rows, 2);
             let [qualified, hidden] = live.rows.as_slice() else { panic!("both rows stay visible") };
             assert_eq!(qualified.node.as_deref(), Some(NODE));
             assert_eq!(qualified.elapsed_ms, Some(20.0));
@@ -322,7 +359,7 @@ mod tests {
             assert_eq!(&target.key.session.generation, START);
             assert!(target.session_database);
             assert_eq!(target.key.request.as_ref().unwrap().generation, AT);
-            assert!(qualified.statement.is_none());
+            assert_eq!(qualified.statement, Err(PayloadUnavailable::Missing));
             assert!(hidden.actor.is_none());
         }
         let layout = LiveLayout { cluster: false, node: false, transaction: false };
@@ -330,6 +367,20 @@ mod tests {
             std::future::ready(Err(CollectionStop::Cancelled.error()))
         }));
         assert_eq!(CollectionStop::from_error(&failed.err().unwrap()), CollectionStop::Cancelled);
+    }
+
+    #[test]
+    fn both_polls_keep_the_most_useful_sessions_and_count_no_waiter_that_they_cannot_see() {
+        let live = |cluster| live_query(42, &LiveLayout { cluster, node: cluster, transaction: true });
+        for sql in [selected_query(150_012, 501), live(false), live(true)] {
+            assert!(sql.contains("count(*) OVER () AS rows_in_scope,NULL::bigint AS waiting_rows FROM"), "{sql}");
+            assert!(sql.find("ORDER BY").unwrap() < sql.find(" LIMIT ").unwrap(), "{sql}");
+            assert!(sql.contains(",a.rows_in_scope::text AS rows_in_scope,a.waiting_rows::text AS waiting_rows"));
+            assert!(
+                sql.contains("pg_get_userbyid") && !sql.contains("a.usename"),
+                "nobody goes through the users: {sql}"
+            );
+        }
     }
 
     #[test]

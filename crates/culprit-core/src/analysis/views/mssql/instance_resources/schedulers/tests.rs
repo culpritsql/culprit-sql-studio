@@ -79,13 +79,16 @@ fn source(rows: u32) -> CollectionDescription {
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:01Z".into(),
             records: rows,
-            sources: vec![StateSourceCoverage::collected(crate::source_id::SCHEDULERS.into(), rows)],
+            sources: vec![StateSourceCoverage::collected(
+                culprit_mssql::read_sources::resources::SCHEDULERS.id.into(),
+                rows,
+            )],
         }),
     }
 }
 
 fn observation(sample: NativeCounterSet) -> crate::Observation {
-    crate::Observation::from_counters(crate::source_id::SCHEDULERS, sample).unwrap()
+    crate::Observation::from_counters(culprit_mssql::read_sources::resources::SCHEDULERS.id, sample).unwrap()
 }
 
 fn explain(source: &CollectionDescription, rows: &[crate::Observation], complete: bool) -> Result<SchedulerReport> {
@@ -146,9 +149,10 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_a_shared_sca
         native: crate::waits::PressureNative { resource_counters: Some(vec![sample(0)]), ..Default::default() },
         ..Default::default()
     });
-    snapshot.sources.retain(|source| source.source != crate::source_id::SCHEDULERS);
+    snapshot.sources.retain(|source| source.source != culprit_mssql::read_sources::resources::SCHEDULERS.id);
     snapshot.sources.push(SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::SCHEDULERS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::SCHEDULERS.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

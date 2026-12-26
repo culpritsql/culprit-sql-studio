@@ -6,7 +6,7 @@ use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::parti
 use culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::{context_from_owner, replies, row};
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
-    request_work::workers::{NativeWorkerStarvationPoint, WorkerReadScope},
+    request_work::workers::{WorkerReadScope, WorkerStarvationRead},
     source_read::SharedResourceReadScope,
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, LocalResourceReadScope, source_read::SharedReadAuthority};
@@ -21,13 +21,13 @@ fn answering(server: Server) -> ScriptedSession {
     let native = row(server.edition());
     server.answering(vec![
         (&["@targets.nodes("], vec![participant(0, &native)]),
-        (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT value FROM dbo.orders WHERE id=42")]),
+        (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
         (&["sys.dm_os_workers"], vec![server.reports(&native)]),
     ])
 }
 
 pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
-    let sources = |point: &NativeWorkerStarvationPoint| vec![point.coverage().source];
+    let sources = |read: &WorkerStarvationRead| vec![read.coverage().source];
     let mut captures = Vec::new();
     for shared in [false, true] {
         captures.push(capture(read, scope(server.edition(), shared, true).await, answering(server), sources).await);
@@ -75,15 +75,31 @@ async fn azure_answers_with_version_12_and_an_installed_server_needs_13() {
         let reader = ActivityReader::new(answering(server), options, HOST.into(), PORT);
         let mut source = WorkerReader::new(reader, WorkerReadScope::Local(expected));
         let observed = source.observe().await;
-        let asked = source.0.session().sent.iter().any(|statement| statement.contains("sys.dm_os_workers"));
+        let asked = source.capture.session().sent.iter().any(|statement| statement.contains("sys.dm_os_workers"));
         assert_eq!(asked, admitted, "{server:?}");
         match observed {
-            Ok(point) => assert_eq!(point.tasks.len(), 1),
+            Ok(read) => assert_eq!(read.point.tasks.len(), 1),
             Err(error) => {
                 assert!(!admitted && error.code == culprit_model::ErrorCode::Unsupported, "{server:?}: {error:?}")
             }
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn an_activity_read_that_stops_says_whether_it_had_its_rows() {
+    let budget = bounded_budget(&CollectionBudget::upper_limits());
+    for (failing, step, page) in [(0, ReadStep::Page, Some(1)), (10, ReadStep::Recheck, None)] {
+        let mut native = replies(3);
+        native[failing] = Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut));
+        let io = FakeRead::new(native).with_generation(1);
+        let mut source = with_io(io, scope(3, false, true).await, &budget, "fixture.invalid".into(), 1433);
+        assert_eq!(source.observe().await.is_ok(), failing > 0);
+        assert!(failing == 0 || source.verify().await.is_err());
+        let _ = source.close().await;
+        let read = source.stopped_read().unwrap();
+        assert_eq!((read.step, read.page), (Some(step), page), "{failing}");
     }
 }
 
@@ -99,7 +115,7 @@ async fn one_setup_is_inside_fourteen_and_a_tighter_caller_cannot_spend_it_on_fi
         let io = FakeRead::new(replies(3)).with_generation(1).with_query_limit(reader);
         let expected = scope(3, false, true).await;
         let mut source = with_io(io, expected, &budget, "fixture.invalid".into(), 1433);
-        let point = source.observe().await.unwrap();
+        let point = source.observe().await.unwrap().point;
         assert_eq!(source.query_count(), 10);
         assert_eq!(point.tasks.len(), 1);
         assert_eq!(point.requests.len(), 1);
@@ -130,7 +146,7 @@ async fn shared_question_retains_the_native_member_and_readonly_database_executi
         }
         let io = FakeRead::new(native).with_generation(1);
         let mut source = with_io(io, expected, &budget, "fixture.invalid".into(), 1433);
-        let point = source.observe().await.unwrap();
+        let point = source.observe().await.unwrap().point;
         assert_eq!(matches!(point.context.target, CollectionTarget::Shared(_)), shared);
         assert_eq!(point.context.database_writable, if shared { None } else { Some(false) });
         assert!(source.verify().await.unwrap());
@@ -186,7 +202,7 @@ async fn capped_native_rosters_stay_partial_and_azure_counts_include_the_same_fi
     let expected = scope(3, false, true).await;
     let mut source =
         with_io(FakeRead::new(native).with_generation(1), expected, &budget, "fixture.invalid".into(), 1433);
-    let point = source.observe().await.unwrap();
+    let point = source.observe().await.unwrap().point;
     assert!(point.tasks_limited);
     assert_eq!(point.tasks.len(), 1);
     assert!(source.verify().await.unwrap());

@@ -6,6 +6,7 @@ use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset};
 use crate::{DerivedChange, DerivedFinding};
 use culprit_model::Counter;
 use culprit_model::SourceContinuity;
+use culprit_model::cause::{CauseId, CauseIdentity, CauseSubject, SubjectId};
 use culprit_model::events::{EventKind, EventSource};
 use culprit_model::{
     Severity,
@@ -44,14 +45,19 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
         input: incident.revision_reference.capture_ref(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     let check = culprit_model::CheckId::parse("fixture").unwrap();
+    let subject = SubjectId::of("fixture", &CauseSubject::Database).unwrap();
     let finding = DerivedFinding {
         advice_engine: None,
         analysis_id: incident.analysis_id.clone(),
         database: incident.database.clone(),
         display: incident.display.clone(),
+        identity: CauseIdentity { id: CauseId::of(&subject, "fixture:derived").unwrap(), subject },
         finding: Finding {
             base: culprit_model::finding::Finding {
                 id: culprit_model::FindingId::new(&check, "derived").unwrap(),
@@ -76,8 +82,8 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
             },
         },
         inputs: vec![incident.revision_reference.clone()],
-        query: None,
-        cause: None,
+        unlinked_inputs: None,
+        case: incident.case.clone(),
         guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
     };
     let change = DerivedChange {
@@ -266,7 +272,9 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         crate::Observation::from_counters("forged-portable-source", perf_set.clone()).is_err(),
         "instance sys.dm_os_performance_counters sample must not fall through as Portable"
     );
-    let valid_perf = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, perf_set).unwrap();
+    let valid_perf =
+        crate::Observation::from_counters(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id, perf_set)
+            .unwrap();
 
     let clerks_set = NativeCounterSet {
         identity: NativeIdentity::new("MEMORYCLERK_SQLBUFFERPOOL")
@@ -285,10 +293,16 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         properties: Default::default(),
     };
     assert!(
-        crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, clerks_set.clone()).is_err(),
+        crate::Observation::from_counters(
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+            clerks_set.clone()
+        )
+        .is_err(),
         "non-performance-counter identity must not claim performance-counters source"
     );
-    let valid_clerks = crate::Observation::from_counters(crate::source_id::MEMORY_CLERKS, clerks_set).unwrap();
+    let valid_clerks =
+        crate::Observation::from_counters(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id, clerks_set)
+            .unwrap();
 
     let space_obs = crate::Observation::sample(
         crate::source_id::LOG_CAPACITY,
@@ -352,6 +366,8 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         // Page-server reads must be rejected on non-MSSQL query history.
         let mut history: QueryHistoryDescription = serde_json::from_value(serde_json::json!({
             "interval": { "native_id": "period-1", "from": "2026-01-02T03:00:00Z", "until": "2026-01-02T04:00:00Z" },
+            "recording": { "kind": "throughout" },
+            "query_ids": { "kind": "in-target" },
             "population_binding": { "kind": "unknown" },
             "waits": null,
             "dimensions": {},
@@ -384,6 +400,7 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
             },
             executions: Counter::new(1),
             metrics: vec![],
+            is_forced: None,
             first_execution_at: None,
             last_execution_at: None,
             page_server_reads: Some(Box::new(PageServerReadStatistics {

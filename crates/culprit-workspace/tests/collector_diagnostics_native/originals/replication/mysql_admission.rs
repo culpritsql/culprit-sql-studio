@@ -6,6 +6,7 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_mysql_knowledge::operational_history::OperationalChange;
+use culprit_mysql_knowledge::own_histories::MysqlChange;
 use culprit_protocol::SourcePartition;
 
 fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
@@ -54,12 +55,12 @@ async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_
     let mut history = sealed_history::SealedHistory::new().await;
     let frames = [
         status(0, 9, Some(100), "server-a"),
-        status(2, 11, Some(102), "server-a"),
-        status(4, 11, Some(104), "server-a"),
-        status(6, 15, Some(0), "server-a"),
-        status(8, 18, None, "server-a"),
-        status(10, 20, Some(100), "server-b"),
-        status(12, 21, Some(102), "server-c"),
+        status(2, 19, Some(102), "server-a"),
+        status(4, 28, Some(104), "server-a"),
+        status(6, 40, Some(0), "server-a"),
+        status(8, 60, None, "server-a"),
+        status(10, 80, Some(100), "server-b"),
+        status(12, 99, Some(102), "server-c"),
     ];
     let mut previous = None;
     for (i, frame) in frames.into_iter().enumerate() {
@@ -67,12 +68,13 @@ async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_
         let revisions = history.analyze_and_replay(&capture).await;
         if i == 1 {
             let [revision] = revisions.as_slice() else { panic!("expected one refusal interval") };
-            let Some(CounterIncidentInterval::MysqlOperational(OperationalChange::ConnectionRefusals(interval))) =
-                revision.episode.signal.counter_interval()
+            let Some(CounterIncidentInterval::Mysql(MysqlChange::Operational(OperationalChange::ConnectionRefusals(
+                interval,
+            )))) = revision.episode.signal.counter_interval()
             else {
                 panic!("refusal evidence")
             };
-            assert_eq!(interval.increase(), Some(2));
+            assert_eq!(interval.increase(), Some(10));
             assert_eq!(Some(&interval.before.reference.capture), previous.as_ref());
             assert_eq!(interval.after.reference.capture, capture);
             assert!(revision.inputs.contains(&interval.seconds_since_flush.reference));

@@ -1,5 +1,7 @@
 //! Assemble a portable scan and the native sample from one held read-only file session.
 mod pragmas;
+#[cfg(test)]
+mod tests;
 mod triggers;
 
 use culprit_model::catalog::options;
@@ -7,7 +9,8 @@ use pragmas::FilePragmas;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_model::{
-    Capability, Counter, Coverage, DatabaseIdentity, DatabaseLocation, Error, Result, ServerInfo, UtcInstant,
+    Capability, Counter, Coverage, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, Result, ServerInfo,
+    UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, TableStat},
     i18n::Message,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
@@ -17,14 +20,19 @@ use culprit_model::{
 use crate::{
     ID,
     catalog::{self, ColumnRow, ForeignKeyRow, IndexOrigin, IndexRow, ObjectKind, SchemaRow, optional, value},
+    evidence::SqliteFact,
     file::{self, CLOCK_SQL, DBSTAT, FilePragma},
+    foreign_keys::{self, BrokenForeignKeys},
     invalid,
     reads::{CATALOG_SOURCE, SIZES_SOURCE, STAT_SOURCE, STATISTICS_SOURCE},
     session::{NativeRow, Session},
 };
 
 pub trait ScanSession: Session {
-    fn read_whole_file(&mut self, sql: &str, budget_ms: u32) -> std::result::Result<Vec<NativeRow>, Message>;
+    /// How long all reads of the whole file may take together. A rollback journal makes writers wait for them.
+    fn allow_whole_file(&mut self, budget_ms: u32);
+    /// Read in what is left of that time. [`ErrorCode::Timeout`] says that it ran out.
+    fn read_whole_file(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>>;
     fn wal_bytes(&self) -> Result<Counter>;
 }
 
@@ -32,6 +40,7 @@ pub trait ScanSession: Session {
 pub struct SqliteAcquisition {
     base: SnapshotBase,
     wal: Option<file::SqliteFileHealth>,
+    broken_keys: Option<BrokenForeignKeys>,
 }
 
 impl SqliteAcquisition {
@@ -39,8 +48,10 @@ impl SqliteAcquisition {
         &self.base
     }
 
-    pub fn into_parts(self) -> (SnapshotBase, Option<file::SqliteFileHealth>) {
-        (self.base, self.wal)
+    pub fn into_parts(self) -> (SnapshotBase, Vec<SqliteFact>) {
+        let wal = self.wal.map(|health| SqliteFact::FileHealth(Box::new(health)));
+        let broken_keys = self.broken_keys.map(|keys| SqliteFact::BrokenForeignKeys(Box::new(keys)));
+        (self.base, wal.into_iter().chain(broken_keys).collect())
     }
 
     pub fn with_requested_coverage(mut self, options: &SnapshotOptions, engine_label: &str) -> Result<Self> {
@@ -112,8 +123,12 @@ pub fn acquire(
     let table_count = objects.iter().filter(|row| row.kind == ObjectKind::Table).count();
     coverage.completed(&CATALOG_SOURCE, table_count);
     let measurements = FilePragmas::read(session, FilePragma::ALL);
-    let (sizes, measured_rows, whole) = match measurements.whole_file_budget(session).and_then(|budget| {
-        let rows = session.read_whole_file(DBSTAT, budget)?;
+    let allowed = measurements.read_budget();
+    if let Ok(budget) = allowed {
+        session.allow_whole_file(budget);
+    }
+    let (sizes, measured_rows, whole) = match measurements.whole_file_budget(session).and_then(|_| {
+        let rows = session.read_whole_file(DBSTAT, &[]).map_err(|error| whole_file_stopped(&error))?;
         object_sizes(&objects, &rows).map_err(|error| {
             culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())
         })
@@ -195,7 +210,7 @@ pub fn acquire(
             Err(error) => return Err(error),
         };
         let has_pk = table_columns.iter().any(|column| column.primary_key_position > 0);
-        let mut index_bytes = 0.0;
+        let own_indexes = indexes.len();
         if !row.virtual_table {
             let table_indexes = catalog::indexes(session, name)?;
             let mut local_index_counts = HashMap::<String, usize>::new();
@@ -212,13 +227,12 @@ pub fn acquire(
                 projected.has_statistics = unique_index
                     .then(|| analyzed_indexes.as_ref().map(|names| names.contains(&folded_index)))
                     .flatten();
-                index_bytes += projected.size_bytes.unwrap_or_default();
                 indexes.push(projected);
             }
         }
         let table_rows = unique_table.then(|| rows.get(&folded_table).copied()).flatten();
         let table_bytes = (unique_table && unique_object).then(|| sizes.get(&folded_table).copied()).flatten();
-        tables.push(table(row, table_rows, table_bytes, index_bytes, has_pk));
+        tables.push(table(row, table_rows, table_bytes, size_of(&indexes[own_indexes..]), has_pk));
         for column in table_columns.iter().filter(|column| column.hidden != 1).cloned() {
             columns.push(project_column(column)?);
         }
@@ -234,6 +248,8 @@ pub fn acquire(
 
     let server = server_info(session, database.clone(), &measurements);
     let (settings, wal) = measurements.project(session, &mut coverage);
+    // Last, so that a limit it reaches costs the scan nothing else.
+    let broken_keys = foreign_keys::read(session, allowed, &keys, &mut coverage);
     let identity = match identity {
         Some(mut selected) => {
             selected.database = database;
@@ -274,7 +290,21 @@ pub fn acquire(
         },
         coverage,
     )?;
-    Ok(SqliteAcquisition { base, wal })
+    Ok(SqliteAcquisition { base, wal, broken_keys })
+}
+
+/// Why a read of the whole file has no result.
+pub fn whole_file_stopped(error: &Error) -> Message {
+    if error.code == ErrorCode::Timeout {
+        culprit_model::message!("provider.sqlite.sizes.reading_interrupted")
+    } else {
+        culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())
+    }
+}
+
+/// What a foreign key is called, which SQLite only gives a number in its table.
+pub(crate) fn foreign_key_name(table: &str, id: u32) -> String {
+    format!("{table}_fk_{id}")
 }
 
 type ObjectMeasurements = (HashMap<String, f64>, HashMap<String, f64>);
@@ -401,16 +431,27 @@ pub fn record_capabilities(coverage: &mut Coverage, stat1: bool, rows: std::resu
     coverage.lacking(Capability::Sessions, culprit_model::message!("provider.sqlite.capability.no_sessions"), None);
 }
 
-pub(crate) fn table(t: &SchemaRow, rows: Option<f64>, data: Option<f64>, index_bytes: f64, has_pk: bool) -> TableStat {
+/// What a table's indexes take together, when each of them was measured. A clustered key is the table itself.
+fn size_of(indexes: &[IndexStat]) -> Option<f64> {
+    indexes.iter().filter(|index| !index.is_clustered).map(|index| index.size_bytes).sum()
+}
+
+pub(crate) fn table(
+    t: &SchemaRow,
+    rows: Option<f64>,
+    data: Option<f64>,
+    index_bytes: Option<f64>,
+    has_pk: bool,
+) -> TableStat {
     TableStat {
         schema: "main".into(),
         name: t.name.clone(),
         kind: Some(if t.virtual_table { "virtual" } else { "table" }.into()),
         definition: t.definition.clone(),
         rows,
-        total_bytes: data.map(|d| d + index_bytes),
+        total_bytes: data.zip(index_bytes).map(|(data, indexes)| data + indexes),
         data_bytes: data,
-        index_bytes: data.map(|_| index_bytes),
+        index_bytes: data.and(index_bytes),
         has_primary_key: has_pk,
         is_heap: None,
         // SQLite keeps no activity counters for a table: unknown, never zero.
@@ -516,6 +557,7 @@ pub(crate) fn project_index(
         last_read: None,
         definition: sql,
         created_at_latest: None,
+        unread_days: None,
         partition_of: None,
         opclasses,
         counters_since: None,
@@ -658,7 +700,7 @@ pub(crate) fn project_foreign_key(
         _ => None,
     };
     ForeignKey {
-        name: format!("{table}_fk_{id}"),
+        name: foreign_key_name(table, id),
         schema: "main".into(),
         table: table.into(),
         columns: rows.iter().map(|row| row.column.clone()).collect(),

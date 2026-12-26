@@ -14,6 +14,7 @@ import {
   stepShare,
 } from "@culpritsql/plan-viewer";
 import { PlanView } from "../components/PlanView";
+import { WhoIsResponsible } from "../components/WhoIsResponsible";
 import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { Finding } from "../gen/Finding";
 import type { Plan } from "../gen/Plan";
@@ -108,6 +109,8 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
         <Summary text={finding.summary} />
 
         {finding.metrics.length > 0 && <FindingMetrics metrics={finding.metrics} />}
+
+        <WhoIsResponsible answer={finding.facts?.case} />
 
         <SignalEvidence report={report} finding={finding} />
 

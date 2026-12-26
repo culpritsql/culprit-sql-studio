@@ -4,15 +4,16 @@ use super::{
     TransactionMetadataAnswer, cache, digest, slru,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::PostgresDiagnosticSignal;
 use crate::telemetry::{
     ActivityObservation, ActivityWait, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow,
     DiagnosticCheckpoint, DiagnosticSignal, ExportedRecord, PostgresTransactionMetadata, SnapshotDataset,
     StateSnapshotDescription, observe_diagnostic_activity,
 };
+use crate::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_model::MeasurementScope;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+    CaptureIdentity, CaptureRevision, Counter, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    StateSourceCoverage,
 };
 use culprit_postgres_knowledge::{
     retention::{RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
@@ -103,6 +104,7 @@ fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected("postgres-activity".into(), 1),
         }),
@@ -187,6 +189,18 @@ pub(super) fn point(
     let (row, reference) = exported(&source, row, sequence);
     (source, row, reference)
 }
+/// The server doesn't say how long this wait lasts. So an incident begins when the second poll in a row shows it.
+fn seen_by_the_poll_before(at: &str) -> DiagnosticCheckpoint {
+    let (source, actor) = parent(at);
+    let (_, reference) = exported(&source, actor.clone().into(), 90);
+    let rows = [DiagnosticActivityRow { reference: &reference, observation: &actor }];
+    let capture = reference.capture_ref();
+    let update = observe_diagnostic_activity(&source, &capture, &rows, None, &ActivityPolicy::default(), at).unwrap();
+    let waits =
+        |episode: &DiagnosticEpisode| matches!(episode.signal, DiagnosticSignal::Engine(EngineSignal::Postgres(_)));
+    assert!(!update.checkpoint.episodes.iter().any(waits));
+    update.checkpoint
+}
 pub(super) fn trial() -> Trial {
     trial_with_end(BlockingRequestState::SameStatement)
 }
@@ -197,7 +211,7 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         &source,
         &reference.capture_ref(),
         &[DiagnosticActivityRow { reference: &reference, observation: &actor }],
-        None,
+        Some(&seen_by_the_poll_before("2020-01-01T11:59:45Z")),
         &ActivityPolicy::default(),
         "2020-01-01T12:00:01Z",
     )
@@ -209,7 +223,9 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         .position(|episode| {
             matches!(
                 episode.signal,
-                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                DiagnosticSignal::Engine(EngineSignal::Postgres(
+                    PostgresDiagnosticSignal::TransactionMetadataWait { .. }
+                ))
             )
         })
         .unwrap();
@@ -280,7 +296,9 @@ pub(super) fn recorded(
         .find(|episode| {
             matches!(
                 episode.signal,
-                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+                DiagnosticSignal::Engine(EngineSignal::Postgres(
+                    PostgresDiagnosticSignal::TransactionMetadataWait { .. }
+                ))
             )
         })
         .unwrap()
@@ -326,7 +344,11 @@ pub(super) fn continuation(
     .unwrap()
     .unwrap()
 }
-pub(super) fn recover(episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode {
+/// One poll without the wait says nothing, so the polls before it saw nobody wait for a quarter of an hour either.
+pub(super) fn recover_after_quiet_minutes(trial: &Trial, episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode {
+    let mut watch = trial.checkpoint.watch.clone().unwrap();
+    watch.reached.polls += 16;
+    watch.reached.covered_ms = Counter::new(watch.reached.covered_ms.get() + 16 * 60_000);
     let (mut source, _) = parent(at);
     let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
         panic!()
@@ -338,11 +360,14 @@ pub(super) fn recover(episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
+        watch: Some(watch),
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![episode.clone()],
     };
     let input = DiagnosticCaptureRef {
         capture: capture(8),
-        manifest_sha256: digest(b"complete native empty activity manifest"),
+        manifest_sha256: digest(b"complete native empty activity manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let update =

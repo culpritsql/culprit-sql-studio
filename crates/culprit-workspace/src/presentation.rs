@@ -16,13 +16,13 @@ pub mod query_history;
 pub mod records;
 pub mod sections;
 pub mod statement;
-pub mod text;
+pub use culprit_check_kit::presentation::text;
 pub mod waits;
 
 /// An opaque reference to a qualified original. The serialized identity stays private.
 pub fn reference(identity: impl serde::Serialize) -> culprit_model::error::Result<String> {
-    serde_json::to_vec(&identity)
-        .map(|bytes| culprit_model::plan::digest(&bytes))
+    culprit_model::Digest::json(&identity)
+        .map(culprit_model::Digest::into_string)
         .map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())
         .inspect_err(|_| crate::RequestOperation::presentation_failed())
 }

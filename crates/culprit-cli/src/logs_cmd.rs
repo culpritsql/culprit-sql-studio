@@ -10,7 +10,6 @@ use culprit_model::{
     t,
 };
 use culprit_workspace::NativeLogFormat;
-use culprit_workspace::native_logs::formats::INPUTS;
 use culprit_workspace::presentation::native;
 use std::path::PathBuf;
 
@@ -33,7 +32,7 @@ pub(crate) struct LogsArgs {
 }
 
 fn input_formats() -> impl TypedValueParser<Value = NativeLogFormat> {
-    crate::arguments::choices(INPUTS.iter().map(|input| (input.name, input.format)))
+    crate::arguments::choices(NativeLogFormat::all().map(|format| (format.option(), format)))
 }
 
 impl LogsArgs {
@@ -96,14 +95,14 @@ mod tests {
     fn native_layout_must_be_explicit_and_does_not_conflict_with_global_output_format() {
         assert!(Command::try_parse_from(["logs", "input.json"]).is_err());
         for (name, expected) in [
-            ("json", NativeLogFormat::PostgresJson),
-            ("csv13", NativeLogFormat::PostgresCsv13),
-            ("csv", NativeLogFormat::PostgresCsv),
-            ("mssql-xe-xml", NativeLogFormat::MssqlExtendedEventsXml),
-            ("mssql-xe-xel", NativeLogFormat::MssqlExtendedEventsXel),
+            ("json", "postgres-json"),
+            ("csv13", "postgres-csv13"),
+            ("csv", "postgres-csv"),
+            ("mssql-xe-xml", "mssql-extended-events-xml"),
+            ("mssql-xe-xel", "mssql-extended-events-xel"),
         ] {
             let command = Command::try_parse_from(["logs", "not-an-identity.csv", "--input-format", name]).unwrap();
-            assert_eq!(command.args.input_format, expected);
+            assert_eq!(command.args.input_format.name(), expected);
             assert!(command.args.limits(Format::Json).is_ok());
             assert!(command.args.limits(Format::Sarif).is_err());
         }

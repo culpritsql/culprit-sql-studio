@@ -1,9 +1,10 @@
 use super::*;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest, time::SourceContinuity};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -54,11 +55,12 @@ pub(super) fn focus_at(input: &DiagnosticInput, ordinal: usize) -> ActivityWaitF
 pub(super) fn page_episode(input: &DiagnosticInput, focus: &ActivityWaitFocus) -> DiagnosticEpisode {
     DiagnosticEpisode::start(
         input.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant().original.key.clone(),
             statement_identity: focus.participant().statement_identity.clone(),
+            code: None,
             resource: focus.resource.clone(),
-        }),
+        })),
         culprit_model::UtcInstant::parse(&focus.participant().original_observed_at).unwrap(),
         focus.participant().parent.clone(),
     )
@@ -118,7 +120,7 @@ fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_fore
     .unwrap();
     let manifest_path = reservation.directory.join("manifest.json");
     let initial = files.attempt_receipt(&identity, Some(&owner)).unwrap();
-    assert_eq!(initial.manifest_sha256, Some(digest(&std::fs::read(&manifest_path).unwrap())));
+    assert_eq!(initial.manifest_sha256, Some(digest(&std::fs::read(&manifest_path).unwrap()).into()));
     assert!(writer.manifest.description.is_none());
     assert_eq!(writer.manifest.investigation_intent().unwrap(), Some(&intent));
     let mut foreign = intent.clone();
@@ -138,7 +140,10 @@ fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_fore
     files.finish(reservation).unwrap();
     drop(files);
     let files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
-    assert_eq!(files.attempt_receipt(&identity, Some(&owner)).unwrap().manifest_sha256, Some(digest(&final_bytes)));
+    assert_eq!(
+        files.attempt_receipt(&identity, Some(&owner)).unwrap().manifest_sha256,
+        Some(digest(&final_bytes).into())
+    );
     stopped.request.budget.total_timeout_ms += 1;
     assert!(stopped.request.validate().is_ok());
     std::fs::write(&manifest_path, serde_json::to_vec(&stopped).unwrap()).unwrap();
@@ -170,6 +175,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
@@ -275,7 +281,7 @@ fn queued_investigation_parent_is_authenticated_idempotent_and_preserved_across_
     let key = intent.key().unwrap();
     let mut substituted = intent.clone();
     substituted.focus.activity_participant_mut().unwrap().original.elapsed_ms =
-        Some(culprit_model::Counter::new(90_001));
+        Some(culprit_model::Counter::new(390_001));
     assert!(files.pin_investigation_parent(&substituted).is_err());
     assert!(files.investigation_parent_keys().unwrap().is_empty());
     files.pin_investigation_parent(&intent).unwrap();
@@ -401,7 +407,7 @@ fn focus_reservation_authenticates_parent_before_creating_a_native_attempt_and_r
     baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut forged = focus(&input);
-    forged.participant.original.elapsed_ms = Some(culprit_model::Counter::new(90_001));
+    forged.participant.original.elapsed_ms = Some(culprit_model::Counter::new(390_001));
     assert!(files.reserve("fixture", &request(forged)).is_err());
     assert_eq!(files.journal.status(10, None).unwrap().captures, 1);
     let reservation = files.reserve("fixture", &request(focus(&input))).unwrap();
@@ -462,10 +468,11 @@ fn attach_page_report(input: &DiagnosticInput, episode_id: &str, focus: &Activit
     let mut episode = before.clone();
     episode.analysis = DiagnosticAnalysisStatus::Partial;
     episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+    episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
         observation: input.rows[0].reference.clone(),
         blocking_contexts: vec![],
-    }));
+        after_wait: false,
+    })));
     let analyzed_at = "2026-11-14T08:03:00Z";
     let mut revision = DiagnosticRevision::between(Some(before), episode, analyzed_at).unwrap().unwrap();
     if !revision.inputs.contains(&focus.participant().parent) {
@@ -522,6 +529,7 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
         resolution: PageWaitResolution::Unavailable,
         target: None,
         index_operations: None,
+        read_once: None,
     };
     let result = ActivityWaitFocusResult {
         focus: question.clone(),
@@ -530,6 +538,7 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::SameStatement,
         wait: PageWaitRelation::OriginalObserved,
+        waiters: None,
     };
     assert!(result.accepts_observation(&page));
     let source = CollectionDescription {
@@ -647,6 +656,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
@@ -680,24 +690,28 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     let current = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut episode = current.checkpoint.as_ref().unwrap().episodes[0].clone();
     episode.revision = "2".parse().unwrap();
-    episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
-    episode.recovery = Some(DiagnosticRecoveryProof::FocusedParticipantGone {
-        capture: current.parent.clone(),
-        parent: Box::new(input.rows[0].reference.clone()),
-    });
-    let final_capture =
-        files.commit_diagnostics(current.clone(), update(&current, vec![episode], "focused-gone")).unwrap();
+    let answered = files.commit_diagnostics(current.clone(), update(&current, vec![episode], "focused-gone")).unwrap();
     assert!(!pin(&files, &focus_owner));
+    let later = baseline(&mut files, vec![], true, 20);
+    let current = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
+    let mut episode = current.checkpoint.as_ref().unwrap().episodes[0].clone();
+    episode.revision = "3".parse().unwrap();
+    episode.lifecycle = DiagnosticLifecycle::Resolved;
+    episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: current.parent.clone() });
+    let final_capture = files.commit_diagnostics(current.clone(), update(&current, vec![episode], "over")).unwrap();
     assert!(pin(&files, &format!("derived:{}", final_capture.observation_id)));
     assert!(!files.evict(&native_commit).unwrap());
-    let prepared = files.prepare_delivery(&capture.observation_id, contract.clone(), vec![]).unwrap();
-    let focus_commit =
-        stage_and_commit(&store, &owner, Some(&initial_commit.manifest().range_id), &prepared).await.unwrap();
+    let mut before = initial_commit;
+    for range in [&capture, &answered, &later] {
+        let prepared = files.prepare_delivery(&range.observation_id, contract.clone(), vec![]).unwrap();
+        before = stage_and_commit(&store, &owner, Some(&before.manifest().range_id), &prepared).await.unwrap();
+        files.mark_archived(&before).unwrap();
+    }
+    assert!(!files.evict(&native_commit).unwrap(), "the last analysis still refers to it");
     let prepared = files.prepare_delivery(&final_capture.observation_id, contract, vec![]).unwrap();
-    let final_commit =
-        stage_and_commit(&store, &owner, Some(&focus_commit.manifest().range_id), &prepared).await.unwrap();
+    let final_commit = stage_and_commit(&store, &owner, Some(&before.manifest().range_id), &prepared).await.unwrap();
     files.mark_archived(&final_commit).unwrap();
     assert!(files.evict(&native_commit).unwrap());
     assert_eq!(files.journal.debts().unwrap(), 0);

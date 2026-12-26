@@ -2,7 +2,10 @@
 use super::{pid, reader};
 use culprit_model::{GrammarProfile, Result};
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
-use culprit_postgres_knowledge::request_work::acquisition::{FocusedProgress, ProgressRead};
+use culprit_postgres_knowledge::{
+    reads::recipes::Releases,
+    request_work::acquisition::{FocusedProgress, ProgressRead},
+};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown, request_work::NativeRequestOrigin};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
@@ -15,6 +18,7 @@ pub struct ProgressReader<R = ReadSession> {
     focus: NativeRequestOrigin,
     mode: FocusedProgress,
     budget: CollectionBudget,
+    approved: Option<Releases>,
     observed: bool,
 }
 impl ProgressReader {
@@ -24,6 +28,7 @@ impl ProgressReader {
         focus: NativeRequestOrigin,
         budget: CollectionBudget,
         guard: Option<NativeProfileGuard>,
+        approved: Option<Releases>,
     ) -> Result<Self> {
         pid(&focus.as_origin().actor.session.id)?;
         let host = connector.host.clone();
@@ -33,7 +38,7 @@ impl ProgressReader {
         if let Some(guard) = guard {
             io = io.with_profile(guard);
         }
-        Ok(Self { io, host, port, grammar, focus, mode, budget, observed: false })
+        Ok(Self { io, host, port, grammar, focus, mode, budget, approved, observed: false })
     }
 }
 #[async_trait::async_trait]
@@ -48,7 +53,7 @@ impl<R: NativeRead> NativeFrozenCapture for ProgressReader<R> {
         };
         let read = reader::capture(
             &mut self.io,
-            (&self.host, self.port),
+            reader::Endpoint { host: &self.host, port: self.port, approved: self.approved },
             pid(&focus.actor.session.id)?,
             Some(focus),
             &self.budget,
@@ -68,6 +73,9 @@ impl<R: NativeRead> NativeFrozenCapture for ProgressReader<R> {
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.metrics()
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.io.stopped_read()
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
@@ -84,6 +92,7 @@ impl<R> ProgressReader<R> {
             mode,
             focus,
             budget,
+            approved: None,
             observed: false,
         }
     }

@@ -3,11 +3,14 @@
 export_bindings!(CollectionDescription,);
 
 use crate::telemetry::MetadataLockContextReceipt;
-use culprit_protocol::source_observation::SampleScope;
+use culprit_protocol::{
+    activity::AskedChain,
+    source_observation::{SampleScope, ScopeProof},
+};
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
-    DiagnosticFocus, DiagnosticScope, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
+    DiagnosticFocus, DiagnosticScope, EngineFocus, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
     SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
     StateSnapshotDescription, TS,
 };
@@ -68,6 +71,16 @@ pub struct CollectionDescription {
     pub continuity: SourceContinuity,
 }
 impl CollectionDescription {
+    /// The header of what one read saw. Nothing proves what happened between two reads, and every capture says so.
+    pub fn of_read(
+        target: CollectionTarget,
+        partition: SourcePartition,
+        source: impl Into<String>,
+        observation: SourceObservation,
+    ) -> Self {
+        Self { target, partition, source: source.into(), observation, continuity: SourceContinuity::Unverified }
+    }
+
     pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
         if self != frame.source() {
             return false;
@@ -108,8 +121,9 @@ impl CollectionDescription {
 
     pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
         match &self.observation {
+            // The others of the chain stand only in the request.
             SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
-                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) })
+                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()), chain: AskedChain::none() })
             }
             SourceObservation::Snapshot {
                 header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
@@ -120,7 +134,9 @@ impl CollectionDescription {
                 .as_deref()
                 .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),
 
-            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_diagnostic_focus(),
+            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => {
+                EngineFocus::of_answer(scope).map(DiagnosticFocus::Engine)
+            }
             _ => None,
         }
     }

@@ -243,10 +243,9 @@ mod tests {
             crate::analysis::checks::KitCheck::declaration(&super::PlanRegressionCheck),
             culprit_check_kit::Diagnosis::declaration(&regression),
         ));
-        let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
-        let optimizer = super::super::optimizer_inputs(resolved, catalog).unwrap();
-        let advice = culprit_mssql::workload_advice::tuning::TuningCheck::bind(optimizer);
-        let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap().listed;
+        let context = crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap();
+        let advice = crate::analysis::checks::own::bound(&context).unwrap().remove(1);
+        let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &*advice]).unwrap().listed;
         assert_eq!(portable.iter().filter(|f| f.id == "tuning-advice:force:7").count(), 1);
         let owner_facts = &portable.iter().find(|f| f.id == "plan-regression:8").unwrap().facts;
         assert!(owner_facts.plan_change.is_some());
@@ -257,6 +256,6 @@ mod tests {
             culprit_checks::open_scan(&roster, copy.base(), &slots, crate::engines::builtin_analysis_policies())
                 .unwrap();
         assert!(culprit_checks::analyze(&other_scan, &roster, &[&regression]).is_err());
-        assert!(culprit_checks::analyze(&other_scan, &roster, &[&advice]).is_err());
+        assert!(culprit_checks::analyze(&other_scan, &roster, &[&*advice]).is_err());
     }
 }

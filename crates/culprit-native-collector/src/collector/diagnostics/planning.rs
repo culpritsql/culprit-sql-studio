@@ -1,15 +1,15 @@
 //! Recipe declarations explain withheld native questions; they never open a source or grant admission.
 
 use super::*;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use crate::collector::outbox::DiagnosticInputRow;
 use culprit_model::locate_error;
-use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
-    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
+    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, NativeRecordIdentity,
     collector_fleet::DiagnosticAnalysisIssue,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;
 
@@ -35,9 +35,9 @@ pub(super) fn qualify_questions(
     input: &DiagnosticInput,
     assignment: Option<&DiagnosticAssignment>,
     update: &mut DiagnosticUpdate,
-) -> Result<()> {
+) -> Result<BTreeSet<DiagnosisRefusal>> {
     let Some(assignment) = assignment else {
-        return Ok(());
+        return Ok(BTreeSet::new());
     };
     if diagnostic_original_source_kind(&input.source).is_some() {
         if let Some(recipes) = &assignment.recipes {
@@ -74,11 +74,11 @@ pub(super) fn qualify_questions(
         return if input.source.observation.activity().is_some() {
             source_read::qualify(input, assignment, update)
         } else {
-            Ok(())
+            Ok(BTreeSet::new())
         };
     };
-    if !matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
-        return Ok(());
+    if !input.source.is_poll() {
+        return Ok(BTreeSet::new());
     }
     let mut rows = BTreeMap::new();
     for row in &input.rows {
@@ -89,90 +89,88 @@ pub(super) fn qualify_questions(
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
     }
+    let mut refused = BTreeSet::new();
     for episode in &mut update.checkpoint.episodes {
-        if !matches!(
-            episode.signal,
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })
-                | DiagnosticSignal::LockWait { .. }
-                | DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. })
-                | DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. })
-                | DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }
-        ) || !episode.analysis.needs_work()
-            || episode.latest.capture_ref() != input.parent
-        {
-            continue;
+        match general_question(input, assignment, recipes, &rows, episode) {
+            Ok(Some((analysis, issue))) => (episode.analysis, episode.issue) = (analysis, Some(issue)),
+            Ok(None) => (),
+            Err(error) => _ = refused.insert(leave_unplanned(episode, &error)),
         }
-        let population =
-            matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
-                && long_running_question(recipes, &assignment.subject)
-                    .is_some_and(|selector| selector.requires_original_population());
-        if population && episode.first.capture_ref() != input.parent {
-            // This input can update symptom/lifecycle facts. It cannot replace the first frame's question or
-            // erase its pending authority because a later point has different token visibility.
-            if let Some(original) = input
-                .checkpoint
-                .iter()
-                .flat_map(|checkpoint| &checkpoint.episodes)
-                .find(|original| original.id == episode.id && original.first == episode.first)
-            {
-                episode.analysis = original.analysis;
-                episode.issue = original.issue.clone();
-            }
-            continue;
-        }
-        let key = episode.signal.activity_key().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        let row = rows.get(key).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        if row.reference != episode.latest {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let TelemetryRecord::Activity(original) = &row.row.record else {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        let plan = if population {
-            episode.plan_page_wait_tasks_focus(&input.activity_frame()?)?
-        } else {
-            episode.plan_focus(&input.source, original, &row.reference)?
-        };
-        let issue = match plan {
-            DiagnosticFocusPlan::NotRequired => continue,
-            DiagnosticFocusPlan::Unavailable(issue) => {
-                episode.analysis = DiagnosticAnalysisStatus::Unresolved;
-                issue
-            }
-            DiagnosticFocusPlan::Ready(focus) => {
-                episode.analysis = DiagnosticAnalysisStatus::Deferred;
-                // The poll that sees a wait first can't tell yet. Its follow-up may start right behind it.
-                let waited = episode.first.capture_ref() != input.parent;
-                match qualification_issue(recipes, &assignment.subject, &focus) {
-                    DiagnosticAnalysisIssue::Queued if assignment.crowded && waited => {
-                        DiagnosticAnalysisIssue::NoGapBetweenPolls
-                    }
-                    issue => issue,
-                }
-            }
-        };
-        episode.issue = Some(issue);
     }
     update.step_id = digest(
         &serde_json::to_vec(&("diagnostic-recipe-policy-v1", &update.step_id, recipes, assignment.crowded))
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
-    source_read::qualify(input, assignment, update)
+    refused.extend(source_read::qualify(input, assignment, update)?);
+    Ok(refused)
 }
 
-/// A declared narrower request reader is not bypassed because its cost is unqualified or its evidence is
-/// temporarily absent. Only explicit catalog absence permits the supported task-population question.
-pub(crate) fn long_running_question(
+/// Where the general question of an incident stands. None if this sample doesn't change that.
+fn general_question(
+    input: &DiagnosticInput,
+    assignment: &DiagnosticAssignment,
     recipes: &[RecipeDescriptor],
-    subject: &CollectionSubject,
-) -> Option<RecipeSelector> {
-    long_running_selectors().into_iter().find(|selector| {
-        recipes.iter().any(|recipe| {
-            recipe.purpose == RecipePurpose::Investigation
-                && recipe.selector == *selector
-                && recipe.subjects.iter().any(|declared| declared.accepts(subject))
-        })
+    rows: &BTreeMap<&ActivityKey, &DiagnosticInputRow>,
+    episode: &DiagnosticEpisode,
+) -> Result<Option<(DiagnosticAnalysisStatus, DiagnosticAnalysisIssue)>> {
+    if !episode.signal.asks_about_its_request()
+        || !episode.analysis.needs_work()
+        || episode.latest.capture_ref() != input.parent
+    {
+        return Ok(None);
+    }
+    // The case of a chain can be carried on by another request than the one that opened it.
+    let NativeRecordIdentity::Activity(key) = &episode.latest.native_key else {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    let row = rows.get(key).ok_or_else(|| {
+        locate_error!(CollectionStop::InvalidPage.error(), "diagnostic.planning.incident_row_present")
+    })?;
+    if row.reference != episode.latest {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    let TelemetryRecord::Activity(original) = &row.row.record else {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    // The state of the incident follows its general question. A question that an engine asks before it has its own
+    // result, and leaves this one as it is.
+    Ok(match episode.plan_focus(&input.source, original, &row.reference)? {
+        DiagnosticFocusPlan::NotRequired => None,
+        DiagnosticFocusPlan::Unavailable(issue) => Some((DiagnosticAnalysisStatus::Unresolved, issue)),
+        DiagnosticFocusPlan::Ready(focus) => {
+            // The poll that sees a wait first can't tell yet. Its follow-up may start right behind it.
+            let waited = episode.first.capture_ref() != input.parent;
+            let found = match qualification_issue(recipes, &assignment.subject, &focus) {
+                DiagnosticAnalysisIssue::Queued if assignment.crowded && waited => {
+                    DiagnosticAnalysisIssue::NoGapBetweenPolls
+                }
+                issue => issue,
+            };
+            reason_after_poll(episode, found).map(|issue| (DiagnosticAnalysisStatus::Deferred, issue))
+        }
     })
+}
+
+/// What the incident says about its general question after a poll that found `found`. None if it stays as it was.
+pub(super) fn reason_after_poll(
+    episode: &DiagnosticEpisode,
+    found: DiagnosticAnalysisIssue,
+) -> Option<DiagnosticAnalysisIssue> {
+    episode.analysis.reason_after_poll(episode.issue.as_ref(), found)
+}
+
+/// The incident goes on without the step that failed. Its history says why, and the next poll plans the step anew.
+fn leave_unplanned(episode: &mut DiagnosticEpisode, error: &Error) -> DiagnosisRefusal {
+    let rule = rule_of(error);
+    // A read that has begun still brings its result.
+    let missing = DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() };
+    if episode.analysis.needs_work()
+        && episode.analysis != DiagnosticAnalysisStatus::Collecting
+        && let Some(issue) = reason_after_poll(episode, missing)
+    {
+        (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Deferred, Some(issue));
+    }
+    DiagnosisRefusal::Incident { incident: episode.id.clone(), rule }
 }
 
 pub(super) fn qualification_issue(
@@ -202,7 +200,13 @@ pub(super) fn declared_issue(recipe: Option<&RecipeDescriptor>) -> DiagnosticAna
     }
 }
 
-pub(super) fn rebuild_revisions(input: &DiagnosticInput, update: &mut DiagnosticUpdate) -> Result<()> {
+/// Records what was planned in the history of each incident. If one can't take it, that incident stays as the sample
+/// shows it, and the others go on.
+pub(super) fn rebuild_revisions(
+    input: &DiagnosticInput,
+    update: &mut DiagnosticUpdate,
+) -> Result<BTreeSet<DiagnosisRefusal>> {
+    let mut refused = BTreeSet::new();
     let mut revisions = std::mem::take(&mut update.revisions)
         .into_iter()
         .map(|revision| (revision.episode.id.clone(), revision))
@@ -211,12 +215,22 @@ pub(super) fn rebuild_revisions(input: &DiagnosticInput, update: &mut Diagnostic
         // Recipe decisions retain the observer's original prerequisites, including paired activity.
         let observed = revisions.remove(&episode.id);
         let originals = observed.iter().flat_map(|revision| &revision.inputs).collect::<Vec<_>>();
-        if let Some(revision) = DiagnosticRevision::with_inputs(
-            input.previous_episode(&episode.id),
-            episode.clone(),
-            update.analyzed_at.as_str(),
-            &originals,
-        )? {
+        let previous = input.previous_episode(&episode.id);
+        let revise = |episode: &DiagnosticEpisode| {
+            DiagnosticRevision::with_inputs(previous, episode.clone(), update.analyzed_at.as_str(), &originals)
+        };
+        let revised = match revise(episode) {
+            Ok(revised) => revised,
+            Err(error) => {
+                let Some(seen) = observed.as_ref().map(|revision| &revision.episode).or(previous) else {
+                    return Err(error);
+                };
+                *episode = seen.clone();
+                refused.insert(leave_unplanned(episode, &error));
+                revise(episode)?
+            }
+        };
+        if let Some(revision) = revised {
             *episode = revision.episode.clone();
             revisions.insert(episode.id.clone(), revision);
         }
@@ -227,21 +241,55 @@ pub(super) fn rebuild_revisions(input: &DiagnosticInput, update: &mut Diagnostic
     if !update.checkpoint.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    Ok(())
+    Ok(refused)
 }
 
 /// Local classification gets one planning pass before completed observation points leave working state.
 /// Owed/admitted source-read stages remain retained; every terminal original stays in immutable revisions.
-pub(super) fn settle_original_observations(input: &DiagnosticInput, update: &mut DiagnosticUpdate) -> Result<()> {
+pub(super) fn settle_original_observations(
+    input: &DiagnosticInput,
+    update: &mut DiagnosticUpdate,
+) -> Result<BTreeSet<DiagnosisRefusal>> {
+    let mut refused = BTreeSet::new();
     if diagnostic_original_source_kind(&input.source).is_none() {
-        return Ok(());
+        return Ok(refused);
     }
     for episode in &mut update.checkpoint.episodes {
-        *episode = episode.finish_original_observation_planning()?;
+        match episode.finish_original_observation_planning() {
+            Ok(settled) => *episode = settled,
+            Err(error) => _ = refused.insert(leave_unplanned(episode, &error)),
+        }
     }
-    rebuild_revisions(input, update)
+    refused.extend(rebuild_revisions(input, update)?);
+    Ok(refused)
 }
 
-pub(crate) fn long_running_selectors() -> [RecipeSelector; 2] {
-    [RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork), culprit_protocol::PageInvestigation::Tasks.into()]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture_fixtures::current_execution_profile::{ExecutionProfileCase, current_execution_profile_fixture};
+
+    #[test]
+    fn only_an_incident_that_waits_for_a_step_says_that_it_is_missing() {
+        use DiagnosticAnalysisStatus as Status;
+        let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+        let error = locate_error!(CollectionStop::InvalidPage.error(), "fixture.rule");
+        let rule = Some("fixture.rule".to_owned());
+        let after = |analysis: Status| {
+            let mut episode = fixture.episode.clone();
+            (episode.analysis, episode.issue) = (analysis, None);
+            let refusal = leave_unplanned(&mut episode, &error);
+            let expected = DiagnosisRefusal::Incident { incident: fixture.episode.id.clone(), rule: rule.clone() };
+            assert_eq!(refusal, expected);
+            (episode.analysis, episode.issue.clone())
+        };
+        for waits in [Status::Pending, Status::Deferred] {
+            let issue = DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() };
+            assert_eq!(after(waits), (Status::Deferred, Some(issue)), "{waits:?}");
+        }
+        // A read that has begun still brings its result, and the others have theirs.
+        for unchanged in [Status::Collecting, Status::Partial, Status::Analyzed, Status::Recorded, Status::Unresolved] {
+            assert_eq!(after(unchanged), (unchanged, None), "{unchanged:?}");
+        }
+    }
 }

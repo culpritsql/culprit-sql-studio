@@ -169,12 +169,14 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         };
         if apply_check_evidence(&mut assessment, evidence(check)) {
             let emitted = run(check)?;
             roster.admit_value(&emitted.listed)?;
             findings.extend(emitted.listed);
             assessment.unlisted = emitted.unlisted;
+            assessment.limits = emitted.limits;
         }
         assessments.push(assessment);
     }
@@ -206,6 +208,7 @@ fn missing_capabilities_assessment(
         reason_about: Vec::new(),
         assessed_queries: Vec::new(),
         unlisted: Vec::new(),
+        limits: Vec::new(),
     };
     (assessment, LockedCheck { check: info, missing })
 }

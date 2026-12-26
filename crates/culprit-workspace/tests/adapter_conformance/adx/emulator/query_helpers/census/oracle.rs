@@ -1,4 +1,4 @@
-//! Independent pre-census selection order over explicit synthetic raw rows; no native authority is minted.
+//! The same choice written independently, over explicit synthetic raw rows; no native authority is minted.
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Key = [u8; 6];
@@ -40,7 +40,7 @@ pub(super) struct Flags {
     pub selected: bool,
     pub first: bool,
 }
-pub(super) fn legacy(rows: &[Row]) -> BTreeMap<Key, Flags> {
+pub(super) fn expected(rows: &[Row]) -> BTreeMap<Key, Flags> {
     let mut episodes = BTreeMap::<Key, Vec<&Row>>::new();
     for row in rows {
         episodes.entry(row.key).or_default().push(row);
@@ -60,23 +60,13 @@ fn selected_head(rows: &[&Row]) -> bool {
     if !consistent_original(rows, Some(revision)) {
         return false;
     }
-    let configured = rows
-        .iter()
-        .copied()
-        .filter(|row| {
-            row.revision == Some(revision) && row.analyzer_matches && row.rules_match && row.recorded_at.is_some()
-        })
-        .collect::<Vec<_>>();
-    let Some(latest) = configured.iter().filter_map(|row| row.recorded_at).max() else {
+    let analyses = rows.iter().copied().filter(|row| row.revision == Some(revision) && row.recorded_at.is_some());
+    let order = |row: &Row| (row.analyzer_matches && row.rules_match, row.recorded_at, row.analysis);
+    let Some((_, recorded_at, analysis)) = analyses.clone().map(order).max() else {
         return false;
     };
-    configured
-        .iter()
-        .filter(|row| row.recorded_at == Some(latest))
-        .map(|row| (row.analysis, row.detail, row.input_complete))
-        .collect::<BTreeSet<_>>()
-        .len()
-        == 1
+    let shown = analyses.filter(|row| (row.recorded_at, row.analysis) == (recorded_at, analysis));
+    shown.map(|row| (row.detail, row.input_complete)).collect::<BTreeSet<_>>().len() == 1
 }
 fn consistent_original(rows: &[&Row], revision: Option<u64>) -> bool {
     let original = rows.iter().copied().filter(|row| row.revision == revision).collect::<Vec<_>>();
@@ -93,7 +83,7 @@ fn consistent_original(rows: &[&Row], revision: Option<u64>) -> bool {
 fn known_original(row: &Row) -> bool {
     !row.original_id.is_empty()
         && row.original_at.is_some()
-        && matches!(row.lifecycle, "active" | "resolved" | "uncertain")
+        && matches!(row.lifecycle, "active" | "resolved" | "uncertain" | "no-longer-observed")
         && !matches!(reference_text(row.reference).as_str(), "" | "null" | "{}")
 }
 fn reference_text(input: &str) -> String {
@@ -162,6 +152,17 @@ pub(super) fn cohorts() -> Vec<Vec<Row>> {
             row.original_at = None;
         }),
     ]);
+    let other = |recorded_at, analysis, detail| {
+        changed(|row| {
+            row.recorded_at = Some(recorded_at);
+            row.rules_match = false;
+            row.analysis = analysis;
+            row.detail = detail;
+        })
+    };
+    // The newest analysis by other rules, and two of the same moment.
+    cases.push(vec![other(1, "analysis-b", "detail-b"), other(2, "analysis-a", "detail-a")]);
+    cases.push(vec![other(1, "analysis-a", "detail-a"), other(1, "analysis-b", "detail-b")]);
     for dimension in 0..6 {
         cases.push(vec![Row::default(), changed(|row| row.key[dimension] = 1)]);
     }
@@ -172,7 +173,7 @@ pub(super) fn cohorts() -> Vec<Vec<Row>> {
 mod tests {
     use super::*;
     #[test]
-    fn legacy_order_preserves_first_before_refusing_a_newer_unconfigured_raw_head() {
+    fn a_newer_revision_that_only_other_rules_analyzed_is_selected() {
         let rows = vec![
             Row::default(),
             changed(|row| {
@@ -180,10 +181,10 @@ mod tests {
                 row.rules_match = false;
             }),
         ];
-        assert_eq!(legacy(&rows)[&[0; 6]], Flags { selected: false, first: true });
+        assert_eq!(expected(&rows)[&[0; 6]], Flags { selected: true, first: true });
     }
     #[test]
-    fn legacy_order_withholds_conflicting_latest_instead_of_reviving_older_unique_rows() {
+    fn a_conflicting_latest_analysis_is_withheld_instead_of_reviving_older_unique_rows() {
         let rows = vec![
             Row::default(),
             changed(|row| row.recorded_at = Some(2)),
@@ -192,13 +193,25 @@ mod tests {
                 row.detail = "detail-b";
             }),
         ];
-        assert_eq!(legacy(&rows)[&[0; 6]], Flags { selected: false, first: true });
+        assert_eq!(expected(&rows)[&[0; 6]], Flags { selected: false, first: true });
+    }
+    #[test]
+    fn two_different_analyses_of_one_revision_are_no_conflict() {
+        for recorded_at in [1, 2] {
+            let other = changed(|row| {
+                row.recorded_at = Some(recorded_at);
+                row.analysis = "analysis-b";
+                row.detail = "detail-b";
+            });
+            let rows = vec![Row::default(), other];
+            assert_eq!(expected(&rows)[&[0; 6]], Flags { selected: true, first: true });
+        }
     }
     #[test]
     fn all_six_native_episode_dimensions_are_independent() {
         for dimension in 0..6 {
             let rows = vec![Row::default(), changed(|row| row.key[dimension] = 1)];
-            let result = legacy(&rows);
+            let result = expected(&rows);
             assert_eq!(result.len(), 2);
             assert!(result.values().all(|flags| flags.selected && flags.first));
         }

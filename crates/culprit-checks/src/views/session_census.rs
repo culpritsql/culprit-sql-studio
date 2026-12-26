@@ -43,7 +43,11 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a, Source>(
     outcome.reason = (if gap {
         Some(culprit_model::message!("view.session_census.limit.read"))
     } else {
-        native.coverage.stopped.map(|stop| stop.message())
+        let stopped = native.coverage.stopped.map(|stop| stop.message());
+        match (stopped, native.coverage.missing_rows_message()) {
+            (Some(stopped), Some(missing)) => Some(culprit_model::i18n::Message::paragraph(vec![stopped, missing])),
+            (stopped, missing) => stopped.or(missing),
+        }
     })
     .map(culprit_model::LocalizedText::new);
     let mut limitations = vec![

@@ -24,23 +24,23 @@ impl ResourceLimit {
 impl<N: Clone + Eq> Scheduler<N> {
     /// A retry holds the shared family timer, even when history has separate
     /// current and backfill lanes. A lane's private deadline cannot defer its sibling.
+    /// A read that waits for a load hasn't failed, but nobody expects it earlier either.
     pub fn visit_restored_retries(
         &self,
         now: Duration,
         mut visit: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
     ) -> Result<()> {
         let mut reported = BTreeSet::new();
-        for pending in self.jobs.iter().filter(|pending| pending.failures > 0) {
+        for pending in &self.jobs {
             let job = &pending.job;
-            let Some(due) = self.families.get(&job.family) else {
-                continue;
-            };
-            if *due > now && reported.insert(&job.family) {
+            let retry = self.families.get(&job.family).filter(|_| pending.failures > 0).copied().unwrap_or_default();
+            let due = retry.max(self.load_allows_at(pending));
+            if due > now && reported.insert(&job.family) {
                 visit(FleetScheduleRetry {
                     target: &job.target,
                     schedule: &job.schedule.id,
                     connection: &job.connection,
-                    remaining: *due - now,
+                    remaining: due - now,
                 })?;
             }
         }
@@ -72,7 +72,9 @@ impl<N: Clone + Eq> Scheduler<N> {
         for pending in &mut jobs {
             let saved = state.jobs.get(&pending.job.key).ok_or_else(|| locate_error!(state_failed()))?;
             validate_turn(saved.turn, &state.clock, &mut turns)?;
+            let early_by = Duration::from_millis(saved.early_by_ms);
             if saved.failures > saved.attempts
+                || !pending.can_be_early_by(early_by, saved.failures)
                 || (saved.continuation.is_some() && (saved.attempts == 0 || !pending.supports_continuation()))
             {
                 return Err(locate_error!(state_failed()));
@@ -86,10 +88,14 @@ impl<N: Clone + Eq> Scheduler<N> {
                 maximum_job_delay(&pending.job),
                 catalog::grace(&pending.job.schedule),
             )?;
+            pending.late_by = saved.delay.late_by(&state.clock);
             pending.attempts = saved.attempts;
             pending.failures = saved.failures;
+            pending.early_by = early_by;
             pending.continuation = saved.continuation;
             pending.turn = saved.turn;
+            pending.has_load_check = saved.has_load_check;
+            pending.took = saved.took_ms.map(Duration::from_millis);
             resource_limits
                 .get_mut(&pending.job.resource)
                 .ok_or_else(|| locate_error!(state_failed()))?
@@ -117,6 +123,21 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.sequence = state.clock.sequence;
         self.completed = state.clock.pending_job.clone();
         self.clock = Some(state.clock);
+        Ok(())
+    }
+
+    /// A read that comes more often than it did when this was saved doesn't wait for longer than its new period allows. A
+    /// longer wait than that is refused as damage when the schedule is restored.
+    pub fn shorten(&self, saved: &mut ScheduleState) -> Result<()> {
+        for pending in &self.jobs {
+            let Some(state) = saved.jobs.get_mut(&pending.job.key) else { continue };
+            let longest = maximum_job_delay(&pending.job);
+            state.fit(longest, catalog::grace(&pending.job.schedule));
+            state.early_by_ms = state.early_by_ms.min(Delay::remaining_ms(pending.usual_wait(), Duration::ZERO)?);
+            if let Some(family) = saved.families.get_mut(&pending.job.family) {
+                *family = family.at_most(longest);
+            }
+        }
         Ok(())
     }
 
@@ -192,7 +213,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             if !saved.is_valid()
                 || saved.job.key != *key
                 || !self.matches_route(&saved.job)
-                || !episodes.insert(saved.job.episode_id.clone())
+                || !saved.status.is_completed() && !episodes.insert(saved.job.episode_id.clone())
                 || !stages.insert(saved.job.episode_stage_key.clone())
             {
                 return Err(locate_error!(state_failed()));
@@ -227,6 +248,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                     asked: saved.asked,
                     last_attempt: saved.last_attempt.clone(),
                     source_work: if pending { SourceWorkState::Unconfirmed } else { saved.source_work },
+                    has_expired: false,
                 },
             );
         }
@@ -249,7 +271,7 @@ fn restore_resources<N>(
             let reservation = Duration::from_millis(saved.max_reservation_ms);
             let max_reservation = if saved.attempts > 0 { reservation.max(limit.reservation) } else { reservation };
             if saved.attempts < limit.attempts
-                || u64::from(saved.pressure_failures) > saved.attempts
+                || !saved.has_valid_rests()
                 || max_reservation > native_reservation(&CollectionBudget::upper_limits())
                 || (saved.attempts == 0) != reservation.is_zero()
             {
@@ -264,12 +286,17 @@ fn restore_resources<N>(
                     due: deadlines.heavy,
                     focus_due: deadlines.focus,
                     batch_due: deadlines.batch,
+                    batch_reason: deadlines.batch_reason,
                     poll_due: deadlines.poll,
-                    pressure_failures: saved.pressure_failures,
+                    question_rests_until: deadlines.batch,
+                    retry_due: deadlines.retry,
+                    pressure: Pressure::restore(&saved.rests, now, |remaining_ms, maximum| {
+                        saved.restore_rest(remaining_ms, &state.clock, now, wall, maximum)
+                    })?,
                     attempts: saved.attempts,
                     max_reservation,
-                    last_reads: LastReads::none_since(now),
-                    polled_last: false,
+                    last_reads: LastReads::restore(&saved.waited, now),
+                    refused_question: false,
                 },
             ))
         })

@@ -2,7 +2,7 @@
 use super::{PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead};
 use crate::{
     catalog_scan::OriginalRelation,
-    family::{settings::SettingRow, statements::CapturedStatement},
+    family::{settings::SettingRow, statement_texts::KnownStatement, statements::CapturedStatement},
     reads::native::invalid,
     statements::counter_member,
 };
@@ -14,7 +14,8 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::{
-    CatalogDefinitionKind, DatasetFields, PagedSnapshotDescription, SourcePartition, StatementCounterSample,
+    CatalogDefinitionKind, DatasetFields, NativeReadContext, PagedSnapshotDescription, ShownStatements,
+    SourcePartition, StatementCounterBlock, StatementCounterSample, StatementPopulation,
     query_definitions::{
         DefinitionSource, NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
     },
@@ -27,8 +28,12 @@ impl PageHeader {
         &self.target
     }
 
+    pub fn execution(&self) -> Option<&NativeReadContext> {
+        self.execution.as_ref()
+    }
+
     pub fn partition(&self) -> &SourcePartition {
-        &self.partition
+        self.execution().map_or(&SourcePartition::Target, |execution| &execution.partition)
     }
 
     pub fn snapshot<D>(&self) -> PagedSnapshotDescription<DatasetFields<D>> {
@@ -55,15 +60,34 @@ impl PageHeader {
             && identity.qualifiers.get("node") == Some(&self.node)
     }
 
-    pub fn counters(&self, sample: StatementCounterSample) -> Result<StatementCounterSample> {
-        if self.read != PageRead::Statements
-            || !self.owns_query(&sample.identity)
-            || sample.scope != MeasurementScope::Node
-            || sample.member.as_ref() != Some(&counter_member(&sample.identity).ok_or_else(invalid)?)
-        {
+    pub fn counters(&self, block: Box<StatementCounterBlock>) -> Result<Box<StatementCounterBlock>> {
+        let owned = |sample: &StatementCounterSample| {
+            self.owns_query(&sample.identity)
+                && sample.scope == MeasurementScope::Node
+                && sample.member.is_some()
+                && sample.member == counter_member(&sample.identity)
+        };
+        if self.read != PageRead::Statements || !block.samples.iter().all(owned) {
             return Err(invalid());
         }
-        Ok(sample)
+        Ok(block)
+    }
+
+    pub fn population(&self, all: Box<StatementPopulation>) -> Result<Box<StatementPopulation>> {
+        if self.read != PageRead::Statements || all.scope != MeasurementScope::Node {
+            return Err(invalid());
+        }
+        Ok(all)
+    }
+
+    /// The SQL that goes with the counters of this read. The session that showed it can have been on another node: they all
+    /// count a statement by the same ID.
+    pub fn shown(&self, known: Vec<KnownStatement>, source: &impl DefinitionSource) -> Result<ShownStatements> {
+        if self.read != PageRead::Statements || !known.iter().all(|known| self.owns_query(known.identity())) {
+            return Err(invalid());
+        }
+        let definitions = known.into_iter().map(|known| known.bind(source)).collect::<Result<_>>()?;
+        Ok(ShownStatements { scope: MeasurementScope::Node, definitions })
     }
 
     pub fn statement(&self, original: CapturedStatement, source: &impl DefinitionSource) -> Result<QueryDefinition> {
@@ -106,6 +130,7 @@ impl PageHeader {
                     properties: row.properties,
                     definition: None,
                     predicate: None,
+                    digests: row.digests,
                 };
                 (definition, row.estimate, true)
             }

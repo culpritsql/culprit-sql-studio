@@ -41,7 +41,7 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
             format!("{n}HistoryWindow({window}) | order by OriginalRecordedAt desc,EpisodeId asc,Revision desc")
         }
         OperatorPanel::Findings => format!(
-            "{n}FindingWindow({window}) | where Severity == \"high\" and Actionability in (\"needs-attention\",\"optional-improvement\") and not(Inactive) | order by OriginalObservedUntil desc,FindingId asc"
+            "{n}FindingWindow({window}) | where Severity == \"high\" and Actionability in (\"needs-attention\",\"optional-improvement\") and not(Inactive) | order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc | where row_number(1,CaseId != prev(CaseId)) == 1 | order by OriginalObservedUntil desc,CaseId asc"
         ),
         OperatorPanel::Changes => {
             format!("{n}ChangeWindow({window}) | order by OriginalObservedUntil desc,ChangeId asc")

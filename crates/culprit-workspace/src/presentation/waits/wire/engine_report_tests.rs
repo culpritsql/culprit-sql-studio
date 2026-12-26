@@ -1,0 +1,69 @@
+//! A report that only one engine has goes through the whole answer in its engine's words, and in no others.
+use super::*;
+use crate::reports::fixtures::ReportFixture;
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity,
+    coverage::SourceState,
+    plan::{ActivityClient, DefinitionPayload},
+};
+use culprit_mssql::own_reports::MssqlReport;
+use culprit_mssql_portable::reports::task_space::{
+    TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceIdentity, TaskSpaceReport,
+};
+
+fn mssql() -> culprit_model::Engine {
+    culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
+}
+
+fn explanation() -> TaskSpaceExplanation {
+    let current = TaskSpaceCurrentRequest {
+        request: ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "original-login".into() },
+            request: Some(NativeActivityIdentity { id: "0".into(), generation: "original-request".into() }),
+            transaction: None,
+        },
+        observed_from: "2020-01-01T12:00:00.3Z".into(),
+        observed_until: "2020-01-01T12:00:00.7Z".into(),
+        statement: DefinitionPayload::sql_with_grammar(
+            "SELECT canonical_task_context WHERE id=9264",
+            mssql().grammar(),
+        ),
+        client: Some(ActivityClient { application: Some("reported-client".into()), user: None, host: None }),
+    };
+    TaskSpaceExplanation {
+        observation_key: "original-task-reference".into(),
+        task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "1".into() },
+        activity: TaskAllocationActivity::InternalObjects,
+        current_request: Some(current),
+        title: ReportText::display_only("Native task"),
+        explanation: ReportText::display_only("Allocation counters remain separate."),
+        investigation: ReportText::display_only("Inspect original evidence."),
+        verify: ReportText::display_only("Measure the tested change."),
+    }
+}
+
+#[test]
+fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
+    let mut report: Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
+    let own = MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
+        source_state: Some(SourceState::Partial),
+        source_reason: None,
+        title: culprit_model::message!("view.task_space.title").into(),
+        summary: ReportText::display_only("Bounded observations"),
+        limitations: vec![],
+        entries: (0..PARTICIPANT_ENTRIES + 1).map(|_| explanation()).collect(),
+    }));
+    report.put_engine_fixture(own.clone());
+    let value = render_granted_fixture_report(&report).unwrap()["task_space"].clone();
+    assert_eq!(value["entries_retained"], PARTICIPANT_ENTRIES + 1);
+    assert_eq!(value["entries"].as_array().unwrap().len(), PARTICIPANT_ENTRIES);
+    assert_eq!(value, own.shown(granted_policy_for(mssql())));
+    assert!(!value.to_string().contains("9264"));
+    let redacted = redacted_sections(&report)["task_space"].clone();
+    assert_eq!(redacted, own.shown(SqlDisclosure::redacted(mssql())));
+    assert!(redacted.to_string().contains("reported-client"));
+}

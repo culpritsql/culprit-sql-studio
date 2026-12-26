@@ -1,5 +1,8 @@
 //! An admitted lookup binds one original participant and native identity to its source receipt.
-use super::{ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, NativeSessionDetails};
+use super::{
+    ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, ActivityWaitClass, AskedChain,
+    NativeSessionDetails,
+};
 use crate::{
     CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
     SourcePartition, StatementPayload, TelemetryStream, capture_digest,
@@ -9,9 +12,10 @@ use crate::{
     secondary_recovery::{RecoveryFocus, RecoveryRequest},
     valid_key,
 };
+use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
-    ActivityScopeBasis, EngineId, NativeIdentity, Profile, Result,
-    plan::DefinitionPayload,
+    ActivityScopeBasis, EngineId, NativeIdentity, Profile, Result, UtcInstant,
+    plan::{DefinitionPayload, digest},
     time::canonical_time,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -25,14 +29,35 @@ pub type RequestPoint<N, L> = ActivityPoint<Option<Box<ActivitySessionContext<N>
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 pub enum SnapshotSelectionFocus<Row> {
     Request(Box<ActivityRequestFocus<Row>>),
-    Wait(Box<ActivityWaitFocus<Row>>),
+    /// The read also brings what these others ran, and the request itself.
+    RequestAmongOthers {
+        focus: Box<ActivityRequestFocus<Row>>,
+        others: AskedChain,
+    },
+    Wait {
+        focus: Box<ActivityWaitFocus<Row>>,
+        /// The others who waited for the same. The read also brings what they and the request itself ran. `None` if
+        /// nobody has to ask for that.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        waiters: Option<AskedChain>,
+    },
 }
 
 impl<Row> SnapshotSelectionFocus<Row> {
     pub fn participant(&self) -> &ActivityRequestFocus<Row> {
         match self {
-            Self::Request(focus) => focus,
-            Self::Wait(focus) => focus.participant(),
+            Self::Request(focus) | Self::RequestAmongOthers { focus, .. } => focus,
+            Self::Wait { focus, .. } => focus.participant(),
+        }
+    }
+
+    /// Those whose texts the read brings as well.
+    pub fn others(&self) -> Option<&AskedChain> {
+        match self {
+            Self::Request(_) => None,
+            Self::RequestAmongOthers { others, .. } => Some(others),
+            Self::Wait { waiters, .. } => waiters.as_ref(),
         }
     }
 }
@@ -89,6 +114,40 @@ impl<Row> ActivityRequestFocus<Row> {
     }
 }
 
+/// How much text goes along with a question about a request. The question stands twice in the file of its capture, and
+/// that file has a limit. The row that the question names as its parent keeps every text in full.
+pub const MAX_QUESTION_TEXT_BYTES: usize = 4 * 1024;
+
+impl<N: NativeSessionDetails, L> RequestPoint<N, L> {
+    /// The digest of the statement and of the plan that this request runs, as its server names them. Requests of one
+    /// database that share it do the same work. None if the server doesn't name both.
+    pub fn statement_plan(&self) -> Option<String> {
+        let plan = self.session_context.as_deref()?.native.as_deref()?.plan_id()?;
+        let work = ("statement-plan-v1", self.database.as_deref(), self.query_hash.as_deref()?, plan);
+        serde_json::to_vec(&work).ok().map(|bytes| digest(&bytes))
+    }
+}
+
+impl<N: NativeSessionDetails, L> ActivityRequestFocus<RequestPoint<N, L>> {
+    /// Since when the request runs, or at least since a poll saw it.
+    pub fn runs_since(&self) -> Option<DateTime<Utc>> {
+        let seen = UtcInstant::parse(&self.original_observed_at).ok()?.datetime();
+        let ran = self.original.elapsed_ms.map_or(0, |elapsed| elapsed.get());
+        seen.checked_sub_signed(TimeDelta::try_milliseconds(i64::try_from(ran).ok()?)?)
+    }
+
+    /// Whether what a read saw of `asked` at this time is also true for this request: it ran the same statement with the
+    /// same plan in the same place, and it had already begun. A later run gets a read of its own.
+    pub fn did_the_same(&self, asked: &Self, seen_at: &str) -> bool {
+        let work = self.original.statement_plan();
+        work.is_some()
+            && work == asked.original.statement_plan()
+            && (&self.target, &self.partition) == (&asked.target, &asked.partition)
+            && UtcInstant::parse(seen_at)
+                .is_ok_and(|seen| self.runs_since().is_some_and(|began| began <= seen.datetime()))
+    }
+}
+
 impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
     /// The caller authenticates the row and its receipt. A later lookup cannot provide a missing part, so the
     /// inner error names the first one, from the server down to the statement.
@@ -130,7 +189,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             source: parent.source.to_owned(),
             epoch: epoch.clone(),
             original_observed_at: native.at.clone(),
-            original: original.clone(),
+            original: original.clone().with_a_short_text(),
             statement_identity: original.statement_identity.clone(),
         };
         if !focus.is_valid() {
@@ -147,6 +206,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             observed_at: &self.original_observed_at,
             actor: &self.original.key,
             statement_identity: self.statement_identity.as_ref(),
+            code: self.original.code.as_ref().map(|code| &code.identity),
         }
     }
 
@@ -213,11 +273,19 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         frame: &super::ActivityFrameEvidence<'_, RequestPoint<N, L>, impl ActivityFocusSource>,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         frame
             .established_row(&self.original.key)
             .is_some_and(|(row, receipt)| self.matches_parent(frame.source(), row, receipt))
+    }
+
+    /// Whether the question took this row along. A long text stays behind.
+    pub fn is_about(&self, row: &RequestPoint<N, L>) -> bool
+    where
+        RequestPoint<N, L>: Clone + PartialEq,
+    {
+        row.clone().with_a_short_text() == self.original
     }
 
     /// The caller resolves the exact receipt through the outbox/recovery owner before invoking this comparison.
@@ -228,12 +296,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         reference: &DiagnosticEvidenceRef,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         let (target, partition) = source.target_partition();
         self.is_valid()
             && *reference == self.parent
-            && *original == self.original
+            && self.is_about(original)
             && self.target.same_resource(target)
             && self.partition == *partition
             && source.original_activity().is_some_and(|parent| {
@@ -249,6 +317,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
 
     pub fn is_blocking_focus(&self) -> bool {
         self.is_valid() && self.original.waiting_on_lock == Some(true)
+    }
+
+    /// Whether others have a part in its wait: those who have the lock, or those who use up what it needs.
+    pub fn has_others_to_ask_about(&self) -> bool {
+        let class = self.original.request_wait().and_then(|wait| wait.class);
+        self.is_blocking_focus() || self.is_valid() && class.is_some_and(ActivityWaitClass::is_shortage)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -332,7 +406,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocus<RequestPoint<N, L>> {
         reference: &DiagnosticEvidenceRef,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         self.is_valid() && self.participant.matches_parent(source, original, reference)
     }
@@ -345,8 +419,8 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocus<RequestPoint<N, L>> {
 }
 
 impl<Row: StatementPayload> StatementPayload for ActivityRequestFocus<Row> {
-    fn recorded_statement(&self) -> &DefinitionPayload {
-        self.original.recorded_statement()
+    fn recorded_text(&self) -> (&'static str, &DefinitionPayload) {
+        self.original.recorded_text()
     }
 }
 
@@ -369,3 +443,6 @@ fn focus_key(focus: &impl Serialize, valid: bool) -> Result<String> {
     }
     capture_digest(focus)
 }
+
+#[cfg(test)]
+mod tests;

@@ -3,9 +3,9 @@
 
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Finding, FindingFacts};
-use culprit_model::redact::shown_name;
+use culprit_model::redact::{public, shown_name};
 use culprit_model::sql::redact_sql_for_grammar;
-use culprit_model::{AdviceDisclosure, AdviceSql, Profile, SuggestedSql};
+use culprit_model::{AdviceDisclosure, AdviceSql, Profile, SuggestedSql, hide_secrets};
 
 mod text;
 
@@ -58,14 +58,102 @@ fn redact_finding_text<F>(
     let messages = text::withhold_values(finding, recorded, owner, known_error);
     let facts = base_facts(&mut finding.facts);
     facts.messages = messages;
-    // Original editor locations authorize edits only in the original private document.
-    facts.statement = None;
-    facts.storage_point = None;
-    facts.deadlock_group = None;
-    let keys = facts.histogram_columns.iter_mut().chain(&mut facts.index_keys).chain(&mut facts.table);
-    for key in keys.chain([&mut finding.subject.name]) {
-        *key = shown_name(key, owner.grammar());
+    share_facts(facts, owner.grammar());
+    finding.subject.name = shown_name(&finding.subject.name, owner.grammar());
+}
+
+/// Decides for each fact whether a shared copy keeps it. A new fact doesn't compile without a decision here: names, IDs,
+/// numbers and roles stay, and a fact that is left out says why.
+fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
+    let FindingFacts {
+        advice,
+        cause,
+        workload_dependency,
+        table,
+        catalog_refs,
+        histogram_columns,
+        index_keys,
+        deadlock_group,
+        lock_wait,
+        recorded_statement,
+        sampled_hour,
+        plan_change,
+        plan_timeline,
+        recommended_plan,
+        runtime_variation,
+        bloat,
+        log_write,
+        large_rows,
+        storage_point,
+        query_had_the_trouble,
+        storage_files,
+        cleanup_holder,
+        cleanup_horizon,
+        cleanup_retention_key,
+        cleanup_visibility_complete,
+        cleanup_tied_holders,
+        nothing_to_check,
+        outlook,
+        statement,
+        uncosted_plan_explained,
+        explains_elapsed_time,
+        refine_role,
+        fix_kind,
+        index_advice,
+        signal_slot,
+        focuses_plan_view,
+        last_seen_by_first_scan,
+        messages,
+        plan_baseline,
+        rule_id,
+    } = facts;
+    public((
+        advice,
+        cause,
+        workload_dependency,
+        catalog_refs,
+        lock_wait,
+        recorded_statement, // Its text is only here as a digest without values.
+        sampled_hour,       // The same.
+        plan_change,
+        recommended_plan,
+        runtime_variation,
+        bloat,
+        log_write,
+        large_rows,
+        query_had_the_trouble,
+        storage_files, // The host names each file as the shared scan does.
+        cleanup_horizon,
+        cleanup_visibility_complete,
+        cleanup_tied_holders,
+        nothing_to_check,
+        outlook,
+        uncosted_plan_explained,
+        explains_elapsed_time,
+        refine_role,
+        fix_kind,
+        index_advice,
+        signal_slot,
+        focuses_plan_view,
+        last_seen_by_first_scan,
+        messages, // The values are out of its arguments already.
+        plan_baseline,
+    ));
+    for name in histogram_columns.iter_mut().chain(index_keys).chain(table) {
+        *name = shown_name(name, grammar);
     }
+    if let Some(group) = deadlock_group {
+        group.share(grammar);
+    }
+    hide_secrets(cleanup_holder.iter_mut().chain(cleanup_retention_key));
+    // A rule is named by its check. Anything else in its place could be text.
+    let is_rule = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c));
+    *rule_id = rule_id.take().filter(|id| is_rule(id));
+    // It holds the text of a migration's statement, and its place allows an edit only in the original document.
+    *statement = None;
+    // Both are only used while the findings are made, and no copy saves them. The first one is unmasked text.
+    *plan_timeline = None;
+    *storage_point = None;
 }
 
 pub fn mask_finding_text(

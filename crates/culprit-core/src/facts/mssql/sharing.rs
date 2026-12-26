@@ -1,11 +1,10 @@
 //! Bind the policy owner's typed native readers to the host observation union.
 use super::MssqlFact;
-use crate::facts::NativeSlot;
-use crate::facts::{EngineFact, required::RequiredAnswers};
+use crate::facts::EngineFact;
 use crate::redact::{SourceLabels, redact_activity_context_for_sharing};
 use crate::telemetry::{
-    ActivityObservation, CachedRuntimeRead, CollectionDescription, RecordedOperationalRead, SourceObservation,
-    TelemetryRecord, publication::PreparedNative,
+    ActivityObservation, CachedRuntimeRead, CollectionDescription, RecordedOperationalRead, SnapshotCaptureHeader,
+    SourceObservation, TelemetryRecord,
 };
 use crate::{Observation, ObservationBody};
 use culprit_model::MeasurementScope;
@@ -22,14 +21,14 @@ use culprit_protocol::{
     DefinitionFields,
     capture_history::RecordedRead,
     captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
-    redact::FactShareDisposition,
+    redact::{FactShareDisposition, ShareRows},
+    required_answers::{ReplacedPart, RequiredAnswers},
 };
-use std::mem::discriminant;
 
-impl RequiredAnswers for MssqlFact {
-    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
-        let section = self.attached_section().map(|(section, _)| section);
-        Some((NativeSlot::Mssql(discriminant(self), section), self.singleton_envelope()?))
+impl RequiredAnswers<SourceLabels> for MssqlFact {
+    fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {
+        let section = self.attached_section().map(|(section, _)| labelled(section).decl.id);
+        Some((section, self.singleton_envelope()?))
     }
 
     fn redact_sample(&mut self, grammar: &GrammarProfile) {
@@ -40,8 +39,8 @@ impl RequiredAnswers for MssqlFact {
         self.record_definitions(fields);
     }
 
-    fn prepare_publication(&self, row: &mut PreparedNative) -> Result<()> {
-        crate::telemetry::publication::prepare_mssql_publication(self, row)
+    fn replaced_parts(&self) -> Result<Vec<ReplacedPart>> {
+        self.replaced_parts()
     }
 
     fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
@@ -172,7 +171,11 @@ fn project_cache(read: &mut CachedRuntimeRead, labels: &mut SourceLabels) -> Res
     read.redact_uncaptured(
         labels,
         |description| match &mut description.observation {
-            SourceObservation::Snapshot { snapshot: header, header: None, scope: None } => Some((
+            SourceObservation::Snapshot {
+                snapshot: header,
+                header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+                scope: None,
+            } => Some((
                 &mut description.target,
                 &mut description.partition,
                 &mut description.source,

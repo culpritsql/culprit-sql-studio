@@ -152,7 +152,7 @@ fn catalog_projection_bounds_every_nested_population_before_json_aggregation() {
     let planned = crate::plan_cache::reads::cached_statements::detail_sql(true, true, 1);
     assert!(planned.contains(&relation("r")));
     assert!(!crate::plan_cache::reads::cached_statements::detail_sql(false, true, 1).contains("sys.table_types"));
-    let cached = crate::plan_cache::reads::cached_definitions::select_sql(
+    let cached = crate::plan_cache::reads::cached_definitions::listed::list_sql(
         &crate::plan_cache::reads::cached_definitions::Limits { sql: 4096, plan: 4096 },
     );
     assert!(cached.contains(&relation("qs")));

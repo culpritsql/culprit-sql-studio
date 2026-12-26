@@ -8,13 +8,16 @@ use culprit_model::{MeasurementScope, Result};
 const MIN_WORKER_WAIT_MS: u32 = 100;
 const MIN_COMPILATION_WAIT_MS: u32 = 1000;
 macro_rules! queue_sql {
-    ($wait:literal, $session:literal, $relations:literal, $predicate:literal) => {
+    ($wait:literal, $others:literal, $relations:literal, $predicate:literal) => {
         concat!(
             "SELECT COUNT_BIG(CASE WHEN r.database_id=DB_ID() THEN 1 END) AS confirmed_count,
  COUNT_BIG(CASE WHEN NULLIF(r.database_id,0) IS NULL THEN 1 END) AS unattributed_count,
  MAX(CASE WHEN r.database_id=DB_ID() THEN ",
             $wait,
-            " END) AS longest_wait_ms
+            " END) AS longest_wait_ms,
+ MAX(CASE WHEN NULLIF(r.database_id,0) IS NULL THEN ",
+            $wait,
+            " END) AS unattributed_longest_wait_ms
  FROM ",
             $relations,
             "
@@ -22,10 +25,8 @@ macro_rules! queue_sql {
             $predicate,
             "
  AND ",
-            $session,
-            " > 0 AND ",
-            $session,
-            " <> @@SPID AND ISNULL(s.program_name,N'')<>N'culprit'
+            $others,
+            " AND ISNULL(s.program_name,N'')<>N'culprit'
  AND (r.database_id=DB_ID() OR NULLIF(r.database_id,0) IS NULL)
  OPTION(MAXDOP 1)"
         )
@@ -33,15 +34,18 @@ macro_rules! queue_sql {
 }
 pub const MEMORY: &str = queue_sql!(
     "g.wait_time_ms",
-    "g.session_id",
+    "g.session_id > 0 AND g.session_id <> @@SPID",
     "sys.dm_exec_query_memory_grants g
  LEFT JOIN sys.dm_exec_sessions s ON s.session_id=g.session_id
  LEFT JOIN sys.dm_exec_requests r ON r.session_id=g.session_id AND r.request_id=g.request_id",
     "g.grant_time IS NULL"
 );
+/// A request exists only once it has a worker, and the task of a new connection can lack even the session. If no worker is
+/// free, this view is the only one that shows who waits.
+/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-os-waiting-tasks-transact-sql
 pub const WORKERS: &str = queue_sql!(
     "w.wait_duration_ms",
-    "w.session_id",
+    "(w.session_id IS NULL OR w.session_id > 0 AND w.session_id <> @@SPID)",
     "sys.dm_os_waiting_tasks w
  LEFT JOIN sys.dm_exec_sessions s ON s.session_id=w.session_id
  LEFT JOIN sys.dm_os_tasks t ON t.task_address=w.waiting_task_address AND t.session_id=w.session_id
@@ -50,7 +54,7 @@ pub const WORKERS: &str = queue_sql!(
 );
 pub const COMPILATION: &str = queue_sql!(
     "r.wait_time",
-    "r.session_id",
+    "r.session_id > 0 AND r.session_id <> @@SPID",
     "sys.dm_exec_requests r LEFT JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id",
     "r.wait_type=N'RESOURCE_SEMAPHORE_QUERY_COMPILE' AND r.wait_time>=@P1"
 );
@@ -87,6 +91,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, kind: QueueKind) -> Resul
         count: count(row, "confirmed_count")?,
         scope: MeasurementScope::Database,
         unattributed_count: count(row, "unattributed_count")?,
+        unattributed_longest_wait_ms: optional_count(row, "unattributed_longest_wait_ms")?,
         longest_wait_ms: optional_count(row, "longest_wait_ms")?,
         minimum_wait_ms: minimum_wait_ms(kind),
     };

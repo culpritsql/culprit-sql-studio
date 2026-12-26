@@ -91,20 +91,21 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         let mut replies = with_verify();
         replies[10] = if oversized {
             let row = &replies[10].as_ref().unwrap()[0];
-            Ok(vec![replace(row, &[("source_bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
+            Ok(vec![replace(row, &[("bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
         } else {
             Err(refusal(ErrorCode::PermissionDenied, 300))
         };
         let mut source = Reader::new(reader(replies), HolderRequest { lookup, wire_size });
         let captured = source.observe().await.unwrap();
-        assert_eq!(captured.optional_sql_error, (!oversized).then_some(ErrorCode::PermissionDenied));
+        let denied = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::STATE);
+        assert_eq!(captured.optional_sql_failure, (!oversized).then_some(denied));
         let point = &captured.observation;
         assert_eq!(point.before.wait, PageWaitRelation::OriginalObserved);
         assert_eq!(point.before.holder.relation, PageTaskHolderRelation::QualifiedRequest);
         assert!(matches!(
             &point.before.holder.request.as_ref().unwrap().statement,
             DefinitionPayload::Unavailable { reason }
-                if *reason == if oversized { PayloadUnavailable::Oversized } else { PayloadUnavailable::SourceUnavailable }
+                if *reason == if oversized { PayloadUnavailable::Oversized } else { PayloadUnavailable::Restricted }
         ));
         assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -146,7 +147,7 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
     );
     let captured = source.observe().await.unwrap();
     assert!(captured.task_visibility_unavailable);
-    assert_eq!(captured.optional_sql_error, None);
+    assert_eq!(captured.optional_sql_failure, None);
     assert_eq!(source.query_count(), 5);
     let point = &captured.observation;
     assert_eq!(point.target_state, PageWriterTargetState::Unavailable);

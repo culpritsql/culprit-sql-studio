@@ -19,6 +19,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::WorkerPressure,
         Category::Configuration,
+        culprit_check_kit::who::WORKERS,
         &[Requirement::Pressure {
             signal: Some(culprit_model::resources::signal_id::CONNECTIONS),
             timed_files: false,

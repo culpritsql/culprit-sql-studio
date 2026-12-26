@@ -39,8 +39,28 @@ pub fn consumers(enabled: bool) -> Vec<Rec> {
         })
         .into()
 }
+/// The answer about the text of one session. `event` counts the statements of its thread.
+pub fn text(id: u64, event: u64, sql: &str) -> Rec {
+    Rec::from_values(vec![
+        ("thread_id", Value::from(id + 100)),
+        ("event_id", Value::from(event)),
+        ("timer_start", Value::from(4u64)),
+        ("info", Value::Null),
+        ("sql_text", Value::from(sql)),
+        ("sql_text_bytes", Value::from(sql.len() as u64)),
+    ])
+}
 pub fn row(id: u64, command: &str, current: bool) -> Rec {
     row_with(id, command, current, &[])
+}
+/// InnoDB lists an open transaction of the session, which waits for a row if `row_wait_ms` is there.
+pub fn in_transaction(row: Rec, transaction: u64, age_ms: u64, row_wait_ms: Option<u64>) -> Rec {
+    row.with_fields(&[
+        ("transaction_id", Value::from(transaction)),
+        ("transaction_state", Value::from(if row_wait_ms.is_some() { "LOCK WAIT" } else { "RUNNING" })),
+        ("transaction_ms", Value::from(age_ms)),
+        ("row_wait_ms", row_wait_ms.map_or(Value::Null, Value::from)),
+    ])
 }
 pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]) -> Rec {
     let mut values = vec![
@@ -61,7 +81,15 @@ pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]
         ("end_event_id", if current { Value::Null } else { Value::from(3u64) }),
         ("request_db", Value::from("shop")),
         ("query_hash", Value::from("native-digest")),
+        ("statement_event", if current { Value::from("statement/sql/select") } else { Value::Null }),
         ("observed_at", Value::from("2020-01-01T06:00:00.100000Z")),
+        ("transaction_id", Value::Null),
+        ("transaction_state", Value::Null),
+        ("transaction_ms", Value::Null),
+        ("row_wait_ms", Value::Null),
+        ("info", Value::Null),
+        ("sql_text", Value::Null),
+        ("sql_text_bytes", Value::Null),
     ];
     for (name, value) in changes {
         values.iter_mut().find(|(column, _)| column == name).expect("known native activity field").1 = value.clone();

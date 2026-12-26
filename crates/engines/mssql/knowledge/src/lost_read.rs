@@ -5,6 +5,7 @@
 //! second one (https://learn.microsoft.com/en-us/answers/questions/94536), so the question includes a control session of
 //! the same login, and an answer without it proves nothing.
 use crate::{
+    activity::reads::visibility::MISSING_RIGHT_ERRORS,
     local_source::process::ProcessEpoch,
     row::{NativeRow, boolean, database_writable_field, integer, invalid_data, optional_text, text},
     sql_parameter::SqlParameter,
@@ -46,7 +47,7 @@ BEGIN TRY
  FROM sys.dm_exec_sessions AS s WHERE s.session_id=@@SPID OPTION(MAXDOP 1);
 END TRY
 BEGIN CATCH
- IF ERROR_NUMBER() NOT IN(229,297,300) THROW;
+ IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
 END CATCH;"#,
         process_read = crate::local_source::process::SESSION_READ,
         process = crate::local_source::process::COLUMNS,
@@ -153,12 +154,11 @@ impl Question {
         }
         // A full answer may have left one out.
         let visible = seen.len() < MAX_ROWS && seen.iter().any(|row| control.is(row));
-        let mut answers = self.lost.iter().map(|lost| lost_session(lost, probe, visible, &seen)).collect::<Vec<_>>();
+        let mut ends = self.lost.iter().map(|lost| lost_session(lost, probe, visible, &seen)).collect::<Vec<_>>();
         if self.opening {
-            answers.push(lost_login(visible, control, &seen));
+            ends.push(lost_login(visible, control, &seen));
         }
-        let unknown = answers.iter().find(|answer| matches!(answer, ReadEnd::Unknown(_)));
-        Ok(answers.iter().find(|answer| **answer == ReadEnd::Running).or(unknown).copied().unwrap_or(ReadEnd::Ended))
+        Ok(ReadEnd::of_all(&ends))
     }
 }
 

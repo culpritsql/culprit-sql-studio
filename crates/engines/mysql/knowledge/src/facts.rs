@@ -1,6 +1,8 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
 mod source;
 
+use culprit_check_kit::incident_limit::{Extent, FailureWeight};
+use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
 use culprit_protocol::capture_history::RecordedRead;
 use culprit_protocol::{NativeReadContext, StateSnapshotDescription};
@@ -60,9 +62,33 @@ enum PublishedSnapshot<'a, D> {
     },
 }
 
+impl<Row, Read, Focus> From<ClusterHealth> for MysqlFact<Row, Read, Focus> {
+    fn from(health: ClusterHealth) -> Self {
+        Self::ClusterHealth(health)
+    }
+}
+
 impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        let Self::MysqlErrorLog(row) = self else { return None };
+        row.incident_weight()
+    }
+
+    /// The server's own log names no statement and no client. A statement that didn't get a lock isn't in there at all: only
+    /// its session is told about errors 1205 and 1213.
+    pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        let Self::MysqlErrorLog(row) = self else { return None };
+        let at = Some(row.logged_at.as_str());
+        Some(RecordedFailure { position: row.position, at, ..RecordedFailure::default() })
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::MysqlErrorLog(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     /// Public coverage deliberately omits the native database, group identity and private replica topology.
-    pub fn published_snapshot<'a, D: Serialize>(
+    pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<D>,
     ) -> Option<impl Serialize + 'a> {

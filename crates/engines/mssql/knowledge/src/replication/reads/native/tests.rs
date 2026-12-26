@@ -12,6 +12,7 @@ async fn documented_availability_markers_are_results_on_the_existing_read_not_em
         (229, ErrorCode::PermissionDenied),
         (297, ErrorCode::PermissionDenied),
         (300, ErrorCode::PermissionDenied),
+        (371, ErrorCode::PermissionDenied),
         (208, ErrorCode::Unsupported),
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![unavailable(number)])]);
@@ -24,7 +25,8 @@ async fn documented_availability_markers_are_results_on_the_existing_read_not_em
         assert_eq!(reader.calls[0].limit, 7, "one original row/byte/deadline envelope");
         assert!(reader.calls[0].sql.contains("EXEC sys.sp_executesql"));
         assert!(reader.calls[0].sql.contains("/* culprit:monitor */"), "the nested SELECT is also monitoring-owned");
-        assert!(reader.calls[0].sql.contains("IF ERROR_NUMBER() NOT IN(229,297,300,208) THROW;"));
+        let guard = format!("IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS},208) THROW;");
+        assert!(reader.calls[0].sql.contains(&guard));
         assert!(!reader.calls[0].sql.contains("ERROR_MESSAGE"), "native message text does not drive availability");
     }
 }

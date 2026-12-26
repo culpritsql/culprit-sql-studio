@@ -3,7 +3,7 @@ use super::{
     CollectionDescription, CollectionRequest, CollectionSelection, DiagnosticInvestigationLineage, ReadWorkMetrics,
     Result, SourceCompletion, SourceObservation, TelemetryCollection, TelemetryRecord,
 };
-use culprit_model::error_detail::CollectionStop;
+use culprit_model::{error::ReadInterval, error_detail::CollectionStop};
 use culprit_protocol::{CaptureFileDomain, SourceDomain};
 use culprit_protocol::{CollectedFile, CollectionBudget, TelemetryStream};
 
@@ -26,6 +26,22 @@ impl SourceDomain for BuiltinCaptureFiles {
 
     fn source_streams(request: &CollectionRequest) -> &'static [TelemetryStream] {
         request.collection().source_streams()
+    }
+
+    fn interval(request: &CollectionRequest) -> Option<ReadInterval> {
+        match &request.selection {
+            CollectionSelection::QueryHistory { from, until }
+            | CollectionSelection::ResourceHistory { from, until }
+            | CollectionSelection::DeadlockHistory { from, until, .. } => {
+                Some(ReadInterval { from: from.clone(), until: until.clone() })
+            }
+            CollectionSelection::Activity { .. }
+            | CollectionSelection::Snapshot { .. }
+            | CollectionSelection::SourceRead { .. }
+            | CollectionSelection::CollectorConnection { .. }
+            | CollectionSelection::Diagnostics { .. }
+            | CollectionSelection::DerivedDiagnosis { .. } => None,
+        }
     }
 
     fn describe(request: &CollectionRequest, description: &CollectionDescription) -> Result<()> {

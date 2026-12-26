@@ -2,8 +2,8 @@
 //! This does not qualify cost, establish a network cause or identify the lock-acquiring SQL.
 
 use super::*;
-use crate::registry::postgres::PostgresBinding;
-use crate::{TelemetryProvider, TelemetryRequest};
+use crate::{Provider, TelemetryRequest};
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_core::blocking::{OutputBlockingDependency, OutputBlockingEvidence};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_model::{
@@ -22,11 +22,11 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,
 };
 use serde_json::json;
-use std::{future::Future, mem::size_of};
+use std::{future::Future, mem::size_of, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HISTORY_SEQUENCE: u64 = 997_000;
-struct Factory(PostgresBinding);
+struct Factory(Box<dyn Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -38,7 +38,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
+        self.0.as_telemetry().unwrap().telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 #[tokio::test]
@@ -50,6 +50,8 @@ async fn owned_client_write_retains_a_relation_lock_and_exact_collateral_victim_
 async fn prove(fixture: &mut OutputConsumerFixture) {
     eprintln!("owned output-consumer: prepare finite actors and native dependency oracle");
     Box::pin(fixture.prepare()).await;
+    // A shorter wait opens no incident.
+    Box::pin(fixture.wait_until_blocked_for(Duration::from_millis(WaitLimit::WAIT.lasts_ms))).await;
     let mut captures = OwnedCaptures::new().unwrap();
     let basis = Box::pin(capture(fixture, &mut captures, CollectionSelection::plain_activity(), false)).await;
     let (episode, focus) = original_episode(&basis, fixture);
@@ -153,7 +155,7 @@ async fn capture(
     let specification = &fixture.specification;
     let captured = Box::new(
         Box::pin(captures.capture("owned-output-consumer", request, &fixture.cancellation, move |_| {
-            Factory(PostgresBinding::new(specification).unwrap())
+            Factory(crate::registry::provider(specification).unwrap())
         }))
         .await
         .unwrap(),
@@ -271,6 +273,9 @@ fn answer(basis: &Captured, result: &Captured, episode: &DiagnosticEpisode) -> D
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().unwrap().target.clone(),
         input: basis.capture_ref().unwrap(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![episode.clone()],
     };
     with_diagnostic_rows(result, |rows| {
@@ -294,6 +299,9 @@ fn resolve(basis: &Captured, recovered: &Captured, answered: &DiagnosticRevision
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().unwrap().target.clone(),
         input: answered.episode.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![answered.episode.clone()],
     };
     with_diagnostic_rows(recovered, |rows| {
@@ -350,24 +358,15 @@ fn verify_gold(
     diagnosis.validate().unwrap();
     let [incident] = diagnosis.incidents.as_slice() else { panic!("one authentic collateral-victim incident") };
     assert_eq!(incident.entry.lifecycle, lifecycle);
-    assert_eq!(incident.affected_queries.len(), 1);
+    assert_eq!(incident.with(Role::Affected).len(), 1);
     let proof = &evidence.cases[0];
-    let owner = incident
-        .culprit_queries
-        .iter()
-        .find(|query| query.identity == Some(DerivedQueryIdentity::NativeWaitOwner(proof.owner.owner.clone())))
-        .unwrap();
-    assert!(!owner.sql.is_available(), "current output SQL is not the acquiring statement");
-    assert!(owner.evidence.iter().any(|reference| reference.capture == focused.manifest.capture));
-    assert!(
-        owner.caller.as_ref().is_some_and(|caller| caller
-            .client
-            .as_ref()
-            .and_then(|client| client.application.as_deref())
-            == Some("fixture-output-consumer"))
-    );
-    assert!(incident.candidate_queries.iter().any(|query| query.sql.is_available() && query.causal_role.is_none()));
-    assert!(incident.mechanism.is_some());
+    let owner = incident.only(Role::HeadBlocker);
+    assert_eq!(owner.session_id(), proof.owner.owner.session().map(|session| session.id));
+    assert!(owner.receipts().any(|reference| reference.capture == focused.manifest.capture));
+    assert_eq!(owner.client.as_ref().unwrap().application.as_deref(), Some("fixture-output-consumer"));
+    assert!(owner.statements.iter().any(|known| known.statement().sql.is_available()));
+    assert!(incident.blames_no_statement(), "current output SQL is not the acquiring statement");
+    assert!(!incident.claimed().is_empty());
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
     assert!(incident.developer_action.contains(&t!("view.output_blocking.action")));
     assert!(incident.verification.contains(&t!("view.output_blocking.verify")));

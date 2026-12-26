@@ -180,6 +180,7 @@ mod counter_verification_tests {
             reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
+            limits: Vec::new(),
         });
         assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Fixed);
     }

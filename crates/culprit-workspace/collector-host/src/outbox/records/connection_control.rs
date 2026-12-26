@@ -107,6 +107,34 @@ pub fn hold_result(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
 pub fn release_result(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     pins::unpin_owner(tx, &result_owner(id))
 }
+/// Nothing says what became of this failed read, so it counts as one that may still run. A finished one has a sealed
+/// capture, which only a read that has ended can have, and stays as it is. True if the read is in doubt now.
+pub fn doubt(tx: &CaptureTx<'_>, id: &str) -> Result<bool> {
+    let changed = tx
+        .db()
+        .execute(
+            "UPDATE captures SET source_work=?1 WHERE observation_id=?2 AND state IN (?3,?4)",
+            params![
+                encode(&SourceWorkState::Unconfirmed)?,
+                id,
+                encode(&OutboxCaptureState::Incomplete)?,
+                encode(&OutboxCaptureState::Interrupted)?
+            ],
+        )
+        .map_err(failed_here!())?;
+    Ok(changed != 0)
+}
+/// What came back for this capture was not its own, so even a finished one doesn't show that its read has ended.
+pub fn distrust(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    let changed = tx
+        .db()
+        .execute(
+            "UPDATE captures SET source_work=?1 WHERE observation_id=?2 AND state=?3",
+            params![encode(&SourceWorkState::Unconfirmed)?, id, encode(&OutboxCaptureState::Quarantined)?],
+        )
+        .map_err(failed_here!())?;
+    changed_one(changed)
+}
 /// An investigation writes its result down in the process that ran it, or never.
 pub fn release_results(tx: &CaptureTx<'_>) -> Result<()> {
     pins::unpin_owners(tx, RESULT_OWNER)

@@ -28,8 +28,8 @@ pub use parameters::{
 };
 pub use query_log::{ComparedPeriods, FamilyPeriods, HISTORY_WORDING};
 pub use recipes::{
-    Availability, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind, SCAN_SOURCES, recipes,
-    scan_health_reads,
+    Availability, DECLARED_READS, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind,
+    SCAN_SOURCES, recipes, scan_health_reads,
 };
 pub use recorded::{
     MAX_RETENTION_PARTS, MAX_SAMPLE_PLAN_BYTES, compare_terminal_plans, keeps_retention_context,
@@ -66,6 +66,13 @@ pub fn explain_statement(statement: &str) -> String {
 /// ClickHouse 25.9+ accepts the pruning-plan HTTP output setting when explaining a query.
 pub fn supports_pruning_plan_output(version: &str) -> bool {
     culprit_model::version_at_least(version, [25, 9, 0])
+}
+
+/// Whether a read may give up waiting for a locked table. On 23.8.4 that lets the statement that waits before it change
+/// the table while another read still holds the lock. 24.8.14, 25.8.33, 26.8.36 and 26.11.5 keep it out. Older versions
+/// than the first of these weren't tested, so they count as unsafe, and so does a version that isn't known.
+pub fn can_give_up_a_lock(version: &str) -> bool {
+    version.starts_with(|first: char| first.is_ascii_digit()) && culprit_model::version_at_least(version, [24, 8, 14])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

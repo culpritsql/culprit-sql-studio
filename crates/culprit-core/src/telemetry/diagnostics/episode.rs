@@ -1,17 +1,21 @@
 //! Episode lifecycle, evidence joins and the questions eligible for a later observation.
 use super::{
-    ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result,
+    ActivityCondition, ActivityRequestFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
+    DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
+    DiagnosticSignal, DiagnosticSourceKind, Result,
 };
-use crate::telemetry::MssqlDiagnosticSignal;
-use crate::telemetry::NativeDiagnosticReport;
-use crate::telemetry::ReplicationGauge;
+use crate::telemetry::{ActivityObservation, EngineDiagnosis, EngineSignal, ReplicationGauge};
+use culprit_check_kit::incident_limit::Trouble;
+use culprit_checks::blocking::quiet_before_the_end;
+use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
+use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
-    EpisodeHistory, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport,
-    RevisionSignal,
+    EpisodeHistory, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin, RevisionEpisode, RevisionEvidence,
+    RevisionReport, RevisionSignal,
 };
+use culprit_protocol::own_focus::{AskingIncident, OwnAnswer};
 
 impl RevisionSignal for DiagnosticSignal {
     type Gauge = ReplicationGauge;
@@ -26,14 +30,18 @@ impl RevisionSignal for DiagnosticSignal {
     fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
         if self.is_task_point() || self.original_span().is_some_and(OriginalSpan::is_point) {
             RecoveryBasis::PointOnly
+        } else if self.heavy_statement().is_some() {
+            RecoveryBasis::QuietHours
         } else if let Some(subject) = self.generation_bound_subject() {
             RecoveryBasis::Subject(subject)
         } else if let Some(trigger) = self.replication_pressure() {
             RecoveryBasis::Replication(trigger)
-        } else if matches!(self, Self::Mssql(signal) if signal.accepts_participant_recovery()) {
-            RecoveryBasis::Participant
         } else {
-            RecoveryBasis::Population
+            let original = match self {
+                Self::OriginalObservation { condition, .. } => Some(condition.incident_limit()),
+                _ => None,
+            };
+            RecoveryBasis::Population { quiet_for: original.map(quiet_before_the_end).unwrap_or_default() }
         }
     }
 
@@ -53,6 +61,10 @@ impl RevisionSignal for DiagnosticSignal {
     fn key(&self) -> Result<String> {
         Self::key(self)
     }
+
+    fn statement(&self) -> Option<&StatementId> {
+        self.heavy_statement().map(|opened| &opened.statement)
+    }
 }
 
 impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
@@ -70,7 +82,7 @@ impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
             {
                 Some(ReportOrigin::Original)
             }
-            (DiagnosticSignal::Mssql(signal), Self::Native(answer)) if answer.answers(signal) => {
+            (DiagnosticSignal::Engine(signal), Self::Native(answer)) if answer.answers(signal) => {
                 Some(ReportOrigin::Analysis)
             }
             (DiagnosticSignal::LockWait { .. }, Self::Blocking { .. })
@@ -90,11 +102,38 @@ impl DiagnosticEpisode {
             && self.source_reads.iter().all(|stage| stage.matches_episode(self))
     }
 
+    /// Whether a server's log showed it, which has the errors of failed statements.
+    pub fn is_from_failure_log(&self) -> bool {
+        let population = &self.scope.population;
+        matches!(population, DiagnosticPopulation::Source { source: DiagnosticSourceKind::NativeFailures, .. })
+    }
+
     fn envelope_is_valid(&self) -> bool {
+        let is_about_signal = match &self.recurrence {
+            Some(Recurrence::Wait(seen)) => self.signal.contended().as_ref() == Some(&seen.waited_for),
+            Some(Recurrence::Statement(_)) => self.signal.heavy_statement().is_some(),
+            Some(Recurrence::Runs(_)) => self.signal.is_only_slow(),
+            None => true,
+        };
+        let had_part = || self.signal.heavy_statement().is_some_and(|opened| opened.so_far.is_some());
         self.signal.is_valid()
+            && is_about_signal
+            && (self.whole_hour.is_empty() || had_part())
             && self.observations_are_consistent()
             && self.analysis_is_consistent()
             && self.history().recovery_is_consistent()
+    }
+
+    /// The first hour in which its statement needed that much without a pause since then.
+    pub fn heavy_since(&self) -> Option<&UtcInstant> {
+        let opened = self.signal.heavy_statement()?;
+        Some(self.came_back_at().unwrap_or(&opened.hour))
+    }
+
+    /// Of an open incident that nobody has fixed for so long that it became normal.
+    pub fn normal_by_now(&self) -> Option<Message> {
+        let since = self.heavy_since().filter(|_| !self.lifecycle.has_ended())?;
+        culprit_checks::work_share::incident::normal_by_now(self.signal.heavy_statement()?, since, &self.last_seen_at)
     }
 
     /// The saved episode and a reopened source must agree on what can end this incident.
@@ -110,23 +149,24 @@ impl DiagnosticEpisode {
     ) -> Result<Self> {
         Self::from_history(EpisodeHistory::start(scope, signal, observed_at, evidence)?)
     }
-    /// The caller separately authenticates the original row through its exact evidence receipt.
-    fn mssql_request(&self, focus: &ActivityRequestFocus) -> Option<&MssqlDiagnosticSignal> {
-        let DiagnosticSignal::Mssql(signal) = &self.signal else { return None };
-        (self.history().matches_request_source(focus) && self.is_valid()).then_some(signal)
+    /// Whether a follow-up answered its general question. It can also have come too late and still show something.
+    pub fn has_answer(&self) -> bool {
+        self.report.as_ref().is_some_and(DiagnosticReport::came_in_time)
     }
 
-    pub(super) fn native_report(&self) -> Option<&NativeDiagnosticReport> {
+    /// What a question of this engine found, if it's the engine that asks here.
+    pub(in crate::telemetry) fn native_report<'a, Own>(&'a self) -> Option<&'a Own>
+    where
+        Option<&'a Own>: From<&'a EngineDiagnosis>,
+    {
         let DiagnosticReport::Native(answer) = self.report.as_ref()? else { return None };
-        Some(answer)
+        answer.into()
     }
 
-    pub fn matches_page_wait_focus(&self, focus: &ActivityWaitFocus) -> bool {
-        focus.is_valid() && self.matches_page_request(focus)
-    }
-
-    fn matches_page_request(&self, focus: &ActivityWaitFocus) -> bool {
-        self.mssql_request(focus.participant()).is_some_and(|signal| signal.identifies_page_wait(focus))
+    /// The row that a further question starts from, if what an engine's own question found calls for one.
+    pub fn leads_on_from(&self) -> Option<&DiagnosticEvidenceRef> {
+        let DiagnosticReport::Native(answer) = self.report.as_ref()? else { return None };
+        answer.leads_on_from()
     }
 
     pub fn matches_focus(&self, focus: &DiagnosticFocus) -> bool {
@@ -145,33 +185,69 @@ impl DiagnosticEpisode {
                         .get_focus(focus)
                         .is_some_and(|stage| stage.focus == **focus && stage.matches_episode(self))
             }
-            DiagnosticFocus::Blocking { focus } => self.matches_blocking_focus(focus),
+            DiagnosticFocus::Blocking { focus, .. } => self.matches_blocking_focus(focus),
             DiagnosticFocus::CurrentRequestWork { focus } => self.matches_current_request_work_focus(focus),
-            DiagnosticFocus::Mssql(focus) => self.matches_mssql_focus(focus),
+            DiagnosticFocus::Engine(question) => question.is_asked_by(self) && self.is_valid(),
         }
-    }
-    pub fn matches_page_wait_writer_focus(&self, focus: &PageWaitWriterFocus) -> bool {
-        focus.is_valid()
-            && self.matches_page_request(&focus.waiter)
-            && self.native_report().is_some_and(|answer| answer.matches_writer_focus(focus))
-    }
-    pub fn matches_request_memory_focus(&self, focus: &ActivityRequestFocus) -> bool {
-        self.mssql_request(focus).is_some_and(|signal| signal.matches_request_memory(focus))
-    }
-    pub fn matches_compilation_admission_focus(&self, focus: &ActivityRequestFocus) -> bool {
-        self.mssql_request(focus).is_some_and(|signal| signal.matches_compilation_admission(focus))
     }
     pub(in crate::telemetry) fn matches_request_origin(&self, focus: &ActivityRequestFocus) -> bool {
         self.is_valid() && self.matches_recorded_request_origin(focus)
     }
     /// Stage validation reuses the native-origin comparisons without recursively validating the episode.
     pub(in crate::telemetry) fn matches_recorded_request_origin(&self, focus: &ActivityRequestFocus) -> bool {
-        focus.is_valid()
-            && self.signal.activity_key() == Some(&focus.original.key)
-            && self.history().matches_request_source(focus)
+        focus.is_valid() && self.can_be_shown_by(&focus.original.key) && self.history().matches_request_source(focus)
     }
+    pub fn goes_on(&self) -> bool {
+        self.history().goes_on(self.has_owed_question())
+    }
+
+    /// The incident with a read of the query history that says more about its statements. It changes nothing else, so it
+    /// can also belong to an incident that is over.
+    pub fn with_query_history(&self, read: &DiagnosticCaptureRef, at: &str) -> Result<Option<DiagnosticRevision>> {
+        let mut next = self.clone();
+        next.query_history = Some(read.clone());
+        DiagnosticRevision::between(Some(self), next, at)
+    }
+
     pub fn retained_in_checkpoint(&self) -> bool {
         self.history().retained_in_checkpoint(self.has_owed_question())
+    }
+}
+
+/// The caller separately authenticates the original row through its exact evidence receipt.
+impl<Signal, Answer> AskingIncident<ActivityObservation, Signal, Answer> for DiagnosticEpisode
+where
+    for<'a> Option<&'a Signal>: From<&'a EngineSignal>,
+    for<'a> Option<&'a Answer>: From<&'a EngineDiagnosis>,
+{
+    type Source = DiagnosticSourceKind;
+
+    fn scope(&self) -> &DiagnosticScope {
+        &self.scope
+    }
+
+    fn opened_by(&self) -> &DiagnosticEvidenceRef {
+        &self.first
+    }
+
+    fn own_signal(&self) -> Option<&Signal> {
+        self.signal.of_its_engine().and_then(Option::from)
+    }
+
+    fn own_answer(&self) -> Option<&Answer> {
+        self.native_report()
+    }
+
+    fn is_slow_request(&self) -> bool {
+        matches!(self.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
+    }
+
+    fn has_seen(&self, request: &ActivityRequestFocus) -> bool {
+        self.history().matches_request_source(request)
+    }
+
+    fn is_about(&self, request: &ActivityRequestFocus) -> bool {
+        self.matches_recorded_request_origin(request)
     }
 }
 

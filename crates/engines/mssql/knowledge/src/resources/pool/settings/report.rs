@@ -149,7 +149,7 @@ pub fn invalid() -> Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::resources::pool::settings::{
         MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership, MssqlPoolSettingsPoint,
@@ -162,7 +162,7 @@ mod tests {
     use culprit_model::{ErrorCode, SectionStatus, SharedResourceIdentity, t};
     use culprit_protocol::{CollectionTarget, SourcePartition};
 
-    fn membership(
+    pub(crate) fn membership(
         elastic_pool: Option<SharedResourceIdentity>,
         point: Option<MssqlPoolSettingsPoint>,
     ) -> MssqlPoolSettingsMembership {

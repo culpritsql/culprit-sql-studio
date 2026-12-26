@@ -110,18 +110,6 @@ pub(crate) fn large_includes_in(
     )
 }
 
-/// [`large_includes_in`], and the sentence that says what was left out.
-pub(crate) fn drop_large_includes_in(
-    snapshot: &Snapshot,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-    id: &EngineId,
-    schema: &str,
-    table: &str,
-    include: &mut Vec<String>,
-) -> Option<String> {
-    large_includes_in(snapshot, policies, id, schema, table, include).map(|message| message.render())
-}
-
 #[cfg(test)]
 pub(crate) fn counter_days(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days(snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours))

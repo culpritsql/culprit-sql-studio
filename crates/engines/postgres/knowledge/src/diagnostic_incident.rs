@@ -6,14 +6,19 @@ use crate::{
     retention::cleanup::PostgresCleanupPin,
     timescale::jobs::evidence::{SchedulerIncident, TimescaleJobRun, TimescaleRelationLabel},
 };
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{
     Digest, ObservationBounds, UtcInstant, i18n::MessageValue, ids::valid_evidence_key as valid_key,
     resources::LowSequenceHeadroom,
 };
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::own_incidents::{IncidentDetail, OwnIncident};
+use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -55,8 +60,11 @@ pub enum PostgresDiagnosticIncident {
     },
 }
 
-impl PostgresDiagnosticIncident {
-    pub fn family(&self) -> PostgresIncidentFamily {
+impl OwnIncident for PostgresDiagnosticIncident {
+    type Family = PostgresIncidentFamily;
+    type Verdict = Infallible;
+
+    fn family(&self) -> PostgresIncidentFamily {
         match self {
             Self::SlotLost(_) => PostgresIncidentFamily::Slots,
             Self::PostgresCleanupHorizon { .. } => PostgresIncidentFamily::Cleanup,
@@ -69,6 +77,12 @@ impl PostgresDiagnosticIncident {
         }
     }
 
+    fn explained_by(&self, verdict: &Infallible) -> Option<IncidentDetail> {
+        match *verdict {}
+    }
+}
+
+impl PostgresDiagnosticIncident {
     pub fn from_failure(failure: CounterFailure) -> Option<Self> {
         Some(match failure {
             CounterFailure::Checksum { at } => Self::ChecksumFailure { at: at.try_into().ok()? },
@@ -90,6 +104,29 @@ impl PostgresDiagnosticIncident {
                 native_run_id: run.native_run_id.clone(),
             },
         })
+    }
+}
+
+impl LimitedIncident for PostgresDiagnosticIncident {
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::SlotLost(_) => IncidentLimit::Once("the replica has to be built again"),
+            Self::ChecksumFailure { .. } => IncidentLimit::Once("the data may be damaged"),
+            Self::PostgresCleanupHorizon { .. } => IncidentLimit::Decided("how long and how far it holds cleanup back"),
+            Self::SequenceBoundary { .. } => IncidentLimit::Decided("the last tenth of the numbers"),
+            Self::TimescaleMaterializationLate { .. } => IncidentLimit::Decided("the objective of the view itself"),
+            Self::PostgresReplicationErrors { .. } => IncidentLimit::COUNTER,
+            Self::ArchiveFailure { .. } => IncidentLimit::Once("without its archive the server fills its disk"),
+            Self::TimescaleJobFailed { .. } => IncidentLimit::Once("a job that failed did none of its work"),
+        }
+    }
+
+    fn incident_extent(&self) -> Extent {
+        match self {
+            Self::PostgresReplicationErrors { interval } => Extent { count: interval.increase(), ..Extent::default() },
+            _ => Extent::default(),
+        }
     }
 }
 
@@ -150,6 +187,24 @@ impl NativeIncident for PostgresDiagnosticIncident {
         match self {
             Self::PostgresReplicationErrors { interval } => interval.conflict_details(),
             _ => Vec::new(),
+        }
+    }
+
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::SlotLost(_) => crate::who::LOST_SLOT,
+            Self::PostgresCleanupHorizon { .. } => crate::who::OLD_ROWS,
+            Self::PostgresReplicationErrors { .. } => crate::who::REPLICATION_ERRORS,
+            // The sequence is what has to change.
+            Self::SequenceBoundary { .. } => Responsibility::ItsSubject,
+            Self::ChecksumFailure { .. } => crate::who::DAMAGED_DATA,
+            Self::ArchiveFailure { .. } => crate::who::ARCHIVING,
+            Self::TimescaleMaterializationLate { .. } => crate::who::LATE_REFRESH,
+            Self::TimescaleJobFailed { .. } => crate::who::BACKGROUND_JOB,
         }
     }
 

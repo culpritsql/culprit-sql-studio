@@ -1,10 +1,14 @@
 //! Original request coordinates and rows from the held execution-grant source.
 use super::{NativeExecutionGrant, focused::ActivityRequestMemoryFocusResult};
-use crate::request_work::participant::{MssqlRequestFocus, is_result_output};
+use crate::activity::reads::held::blocking::RecordedWork;
+use crate::request_work::{
+    asked_texts::{self, AskedTexts},
+    participant::{MssqlRequestFocus, is_result_output},
+};
 use culprit_model::{NativeIdentity, Result};
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::activity::{
-    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession,
+    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession,
 };
 use culprit_protocol::{CollectionStop, LocalResourceReadScope, NativeReadContext, request_work::NativeRequestOrigin};
 
@@ -16,10 +20,12 @@ pub struct GrantLookup {
     pub epoch: String,
     /// The output-wait investigation also requires this qualified local execution owner.
     pub execution: Option<LocalResourceReadScope>,
+    /// What the poll had recorded of everybody whom the question names. `None` if it asks for no texts of others.
+    pub ran: Option<Vec<RecordedWork>>,
 }
 
 pub enum GrantParticipants {
-    Observed { subject: NativeIdentity, resource: Option<NativeIdentity>, peers: Vec<NativeIdentity> },
+    Observed { subject: NativeIdentity, resource: Option<NativeIdentity>, peers: u32 },
     NotObserved,
     Unverified,
 }
@@ -29,6 +35,9 @@ pub struct GrantRead {
     pub complete_scope: bool,
     pub participants: Option<GrantParticipants>,
     pub grants: Vec<NativeExecutionGrant>,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    /// What everybody ran whom the question names. `None` if nobody asked.
+    pub texts: Option<AskedTexts>,
 }
 
 impl GrantRead {
@@ -38,13 +47,15 @@ impl GrantRead {
             culprit_model::Source::CURRENT_REQUEST_MEMORY.name.into(),
             records,
             self.complete_scope,
-        ))
+        )
+        .with_unread_counts(self.unread_counts.clone()))
     }
 }
 
 impl GrantLookup {
     pub fn for_request<N: RequestSession, L: ActivityLock>(
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+        others: Option<&AskedChain>,
         execution: Option<&LocalResourceReadScope>,
     ) -> Result<Self> {
         if focus.source != ACTIVITY_SESSIONS_SOURCE
@@ -61,6 +72,7 @@ impl GrantLookup {
             origin: focus.request_origin().into_owned(),
             epoch: focus.epoch.clone(),
             execution: execution.cloned(),
+            ran: others.map(|others| asked_texts::recorded(focus, others)),
         })
     }
 }
@@ -80,8 +92,8 @@ impl GrantParticipants {
             Self::Observed { subject, resource, peers } => {
                 (RequestMemoryMembership::Observed, Some(subject), resource, peers)
             }
-            Self::Unverified => (RequestMemoryMembership::Unverified, None, None, Vec::new()),
-            Self::NotObserved => (RequestMemoryMembership::NotObserved, None, None, Vec::new()),
+            Self::Unverified => (RequestMemoryMembership::Unverified, None, None, 0),
+            Self::NotObserved => (RequestMemoryMembership::NotObserved, None, None, 0),
         };
         let result = ActivityRequestMemoryFocusResult {
             focus: focus.clone(),
@@ -92,6 +104,7 @@ impl GrantParticipants {
             subject,
             resource,
             peers,
+            others: None,
         };
         result.matches_observations(grants).then_some(result).ok_or_else(|| CollectionStop::InvalidPage.error())
     }

@@ -83,6 +83,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
     others: &[],
     retained_plans: None,
+    query_history: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
         session_memory: &[],
@@ -92,6 +93,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         native_failures: &[],
         shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
     },
+    in_app: &[],
 };
 
 #[cfg(test)]

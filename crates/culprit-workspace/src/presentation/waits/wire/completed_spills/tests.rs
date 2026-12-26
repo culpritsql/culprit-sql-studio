@@ -101,6 +101,7 @@ fn data(count: usize) -> Box<Report> {
                 .unwrap(),
         },
         read_complete: true,
+        statements: Default::default(),
         description: CollectionDescription {
             target: database.into(),
             source: "private-spill-logical-source-canary".into(),
@@ -340,7 +341,7 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
         assert!(!body.contains(private));
     }
     let mut changed = receipt;
-    changed.manifest_sha256 = digest(b"another-original-manifest");
+    changed.manifest_sha256 = digest(b"another-original-manifest").into();
     assert_ne!(
         reference(&CompletedSpillReference::Captured { reference: Box::new(changed) }, policy).unwrap(),
         captured["reference"]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::activity::running_mssql_session;
 use culprit_model::identity::SharedResourceKind;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::RecipePurpose;
@@ -15,6 +16,7 @@ fn recipe() -> RecipeDescriptor {
     RecipeDescriptor {
         id: "fixture.focused-page-wait".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
@@ -22,6 +24,7 @@ fn recipe() -> RecipeDescriptor {
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     }
 }
 
@@ -63,13 +66,13 @@ async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_rec
     wait.class = Some(ActivityWaitClass::LogRateGovernance);
     wait.native_type = Some("LOG_RATE_GOVERNOR".into());
     wait.identified_resources.clear();
+    waits_for_the_log.session_context = Some(Box::new(running_mssql_session(&waits_for_the_log, None)));
     let mut harness = Harness::new().await;
     harness.policies = policies(vec![RecipeDescriptor { selector: question.selector(), ..recipe() }]);
     harness.capture(baseline(0, vec![waits_for_the_log])).await;
     assert_eq!(harness.work(1).await, 1);
     let first = harness.checkpoint().await.episodes.remove(0);
-    let recovered = harness.capture(baseline(10, vec![])).await;
-    assert_eq!(harness.work(1).await, 1);
+    let recovered = harness.stay_quiet(120).await;
     let checkpoint = harness.checkpoint().await;
     let episode = &checkpoint.episodes[0];
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);

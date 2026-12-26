@@ -1,6 +1,6 @@
 //! One selected native table's current XTP allocations. These are not row counts or pressure evidence.
 use culprit_model::Counter;
-use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage, time::ObservationBounds};
+use culprit_model::{ErrorCode, Result, SourceFailure, SourceState, StateSourceCoverage, time::ObservationBounds};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
@@ -39,14 +39,16 @@ impl TableMemoryCoverage for MssqlTableMemoryMetadata {
         if self.memory_optimized == Some(false) {
             return StateSourceCoverage::not_applicable(MSSQL_TABLE_MEMORY_SOURCE.into());
         }
-        let code = if self.dmv_permission == Some(false) || self.metadata_visible == Some(false) {
-            ErrorCode::PermissionDenied
+        let failure = if self.dmv_permission == Some(false) {
+            SourceFailure::missing(crate::rights::STATE)
+        } else if self.metadata_visible == Some(false) {
+            SourceFailure::missing(crate::rights::DEFINITION)
         } else if self.xtp_supported == Some(false) || !self.layout_available {
-            ErrorCode::Unsupported
+            ErrorCode::Unsupported.into()
         } else {
-            ErrorCode::QueryFailed
+            ErrorCode::QueryFailed.into()
         };
-        StateSourceCoverage::unavailable(MSSQL_TABLE_MEMORY_SOURCE.into(), code, None)
+        StateSourceCoverage::unavailable(MSSQL_TABLE_MEMORY_SOURCE.into(), failure, None)
     }
 
     fn is_valid(&self) -> bool {

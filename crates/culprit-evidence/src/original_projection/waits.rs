@@ -3,11 +3,14 @@
 use super::{OriginalProjection, invalid};
 use culprit_model::{
     Result,
-    derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, runtime::window::admit_limit},
+    derived_diagnosis::{
+        CollectedAnalysisLimit, CollectedAnalysisLimitation,
+        runtime::{CountedWaits, window::admit_limit},
+    },
     locate_error,
     runtime_measurement::WaitMeasurement,
     waits::{QueryWaitCoverage, RecordedWait, WaitClass, WaitStat, WaitSum, compare_wait_duration},
-    workload::QueryStat,
+    workload::{QueryStat, RecordedWaits, family::UnreadWork, share::WorkMeasure},
 };
 use culprit_protocol::{
     ExportedRecord, TelemetryStream,
@@ -22,6 +25,8 @@ use total::WaitTotal;
 /// Only the dictionary recorded with this capture can classify its wait observations.
 pub struct WaitProjection<'a> {
     semantics: Option<&'a QueryWaitSemantics>,
+    /// Every wait row of the period was read.
+    all_read: bool,
     complete: bool,
 }
 
@@ -53,7 +58,41 @@ impl<'a> WaitProjection<'a> {
             report(CollectedAnalysisLimit::WaitFamilyIncomplete);
         }
         let qualified = semantics.is_some_and(|meaning| meaning.coverage == WaitCaptureCoverage::Qualified);
-        Self { semantics, complete: qualified && family_complete && joins_complete }
+        Self { semantics, all_read: family_complete, complete: qualified && family_complete && joins_complete }
+    }
+
+    /// What the source recorded for all statements together, to say how much of it one statement has. That share is also
+    /// right when waits weren't captured all the time, because this leaves out every statement's waits alike. `None`
+    /// when a row is missing or can't be counted. A row without its number only withholds its own kind of wait.
+    pub fn recorded<'r>(&self, rows: impl IntoIterator<Item = &'r WaitMeasurement>) -> Option<CountedWaits> {
+        let semantics =
+            self.semantics.filter(|meaning| self.all_read && meaning.capture != WaitCaptureState::Unavailable)?;
+        let mut known = BTreeMap::<WaitClass, WaitTotal>::new();
+        let mut unassigned = WaitTotal::default();
+        let mut unread = BTreeMap::<WaitClass, u32>::new();
+        for row in rows {
+            let total = match semantics.categories.get(&row.category)?.disposition {
+                WaitDisposition::Ignore => continue,
+                WaitDisposition::Analyze(class) if row.total.is_none() => {
+                    row.key.references.is_resolved().then_some(())?;
+                    *unread.entry(class).or_default() += 1;
+                    continue;
+                }
+                WaitDisposition::Unknown => &mut unassigned,
+                WaitDisposition::Analyze(class) => known.entry(class).or_default(),
+            };
+            (total.add(row.total.as_ref()?, row.unit) && row.key.references.is_resolved()).then_some(())?;
+        }
+        let known_ms: BTreeMap<_, _> = known.into_iter().map(|(class, total)| (class, total.observed_ms())).collect();
+        let unread = unread.into_iter().map(|(class, rows)| UnreadWork {
+            measure: WorkMeasure::Wait { class },
+            rows,
+            known: known_ms.get(&class).copied().unwrap_or(0.0),
+        });
+        Some(CountedWaits {
+            unread: unread.collect(),
+            recorded: RecordedWaits { known_ms, unassigned_ms: unassigned.observed_ms() },
+        })
     }
 
     /// Retain supported positive lower bounds and return whether this makes the workload partial.
@@ -81,7 +120,7 @@ impl<'a> WaitProjection<'a> {
                 }
             };
             let total = totals.entry(class).or_default();
-            if !total.add(&row.total, row.unit) {
+            if !row.total.as_ref().is_some_and(|waited| total.add(waited, row.unit)) {
                 complete = false;
                 limitations.push(CollectedAnalysisLimitation::new(
                     export.record_id.clone(),
@@ -166,3 +205,6 @@ fn category_waits<W: From<WaitStat>>(totals: impl Iterator<Item = (WaitClass, Op
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

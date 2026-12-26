@@ -1,13 +1,27 @@
 //! Delegation/cancellation/presentation only. The Engine controls reopen genuine canonical archive originals.
 
-use super::super::incidents::tests::{Host, body, report};
+use super::super::{
+    contract_tests::disclosure_probe::OriginalDigests,
+    incidents::tests::{Host, body, report},
+};
 use super::*;
+use culprit_checks::case::Case;
 use culprit_core::*;
-use culprit_model::plan::digest;
+use culprit_model::derived_diagnosis::DerivedParticipantRole;
+use culprit_model::identity::NativeQueryIdentity;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{error_detail::DeliveryProblem, t};
+use culprit_protocol::derived_diagnosis::{
+    DerivedCase,
+    participants::{
+        DerivedParticipant, DerivedParticipantStatement, DerivedReason, DerivedRelation, DerivedStatement,
+        DerivedStatementIdentity, DerivedStatementSupport, DerivedWhen,
+    },
+};
 use culprit_protocol::{
-    PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest, PublishedResourceSelector,
-    PublishedResourceWindow, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowNativeClock,
+    DiagnosticEvidenceRef, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
+    PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
+    WindowNativeClock,
 };
 use culprit_workspace::{WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask};
 use rmcp::ServerHandler;
@@ -48,6 +62,7 @@ fn window_report(host: &Host) -> WarehouseWindowReport {
                 range_id: digest(b"range"),
             },
         }),
+        answers: Default::default(),
         incidents: report(&host.database()),
         incident_limitations: vec![],
         published: vec![],
@@ -117,6 +132,30 @@ fn reader(host: &Host, wait: bool, foreign: bool) -> Arc<Reader> {
         finished: AtomicUsize::new(0),
     })
 }
+fn no_case() -> DerivedCase {
+    let judged = Case::default().judge(culprit_checks::case::who::LOCK_HOLDER);
+    DerivedCase::new(judged.verdict, vec![], judged.participants)
+}
+
+/// The query that a check found, with its text or the reason why it isn't there.
+fn case_of(reference: DiagnosticEvidenceRef, sql: DefinitionPayload) -> DerivedCase {
+    let identity = NativeQueryIdentity { query_id: "17".into(), qualifiers: Default::default() };
+    let statement = DerivedStatement {
+        identity: Some(DerivedStatementIdentity::StatementCounters(identity)),
+        ..DerivedStatement::new(sql)
+    };
+    let when = DerivedWhen::look("2020-01-01T12:00:00Z");
+    let mut participant = DerivedParticipant::new(None, when.clone(), [DerivedParticipantRole::Contributor]);
+    let relations = vec![DerivedRelation::at(when)];
+    let support = vec![DerivedReason { why: DerivedStatementSupport::FoundByCheck, relations }];
+    participant.statements.push(DerivedParticipantStatement::Supported { statement, support });
+    participant.evidence = vec![reference];
+    let mut case = Case::default();
+    case.add(participant).unwrap();
+    let judged = case.judge(culprit_checks::case::who::LOCK_HOLDER);
+    DerivedCase::new(judged.verdict, vec![], judged.participants)
+}
+
 #[tokio::test]
 async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unknown_workload_without_healthy_empty() {
     let host = Host::new();
@@ -130,6 +169,11 @@ async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unkn
     let value = body(&result);
     assert_eq!(value["discovery_complete"], false);
     assert_eq!(value["workload"], json!({ "kind": "not-requested" }));
+    let originals = OriginalDigests::default().withheld_in(&window_report(&host));
+    assert!(!originals.is_empty());
+    assert_eq!(originals.shown_in(&serde_json::to_string(&result).unwrap()), None);
+    let incident = &value["incidents"]["incidents"][0];
+    assert_eq!(incident["revision_reference"]["payload_sha256"], "withheld", "{incident}");
     assert!(value["next"]["selection_key"].is_string());
     assert_eq!(value["request"]["as_of"], request(&host).as_of);
     assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
@@ -320,23 +364,26 @@ fn a_window_is_told_in_the_names_of_its_record() {
     // The incidents have the shape of the `incident` tool.
     answer.as_object_mut().unwrap().remove("incidents");
     let record = present_json_value(&report, target).unwrap();
-    crate::record_names::assert_from_record(&answer, &record, &["presentation_complete", "text_truncated"]);
+    let own = ["available", "items", "omitted", "presentation_complete", "text_truncated"];
+    crate::record_names::assert_from_record(&answer, &record, &own);
 
     let demo: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
+    let places = culprit_checks::cause::Places { own: "a database", server: None };
     for finding in demo.findings {
         let row = DerivedFinding {
             analysis_id: incident.analysis_id.clone(),
             database: incident.database.clone(),
             display: incident.display.clone(),
             advice_engine: None,
+            identity: culprit_checks::cause::identify(places, &finding, |_| None).unwrap(),
             finding,
             inputs: vec![],
-            query: None,
-            cause: None,
+            unlinked_inputs: None,
+            case: no_case(),
             guidance: culprit_model::derived_diagnosis::DerivedGuidance::HistoricalRequiresFreshVerification,
         };
         if row.finding.fix.is_some() {
@@ -349,8 +396,45 @@ fn a_window_is_told_in_the_names_of_its_record() {
             let written = serde_json::to_string(&answer["fix"]["sql"]).unwrap();
             assert_eq!(written, r#""CREATE INDEX \"ix\"\n    ON orders (note) WHERE note <> 'a\\b';""#);
         }
-        let record = json!({ "finding": present_json_value(&row, target).unwrap(), "placement": placement });
-        let answer = presentation::finding(&row, &placement, Some("SELECT 1"), true);
-        crate::record_names::assert_from_record(&answer, &record, &["presentation_complete"]);
+        let answered = |row: &DerivedFinding| {
+            let record = json!({ "finding": present_json_value(row, target).unwrap(), "placement": placement });
+            let answer = presentation::finding(row, &placement, Some("SELECT 1"), true);
+            // The case has the shape of the `incident` tool.
+            let mut own = answer.clone();
+            own.as_object_mut().unwrap().remove("case");
+            crate::record_names::assert_from_record(&own, &record, &["presentation_complete"]);
+            answer
+        };
+        assert_eq!(answered(&row).get("unlinked_inputs"), None);
+        let mut row = row;
+        for (sql, state, text, reason) in [
+            (DefinitionPayload::from_redacted_text("SELECT 1".into()), "available", json!("SELECT 1"), json!(null)),
+            (
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal },
+                "unavailable",
+                json!(null),
+                json!("kept-in-original"),
+            ),
+        ] {
+            row.case = case_of(incident.revision_reference.clone(), sql);
+            let statement = &answered(&row)["case"]["participants"]["items"][0]["statements"]["items"][0];
+            assert_eq!(
+                (&statement["kind"], &statement["identity"]["data"]["query_id"]),
+                (&json!("supported"), &json!("17"))
+            );
+            assert_eq!((&statement["sql"]["state"], &statement["sql"]["text"]), (&json!(state), &text));
+            assert_eq!(statement["sql"]["reason"], reason);
+        }
+        let missing = DerivedFinding { unlinked_inputs: std::num::NonZeroU32::new(44), ..row };
+        assert_eq!(answered(&missing)["unlinked_inputs"], json!(44));
+        assert_eq!(answered(&missing).get("outlook"), None);
+        let mut warning = missing;
+        warning.finding.facts.outlook = Some(culprit_model::outlook::Outlook::WaitsForEachOther {
+            waited_ms: 429_000.0,
+            elapsed_ms: 1_373_000.0,
+            hours: 24,
+            read: 23,
+        });
+        assert_eq!(answered(&warning)["outlook"]["kind"], "waits-for-each-other");
     }
 }

@@ -25,6 +25,7 @@ from mariadb_galera_fixture import MariaDbGalera
 from postgres_activity_cost import measure_activity_cost
 from postgres_subscription_fixture import seed_subscription_failure
 import postgres_log_rotation
+from restart_on_request import restarts_on_request
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,50 +78,63 @@ REPLICATION_FIXTURES = (
             options=("--performance-schema=OFF",)),
 )
 POSTGRES_REPLICATION_IMAGES = {"postgres-replication": "postgres:18.6", "postgres-16-replication": "postgres:16"}
+# One server of every release that a scheduled read is approved for (`mod measured` of PostgreSQL's recipes).
+POSTGRES_RELEASE_IMAGES = {**{f"postgres-{release}": f"postgres:{release}" for release in range(14, 18)},
+                           "postgres-18": "postgres:18.6"}
 MYSQL_CATALOG_DATABASE = "CatalogCaseProof"
 MSSQL_EMPTY_CATALOG_TEST = ("indexes::native_tests::configuration_scale::"
                             "owned_index_and_heap_partition_projection_records_small_and_medium_catalog_work")
-MSSQL_DATABASE_COUNTER_TEST = ("registry::mssql::native_captures::state::"
+MSSQL_DATABASE_COUNTER_TEST = ("native_captures::state::"
                                "owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox")
-MSSQL_QUERY_HISTORY_TEST = ("registry::mssql::native_captures::history::"
+MSSQL_QUERY_HISTORY_TEST = ("native_captures::history::"
                             "owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically")
-MSSQL_SCALAR_GRANT_TEST = ("registry::mssql::relational_inputs::scalar_grant::"
+MSSQL_SCALAR_GRANT_TEST = ("relational_inputs::scalar_grant::"
                            "original_scalar_grant_queue_and_unchanged_work_survive_holder_release_and_retained_recovery")
 MSSQL_FULL_TEXT_TESTS = (
-    "registry::mssql::native_captures::full_text::owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population",
-    "registry::mssql::native_captures::full_text::owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background",
+    "native_captures::full_text::owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population",
+    "native_captures::full_text::owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background",
 )
 MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
                      "owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles")
-YUGABYTE_REGISTRY = "registry::yugabyte::"
-YUGABYTE_SINGLE_MODULES = (YUGABYTE_REGISTRY + "native_tests::", YUGABYTE_REGISTRY + "database_tests::")
-YUGABYTE_CLUSTER_MODULE = YUGABYTE_REGISTRY + "cluster_tests::"
+MSSQL_STOP_MEASUREMENT = "read::native_tests::stops::a_stopped_read_says_how_it_ended"
+MSSQL_HOST = "culprit-mssql-host"
+POSTGRES_HOST = "culprit-postgres-host"
+YUGABYTE_HOST = "culprit-yugabyte-host"
+YUGABYTE_SINGLE_MODULES = ("real_server::native_tests::", "real_server::database_tests::")
+YUGABYTE_CLUSTER_MODULE = "real_server::cluster_tests::"
+# Restarts the server. It runs last, because Docker gives the restarted container another port.
+RESTART_TEST = "restarted_server_has_ended_a_cut_read"
 OPTIONAL_NATIVE_MODULES = {
-    "culprit-workspace": (
-        "registry::postgres::telemetry::native_tests::replication::",
-        "registry::postgres::telemetry::native_tests::jobs::",
-        "registry::postgres::telemetry::native_tests::maintenance_waits::",
-        "registry::postgres::telemetry::native_tests::metadata_queue::",
-        "registry::postgres::telemetry::native_tests::short_blocker::",
-        "registry::postgres::telemetry::native_tests::subscription::",
-        "registry::postgres::telemetry::native_tests::cleanup::",
-        "registry::postgres::telemetry::native_tests::standby_errors::",
-        "registry::postgres::telemetry::transaction_metadata::native_tests::",
+    "culprit-postgres-provider": (RESTART_TEST,),
+    "culprit-mysql-provider": (RESTART_TEST,),
+    "culprit-yugabyte-provider": (RESTART_TEST,),
+    POSTGRES_HOST: (
+        "telemetry::native_tests::replication::",
+        "telemetry::native_tests::jobs::",
+        "telemetry::native_tests::maintenance_waits::",
+        "telemetry::native_tests::metadata_queue::",
+        "telemetry::native_tests::short_blocker::",
+        "telemetry::native_tests::subscription::",
+        "telemetry::native_tests::cleanup::",
+        "telemetry::native_tests::standby_errors::",
+        "telemetry::transaction_metadata::native_tests::",
     ),
     "culprit-mssql-provider": (
-        MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST,
+        MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST, MSSQL_STOP_MEASUREMENT,
     ),
 }
 # These need PostgreSQL 18, which the plain fixture is, and a directory for their receipts.
 POSTGRES_18_TESTS = (
-    "registry::postgres::telemetry::native_tests::maintenance_waits::",
-    "registry::postgres::telemetry::native_tests::metadata_queue::",
-    "registry::postgres::telemetry::transaction_metadata::native_tests::",
-    "registry::postgres::telemetry::settings_profile::native_tests::",
-    "registry::postgres::telemetry::statement_profile::native_tests::",
-    "registry::postgres::scan::recorded::",
-    "registry::postgres::scan::settings::",
-    "registry::postgres::scan::blocking::native_tests::",
+    "telemetry::native_tests::maintenance_waits::",
+    "telemetry::native_tests::metadata_queue::",
+    "telemetry::transaction_metadata::native_tests::",
+    "telemetry::settings_profile::native_tests::",
+    "telemetry::statement_profile::native_tests::",
+    "scan::recorded::",
+    "scan::settings::",
+    "scan::blocking::native_tests::",
+)
+POSTGRES_18_INCIDENT_TESTS = (
     "checks_synthesis::explanations::context_tests::native_commit_pipeline::",
     "checks_synthesis::explanations::context_tests::native_transaction_metadata::",
 )
@@ -128,6 +142,9 @@ POSTGRES_MONITORING_TESTS = (
     "source_host::tests::monitoring::native_tests::normal_builtin_pg_",
     "source_host::tests::monitoring::native_tests::settings::",
 )
+POSTGRES_RELEASE_TEST = "source_host::tests::monitoring::native_tests::releases::"
+# One set for every test that runs a whole collector, so that they share one build.
+POSTGRES_COLLECTOR_FEATURES = ("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure")
 POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests::native_output_blocking::"
                                  "owned_client_write_retains_a_relation_lock_and_exact_collateral_victim_through_canonical_gold_and_retirement")
 
@@ -141,22 +158,26 @@ MSSQL_WORKER_STARVATION_TEST = (
     "checks_synthesis::explanations::context_tests::native_worker_starvation::"
     "owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonical_gold_with_quiescent_settlement"
 )
-MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
-MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
-MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
+MSSQL_REFUSED_CONNECTION = "refused_connection::"
+MSSQL_RELATIONAL_INPUT_TESTS = "relational_inputs::"
+MSSQL_NATIVE_CAPTURES = "native_captures::"
 MSSQL_EXPLANATION_TESTS = tuple(f"checks_synthesis::explanations::context_tests::native_{name}::"
-                                for name in ("mssql_output_retention", "parallel_operator", "serial_tvp"))
+                                for name in ("mssql_late_text", "mssql_output_retention", "parallel_operator",
+                                             "serial_tvp"))
 MSSQL_UNSETTLED_TEST = "unsettled::real_server::"
-MSSQL_SCAN_FULL_TEST = "registry::mssql::scan::full_scan::"
+MSSQL_SCAN_FULL_TEST = "scan::full_scan::"
 MSSQL_SCAN_STORAGE_TEST = (
-    "registry::mssql::scan::operations::"
+    "scan::operations::"
     "owned_storage_acquisition_and_operational_source_compose_valid_storage_read"
 )
 MSSQL_STRICT_WRITER = "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources"
 MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
-MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
+# Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.
+MSSQL_INVESTIGATION_COST_TEST = (MSSQL_NATIVE_CAPTURES + "investigation_cost::"
+                                 "every_declared_read_is_sent_through_its_installed_source")
+MYSQL_OPERATIONAL_TESTS = "real_server::operational::"
 
 
 @dataclass(frozen=True)
@@ -176,6 +197,12 @@ MYSQL_AUTOMATIC_BLOCKING = MySqlAcceptancePolicy(
     "automatic-blocking",
     "source_host::tests::monitoring::mysql_native_tests::normal_builtin_mysql_enrollment_",
     ("mysql-native-tests", "store-adx", "recovery-azure", "auth-azure"),
+    seed_current_statements=True,
+)
+MYSQL_AUTOMATIC_ROW_LOCK = MySqlAcceptancePolicy(
+    "automatic-row-lock",
+    "source_host::tests::monitoring::mysql_native_tests::normal_builtin_mysql_row_lock_",
+    MYSQL_AUTOMATIC_BLOCKING.test_features,
     seed_current_statements=True,
 )
 MYSQL_AUTOMATIC_RECOVERY = MySqlAcceptancePolicy(
@@ -217,6 +244,8 @@ MYSQL_SETTINGS_HEALTHY = MySqlAcceptancePolicy(
 MYSQL_ACCEPTANCE_CASES = {
     "mysql-automatic-blocking": ("mysql", MYSQL_AUTOMATIC_BLOCKING),
     "mariadb-automatic-blocking": ("mariadb-11.8", MYSQL_AUTOMATIC_BLOCKING),
+    "mysql-automatic-row-lock": ("mysql", MYSQL_AUTOMATIC_ROW_LOCK),
+    "mariadb-automatic-row-lock": ("mariadb-11.8", MYSQL_AUTOMATIC_ROW_LOCK),
     "mysql-automatic-recovery": ("mysql", MYSQL_AUTOMATIC_RECOVERY),
     "mariadb-automatic-recovery": ("mariadb-11.8", MYSQL_AUTOMATIC_RECOVERY),
     "mysql-metadata-context": ("mysql", MYSQL_METADATA_CONTEXT),
@@ -337,6 +366,10 @@ def worker_fixture_file_limit():
         resource.setrlimit(resource.RLIMIT_NOFILE, original)
 
 
+# The groups of tests that failed. The others still run, so that one run of a job shows everything that is wrong.
+FAILED_TESTS = []
+
+
 def run_tests(commands, crate, selection, environment, *, library=True, skip=None, test_features=()):
     target = ["--lib"] if library else ["--test", "all"]
     print(f"  Testing {crate} {selection}", flush=True)
@@ -347,16 +380,26 @@ def run_tests(commands, crate, selection, environment, *, library=True, skip=Non
     features = ["--features", ",".join(required_features)] if required_features else []
     worker_fixture = crate == "culprit-workspace" and selection in MSSQL_WORKER_STARVATION_TEST
     with worker_fixture_file_limit() if worker_fixture else nullcontext():
-        _, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
-                                 "--", "--ignored", "--test-threads=1", *filters],
-                                env=environment, timeout=TEST_BUDGET, echo=True)
+        code, output = commands.run(["cargo", "test", "--locked", "-p", crate, *features, *target, selection,
+                                    "--", "--ignored", "--test-threads=1", *filters],
+                                   env=environment, timeout=TEST_BUDGET, check=False, echo=True)
+    if code:
+        FAILED_TESTS.append(f"{crate} {selection}")
+        return
     counts = re.findall(r"test result: ok\. (\d+) passed", output)
     if not counts or sum(map(int, counts)) == 0:
         raise RuntimeError(f"{crate} {selection} did not execute any live tests")
 
 
+# YugabyteDB syncs one file after another when it first starts, and gives up after 188 s. While other jobs use the disk it
+# can need longer than that. With its files in memory it was ready after 14 s. PostgreSQL syncs everything when it drops a
+# database, and then the tests gave up after 3 s. The sizes are limits and reserve nothing.
+FILES_IN_MEMORY = {"yugabyte": ["--tmpfs", "/home/yugabyte/var:rw,mode=1777,size=4g"],
+                   "postgres": ["--tmpfs", "/var/lib/postgresql:rw,mode=1777,size=1g"]}
+
+
 class Database:
-    def __init__(self, fixture, *, launch_configuration=None):
+    def __init__(self, fixture, *, launch_configuration=None, files_on_disk=False):
         self.fixture = fixture
         self.owner = secrets.token_hex(12)
         self.name = f"culprit-smoke-{fixture.name}-{self.owner}"
@@ -374,7 +417,12 @@ class Database:
         if fixture.name == "postgres":
             # One test cancels sessions, so it asks the server itself whose it is.
             self.options += ["-c", f"culprit.fixture_nonce={self.owner}"]
-        self.container_options = []
+        # MariaDB makes its ID from the network card, and Docker gives a restarted container another one.
+        card = ":".join(["02", *re.findall("..", self.owner[:10])])
+        self.container_options = ["--mac-address", card] if fixture.name.startswith("mariadb") else []
+        self.files_in_memory = fixture.name in FILES_IN_MEMORY and not files_on_disk
+        if self.files_in_memory:
+            self.container_options += FILES_IN_MEMORY[fixture.name]
         self.launch_configuration = launch_configuration
 
     def __enter__(self):
@@ -413,11 +461,15 @@ class Database:
         self.commands.run(["docker", "start", self.name])
         self.wait_until_ready()
 
-    def wait_until_ready(self):
+    def find_port(self):
         _, port = self.commands.run(["docker", "port", self.name, str(self.fixture.port)])
         self.port = port.strip().removeprefix("127.0.0.1:")
         if not self.port.isdigit():
             raise RuntimeError("Docker did not publish exactly one loopback port")
+        return self.port
+
+    def wait_until_ready(self):
+        self.find_port()
         deadline = time.monotonic() + STARTUP_BUDGET
         while time.monotonic() < deadline:
             self.require_running()
@@ -457,10 +509,20 @@ SELECT 1;"""
         return "SELECT 1;"
 
     def restart(self):
+        self.restart_container()
+        self.wait_until_ready()
+
+    def begin_restart(self):
+        """The server may still be starting when this returns the port. A collector finds it like that too."""
+        self.restart_container()
+        return self.find_port()
+
+    def restart_container(self):
+        if self.files_in_memory:
+            raise RuntimeError("a restart would empty this server, because its files are in memory")
         if not self.owns_container():
             raise RuntimeError("the owned fixture disappeared before restart")
         self.commands.run(["docker", "restart", self.name])
-        self.wait_until_ready()
 
     def configuration(self):
         if self.launch_configuration is not None:
@@ -468,7 +530,10 @@ SELECT 1;"""
         fixture = self.fixture
         if fixture.engine == "postgres":
             preload = "timescaledb,pg_stat_statements" if fixture.name == "timescale" else "pg_stat_statements"
-            command = ["-c", f"shared_preload_libraries={preload}", "-c", "track_io_timing=on"]
+            # The image of TimescaleDB chooses the number of sessions by the memory of the container. A test with a crowd
+            # of sessions needs PostgreSQL's own default on every server.
+            command = ["-c", f"shared_preload_libraries={preload}", "-c", "track_io_timing=on",
+                       "-c", "max_connections=100"]
             if fixture.name in ("postgres-subscription-errors", "postgres-vacuum-horizon"):
                 command += ["-c", "wal_level=logical"]
             if fixture.name in ("timescale", "postgres", "postgres-subscription-errors", "postgres-vacuum-horizon"):
@@ -478,8 +543,10 @@ SELECT 1;"""
             explicit_options = {option.partition("=")[0] for option in self.options}
             defaults = [option for option in ("--performance-schema=ON", "--server-id=1")
                         if option.partition("=")[0] not in explicit_options]
-            return ({"MYSQL_ROOT_PASSWORD": self.password, "MYSQL_ROOT_HOST": "%", "MYSQL_DATABASE": fixture.database},
-                    defaults)
+            # InnoDB tells the time in the server's own zone, so one product runs ahead of UTC and the other behind it.
+            zone = "BEHIND8" if fixture.name.startswith("mariadb") else "AHEAD-9"
+            return ({"MYSQL_ROOT_PASSWORD": self.password, "MYSQL_ROOT_HOST": "%", "MYSQL_DATABASE": fixture.database,
+                     "TZ": zone}, defaults)
         if fixture.engine == "mssql":
             return ({"ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_SA_PASSWORD": self.password}, [])
         return ({}, ["bin/yugabyted", "start", "--background=false", "--callhome=false", "--ui=false",
@@ -583,21 +650,18 @@ SELECT 1;"""
         # The script independently checks the native cluster marker, database, extension and fresh job schema.
         self.sql((ROOT / "dev" / "timescale" / "jobs.sql").read_text())
 
+    def install_before_start(self, package):
+        """The package may bring a newer minor release of the server along. So it's there before the server first starts,
+        and nothing has to restart for it. Only the owned fixture gets packages. A provider never installs extensions."""
+        setup = (f"dpkg -s {package} >/dev/null 2>&1 || {{ apt-get update && apt-get install -y --no-install-recommends {package}; }}"
+                 ' && exec docker-entrypoint.sh "$@"')
+        environment, command = self.configuration()
+        self.container_options += ["--entrypoint", "bash"]
+        self.launch_configuration = (environment, ["-c", setup, "bash", *command])
+
     def prepare_hypopg(self):
-        status, _ = self.commands.run(["docker", "exec", self.name, "test", "-f",
-                                      "/usr/share/postgresql/18/extension/hypopg.control"], check=False)
-        if status:
-            # Only the owned fixture gets packages. Provider collection never installs extensions.
-            if not self.owns_container():
-                raise RuntimeError("the owned fixture disappeared before extension setup")
-            self.commands.run(["docker", "exec", self.name, "apt-get", "update"], timeout=300)
-            self.commands.run(["docker", "exec", self.name, "apt-get", "install", "-y", "--no-install-recommends",
-                               "postgresql-18-hypopg"], timeout=300)
-            # The package manager can replace server libraries and binaries with a newer minor release.
-            # Restart before loading any extension so the running server and its libraries agree.
-            self.restart()
-            _, version = self.sql("SHOW server_version;", database=self.admin_database())
-            print(f"  PostgreSQL after extension package setup:\n{version.strip()}", flush=True)
+        _, version = self.sql("SHOW server_version;", database=self.admin_database())
+        print(f"  PostgreSQL with its extension package:\n{version.strip()}", flush=True)
         self.sql("CREATE DATABASE culprit_hypopg;", database="postgres")
 
     def create_reader(self, table):
@@ -636,29 +700,28 @@ SELECT 1;"""
     def test(self, crate, selection, *, library=True, skip=None, environment=None, test_features=()):
         skips = [skip] if isinstance(skip, str) else list(skip or [])
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
-        if self.fixture.engine == "yugabyte" and crate == "culprit-workspace" and library:
+        if self.fixture.engine == "yugabyte" and crate == YUGABYTE_HOST:
             skips.append(YUGABYTE_CLUSTER_MODULE)
-        if self.fixture.engine == "mssql" and crate == "culprit-workspace":
+        if crate == MSSQL_HOST:
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, AG_SECONDARY_TEST,
-                         MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS)
+                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST,
+                         MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, MSSQL_DATABASE_COUNTER_TEST,
+                         *MSSQL_FULL_TEXT_TESTS)
+        if self.fixture.engine == "mssql" and crate == "culprit-workspace":
+            optional += (AG_SECONDARY_TEST,)
         skips += [module for module in optional if module not in selection]
-        run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
-                  library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
+        with restarts_on_request(self.begin_restart) if RESTART_TEST in selection else nullcontext({}) as restarts:
+            run_tests(self.commands, crate, selection, self.test_environment() | restarts | (environment or {}),
+                      library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
 
     def verify(self, selected_tests=None):
         if selected_tests:
             for crate, selection in selected_tests:
-                if crate == "culprit-workspace" and selection.startswith("registry::postgres::"):
-                    self.test(crate, selection, test_features=("postgres-native-tests",))
-                elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
-                    self.test(crate, selection, test_features=("mysql-native-tests",))
-                elif crate == "culprit-workspace" and self.fixture.engine == "mssql" and (
-                        selection.startswith(("registry::mssql::", "checks_synthesis::", "unsettled::"))
-                        or selection == MSSQL_STRICT_WRITER):
+                if crate == "culprit-workspace" and self.fixture.engine == "mssql" and (
+                        selection.startswith(("checks_synthesis::", "unsettled::"))):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
-                    library = crate != "culprit-workspace" or selection.startswith(YUGABYTE_REGISTRY)
+                    library = crate != "culprit-workspace"
                     self.test(crate, selection, library=library, skip=None)
             return
         fixture = self.fixture
@@ -668,35 +731,37 @@ SELECT 1;"""
         if fixture.engine == "postgres":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-postgres-provider", "read::native_tests::")
-            self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::", test_features=("postgres-native-tests",))
-            self.test("culprit-workspace", "registry::postgres::scan::memory::live_", test_features=("postgres-native-tests",))
-            self.test("culprit-workspace", "registry::postgres::scan::cleanup::live_", test_features=("postgres-native-tests",))
+            self.test(POSTGRES_HOST, "telemetry::native_tests::")
+            self.test(POSTGRES_HOST, "scan::memory::live_")
+            self.test(POSTGRES_HOST, "scan::cleanup::live_")
             self.test("culprit-postgres-provider", "wire::tests::live_table_preview")
             self.test("culprit-postgres-provider", "interactive_tests::wire::live::")
             if fixture.name == "timescale":
-                self.test("culprit-workspace", "registry::postgres::scan::timescale::live_", test_features=("postgres-native-tests",))
-                self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::compatibility::", test_features=("postgres-native-tests",))
-                self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::limits::", test_features=("postgres-native-tests",))
+                self.test(POSTGRES_HOST, "scan::timescale::live_")
+                self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::compatibility::")
+                self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::limits::")
             else:
                 self.test("culprit-postgres-provider", "wire::tests::live_postgres_hypothetical_")
                 if fixture.name == "postgres":
-                    self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::absent::", test_features=("postgres-native-tests",))
-                    features = ("postgres-native-tests",)
-                    collector = (*features, "store-adx", "recovery-azure", "auth-azure")
-                    for selection in POSTGRES_18_TESTS + POSTGRES_MONITORING_TESTS:
+                    self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::absent::")
+                    selected = [(POSTGRES_HOST, selection, ()) for selection in POSTGRES_18_TESTS]
+                    selected += [("culprit-workspace", selection, ("postgres-native-tests",))
+                                 for selection in POSTGRES_18_INCIDENT_TESTS]
+                    selected += [("culprit-workspace", selection, POSTGRES_COLLECTOR_FEATURES)
+                                 for selection in POSTGRES_MONITORING_TESTS]
+                    for crate, selection, features in selected:
                         with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
                             environment = {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory,
                                            "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM": "on"}
-                            self.test("culprit-workspace", selection, environment=environment,
-                                      test_features=collector if selection in POSTGRES_MONITORING_TESTS else features)
+                            self.test(crate, selection, environment=environment, test_features=features)
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
-            self.test("culprit-workspace", MYSQL_OPERATIONAL_TESTS, test_features=("mysql-native-tests",))
-            self.test("culprit-workspace", "registry::mysql::fixture::scheduled_events::", test_features=("mysql-native-tests",))
+            self.test("culprit-mysql-host", MYSQL_OPERATIONAL_TESTS)
+            self.test("culprit-mysql-host", "real_server::scheduled_events::")
             if fixture.name in ("mysql", "mariadb-11.8"):
-                self.test("culprit-workspace", "registry::mysql::fixture::settings::", test_features=("mysql-native-tests",))
+                self.test("culprit-mysql-host", "real_server::settings::")
             if fixture.name == "mysql":
-                self.test("culprit-workspace", NO_GROUP_REPLICATION_TEST, test_features=("mysql-native-tests",))
+                self.test("culprit-mysql-host", NO_GROUP_REPLICATION_TEST)
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")
             self.test("culprit-mysql-provider", "preview::tests::live_")
@@ -704,10 +769,10 @@ SELECT 1;"""
         elif fixture.engine == "mssql":
             self.test("culprit-mssql-provider", "statement::tests::live_")
             self.test("culprit-mssql-provider", "interactive_tests::live::")
-            self.test("culprit-workspace", MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
-            self.test("culprit-workspace", MSSQL_NATIVE_CAPTURES, test_features=("mssql-native-tests",))
-            self.test("culprit-workspace", MSSQL_SCAN_FULL_TEST, test_features=("mssql-native-tests",))
-            self.test("culprit-workspace", MSSQL_SCAN_STORAGE_TEST, test_features=("mssql-native-tests",))
+            self.test(MSSQL_HOST, MSSQL_RELATIONAL_INPUT_TESTS)
+            self.test(MSSQL_HOST, MSSQL_NATIVE_CAPTURES)
+            self.test(MSSQL_HOST, MSSQL_SCAN_FULL_TEST)
+            self.test(MSSQL_HOST, MSSQL_SCAN_STORAGE_TEST)
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql-provider", "native_tests::")
             self.test("culprit-mssql-provider", "query_store::reader::native_")
@@ -720,10 +785,12 @@ SELECT 1;"""
         else:
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             for module in YUGABYTE_SINGLE_MODULES:
-                self.test("culprit-workspace", module)
+                self.test(YUGABYTE_HOST, module)
             self.test("culprit-yugabyte-provider", "wire_tests::live_ysql_")
             self.test("culprit-yugabyte-provider", "interactive_tests::wire::live::")
             self.test("culprit-workspace", "services::live_native_", library=False)
+        if fixture.engine != "mssql" and not self.files_in_memory:
+            self.test(f"culprit-{fixture.engine}-provider", RESTART_TEST)
 
     def owns_container(self, *, timeout=COMMAND_BUDGET):
         status, owner = self.commands.run(["docker", "inspect", "--format",
@@ -907,10 +974,10 @@ def selected_mssql_cases(selected_tests, allowed_cases):
 
 MSSQL_DEDICATED_CASES = {
     "mssql-empty-catalog": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_EMPTY_CATALOG_TEST),)),
-    "mssql-database-counters": (Database, (("culprit-workspace", MSSQL_DATABASE_COUNTER_TEST),)),
-    "mssql-query-history": (EmptyCatalogDatabase, (("culprit-workspace", MSSQL_QUERY_HISTORY_TEST),)),
-    "mssql-scalar-grant": (ScalarGrantDatabase, (("culprit-workspace", MSSQL_SCALAR_GRANT_TEST),)),
-    "mssql-fulltext": (FullTextDatabase, tuple(("culprit-workspace", case) for case in MSSQL_FULL_TEXT_TESTS)),
+    "mssql-database-counters": (Database, ((MSSQL_HOST, MSSQL_DATABASE_COUNTER_TEST),)),
+    "mssql-query-history": (EmptyCatalogDatabase, ((MSSQL_HOST, MSSQL_QUERY_HISTORY_TEST),)),
+    "mssql-scalar-grant": (ScalarGrantDatabase, ((MSSQL_HOST, MSSQL_SCALAR_GRANT_TEST),)),
+    "mssql-fulltext": (FullTextDatabase, tuple((MSSQL_HOST, case) for case in MSSQL_FULL_TEXT_TESTS)),
 }
 
 
@@ -1119,7 +1186,7 @@ class YugabyteCluster:
                                        "-X", "-v", "ON_ERROR_STOP=1", "-U", "yugabyte", "-d", database), input=sql)
 
     def verify(self, selected_tests=None):
-        for crate, selection in selected_tests or [("culprit-workspace", YUGABYTE_CLUSTER_MODULE)]:
+        for crate, selection in selected_tests or [(YUGABYTE_HOST, YUGABYTE_CLUSTER_MODULE)]:
             run_tests(self.commands, crate, selection, self.environment, library=True, skip=YUGABYTE_SINGLE_MODULES)
 
     def close(self):
@@ -1144,10 +1211,31 @@ def interrupted(*_):
     raise KeyboardInterrupt
 
 
+def servers(fixture, tests):
+    """Every server that this fixture needs, with its tests. `None` stands for all tests of the fixture.
+
+    A restart loses files that are in memory. So the test that restarts such a server gets one with its files on disk.
+    """
+    def server(**options):
+        database = Database(fixture, **options)
+        if fixture.name == "postgres":
+            database.install_before_start("postgresql-18-hypopg")
+        return database
+
+    if fixture.name not in FILES_IN_MEMORY:
+        return [(server(), tests)]
+    restarts = [(f"culprit-{fixture.engine}-provider", RESTART_TEST)]
+    if tests:
+        restarts = [test for test in tests if RESTART_TEST in test[1]]
+        tests = [test for test in tests if RESTART_TEST not in test[1]]
+    needed = [] if tests == [] else [(server(), tests)]
+    return needed + ([(server(files_on_disk=True), restarts)] if restarts else [])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", nargs="+", choices=[f.name for f in FIXTURES + REPLICATION_FIXTURES]
-                        + list(POSTGRES_REPLICATION_IMAGES) + list(MYSQL_ACCEPTANCE_CASES) + list(MSSQL_DEDICATED_CASES)
+                        + list(POSTGRES_REPLICATION_IMAGES) + list(POSTGRES_RELEASE_IMAGES) + list(MYSQL_ACCEPTANCE_CASES) + list(MSSQL_DEDICATED_CASES)
                         + ["postgres-vacuum-horizon", "postgres-subscription-errors", "postgres-readable-secondary", "postgres-output-consumer", "postgres-short-blocker", "postgres-structured-logs", "postgres-activity-cost", "mariadb-galera", "mssql-agent", "mssql-hadr", "mssql-replication", "mysql-moving-replication", "mysql-group-replication", "yugabyte-cluster", "ssh", "all"])
     parser.add_argument("--test", nargs=2, action="append", metavar=("CRATE", "FILTER"),
                         help="run only this live test selection; repeat for multiple commands in the same fixture")
@@ -1157,9 +1245,10 @@ def main():
     selected = FIXTURES if "all" in args.fixtures else [f for f in FIXTURES if f.name in args.fixtures]
     signal.signal(signal.SIGTERM, interrupted)
     for fixture in selected:
-        with Database(fixture) as database:
-            database.seed()
-            database.verify(args.test)
+        for server, tests in servers(fixture, args.test):
+            with server as database:
+                database.seed()
+                database.verify(tests)
     count = len(selected)
     for name, (fixture_type, allowed_cases) in MSSQL_DEDICATED_CASES.items():
         if name in args.fixtures:
@@ -1193,10 +1282,18 @@ def main():
             with PostgresReplication(primary, standby, OWNER_LABEL) as database:
                 database.verify(args.test)
             count += 1
+    for name, image in POSTGRES_RELEASE_IMAGES.items():
+        if name in args.fixtures:
+            with Database(Fixture(name, image, "postgres", 5432, "culprit_smoke", "postgres")) as database:
+                database.sql("CREATE EXTENSION pg_stat_statements;")
+                for crate, selection in args.test or [("culprit-workspace", POSTGRES_RELEASE_TEST)]:
+                    database.test(crate, selection, test_features=POSTGRES_COLLECTOR_FEATURES)
+            count += 1
     if "postgres-structured-logs" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
         with tempfile.TemporaryDirectory() as directory:
-            with Database(replace(fixture, options=postgres_log_rotation.OPTIONS)) as database:
+            # `docker cp` can't read files that are in memory.
+            with Database(replace(fixture, options=postgres_log_rotation.OPTIONS), files_on_disk=True) as database:
                 postgres_log_rotation.capture(database, Path(directory))
             for crate, selection in args.test or [("culprit-native-collector", postgres_log_rotation.TEST)]:
                 run_tests(database.commands, crate, selection, {"CULPRIT_POSTGRES_ROTATED_LOGS": directory},
@@ -1206,11 +1303,12 @@ def main():
         fixture = next(f for f in FIXTURES if f.name == "postgres")
         options = ("-c", "logging_collector=on", "-c", "log_destination=jsonlog")
         with Database(replace(fixture, options=options)) as database:
-            database.verify(args.test or [("culprit-workspace", "registry::postgres::telemetry::native_tests::short_blocker::")])
+            database.verify(args.test or [(POSTGRES_HOST, "telemetry::native_tests::short_blocker::")])
         count += 1
     if "postgres-activity-cost" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
-        with Database(fixture) as database:
+        # What a poll costs is measured on a server that writes to a disk, like a real one.
+        with Database(fixture, files_on_disk=True) as database:
             database.commands.run(["cargo", "build", "--locked", "-p", "culprit-cli"], timeout=TEST_BUDGET)
             measure_activity_cost(database, ROOT / "target/debug/culprit")
         count += 1
@@ -1235,14 +1333,14 @@ SELECT pg_create_logical_replication_slot('held_catalog', 'pgoutput');
 SET synchronous_commit = off;
 DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END LOOP; END $$;
 """, timeout=180)
-            for crate, selection in args.test or [("culprit-workspace", "registry::postgres::telemetry::native_tests::cleanup::native_vacuum_horizon")]:
+            for crate, selection in args.test or [(POSTGRES_HOST, "telemetry::native_tests::cleanup::native_vacuum_horizon")]:
                 run_tests(database.commands, crate, selection, database.test_environment())
         count += 1
     if "postgres-subscription-errors" in args.fixtures:
         fixture = replace(next(f for f in FIXTURES if f.name == "postgres"), name="postgres-subscription-errors")
         with Database(fixture) as database:
             seed_subscription_failure(database)
-            for crate, selection in args.test or [("culprit-workspace", "registry::postgres::telemetry::native_tests::subscription::native_subscription_error_intervals")]:
+            for crate, selection in args.test or [(POSTGRES_HOST, "telemetry::native_tests::subscription::native_subscription_error_intervals")]:
                 run_tests(database.commands, crate, selection, database.test_environment())
         count += 1
     if "mssql-agent" in args.fixtures:
@@ -1250,15 +1348,15 @@ DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END L
         with AgentDatabase(fixture) as database:
             database.seed()
             database.verify(args.test or [
-                ("culprit-workspace", MSSQL_AGENT_TESTS),
-                ("culprit-workspace", MSSQL_CDC_TESTS),
+                (MSSQL_HOST, MSSQL_AGENT_TESTS),
+                (MSSQL_HOST, MSSQL_CDC_TESTS),
             ])
         count += 1
     if "mssql-hadr" in args.fixtures:
         fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name="mssql-hadr")
         with HadrDatabase(fixture) as database:
             database.seed()
-            database.verify(args.test or [("culprit-workspace", AG_REPLICATION_TEST)])
+            database.verify(args.test or [(MSSQL_HOST, AG_REPLICATION_TEST)])
         count += 1
     if "mssql-replication" in args.fixtures:
         fixture = next(fixture for fixture in FIXTURES if fixture.name == "mssql")
@@ -1288,6 +1386,8 @@ DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END L
             database.seed()
             database.verify(args.test)
         count += 1
+    if FAILED_TESTS:
+        raise RuntimeError("Failed:\n  " + "\n  ".join(FAILED_TESTS))
     print(f"Verified {count} disposable provider fixtures", flush=True)
 
 

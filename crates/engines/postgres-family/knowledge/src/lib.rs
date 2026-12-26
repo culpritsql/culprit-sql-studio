@@ -11,19 +11,25 @@ mod read_sql;
 pub use family_member::{FamilyMember, classify_build, require_member, yugabyte_product_label};
 pub use read_sql::{
     CULPRIT_TAG, MIN_GENERIC_VERSION, NATIVE_GENERIC_VERSION, QuotedRelation, activity, catalog, elevated_sql,
-    generic_explain_mode, iso_micros, iso_seconds, quote_ident_for, settings,
+    generic_explain_mode, iso_micros, iso_seconds, quote_ident_for, session_text, settings,
 };
 pub mod connection_limit_words;
 pub mod hypopg;
 pub mod invalid_index;
+pub mod lost_read;
 pub mod maintenance_command;
 pub mod maintenance_progress;
+pub mod recorded_statement;
 pub mod replica_view;
 pub mod retained_catalog;
+pub mod rights;
 pub mod row_helpers;
 pub mod session;
 pub mod sql_lint;
 pub mod statement_family;
+pub mod statement_history;
+pub mod statement_selection;
+pub mod statement_texts;
 pub mod statements;
 
 use culprit_model::Source;

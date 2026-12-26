@@ -54,7 +54,7 @@ pub async fn original_clerk_groups_keep_exact_independent_allocations_scope_cove
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::Operational(row) = &record.row().record else { panic!() };
-                if row.source != culprit_core::source_id::MEMORY_CLERKS {
+                if row.source != culprit_mssql::read_sources::resources::MEMORY_CLERKS.id {
                     return None;
                 }
                 let culprit_core::ObservationBody::CounterSet(set) = &row.body else { panic!() };
@@ -99,7 +99,7 @@ pub async fn missing_clerk_bodies_keep_original_population_and_unrelated_source_
     let kept = fixture
         .rows
         .iter()
-        .filter(|row| row[native_source] != culprit_core::source_id::MEMORY_CLERKS)
+        .filter(|row| row[native_source] != culprit_mssql::read_sources::resources::MEMORY_CLERKS.id)
         .cloned()
         .collect();
     fixture.replies(vec![kept]);

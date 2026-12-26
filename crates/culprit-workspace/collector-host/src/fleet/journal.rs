@@ -1,20 +1,26 @@
 //! One static owner and bounded durable job checkpoints. Blocking writes retain ownership if their caller retires.
-use super::admission_state::{IntentIdentity, state_failed};
+use super::{
+    admission_state::{IntentIdentity, state_failed},
+    scheduler::FleetInventory,
+};
 use crate::failure::{io_failure, io_failure_at, journal_failure, ownership_failure};
-use crate::{blocking_state::BlockingState, durable_fs};
-use culprit_model::Result;
-use culprit_model::locate_error;
+use crate::{blocking_state::BlockingState, durable_fs, journal_open::other_version};
 use culprit_model::plan::digest;
-use culprit_protocol::{FleetGap, FleetGapPage, FleetHealthInventory};
+use culprit_model::{Error, Result, locate_error};
+use culprit_protocol::{FleetGap, FleetGapPage};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+mod assignment;
 mod changes;
 mod definitions;
 mod gaps;
 mod investigations;
+mod left;
 mod scheduler;
+mod statements;
+pub use assignment::saved_inventory;
 pub use changes::accept_database;
 pub use gaps::recorded_gaps;
 pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
@@ -22,7 +28,7 @@ pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
 const MAX_CHECKPOINT_BYTES: usize = 256 * 1024;
 // One scheduling limit and one native retention boundary can affect the same window.
 const MAX_GAPS_PER_CHECKPOINT: usize = 2;
-const JOURNAL_VERSION: i64 = 29;
+const JOURNAL_VERSION: i64 = 30;
 
 /// The native composition owns intent admission. Host persists the original payload, its
 /// authenticated identity and the independent scheduling state in one journal.
@@ -44,16 +50,16 @@ struct Files<D: ScheduleDomain> {
     _owner: durable_fs::FileLock,
 }
 impl<D: ScheduleDomain> ScheduleJournal<D> {
-    pub async fn open(
-        directory: &Path,
-        inventory: &(impl FleetHealthInventory + Serialize),
-        shard: &str,
-    ) -> Result<Self> {
-        inventory.visit_health_schedules(shard, true, &mut |_| Ok(()))?;
+    pub async fn open<N>(directory: &Path, inventory: &FleetInventory<N>, shard: &str) -> Result<Self>
+    where
+        N: Serialize + DeserializeOwned + Clone + Eq + Send + 'static,
+    {
+        inventory.validate(shard)?;
         let assignment = assignment_key(inventory, shard)?;
-        let (owned, stored_assignment) = (directory.to_owned(), assignment.clone());
+        let (owned, inventory, shard) = (directory.to_owned(), inventory.clone(), shard.to_owned());
         let language = culprit_model::i18n::LanguageContext::current();
-        let files = tokio::task::spawn_blocking(move || language.run(|| Files::<D>::open(&owned, &stored_assignment)))
+        let open = move || Files::<D>::open(&owned, &inventory, &shard);
+        let files = tokio::task::spawn_blocking(move || language.run(open))
             .await
             .map_err(|_| locate_error!(state_failed()))??;
         Ok(Self { files: BlockingState::new(files, state_failed), assignment, directory: directory.to_owned() })
@@ -65,7 +71,7 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
     pub fn validate_assignment(&self, inventory: &impl Serialize, shard: &str) -> Result<()> {
         let wanted = assignment_key(inventory, shard)?;
         if wanted != self.assignment {
-            return Err(locate_error!(culprit_model::Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
+            return Err(locate_error!(assignment::changed()));
         }
         Ok(())
     }
@@ -121,6 +127,15 @@ fn write_checkpoint(connection: &Connection, key: &str, json: &str) -> Result<()
     Ok(())
 }
 
+/// Forget how far this job got, and the definitions that it kept. Its recorded gaps stay, and so does everything in the
+/// archive.
+fn forget_progress(connection: &Connection, job: &str) -> Result<()> {
+    connection
+        .execute("DELETE FROM jobs WHERE id=?1", [job])
+        .map_err(|error| journal_failure(locate_error!(state_failed()), &error))?;
+    definitions::forget(connection, job)
+}
+
 fn encode_state(value: &impl Serialize, max_bytes: usize) -> Result<String> {
     let json = serde_json::to_string(value).map_err(|_| locate_error!(state_failed()))?;
     if json.len() > max_bytes {
@@ -129,12 +144,26 @@ fn encode_state(value: &impl Serialize, max_bytes: usize) -> Result<String> {
     Ok(json)
 }
 
+fn check_version(connection: &Connection, path: &Path) -> Result<()> {
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+    if version != JOURNAL_VERSION {
+        let refused = Error::invalid(other_version(path, version, JOURNAL_VERSION));
+        return Err(locate_error!(refused, "fleet.journal.format_supported"));
+    }
+    Ok(())
+}
+
 fn assignment_key(inventory: &impl Serialize, shard: &str) -> Result<String> {
     Ok(digest(&serde_json::to_vec(&(shard, inventory)).map_err(|_| locate_error!(state_failed()))?))
 }
 
 impl<D: ScheduleDomain> Files<D> {
-    fn open(directory: &Path, assignment: &str) -> Result<Self> {
+    fn open<N>(directory: &Path, inventory: &FleetInventory<N>, shard: &str) -> Result<Self>
+    where
+        N: Serialize + DeserializeOwned + Clone + Eq,
+    {
         match std::fs::symlink_metadata(directory) {
             Ok(metadata) if metadata.file_type().is_dir() => {}
             Ok(_) => return Err(locate_error!(state_failed())),
@@ -182,41 +211,30 @@ impl<D: ScheduleDomain> Files<D> {
             transaction
                 .pragma_update(None, "user_version", JOURNAL_VERSION)
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-            transaction.execute_batch("CREATE TABLE assignment(id TEXT NOT NULL); CREATE TABLE jobs(id TEXT PRIMARY KEY,state_json TEXT NOT NULL); CREATE TABLE gaps(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,event_json TEXT NOT NULL);
+            transaction.execute_batch("CREATE TABLE jobs(id TEXT PRIMARY KEY,state_json TEXT NOT NULL); CREATE TABLE gaps(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,event_json TEXT NOT NULL);
                 CREATE TABLE admission_clock(id INTEGER PRIMARY KEY CHECK(id=1),state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
                 CREATE TABLE admission_jobs(id TEXT PRIMARY KEY,state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
                 CREATE TABLE admission_resources(id TEXT PRIMARY KEY,state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
                 CREATE TABLE admission_families(id TEXT PRIMARY KEY,state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
                 CREATE TABLE admission_focused(id TEXT PRIMARY KEY,state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
                 CREATE TABLE admission_focus_families(id TEXT PRIMARY KEY,state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
-                CREATE TABLE investigation_intents(id TEXT PRIMARY KEY,episode_id TEXT UNIQUE NOT NULL,stage_key TEXT UNIQUE NOT NULL,intent_json TEXT NOT NULL CHECK(length(intent_json)<=262144),intent_sha TEXT NOT NULL);
+                CREATE TABLE investigation_intents(id TEXT PRIMARY KEY,episode_id TEXT NOT NULL,stage_key TEXT UNIQUE NOT NULL,intent_json TEXT NOT NULL CHECK(length(intent_json)<=262144),intent_sha TEXT NOT NULL);
                 CREATE TABLE investigation_receipts(id TEXT PRIMARY KEY,episode_id TEXT NOT NULL,stage_key TEXT UNIQUE NOT NULL,receipt_json TEXT NOT NULL CHECK(length(receipt_json)<=4096));")
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             definitions::install(&transaction)?;
             changes::install(&transaction)?;
-            transaction
-                .execute("INSERT INTO assignment VALUES(?1)", [assignment])
-                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+            left::install(&transaction)?;
+            assignment::install(&transaction, inventory, shard)?;
             transaction
                 .commit()
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             durable_fs::sync_directory(directory)
                 .map_err(|io| io_failure_at(locate_error!(state_failed()), &io, directory))?;
         }
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        let stored: Vec<String> = connection
-            .prepare("SELECT id FROM assignment")
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?
-            .query_map([], |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        if version != JOURNAL_VERSION || stored != [assignment] {
-            return Err(locate_error!(culprit_model::Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
-        }
-        Ok(Self { _domain: PhantomData, connection, _owner: owner })
+        check_version(&connection, &path)?;
+        let files = Self { _domain: PhantomData, connection, _owner: owner };
+        files.accept(inventory, shard)?;
+        Ok(files)
     }
     fn load(&self, key: &str) -> Result<D::Checkpoint> {
         let json: Option<String> = self

@@ -379,7 +379,7 @@ impl AgentConnectionMetadata {
         }
     }
 
-    pub fn latest_scan(&self, workspace: &Workspace) -> Option<crate::ReportSummary> {
+    pub fn latest_scan(&self, workspace: &Workspace) -> Result<Option<crate::ReportSummary>> {
         crate::reports::latest_summary(&workspace.paths.reports_dir(&self.id), None)
     }
 }
@@ -1416,7 +1416,7 @@ mod tests {
 
         let vacant: Error = read.live().await.unwrap_err();
         assert_eq!(vacant.code, ErrorCode::NotFound);
-        assert!(vacant.detail.is_none());
+        assert_eq!(vacant.detail, Some(culprit_model::error::ErrorDetail::ConnectionNotFound));
         assert_eq!(connections.require_current_route(&native).unwrap_err().code, ErrorCode::NotFound);
 
         ws.connections()

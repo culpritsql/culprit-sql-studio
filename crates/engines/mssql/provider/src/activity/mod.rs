@@ -7,29 +7,22 @@ pub(crate) type ActivityReader<R = ReadSession> = culprit_mssql_knowledge::activ
 pub type ActivityApproval =
     culprit_mssql_knowledge::activity::profile::ActivityReadApproval<culprit_read::NativeProfileGuard>;
 
+#[cfg(feature = "native-test-support")]
 pub(crate) fn open_collection(
     pool: Arc<Pool>,
     options: ReadOptions,
     host: String,
     port: u16,
 ) -> Result<ActivityReader> {
+    let refused = pool.refused.clone();
     let io = ReadSession::collection(pool, options.budget.clone())?;
-    Ok(ActivityReader::new(io, options, host, port))
-}
-pub(crate) fn open_profiled_collection(
-    pool: Arc<Pool>,
-    options: ReadOptions,
-    host: String,
-    port: u16,
-    profile: culprit_read::NativeProfileGuard,
-) -> Result<ActivityReader> {
-    let io = ReadSession::collection(pool, options.budget.clone())?.with_profile(profile);
-    Ok(ActivityReader::new(io, options, host, port))
+    Ok(ActivityReader::new(io, options, host, port).sharing(refused))
 }
 pub(crate) fn open(pool: Arc<Pool>, options: ReadOptions, host: String, port: u16) -> Result<ActivityReader> {
     options.budget.validate()?;
+    let refused = pool.refused.clone();
     let io = ReadSession::new(pool, options.budget.clone());
-    Ok(ActivityReader::new(io, options, host, port))
+    Ok(ActivityReader::new(io, options, host, port).sharing(refused))
 }
 
 #[cfg(test)]

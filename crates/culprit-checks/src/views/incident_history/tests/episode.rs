@@ -1,13 +1,12 @@
 //! An episode of an engine that keeps a waiting session as its evidence and asks no follow-up questions of its own.
 use crate::views::incident_history::{Guidance, NativeLinks, ReportedEpisode};
 use culprit_check_kit::test_support::profile::ID;
-use culprit_model::identity::SharedResourceIdentity;
 use culprit_model::{
     ActivityKey, DatabaseIdentity, EngineId, MeasurementScope, NativeActivityIdentity, Result, UtcInstant,
-    i18n::Message, message, plan::digest,
+    i18n::Message, message, plan::digest, workload::family::StatementId,
 };
 use culprit_protocol::{
-    ActivityPopulation, CheckpointEpisode, CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext,
+    ActivityPopulation, CheckpointEpisode, CollectionTarget, DatasetFields, DiagnosticEvidenceRef,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     diagnostic_revision::{
         DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticRevision, EpisodeHistory, FocusIntent,
@@ -17,7 +16,7 @@ use culprit_protocol::{
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
     replication_pressure::ReplicationMeasurement,
     source_read::{
-        ObservationOrdinal, QuestionDefinition, ReadAnswer, ReadFocus, ReadQuestion, SelectedRead, SharedReadAuthority,
+        NoSharedResource, ObservationOrdinal, QuestionDefinition, ReadAnswer, ReadFocus, ReadQuestion, SelectedRead,
         SourceReadStages,
     },
 };
@@ -55,27 +54,13 @@ impl ReplicationMeasurement for Never {
     fn verification(self) -> Message {
         match self {}
     }
-}
-impl SharedReadAuthority for Never {
-    fn accepts_target(_: &SharedResourceIdentity) -> bool {
-        false
-    }
-    fn from_context(_: &NativeReadContext) -> Result<Self> {
-        unreachable!()
-    }
-    fn is_valid(&self) -> bool {
-        match *self {}
-    }
-    fn target(&self) -> &SharedResourceIdentity {
-        match *self {}
-    }
-    fn partition(&self) -> &SourcePartition {
-        match *self {}
+    fn responsible(self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        match self {}
     }
 }
 impl ReadQuestion for Never {
     type Dataset = DatasetFields<Never>;
-    type SharedAuthority = Never;
+    type SharedAuthority = NoSharedResource;
     fn admission_owner(&self) -> Option<EngineId> {
         match *self {}
     }
@@ -129,7 +114,7 @@ impl ReadFocus<Never> for Never {
     fn accepts_answer(&self, _: &Never) -> bool {
         match *self {}
     }
-    fn retains_result_rows(&self) -> bool {
+    fn shares_answer(&self, _: &Self, _: &Never) -> bool {
         match *self {}
     }
     fn matches_prerequisite(&self, _: &Episode) -> bool {
@@ -152,7 +137,7 @@ impl DiagnosticReferences for Waits {
 impl RevisionSignal for Waits {
     type Gauge = Never;
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
-        RecoveryBasis::Population
+        RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO }
     }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
         None
@@ -162,6 +147,9 @@ impl RevisionSignal for Waits {
     }
     fn key(&self) -> Result<String> {
         Ok("waits".into())
+    }
+    fn statement(&self) -> Option<&StatementId> {
+        None
     }
 }
 
@@ -273,6 +261,17 @@ impl ReportedEpisode for Episode {
             read_reasons: Vec::new(),
         }
     }
+    fn missing_right(question: &Question) -> Option<Message> {
+        (question.recipe != "needs-nothing").then(missing_right)
+    }
+    fn finding(_: &Question, _: Option<u32>) -> Option<Message> {
+        None
+    }
+}
+
+/// What a login of this engine needs for its questions.
+pub(super) fn missing_right() -> Message {
+    message!("view.incident_history.summary", count = "1")
 }
 
 fn database() -> CollectionTarget {
@@ -286,14 +285,15 @@ pub(super) fn reference(
     native_key: NativeRecordIdentity,
 ) -> DiagnosticEvidenceRef {
     DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: crate::views::activity_fixture::capture(capture),
-        manifest_sha256: digest(capture.as_bytes()),
+        manifest_sha256: digest(capture.as_bytes()).into(),
         source_scope_id: digest(b"scope"),
         stream,
         native_key,
         batch_id: batch_id(capture, stream).unwrap(),
         record_id: digest(b"row"),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     }

@@ -11,9 +11,9 @@ use culprit_model::{
 };
 use culprit_protocol::query_definitions::StatementReferencesExt;
 use culprit_protocol::{
-    CollectionTarget, DefinitionContentKind, MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS, PublishedResourceRequest,
-    PublishedResourceWindow, WarehouseArtifactGap, WarehouseArtifactQuery, WarehouseArtifactText,
-    WarehouseArtifactTextRead, WarehouseWindowView, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+    CollectionTarget, DefinitionContentKind, DiagnosticEvidenceRef, MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS,
+    PublishedResourceRequest, PublishedResourceWindow, WarehouseArtifactGap, WarehouseArtifactQuery,
+    WarehouseArtifactText, WarehouseArtifactTextRead, WarehouseWindowView, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
 };
 
 async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
@@ -91,6 +91,40 @@ async fn full_sql_and_plan_follow_exact_original_native_definition_links_and_cha
     assert!(report.archive_work.recovery_objects > 0 && report.archive_work.recovery_bytes > expected.len() as u64);
     assert_eq!(report.archive_work.queries as usize, fixture.store.requests.load(Ordering::SeqCst) - calls);
     assert_eq!(fixture.objects.snapshot(), before, "no writer, publisher or source lifecycle is acquired");
+}
+/// A reader without the originals has no digests to send, and learns none from the answer.
+#[tokio::test]
+async fn an_original_opens_without_its_digests_and_the_answer_leaves_them_out() {
+    let (fixture, with_digests, expected) = long_sql().await;
+    let mut query = with_digests.clone();
+    query.references = with_digests.references.iter().map(DiagnosticEvidenceRef::without_digests).collect();
+    let budget = EvidenceService::artifact_budget(&query);
+    let token = CancellationToken::new();
+    let known = fixture.service.artifacts(&with_digests, budget, &token).await.unwrap();
+    let report = fixture.service.artifacts(&query, budget, &token).await.unwrap();
+    assert_eq!(report.query, query);
+    assert!(report.gaps.is_empty());
+    assert!(
+        matches!(&sql_payload(&report).payload,WarehouseArtifactText::Complete {payload:DefinitionPayload::Available {text,..}} if text==&expected)
+    );
+    let names = |report: &WarehouseArtifactReport| {
+        let named = report.records.iter().flat_map(|row| std::iter::once(&row.reference).chain(&row.linked_from));
+        let mut named: Vec<_> = named.map(DiagnosticEvidenceRef::without_digests).collect();
+        named.sort_by_key(|row| (row.batch_id.clone(), row.row_ordinal));
+        named
+    };
+    assert_eq!(names(&report), names(&known));
+    let mut answered = report.records.iter().flat_map(|row| std::iter::once(&row.reference).chain(&row.linked_from));
+    assert!(answered.all(DiagnosticEvidenceRef::are_digests_withheld));
+
+    query.text = WarehouseArtifactTextRead::Inventory { chunk_chars: MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS };
+    let inventory = fixture.service.artifacts(&query, budget, &token).await.unwrap();
+    let WarehouseArtifactText::Metadata { next: Some(first), .. } = &sql_payload(&inventory).payload else { panic!() };
+    query.text = WarehouseArtifactTextRead::Chunk { cursor: first.clone() };
+    query.validate().unwrap();
+    let read = fixture.service.artifacts(&query, budget, &token).await.unwrap();
+    let WarehouseArtifactText::Chunk { text, .. } = &sql_payload(&read).payload else { panic!() };
+    assert!(expected.starts_with(text.as_str()) && !text.is_empty());
 }
 #[tokio::test]
 async fn projection_only_details_keep_missing_large_sql_explicit_without_native_or_neighbor_substitution() {

@@ -2,7 +2,10 @@
 
 use super::{
     Files, OutboxQuarantines, Reservation, SelectedInput, UnsettledCapture, extensions, problem,
-    records::connection_control as record, repository::JournalRead, room::Room,
+    records::connection_control as record,
+    returning::Returning,
+    room::Room,
+    service_records::{SavedRecords, ServiceRecords},
 };
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
@@ -17,17 +20,41 @@ use culprit_protocol::connection_control::AttemptPurpose;
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
 use culprit_protocol::{
-    CapturedRange, DiscardedQuarantine, OutboxLimits, OutboxRecovery, OutboxReplay, SourceWorkState,
-    collector_fleet::DiagnosticAttemptReceipt,
+    CapturedRange, DiagnosisRefusal, DiscardedQuarantine, HeldCaptures, OutboxLimits, OutboxRecovery, OutboxReplay,
+    RefusalCause, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
 };
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 /// The observation that analysis can't get past and what moved under it. Health reads it beside the writer.
 type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
 
-/// How many samples ended without findings, by connection and reason. The rules in our code bound the reasons.
-type QuarantinedCapture = (String, Option<culprit_model::error::NamedRule>);
-pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, culprit_protocol::DiagnosisRefusal), u64>;
+pub(super) type QuarantinedCapture = (String, Option<culprit_model::error::NamedRule>);
+/// What samples miss since the start, by connection and cause.
+pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, RefusalCause), RefusedSamples>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RefusedSamples {
+    pub(crate) samples: u64,
+    /// What the newest of them misses, as an example.
+    pub(crate) newest: DiagnosisRefusal,
+}
+
+fn count_refused_sample(
+    counted: &tokio::sync::watch::Sender<RefusedDiagnoses>,
+    connection: &str,
+    refusals: impl IntoIterator<Item = DiagnosisRefusal>,
+) {
+    // Several incidents of one sample can break the same rule. That is still one sample.
+    let causes =
+        refusals.into_iter().map(|refusal| (refusal.cause(), refusal)).collect::<std::collections::BTreeMap<_, _>>();
+    counted.send_modify(|counted| {
+        for (cause, newest) in causes {
+            let key = (connection.to_owned(), cause);
+            let samples = counted.get(&key).map_or(0, |before| before.samples) + 1;
+            counted.insert(key, RefusedSamples { samples, newest });
+        }
+    });
+}
 
 pub struct Outbox {
     pub(crate) files: BlockingState<Files>,
@@ -44,6 +71,18 @@ pub struct Outbox {
     pub(crate) holds_evidence: bool,
     pub(super) unusable: super::unusable::Remembered,
     pub(super) untold: super::unusable::Untold,
+    returning: Returning,
+    records: ServiceRecords,
+}
+
+/// Works beside the reads and the analysis, on what the archive gives back. It borrows the queue only to share it, so it
+/// can't reserve a capture and holds no evidence.
+pub(crate) struct OutboxBeside(Outbox);
+impl std::ops::Deref for OutboxBeside {
+    type Target = Outbox;
+    fn deref(&self) -> &Outbox {
+        &self.0
+    }
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -57,6 +96,8 @@ pub struct OutboxDelivery {
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
     pub(super) untold: super::unusable::Untold,
+    returning: Returning,
+    records: ServiceRecords,
 }
 /// A host may fence publication with the authority captured before the source was read.
 pub trait CapturePublication: Send + 'static {
@@ -74,7 +115,7 @@ impl Outbox {
         limits: OutboxLimits,
         extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::create_with_extensions(capture_admission, path, limits, extensions)?))
+        Self::from_files(Files::create_with_extensions(capture_admission, path, limits, extensions)?)
     }
     pub(crate) fn create_remote_with_extensions(
         capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
@@ -83,13 +124,7 @@ impl Outbox {
         store_id: &str,
         extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::create_remote_with_extensions(
-            capture_admission,
-            path,
-            limits,
-            store_id,
-            extensions,
-        )?))
+        Self::from_files(Files::create_remote_with_extensions(capture_admission, path, limits, store_id, extensions)?)
     }
     /// Initialize allocation from a freshly acquired remote epoch and the recovered sequence high-water mark.
     /// The caller must establish source quiescence separately before resuming after volume loss. This method
@@ -124,16 +159,19 @@ impl Outbox {
         path: &Path,
         extensions: Box<dyn extensions::OutboxExtensions>,
     ) -> Result<Self> {
-        Ok(Self::from_files(Files::open_with_extensions(capture_admission, path, extensions)?))
+        Self::from_files(Files::open_with_extensions(capture_admission, path, extensions)?)
     }
-    fn from_files(files: Files) -> Self {
+    fn from_files(files: Files) -> Result<Self> {
+        let saved = SavedRecords::read(&files)?;
         let recovery_store_id = match &files.authority {
             super::RevisionAuthority::Local => None,
             super::RevisionAuthority::Recovery { store_id } => Some(store_id.clone()),
         };
         let root = Arc::from(files.root.as_path());
-        Self {
-            files: BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage))),
+        let files = BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage)));
+        Ok(Self {
+            records: saved.beside(files.clone()),
+            files,
             recovery_store_id,
             root,
             room: Room::default(),
@@ -144,7 +182,41 @@ impl Outbox {
             holds_evidence: true,
             unusable: Default::default(),
             untold: Default::default(),
-        }
+            returning: Returning::default(),
+        })
+    }
+    pub(crate) fn beside(&self) -> OutboxBeside {
+        OutboxBeside(Self {
+            files: self.files.clone(),
+            recovery_store_id: self.recovery_store_id.clone(),
+            root: self.root.clone(),
+            room: self.room.clone(),
+            stale_input: self.stale_input.clone(),
+            refused_diagnoses: self.refused_diagnoses.clone(),
+            quarantined: self.quarantined.clone(),
+            set_aside: vec![],
+            holds_evidence: false,
+            unusable: self.unusable.clone(),
+            untold: self.untold.clone(),
+            returning: self.returning.clone(),
+            records: self.records.clone(),
+        })
+    }
+    pub(crate) fn returning(&self) -> &Returning {
+        &self.returning
+    }
+    /// Whether the archive still has something for this queue. The reads needn't wait for it, and leave the room that it
+    /// needs.
+    pub(crate) async fn restores(&self, restoring: bool) -> Result<()> {
+        let change = move |files: &mut Files| {
+            files.restores(restoring);
+            Ok(())
+        };
+        self.files.run(|| change).await
+    }
+    /// What failed here, and what is known about earlier runs.
+    pub fn records(&self) -> &ServiceRecords {
+        &self.records
     }
     /// Room freed after this call wakes the receiver, so take it before trying.
     pub(crate) fn room_freed(&self) -> tokio::sync::watch::Receiver<()> {
@@ -159,15 +231,41 @@ impl Outbox {
             (observation, moved.diagnostic().and_then(|diagnostic| diagnostic.code_rule()))
         }));
     }
-    /// An input that came back from the archive has a digest in place of the connection, which tells nobody anything.
+    /// With a queue that is never empty no turn ends, so what is settled since counts at once.
+    pub(crate) fn got_past(&self, observation: &str) {
+        self.stale_input.send_if_modified(|stale| stale.take_if(|(stuck, _)| stuck == observation).is_some());
+    }
     pub(crate) fn refused_diagnosis(
         &self,
         connection: &str,
         target: &culprit_protocol::CollectionTarget,
-        refusal: culprit_protocol::DiagnosisRefusal,
+        refusal: DiagnosisRefusal,
+    ) {
+        self.refused_sample(connection, target, [refusal]);
+    }
+    pub(crate) fn tell(&self, losses: super::Losses) {
+        let super::Losses { quarantined, diagnoses } = losses;
+        if !quarantined.is_empty() {
+            self.quarantined.send_modify(|captures| captures.extend(quarantined));
+        }
+        for (connection, target, refusal) in diagnoses {
+            self.refused_diagnosis(&connection, &target, refusal);
+        }
+    }
+    pub(crate) async fn is_quarantined(&self, observation_id: &str) -> Result<bool> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.is_quarantined(&id)).await
+    }
+    /// Everything that one sample misses. An input that came back from the archive has a digest in place of the
+    /// connection, which tells nobody anything.
+    pub(crate) fn refused_sample(
+        &self,
+        connection: &str,
+        target: &culprit_protocol::CollectionTarget,
+        refusals: impl IntoIterator<Item = DiagnosisRefusal>,
     ) {
         let name = if culprit_model::valid_digest(connection) { target.name() } else { connection };
-        self.refused_diagnoses.send_modify(|refused| *refused.entry((name.to_owned(), refusal)).or_default() += 1);
+        count_refused_sample(&self.refused_diagnoses, name, refusals);
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()
@@ -197,6 +295,8 @@ impl Outbox {
             refused_diagnoses: self.refused_diagnoses.clone(),
             quarantined: self.quarantined.clone(),
             untold: self.untold.clone(),
+            returning: self.returning.clone(),
+            records: self.records.clone(),
         }
     }
     pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
@@ -257,7 +357,7 @@ impl Outbox {
                     if limits.max_captures < now.max_captures || limits.max_bytes < now.max_bytes {
                         // If the queue holds more, the archive can make the room before the next try.
                         files.journal.with_tx(super::records::diagnostics::release_open_incidents)?;
-                        let finishable = |conn: &JournalRead<'_>| {
+                        let finishable = |conn: &super::repository::JournalRead<'_>| {
                             QueueRoom::require_finishable(conn, &limits, DIAGNOSTIC_CONTROLLER_VERSION)
                         };
                         files.journal.with_conn(finishable)?;
@@ -339,7 +439,7 @@ impl Outbox {
         self.files
             .run(|| {
                 move |files| {
-                    files.store.poll = poll;
+                    files.store.kept.poll = poll;
                     Ok(())
                 }
             })
@@ -352,6 +452,32 @@ impl Outbox {
     pub(crate) async fn release_attempt(&self, capture: &CaptureIdentity) -> Result<()> {
         let id = capture.observation_id.clone();
         self.files.run(|| move |files| files.journal.with_tx(|tx| record::release_result(tx, &id))).await
+    }
+    /// The investigation couldn't write down what became of this capture. If its read failed, the read counts as
+    /// unconfirmed until its connection is settled, and the capture stays until then. False if it has ended for sure.
+    pub(crate) async fn doubt_attempt(&self, capture: &CaptureIdentity) -> Result<bool> {
+        let id = capture.observation_id.clone();
+        self.files.run(|| move |files| files.journal.with_tx(|tx| record::doubt(tx, &id))).await
+    }
+    /// See [`Files::distrust`].
+    pub(crate) async fn distrust_attempt(
+        &self,
+        connection: &str,
+        capture: &CaptureIdentity,
+        rule: Option<culprit_model::error::NamedRule>,
+    ) -> Result<bool> {
+        let distrusted = self
+            .files
+            .run(|| {
+                let (connection, capture, rule) = (connection.to_owned(), capture.clone(), rule.clone());
+                move |files| files.distrust(&connection, &capture, rule.as_ref())
+            })
+            .await?;
+        if distrusted {
+            let id = capture.observation_id.clone();
+            self.quarantined.send_modify(|captures| captures.push((id, rule)));
+        }
+        Ok(distrusted)
     }
     /// Observe an already-scheduled baseline attempt using frozen configured metadata, without native work.
     /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
@@ -455,19 +581,41 @@ impl OutboxDelivery {
         }
         Ok(next)
     }
+    /// The captures that wait for an operator, for each connection that has one.
+    pub(crate) async fn held_captures(&self) -> Result<BTreeMap<String, HeldCaptures>> {
+        self.files.run(|| |files| files.journal.held()).await
+    }
     /// The limit that refused the last write, until something frees room.
     #[cfg(any(test, feature = "analytical-delivery"))]
     pub(crate) fn refusal(&self) -> Option<Error> {
         self.room.refusal()
     }
-    /// The captures that the archive couldn't take or has lost since the last call.
+    /// Since the last call: the captures that the archive couldn't take or has lost, those that a provider mixed up, and
+    /// those that a diagnosis found damaged.
     pub(crate) fn take_quarantined(&self) -> Vec<QuarantinedCapture> {
         self.quarantined.send_replace(Vec::new())
+    }
+    pub fn records(&self) -> &ServiceRecords {
+        &self.records
+    }
+    pub(crate) fn returning(&self) -> &Returning {
+        &self.returning
     }
     pub(crate) fn refused_diagnoses(&self) -> RefusedDiagnoses {
         self.refused_diagnoses.borrow().clone()
     }
-    /// The input that analysis can't get past, until a turn does.
+    /// The newest refusal for each connection and cause, with the number of its samples.
+    #[cfg(test)]
+    pub(crate) fn newest_refusals(&self) -> std::collections::BTreeMap<(String, DiagnosisRefusal), u64> {
+        let newest = |((connection, _), counted): (_, RefusedSamples)| ((connection, counted.newest), counted.samples);
+        self.refused_diagnoses().into_iter().map(newest).collect()
+    }
+    /// As if the analysis had just left this out of one sample.
+    #[cfg(test)]
+    pub(crate) fn lose_answers(&self, connection: &str, refusals: impl IntoIterator<Item = DiagnosisRefusal>) {
+        count_refused_sample(&self.refused_diagnoses, connection, refusals);
+    }
+    /// The input that analysis couldn't get past in its last turn, until it does.
     pub(crate) async fn stale_input(&self) -> Result<Option<culprit_protocol::StaleInput>> {
         let Some((observation, moved)) = self.stale_input.borrow().clone() else { return Ok(None) };
         let collected_until_ms = self.files.run(|| move |files| files.journal.collected_until_ms(&observation)).await?;
@@ -650,6 +798,12 @@ impl CaptureLease<'_> {
             })
             .await?;
         self.reservation.entry.source_work = work;
+        Ok(())
+    }
+    /// Gives the reservation back, with its files and its room. Only for a read that sent nothing.
+    pub async fn withdraw(self) -> Result<()> {
+        self.outbox.files.run(|| move |files| files.withdraw(&self.reservation)).await?;
+        self.outbox.room.free();
         Ok(())
     }
     /// Retain the real collector API result separately from actual SourceWorkState/finalization.

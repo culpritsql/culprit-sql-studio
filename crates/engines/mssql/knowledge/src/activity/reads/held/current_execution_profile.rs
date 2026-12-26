@@ -5,7 +5,7 @@ use super::{ActivityReader, IdentityDetail, current_request_work as request_work
 use crate::plan_capture::layout::{Availability, Layout};
 use crate::request_work::execution_profile::{
     MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
-    MssqlExecutionProfilesUnavailable, MssqlSelectedWorkerPoint, NativeExecutionFocus, NativeExecutionPoint,
+    MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionFocus, NativeExecutionPoint,
 };
 use crate::request_work::original::MssqlCurrentRequestWork;
 use crate::request_work::progress::reads as progress;
@@ -23,8 +23,7 @@ use crate::request_work::execution_profile::projection::OriginalCacheInputs;
 struct Detail {
     work: Box<MssqlCurrentRequestWork>,
     statement: DefinitionPayload,
-    workers_before: Option<MssqlSelectedWorkerPoint>,
-    workers_after: Option<MssqlSelectedWorkerPoint>,
+    workers: MssqlSelectedWorkers,
     profiles: MssqlExecutionProfiles,
     original_inputs: Option<Box<OriginalCacheInputs>>,
     request_query_hash: Option<String>,
@@ -57,27 +56,28 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !before.same_source(&after) || self.io.connection_generation() != before.connection_generation() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let (work, statement, workers_before, workers_after, profiles, original_inputs, request_query_hash) =
-            match selected.detail {
-                Some(detail) => (
-                    Some(detail.work),
-                    detail.statement,
-                    detail.workers_before,
-                    detail.workers_after,
-                    detail.profiles,
-                    detail.original_inputs,
-                    detail.request_query_hash,
-                ),
-                None => (
+        let (work, statement, workers, profiles, original_inputs, request_query_hash) = match selected.detail {
+            Some(detail) => (
+                Some(detail.work),
+                detail.statement,
+                detail.workers,
+                detail.profiles,
+                detail.original_inputs,
+                detail.request_query_hash,
+            ),
+            None => {
+                // The workers were read before the request changed, and the answer has none of them.
+                self.unread.clear();
+                (
                     None,
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                    None,
-                    None,
+                    MssqlSelectedWorkers::NotCollected,
                     MssqlExecutionProfiles::Unavailable { reason: selected.unavailable },
                     None,
                     None,
-                ),
-            };
+                )
+            }
+        };
         let mut point = Box::new(NativeExecutionPoint {
             context,
             focus: Box::new(focus.clone()),
@@ -87,8 +87,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             membership: selected.membership,
             statement,
             work,
-            workers_before,
-            workers_after,
+            workers,
             profiles,
             relational_inputs: None,
         });
@@ -121,6 +120,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Ok(unavailable(&after.check, after.check.selector_state(origin.actor, recorded)));
             }
             let mut work = first.work.take().ok_or_else(invalid_data)?;
+            self.unread.append(&mut first.unread);
             work.checked_until = after.check.at.clone();
             return Ok(SelectedDetail {
                 checked_until: after.check.at,
@@ -130,8 +130,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 detail: Some(Box::new(Detail {
                     work: Box::new(work),
                     statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                    workers_before: None,
-                    workers_after: None,
+                    workers: MssqlSelectedWorkers::NotCollected,
                     profiles: MssqlExecutionProfiles::Unavailable {
                         reason: MssqlExecutionProfilesUnavailable::PlanUnavailable,
                     },
@@ -140,7 +139,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 })),
             });
         };
-        let workers_before = self.selected_worker_point(owner, origin.actor).await?;
+        let connection = owner.connection_generation();
+        let workers = self.selected_worker_point(owner, origin.actor).await;
+        let workers_before = self.unless_refused(connection, workers)?;
         let layout = Layout::read_selected_profiles(&mut self.io).await?;
         if layout.request_page_server_read_capability != owner.activity.request_page_server_read_capability {
             return Err(CollectionStop::SourceChanged.error());
@@ -152,7 +153,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let profiles = match layout.profiles {
             Availability::Available => {
-                progress::selected::read(&mut self.io, owner, &first.check, &plan, limit).await?
+                let read = progress::selected::read(&mut self.io, owner, &first.check, &plan, limit).await;
+                self.unless_refused(connection, read)?.unwrap_or(progress::selected::SelectedProfiles::Unavailable(
+                    MssqlExecutionProfilesUnavailable::PermissionDenied,
+                ))
             }
             Availability::Absent => {
                 progress::selected::SelectedProfiles::Unavailable(MssqlExecutionProfilesUnavailable::LayoutUnavailable)
@@ -161,7 +165,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 progress::selected::SelectedProfiles::Unavailable(MssqlExecutionProfilesUnavailable::MetadataHidden)
             }
         };
-        let workers_after = self.selected_worker_point(owner, origin.actor).await?;
+        let workers = match workers_before {
+            Some(before) => {
+                let after = self.selected_worker_point(owner, origin.actor).await;
+                self.unless_refused(connection, after)?.map(|after| MssqlSelectedWorkers::Observed { before, after })
+            }
+            None => None,
+        }
+        .unwrap_or(MssqlSelectedWorkers::PermissionDenied);
         let cache_after = if let request_work::CacheReading::Unavailable(reason) = &cache_before {
             request_work::CacheReading::Unavailable(*reason)
         } else {
@@ -176,6 +187,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let mut work = first.work.take().ok_or_else(invalid_data)?;
+        self.unread.append(&mut first.unread);
         work.checked_until = after.check.at.clone();
         work.request_plan = first.check.identities(&after.check).and_then(|(_, plan)| plan);
         let mut statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
@@ -221,8 +233,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             detail: Some(Box::new(Detail {
                 work: Box::new(work),
                 statement,
-                workers_before: Some(workers_before),
-                workers_after: Some(workers_after),
+                workers,
                 profiles,
                 original_inputs,
                 request_query_hash: first.check.query_hash().map(str::to_owned),
@@ -254,3 +265,6 @@ fn unavailable(check: &Check, state: RequestState) -> SelectedDetail {
     };
     SelectedDetail { detail: None, checked_until: check.at.clone(), binding, membership, unavailable: reason }
 }
+
+#[cfg(test)]
+mod tests;

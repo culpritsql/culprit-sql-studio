@@ -1,8 +1,8 @@
 //! Observe settings on the selected database and retain per-family coverage.
 use super::{Kind, read, read_current};
 use crate::{
-    activity::profile::{ActivityBinding, supports_builtin_census},
-    catalog::settings::{LocalSettingsVersion, SettingRow, SettingsFrame},
+    activity::profile::ActivityBinding,
+    catalog::settings::{LocalSettingsFormat, LocalSettingsVersion, SettingRow, SettingsFrame},
     database_identity::GovernanceProjection,
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
     row::invalid_data,
@@ -11,6 +11,10 @@ use crate::{
 };
 use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, NativeReadContext};
+
+/// Every Azure SQL database reports this version, whichever engine runs under it.
+const AZURE_SQL_DATABASE_MAJOR: u32 = 12;
+
 struct ObservedSettings {
     owner: Identity,
     context: NativeReadContext,
@@ -42,11 +46,11 @@ impl Capture {
     fn admit_owner(&self, owner: &Identity) -> Result<()> {
         let (edition, major) = match owner {
             Identity::LocalDatabase(local) => (local.activity.edition, local.activity.major),
-            Identity::Database { .. } => (ENGINE_EDITION_AZURE_SQL_DATABASE, 12),
+            Identity::Database { .. } => (ENGINE_EDITION_AZURE_SQL_DATABASE, AZURE_SQL_DATABASE_MAJOR),
             _ => return Err(unsupported()),
         };
-        if matches!(self.profile, Some(ActivityBinding::Builtin(_))) && !supports_builtin_census(edition, major) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Some(profile) = &self.profile {
+            profile.check_release(edition, major)?;
         }
         if let Identity::LocalDatabase(local) = owner
             && !(local.is_qualified()
@@ -82,7 +86,7 @@ impl Capture {
         held.confirm_after(io, &result)?;
         let batch = match result {
             Ok(batch) => batch,
-            Err(error) => return source_failure(source, error),
+            Err(error) => return source_failure(source, error, crate::rights::STATE),
         };
         let count = crate::row::narrow::<u32>(batch.len())?;
         rows.extend(batch);
@@ -127,10 +131,20 @@ impl crate::session::FrozenDeclaration for Capture {
         {
             approval.guard().bind_native(&context, io.connection_generation())?;
         }
-        let version = local.filter(|_| self.profile.is_some()).map(|local| LocalSettingsVersion {
-            managed_instance: local.activity.edition == ENGINE_EDITION_MANAGED_INSTANCE,
-            major: local.activity.major,
-        });
+        let version = match local {
+            Some(local) => self.profile.as_ref().map(|_| LocalSettingsVersion {
+                format: match local.activity.edition {
+                    ENGINE_EDITION_MANAGED_INSTANCE => LocalSettingsFormat::ManagedInstance,
+                    _ => LocalSettingsFormat::Server,
+                },
+                major: local.activity.major,
+            }),
+            // `admit_owner` let only Azure SQL Database through here, and that names its own product.
+            None => Some(LocalSettingsVersion {
+                format: LocalSettingsFormat::AzureSqlDatabase,
+                major: AZURE_SQL_DATABASE_MAJOR,
+            }),
+        };
         let mut values = Vec::new();
         let mut coverage = Vec::new();
         for kind in Kind::ALL {

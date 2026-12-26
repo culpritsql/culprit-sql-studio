@@ -10,11 +10,14 @@ pub(super) fn explain(
     let samples = snapshot.pressure.as_ref()?.native.resource_counters.as_ref()?;
     let mut samples = samples.iter().filter(|sample| !sample.ratios.is_empty()).peekable();
     samples.peek()?;
-    let source = snapshot.sources.iter().find(|source| source.source == crate::source_id::PERFORMANCE_COUNTERS);
+    let source = snapshot
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id);
     let result = culprit_mssql::resources::performance::ratios::explain(samples, source, true).map(Box::new);
     admit_explanation(
         snapshot,
-        crate::source_id::PERFORMANCE_COUNTERS.into(),
+        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
         culprit_model::message!("view.counter_ratios.invalid"),
         result,
     )

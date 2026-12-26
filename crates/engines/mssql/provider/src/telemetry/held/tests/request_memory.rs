@@ -34,10 +34,11 @@ fn lookup(captured: &GrantRead, with_execution: bool) -> GrantLookup {
         observed_at: &captured.context.observed_until,
         actor: &original.key,
         statement_identity: original.statement_identity.as_ref(),
+        code: original.code.as_ref().map(|code| &code.identity),
     }
     .into_owned();
     let execution = with_execution.then(|| LocalResourceReadScope::from_context(&captured.context).unwrap());
-    GrantLookup { origin, epoch: captured.context.partition.native_epoch().unwrap().to_owned(), execution }
+    GrantLookup { origin, epoch: captured.context.partition.native_epoch().unwrap().to_owned(), execution, ran: None }
 }
 
 /// The columns each server has, or lets this login see.
@@ -75,7 +76,7 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> 
     for (server, columns) in inventories(server) {
         let session = || {
             server.answering(vec![
-                (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+                (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
                 (&["FROM sys.dm_exec_query_memory_grants"], vec![server.reports(&grant)]),
                 (&["sys.dm_exec_query_memory_grants"], columns.clone()),
             ])

@@ -64,7 +64,7 @@ fn source(dataset: SnapshotDataset) -> CollectionDescription {
 fn payload(raw: &str, redact: impl FnOnce(&str) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(raw.as_bytes())),
+        native_sha256: Some(digest(raw.as_bytes()).into()),
         payload: redact(raw),
     }
 }
@@ -262,8 +262,8 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
                 changed.module_parameters.as_mut().unwrap().database_id = 8;
             }
             "module" => changed.module_parameters.as_mut().unwrap().object_id = 1002,
-            "native-sql" => changed.statement.native_sha256 = Some(digest(b"another original native statement")),
-            "native-plan" => changed.estimated_plan.native_sha256 = Some(digest(b"another original native plan")),
+            "native-sql" => changed.statement.native_sha256 = Some(digest(b"another original native statement").into()),
+            "native-plan" => changed.estimated_plan.native_sha256 = Some(digest(b"another original plan").into()),
             "redacted-sql" => {
                 changed.statement.payload = culprit_model::plan::DefinitionPayload::sql_with_grammar(
                     "SELECT value FROM @Other",

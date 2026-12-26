@@ -33,6 +33,10 @@ pub struct NativeCatalogDefinition {
     pub properties: std::collections::BTreeMap<String, String>,
     pub definition: Option<CatalogExpression>,
     pub predicate: Option<CatalogExpression>,
+    /// What the server digested of expressions that it doesn't hand out, by what they are. It tells two versions apart.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(as = "Option<std::collections::BTreeMap<String, crate::OriginalDigest>>", optional)]
+    pub digests: std::collections::BTreeMap<String, crate::OriginalDigest>,
 }
 impl NativeCatalogDefinition {
     /// Catalog measurements inherit their object's identity and type, including native qualifiers.
@@ -57,6 +61,8 @@ impl NativeCatalogDefinition {
             && self.properties.len() <= 64
             && self.properties.iter().all(|(key, value)| valid_evidence_key(key) && value.len() <= 16 * 1024)
             && [&self.definition, &self.predicate].into_iter().flatten().all(|value| value.is_valid())
+            && self.digests.len() <= 8
+            && self.digests.iter().all(|(covers, digest)| valid_evidence_key(covers) && digest.is_md5())
     }
     pub fn redact(&mut self, grammar: &crate::GrammarProfile) {
         for expression in [&mut self.definition, &mut self.predicate].into_iter().flatten() {

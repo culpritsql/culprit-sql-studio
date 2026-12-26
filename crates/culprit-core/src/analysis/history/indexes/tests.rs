@@ -22,6 +22,7 @@ struct Saved {
     scans: Vec<DatedScan>,
     snapshots: Vec<Snapshot>,
     events: Option<Vec<ChangeEvent>>,
+    unread_until: Option<String>,
     read: RefCell<Vec<String>>,
 }
 
@@ -46,7 +47,11 @@ impl ScanHistory for Saved {
         None
     }
     fn events(&self, _: &Snapshot, _: f64, _: f64) -> Result<EventHistory> {
-        Ok(EventHistory { events: self.events.clone().unwrap_or_default(), inputs: Vec::new() })
+        Ok(EventHistory {
+            events: self.events.clone().unwrap_or_default(),
+            inputs: Vec::new(),
+            unread_until: self.unread_until.clone(),
+        })
     }
     fn index_events(&self, current: &Snapshot, start: f64, end: f64) -> Result<Option<EventHistory>> {
         self.events.as_ref().map(|_| self.events(current, start, end)).transpose()
@@ -100,7 +105,7 @@ fn scanned(
     let current = snapshots.pop().unwrap();
     let scans =
         snapshots.iter().map(|scan| DatedScan { id: scan.id.clone(), at: epoch(&scan.taken_at).unwrap() }).collect();
-    (Saved { scans, snapshots, events: Some(events), read: RefCell::default() }, current, newest)
+    (Saved { scans, snapshots, events: Some(events), unread_until: None, read: RefCell::default() }, current, newest)
 }
 
 /// The read of this list failed.
@@ -182,6 +187,24 @@ fn an_index_may_be_new_when_the_timeline_cannot_be_read() {
     date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
     assert!(!offered_for_removal(&current));
     assert_eq!(dates(&current), [Some(hours_ago(0).as_str()); 2]);
+}
+
+/// Nobody opened the scan of 48 hours ago, so what came before it can be missing from the timeline.
+#[test]
+fn an_index_may_be_as_new_as_the_newest_scan_that_was_not_opened() {
+    let (mut saved, mut current, changes) = scanned([(500, true), (48, true), (24, true)], |_, _| {});
+    date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
+    assert!(offered_for_removal(&current));
+    saved.unread_until = Some(hours_ago(48));
+    date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
+    assert!(!offered_for_removal(&current));
+    assert_eq!(dates(&current), [Some(hours_ago(48).as_str()); 2]);
+
+    // A gap that nothing settles can be newer than the scan that wasn't opened.
+    let (mut saved, mut current, changes) = scanned([(500, false), (24, true)], |_, _| {});
+    saved.unread_until = Some(hours_ago(48));
+    date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
+    assert_eq!(dates(&current), [Some(hours_ago(24).as_str()); 2]);
 }
 
 /// The index was read until its counters started over, which only the lists on both sides of the gap show.

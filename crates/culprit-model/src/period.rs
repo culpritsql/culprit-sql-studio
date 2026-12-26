@@ -67,7 +67,7 @@ fn merge_extreme(left: Option<f64>, right: Option<f64>, op: impl FnOnce(f64, f64
 pub struct PlanPeriods {
     pub id: String,
     /// Where the plan spends its effort, e.g. "Seq Scan on orders", when known.
-    pub label: Option<String>,
+    pub label: Option<ReportText>,
     pub baseline: Option<PeriodStats>,
     pub recent: Option<PeriodStats>,
     /// When the plan first ran inside the recent period (UTC ISO 8601).

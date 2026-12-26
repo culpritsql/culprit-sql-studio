@@ -26,6 +26,12 @@
           "from": "2020-01-01T06:00:00Z",
           "until": "2020-01-01T07:00:00Z"
         },
+        "recording": {
+          "kind": "throughout"
+        },
+        "query_ids": {
+          "kind": "in-target"
+        },
         "population_catalog": {
           "source": "native-history-fixture",
           "membership": {

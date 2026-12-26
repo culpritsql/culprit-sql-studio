@@ -1,12 +1,22 @@
 //! Bind a verified native read and its admitted engine to the common blocking graph.
 use super::Blocking;
-use crate::telemetry::ActivityFrameEvidence;
-use culprit_checks::blocking::from_activity;
-use culprit_model::{Engine, engine_access::EngineAccess, error::Result};
+use crate::telemetry::{ActivityFrameEvidence, ActivityObservation};
+use culprit_checks::blocking::{Waits, from_activity};
+use culprit_model::{ActivityKey, Engine, engine_access::EngineAccess, error::Result};
+use culprit_protocol::{activity::SessionKind, blocking::WaitPlace};
 
 pub fn analyze_activity_in(frame: &ActivityFrameEvidence<'_>, engine: Engine) -> Result<Option<Blocking>> {
     EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
     from_activity(frame.index(), frame.context(), engine.spec())
+}
+
+/// Whom this request or session kept waiting in the read, and who made it wait.
+pub fn place_in<'a>(
+    frame: &ActivityFrameEvidence<'a>,
+    key: &ActivityKey,
+    engine: Engine,
+) -> WaitPlace<'a, ActivityObservation> {
+    Waits::for_anything(frame.index(), frame.sees_all(SessionKind::Waits)).place(key, engine.spec())
 }
 
 #[cfg(test)]
@@ -48,7 +58,7 @@ mod tests {
         let scoped = analyze_activity_in(&frame, reporting).unwrap().unwrap();
         assert_eq!(
             culprit_model::plan::digest(&serde_json::to_vec(&scoped).unwrap()),
-            "15a42e961acf2cd05f9d9de2c33542767ba53056ff7c10ede41e0b5ca806b3a2"
+            "151caa01836d3102afc562e45850d27e1cafd4057c4a93d4da83a891de5e4bb8"
         );
         assert_eq!(scoped.chains[0].wait_type.as_deref(), Some("LCK_M_X"));
         let other_words = from_activity(frame.index(), frame.context(), declining.spec()).unwrap().unwrap();

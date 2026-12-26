@@ -19,6 +19,25 @@ use culprit_model::{
 use serde::Serialize;
 use serde_json::Value;
 
+/// A read whose scope only its engine can publish.
+pub enum ScopedRead<'a, D, Blocking> {
+    Snapshot(&'a StateSnapshotDescription<D>),
+    History(&'a SampleHistoryHeader),
+    Blocking { snapshot: &'a ActivitySnapshotDescription, result: &'a Blocking },
+    Activity { snapshot: &'a ActivitySnapshotDescription, keys: PublishedReadKeys<'a> },
+}
+
+/// What the readers of a publication learn about the scope of a read. Names of servers and of objects stay private.
+pub trait PublishedScope<D, Blocking> {
+    /// `None` if this fact isn't the scope of such a read. Then nothing of the capture is published.
+    fn published_scope(&self, read: ScopedRead<'_, D, Blocking>) -> Result<Option<Value>>;
+}
+
+pub fn published(public: impl Serialize) -> Result<Value> {
+    serde_json::to_value(public)
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.serialize"))
+}
+
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 enum PublicObservation<'a, D, Settings, Profile, Blocking> {
@@ -42,7 +61,8 @@ enum PublicObservation<'a, D, Settings, Profile, Blocking> {
         snapshot: &'a StateSnapshotDescription<D>,
         settings_context: Option<&'a Settings>,
         acquisition_key: String,
-        database_writable: bool,
+        /// `None` if the server has no role, because every node of its cluster writes.
+        database_writable: Option<bool>,
     },
     LocalResourceContext {
         snapshot: &'a StateSnapshotDescription<D>,
@@ -215,9 +235,7 @@ where
                         "evidence.publication_context.acquisition_serialize"
                     )
                 })?),
-                database_writable: execution.database_writable.ok_or_else(|| {
-                    locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.database_writable")
-                })?,
+                database_writable: execution.database_writable,
             },
             Self::Snapshot {
                 snapshot,

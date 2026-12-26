@@ -79,7 +79,7 @@ impl RecordedRow<'_> {
         if !row.is_valid() || row.virtual_table || self.property("table_kind") != Some("table") {
             return Err(invalid());
         }
-        Ok(Some(scan::table(&row, None, None, 0.0, has_key)))
+        Ok(Some(scan::table(&row, None, None, None, has_key)))
     }
 
     fn index(self) -> Result<Option<IndexStat>> {

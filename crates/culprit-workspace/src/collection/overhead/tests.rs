@@ -69,6 +69,7 @@ impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
             native_session_work: None,
             active_tasks: u32::from(self.unconfirmed),
             untracked_tasks: 1,
+            passed_loads: vec![],
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"controlled exact native template"),
                 statement: DefinitionPayload::Available {
@@ -76,6 +77,7 @@ impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
                     sha256: culprit_model::Digest::sha256(PRIVATE_PREVIEW.as_bytes()),
                     redaction_version: REDACTION_VERSION,
                     recompile_on_execution: None,
+                    cut_by_source: false,
                 },
                 completed_tasks: 1,
                 failures: 1,
@@ -95,6 +97,9 @@ impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
         panic!("a failed description cannot verify a native frame")
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> SourceShutdown {
         self.calls.fetch_add(1, Ordering::SeqCst);

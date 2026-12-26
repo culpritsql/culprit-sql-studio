@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::{GrammarProfile, own_facts::ShareOwn};
 
 /// Distributions and examples belong to the terminal requests in one exact family window.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
@@ -40,10 +41,16 @@ impl ClickHouseQueryResources {
                     && e.memory_usage <= self.max_memory_bytes
             })
     }
-    pub fn redact_examples(&mut self) {
+    pub(super) fn redact_examples(&mut self) {
         for example in &mut self.examples {
             example.redact_for_sharing();
         }
+    }
+}
+
+impl ShareOwn for ClickHouseQueryResources {
+    fn share(&mut self, _: &GrammarProfile) {
+        self.redact_examples();
     }
 }
 

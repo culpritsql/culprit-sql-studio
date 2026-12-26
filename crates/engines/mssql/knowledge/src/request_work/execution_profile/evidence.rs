@@ -100,6 +100,10 @@ pub struct CurrentExecutionProfileEvidence {
     pub profiles_limited: bool,
     pub nodes_limited: bool,
     pub tasks_limited: bool,
+    /// SQL Server refused to show the request's workers. Their waits are unknown, not absent.
+    pub workers_hidden: bool,
+    /// SQL Server has recorded no finished run of this plan, so nothing here can be compared with an average.
+    pub no_finished_run: bool,
     pub nodes: Vec<ExecutionProfileNodeEvidence>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub relational_inputs: Option<Box<MssqlExecutionRelationalInputs>>,
@@ -115,6 +119,8 @@ impl CurrentExecutionProfileEvidence {
             && self.profile_nodes <= self.profile_rows
             && self.nodes.len() == (self.profile_nodes as usize).min(MAX_PRESENTED_EXECUTION_NODES)
             && self.nodes_limited == (self.profile_nodes as usize > MAX_PRESENTED_EXECUTION_NODES)
+            && !(self.workers_hidden && self.tasks_limited)
+            && !(self.no_finished_run && self.relational_inputs.is_some())
             && self.nodes.iter().all(|node| {
                 count += node.threads.len();
                 let mut threads = BTreeSet::new();
@@ -123,7 +129,8 @@ impl CurrentExecutionProfileEvidence {
                     && node.threads.iter().all(|thread| {
                         threads.insert(thread.thread_id)
                             && if thread.task_context == ExecutionTaskContext::CheckedAtBounds {
-                                thread.endpoint_wait.as_ref().is_none_or(MssqlWorkerWait::is_valid)
+                                !self.workers_hidden
+                                    && thread.endpoint_wait.as_ref().is_none_or(MssqlWorkerWait::is_valid)
                             } else {
                                 thread.endpoint_wait.is_none() && thread.preemptive.is_none()
                             }
@@ -158,6 +165,11 @@ impl CurrentExecutionProfileEvidence {
         if !point.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
+        let workers_hidden = point.workers == MssqlSelectedWorkers::PermissionDenied;
+        let no_finished_run = point
+            .work
+            .as_ref()
+            .is_some_and(|work| matches!(work.current_plan, MssqlCurrentRequestPlan::NoFinishedRun { .. }));
         let MssqlExecutionProfiles::Observed { rows, limited, operators, .. } = &point.profiles else {
             return Ok(Self {
                 profile_rows: 0,
@@ -165,6 +177,8 @@ impl CurrentExecutionProfileEvidence {
                 profiles_limited: false,
                 nodes_limited: false,
                 tasks_limited: false,
+                workers_hidden,
+                no_finished_run,
                 nodes: vec![],
                 relational_inputs: point.relational_inputs.clone(),
             });
@@ -207,8 +221,9 @@ impl CurrentExecutionProfileEvidence {
             profile_nodes,
             nodes_limited,
             profiles_limited: *limited,
-            tasks_limited: point.workers_before.as_ref().is_some_and(|point| point.limited)
-                || point.workers_after.as_ref().is_some_and(|point| point.limited),
+            tasks_limited: point.workers.points().is_some_and(|(before, after)| before.limited || after.limited),
+            workers_hidden,
+            no_finished_run,
             nodes,
             relational_inputs: point.relational_inputs.clone(),
         })
@@ -218,8 +233,8 @@ fn thread<Focus: ExecutionFocus>(
     point: &MssqlCurrentExecutionProfilePoint<Focus>,
     row: &MssqlOperatorThreadProfile,
 ) -> ExecutionProfileThreadEvidence {
-    let (task_context, task) = match (&point.workers_before, &point.workers_after, &row.task_address) {
-        (Some(before), Some(after), Some(address)) => {
+    let (task_context, task) = match (point.workers.points(), &row.task_address) {
+        (Some((before, after)), Some(address)) => {
             let task = before.same_assigned_task(after, point.focus.actor(), address);
             let observed_both = before.tasks.iter().any(|task| &task.address == address)
                 && after.tasks.iter().any(|task| &task.address == address);

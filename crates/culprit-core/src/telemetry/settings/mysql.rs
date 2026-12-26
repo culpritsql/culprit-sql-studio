@@ -16,7 +16,7 @@ impl NativeSettingsFormat {
         match self {
             Self::MysqlGlobalVariables => Some(Flavor::Mysql),
             Self::MariaDbGlobalVariables => Some(Flavor::Mariadb),
-            Self::PostgresSettings | Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => None,
+            _ => None,
         }
     }
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::fleet::journal::{ScheduleDomain, ScheduleJournal};
+use crate::fleet::scheduler::tests::Native;
 use culprit_protocol::collector_fleet::ActivityPolicy;
 
 fn catalog_inventory() -> FleetInventory {
@@ -12,7 +13,7 @@ fn catalog_inventory() -> FleetInventory {
     inventory
 }
 
-fn settings(scheduler: &Scheduler) -> &ScheduledJob<&'static str> {
+fn settings(scheduler: &Scheduler) -> &ScheduledJob<Native> {
     scheduler.jobs.iter().find(|pending| pending.job.schedule.id == "settings").unwrap()
 }
 
@@ -90,9 +91,9 @@ fn only_the_named_stable_catalogs_receive_half_period_grace_capped_at_five_minut
     }
     for dataset in [
         SnapshotDataset::Operational,
-        SnapshotDataset::Native("wait-counters"),
+        SnapshotDataset::Native(Native::WaitCounters),
         SnapshotDataset::Statistics,
-        SnapshotDataset::Native("missing-indexes"),
+        SnapshotDataset::Native(Native::MissingIndexes),
         SnapshotDataset::CurrentRequestWork,
         SnapshotDataset::RetainedPlans,
     ] {
@@ -109,7 +110,7 @@ fn due_activity_history_and_live_snapshots_remain_hard_even_beside_a_stable_cata
         ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 },
         ScheduledCollection::DeadlockHistory { window_seconds: 300, overlap_seconds: 30 },
         ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational },
-        ScheduledCollection::Snapshot { dataset: SnapshotDataset::Native("wait-counters") },
+        ScheduledCollection::Snapshot { dataset: SnapshotDataset::Native(Native::WaitCounters) },
     ] {
         let mut inventory = catalog_inventory();
         let hard = &mut inventory.targets[0].schedules[0];

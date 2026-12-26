@@ -447,18 +447,21 @@ fn a_number_past_a_double_is_refused_not_saved_unreadable() {
 #[path = "../../../tests/support/disclosure_both_sides.rs"]
 mod disclosure_both_sides;
 #[path = "../../../tests/support/disclosure.rs"]
-mod disclosure_probe;
+pub(crate) mod disclosure_probe;
 #[path = "../../../tests/support/disclosure_snapshot.rs"]
 mod disclosure_snapshot;
+mod shared_report;
 
 /// Also drive these probes through the binary in culprit-cli/tests/leak.rs, the registered tools in
 /// culprit-mcp/src/tools/contract_tests.rs and the sealed capture files in collector-host/src/outbox/tests.rs.
 mod leak {
     use super::config;
+    use super::disclosure_both_sides::Comparison;
     use super::disclosure_probe::*;
     use super::disclosure_snapshot::{
         engines, is_written, marked_snapshot, marked_snapshot_with_sql, markup_probe, with_passwords,
     };
+    use super::shared_report::LISTED;
     use culprit_core::{
         ChangeEvent, LiveState, Observation, ObservationBody, QueryProgress, SnapshotDraft,
         facts::{EngineFact, MssqlFact, PostgresFact},
@@ -1104,7 +1107,7 @@ mod leak {
             environment: Some(TENANT.into()),
             headline: format!("headline {VALUE} {LOGIN}"),
             summary: format!("summary {VALUE} {TABLE}"),
-            culprit_query: Some(sql.into()),
+            statement: Some(culprit_notify::AlertedStatement::Comparison { sql: sql.into() }),
             victim_summary: Some(format!("victim {VALUE}")),
             developer_action: Some(format!("action {VALUE}")),
             verification: Some(format!("verify {VALUE}")),
@@ -1447,7 +1450,7 @@ mod leak {
     #[test]
     fn a_shared_report_hides_the_values_and_shows_the_names() {
         let roster = crate::fixture_admission::fixture_roster();
-        let mut comparison = super::disclosure_both_sides::Comparison::default();
+        let mut comparison = Comparison::new(&LISTED);
         let mut found = Vec::new();
         for engine in engines() {
             let owner = roster.require(&engine).unwrap();
@@ -1468,13 +1471,13 @@ mod leak {
             let names = [DATABASE, SERVER, HOST, TENANT, SOURCE, SHOWN_CLIENT, SESSION].into_iter().chain(login);
             let hidden = hidden_names(&text, &names.collect::<Vec<_>>());
             found.extend(hidden.iter().map(|name| format!("{}: hid {name}", engine.as_str())));
-            let changed = comparison.differences(&json(&report), &shared_json);
+            let changed = comparison.differences(&json(&report), &json(&report), &shared_json);
             found.extend(changed.into_iter().map(|line| format!("{}: {line}", engine.as_str())));
 
             let saved: culprit_core::Report = serde_json::from_value(json(&report)).unwrap();
             let opened = culprit_core::ResolvedReport::resolve(&saved, roster).unwrap();
             let again = json(&disclosure::report(&opened).unwrap());
-            let changed = super::disclosure_both_sides::Comparison::default().differences(&shared_json, &again);
+            let changed = Comparison::new(&LISTED).differences(&shared_json, &shared_json, &again);
             found.extend(changed.into_iter().map(|line| format!("{}, saved: {line}", engine.as_str())));
         }
         for file in DEMOS {
@@ -1483,7 +1486,9 @@ mod leak {
             let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
             let shared = disclosure::report(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap()).unwrap();
             let [report, shared] = [&report, &shared].map(|report| serde_json::to_value(report).unwrap());
-            found.extend(comparison.differences(&report, &shared).into_iter().map(|line| format!("{file}: {line}")));
+            found.extend(
+                comparison.differences(&report, &report, &shared).into_iter().map(|line| format!("{file}: {line}")),
+            );
         }
         found.extend(comparison.unused().into_iter().map(|path| format!("nothing changed at {path}")));
         assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
@@ -1496,16 +1501,9 @@ mod leak {
         let mut compare = |name: &str, snapshot: SnapshotDraft| {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
-            let mut boards = dashboards(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap());
-            for tile in boards.iter_mut().flat_map(|board| board["tiles"].as_array_mut().unwrap()) {
-                // The SQL that turns the statistics on needs access to queries.
-                if tile["key"] == "statistics" {
-                    tile["fix_sql"].take();
-                }
-            }
-            let [whole, shared] = boards;
+            let [whole, shared] = dashboards(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap());
             found.extend(violation(&shared.to_string()).map(|leak| format!("{name}: {leak}")));
-            let changed = super::disclosure_both_sides::Comparison::default().differences(&whole, &shared);
+            let changed = Comparison::new(&LISTED).differences(&whole, &whole, &shared);
             // An engine's own error can quote a value.
             let is_error = |line: &String| line.contains(" fails ") && line.contains("([redacted])");
             found.extend(changed.into_iter().filter(|line| !is_error(line)).map(|line| format!("{name}: {line}")));
@@ -1579,7 +1577,7 @@ mod leak {
                 ("progress", json(&progress), json(&shared_progress)),
                 ("live", json(&live), json(&shared_live)),
             ] {
-                let lost = super::disclosure_both_sides::Comparison::default().differences(&whole, &shared);
+                let lost = Comparison::new(&LISTED).differences(&whole, &whole, &shared);
                 found.extend(lost.into_iter().map(|line| format!("{file}, {record}: {line}")));
             }
         }

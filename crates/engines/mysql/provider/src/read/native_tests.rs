@@ -1,7 +1,14 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
 use culprit_model::{SnapshotBaseFields, snapshot_options::SnapshotOptions};
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{
+    connection::ConnectionSpec,
+    lost_read::{RecordedSessions, SessionJournal},
+};
+
+#[path = "../../../../../../tests/support/lost_read.rs"]
+mod lost_read;
+mod recorded_changes;
 
 fn connector() -> Arc<Connector> {
     connector_for(None)
@@ -279,6 +286,10 @@ impl OwnedRead for CatalogReadWithFault<'_> {
         self.native.read_metrics()
     }
 
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.native.stopped_read()
+    }
+
     async fn close(&mut self) -> SourceShutdown {
         self.native.close().await
     }
@@ -396,4 +407,77 @@ async fn catalog_scan_withholds_only_unproven_statistics_when_dictionary_is_deni
             table.last_analyze,
         );
     }
+}
+
+fn login(login: lost_read::Login, port: u16) -> Connector {
+    let (user, password) = login.credentials();
+    let own =
+        ConnectionSpec { user: Some(user), password: Some(password.into()), port: Some(port), ..connection_spec(None) };
+    Connector::new(&own).unwrap()
+}
+async fn sleep(connector: Connector, journal: Arc<dyn SessionJournal>) -> SourceShutdown {
+    connector.sessions.keep_in(journal);
+    let budget = CollectionBudget { statement_timeout_ms: 30_000, ..Default::default() };
+    let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
+    let sql = format!("SELECT SLEEP({})", lost_read::STATEMENT.as_secs());
+    assert!(reader.read(&sql, vec![], 1).await.is_err());
+    reader.close().await
+}
+/// The second one sends to a client that no longer reads. The limit doesn't end that, and `net_write_timeout` does.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn native_cut_reads_end_at_the_limit_that_the_server_confirmed() {
+    use lost_read::Login::Limited;
+    let port = connection_spec(None).port.unwrap();
+    // Not the usual minute, so the value has to come from the server.
+    set_sending_limit(20).await;
+    let sending = "SELECT REPEAT('x',10000) AS filler,SLEEP(0.005) AS pause FROM information_schema.COLUMNS a,information_schema.COLUMNS b";
+    for sql in ["SELECT SLEEP(600)", sending] {
+        let read = async |port, journal| {
+            let connector = login(Limited, port);
+            connector.sessions.keep_in(journal);
+            let limit = lost_read::LIMIT.as_millis() as u32;
+            let budget = CollectionBudget { statement_timeout_ms: limit, page_bytes: 8 << 20, ..Default::default() };
+            let mut reader = ReadSession::new(Arc::new(connector), budget, Scope::Server);
+            assert!(reader.read(sql, vec![], 100_000).await.is_err());
+            reader.close().await
+        };
+        let ask = async |sessions: &RecordedSessions| crate::lost_read::check(&login(Limited, port), sessions).await;
+        let sending = lost_read::a_cut_read_ends_at_the_limit_that_its_server_confirmed(port, read, ask).await;
+        assert_eq!(sending, Duration::from_secs(20));
+    }
+    set_sending_limit(60).await;
+}
+async fn set_sending_limit(seconds: u32) {
+    let admin = connector();
+    let mut admin = admin.connect(Scope::Server).await.unwrap();
+    admin.query_drop(format!("SET GLOBAL net_write_timeout={seconds}")).await.unwrap();
+}
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn native_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {
+    use lost_read::Login::Limited;
+    let port = connection_spec(None).port.unwrap();
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |sessions: &RecordedSessions| crate::lost_read::check(&login(Limited, port), sessions).await;
+    lost_read::a_cut_read_runs_until_its_server_says_that_it_ended(port, read, ask).await;
+}
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn native_question_about_the_read_of_another_login_stays_open() {
+    use lost_read::Login::Admin;
+    let port = connection_spec(None).port.unwrap();
+    let read = async |port, journal| sleep(login(Admin, port), journal).await;
+    let ask = async |who, sessions: &RecordedSessions| crate::lost_read::check(&login(who, port), sessions).await;
+    lost_read::a_login_that_cant_see_the_read_doesnt_end_it(port, read, ask).await;
+}
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture, and restarts it"]
+async fn restarted_server_has_ended_a_cut_read() {
+    use lost_read::Login::Limited;
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |port, sessions: &RecordedSessions| crate::lost_read::check(&login(Limited, port), sessions).await;
+    let since = recorded_changes::set_for_the_next_start().await;
+    let port = lost_read::a_restart_ends_a_read(connection_spec(None).port.unwrap(), read, ask).await;
+    recorded_changes::what_a_restart_and_full_statistics_hide(port, &since).await;
 }

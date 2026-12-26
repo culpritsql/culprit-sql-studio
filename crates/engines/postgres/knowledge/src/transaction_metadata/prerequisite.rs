@@ -6,7 +6,7 @@ use culprit_model::{ActivityKey, NativeIdentity, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
     activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
-    source_read::ObservationOrdinal,
+    own_followups::{FollowupHost, RecordedProof, StartsFrom},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -53,10 +53,6 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
             .is_some_and(|(key, statement, mechanism)| self.participant() == (key, Some(statement), mechanism))
     }
 
-    pub fn observation_ordinal(&self) -> ObservationOrdinal {
-        if self.continuation().is_some() { ObservationOrdinal::Continuation } else { ObservationOrdinal::Initial }
-    }
-
     pub fn follows_initial(&self, initial: Option<(&Self, &super::TransactionMetadataAnswer)>) -> bool {
         self.continuation()
             .is_none_or(|continuation| initial.is_some_and(|(original, answer)| continuation.follows(original, answer)))
@@ -88,14 +84,13 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         PostgresQuestion::TransactionMetadata
     }
 
-    pub fn is_valid_for(&self, question: PostgresQuestion) -> bool {
-        self.question() == question
-            && match self {
-                Self::ObservedTransactionMetadataContinuation { continuation } => continuation.is_valid(),
-                Self::ObservedTransactionMetadataWait { key, statement_identity, .. } => {
-                    key.is_valid() && key.request.is_some() && statement_identity.is_valid()
-                }
+    fn is_complete(&self) -> bool {
+        match self {
+            Self::ObservedTransactionMetadataContinuation { continuation } => continuation.is_valid(),
+            Self::ObservedTransactionMetadataWait { key, statement_identity, .. } => {
+                key.is_valid() && key.request.is_some() && statement_identity.is_valid()
             }
+        }
     }
 
     pub fn accepts_basis(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
@@ -112,7 +107,7 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         basis: &DiagnosticEvidenceRef,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         if let Some(continuation) = self.continuation() {
             return continuation.request.matches_parent(source, original, basis);
@@ -135,14 +130,44 @@ impl<Row> PostgresPrerequisite<Row> {
             Self::ObservedTransactionMetadataWait { .. } => None,
         }
     }
+}
 
-    pub fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
-        self.continuation().map_or_else(Vec::new, |c| vec![&c.previous, &c.request.parent])
+impl<Host, N: RequestSession, L: ActivityLock> RecordedProof<Host> for PostgresPrerequisite<RequestPoint<N, L>>
+where
+    Host: FollowupHost<Activity = RequestPoint<N, L>>,
+{
+    fn justifies(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
+        self.is_complete() && self.accepts_basis(basis, target)
     }
 
-    pub fn append_history(&self, reasons: &mut Vec<Message>) {
-        if self.continuation().is_some() {
-            reasons.extend(crate::incident_history::transaction_metadata_prerequisite());
-        }
+    fn starts_from(&self) -> StartsFrom {
+        if self.continuation().is_some() { StartsFrom::Continuation } else { StartsFrom::First }
+    }
+
+    fn request(&self) -> Option<&ActivityRequestFocus<RequestPoint<N, L>>> {
+        self.continuation().map(|next| next.request.as_ref())
+    }
+
+    fn output_wait(&self) -> Option<&ActivityRequestFocus<RequestPoint<N, L>>> {
+        None
+    }
+
+    fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
+        self.continuation().map_or_else(Vec::new, |next| vec![&next.previous, &next.request.parent])
+    }
+
+    fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
+        self.continuation().map(|next| &next.previous)
+    }
+
+    fn selects_rows(&self) -> bool {
+        false
+    }
+
+    fn history(&self) -> Vec<Message> {
+        self.continuation()
+            .into_iter()
+            .flat_map(|_| crate::incident_history::transaction_metadata_prerequisite())
+            .collect()
     }
 }

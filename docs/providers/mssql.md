@@ -36,7 +36,7 @@ Save read-scale or Availability Group secondaries as a separate connection with 
 |---|---|
 | Query Store history | Shared database catalog with separate native replica groups when secondary Query Store capture (`READ_CAPTURE_SECONDARY`) is enabled. Ordinary scans read the shared history once and persist independent per-population reports |
 | Selecting a population | Inspect a specific replica role/group with `culprit scan shop --workload-population <ID>`, `culprit changes shop --workload-population <ID>`, or Studio's **Query history** population picker. Reports never silently blend primary and secondary populations |
-| Activity and waits | Reflects the connected replica's live requests, locks and wait counters. Hyperscale replica continuity checks native database/replica identity and process epoch before linking follow-up reads |
+| Activity and waits | Reflects the connected replica's live requests, locks and wait counters. Hyperscale replica continuity checks native database/replica identity and process epoch before linking follow-up reads. According to Microsoft's documentation, the other tiers of Azure SQL Database have no replica ID. There the writable copy is one member and its readable copies are another, and only the start of the process tells two readable copies apart. This hasn't run on those tiers yet |
 | Retained actual plans | `LAST_QUERY_PLAN_STATS` plans are attached only when native execution-group provenance matches; otherwise the captured plan remains inspectable with its limitation noted |
 | Unused-index verdicts | Local `sys.dm_db_index_usage_stats` counters on one member never prove an index is unused on secondaries. After at least 7 days an index without reads is reported as Low with a reminder to check the replicas. The statement to disable or drop it is withheld unless every read-serving member is covered |
 
@@ -59,7 +59,8 @@ GRANT SHOWPLAN TO [culprit_reader];
 ```
 
 - **SQL Server 2017–2019**: Replace the `PERFORMANCE STATE` grants above with `GRANT VIEW SERVER STATE TO [culprit_reader];` in `master` and `GRANT VIEW DATABASE STATE TO [culprit_reader];` in the target database.
-- **Azure SQL Database**: Grant `VIEW DATABASE PERFORMANCE STATE` (or `VIEW DATABASE STATE`) and `SHOWPLAN` inside the target user database.
+- **Azure SQL Database**: Grant `VIEW DATABASE STATE` and `SHOWPLAN` inside the target user database. `VIEW DATABASE PERFORMANCE STATE` alone isn't enough for the collector's activity poll.
+- **Azure SQL elastic pools, Basic, S0 and S1**: These rights on the database are enough for the sessions, the requests, their locks, Query Store and the database's own counters. Workers, tasks, running plans and the plan cache belong to the whole server there, and Azure shows them only to the server role `##MS_ServerStateReader##`. Culprit works without that role: a read that needs it is refused, and the incident and the collector's log name the role.
 - **Query Store (recommended)**: Enable Query Store with wait capture for time-windowed intervals, plan regression tracking and wait-category attribution:
 
 ```sql
@@ -90,9 +91,11 @@ Culprit keeps compilation counters, cached plan sizes, execution memory grants a
 
 Live combines `sys.dm_exec_sessions`, `sys.dm_exec_requests`, `sys.dm_tran_active_transactions`, `sys.dm_os_waiting_tasks` and lock views to render active queries, idle-in-transaction blockers, live operator progress (`sys.dm_exec_query_profiles`) and sampled server wait deltas.
 
-- **Schema-lock blocking chains**: On verified SQL Server 2022+ writable primaries, focused blocking analysis traces queued DDL (`Sch-M` / `Sch-S`) back to the upstream transaction holding incompatible locks and lists downstream waiters blocked behind the queued schema change using native lock-resource and task pointers.
+- **Blocking on a writable database**: The follow-up names the blocker, its text and its open transaction on Azure SQL Database, Azure SQL Managed Instance and every edition of SQL Server 2022 and 2025. It was tested against SQL Server 2022 Enterprise. For the other editions, SQL Server 2025 and Managed Instance the tests use written rows only. It first reads who waits for whom and checks that answer. After that, one query each brings the SQL, which statement took the lock and the name of what was locked. If one of them runs out of time or is refused, the incident says which and why, and keeps the rest. After a second time limit nothing more is asked. If an idle session's transaction began before its last batch, no batch is proven. The incident then names the last batch as a possible cause if that batch changes the locked object by its full name. On Azure SQL Database only the owner of the database sees how another session's request was started. Without that, the incident proves the statement of a batch or a procedure that the client called directly, and of a parameterized statement with named parameters. It never confirms one whose parameters are called `@0` or `@1`, because SQL Server names its own that way, and says why it leaves a statement open. One follow-up sends at most 13 queries, 15 for a wait on a schema lock and 12 if the wait is over by then. A measured one on SQL Server 2022, whose query for the SQL was stopped after 1.3 seconds, sent 12 and still named the statement that took the lock and the table. The next one sent 11 and brought the SQL.
+- **Schema-lock blocking chains**: On SQL Server 2022 Enterprise outside an availability group, focused blocking analysis also traces queued DDL (`Sch-M` / `Sch-S`) back to the upstream transaction holding incompatible locks and lists downstream waiters blocked behind the queued schema change using native lock-resource and task pointers.
 - **Wait category discipline**: Query Store wait categories, `THREADPOOL` worker starvation, CPU, compilation and memory-grant waits remain distinct; aggregate wait totals never invent a specific blocking session.
-- **System health deadlocks (SQL Server 2017+ & Managed Instance)**: When `system_health` writes to a single absolute local/UNC file path, Culprit reads retained deadlock graphs via catalog metadata without querying `sys.dm_xe_session_targets` (which forces target flushes).
+- **System health deadlocks (SQL Server 2017+ & Managed Instance)**: When `system_health` writes to one file, configured by its name alone or by its full local or UNC path, Culprit reads retained deadlock graphs via catalog metadata without querying `sys.dm_xe_session_targets` (which forces target flushes). SQL Server writes a deadlock into the file up to two minutes after it happened. So the collector's poll goes on from its last position in the file and also finds the late ones. It opens the two newest files at most, and a new server's files may have 100 MB each. If older deadlocks would be in another file, the time before is recorded as a gap.
+- **System health failures (SQL Server 2017+ & Managed Instance)**: `native-failures` looks through the files of `system_health` for errors, cancelled requests and deadlocks, the newest file first. It keeps the newest 128 of them. If it leaves out older ones, or has no time for older files, it says back to which time it read. If even the newest file is too large to read within the limit of one second, it gives the name and size of that file. It also finds the files of a new server, where SQL Server stores only their name and not their folder.
 - **Session control**: Outside `prod` connections, Studio exposes `KILL <spid>` (SQL Server provides session termination rather than a separate query-cancel verb).
 
 ### Opt-in live & diagnostic readers
@@ -160,6 +163,16 @@ empty buffer only describes the currently retained events.
 
 - **Shared hosting scope**: Reports instance-wide (Managed Instance) or elastic-pool / hosting-level memory events rather than blaming the current database or a specific query.
 - **Bounded projection**: Reads at most 128 rows without server-side sorting, joins or JSON parsing inside a 3-second statement / 10-second total budget, keeping offset-free native event timestamps separate from UTC capture bounds.
+- **Incidents**: On a Managed Instance an event opens an incident of the instance. In an elastic pool it opens an
+  incident of the pool, if SQL Server tells the login when the pool's process started. Culprit asks nothing more after
+  an event of a pool, because SQL Server names neither the database nor the statement, and each question looks at one
+  database.
+- **Rights in an elastic pool, on Basic, S0 and S1**: Two server roles matter here, according to Microsoft's
+  documentation. The view itself needs `##MS_ServerPerformanceStateReader##`, and a right on the database isn't enough.
+  Without it SQL Server refuses the read, no event is stored, and the answer names that role. The start of the pool's
+  process needs `##MS_ServerStateReader##`. Without it the events are stored and shown, but no incident opens, and the
+  report names this role.
+- **An empty view**: It doesn't mean that memory was enough. SQL Server doesn't record every event.
 
 ## Schema and indexes
 
@@ -177,6 +190,8 @@ A failed SQL Agent run can identify the last failed step from its retained histo
 - **Confirmed cancellation**: Background telemetry owns each TDS connection until completion or confirmed cancellation; if driver cancellation remains uncertain, the workspace fences further background polls rather than leaking orphaned sessions.
 - **Azure SQL pressure admission**: Heavy background recipes verify database CPU, instance CPU, worker %, data I/O and log-write pressure before running and abort immediately when pressure is elevated.
 - **Operational scope**: Transaction log occupancy (`log_reuse_wait_desc`), filegroup space, shared `tempdb` user/internal/version-store allocation, last recorded `DBCC CHECKDB` timestamp (`DATABASEPROPERTYEX`, never running `DBCC CHECKDB`), and identity/sequence exhaustion bounds keep their exact database vs instance scope. See the shared [evidence rules](coverage.md) and [collector source coverage](../collector.md).
+- **Damaged pages**: `damaged-pages` names the pages of this database that `msdb.dbo.suspect_pages` still lists as damaged: a page that couldn't be read, one with a wrong checksum, and one that was only partly written. A scan reads the newest ten pages by file and page number, and counts the others. Restored, repaired and deallocated pages are no finding. Azure SQL Database has no such list. The collector reads it only if a job for `mssql.suspect-pages` is set up.
+- **Free disk space**: Culprit doesn't read how much space a disk has left. A file that has to grow before it reaches its maximum can stop earlier, and the finding says so.
 
 ## Verification
 

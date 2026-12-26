@@ -57,7 +57,7 @@ async fn closing_an_undispatched_application_reader_checkpoints_and_settles_once
         crate::connect::COLLECTOR,
         scope.clone(),
     );
-    assert_eq!(reader.deadline, scope.deadline);
+    assert_eq!(reader.deadline(), scope.deadline);
     assert!(!reader.initialized);
     assert!(reader.client.is_none());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -115,7 +115,7 @@ async fn successful_reads_reuse_the_held_transport_and_shutdown_releases_it() {
 }
 
 #[tokio::test]
-async fn a_server_cancelled_statement_is_drained_but_never_replaced() {
+async fn a_statement_that_the_server_cancelled_is_drained_and_a_collector_never_replaces_its_connection() {
     let (client, driver, mut socket) = culprit_pgwire::wire_fixture::connected_peer().await;
     let mut reader = ReadSession::new(connector(), CollectionBudget::default());
     reader.client = Some(client);
@@ -169,6 +169,9 @@ async fn a_session_that_ended_keeps_saying_why() {
         };
         assert_eq!(class(&ended), Some(expected));
         assert_eq!(class(&profile.check_connection(None).unwrap_err()), Some(expected));
+        let read = NativeRead::stopped_read(&reader).unwrap();
+        assert_eq!(read.statement.unwrap().template_id, culprit_model::plan::digest(b"SELECT 1"));
+        assert_eq!(read.limit, None, "no time limit ended it");
         let shutdown = if answered { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed };
         assert_eq!(reader.close().await, shutdown);
         drop(socket);
@@ -178,7 +181,7 @@ async fn a_session_that_ended_keeps_saying_why() {
 
 async fn assert_no_replacement(reader: &mut ReadSession) {
     assert_eq!(reader.connection_generation(), None);
-    assert_eq!(CollectionStop::from_error(&reader.admit().unwrap_err()), CollectionStop::SourceChanged);
+    assert_eq!(refusal(reader), CollectionStop::SourceChanged);
     let next = reader.query("SELECT 2", 1).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&next), CollectionStop::SourceChanged);
     assert_eq!(reader.queries, 1);
@@ -186,11 +189,17 @@ async fn assert_no_replacement(reader: &mut ReadSession) {
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+fn application() -> ReadSession {
+    ReadSession::application(connector(), crate::connect::COLLECTOR, ApplicationReadScope::new())
+}
+
 #[tokio::test]
-async fn confirmed_local_interruption_never_reopens_a_telemetry_or_application_session() {
+async fn a_confirmed_stop_never_reopens_a_collector_or_profiled_session() {
+    let collector = || ReadSession::new(connector(), CollectionBudget::default());
     for mut reader in [
-        ReadSession::new(connector(), CollectionBudget::default()),
-        ReadSession::application(connector(), crate::connect::COLLECTOR, ApplicationReadScope::new()),
+        collector(),
+        collector().under_scope(ApplicationReadScope::new()),
+        application().with_profile(culprit_read::NativeProfileGuard::new(Arc::new(Approved))),
     ] {
         reader.connection_generation = 1;
         reader.queries = 1;
@@ -204,25 +213,156 @@ async fn confirmed_local_interruption_never_reopens_a_telemetry_or_application_s
     }
 }
 
+fn refusal(reader: &ReadSession) -> CollectionStop {
+    CollectionStop::from_error(&reader.admit().unwrap_err())
+}
+
+#[tokio::test]
+async fn an_application_session_reconnects_only_after_a_stop_and_with_time_for_a_login() {
+    let ended = |until: Duration| {
+        let mut reader = application();
+        reader.connection_generation = 1;
+        reader.application_scope = Some(ApplicationReadScope::until(Instant::now() + until));
+        reader
+    };
+    ended(CONNECT_TIMEOUT + Duration::from_secs(5)).admit().unwrap();
+    assert_eq!(refusal(&ended(CONNECT_TIMEOUT)), CollectionStop::TimedOut);
+
+    // The connection was lost between two statements. Nobody confirmed anything.
+    let (client, driver, socket) = culprit_pgwire::wire_fixture::connected_peer().await;
+    let mut reader = ended(CONNECT_TIMEOUT + Duration::from_secs(5));
+    reader.client = Some(client);
+    drop(socket);
+    let _ = driver.await;
+    assert!(!reader.connection_ended());
+    assert_eq!(refusal(&reader), CollectionStop::SourceChanged);
+
+    // A statement that may still run closes the source, also for a session that has never connected.
+    let reader = ended(CONNECT_TIMEOUT + Duration::from_secs(5));
+    reader.fence.mark_uncertain();
+    assert_eq!(refusal(&reader), CollectionStop::CancellationUnconfirmed);
+}
+
+/// The server answers the second statement on a session of its own, with the same setup, once the first has stopped.
+#[tokio::test]
+async fn an_application_session_goes_on_after_a_statement_that_ran_out_of_time() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let limits = SessionLimits { statement_timeout: Duration::from_millis(200), catalog_path: true };
+    for reply in [Reply::Refuse("57014"), Reply::MissFirstStop, Reply::RefuseStops] {
+        let confirmed = reply != Reply::RefuseStops;
+        let first = reply.clone();
+        let server = Server::start(move |sql| if sql.contains("slow") { first.clone() } else { Reply::Empty }).await;
+        let connector = crate::connect::loopback(server.port);
+        let mut reader = ReadSession::application(connector.clone(), limits, ApplicationReadScope::new());
+        let error = reader.query("slow", 1).await.unwrap_err();
+        let next = reader.query("next", 1).await;
+        let sent: Vec<_> = server.log().iter().map(|sent| sent.split_once(": ").unwrap().1.to_owned()).collect();
+        let sessions: Vec<_> = server.log().iter().map(|sent| sent.split(": ").next().unwrap().to_owned()).collect();
+        assert_eq!(sessions[..2], ["1", "1"]);
+        assert!(sent[0].starts_with("SET default_transaction_read_only = on") && sent[1].contains("slow"), "{sent:?}");
+        if confirmed {
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut, "{reply:?}");
+            assert!(next.unwrap().is_empty());
+            assert_eq!(reader.connection_generation(), Some(2));
+            assert_eq!(sent.len(), 4, "{sent:?}");
+            assert_eq!(sent[2], sent[0]);
+            assert!(sent[3].contains("next"), "{sent:?}");
+            // Each request to stop took a connection too.
+            assert!(sessions[2] == sessions[3] && sessions[2] != "1", "{sessions:?}");
+        } else {
+            assert_eq!(sent.len(), 2, "{sent:?}");
+            for error in [error, next.unwrap_err()] {
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+            }
+        }
+        let shutdown = if confirmed { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed };
+        assert_eq!(reader.close().await, shutdown);
+        assert_eq!(connector.source_shutdown(), shutdown);
+    }
+}
+
+/// A caller with a deadline of its own drops the read. Its statement was stopped, and only a session that may go on
+/// waits for the end of it.
+#[tokio::test]
+async fn a_read_that_its_caller_gave_up_doesnt_cost_the_next_one() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    for continues in [true, false] {
+        let answer = |sql: &str| if sql.contains("slow") { Reply::RunUntilStopped } else { Reply::Empty };
+        let server = Server::start(answer).await;
+        let mut reader = ReadSession::new(crate::connect::loopback(server.port), CollectionBudget::default());
+        reader.initialize().await.unwrap();
+        if continues {
+            reader = reader.continuing_after_a_stop();
+        }
+        let gave_up = tokio::time::timeout(Duration::from_millis(200), reader.query("slow", 1)).await;
+        assert!(gave_up.is_err());
+        let next = reader.query("next", 1).await;
+        if continues {
+            assert!(next.unwrap().is_empty());
+            assert_eq!(reader.connection_generation(), Some(2));
+            let work_mem = server.log().iter().filter(|sent| sent.contains("work_mem")).count();
+            assert_eq!(work_mem, 2, "both connections have the settings of a scan");
+        } else {
+            assert_eq!(CollectionStop::from_error(&next.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+        }
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// Nobody knows whether the first statement still runs. That must never look like an ordinary timeout, after which the
+/// caller may ask again.
+#[tokio::test]
+async fn a_read_that_its_caller_gave_up_and_that_may_still_run_lets_nothing_follow_it() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let server = Server::start(|sql| if sql.contains("slow") { Reply::RefuseStops } else { Reply::Empty }).await;
+    let connector = crate::connect::loopback(server.port);
+    let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default()).continuing_after_a_stop();
+    reader.initialize().await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(200), reader.query("slow", 1)).await.is_err());
+    for _ in 0..2 {
+        let next = reader.query("next", 1).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&next), CollectionStop::CancellationUnconfirmed);
+    }
+    assert!(server.log().iter().all(|sent| !sent.contains("next")), "{:?}", server.log());
+    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+    assert_eq!(connector.source_shutdown(), SourceShutdown::Unconfirmed);
+}
+
+#[tokio::test]
+async fn a_refused_login_isnt_tried_again_by_the_next_read() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let logins = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counted = logins.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            drop(socket);
+        }
+    });
+    let mut reader = ReadSession::application(
+        crate::connect::loopback(port),
+        crate::connect::COLLECTOR,
+        ApplicationReadScope::new(),
+    );
+    let first = reader.query("SELECT 1", 1).await.unwrap_err();
+    let tried = logins.load(Ordering::SeqCst);
+    assert!(tried > 0);
+    let second = reader.query("SELECT 2", 1).await.unwrap_err();
+    assert_eq!((second.code, second.message), (first.code, first.message));
+    assert_eq!(logins.load(Ordering::SeqCst), tried);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    server.abort();
+}
+
 /// A reader whose statement runs into its limit on a server that treats it like this.
 async fn stopped(
     reply: culprit_pgwire::scripted_server::Reply,
 ) -> (Vec<&'static str>, culprit_model::Error, SourceShutdown) {
     use culprit_pgwire::scripted_server::{Reply, Server};
     let server = Server::start(move |sql| if sql.contains("pg_sleep") { reply.clone() } else { Reply::Empty }).await;
-    let roster = crate::fixture::roster();
-    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-    let spec = ConnectionSpec {
-        engine: Some(engine_ids::POSTGRES),
-        host: "127.0.0.1".into(),
-        port: Some(server.port),
-        user: Some("monitor".into()),
-        options: [("sslmode".into(), "prefer".into())].into(),
-        ..Default::default()
-    };
-    let connector = Connector::new_in(&spec, owner, crate::policy::fixture(owner.id())).unwrap();
     let budget = CollectionBudget { statement_timeout_ms: 200, ..Default::default() };
-    let mut reader = ReadSession::new(connector, budget);
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
     let error = reader.execute("SELECT pg_sleep(60)", 1).await.unwrap_err();
     let shutdown = reader.close().await;
     // A request that comes late, or that nobody dropped, shows by now.

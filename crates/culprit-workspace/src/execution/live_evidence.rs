@@ -7,10 +7,25 @@ use culprit_model::{
     OwnerVisitor,
     engine_access::EngineAccess,
     error::{Error, Result},
+    error_detail::CollectionStop,
+    i18n::ReportText,
     identity::DatabaseIdentity,
-    t,
+    message, t,
 };
-use culprit_protocol::Session;
+use culprit_protocol::{
+    Session,
+    activity::{AnswerPart, MissingPart, MissingReason},
+};
+
+/// The question about the locks comes last, so a late answer costs only them. One sentence says so for every engine.
+pub(super) fn without_lock_details(mut notes: Vec<ReportText>, error: &Error) -> Vec<ReportText> {
+    if CollectionStop::from_error(error) == CollectionStop::TimedOut {
+        let late = MissingPart { part: AnswerPart::Locks, reason: MissingReason::NotInTime };
+        return culprit_checks::blocking::with_missing_parts(notes, &[late]);
+    }
+    notes.push(message!("engine.execution.no_lock_details", why = error.summary_message()).into());
+    notes
+}
 
 pub(super) fn require_session_owner(session: &Session, owner: EngineAccess) -> Result<()> {
     if let Some(target) = &session.action_target {

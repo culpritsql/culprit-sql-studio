@@ -1,0 +1,93 @@
+//! What a login needs before SQL Server answers a read, by the name that each platform has for it.
+//!
+//! On SQL Server and on Managed Instance only a right on the whole server shows who is connected and what runs. It
+//! covers the same right on each database. Azure SQL Database has a right on the database for that. What belongs to the
+//! whole server is there for a role on the server only: in an elastic pool, where databases share it, and on the
+//! smallest service levels. Microsoft's pages are stricter than the server for some views, so a login may see more.
+//!
+//! The names come from the documentation. SQL Server 2022 and 2025 refused single views for the right that stands here,
+//! but no whole read has run yet with a login that has exactly its declared right. On Managed Instance, on Azure SQL
+//! Database and in elastic pools nothing has been tried.
+use culprit_model::error::DeclaredRight;
+
+// Its tests go through the capture recipes.
+#[cfg(test)]
+mod tests;
+
+pub(crate) const SINCE_2022: &str = "SQL Server 2022+";
+pub(crate) const BEFORE_2022: &str = "SQL Server 2012-2019";
+pub(crate) const MANAGED_INSTANCE: &str = "Azure SQL Managed Instance";
+pub(crate) const AZURE: &str = "Azure SQL Database";
+pub(crate) const POOLED: &[&str] = &["Azure SQL elastic pool", "Basic", "S0", "S1"];
+
+/// The right to see the state of a server on each of these platforms, with what the read needs beside it.
+macro_rules! rights {
+    ($([$($platform:ident)+] $beside:literal),+) => { &[$($(rights!(@ $platform $beside)),+),+] };
+    (@ boxed_2022 $beside:literal) => {
+        DeclaredRight { right: concat!("VIEW SERVER PERFORMANCE STATE", $beside), on: &[SINCE_2022] }
+    };
+    (@ boxed_older $beside:literal) => {
+        DeclaredRight { right: concat!("VIEW SERVER STATE", $beside), on: &[BEFORE_2022] }
+    };
+    (@ older_or_managed $beside:literal) => {
+        DeclaredRight { right: concat!("VIEW SERVER STATE", $beside), on: &[BEFORE_2022, MANAGED_INSTANCE] }
+    };
+    (@ azure $beside:literal) => {
+        DeclaredRight { right: concat!("VIEW DATABASE STATE", $beside), on: &[AZURE] }
+    };
+    (@ pooled $beside:literal) => {
+        DeclaredRight { right: concat!("##MS_ServerStateReader##", $beside), on: POOLED }
+    };
+}
+
+/// What every login may read. Nobody can say what one lacks that the server refuses it.
+pub const OPEN: &[DeclaredRight] = &[];
+/// Objects and columns of the database. The catalog leaves out what the login may not see.
+pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW DEFINITION")];
+/// A login without this right isn't let into the database, whatever other rights it has.
+pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
+/// Sessions, requests and their locks, and what one database has used.
+pub const STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] "");
+/// Query Store with its hours, its statement texts and its plans.
+pub const QUERY_STORE: &[DeclaredRight] = STATE;
+/// Workers, tasks and the plan cache.
+pub const SERVER_STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure pooled] "");
+/// Objects and columns whose definition the login may see. Without that right the catalog leaves them out. Before a read
+/// of the catalog starts, it identifies the server and checks how busy it is, and the state views answer both.
+pub const STATE_AND_DEFINITION: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] " + VIEW DEFINITION");
+
+/// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database everywhere,
+/// but SQL Server 2019 and 2022 refuse that one, even for a page of the login's own database.
+pub const PAGE_OWNER: &[DeclaredRight] = &[
+    DeclaredRight { right: "VIEW SERVER PERFORMANCE STATE", on: &[SINCE_2022] },
+    DeclaredRight { right: "VIEW SERVER STATE", on: &[BEFORE_2022] },
+    DeclaredRight { right: "VIEW DATABASE STATE", on: &[MANAGED_INSTANCE, AZURE] },
+];
+
+/// A read of a server that Azure SQL Database doesn't have.
+pub const INSTANCE_STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed] "");
+pub const BOXED_STATE: &[DeclaredRight] = rights!([boxed_2022 boxed_older] "");
+pub const MANAGED_INSTANCE_STATE: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW SERVER STATE")];
+
+/// A read that only Azure SQL Database has.
+pub const AZURE_STATE: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW DATABASE STATE")];
+pub const AZURE_SERVER_STATE: &[DeclaredRight] = rights!([azure pooled] "");
+/// What an elastic pool has used, for all of its databases together.
+pub const POOL_STATE: &[DeclaredRight] = &[DeclaredRight::everywhere("##MS_ServerStateReader##")];
+
+pub const MEMORY_FAILURES: &[DeclaredRight] = &[
+    DeclaredRight { right: "VIEW SERVER PERFORMANCE STATE", on: &[MANAGED_INSTANCE] },
+    DeclaredRight { right: "VIEW DATABASE PERFORMANCE STATE", on: &[AZURE] },
+    DeclaredRight { right: "##MS_ServerPerformanceStateReader##", on: POOLED },
+];
+
+pub const SUSPECT_PAGES: &[DeclaredRight] = rights!([boxed_2022 boxed_older] " + SELECT ON msdb.dbo.suspect_pages");
+/// Azure SQL Database lists the backups of a database in a view of its own.
+pub const BACKUP_HISTORY: &[DeclaredRight] =
+    rights!([boxed_2022 older_or_managed] " + SELECT ON msdb.dbo.backupset", [azure] "");
+/// Azure SQL Database has no jobs of its own. The read says so for the one database that it has identified.
+pub const AGENT_JOBS: &[DeclaredRight] = rights!(
+    [boxed_2022 older_or_managed]
+        " + SELECT ON msdb.dbo.sysjobs + sysjobsteps + sysjobhistory + sysjobactivity + syssessions",
+    [azure] ""
+);

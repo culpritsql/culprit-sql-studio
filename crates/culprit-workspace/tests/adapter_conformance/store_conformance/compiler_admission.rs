@@ -45,10 +45,7 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
     assert_eq!(waiter.request.statement_identity, result.focus.statement_identity);
     assert_eq!(waiter.observed_at, result.observed_until);
     let gateways = observations.iter().skip(1).map(|row| row.compiler_gateway_facts().unwrap()).collect::<Vec<_>>();
-    assert_eq!(
-        gateways.iter().map(|gateway| gateway.identity).collect::<Vec<_>>(),
-        result.gateways.iter().collect::<Vec<_>>()
-    );
+    assert_eq!(gateways.len(), result.gateways as usize);
     assert_eq!(gateways[0].resource_pool_id, "2");
     assert_eq!(gateways[0].threshold_bytes, None);
     assert!(!gateways[0].required);
@@ -92,7 +89,7 @@ pub async fn a_missing_waiter_or_gateway_keeps_the_original_roster_and_an_explic
         };
         assert_eq!(snapshot.records, 3);
         assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Collected);
-        assert_eq!(result.gateways.len(), 2);
+        assert_eq!(result.gateways, 2);
         assert_eq!(result.membership, CompilationAdmissionMembership::Observed);
         let observations = decoded_observations(&capture);
         assert!(observations.iter().all(|&row| result.accepts_observation(row)));

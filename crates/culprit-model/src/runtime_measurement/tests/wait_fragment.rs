@@ -10,7 +10,7 @@ fn fragment() -> WaitMeasurement {
         },
         category: "3".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(9_007_199_254_740_993),
+        total: Some(MeasurementValue::count(9_007_199_254_740_993)),
         average: Some(1.25),
         minimum: Some(MeasurementValue::count(0)),
         maximum: Some(MeasurementValue::count(9_007_199_254_740_993)),

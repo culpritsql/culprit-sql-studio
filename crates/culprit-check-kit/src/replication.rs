@@ -1,7 +1,8 @@
 //! Portable state and field contributions for a qualified replication point.
 
-use culprit_model::i18n::Message;
-use culprit_model::i18n::ReportText;
+use crate::incident_limit::IncidentLimit;
+use culprit_model::i18n::{Message, MessageValue, ReportText};
+use culprit_protocol::replication_pressure::ReplicationMeasurement;
 use std::{collections::BTreeMap, fmt::Display};
 
 use culprit_model::{MeasurementScope, format, t};
@@ -165,7 +166,23 @@ pub enum ChannelMeasurement {
     LagSeconds(u64),
 }
 
+/// A number of an engine's replication that grows while a replica falls behind.
+pub trait OwnGauge: ReplicationMeasurement {
+    type Family;
+
+    /// In which captures the engine finds it.
+    fn incident_family(self) -> Self::Family;
+    /// How far behind is worth an incident.
+    fn incident_limit(self) -> IncidentLimit;
+    fn typed_value(self, value: u64) -> MessageValue;
+    /// Which of its numbers the row of a channel has. `None` if the row is another engine's.
+    fn of_channel(measurement: &ChannelMeasurement) -> Option<(Self, u64)>;
+}
+
 pub struct ChannelTrend {
     pub source: &'static str,
     pub project: fn(&ChannelObservation<'_>) -> Option<ChannelReading>,
 }
+
+/// The owner's rule for the state that one row of measurements shows. `None` if the row isn't one of its own.
+pub type SampleConditions = fn(&NativeSample<'_>) -> Option<Vec<ReplicationCondition>>;

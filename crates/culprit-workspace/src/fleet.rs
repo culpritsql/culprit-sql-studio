@@ -15,6 +15,7 @@ use culprit_native_collector::collector::{
 use culprit_protocol::{
     SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+    recipes::{Trigger, recipe_catalog_is_valid},
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -24,18 +25,15 @@ impl Workspace {
         Arc::new(DeclaredCaptures::new(self.shared_roster()))
     }
 
-    fn validate_fleet_source(&self, connection: &str, admission: &FleetSourceAdmission) -> Result<()> {
-        admission.window.check_start()?;
-        self.validate_target(connection)
-    }
-
-    /// Validate connection existence, roster admission, installed driver, and `(engine, auth)` compatibility
-    /// before resolving any background source credential profile.
+    /// Validate connection existence, roster admission, installed driver, its declared reads, and `(engine, auth)`
+    /// compatibility before resolving any background source credential profile.
     pub(crate) fn validate_target_route(&self, connection: &str) -> Result<crate::store::StoredConnection> {
         let stored = self.store.get_declared(connection)?;
         let engine = self.roster.require(&stored.engine)?;
         let connections = self.connections();
-        connections.registration_in(engine)?;
+        if !recipe_catalog_is_valid(connections.registration_in(engine)?.telemetry_recipes()) {
+            return Err(Error::invalid(culprit_model::t!("collector.source.invalid_reads")));
+        }
         connections.validate_supported_auth(engine, &stored.auth)?;
         Ok(stored)
     }
@@ -46,8 +44,14 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
         self.connections().route_revision(connection).map(Some)
     }
+    fn saved_connection(&self, connection: &str) -> Result<Option<String>> {
+        Ok(Some(self.store.get(connection)?.id))
+    }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
         self.connections().telemetry_recipes(connection)
+    }
+    fn asks(&self, connection: &str, trigger: Trigger, recipe: &str) -> Result<bool> {
+        Ok(self.connections().questions(connection)?.of(trigger).includes(recipe))
     }
     fn qualification_component(&self, connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         self.connections().qualification_component(connection)
@@ -84,18 +88,18 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
-        self.validate_fleet_source(connection, &admission).map_err(FleetMetadataFailure::not_started)?;
+        self.validate_target(connection).map_err(FleetMetadataFailure::not_started)?;
         self.discover_intervals_admitted(connection, request, &admission).await
     }
     async fn definitions(
         &self,
         connection: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        self.validate_fleet_source(connection, &admission).map_err(FleetMetadataFailure::not_started)?;
+        self.validate_target(connection).map_err(FleetMetadataFailure::not_started)?;
         self.read_definitions_admitted(connection, request, &admission).await
     }
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
@@ -104,15 +108,22 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
         self.ask_about_lost_read(observation_id).await
     }
+    async fn end_lost_read(
+        &self,
+        observation_id: &str,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> bool {
+        self.lost_read_ended_by_time(observation_id, sessions).await.unwrap_or(false)
+    }
     async fn capture(
         &self,
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
-        if let Err(error) = self.validate_fleet_source(connection, &admission) {
+        if let Err(error) = self.validate_target(connection) {
             return FleetCaptureOutcome {
                 result: Err(error),
                 diagnostic: None,

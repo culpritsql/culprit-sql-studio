@@ -72,7 +72,7 @@ async fn a_failed_sign_in_is_an_outage_that_names_its_reason_for_reads_and_write
     let written = transport.put("state.json", b"{}".to_vec(), WriteCondition::Absent).await.err().unwrap();
     for error in [read, written] {
         assert_eq!((SignIn::of(&error), error.message.as_str()), (Some(SignIn::Archive), "no token"));
-        assert_eq!(typed(error), DeliveryProblem::Transport);
+        assert_eq!(typed(error), DeliveryProblem::ArchiveSignIn);
     }
 }
 
@@ -212,7 +212,9 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
             } else {
                 transport.get("state.json").await.err().unwrap()
             };
-            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+            let refused = failure == HttpFailure::Authentication;
+            let problem = if refused { DeliveryProblem::ArchiveSignIn } else { DeliveryProblem::Transport };
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(problem)), "{status}");
             assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
             let rendered = format!("{error:?}");
             assert!(!rendered.contains("private-body") && !rendered.contains("127.0.0.1"));

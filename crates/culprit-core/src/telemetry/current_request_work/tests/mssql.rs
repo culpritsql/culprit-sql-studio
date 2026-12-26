@@ -44,7 +44,7 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut input = snapshot();
     input.profile = CurrentRequestWorkProfile::MssqlRequest;
-    input.source = crate::source_id::MSSQL_CURRENT_REQUEST_WORK.into();
+    input.source = culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into();
     input.context.target =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "sample", "owned.invalid", 1433, None)
             .into();

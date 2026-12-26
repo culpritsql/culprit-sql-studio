@@ -1,12 +1,14 @@
-use super::{NativeDetail, ReportSection, SectionSet, SharedDetail};
+use super::{EngineReport, NativeDetail, ReportSection, SectionSet, SharedDetail};
 use culprit_model::{LocalizedText, SectionProvenance, SourceId, SourceOutcome, SourceState, UtcInstant, message};
+use culprit_mssql::own_reports::MssqlReport;
 use serde_json::{Value, json};
 
+mod names;
 mod own_screens;
 
 fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {
     let source = SourceOutcome {
-        source: SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS).unwrap(),
+        source: SourceId::parse(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).unwrap(),
         state,
         reason: Some(reason),
     };
@@ -39,7 +41,12 @@ fn tasks() -> ReportSection {
         owner.grammar(),
     )
     .unwrap();
-    NativeDetail::TaskSpace(Box::new(tasks)).bind(origin()).unwrap()
+    EngineReport::from(MssqlReport::TaskSpace(Box::new(tasks))).bind(origin()).unwrap()
+}
+
+/// The title inside the saved report. It has to be there, or a test that forges it would forge nothing.
+fn report_title(saved: &mut Value) -> &mut Value {
+    saved.pointer_mut("/detail/report/body/title").expect("the report of tasks has a title")
 }
 
 #[test]
@@ -47,7 +54,7 @@ fn a_current_native_detail_requires_its_own_engine_when_bound_and_reopened() {
     let report = tasks();
     let mut saved = serde_json::to_value(&report).unwrap();
     reload(saved.clone()).unwrap();
-    let ReportSection::Native { detail, .. } = report else { panic!() };
+    let ReportSection::Engine { detail, .. } = report else { panic!() };
     let other = SectionProvenance { engine: culprit_portable_roster::engine_ids::MYSQL, ..origin() };
     assert!(detail.bind(other.clone()).is_err());
     saved["header"]["provenance"] = json!(other);
@@ -62,7 +69,7 @@ fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
     let mut saved = serde_json::to_value(report).unwrap();
     let restored = reload(saved.clone()).unwrap();
     assert_eq!(restored.iter().next().unwrap().header().title.source(), Some(&title));
-    saved["detail"]["body"]["title"] = json!("foreign title");
+    *report_title(&mut saved) = json!("foreign title");
     assert!(reload(saved).is_err());
 }
 
@@ -71,7 +78,7 @@ fn a_foreign_registered_title_cannot_replace_both_the_body_and_header() {
     let mut wire = serde_json::to_value(tasks()).unwrap();
     let foreign = message!("view.counter_ratios.title");
     wire["header"]["title"] = serde_json::to_value(LocalizedText::new(foreign.clone())).unwrap();
-    wire["detail"]["body"]["title"] = json!(foreign.render());
+    *report_title(&mut wire) = json!(foreign.render());
     assert!(reload(wire).is_err());
 }
 
@@ -80,7 +87,7 @@ fn a_display_only_title_cannot_silently_change_the_declared_subject() {
     let mut wire = serde_json::to_value(tasks()).unwrap();
     let forged = "unverified-title";
     wire["header"]["title"] = json!({"text": forged});
-    wire["detail"]["body"]["title"] = json!(forged);
+    *report_title(&mut wire) = json!(forged);
     assert!(reload(wire).is_err());
 }
 

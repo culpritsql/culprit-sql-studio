@@ -70,7 +70,7 @@ fn exact_native_statistics_and_original_positions_are_informational_without_prin
     assert!(text.contains(&t!("evidence.cli.source_partial")));
     assert!(!text.contains("PRIVATE-CAPTURE-NOT-HUMAN-OUTPUT"));
     assert!(!text.contains("PRIVATE-OUTBOX-NOT-HUMAN-OUTPUT"));
-    assert!(!text.contains(&report.runtime_read.as_ref().unwrap().manifest_sha256));
+    assert!(!text.contains(report.runtime_read.as_ref().unwrap().manifest_sha256.as_str()));
 }
 
 #[test]

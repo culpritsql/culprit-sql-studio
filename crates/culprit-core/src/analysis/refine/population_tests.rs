@@ -26,14 +26,15 @@ fn snapshot() -> Snapshot {
     let identity = NativeIdentity::new("7");
     workload.population = Some(identity.clone());
     workload.population_catalog = Some(RuntimePopulationCatalog {
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         membership: RuntimePopulationMembership::NativeCatalog,
         partitioned: true,
         requires_selection: false,
         populations: vec![RuntimePopulation { identity, label: Message::from("7") }],
     });
     snapshot.sources = vec![SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::QUERY_STORE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_STORE.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     }];

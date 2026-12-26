@@ -1,12 +1,13 @@
 //! A historical analysis can report the workload it actually recovered. Its source list
 //! and missing capabilities never claim a current server read or current server metadata.
 use culprit_model::{
-    Capability, CollectorNote, MissingCapability, Result, ServerInfo, Source, SourceId, SourceOutcome, SourceState,
+    Capability, CollectorNote, EngineId, LocalizedText, MissingCapability, Result, ServerInfo, SourceId, SourceOutcome,
+    SourceState,
     coverage::sources::{QUERY_WAITS, WORKLOAD},
-    identity::DatabaseIdentity,
     message,
     workload::Workload,
 };
+use culprit_protocol::{saved_scan::OnlyLive, scan_sources::ScanSources};
 
 pub struct RetainedCoverage {
     pub server: ServerInfo,
@@ -26,6 +27,16 @@ impl RetainedCoverage {
         } else {
             sources.push(outcome);
         }
+    }
+
+    /// What was said about a source by this capture or by one beside it. The others only have the placeholder that every
+    /// historical analysis starts with.
+    pub fn read(sources: &[SourceOutcome]) -> impl Iterator<Item = &SourceId> {
+        let waits = |outcome: &&SourceOutcome| {
+            outcome.state == SourceState::Unavailable
+                && outcome.reason.as_ref().is_some_and(|reason| reason.message() == not_captured())
+        };
+        sources.iter().filter(move |outcome| !waits(outcome)).map(|outcome| &outcome.source)
     }
 
     /// A role limitation remains visible even when the original settings are available for display.
@@ -51,18 +62,26 @@ impl RetainedCoverage {
     }
 
     pub fn record_posture(sources: &mut Vec<SourceOutcome>) -> Result<()> {
-        record_measurement(sources, culprit_model::posture::POSTURE_SOURCE, false)
+        record_measurement(sources, culprit_model::posture::POSTURE_SOURCE, None)
     }
 
+    /// Why a part of the measurements is missing. `known` is what the engine itself says about it.
+    pub fn gap(partial: bool, known: Option<LocalizedText>) -> Option<LocalizedText> {
+        partial.then(|| known.unwrap_or_else(|| message!("engine.collected_analysis.partial_workload").into()))
+    }
+
+    /// `name` is the name of the database, or of the server when the capture is about all of it. What the checks require
+    /// has a reason if no capture ever brings it.
     pub fn for_analysis<P, C, V, W>(
-        database: &DatabaseIdentity,
+        engine: EngineId,
+        name: &str,
         workload: Option<&Workload<P, C, V, W>>,
-        partial: bool,
+        gap: Option<LocalizedText>,
         placeholders: &[&str],
-        retained_plans: Option<Source>,
-        required: impl IntoIterator<Item = Capability>,
+        declared: &ScanSources,
+        required: impl IntoIterator<Item = (Capability, Option<OnlyLive>)>,
     ) -> Result<Self> {
-        let missing = message!("engine.collected_analysis.not_captured");
+        let missing = not_captured();
         let mut sources = placeholders
             .iter()
             .map(|id| {
@@ -75,23 +94,23 @@ impl RetainedCoverage {
             .collect::<Result<Vec<_>>>()?;
         let mut capabilities = Vec::new();
         if let Some(workload) = workload {
-            record_measurement(&mut sources, WORKLOAD, partial)?;
+            // The rows of the history came with the capture, whatever else it lacks.
+            let has_plans = workload.queries.iter().any(|query| query.plan.is_some());
+            capabilities.extend(declared.history_delivers(has_plans));
+            record_measurement(&mut sources, WORKLOAD, gap)?;
             if workload.queries.iter().any(|query| query.waits_coverage.is_some()) {
                 let complete = workload.queries.iter().all(|query| {
                     query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
                 });
-                record_measurement(&mut sources, QUERY_WAITS, !complete)?;
+                record_measurement(&mut sources, QUERY_WAITS, Self::gap(!complete, None))?;
             }
-            if workload.queries.iter().any(|query| query.plan.is_some()) {
-                capabilities.push(Capability::QueryPlans);
-                if let Some(source) = retained_plans {
-                    record_measurement(&mut sources, source.name, true)?;
-                }
+            if let Some(source) = declared.retained_plans.as_ref().filter(|_| has_plans) {
+                record_measurement(&mut sources, source.name, Self::gap(true, None))?;
             }
         }
         let server = ServerInfo {
-            engine: database.engine.clone(),
-            database: database.database.clone(),
+            engine,
+            database: name.to_owned(),
             product: String::new(),
             version: String::new(),
             edition: None,
@@ -102,8 +121,10 @@ impl RetainedCoverage {
             read_only_session: false,
             missing: required
                 .into_iter()
-                .filter(|capability| !capabilities.contains(capability))
-                .map(|capability| MissingCapability::new(capability, missing.clone()))
+                .filter(|(capability, _)| !capabilities.contains(capability))
+                .map(|(capability, reason)| {
+                    MissingCapability::new(capability, reason.map_or_else(|| missing.clone(), OnlyLive::message))
+                })
                 .collect(),
             capabilities,
         };
@@ -111,9 +132,12 @@ impl RetainedCoverage {
     }
 }
 
-fn record_measurement(sources: &mut Vec<SourceOutcome>, id: &str, partial: bool) -> Result<()> {
-    let state = if partial { SourceState::Partial } else { SourceState::Collected };
-    let reason = partial.then(|| message!("engine.collected_analysis.partial_workload").into());
+fn not_captured() -> culprit_model::i18n::Message {
+    message!("engine.collected_analysis.not_captured")
+}
+
+fn record_measurement(sources: &mut Vec<SourceOutcome>, id: &str, reason: Option<LocalizedText>) -> Result<()> {
+    let state = if reason.is_some() { SourceState::Partial } else { SourceState::Collected };
     RetainedCoverage::record(sources, SourceOutcome { source: SourceId::parse(id)?, state, reason });
     Ok(())
 }

@@ -23,7 +23,7 @@ const REPLAY_DATABASE: &str = "demo";
 struct Reader {
     reads: Arc<AtomicUsize>,
     response: Result<LiveState>,
-    locks: Vec<culprit_core::LockWait>,
+    locks: Result<Vec<culprit_core::LockWait>>,
 }
 
 #[async_trait]
@@ -41,7 +41,7 @@ impl ProviderReads for Reader {
         Err(Error::invalid("a live refresh must not scan"))
     }
     async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
-        Ok(self.locks.clone())
+        self.locks.clone()
     }
 }
 
@@ -109,13 +109,13 @@ impl Drop for Fixture {
 }
 
 fn fixture(tag: &str, response: Result<LiveState>) -> Fixture {
-    fixture_in(tag, response, Vec::new(), culprit_portable_roster::builtin_roster())
+    fixture_in(tag, response, Ok(Vec::new()), culprit_portable_roster::builtin_roster())
 }
 
 fn fixture_in(
     tag: &str,
     response: Result<LiveState>,
-    locks: Vec<culprit_core::LockWait>,
+    locks: Result<Vec<culprit_core::LockWait>>,
     roster: culprit_model::Roster,
 ) -> Fixture {
     let home = std::env::temp_dir().join(format!("culprit-dashboard-{tag}-{}", std::process::id()));
@@ -221,7 +221,7 @@ async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_roste
         ("full", culprit_portable_roster::builtin_roster()),
         ("narrow", culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
     ] {
-        let f = fixture_in(tag, Ok(with_nested_target(engine_ids::MSSQL)), Vec::new(), roster);
+        let f = fixture_in(tag, Ok(with_nested_target(engine_ids::MSSQL)), Ok(Vec::new()), roster);
         let (before, binding) =
             f.ws.execution()
                 .select_dashboard("replayed", culprit_workspace::ReportTarget::Exact(CHOSEN_REPORT))
@@ -235,6 +235,25 @@ async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_roste
         for tile in before.tiles.iter().filter(|tile| tile.key != TileKey::Now) {
             assert_eq!(reply.dashboard.tile(tile.key), Some(tile));
         }
+    }
+}
+
+#[tokio::test]
+async fn a_view_keeps_its_sessions_and_who_blocks_whom_if_nobody_can_name_the_locks() {
+    let late = "Culprit's question about the locks of these sessions ran out of time.";
+    let refused = "Lock details were unavailable: Permission denied";
+    for (tag, error, says) in [
+        ("late-locks", culprit_protocol::CollectionStop::TimedOut.error(), late),
+        ("refused-locks", Error::new(ErrorCode::PermissionDenied, "the server's own words"), refused),
+    ] {
+        let mut live = recorded();
+        (live.blocking, live.notes) = (None, Vec::new());
+        let sessions = live.sessions.len();
+        let f = fixture_in(tag, Ok(live), Err(error), culprit_portable_roster::builtin_roster());
+        let seen = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap().into_live();
+        assert_eq!(seen.sessions.len(), sessions);
+        assert!(!seen.blocking.as_ref().unwrap().chains.is_empty());
+        assert_eq!(seen.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), [says]);
     }
 }
 
@@ -254,7 +273,7 @@ async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
         )))),
         ..Default::default()
     };
-    let f = fixture_in("fallback-lock", Ok(live), vec![lock], culprit_portable_roster::builtin_roster());
+    let f = fixture_in("fallback-lock", Ok(live), Ok(vec![lock]), culprit_portable_roster::builtin_roster());
     let error = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));

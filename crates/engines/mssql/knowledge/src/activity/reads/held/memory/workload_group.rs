@@ -15,7 +15,7 @@ const KEYS: &[&str] = &["group_id", "pool_id"];
 pub struct Field {
     pub name: &'static str,
     /// Returns whether the server had a value.
-    read: fn(&mut MssqlWorkloadGroupTempdbObservation, &NativeRow, &str) -> Result<bool>,
+    read: fn(&mut MssqlWorkloadGroupTempdbObservation, &NativeRow, &str) -> Result<bool, RowError>,
 }
 
 pub const FIELDS: &[Field] = &[
@@ -122,7 +122,7 @@ impl Layout {
         counters.chain(limits).collect::<Vec<_>>().join(",")
     }
 
-    pub fn decode(&self, row: &NativeRow, grant: &mut NativeExecutionGrant) -> Result<()> {
+    pub fn decode(&self, row: &NativeRow, grant: &mut NativeExecutionGrant) -> Result<(), RowError> {
         if !self.available {
             return Ok(());
         }
@@ -150,7 +150,7 @@ impl Layout {
             (None, None) if !has_value => return Ok(()),
             (Some(group), Some(pool)) if group == "0" || pool == "0" => return Ok(()),
             (Some(_), Some(_)) if observation.is_valid() && observation.matches_grant(grant) => {}
-            _ => return Err(invalid_data()),
+            _ => return Err(invalid_data().into()),
         }
         if self.stored_limits {
             observation.stored_limits = stored_limits(row, grant, &observation)?;
@@ -164,7 +164,7 @@ fn stored_limits(
     row: &NativeRow,
     grant: &mut NativeExecutionGrant,
     group: &MssqlWorkloadGroupTempdbObservation,
-) -> Result<Option<MssqlStoredTempdbDataLimits>> {
+) -> Result<Option<MssqlStoredTempdbDataLimits>, RowError> {
     let group_id = optional_counter(row, &limit_alias("group_id"))?;
     let pool_id = optional_counter(row, &limit_alias("pool_id"))?;
     let fixed = crate::row::optional_nonnegative_number(row, &limit_alias(LIMITS[0]))?.map(|value| value.to_string());
@@ -180,7 +180,7 @@ fn stored_limits(
         {
             Ok(Some(limits))
         }
-        _ => Err(invalid_data()),
+        _ => Err(invalid_data().into()),
     }
 }
 

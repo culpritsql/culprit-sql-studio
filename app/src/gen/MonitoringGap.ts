@@ -2,6 +2,11 @@
 import type { MonitoringGapReason } from "./MonitoringGapReason";
 
 /**
- * Configured logical labels only. Native proof, identifiers, SQL and credentials never enter enrollment output.
+ * Configured names, and why a connection can't be used. Native proof, SQL and credentials never enter enrollment
+ * output.
  */
-export type MonitoringGap = { target: string, recipe_id: string | null, reason: MonitoringGapReason, };
+export type MonitoringGap = { target: string, recipe_id: string | null, reason: MonitoringGapReason, 
+/**
+ * What is wrong with the saved connection, or why the server refuses this read.
+ */
+cause?: string, };

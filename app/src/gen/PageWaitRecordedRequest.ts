@@ -2,8 +2,13 @@
 import type { ActivityClient } from "./ActivityClient";
 import type { ActivityKey } from "./ActivityKey";
 import type { DefinitionPayload } from "./DefinitionPayload";
+import type { RequestCode } from "./RequestCode";
 
 /**
  * Earlier authenticated request context. Its clock describes Activity, not the later task wait.
  */
-export type PageWaitRecordedRequest<EvidenceRef> = { original: EvidenceRef, observed_at: string, request: ActivityKey, sql: DefinitionPayload, client: ActivityClient | null, };
+export type PageWaitRecordedRequest<EvidenceRef> = { original: EvidenceRef, observed_at: string, request: ActivityKey, sql: DefinitionPayload, 
+/**
+ * What the request ran, if the server named no current statement.
+ */
+code: RequestCode | null, client: ActivityClient | null, };

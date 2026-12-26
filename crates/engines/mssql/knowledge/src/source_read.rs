@@ -1,19 +1,30 @@
 //! SQL Server source-question declaration and shared worker authority.
-use culprit_model::{i18n::Message, message};
-use culprit_protocol::source_read::{
-    ReadAuthority, ReadPolicy, ReadSource, SharedReadAuthority, SnapshotQuestion, SnapshotRows,
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
 };
+use culprit_protocol::{
+    DatasetFields,
+    own_datasets::OwnQuestions,
+    source_read::{
+        QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SharedReadAuthority, SnapshotQuestion, SnapshotRows,
+    },
+};
+mod answers;
 pub mod current_work;
 pub mod execution_profile;
+pub mod log_rate;
 pub mod logical;
 mod operational;
 pub mod output_grant;
 pub mod prerequisite;
 pub mod query_compilation;
+pub mod recent_compilations;
 pub mod relational_input;
+pub mod statement_definitions;
 pub mod temporary;
 pub mod workers;
-use crate::dataset::MssqlDataset;
+use crate::{dataset::MssqlDataset, facts::MssqlFact};
 use culprit_model::{
     EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error,
     waits::{WaitClass, WaitMechanism},
@@ -22,24 +33,37 @@ use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, Sour
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+culprit_protocol::about_one_request!(
+    log_rate::LogRateAnswer,
+    output_grant::OutputGrantRetentionAnswer,
+    query_compilation::QueryCompilationAnswer,
+    recent_compilations::RecentCompilationsAnswer,
+    relational_input::RelationalInputAnswer,
+    statement_definitions::StatementDefinitionsAnswer,
+    temporary::TemporaryResourceAnswer,
+    workers::WorkerStarvationAnswer,
+);
+
 pub const WORKER_QUEUE_SOURCE: &str = crate::read_sources::activity::WORKER_QUEUE.id;
 
+pub use answers::MssqlAnswer;
 pub use culprit_mssql_portable::capture::MssqlQuestion;
 
-#[derive(Clone, Copy)]
-pub enum QuestionDataset {
-    Native(MssqlDataset),
-    RetainedPlans,
+/// The poll that found an incident doesn't always know the role of its database. After a failover the same server and
+/// process can still be there, so an answer has to say that it may be about the other role.
+fn unknown_role(original: &NativeReadContext, answer: &NativeReadContext) -> Option<Message> {
+    let writable = answer.database_writable.filter(|_| original.database_writable.is_none())?;
+    Some(message!("view.unanswered.role_before", writable = MessageValue::keyword(if writable { "yes" } else { "no" })))
 }
 
-pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDataset> {
+pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFields<MssqlDataset>> {
     match question {
         MssqlQuestion::CompilationHistory => SnapshotQuestion {
-            dataset: QuestionDataset::Native(MssqlDataset::QueryCompilation),
+            dataset: DatasetFields::Native(MssqlDataset::QueryCompilation),
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 0,
-                authority: ReadAuthority::Logical,
+                authority: ReadAuthority::Local,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
@@ -47,11 +71,11 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             },
         },
         MssqlQuestion::HyperscaleLogComponents => SnapshotQuestion {
-            dataset: QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents),
+            dataset: DatasetFields::Native(MssqlDataset::HyperscaleLogComponents),
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 1,
-                authority: ReadAuthority::Logical,
+                authority: ReadAuthority::Local,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
@@ -59,7 +83,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             },
         },
         MssqlQuestion::TemporarySpaceContributors => SnapshotQuestion {
-            dataset: QuestionDataset::Native(MssqlDataset::TaskSpace),
+            dataset: DatasetFields::Native(MssqlDataset::TaskSpace),
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 2,
@@ -67,11 +91,11 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.tempdb_question.question")),
-                missing_right: None,
+                missing_right: Some(|| message!("view.tempdb_question.missing_right")),
             },
         },
         MssqlQuestion::WorkerStarvation => SnapshotQuestion {
-            dataset: QuestionDataset::Native(MssqlDataset::WorkerStarvation),
+            dataset: DatasetFields::Native(MssqlDataset::WorkerStarvation),
             rows: SnapshotRows::Restricted,
             policy: ReadPolicy {
                 order: 5,
@@ -83,7 +107,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
             },
         },
         MssqlQuestion::RelationalInputContext => SnapshotQuestion {
-            dataset: QuestionDataset::RetainedPlans,
+            dataset: DatasetFields::RetainedPlans,
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 6,
@@ -91,11 +115,11 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: Some(|| message!("view.relational_input_question.question")),
-                missing_right: None,
+                missing_right: Some(|| message!("view.relational_input_question.missing_right")),
             },
         },
         MssqlQuestion::CurrentExecutionProfile => SnapshotQuestion {
-            dataset: QuestionDataset::Native(MssqlDataset::CurrentExecutionProfile),
+            dataset: DatasetFields::Native(MssqlDataset::CurrentExecutionProfile),
             rows: SnapshotRows::Restricted,
             policy: ReadPolicy {
                 order: 7,
@@ -103,11 +127,11 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 source: ReadSource::Fixed(crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.execution_profile.question")),
-                missing_right: None,
+                missing_right: Some(|| message!("view.execution_profile.missing_right")),
             },
         },
         MssqlQuestion::OutputGrantRetention => SnapshotQuestion {
-            dataset: QuestionDataset::Native(MssqlDataset::CurrentRequestMemory),
+            dataset: DatasetFields::Native(MssqlDataset::CurrentRequestMemory),
             rows: SnapshotRows::Restricted,
             policy: ReadPolicy {
                 order: 8,
@@ -118,27 +142,44 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 missing_right: None,
             },
         },
+        MssqlQuestion::StatementDefinitions => SnapshotQuestion {
+            dataset: DatasetFields::Native(MssqlDataset::CachedDefinitions),
+            rows: SnapshotRows::Unscoped,
+            policy: ReadPolicy {
+                order: 10,
+                authority: ReadAuthority::Local,
+                source: ReadSource::Selected(statement_definitions::STATEMENT_DEFINITIONS_SOURCE),
+                // The cache keeps a statement longer than its session.
+                needs_live_episode: false,
+                prompt: None,
+                missing_right: Some(|| message!("view.statement_definitions_question.missing_right")),
+            },
+        },
     }
-}
-
-pub fn history_reuse(question: MssqlQuestion) -> Option<(Message, [Message; 2])> {
-    (question == MssqlQuestion::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
 }
 
 /// Only these observations nominate a waiting follow-up before a read has been enrolled.
 pub fn from_observed_wait(class: WaitClass, mechanism: Option<WaitMechanism>) -> Option<MssqlQuestion> {
     match (class, mechanism) {
-        (WaitClass::Workers, None) => Some(MssqlQuestion::WorkerStarvation),
         (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)) => Some(MssqlQuestion::OutputGrantRetention),
         _ => None,
     }
 }
 
-/// A transient read may also capture the same inputs as its retained sibling.
-pub fn admit_before(question: MssqlQuestion) -> Option<MssqlQuestion> {
-    match question {
-        MssqlQuestion::CurrentExecutionProfile => Some(MssqlQuestion::RelationalInputContext),
-        _ => None,
+impl<Request, Source, Row> OwnQuestions for MssqlFact<Request, Source, Row> {
+    const QUESTIONS: &'static [MssqlQuestion] = MssqlQuestion::ALL;
+
+    fn definition(question: MssqlQuestion) -> QuestionDefinition<DatasetFields<MssqlDataset>> {
+        QuestionDefinition::Snapshot(definition(question))
+    }
+
+    /// A transient read may also capture the same inputs as its retained sibling.
+    fn admit_before(question: MssqlQuestion) -> Option<MssqlQuestion> {
+        (question == MssqlQuestion::CurrentExecutionProfile).then_some(MssqlQuestion::RelationalInputContext)
+    }
+
+    fn history_reuse(question: MssqlQuestion) -> Option<(Message, [Message; 2])> {
+        (question == MssqlQuestion::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
     }
 }
 
@@ -160,7 +201,8 @@ impl SharedResourceReadScope {
 
 impl SharedReadAuthority for SharedResourceReadScope {
     fn accepts_target(target: &SharedResourceIdentity) -> bool {
-        target.engine == crate::ID && matches!(target.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+        target.engine == crate::ID
+            && matches!(target.kind, SharedResourceKind::Instance | SharedResourceKind::Node | SharedResourceKind::Pool)
     }
 
     fn from_context(context: &NativeReadContext) -> Result<Self> {
@@ -196,9 +238,11 @@ mod tests {
     use super::*;
     use crate::authority::fixture;
 
+    type Facts = MssqlFact<(), (), ()>;
+
     #[test]
     fn only_a_reused_execution_profile_speaks_of_a_reused_profile() {
-        let speaks = |question: &&MssqlQuestion| history_reuse(**question).is_some();
+        let speaks = |question: &&MssqlQuestion| Facts::history_reuse(**question).is_some();
         assert_eq!(
             MssqlQuestion::ALL.iter().filter(speaks).collect::<Vec<_>>(),
             [&MssqlQuestion::CurrentExecutionProfile]
@@ -228,6 +272,38 @@ mod tests {
         assert!(SharedResourceReadScope::from_context(&original).is_err());
     }
 
+    /// What was asked without the role of the original is also accepted without it, and says so.
+    #[test]
+    fn an_answer_to_a_poll_that_didnt_know_the_role_says_what_isnt_known() {
+        use crate::{read_sources::query_store::QUERY_COMPILATION, test_support::database_followup::receipts};
+        use culprit_model::{SourceState::Partial, error::Result};
+        use culprit_protocol::{LocalResourceReadScope, source_read::SnapshotReceipts};
+        type Words = fn(SnapshotReceipts) -> Result<Vec<Message>>;
+        let compiles: Words = |read| {
+            let answer = recent_compilations::RecentCompilationsAnswer::from_compilations(read, [])?;
+            Ok(answer.incident_history_words().collect())
+        };
+        let log_rate: Words = |read| {
+            let answer = log_rate::LogRateAnswer::from_components(read, [])?;
+            Ok(answer.incident_history_words().collect())
+        };
+        let sources = [QUERY_COMPILATION.id, crate::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id];
+        for (source, answered) in sources.into_iter().zip([compiles, log_rate]) {
+            for (role, asked, said) in
+                [(None, true, Some(true)), (Some(true), true, Some(false)), (Some(false), false, None)]
+            {
+                let mut read = receipts(source, Partial);
+                read.basis_context.database_writable = role;
+                let now = LocalResourceReadScope::from_context(&read.result_context).unwrap();
+                assert_eq!(now.matches_original_context(&read.basis_context), asked, "{source} {role:?}");
+                let words = answered(read).ok();
+                let is_named =
+                    |words: Vec<Message>| words.iter().any(|word| word.render().contains("didn't record this"));
+                assert_eq!(words.map(is_named), said, "{source} {role:?}");
+            }
+        }
+    }
+
     #[test]
     fn empty_worker_coverage_still_requires_the_registered_worker_queue() {
         let (context, _) = fixture::local();
@@ -235,7 +311,7 @@ mod tests {
         let empty = |source: &str| culprit_model::StateSourceCoverage::observed(source.into(), 0, false);
         let snapshot = worker.single_source(&context, empty(WORKER_QUEUE_SOURCE)).unwrap();
         assert_eq!(snapshot.records, 0);
-        assert!(matches!(snapshot.dataset, QuestionDataset::Native(MssqlDataset::WorkerStarvation)));
+        assert!(matches!(snapshot.dataset, DatasetFields::Native(MssqlDataset::WorkerStarvation)));
         assert!(worker.single_source(&context, empty(crate::read_sources::activity::TASK_SPACE.id)).is_err());
     }
 
@@ -243,28 +319,23 @@ mod tests {
     fn worker_question_and_log_component_question_keep_distinct_native_populations() {
         let worker = definition(MssqlQuestion::WorkerStarvation);
         assert!(matches!(worker.policy.authority, ReadAuthority::LocalOrShared));
-        assert!(matches!(worker.dataset, QuestionDataset::Native(MssqlDataset::WorkerStarvation)));
+        assert!(matches!(worker.dataset, DatasetFields::Native(MssqlDataset::WorkerStarvation)));
         assert_eq!(worker.policy.source, ReadSource::Selected(WORKER_QUEUE_SOURCE));
         assert!(worker.policy.needs_live_episode);
         assert_eq!(worker.rows, SnapshotRows::Restricted);
 
         let components = definition(MssqlQuestion::HyperscaleLogComponents);
-        assert!(matches!(components.policy.authority, ReadAuthority::Logical));
-        assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
+        assert!(matches!(components.policy.authority, ReadAuthority::Local));
+        assert!(matches!(components.dataset, DatasetFields::Native(MssqlDataset::HyperscaleLogComponents)));
         assert!(!components.policy.needs_live_episode);
         assert_eq!(components.rows, SnapshotRows::Unscoped);
     }
 
     #[test]
-    fn observed_queue_and_result_transfer_nominate_only_their_own_live_reads() {
-        for (class, mechanism, expected) in [
-            (WaitClass::Workers, None, MssqlQuestion::WorkerStarvation),
-            (WaitClass::Network, Some(WaitMechanism::ClientResultOutput), MssqlQuestion::OutputGrantRetention),
-        ] {
-            let question = from_observed_wait(class, mechanism).unwrap();
-            assert_eq!(question, expected);
-            assert!(definition(question).policy.needs_live_episode);
-        }
+    fn an_observed_result_transfer_nominates_only_its_own_live_read() {
+        let question = from_observed_wait(WaitClass::Network, Some(WaitMechanism::ClientResultOutput)).unwrap();
+        assert_eq!(question, MssqlQuestion::OutputGrantRetention);
+        assert!(definition(question).policy.needs_live_episode);
         assert_eq!(from_observed_wait(WaitClass::Network, None), None);
         assert_eq!(from_observed_wait(WaitClass::Memory, None), None);
     }
@@ -273,7 +344,7 @@ mod tests {
     fn only_the_current_profile_has_precedence_over_the_retained_input_read() {
         for &question in MssqlQuestion::ALL {
             assert_eq!(
-                admit_before(question),
+                Facts::admit_before(question),
                 (question == MssqlQuestion::CurrentExecutionProfile).then_some(MssqlQuestion::RelationalInputContext)
             );
         }

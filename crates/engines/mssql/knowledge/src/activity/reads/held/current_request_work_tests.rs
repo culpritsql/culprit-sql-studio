@@ -1,16 +1,17 @@
 use super::current_request_work_fixture::{
-    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, cache, io, native_origin, point, replies,
+    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, cache, io, native_origin, point, replies, without_finished_run,
 };
 use super::*;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata};
+use crate::request_work::MssqlCurrentPlanUnavailable;
 use crate::request_work::original::{
     MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead,
 };
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadResult;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_model::{Counter, SourceState};
+use culprit_model::{Counter, SourceState, workload::StatementOrigin};
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::request_work::NativeRequestOrigin;
 use std::sync::atomic::Ordering;
@@ -184,6 +185,51 @@ async fn independent_cache_change_or_successful_unavailability_preserves_request
         );
     }
 }
+/// An ALTER TABLE holds back the plans that use the table, also while it still waits. An ALTER PROCEDURE holds back the
+/// text as well.
+#[tokio::test]
+async fn an_open_change_costs_only_the_text_or_the_plan_that_it_holds_back() {
+    let origin = native_origin().await;
+    for (flag, text_stays) in [("plan_changing", true), ("statement_changing", false)] {
+        let mut native = replies();
+        for index in [4, 5] {
+            let Ok(rows) = &mut native[index] else { panic!() };
+            rows[0] = replace(&rows[0], &[(flag, Val::Bool(true)), ("plan_bytes", Val::Null), ("plan", Val::Null)]);
+            if !text_stays {
+                let gone = ["statement_bytes", "statement", "encrypted"].map(|column| (column, Val::Null));
+                rows[0] = replace(&rows[0], &gone);
+            }
+        }
+        let (result, _) = read_native(native, &origin).await;
+        let read = result.unwrap();
+        let held_back = DefinitionPayload::Unavailable { reason: PayloadUnavailable::BeingChanged };
+        assert_eq!(work(&read).reads, Some(Counter::new(9_007_199_254_740_993)), "{flag}");
+        assert_eq!(work_point(&read).statement.is_available(), text_stays, "{flag}");
+        assert!(text_stays || work_point(&read).statement == held_back, "{flag}");
+        assert!(
+            matches!(&work(&read).current_plan, MssqlCurrentRequestPlan::Observed { plan, .. } if *plan == held_back),
+            "{flag}"
+        );
+    }
+}
+
+/// The plan cache can be hidden from a login that sees the request itself.
+#[tokio::test]
+async fn a_refused_plan_cache_keeps_the_counters_of_the_request() {
+    let origin = native_origin().await;
+    let mut native = replies();
+    native[4] = Err(crate::session::scripted::refusal(ErrorCode::PermissionDenied, 300));
+    assert!(native.remove(5).is_ok());
+    let (result, reader) = read_native(native, &origin).await;
+    let read = result.unwrap();
+    assert_eq!(reader.query_count(), 9, "the cache isn't asked again after its refusal");
+    assert_eq!(work(&read).reads, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(
+        work(&read).current_plan,
+        MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::PermissionDenied }
+    );
+}
+
 #[tokio::test]
 async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_context() {
     let origin = native_origin().await;
@@ -268,8 +314,7 @@ async fn current_request_capture_future_retains_large_native_contexts_on_their_h
 async fn a_missing_plan_is_explained_by_the_first_look_that_missed_it() {
     use crate::request_work::MssqlCurrentPlanUnavailable::{NotObserved, Unsupported};
     let origin = native_origin().await;
-    let (kept, gone, foreign) =
-        (("ordinal", Val::Int(0)), ("plan_generation_num", Val::Null), ("database_id", Val::Int(8)));
+    let (kept, gone, foreign) = (("ordinal", Val::Int(0)), ("database_id", Val::Null), ("database_id", Val::Int(8)));
     for (first, second, reason) in [
         (&gone, &gone, NotObserved),
         (&gone, &foreign, NotObserved),
@@ -283,4 +328,100 @@ async fn a_missing_plan_is_explained_by_the_first_look_that_missed_it() {
         assert_eq!(work(&read.unwrap()).current_plan, MssqlCurrentRequestPlan::Unavailable { reason });
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+/// A new query that hasn't finished once is the usual incident. The request names its plan all the same.
+#[tokio::test]
+async fn a_plan_without_a_finished_run_is_kept_while_both_looks_show_the_same_one() {
+    use crate::request_work::MssqlCurrentPlanUnavailable::ChangedDuringRead;
+    let origin = native_origin().await;
+    let first = without_finished_run(&cache("2020-01-01T06:00:00.2Z", 4));
+    let last = without_finished_run(&cache("2020-01-01T06:00:00.3Z", 4));
+    let read = async |looks: [&NativeRow; 2], request_plan: &str| {
+        let mut rows = replies();
+        rows[4] = Ok(vec![looks[0].clone()]);
+        rows[5] = Ok(vec![looks[1].clone()]);
+        rows[6] = Ok(vec![replace(
+            &point("2020-01-01T06:00:00.4Z"),
+            &[("checked_plan_handle", Val::Text(request_plan.into()))],
+        )]);
+        let (read, mut reader) = read_native(rows, &origin).await;
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        work(&read.unwrap()).clone()
+    };
+    let found = read([&first, &last], "CCDD").await;
+    let MssqlCurrentRequestPlan::NoFinishedRun { observed_from, observed_until, origin, plan } = &found.current_plan
+    else {
+        panic!("{:?}", found.current_plan)
+    };
+    assert_eq!(
+        (observed_from.as_str(), observed_until.as_str()),
+        ("2020-01-01T06:00:00.200000000Z", "2020-01-01T06:00:00.300000000Z")
+    );
+    assert_eq!(*origin, StatementOrigin::Application);
+    assert!(plan.is_available() && found.request_plan.is_some());
+    assert!(!serde_json::to_string(&found).unwrap().contains("private-current-request-secret"));
+
+    let another_plan = replace(&last, &[("plan", Val::Text("<ShowPlanXML />".into())), ("plan_bytes", Val::Int(30))]);
+    let another_origin = replace(&last, &[("cloud_internal", Val::Null)]);
+    let finished = cache("2020-01-01T06:00:00.3Z", 4);
+    let finished_before = cache("2020-01-01T06:00:00.2Z", 4);
+    for (looks, request_plan) in [
+        ([&first, &another_plan], "CCDD"),
+        ([&first, &another_origin], "CCDD"),
+        ([&first, &finished], "CCDD"),
+        ([&finished_before, &last], "CCDD"),
+        ([&first, &last], "EEEE"),
+    ] {
+        let changed = MssqlCurrentRequestPlan::Unavailable { reason: ChangedDuringRead };
+        assert_eq!(read(looks, request_plan).await.current_plan, changed);
+    }
+}
+
+#[tokio::test]
+async fn a_plan_without_a_finished_run_belongs_to_a_request_that_names_it() {
+    let origin = native_origin().await;
+    let mut rows = replies();
+    rows[4] = Ok(vec![without_finished_run(&cache("2020-01-01T06:00:00.2Z", 4))]);
+    rows[5] = Ok(vec![without_finished_run(&cache("2020-01-01T06:00:00.3Z", 4))]);
+    let (read, _) = read_native(rows, &origin).await;
+    let valid = work_point(&read.unwrap()).clone();
+    assert!(valid.is_valid());
+    let with = |change: fn(&mut MssqlCurrentRequestWork)| {
+        let mut point = valid.clone();
+        change(&mut point.work);
+        point.is_valid()
+    };
+    assert!(!with(|work| work.request_plan = None));
+    let at = |work: &mut MssqlCurrentRequestWork, from: &str, until: &str| {
+        let MssqlCurrentRequestPlan::NoFinishedRun { observed_from, observed_until, .. } = &mut work.current_plan
+        else {
+            panic!()
+        };
+        (*observed_from, *observed_until) = (from.into(), until.into());
+    };
+    let mut point = valid.clone();
+    at(&mut point.work, "2020-01-01T06:00:00.300Z", "2020-01-01T06:00:00.200Z");
+    assert!(!point.is_valid(), "the second look came after the first");
+    at(&mut point.work, "2020-01-01T06:00:00Z", "2020-01-01T06:00:00.300Z");
+    assert!(!point.is_valid(), "the cache was asked after the request");
+}
+
+#[tokio::test]
+async fn a_count_that_can_not_be_right_costs_only_itself_and_only_in_an_answer_that_shows_the_work() {
+    let origin = native_origin().await;
+    let bad = replace(&point("2020-01-01T06:00:00.1Z"), &[("work_reads", Val::Int(-1))]);
+    let mut rows = replies();
+    rows[3] = Ok(vec![bad.clone()]);
+    let read = read_native(rows, &origin).await.0.unwrap();
+    assert_eq!(work(&read).reads, None);
+    assert!(matches!(work(&read).current_plan, MssqlCurrentRequestPlan::Observed { .. }));
+    assert_eq!(read.coverage.unread_counts, [lacks("work_reads", 1)]);
+    assert!(read.coverage.is_valid());
+
+    let mut rows = replies();
+    rows[3] = Ok(vec![replace(&bad, &[("checked_sql_handle", Val::Text("EEFF".into()))])]);
+    rows.drain(4..7);
+    let read = read_native(rows, &origin).await.0.unwrap();
+    assert!(read.observations.is_empty() && read.coverage.unread_counts.is_empty());
 }

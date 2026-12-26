@@ -2,7 +2,6 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    bind_postgres_maintenance, bind_yugabyte_maintenance,
 };
 use crate::capture_fixtures::{activity::activity_observation, fixture};
 use culprit_model::Counter;
@@ -64,8 +63,8 @@ fn evidence(
     let mut records = Vec::new();
     if membership == FocusedRequestMembership::Observed {
         let obs = match engine.as_str() {
-            "postgres" => bind_postgres_maintenance(
-                PostgresMaintenanceProgressObservation {
+            "postgres" => {
+                let point = PostgresMaintenanceProgressObservation {
                     observed_at: at.into(),
                     actor: focus.original.key.clone(),
                     statement: focus.statement_identity.clone(),
@@ -82,12 +81,15 @@ fn evidence(
                             ..Default::default()
                         }),
                     },
-                },
-                "pg_stat_progress_create_index",
-            )
-            .unwrap(),
-            "yugabyte" => bind_yugabyte_maintenance(
-                YsqlMaintenanceProgressObservation {
+                };
+                culprit_core::Observation::engine_sample(
+                    "pg_stat_progress_create_index",
+                    point.key().unwrap(),
+                    point.into(),
+                )
+            }
+            "yugabyte" => {
+                let point = YsqlMaintenanceProgressObservation {
                     observed_at: at.into(),
                     actor: focus.original.key.clone(),
                     statement: focus.statement_identity.clone(),
@@ -100,10 +102,13 @@ fn evidence(
                         tuples_done: Some(Counter::new(9_007_199_254_740_993)),
                         tuples_total_estimate: Some(Counter::new(42)),
                     }),
-                },
-                "pg_stat_progress_create_index",
-            )
-            .unwrap(),
+                };
+                culprit_core::Observation::engine_sample(
+                    "pg_stat_progress_create_index",
+                    point.key().unwrap(),
+                    culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(Box::new(point)).into(),
+                )
+            }
             _ => unreachable!("fixture engines are explicit"),
         };
         records.push(TelemetryRecord::Operational(obs));
@@ -180,6 +185,7 @@ fn original_source(engine: EngineId) -> CollectionDescription {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 1),
         }),

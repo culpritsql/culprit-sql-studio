@@ -3,16 +3,22 @@ use std::collections::BTreeMap;
 
 use crate::{
     docdb::NodeResourceRow,
-    evidence::YsqlTerminationObservation,
+    evidence::{YsqlTerminationObservation, unavailable_node},
     row::{Columns, invalid},
 };
 use culprit_model::{
-    Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, ResetMarker, Result,
-    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, ResetMarker, Result, UtcInstant,
+    native_counters::{
+        CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, counter_number,
+    },
     time::canonical_time,
-    waits::ActivityEvent,
+    waits::{ActivityEvent, ActivityPeriod},
+    workload::{family::StatementId, sampled::SampledTime},
 };
-use culprit_protocol::NativeRow;
+use culprit_protocol::{
+    NativeRow,
+    saved_scan::{ActiveSamples, SampledStatement},
+};
 use culprit_yugabyte_portable::reports::{MemoryLimit, NodeResource};
 
 pub struct OperationalHeader {
@@ -34,13 +40,18 @@ pub enum OperationalRead {
 }
 impl OperationalRead {
     pub const ALL: &[Self] = &[Self::Database, Self::Resources, Self::Activity, Self::Terminations];
-    pub fn source(self) -> &'static str {
+    pub const fn source(self) -> &'static str {
         match self {
             Self::Database => "pg_stat_database",
             Self::Resources => "yb_servers_metrics",
             Self::Activity => "yb_active_session_history",
             Self::Terminations => "yb_terminated_queries",
         }
+    }
+
+    /// Without `pg_read_all_stats` a login finds only what its own role ran.
+    pub fn needs_all_stats(self) -> bool {
+        matches!(self, Self::Activity | Self::Terminations)
     }
 }
 
@@ -173,6 +184,134 @@ pub fn decode_node_resource_counters(row: Option<&NodeResourceRow>, node: &NodeR
     })
 }
 
+/// The state of a node as a scan has it, from its saved counters. The memory of the server's own process isn't in it.
+pub fn saved_node(counters: &NativeCounterSet) -> NodeResource {
+    let number = |name| counter_number(counters, name);
+    NodeResource {
+        available: counters.properties.get("available").is_some_and(|available| available == "true"),
+        cpu_user_fraction: number("cpu-user-fraction"),
+        cpu_system_fraction: number("cpu-system-fraction"),
+        host_memory_total_bytes: number("host-memory-total"),
+        host_memory_available_bytes: number("host-memory-available"),
+        host_memory_free_bytes: number("host-memory-free"),
+        ..unavailable_node(counters.identity.id.clone())
+    }
+}
+
+/// What a reading of samples says about itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SampledWindow {
+    /// From here until the end of the requested time, no sample is missing. `None` if nobody knows that.
+    pub whole_from: Option<String>,
+    /// The node takes a sample this often. `None` if it doesn't say so.
+    pub every_ms: Option<u32>,
+}
+
+const KIND: &str = "observation-kind";
+const SAMPLED_WINDOW: &str = "sampled-window";
+const SAMPLED_TASKS: &str = "sampled-tasks";
+const SAMPLED_UNTIL: &str = "requested-end";
+const WHOLE_FROM: &str = "whole-from";
+const EVERY_MS: &str = "sampled-every-ms";
+/// Sessions. The other components work for them at the same time.
+const SESSIONS: &str = "YSQL";
+
+/// One row for each reading, so that a time without any sample is known to be one without work.
+pub fn sampled_window(
+    node: &str,
+    database_oid: u32,
+    period: &ActivityPeriod,
+    window: SampledWindow,
+) -> Result<OperationalRow> {
+    let mut properties = BTreeMap::from([
+        (KIND.into(), SAMPLED_WINDOW.into()),
+        ("requested-start".into(), period.requested_start.clone()),
+        (SAMPLED_UNTIL.into(), period.requested_end.clone()),
+    ]);
+    properties.extend(window.whole_from.map(|from| (WHOLE_FROM.into(), from)));
+    properties.extend(window.every_ms.map(|every| (EVERY_MS.into(), every.to_string())));
+    checked_counters(NativeCounterSet {
+        ratios: Vec::new(),
+        ratio_gaps: Vec::new(),
+        identity: node_identity(node, database_oid, SAMPLED_WINDOW),
+        scope: MeasurementScope::Node,
+        counters: Vec::new(),
+        properties,
+    })
+}
+
+/// What the rows of one reading say about the sessions. `Err` names what is missing for that.
+pub fn active_samples<'a>(
+    rows: impl IntoIterator<Item = (usize, &'a NativeCounterSet)>,
+) -> std::result::Result<ActiveSamples, Unsampled> {
+    let mut window = None;
+    let mut whole = Sampled::default();
+    let mut statements = BTreeMap::<&str, (Sampled, Vec<usize>)>::new();
+    for (position, row) in rows {
+        let property = |name: &str| row.properties.get(name).map(String::as_str);
+        match property(KIND) {
+            Some(SAMPLED_WINDOW) => window = Some((position, row)),
+            Some(SAMPLED_TASKS) if property("component") == Some(SESSIONS) => {
+                let sampled = Sampled::of(row).ok_or(Unsampled::Gaps)?;
+                whole.add(sampled);
+                if let Some(query) = property("query-id") {
+                    let (own, rows) = statements.entry(query).or_default();
+                    own.add(sampled);
+                    rows.push(position);
+                }
+            }
+            _ => {}
+        }
+    }
+    let (row, window) = window.ok_or(Unsampled::Gaps)?;
+    let at = |name| window.properties.get(name).and_then(|at| UtcInstant::parse(at).ok());
+    let (from, until) = at(WHOLE_FROM).zip(at(SAMPLED_UNTIL)).ok_or(Unsampled::Gaps)?;
+    let every_ms = window.properties.get(EVERY_MS).and_then(|every| every.parse().ok()).ok_or(Unsampled::Interval)?;
+    let statements = statements.into_iter().map(|(query, (own, rows))| SampledStatement {
+        id: StatementId::HashOnly { hash: query.to_owned(), schema: None },
+        time: own.time(every_ms),
+        rows,
+    });
+    Ok(ActiveSamples { from, until, whole: whole.time(every_ms), statements: statements.collect(), row })
+}
+
+/// Why nobody can say how long sessions were active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsampled {
+    /// Some samples are missing, and it isn't known which.
+    Gaps,
+    Interval,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sampled {
+    observations: f64,
+    /// A node with too many sessions samples some of them, and each of those stands for several.
+    weighted: f64,
+}
+
+impl Sampled {
+    fn of(row: &NativeCounterSet) -> Option<Self> {
+        let value = |name| {
+            let counter = row.counters.iter().find(|counter| counter.key == name)?;
+            match counter.value {
+                MeasurementValue::Real(value) => Some(value),
+                _ => None,
+            }
+        };
+        Some(Self { observations: value("observations")?, weighted: value("weighted-task-observations")? })
+    }
+
+    fn add(&mut self, other: Self) {
+        self.observations += other.observations;
+        self.weighted += other.weighted;
+    }
+
+    fn time(self, every_ms: u32) -> SampledTime {
+        SampledTime { estimated_ms: self.weighted * f64::from(every_ms), samples: self.observations as u32 }
+    }
+}
+
 pub fn decode_ash_event_counters(
     node: &str,
     database_oid: u32,
@@ -189,8 +328,8 @@ pub fn decode_ash_event_counters(
         ("component".into(), event.component),
         ("wait-event".into(), event.wait_event),
         ("requested-start".into(), requested_start.to_owned()),
-        ("requested-end".into(), requested_end.to_owned()),
-        ("observation-kind".into(), "sampled-tasks".into()),
+        (SAMPLED_UNTIL.into(), requested_end.to_owned()),
+        (KIND.into(), SAMPLED_TASKS.into()),
     ]);
     if let Some(query) = event.query_id {
         properties.insert("query-id".into(), query);
@@ -213,3 +352,6 @@ pub fn decode_ash_event_counters(
         properties,
     })
 }
+
+#[cfg(test)]
+mod tests;

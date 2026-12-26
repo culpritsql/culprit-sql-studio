@@ -18,6 +18,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::ConnectionChurn,
         Category::Configuration,
+        culprit_check_kit::who::CONNECTIONS,
         &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.connection_churn.info.title"),

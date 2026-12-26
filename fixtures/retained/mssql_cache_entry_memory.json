@@ -1,0 +1,226 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "fixture",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "synthetic-instance-namespace",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "native-member-a",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "native-process-generation-1"
+    },
+    "source": "cache entry memory",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": {
+            "mssql": "cache-entry-memory"
+          },
+          "observed_from": "2020-01-01T06:00:02Z",
+          "observed_until": "2020-01-01T06:00:02Z",
+          "records": 1,
+          "sources": [
+            {
+              "source": "cache entry memory",
+              "state": "partial",
+              "records": 1,
+              "complete_scope": false,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        },
+        "scope": {
+          "engine": "mssql",
+          "fact": {
+            "kind": "cache-entry-memory-scope",
+            "data": {
+              "focus": {
+                "context": {
+                  "target": {
+                    "scope": "database",
+                    "identity": {
+                      "engine": "mssql",
+                      "database": "fixture",
+                      "location": {
+                        "kind": "server",
+                        "host": "fixture.invalid",
+                        "port": 1433,
+                        "instance": null
+                      },
+                      "incarnation": null
+                    }
+                  },
+                  "partition": {
+                    "kind": "instance-local",
+                    "member": {
+                      "engine": "mssql",
+                      "kind": "instance",
+                      "namespace": {
+                        "id": "synthetic-instance-namespace",
+                        "qualifiers": {}
+                      },
+                      "native": {
+                        "id": "native-member-a",
+                        "qualifiers": {}
+                      }
+                    },
+                    "epoch": "native-process-generation-1"
+                  },
+                  "observed_from": "2020-01-01T06:00:00Z",
+                  "observed_until": "2020-01-01T06:00:01Z",
+                  "database_writable": true
+                },
+                "statements": [
+                  {
+                    "identity": {
+                      "plan_handle": "0x0102",
+                      "sql_handle": "0x0304",
+                      "statement_start_bytes": 0,
+                      "statement_end_bytes": 98,
+                      "created_without_offset": "2019-12-31T22:00:00.003",
+                      "plan_generation": "1"
+                    },
+                    "database_id": 7,
+                    "query_hash": "0x0123456789ABCDEF",
+                    "origin": "application",
+                    "monitoring_template_id": null,
+                    "source_text_bytes": "200",
+                    "source_text_complete": true
+                  },
+                  {
+                    "identity": {
+                      "plan_handle": "0x0102",
+                      "sql_handle": "0x0304",
+                      "statement_start_bytes": 102,
+                      "statement_end_bytes": -1,
+                      "created_without_offset": "2019-12-31T22:00:00.003",
+                      "plan_generation": "1"
+                    },
+                    "database_id": 7,
+                    "query_hash": "0x0123456789ABCDEF",
+                    "origin": "application",
+                    "monitoring_template_id": null,
+                    "source_text_bytes": "200",
+                    "source_text_complete": true
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "cache entry memory",
+        "key": "5badb3a33b00d47d8d247f5c603987aa829528b55a8890aad52171c6e0a77d5f",
+        "scope": "database",
+        "body": {
+          "kind": "engine",
+          "data": {
+            "engine": "mssql",
+            "fact": {
+              "kind": "mssql-cache-entry-memory",
+              "data": {
+                "observed_at": "2020-01-01T06:00:02Z",
+                "plan_handle": "0x0102",
+                "sql_handle": "0x0304",
+                "size_bytes": "9007199254740993",
+                "cache_object_type": "Compiled Plan",
+                "object_type": "Prepared",
+                "lookup_count": "40",
+                "reference_count": "0",
+                "cache_keys": [
+                  {
+                    "name": "set_options",
+                    "native_type": "int",
+                    "value": "1"
+                  }
+                ],
+                "statements": [
+                  {
+                    "context": {
+                      "identity": {
+                        "plan_handle": "0x0102",
+                        "sql_handle": "0x0304",
+                        "statement_start_bytes": 0,
+                        "statement_end_bytes": 98,
+                        "created_without_offset": "2019-12-31T22:00:00.003",
+                        "plan_generation": "1"
+                      },
+                      "database_id": 7,
+                      "query_hash": "0x0123456789ABCDEF",
+                      "origin": "application",
+                      "monitoring_template_id": null,
+                      "source_text_bytes": "200",
+                      "source_text_complete": true
+                    },
+                    "statement": {
+                      "state": "available",
+                      "text": "SELECT value FROM dbo.cache_input_0 WHERE id=?",
+                      "sha256": "3c2155dca357a1855495c42914c390f735a1902b727cfed0e978b2f07ccfc277",
+                      "redaction_version": 2,
+                      "recompile_on_execution": false
+                    }
+                  },
+                  {
+                    "context": {
+                      "identity": {
+                        "plan_handle": "0x0102",
+                        "sql_handle": "0x0304",
+                        "statement_start_bytes": 102,
+                        "statement_end_bytes": -1,
+                        "created_without_offset": "2019-12-31T22:00:00.003",
+                        "plan_generation": "1"
+                      },
+                      "database_id": 7,
+                      "query_hash": "0x0123456789ABCDEF",
+                      "origin": "application",
+                      "monitoring_template_id": null,
+                      "source_text_bytes": "200",
+                      "source_text_complete": true
+                    },
+                    "statement": {
+                      "state": "available",
+                      "text": "SELECT value FROM dbo.cache_input_1 WHERE id=?",
+                      "sha256": "5ef75a2a4e9bfb76ecebb7f5b7682ce5993f2658c974b8c04519d01c8a41a2a5",
+                      "redaction_version": 2,
+                      "recompile_on_execution": false
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+]

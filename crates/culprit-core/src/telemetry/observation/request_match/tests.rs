@@ -8,6 +8,7 @@ use culprit_model::CaptureIdentity;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, TelemetryInterval};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::{
@@ -72,6 +73,8 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
     snapshot.observed_from.clear();
     let history = source(SourceObservation::QueryHistory(QueryHistoryDescription {
         interval: TelemetryInterval { native_id: "interval".into(), from: FROM.into(), until: UNTIL.into() },
+        recording: culprit_protocol::IntervalRecording::Throughout,
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_binding: QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,
@@ -80,7 +83,8 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
         native_properties: Default::default(),
     }));
     let query_history = request(CollectionSelection::QueryHistory { from: FROM.into(), until: UNTIL.into() });
-    let deadlocks = request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into() });
+    let deadlocks =
+        request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into(), after: None });
     let different_window =
         request(CollectionSelection::QueryHistory { from: FROM.into(), until: "2020-01-01T02:00:00Z".into() });
     let mut bad_interval = history.clone();
@@ -112,7 +116,7 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
 }
 
 #[test]
-fn plain_activity_reports_earliest_refusal_and_admits_the_exact_partial_limit_sentinel() {
+fn plain_activity_reports_earliest_refusal_and_admits_a_poll_that_says_it_was_cut_off() {
     let mut request = request(CollectionSelection::plain_activity());
     request.budget.max_snapshot_rows = 2;
     let snapshot = ActivitySnapshotDescription {
@@ -124,17 +128,19 @@ fn plain_activity_reports_earliest_refusal_and_admits_the_exact_partial_limit_se
         scope: culprit_model::MeasurementScope::Database,
         population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
         native_rows: 2,
+        counted: Default::default(),
         observations: 2,
         coverage: StateSourceCoverage::collected("fixture".into(), 2),
     };
     let describe = |snapshot| source(SourceObservation::Activity { snapshot, header: None, scope: None });
     let too_many = ActivitySnapshotDescription {
         native_rows: 3,
+        counted: Default::default(),
         observations: 3,
         coverage: StateSourceCoverage::collected("fixture".into(), 3),
         ..snapshot.clone()
     };
-    let mut overflow = ActivitySnapshotDescription {
+    let overflow = ActivitySnapshotDescription {
         native_rows: 3,
         coverage: StateSourceCoverage::observed("fixture".into(), 2, false),
         ..snapshot.clone()
@@ -160,8 +166,20 @@ fn plain_activity_reports_earliest_refusal_and_admits_the_exact_partial_limit_se
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     }
-    overflow.coverage.stopped = Some(CollectionStop::RowLimit);
-    assert!(describe(overflow).matches_request(&request).is_ok());
+    // The server can have one more row than the poll took, or any number that it counted.
+    for native_rows in [3, 681] {
+        let cut_off = |stopped| {
+            let mut poll = ActivitySnapshotDescription { native_rows, ..overflow.clone() };
+            poll.coverage.stopped = stopped;
+            describe(poll).matches_request(&request)
+        };
+        assert!(cut_off(Some(CollectionStop::RowLimit)).is_ok(), "{native_rows}");
+        for other in [None, Some(CollectionStop::TimedOut)] {
+            let error = cut_off(other).unwrap_err();
+            let rule = error.diagnostic().unwrap().locator();
+            assert_eq!(rule, Some("telemetry.request.activity_native_row_limit"), "{native_rows}");
+        }
+    }
     assert!(describe(snapshot).matches_request(&request).is_ok());
 }
 
@@ -176,11 +194,11 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"scope"),
     };
     let description = DiagnosticCaptureDescription {
-        refusal: None,
+        refusals: Default::default(),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent: parent.clone(),
         step_id: digest(b"step"),
@@ -200,7 +218,7 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
     let CollectionSelection::Diagnostics { parent, controller_version, step_id } = &mut requested.selection else {
         unreachable!()
     };
-    parent.manifest_sha256 = digest(b"foreign manifest");
+    parent.manifest_sha256 = digest(b"foreign manifest").into();
     *controller_version += 1;
     *step_id = digest(b"foreign step");
     requested.budget.max_snapshot_rows = 1;
@@ -268,9 +286,12 @@ fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() 
         observed_at: UNTIL.into(),
         retained_from: None,
         history_complete: false,
+        read_until: None,
+        next: None,
         unavailable_error: None,
     };
-    let deadlock_request = request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into() });
+    let deadlock_request =
+        request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into(), after: None });
     let event_source = source(SourceObservation::EventHistory { history: events.clone(), scope: None });
     assert!(event_source.matches_request(&deadlock_request).is_ok());
     let bad_events = source(SourceObservation::EventHistory {
@@ -367,13 +388,15 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
         "telemetry.request.paged_snapshot_read_valid",
     );
 
-    let mut local_context = *header.execution.clone();
-    local_context.database_writable = Some(false);
-    let local =
-        SourceReadExecutionScope::from_context(SourceReadQuestion::ReadableSecondaryRecovery, &local_context).unwrap();
+    // The question is about one database, and the answer to it can't come from the whole server.
+    let mut server = *header.execution.clone();
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &server.partition else { unreachable!() };
+    server.target = CollectionTarget::Shared(member.clone());
+    server.database_writable = None;
+    let of_server = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
     let mut wrong_execution = request.clone();
     let CollectionSelection::SourceRead { execution, .. } = &mut wrong_execution.selection else { unreachable!() };
-    **execution = local;
+    **execution = SourceReadExecutionScope::from_context(of_server, &server).unwrap();
     assert_rule(
         SourceObservation::matches_source_read_request(&completed, &wrong_execution),
         "telemetry.request.snapshot_read_execution_question_matches",
@@ -420,8 +443,8 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
     let (source, result, _) = crate::telemetry::blocking::tests::fixture(true);
     let request = request(CollectionSelection::focused_blocking(Box::new(result.focus.clone())));
     let mut switched = request.clone();
-    let CollectionSelection::Activity { focus: Some(other) } = &mut switched.selection else { unreachable!() };
-    other.parent.payload_sha256 = digest(b"another original participant");
+    let CollectionSelection::Activity { focus: Some(other), .. } = &mut switched.selection else { unreachable!() };
+    other.parent.payload_sha256 = digest(b"another original participant").into();
     assert_rule(
         SourceObservation::matches_focused_blocking(&source, &switched),
         "telemetry.request.focused_blocking_focus_matches",
@@ -464,7 +487,7 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     assert!(source.matches_request(&request).is_ok());
     let mut switched = request.clone();
     let mut other = focus.clone();
-    other.parent.payload_sha256 = digest(b"another original participant");
+    other.parent.payload_sha256 = digest(b"another original participant").into();
     switched.selection = CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, other);
     assert_rule(source.matches_request(&switched), "telemetry.request.focused_snapshot_focus_matches");
 

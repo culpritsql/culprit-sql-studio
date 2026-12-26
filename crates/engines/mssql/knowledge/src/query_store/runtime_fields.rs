@@ -1,9 +1,8 @@
 //! Closed runtime metric roster for native projection and decoding, including optional source layouts.
 use super::layout::NativeLayout;
-use crate::row::{NativeRow, invalid_data, optional_count, optional_nonnegative_number};
-use culprit_model::{
-    Result,
-    runtime_measurement::{MeasurementValue, RuntimeMetric, RuntimeMetricKey as Key, RuntimeMetricUnit as Unit},
+use crate::row::{NativeRow, RowError, invalid_data, optional_count, optional_nonnegative_number};
+use culprit_model::runtime_measurement::{
+    MeasurementValue, RuntimeMetric, RuntimeMetricKey as Key, RuntimeMetricUnit as Unit,
 };
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -127,7 +126,7 @@ impl MetricFields {
             .filter(|(stat, _)| *stat != "stdev" || self.deviation)
             .map(|(stat, ty)| (format!("{stat}_{}", self.name), ty))
     }
-    fn decode(self, row: &NativeRow) -> Result<RuntimeMetric> {
+    fn decode(self, row: &NativeRow) -> Result<RuntimeMetric, RowError> {
         let field = |stat| format!("{stat}_{}", self.name);
         let endpoint = |stat| optional_count(row, &field(stat)).map(|value| value.map(MeasurementValue::Integer));
         let metric = RuntimeMetric {
@@ -139,7 +138,7 @@ impl MetricFields {
             maximum: endpoint("max")?,
             standard_deviation: if self.deviation { optional_nonnegative_number(row, &field("stdev"))? } else { None },
         };
-        metric.is_valid().then_some(metric).ok_or_else(invalid_data)
+        metric.is_valid().then_some(metric).ok_or_else(|| invalid_data().into())
     }
 }
 
@@ -161,7 +160,7 @@ pub fn columns(layout: &NativeLayout) -> String {
         .collect::<Vec<_>>()
         .join(",")
 }
-pub(super) fn decode(row: &NativeRow) -> Result<Vec<RuntimeMetric>> {
+pub(super) fn decode(row: &NativeRow) -> Result<Vec<RuntimeMetric>, RowError> {
     fields().into_iter().map(|metric| metric.decode(row)).collect()
 }
 

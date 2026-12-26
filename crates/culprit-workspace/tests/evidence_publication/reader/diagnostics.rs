@@ -1,11 +1,10 @@
 use super::*;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::evidence::RowReceipt;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, valid_digest};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    ActivityWaitClass, DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream,
-    collector_fleet::DiagnosticAnalysisIssue,
+    ActivityWaitClass, DiagnosticEvidenceRef, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
 };
 use serde_json::{Map, Value, json};
 
@@ -206,34 +205,22 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
         question: SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents),
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedLogRateWait),
     };
-    let result = DiagnosticCaptureRef {
-        capture: CaptureIdentity {
-            observation_id: "native-log-context".into(),
-            revision: Some(CaptureRevision {
-                outbox_id: "public-stage-fixture".into(),
-                owner_epoch: "1".into(),
-                sequence: "2".into(),
-            }),
-        },
-        manifest_sha256: digest(b"log-context-manifest"),
-        source_scope_id: digest(b"log-context-scope"),
-    };
     for state in [
         SourceReadStageState::Pending,
         SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::CostUnqualified },
         SourceReadStageState::Collecting,
-        SourceReadStageState::Captured { capture: result.clone() },
         SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::Interrupted },
     ] {
-        let stage = SourceReadStage { focus: focus.clone(), state };
+        let stage = SourceReadStage::new(focus.clone(), state);
         let raw = serde_json::to_vec(&stage).unwrap();
         let TelemetryRecord::Activity(actor) = &original.record else { panic!() };
         let mut episode = DiagnosticEpisode::start(
             source.diagnostic_scope().unwrap(),
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
+            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
-            }),
+                code: None,
+            })),
             culprit_model::UtcInstant::parse(&source.observation.activity().unwrap().at).unwrap(),
             focus.basis.as_ref().clone(),
         )

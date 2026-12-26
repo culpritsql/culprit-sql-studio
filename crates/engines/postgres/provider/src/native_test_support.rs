@@ -36,6 +36,17 @@ pub use txmeta_interventions::{
     MULTIXACT_ROWS, TXMETA_FOCUS_APP, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
 };
 
+/// One statement through the collector's own reader, which writes its session down first.
+pub async fn read(
+    provider: &crate::PostgresProvider,
+    sql: &str,
+    budget: CollectionBudget,
+) -> culprit_model::Result<()> {
+    let mut reader = ReadSession::new(provider.connector.clone(), budget);
+    let result = reader.query(sql, 100_000).await.map(drop);
+    culprit_protocol::confirm_shutdown(reader.close().await, result)
+}
+
 pub fn connection_spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
     assert!(matches!(database.as_str(), "culprit_smoke" | "culprit_timescale"));
@@ -50,6 +61,11 @@ pub fn connection_spec() -> ConnectionSpec {
         ..Default::default()
     }
 }
+/// How long the server itself says that a session has waited for a lock. A wait that began a moment ago has no time yet.
+const LOCK_WAITED_MS: &str =
+    "SELECT floor(extract(epoch FROM pg_catalog.clock_timestamp()-min(waitstart))*1000)::bigint
+ FROM pg_catalog.pg_locks WHERE pid=$1 AND NOT granted";
+
 pub fn owner() -> String {
     let owner = std::env::var("CULPRIT_SMOKE_OWNER").expect("explicit owned fixture nonce");
     assert!(owner.len() == 24 && owner.bytes().all(|value| value.is_ascii_hexdigit() && !value.is_ascii_uppercase()));

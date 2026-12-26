@@ -10,39 +10,39 @@
 # From `to` on, the limit only goes down again.
 
 [limits]
+# Names of checks written as text in code that ships, outside the lists that declare them. When a check gets another name,
+# such a place just stops matching. Take the name from the check's list, or let the check state a fact. The ones left:
+# - Ten are PLAN_FOCUS_CHECKS in Model, which has to become a fact that each check states.
+# - Five name something else that is called the same: a plan warning (twice), a pressure signal (twice) and a lint rule.
+check-names-as-text = 15
 # Production Rust files that read a clock or a date themselves: with a format string, from its numbers, or with a
 # hand-written calendar. `culprit_model::time` reads the clocks. The others read a form nothing else has: a date without
 # a time, an HTTP date, a report ID, and SQL Server Agent's date and time numbers.
 clock-files = 5
+# Credentials that are kept outside a `Secret`, which can't be printed, stored or copied by accident: a field with a name
+# such as `password` and another type, a wiped buffer (`Zeroizing`, which prints) in a field, a static or a type, a second
+# type that wipes itself, and an example that reads its connection as text. A wiped buffer in a function is fine.
+credentials-outside-secret = 0
 # Lists that a check cuts itself, in the files that hold a `Diagnosis`. A case left out this way looks fixed. Give the
 # list a length in `Diagnosis::list`, which keeps the IDs of the others. For what one finding mentions, such as its
 # statements, call `first_few`.
 cut-lists = 0
-# Lines in dev/check-boundaries.py and dev/boundary_*.py. A guard that a better proof replaced is deleted.
-guard-lines = 7975
+# Lines of all guards, of the trials that forget a step on purpose, and of the tests of both. A guard that a better proof
+# replaced is deleted, with its tests. The count may stay up to 300 below the limit, which is the room for the next guard.
+guard-lines = 17778
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
 # connection that was already chosen (`SelectedConnection`, `SavedRoute`) instead.
 name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
-# Files named after an engine don't count here. In Core, one-engine-lines counts them.
-one-engine-code = 315
-# Lines of code, without comments and tests, in Core's files named after an engine. Code that only needs its own
-# engine's types belongs in that engine's Knowledge package. What stays needs a type that Core puts together from all
-# engines:
-# - facts: one engine's rows inside the row, scan and recording that all engines share.
-# - telemetry, read_adapter: what a collector asks and gets back, kept in the request and answer all engines share.
-# - analysis: takes one engine's readings out of a whole scan and hands them to the check its Knowledge package owns.
-# - retained_synthesis, reports, local_capture_analysis, warehouse_projection: the same from stored rows.
-# - engines: the answers that one-engine-questions counts, and those that several engines give.
-# - model: the parts of a saved scan that only one engine fills in.
-one-engine-lines = 18112
+# Files named after an engine don't count here. engine-lines counts them.
+one-engine-code = 141
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
 #   NativeOperationalPublication, NativeQueryHistory, NativeIncidentReports: whether a stored row may be used and
-#   what it adds. The default refuses the row or adds nothing. Two defaults let a row through, and an engine with shared
-#   pools or incident rows of its own has to answer them: requires_operational_scope and validate_dataset.
+#   what it adds. The default refuses the row or adds nothing. One default lets a row through, and an engine with
+#   incident rows of its own has to answer it: validate_dataset.
 # - NativeSnapshotRedaction: the default withholds the value.
 # - NativeChecks, NativeCheckEvidence, NativePressure, NativeCommitPipeline, NativeDigest, NativeHistory,
 #   NativeCensus, NativeRequests, NativeReplication, NativeSections: a reading that only one engine offers today, such
@@ -51,7 +51,11 @@ one-engine-lines = 18112
 #   or call its code only through a question.
 # - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeSourceVocabulary, NativeStatementCounters: one
 #   engine differs from the rule all others share, such as YugabyteDB's hash keys.
-one-engine-questions = 70
+one-engine-questions = 56
+# This one doesn't have to reach 0. About 145 are values that an engine states about itself, such as its quote
+# characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
+# needs. That code moves to its engine.
+#
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
 # Why these stay, by the struct that holds them:
@@ -66,17 +70,63 @@ one-engine-questions = 70
 # - EvidencePolicy: the one source or counter that a shared evidence rule must not overlook. Only SQL Server judges its
 #   plan cache and counts cancelled runs apart, and only YugabyteDB counts the use of an index on each node.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
-one-engine-settings = 157
-# Reads in the engine packages whose error is dropped. Record it with `Coverage::read_rows` or `Coverage::read_value`, so
-# that the report says what is missing. A value that no required source stands for gets a source of its own. The ones left:
-# - Most leave their value unknown, but the report doesn't say that a read failed. Nearly all are MySQL's.
-# - Three in MySQL answer in place of the read, and need an unknown state first: a failed `innodb_read_only` counts as
-#   off (probe.rs), our own sessions as one (pressure.rs), and the statement consumers as on (workload.rs).
-# - Three name the gap themselves: digest_status.rs in MySQL, terminations.rs and workload.rs in YugabyteDB.
-# - Two aren't reads: the drivers of SQL Server and MySQL wait a limited time for a cancelled statement to end.
-swallowed-reads = 33
+one-engine-settings = 150
+
+# Lines of code of a single engine, for each package that all engines share, without comments and tests. A line counts if
+# it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
+[limits.engine-lines]
+"crates/culprit-cloud" = 0
+"crates/culprit-core" = 12001
+"crates/culprit-native-collector" = 33
+"crates/culprit-workspace" = 1591
+
+# Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
+[limits.engine-packages]
+"crates/culprit-core" = 12
+"crates/culprit-native-collector" = 2
+"crates/culprit-workspace" = 10
+
+# Uses of names that only one engine needs, though the name doesn't say so. Whoever finds another one adds it to NEUTRAL
+# in dev/budgets.py.
+[limits.neutral-names]
+"OperationalSpace" = 25
+"SuspectPages" = 9
+"TuningFact" = 24
+"TuningObservation" = 14
+"collect_memory_failures" = 10
+"collect_page_wait_targets" = 10
+"collect_session_memory" = 10
+"collect_task_space" = 10
+"configured_log_rates" = 4
+"instance_resources" = 55
+
+# Places that take the value out of a `Secret` or copy one, for each package. A package that isn't listed has none. Only
+# where a value was taken out can it be printed or written, so read each new place.
+[limits.secret-openings]
+"app/src-tauri" = 1
+"crates/authentication/culprit-auth" = 5
+"crates/authentication/culprit-auth-aws" = 3
+"crates/authentication/culprit-auth-azure" = 12
+"crates/culprit-cli" = 2
+"crates/culprit-pgwire-host" = 3
+"crates/culprit-protocol" = 2
+"crates/culprit-workspace" = 29
+"crates/engines/clickhouse/provider" = 2
+"crates/engines/mssql/provider" = 3
+"crates/engines/mysql/provider" = 4
+"crates/notify/culprit-notify" = 4
+"crates/notify/culprit-notify-github" = 2
+"crates/notify/culprit-notify-pagerduty" = 1
+"crates/notify/culprit-notify-webhook" = 1
+"crates/recovery/culprit-blob-azure" = 5
+"crates/recovery/culprit-blob-s3" = 8
+"crates/telemetry/culprit-store-adx" = 8
+"crates/telemetry/culprit-store-clickhouse" = 3
 
 [loosened]
+guard-lines = { to = 17778, reason = "The guard for changed rules goes on with what the last run of a pull request left. Before, a large one never got to its largest packages. And only culprit-checks may decide how far a cause is known. That guard and its tests are 72 lines. And only tests may switch on what leads past the usual start of an engine's adapter: 18 lines. And only culprit-checks and Core may build the answer to a case, so that no surface has a second one: 24 lines. And only an engine's adapter may build captures through Core: 32 lines. And nobody counts the rows of a capture by hand: 20 lines. And that guard has to know an empty value of each new type that a rule returns: one line. And one test needs somebody who makes a wait on a real server: two lines. And a digest that could confirm a guess withholds itself or has a reason not to, and only a surface writes for a reader: 134 lines. And the guard that silences the answers of an engine has to find them in that engine's own package: five lines. And nobody decides by the name of an error's place or by its text: 59 lines." }
+one-engine-code = { to = 315, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
+one-engine-lines = { reason = "engine-lines replaces it. It counts every shared package, and also single lines in shared files." }
 one-engine-settings = { to = 157, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more." }
-swallowed-reads = { to = 33, reason = "It now counts every spelling that drops the error of an `.await`, such as `if let Ok(rows) = read.await`. By the old spellings, 24 are left of 26." }
+swallowed-reads = { reason = "It reached its goal, none. check-boundaries.py now refuses a read in an engine or in culprit-cloud that drops its error." }
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

@@ -15,7 +15,7 @@ use culprit_protocol::{
     activity::{
         ActivityBlockingFocusResult, ActivityCounters, ActivityFocusSource, ActivityFrameEvidence, ActivityFrameRow,
         ActivityFrameSource, ActivityLock, ActivitySessionContext, ActivityWait, LockWait, NativeSessionDetails,
-        OriginalActivity, RequestPoint, RequestSession,
+        OriginalActivity, RequestPoint, RequestSession, RunKey, RunningRequest,
     },
     batch_id,
     captured_snapshot::{CapturedSource, CapturedStreamRows},
@@ -30,6 +30,7 @@ const SOURCE: &str = "fixture-activity";
 #[engine_owners(api = culprit_model)]
 pub(super) struct Session {
     established: bool,
+    transaction: Option<String>,
 }
 
 impl NativeSessionDetails for Session {
@@ -41,6 +42,29 @@ impl NativeSessionDetails for Session {
     }
     fn has_established_generation(&self, _: &ActivityKey) -> bool {
         self.established
+    }
+    fn open_transaction(&self) -> Option<&str> {
+        self.transaction.as_deref()
+    }
+    fn history_name(&self) -> Option<NativeIdentity> {
+        None
+    }
+    fn remembers_ended_work(&self) -> bool {
+        false
+    }
+
+    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        None
+    }
+
+    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
+        None
+    }
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
+    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+        vec![]
     }
 }
 
@@ -199,7 +223,7 @@ pub(super) fn request(session: &str, request: &str) -> Point {
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
-        native: Some(Box::new(Session { established: true })),
+        native: Some(Box::new(Session { established: true, transaction: None })),
     };
     Point {
         session_context: Some(Box::new(context)),
@@ -220,8 +244,10 @@ pub(super) fn request(session: &str, request: &str) -> Point {
         wait: None,
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{session}-{request}"))),
+        code: None,
         client: None,
         statement: DefinitionPayload::sql_with_grammar("SELECT 1", PROFILE.grammar()),
+        previous: None,
         statement_maintenance: Some(StatementMaintenance::OtherStatement),
     }
 }
@@ -236,7 +262,13 @@ pub(super) fn quiet(session: &str) -> Point {
 
 /// A session the server no longer vouches for: another one may have taken its number.
 pub(super) fn replaced(mut point: Point) -> Point {
-    point.session_context.as_mut().unwrap().native = Some(Box::new(Session { established: false }));
+    point.session_context.as_mut().unwrap().native = Some(Box::new(Session { established: false, transaction: None }));
+    point
+}
+
+pub(super) fn in_transaction(mut point: Point, transaction: &str) -> Point {
+    let native = Session { established: true, transaction: Some(transaction.into()) };
+    point.session_context.as_mut().unwrap().native = Some(Box::new(native));
     point
 }
 
@@ -280,6 +312,7 @@ pub(super) fn source(rows: usize) -> Source {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
             native_rows: rows as u32,
+            counted: Default::default(),
             observations: rows as u32,
             coverage: StateSourceCoverage::collected(SOURCE.into(), rows as u32),
         },

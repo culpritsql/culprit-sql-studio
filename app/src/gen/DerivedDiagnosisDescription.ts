@@ -7,6 +7,7 @@ import type { DerivedDiagnosisCounts } from "./DerivedDiagnosisCounts";
 import type { DerivedDisplayContext } from "./DerivedDisplayContext";
 import type { DerivedFindingEvaluations } from "./DerivedFindingEvaluations";
 import type { DerivedInputReference } from "./DerivedInputReference";
+import type { DerivedLeftOut } from "./DerivedLeftOut";
 import type { DerivedOutputCoverageSet } from "./DerivedOutputCoverageSet";
 
 export type DerivedDiagnosisDescription = { analysis_id: string, analyzer: ComponentVersion, rules_version: string, language: string, 
@@ -17,4 +18,8 @@ display: DerivedDisplayContext, recorded_at: string, observed_from: string, obse
 /**
  * Completeness of the explicitly selected original inputs, never a healthy native population verdict.
  */
-input_read_complete: boolean, counts: DerivedDiagnosisCounts, output_coverage: DerivedOutputCoverageSet, finding_evaluations: DerivedFindingEvaluations, change_evaluations: Array<DerivedChangeEvaluation>, context_issues: Array<DerivedContextIssue>, };
+input_read_complete: boolean, counts: DerivedDiagnosisCounts, output_coverage: DerivedOutputCoverageSet, finding_evaluations: DerivedFindingEvaluations, change_evaluations: Array<DerivedChangeEvaluation>, context_issues: Array<DerivedContextIssue>, 
+/**
+ * What the analysis found and couldn't save.
+ */
+left_out?: DerivedLeftOut, };

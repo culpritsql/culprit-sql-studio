@@ -10,6 +10,8 @@ mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
 use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
+#[cfg(not(culprit_browser_catalog))]
+use crate::{i18n::MessageValue, message};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -222,6 +224,12 @@ pub struct IndexStat {
     /// Its usage counters cover the time since at least.
     /// `None`: as old as the counters, as far as anyone knows.
     pub created_at_latest: Option<String>,
+    /// For how many days its reads were counted and there were none, added up over the restarts of the counters by
+    /// somebody who saw them again and again. The time that nobody counted isn't in it. `None` for a scan, whose counters
+    /// answer alone, and for an index that is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_days: Option<f64>,
     /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its
     /// own copy of the parent's index. Judge it (unused, duplicate) at the parent. `None` for an index of its own.
     pub partition_of: Option<String>,
@@ -249,6 +257,7 @@ impl IndexStat {
             (Some(a), Some(b)) => {
                 !a.fingerprint.trim().is_empty()
                     && a.fingerprint != crate::REDACTED_PLACEHOLDER
+                    && !a.fingerprint.is_withheld()
                     && a.fingerprint == b.fingerprint
             }
             (None, None) => {
@@ -291,7 +300,7 @@ pub fn missing_index_includes(keys: &[&str], existing: &[String], requested: &[S
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct IndexFilterFacts {
-    pub fingerprint: String,
+    pub fingerprint: crate::OriginalDigest,
     pub matching_queries: Vec<String>,
     // Only column names and redacted values; positive coverage is retained separately by statement identity.
     pub equalities: Option<Vec<(String, String)>>,
@@ -726,5 +735,16 @@ impl CatalogChangeEvent {
             table: None,
             object: Some(list.into()),
         }
+    }
+
+    /// Only the newest `kept` rows of `list` were read, and `names` says what they are. What changed before `oldest`,
+    /// the date of the last of them, is unknown.
+    pub fn older_unread(list: &str, names: &'static str, oldest: &str, kept: usize) -> Self {
+        Self::unread(
+            list,
+            oldest.into(),
+            message!("core.model.changes.older_unread"),
+            message!("core.model.changes.newest_only", names = MessageValue::keyword(names), count = kept),
+        )
     }
 }

@@ -527,7 +527,7 @@ fn health_says_what_it_said() {
     let mut s = edited(&yb, |v| remove_body(v, "node-resources"));
     crate::check_analysis::record(
         &mut s,
-        culprit_core::source_id::DOCDB_NODE_RESOURCES,
+        culprit_yugabyte_knowledge::scan_sources::NODE_RESOURCES.name,
         culprit_model::coverage::SourceState::Unavailable,
         Some("The login can't read yb_servers_metrics."),
     );
@@ -942,6 +942,7 @@ fn session(id: &str, state: &str) -> Session {
         resource_usage: None,
         progress_eligible: None,
         sql_context: None,
+        code: None,
         activity_key: None,
         action_target: None,
         id: id.into(),
@@ -961,6 +962,7 @@ fn session(id: &str, state: &str) -> Session {
         cpu_ms: None,
         reads: None,
         sql: None,
+        sql_unavailable: None,
         maintenance: None,
     })
 }
@@ -1196,7 +1198,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     let mut s = edited(&yb, |v| remove_body(v, "termination-history"));
     crate::check_analysis::record(
         &mut s,
-        culprit_core::source_id::DOCDB_TERMINATIONS,
+        culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name,
         culprit_model::coverage::SourceState::Unavailable,
         Some("The login can't read yb_terminated_queries."),
     );

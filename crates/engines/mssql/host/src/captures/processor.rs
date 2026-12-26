@@ -1,0 +1,54 @@
+//! Bind the independently observed CPU/NUMA populations and the original instance epoch.
+
+use super::capture_binding::{CaptureBinding, requested};
+use culprit_core::telemetry::NativeDataset;
+
+use culprit_core::{Observation, read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::error::Result;
+use culprit_mssql::resources::processor_capture::{ProcessorFrame, ProcessorPopulation, ProcessorRead};
+
+impl CaptureBinding for ProcessorRead {
+    type Frame = ProcessorFrame;
+    const ENVELOPE_BYTES: Option<usize> = Some(super::STATE_RECORD_ENVELOPE_BYTES);
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        requested(request, [Self::ProcessCpu, Self::NumaNodes], Self::dataset)
+    }
+
+    fn bind(frame: ProcessorFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame, request)
+    }
+}
+fn bind_frame(frame: ProcessorFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+    let point = ProcessorRead::admit(request)?;
+    let mut records = Vec::new();
+    for population in frame.populations {
+        match population {
+            ProcessorPopulation::Topology(topology) => records.extend(
+                super::resource_observations::bind_processor_topology(&topology)?
+                    .into_iter()
+                    .map(TelemetryRecord::Operational),
+            ),
+            ProcessorPopulation::Counters { source, rows } => {
+                for row in rows {
+                    records.push(TelemetryRecord::Operational(Observation::from_counters(source, row)?));
+                }
+            }
+        }
+    }
+    let snapshot = StateSnapshotDescription::of_rows(
+        SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())),
+        [frame.context.observed_from, frame.context.observed_until],
+        records.len(),
+        frame.sources,
+    )?;
+    Ok(FrozenObservation {
+        records,
+        description: CollectionDescription::of_read(
+            frame.context.target,
+            frame.context.partition,
+            point.source(),
+            SourceObservation::plain_snapshot(snapshot),
+        ),
+    })
+}

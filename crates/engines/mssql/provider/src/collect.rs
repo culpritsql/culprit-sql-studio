@@ -72,7 +72,10 @@ mod tests {
         use crate::resources::test_support::{FakeRead, replace};
         use crate::{query_store::Reader, sources, value::Val};
         use culprit_model::{SourceState, snapshot_options::SnapshotOptions};
-        use culprit_mssql_knowledge::catalog::reads::settings::fixture::{assert_outcome, options, probe_coverage};
+        use culprit_mssql_knowledge::{
+            catalog::reads::settings::fixture::{assert_outcome, options, probe_coverage},
+            query_store::reads::workload::history::fixture::interval_row,
+        };
 
         let options_row = replace(
             &options(),
@@ -90,9 +93,9 @@ mod tests {
         let mut native = FakeRead::new(vec![
             Ok(vec![layout]),
             Ok(vec![window.clone()]),
-            Ok(vec![]),       // Runtime statistics.
-            Ok(vec![]),       // Missing-index askers.
-            Ok(vec![]),       // Timeline interval layout.
+            Ok(vec![]), // Runtime statistics.
+            Ok(vec![]), // Missing-index askers.
+            Ok(vec![interval_row(60)]),
             Ok(vec![]),       // Timeline points.
             Ok(vec![window]), // Final window verification.
         ]);

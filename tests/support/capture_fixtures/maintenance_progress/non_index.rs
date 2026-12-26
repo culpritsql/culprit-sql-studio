@@ -2,7 +2,7 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    activity_observation, bind_postgres_maintenance, fixture, original_source,
+    activity_observation, fixture, original_source,
 };
 use crate::capture_fixtures::Recovery;
 #[cfg(test)]
@@ -180,7 +180,11 @@ fn evidence(
             })
             .is_ok()
     );
-    let record = TelemetryRecord::Operational(bind_postgres_maintenance(point, native_source).unwrap());
+    let record = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+        native_source,
+        point.key().unwrap(),
+        point.into(),
+    ));
     ExportedRecord::new_in(
         &source,
         &fixture().0.capture,

@@ -1,6 +1,7 @@
 //! Native error-log records retain their source vocabulary; connection numbers never establish a query owner.
 use crate::reads::{Flavor, NativeEvidenceRow, row_integer, row_text};
 use chrono::{DateTime, Utc};
+use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
 use culprit_model::{Counter, Error, ErrorCode, Result, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -132,9 +133,56 @@ impl culprit_model::native_failures::NativeFailureEvent for MysqlErrorLogObserva
     }
 }
 
+/// Entries that say on their own that something is wrong with the data or the server.
+/// https://dev.mysql.com/doc/mysql-errors/8.4/en/error-message-elements.html
+const COUNTS_ONCE: [(&str, &[&str]); 4] = [
+    (
+        "the data may be damaged",
+        &[
+            "MY-010237",
+            "MY-010238",
+            "MY-010239",
+            "MY-010407",
+            "MY-011063",
+            "MY-011906",
+            "MY-011937",
+            "MY-012519",
+            "MY-012523",
+            "MY-012531",
+            "MY-012960",
+            "MY-012965",
+            "MY-013139",
+            "MY-013143",
+            "MY-013535",
+            "MY-013598",
+            "MY-014047",
+            "MY-014048",
+        ],
+    ),
+    ("the server crashed", &["MY-012872", "MY-013183"]),
+    ("the disk or the table has no space left", &["MY-000020", "MY-000035", "MY-012899", "MY-013132", "MY-013133"]),
+    (
+        "the server ran out of memory",
+        &["MY-000005", "MY-010089", "MY-010090", "MY-010134", "MY-010934", "MY-010935", "MY-012565", "MY-012956"],
+    ),
+];
+
 impl MysqlErrorLogObservation {
-    pub fn establishes_failure(&self) -> bool {
-        self.priority == "Error"
+    /// Whether this entry is a trouble, and whether one of its kind is enough for an incident.
+    pub fn incident_weight(&self) -> Option<FailureWeight> {
+        if self.priority != "Error" {
+            return None;
+        }
+        let code = self.error_code.as_deref().unwrap_or_default();
+        let once = COUNTS_ONCE.iter().find(|(_, codes)| codes.contains(&code));
+        Some(match once {
+            Some((reason, _)) => FailureWeight::Once(reason),
+            // The entry doesn't name the statement.
+            None if !code.is_empty() => {
+                FailureWeight::Repeated(RepeatedFailure { error: code.into(), statement: None })
+            }
+            None => return None,
+        })
     }
 
     /// MySQL LOGGED is TIMESTAMP(6), whose range is narrower than UNIX_TIMESTAMP's argument range.

@@ -60,9 +60,13 @@ pub struct TuningObservation {
     pub fact: TuningFact,
 }
 impl TuningObservation {
-    pub fn is_valid(&self) -> bool {
+    pub fn own_fact(&self) -> &crate::facts::EngineFact {
         let TuningFact::Engine(fact) = &self.fact;
-        fact.tuning_evidence().is_some_and(|value| value.is_valid_for(&self.source))
+        fact
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.own_fact().tuning_evidence().is_some_and(|value| value.is_valid_for(&self.source))
     }
 }
 
@@ -88,6 +92,7 @@ mod tests {
                 text,
                 redaction_version: REDACTION_VERSION,
                 recompile_on_execution: None,
+                cut_by_source: false,
             },
             failures: Counter::new(9_007_199_254_740_993),
             last_failure_reason: None,
@@ -114,7 +119,10 @@ mod tests {
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::QUERY_HINTS.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::query_store::QUERY_HINTS.id.into(),
+                    1,
+                )],
             }),
         }
     }
@@ -123,8 +131,10 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let mut source = source();
         let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
-        let row =
-            TelemetryRecord::Tuning(TuningObservation { source: crate::source_id::QUERY_HINTS.into(), fact: hint() });
+        let row = TelemetryRecord::Tuning(TuningObservation {
+            source: culprit_mssql::read_sources::query_store::QUERY_HINTS.id.into(),
+            fact: hint(),
+        });
         let exported = ExportedRecord::new_in(
             &source,
             &capture,

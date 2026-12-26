@@ -1,4 +1,4 @@
-//! One outstanding intent per episode; completed execution-target stages retain bounded replay receipts.
+//! One unfinished intent per episode; completed execution-target stages retain bounded replay receipts.
 use super::*;
 use crate::failure::journal_failure;
 use crate::fleet::admission_state::{
@@ -44,7 +44,11 @@ impl FocusedReceipt {
 pub enum FocusedStage {
     Outstanding,
     Completed,
-    Cancelled { key: String },
+    Cancelled {
+        key: String,
+        /// Whether the same question may be: the server refused it, or its try broke a rule.
+        may_be_asked_again: bool,
+    },
 }
 
 struct StoredReceipt {
@@ -159,7 +163,10 @@ impl<D: ScheduleDomain> Files<D> {
             }
             (None, Some(receipt)) => Ok(Some(match &receipt.settlement {
                 FocusedSettlement::Completed { .. } => FocusedStage::Completed,
-                FocusedSettlement::Cancelled { .. } => FocusedStage::Cancelled { key: receipt.key },
+                FocusedSettlement::Cancelled { reason } => {
+                    let may_be_asked_again = reason.may_be_asked_again();
+                    FocusedStage::Cancelled { key: receipt.key, may_be_asked_again }
+                }
             })),
             (None, None) => Ok(None),
             _ => Err(locate_error!(state_failed())),
@@ -210,19 +217,15 @@ impl<D: ScheduleDomain> Files<D> {
         {
             return Err(locate_error!(capacity()));
         }
-        let conflict: bool = transaction
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM investigation_intents WHERE episode_id=?1 OR stage_key=?2)",
-                params![identity.episode_id, identity.episode_stage_key],
-                |row| row.get(0),
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        if conflict {
+        if !permits_question(&transaction, identity.episode_id, &identity.episode_stage_key)? {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         if let Some(receipt) = receipt(&transaction, &identity.episode_stage_key)? {
-            if !matches!(receipt.settlement, FocusedSettlement::Cancelled { .. })
-                || receipt.key == *key
+            let permits_another = match &receipt.settlement {
+                FocusedSettlement::Completed { .. } => false,
+                FocusedSettlement::Cancelled { reason } => receipt.key != *key || reason.may_be_asked_again(),
+            };
+            if !permits_another
                 || receipt.episode_id != identity.episode_id
                 || receipt.episode_stage_key != identity.episode_stage_key
             {
@@ -269,6 +272,8 @@ impl<D: ScheduleDomain> Files<D> {
         }
         let settlement = match (&focus.status, cancelled) {
             (FocusStatus::Completed { result }, None) => FocusedSettlement::Completed { result: result.clone() },
+            // Nobody can use its result, so the question is as open as one that has none.
+            (FocusStatus::Completed { .. }, Some(reason)) => FocusedSettlement::Cancelled { reason },
             (FocusStatus::Pending, Some(reason))
                 if matches!(focus.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent) =>
             {
@@ -346,6 +351,25 @@ pub(super) fn receipts<D: ScheduleDomain>(connection: &Connection) -> Result<Vec
         decoded.push(receipt);
     }
     Ok(decoded)
+}
+
+/// The same rule as the scheduler's: no stage twice, and no second question while one of the incident has no result.
+fn permits_question(connection: &Connection, episode: &str, stage: &str) -> Result<bool> {
+    let failed = |error: rusqlite::Error| journal_failure(locate_error!(state_failed()), &error);
+    let mut others = connection
+        .prepare(
+            "SELECT stage_key,state_json FROM investigation_intents JOIN admission_focused USING(id) WHERE episode_id=?1 OR stage_key=?2",
+        )
+        .map_err(failed)?;
+    let mut others = others.query(params![episode, stage]).map_err(failed)?;
+    while let Some(other) = others.next().map_err(failed)? {
+        let (key, state): (String, String) = (other.get(0).map_err(failed)?, other.get(1).map_err(failed)?);
+        let state: FocusState = super::scheduler::decode(&state)?;
+        if key == stage || !state.status.is_completed() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn receipt(connection: &Connection, stage: &str) -> Result<Option<FocusedReceipt>> {

@@ -1,7 +1,8 @@
 //! Bind retained native findings and publisher output to the portable archive reader.
 use crate::{DerivedChange, DerivedFinding, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding};
+use culprit_evidence::analytical::ranked_answers::Reading;
 use culprit_evidence::reader_contract::archive::{AnalysisContext, PublishedAnswers, WindowArtifactChoice};
-use culprit_model::{EngineId, Result};
+use culprit_model::{EngineId, Result, UtcInstant, error_detail::DeliveryProblem};
 use culprit_protocol::{
     DiagnosticCaptureRef, PublishedResourceWindow, WindowNativeClock, WindowPublishedRules, WindowRowPlacement,
     derived_diagnosis::DerivedDiagnosisDescription,
@@ -18,15 +19,16 @@ impl PublishedAnswers for WindowPublishedAnalysis {
         read_complete: bool,
     ) -> Self {
         use crate::retained_synthesis::{ChecksSynthesizer, checks_synthesis::BUILTIN_RULES_VERSION};
-        let rules = if context.description.rules_version == BUILTIN_RULES_VERSION
-            && context.description.analyzer == ChecksSynthesizer::builtin_analyzer()
-        {
+        let rules = if ChecksSynthesizer::analyzed(&context.description) {
             WindowPublishedRules::MatchesCurrentBuiltin
         } else {
             WindowPublishedRules::OtherRules { expected: BUILTIN_RULES_VERSION.into() }
         };
         Self {
-            conclusive_checks: context.description.finding_evaluations.conclusive_checks().into_iter().collect(),
+            conclusive_checks: {
+                let DerivedDiagnosisDescription { finding_evaluations, left_out, .. } = &context.description;
+                finding_evaluations.conclusive_checks(left_out.as_ref()).into_iter().collect()
+            },
             copies: vec![context.capture.clone()],
             context,
             limitations: vec![],
@@ -69,15 +71,21 @@ impl PublishedAnswers for WindowPublishedAnalysis {
     fn findings_mut(&mut self) -> impl Iterator<Item = (&Self::Finding, &mut WindowRowPlacement)> {
         self.findings.iter_mut().map(|row| (&row.finding, &mut row.placement))
     }
+    fn readings(&self) -> Result<Vec<Reading>> {
+        let DerivedDiagnosisDescription { analysis_id, observed_from, observed_until, .. } = &self.context.description;
+        let instant = |at: &str| UtcInstant::parse(at).map_err(|_| DeliveryProblem::Integrity.error());
+        let seen = [instant(observed_from)?, instant(observed_until)?];
+        let readings = self.findings.iter();
+        Ok(readings
+            .map(|row| Reading { revision: None, answer: row.finding.ranked(analysis_id, seen.clone()) })
+            .collect())
+    }
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
         for row in &self.findings {
             let finding = &row.finding;
-            if let Some(query) = &finding.query {
-                choices.push(WindowArtifactChoice::query(
-                    &finding.finding.title,
-                    std::slice::from_ref(&query.reference),
-                    &query.sql,
-                ));
+            let of_case = WindowArtifactChoice::of_case(&finding.finding.title, &finding.case);
+            if !of_case.is_empty() {
+                choices.extend(of_case);
             } else if !finding.inputs.is_empty() {
                 choices.push(WindowArtifactChoice {
                     title: &finding.finding.title,

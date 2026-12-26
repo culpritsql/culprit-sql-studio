@@ -1,4 +1,4 @@
-use culprit_check_kit::{Applicability, SharedCheck};
+use culprit_check_kit::{Applicability, Contributions, SharedCheck};
 use culprit_checks::pipeline::detect;
 use culprit_model::check_evidence::{CheckEvidence, CheckStatus};
 use culprit_model::finding::{Category, CheckInfo};
@@ -126,6 +126,7 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
             ..CheckDecl::new(
                 ObservedCheck::Any,
                 Category::Queries,
+                culprit_check_kit::who::MEASURED_STATEMENT,
                 &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
                 || culprit_check_kit::CheckText {
                     title: "Observer".into(),
@@ -167,10 +168,17 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     let registration =
         crate::analysis::checks::builtins().find(|check| check.declaration().id == CONFIGURATION.id).unwrap();
     let access = EngineAccess::admitted(engine);
+    let silent = registration.evidence_in(&snapshot, access, &Contributions::default());
+    assert!(matches!(silent, CheckEvidence::AllBut { .. }), "nothing says that the processors were read: {silent:?}");
+    snapshot.sources.push(culprit_model::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_mssql::sources::PROCESSOR_TOPOLOGY.name).unwrap(),
+        state: culprit_model::SourceState::Collected,
+        reason: None,
+    });
     let original = snapshot.checked_base().unwrap();
     let contributions = Contributions::default();
     let measured = Scan::open(&original, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
-    assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Available));
+    assert!(matches!(registration.evidence_in(&snapshot, access, &Contributions::default()), CheckEvidence::Available));
     assert!(CONFIGURATION.can_assess_absence(&measured));
 
     snapshot.settings.clear();
@@ -178,18 +186,22 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     fields.settings.clear();
     let base = SnapshotBase::assemble(fields, Coverage::default()).unwrap();
     let empty = Scan::open(&base, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
-    assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        registration.evidence_in(&snapshot, access, &Contributions::default()),
+        CheckEvidence::Insufficient(_)
+    ));
     assert!(!CONFIGURATION.can_assess_absence(&empty));
 }
 
 #[test]
 fn every_shipped_gate_is_declared_once_and_only_native_observations_need_a_binding() {
     use culprit_check_kit::evidence::requirements::Requirement;
+    let snapshot = crate::analysis::waits::snapshot_with(MSSQL);
     for check in crate::analysis::checks::builtins() {
         let declaration = check.declaration();
         assert!(!declaration.requires.is_empty(), "{}", declaration.id);
         let native = declaration.requires.iter().filter(|r| matches!(r, Requirement::Additional(_))).count();
-        assert_eq!(native, usize::from(check.observation().is_some()), "{}", declaration.id);
+        assert_eq!(native, usize::from(check.observed(&snapshot).is_some()), "{}", declaration.id);
     }
 }
 
@@ -209,19 +221,30 @@ fn verify_native_observation(mut snapshot: crate::SnapshotDraft, declaration: &'
         state: SourceState::Collected,
         reason: None,
     }));
-    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Available), "{}", declaration.id);
+    assert!(
+        matches!(check.evidence_in(&snapshot, access, &Contributions::default()), CheckEvidence::Available),
+        "{}",
+        declaration.id
+    );
     assert!(matches!(
         crate::analysis::evidence::assess_in(declaration.requires, &snapshot, access),
         CheckEvidence::Unavailable(_)
     ));
     let mut empty = snapshot.clone();
     empty.observations.clear();
-    assert!(matches!(check.evidence_in(&empty, access), CheckEvidence::Insufficient(_)), "{}", declaration.id);
+    assert!(
+        matches!(check.evidence_in(&empty, access, &Contributions::default()), CheckEvidence::Insufficient(_)),
+        "{}",
+        declaration.id
+    );
     if !sources.is_empty() {
         snapshot.sources.last_mut().unwrap().state = SourceState::Partial;
         empty.sources.last_mut().unwrap().state = SourceState::Partial;
-        assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
-        assert!(matches!(check.evidence_in(&empty, access), CheckEvidence::Unavailable(_)));
+        assert!(matches!(
+            check.evidence_in(&snapshot, access, &Contributions::default()),
+            CheckEvidence::Insufficient(_)
+        ));
+        assert!(matches!(check.evidence_in(&empty, access, &Contributions::default()), CheckEvidence::Unavailable(_)));
     }
 }
 
@@ -336,6 +359,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     repeated-request           mssql postgres yugabyte mysql sqlite
     heavy-query                mssql postgres yugabyte mysql sqlite clickhouse
     internal-retries           yugabyte
+    terminated-queries         yugabyte
     chatty-query               mssql postgres yugabyte mysql clickhouse
     plan-warnings              mssql postgres yugabyte mysql
     plan-insights              mssql postgres yugabyte mysql sqlite
@@ -346,6 +370,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     parallel-worker-shortfall  postgres
     temp-spill                 mssql postgres yugabyte mysql sqlite clickhouse
     clickhouse-health          clickhouse
+    disk-space                 clickhouse
     stale-stats                mssql postgres
     heap-table                 mssql
     dead-rows                  postgres
@@ -358,8 +383,10 @@ const ENGINES_OF_EACH_CHECK: &str = "
     audit-disabled             mssql postgres mysql
     backup-retention-short     mssql postgres yugabyte mysql
     integrity-check-overdue    mssql postgres mysql
+    damaged-pages              mssql
     deadlocks                  mssql postgres mysql
     memory-grant               mssql
+    query-spills               mssql
     memory-queue               mssql
     compile-pressure           mssql
     compile-queue              mssql
@@ -371,6 +398,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     tier-limit                 mssql
     checkpoint-pressure        postgres
     row-lock-waits             mysql
+    metadata-lock-waits        mysql
     storage-capacity           mssql
     log-reuse-blocked          mssql
     sequence-capacity          mssql postgres mysql
@@ -382,6 +410,11 @@ const ENGINES_OF_EACH_CHECK: &str = "
     jit-overhead               postgres
     log-volume                 mssql postgres
     lock-time                  mssql postgres yugabyte mysql sqlite clickhouse
+    work-share                 mssql mysql
+    contention-share           mssql mysql
+    growing-work               mssql mysql
+    repeated-wait              mssql
+    sampled-share              yugabyte
     big-result                 mssql postgres yugabyte mysql
     hot-rows                   mssql
     lock-escalations           mssql

@@ -43,7 +43,7 @@ impl Workspace {
         let root = self.collection_admission_path();
         let Unfinished { records, unreadable } = SourceAdmission::unfinished_records(root.clone()).await?;
         let mut reads = Vec::new();
-        for UnfinishedRecord { record, owned } in records {
+        for UnfinishedRecord { record, owned, sessions } in records {
             let (Some(observation_id), Some(target)) = (record.status.observation_id, record.original_target) else {
                 continue;
             };
@@ -53,6 +53,7 @@ impl Workspace {
                 started_unix_seconds: record.recorded_at_unix_seconds,
                 owned,
                 unreadable: None,
+                sessions,
             });
         }
         for capture in captures {
@@ -77,6 +78,8 @@ impl Workspace {
                 started_unix_seconds: None,
                 owned: false,
                 unreadable,
+                // Without a record nobody knows what its server confirmed.
+                sessions: RecordedSessions::unnamed(),
             });
         }
         let unreadable = self.unexplained(unreadable, &reads)?;
@@ -106,8 +109,29 @@ impl Workspace {
     /// Ask the server that ran it. The answer that a read has ended does what a person does with
     /// `collect admission acknowledge`.
     pub(crate) async fn ask_about_lost_read(&self, observation_id: &str) -> ReadEnd {
-        // Only the workspace's own files end up here. The other servers don't depend on them.
-        self.try_ask(observation_id).await.unwrap_or(ReadEnd::Unknown(EndUnknown::Unrecorded))
+        match self.try_ask(observation_id).await {
+            Ok(end) => end,
+            // A read in this process keeps its record locked until it has ended.
+            Err(error) if error.detail == Some(ErrorDetail::SourceAdmissionBusy) => ReadEnd::Running,
+            // Only the workspace's own files end up here. The other servers don't depend on them.
+            Err(_) => ReadEnd::Unknown(EndUnknown::Unrecorded),
+        }
+    }
+
+    /// The runner has waited until the time limit of each of these sessions has ended its statement for certain. The
+    /// record has to name the same statements as when the wait began.
+    pub(crate) async fn lost_read_ended_by_time(
+        &self,
+        observation_id: &str,
+        sessions: &RecordedSessions,
+    ) -> Result<bool> {
+        let recorded = SourceAdmission::lost_sessions(self.collection_admission_path(), observation_id).await?;
+        let unchanged = recorded.is_some_and(|(_, recorded)| recorded.same_statements(sessions));
+        if !unchanged || sessions.longest_statement().is_none() {
+            return Ok(false);
+        }
+        when_free(|| self.acknowledge_collection_quiescence(observation_id)).await?;
+        Ok(true)
     }
 
     async fn try_ask(&self, observation_id: &str) -> Result<ReadEnd> {
@@ -125,9 +149,13 @@ impl Workspace {
         let mut asking = sessions.clone();
         asking.opening = asking.opening.saturating_add(QUESTION_CONNECTIONS);
         record(&root, &target, observation_id, &asking).await?;
+        let logins = connections.logins_of(&route);
         let check = self.check_sessions(&route.for_collection(), &sessions).await;
         let mut left = sessions;
-        left.extend(check.lost);
+        left.extend(RecordedSessions {
+            known: check.lost.known.into_iter().filter_map(|session| logins.confirm(Some(session))).collect(),
+            ..check.lost
+        });
         record(&root, &target, observation_id, &left).await?;
         if check.end == ReadEnd::Ended {
             when_free(|| self.acknowledge_collection_quiescence(observation_id)).await?;

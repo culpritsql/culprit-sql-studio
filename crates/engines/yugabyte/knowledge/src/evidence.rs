@@ -1,5 +1,6 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
 use crate::family::maintenance_command::MaintenanceCommand;
+use culprit_check_kit::incident_limit::Extent;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
@@ -47,7 +48,23 @@ pub struct YsqlTerminationObservation {
     pub history_complete: bool,
 }
 
+/// A host's row, for the captures that keep ended queries among their rows.
+pub trait TerminationSample {
+    fn terminated_query(&self) -> Option<&YsqlTerminationObservation>;
+}
+
 impl YsqlTerminationObservation {
+    /// The record as a scan's history has it.
+    pub fn event(&self) -> QueryTermination {
+        QueryTermination {
+            query_id: self.query_id.clone(),
+            node: self.emitter_node.clone(),
+            started_at: self.started_at.clone(),
+            ended_at: self.ended_at.clone(),
+            reason: self.reason,
+        }
+    }
+
     /// Retain the selected local record without treating an evictable history as a complete log.
     pub fn from_local_event(node: &str, database_oid: u32, event: QueryTermination) -> Result<Self> {
         let observation = Self {
@@ -206,6 +223,11 @@ pub enum YugabyteFact<Read> {
 }
 
 impl<Read> YugabyteFact<Read> {
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::Termination(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     pub fn singleton_envelope(
         &self,
         maintenance_source: impl FnOnce(&Read) -> &str,
@@ -301,6 +323,11 @@ impl<Read> YugabyteFact<Read> {
             Self::MaintenanceProgress(point) => Some(point),
             _ => None,
         }
+    }
+
+    /// Index builds are all that YugabyteDB reports, so the source can't contradict the point.
+    pub fn maintenance_point_from(&self, _source: &str) -> Option<&YsqlMaintenanceProgressObservation> {
+        self.maintenance_point()
     }
 
     pub fn maintenance_progress_entry<Wait>(

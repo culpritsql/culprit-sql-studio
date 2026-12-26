@@ -1,7 +1,7 @@
 //! The waits and pages that each declared page read finds on a scripted server.
 use super::{holders::holder_lookup, writers::writer_lookup, *};
 use crate::value::Rec;
-use culprit_mssql_knowledge::activity::reads::held::fixture::{details, metadata};
+use culprit_mssql_knowledge::activity::reads::held::fixture::{details, metadata, running};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::page_wait;
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{header, healthy_resources, participant};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::shared_tempdb::fixture::{tempdb, tempdb_header};
@@ -71,7 +71,7 @@ fn database_pages(server: Server, pages: usize, waiting: Waiting) -> Vec<Answer>
         (&["sys.dm_db_page_info("], headers.collect()),
         (&["@operational_id"], vec![layout_row(true, &[])]),
         (&["sys.dm_db_index_operational_stats("], points),
-        (&["sys.dm_exec_sql_text("], numbered(|page| details(42 + page, "UPDATE dbo.orders SET total=1"))),
+        (&["sys.dm_exec_sql_text("], vec![details(0, "UPDATE dbo.orders SET total=1")]),
         (&["sys.dm_db_resource_stats"], vec![healthy_resources()]),
         waiting.checked(&waits),
         (&["sys.dm_exec_requests"], waits.iter().map(|wait| server.reports(wait)).collect()),
@@ -84,7 +84,7 @@ fn tempdb_page(server: Server, waiting: Waiting) -> Vec<Answer> {
         (&["sys.dm_db_page_info("], vec![tempdb_header(0)]),
         (&["tempdb_database_id", "<file id="], vec![tempdb(Some(1))]),
         (&["tempdb_database_id"], vec![tempdb(None)]),
-        (&["sys.dm_exec_sql_text("], vec![details(42, "INSERT dbo.work VALUES(1)")]),
+        (&["sys.dm_exec_sql_text("], vec![details(0, "INSERT dbo.work VALUES(1)")]),
         waiting.checked(std::slice::from_ref(&wait)),
         (&["sys.dm_exec_requests"], vec![server.reports(&wait)]),
     ]
@@ -132,9 +132,18 @@ pub(in crate::telemetry::held::tests) async fn population(read: &CaptureRead, se
                     key: page.request.key.clone(),
                     statement_identity: page.request.statement_identity.clone().unwrap(),
                 });
-                let requests = requests.collect();
-                let request = PagePopulation::Paired { original: Box::new(original.context), requests };
-                captures.push(capture(read, request, answers(), sources).await);
+                let requests: Vec<_> = requests.collect();
+                let request = || PagePopulation::Paired {
+                    original: Box::new(original.context.clone()),
+                    requests: requests.clone(),
+                };
+                captures.push(capture(read, request(), answers(), sources).await);
+                // Without the right to see tasks, the requests are asked for alone.
+                if matches!(waiting, Waiting::Request) {
+                    let mut refusing = answers();
+                    refusing.refuses = Some("sys.dm_os_waiting_tasks");
+                    captures.push(capture(read, request(), refusing, sources).await);
+                }
             }
         }
         _ if shared => {
@@ -157,18 +166,21 @@ fn every_population() -> impl Iterator<Item = (usize, Waiting)> {
     (1..=PAGES).flat_map(|pages| Waiting::ALL.map(|waiting| (pages, waiting)))
 }
 
+/// The holder runs another statement than the waiting task.
+const HOLDER: &str = "CD12";
+
 pub(in crate::telemetry::held::tests) async fn page_holders(read: &CaptureRead, server: Server) -> Captured {
     let task = culprit_mssql_knowledge::activity::reads::held::page_targets::holders::fixture::task_row();
     let answers = || {
         let point = culprit_mssql_knowledge::activity::reads::held::page_targets::holders::fixture::point(
             &task,
-            &[metadata(43)],
+            &[running(&metadata(43), HOLDER)],
         );
         let checked = culprit_mssql_knowledge::activity::reads::held::page_targets::holders::fixture::point(&task, &[]);
         let mut answers: Vec<Answer> = vec![
             (&["holder_task_address"], point.iter().map(|row| server.reports(row)).collect()),
             (&["@tasks.nodes("], checked),
-            (&["sys.dm_exec_sql_text(", "session=\"43\""], vec![details(43, "INSERT dbo.orders(id) VALUES(7)")]),
+            (&["sys.dm_exec_sql_text(", HOLDER], vec![details(0, "INSERT dbo.orders(id) VALUES(7)")]),
             (&["sys.dm_exec_requests", "sys.dm_os_waiting_tasks"], vec![server.reports(&task)]),
         ];
         answers.extend(database_pages(server, 1, Waiting::Task));

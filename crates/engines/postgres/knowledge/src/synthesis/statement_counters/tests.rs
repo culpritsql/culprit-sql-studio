@@ -1,18 +1,37 @@
 use std::collections::BTreeMap;
 
-use super::window::{Definition, Definitions, StatementWindows};
-use super::{CounterPoint, difference_sample, exact_calls, postgres_sample_metrics, projection::project_population};
+use super::{CounterPoint, Statements};
 use crate::paged_capture::STATEMENTS;
-use crate::statements::{guarded_sample_owner, is_top_level};
+use crate::statements::guarded_sample_owner;
+use culprit_check_kit::statement_report::{
+    CountedServer, DataFileWork, Definition, Definitions, Intervals, exact_calls, project_population, recorded,
+};
 use culprit_model::{
-    DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, SharedResourceIdentity,
-    SharedResourceKind, WaitClass,
+    Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, Result,
+    SharedResourceIdentity, SharedResourceKind, UtcInstant, WaitClass,
     derived_diagnosis::CollectedAnalysisLimit,
     plan::DefinitionPayload,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
-    workload::StatementOrigin,
+    time::canonical_time,
+    workload::{
+        StatementOrigin,
+        family::{RecordedInterval, StatementId, WorkExtent},
+        share::{RankedStatements, RecognizedStatements},
+    },
 };
-use culprit_protocol::{NativeReadContext, SourcePartition, StatementCounterRow, StatementCounterSample};
+use culprit_protocol::{
+    EarlierTotals, NativeReadContext, SourcePartition, StatementCapture, StatementCounterRow, StatementCounterSample,
+    StatementPopulation, StatementsSince, UnlistedStatements,
+};
+
+fn guarded<'a>(
+    source: &'a str,
+    context: &'a NativeReadContext,
+    rows: &'a [StatementCounterRow<'a>],
+    all: Option<&'a StatementPopulation>,
+) -> Option<CounterPoint<'a>> {
+    CounterPoint::guarded(StatementCapture { source, context, rows, all })
+}
 
 fn sample(calls: u64, observed_at: &str) -> StatementCounterSample {
     let mut qualifiers = BTreeMap::new();
@@ -54,22 +73,13 @@ fn sample(calls: u64, observed_at: &str) -> StatementCounterSample {
 }
 
 #[test]
-fn guards_differences_and_projects_postgres_statement_counters() {
+fn a_statement_gives_its_calls_blocks_and_waits_for_data_files() {
     let before = sample(10, "2026-10-01T01:00:00.000000000Z");
-    let after = sample(25, "2026-10-01T02:00:00.000000000Z");
     assert!(guarded_sample_owner(&before).is_ok());
-    assert!(is_top_level(&before.identity));
     assert_eq!(exact_calls(&before), Some(10));
 
-    let delta = difference_sample(&before, &after).unwrap();
-    assert_eq!(exact_calls(&delta), Some(15));
-    assert!(difference_sample(&after, &before).is_none());
-
-    let metrics = postgres_sample_metrics(&before);
-    assert_eq!(metrics.physical_reads, Some(30.0));
-    assert_eq!(metrics.logical_reads, Some(100.0));
-    assert_eq!(metrics.io_wait_ms, Some(12.5));
-    assert!(metrics.io_wait_type.is_some());
+    let expected = DataFileWork { physical_reads: Some(30.0), logical_reads: Some(100.0), wait_ms: Some(12.5) };
+    assert_eq!(Statements::data_files(&before.totals), expected);
 }
 
 fn context(from: u32, until: u32) -> NativeReadContext {
@@ -135,10 +145,10 @@ fn saved_counters_may_predate_startup_but_the_observation_cannot() {
 fn a_statement_population_must_come_from_its_declared_view_even_without_rows() {
     let owner = context(3, 4);
     let sample = measured("42", 7, &owner.observed_until);
-    let observed = [StatementCounterRow { position: 0, record_id: None, sample: &sample }];
+    let observed = [StatementCounterRow { position: 0, record_id: None, sample: &sample, earlier: None }];
     for rows in [observed.as_slice(), &[]] {
-        assert!(CounterPoint::guarded(STATEMENTS, &owner, rows).is_some());
-        assert!(CounterPoint::guarded("pg_stat_activity", &owner, rows).is_none());
+        assert!(guarded(STATEMENTS, &owner, rows, None).is_some());
+        assert!(guarded("pg_stat_activity", &owner, rows, None).is_none());
     }
 }
 
@@ -150,10 +160,10 @@ fn a_statement_population_cannot_mix_databases_or_server_generations() {
     second.identity.qualifiers.insert("userid".into(), "11".into());
     let admitted = |other: &StatementCounterSample| {
         let rows = [
-            StatementCounterRow { position: 0, record_id: None, sample: &first },
-            StatementCounterRow { position: 1, record_id: None, sample: other },
+            StatementCounterRow { position: 0, record_id: None, sample: &first, earlier: None },
+            StatementCounterRow { position: 1, record_id: None, sample: other, earlier: None },
         ];
-        CounterPoint::guarded(STATEMENTS, &owner, &rows).is_some()
+        guarded(STATEMENTS, &owner, &rows, None).is_some()
     };
     assert!(admitted(&second), "different users share the same database");
     for (field, value) in [("dbid", "16385"), ("postmaster_started_at", "2026-10-01T00:00:01.000000000Z")] {
@@ -161,34 +171,6 @@ fn a_statement_population_cannot_mix_databases_or_server_generations() {
         foreign.identity.qualifiers.insert(field.into(), value.into());
         assert!(guarded_sample_owner(&foreign).is_ok());
         assert!(!admitted(&foreign), "{field}");
-    }
-}
-
-#[test]
-fn zero_calls_cannot_connect_statement_windows_across_native_owners() {
-    let earlier = context(1, 2);
-    let later = context(3, 4);
-    let old = measured("42", 0, &earlier.observed_until);
-    let baseline = [StatementCounterRow { position: 0, record_id: None, sample: &old }];
-    let previous = CounterPoint::guarded(STATEMENTS, &earlier, &baseline).unwrap();
-    let mut current = measured("43", 3, &later.observed_until);
-    let since = "2026-10-01T02:30:00.000000000Z";
-    current.identity.qualifiers.insert("stats_since".into(), since.into());
-    current.reset = ResetMarker::At(since.into());
-    let comparable = |sample: &StatementCounterSample| {
-        let rows = [StatementCounterRow { position: 0, record_id: None, sample }];
-        let point = CounterPoint::guarded(STATEMENTS, &later, &rows).unwrap();
-        let interval = previous.interval_until(point, &Definitions::default()).unwrap();
-        if let Some(window) = &interval {
-            assert!(window.samples.values().all(|(_, position)| position.is_none()), "new entry has no prior receipt");
-        }
-        interval.is_some()
-    };
-    assert!(comparable(&current));
-    for (field, value) in [("dbid", "16385"), ("postmaster_started_at", "2026-10-01T02:00:01.000000000Z")] {
-        let mut foreign = current.clone();
-        foreign.identity.qualifiers.insert(field.into(), value.into());
-        assert!(!comparable(&foreign), "{field}");
     }
 }
 
@@ -203,27 +185,17 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
         .into_iter()
         .zip(["0", "1", "2"])
         .enumerate()
-        .map(|(position, (sample, id))| StatementCounterRow { position, record_id: Some(id), sample })
+        .map(|(position, (sample, id))| StatementCounterRow { position, record_id: Some(id), sample, earlier: None })
         .collect::<Vec<_>>();
-    let point = CounterPoint::guarded(STATEMENTS, &context, &rows).unwrap();
+    let point = guarded(STATEMENTS, &context, &rows, None).unwrap();
     let sql =
         DefinitionPayload::sql_with_grammar("SELECT * FROM invoices", culprit_postgres_portable::PROFILE.grammar());
     let mut definitions = Definitions::default();
-    let application =
-        Definition { position: 3, identity: &app.identity, origin: StatementOrigin::Application, sql: &sql };
+    let application = defined(3, &app, StatementOrigin::Application, &sql);
     definitions.record(application).unwrap();
     assert!(definitions.record(application).is_err());
-    definitions
-        .record(Definition {
-            position: 2,
-            identity: &internal.identity,
-            origin: StatementOrigin::EngineInternal,
-            sql: &sql,
-        })
-        .unwrap();
-    let projection =
-        project_population(point, &definitions, StatementWindows::default(), |identity| Ok(identity.query_id.clone()))
-            .unwrap();
+    definitions.record(defined(2, &internal, StatementOrigin::EngineInternal, &sql)).unwrap();
+    let projection = project_population(point, &definitions, &Intervals::default(), scoped, |_| None).unwrap();
     assert!(projection.partial);
     assert!(projection.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::MissingQueryDefinition
         && limit.record_id.as_deref() == Some("1")));
@@ -238,25 +210,347 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
     assert_eq!(projection.evidence[0].counter, 0);
 }
 
+static NO_CONTEXT: BTreeMap<String, String> = BTreeMap::new();
+
+fn defined<'a>(
+    position: usize,
+    sample: &'a StatementCounterSample,
+    origin: StatementOrigin,
+    sql: &'a DefinitionPayload,
+) -> Definition<'a> {
+    Definition { position, identity: &sample.identity, origin, sql, context: &NO_CONTEXT }
+}
+
+fn scoped(identity: &NativeQueryIdentity) -> Result<String> {
+    Ok(identity.query_id.clone())
+}
+
+const START: &str = "2026-10-01T00:00:00.000000000Z";
+
+fn time(hour: u32, minute: u32) -> UtcInstant {
+    UtcInstant::parse(&format!("2026-10-01T{hour:02}:{minute:02}:00Z")).unwrap()
+}
+
+fn work(calls: u64) -> Vec<StatementCounter> {
+    measured("42", calls, START).totals
+}
+
+/// A read whose earlier one was at `from`: a server with ten statements, of which seven haven't run and one is a sum.
+fn all(from: UtcInstant, until: UtcInstant) -> StatementPopulation {
+    let unlisted = UnlistedStatements {
+        statements: 1,
+        without_earlier: 0,
+        totals: work(5),
+        highest: work(5),
+        extent: WorkExtent::Exact,
+    };
+    StatementPopulation {
+        scope: MeasurementScope::Database,
+        observed_at: until,
+        reset: ResetMarker::At(START.into()),
+        removals: Some(Counter::new(4)),
+        statements: 10,
+        totals: work(900),
+        since: Some(StatementsSince {
+            observed_at: from,
+            removals: Some(Counter::new(4)),
+            totals: work(800),
+            unchanged: 6,
+            unlisted,
+            nested: UnlistedStatements {
+                statements: 1,
+                totals: work(7),
+                highest: work(7),
+                ..UnlistedStatements::none()
+            },
+        }),
+    }
+}
+
+/// The statements 42, which had ten calls before, and 43, which is new.
+fn listed(until: &UtcInstant) -> [(StatementCounterSample, EarlierTotals); 2] {
+    let known = measured("42", 25, until.as_str());
+    let before = EarlierTotals::Counted { reset: known.reset.clone(), totals: work(10) };
+    [(known, before), (measured("43", 3, until.as_str()), EarlierTotals::Absent)]
+}
+
+fn rows(listed: &[(StatementCounterSample, EarlierTotals)]) -> Vec<StatementCounterRow<'_>> {
+    let numbered = listed.iter().enumerate();
+    numbered
+        .map(|(position, (sample, earlier))| StatementCounterRow {
+            position,
+            record_id: None,
+            sample,
+            earlier: Some(earlier),
+        })
+        .collect()
+}
+
 #[test]
-fn an_evicted_entry_with_unknown_origin_withholds_the_interval_until_proven_internal() {
-    let earlier = context(0, 1);
-    let later = context(2, 3);
-    let evicted = measured("42", 10, &earlier.observed_until);
-    let previous = [StatementCounterRow { position: 0, record_id: None, sample: &evicted }];
-    let earlier_point = CounterPoint::guarded(STATEMENTS, &earlier, &previous).unwrap();
-    let current_point = CounterPoint::guarded(STATEMENTS, &later, &[]).unwrap();
-    let mut definitions = Definitions::default();
-    assert!(earlier_point.interval_until(current_point, &definitions).unwrap().is_none());
+fn one_read_answers_for_the_time_since_the_one_before_and_counts_the_others_too() {
+    let (context, population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let listed = listed(&population.observed_at);
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let interval = intervals.current.as_ref().unwrap();
+    assert_eq!((interval.hours, interval.extent), (2.0, WorkExtent::Exact));
+    let calls: Vec<_> = interval.statements.values().map(|work| exact_calls(&work.sample).unwrap()).collect();
+    assert_eq!(calls, [15, 3]);
+
     let sql =
-        DefinitionPayload::sql_with_grammar("/* culprit */ SELECT 1", culprit_postgres_portable::PROFILE.grammar());
-    definitions
-        .record(Definition { position: 0, identity: &evicted.identity, origin: StatementOrigin::Culprit, sql: &sql })
-        .unwrap();
-    let interval = earlier_point.interval_until(current_point, &definitions).unwrap().unwrap();
-    assert!(interval.samples.is_empty(), "evicted entries cannot supply any earlier measurement");
-    let windows = StatementWindows::from_current(interval, || panic!("over one hour")).unwrap();
-    let different = context(3, 4);
-    let point = CounterPoint::guarded(STATEMENTS, &different, &[]).unwrap();
-    assert!(project_population(point, &definitions, windows, |_| panic!("no projection")).is_err());
+        DefinitionPayload::sql_with_grammar("SELECT * FROM invoices", culprit_postgres_portable::PROFILE.grammar());
+    let mut definitions = Definitions::default();
+    for (position, (sample, _)) in listed.iter().enumerate() {
+        definitions.record(defined(position, sample, StatementOrigin::Application, &sql)).unwrap();
+    }
+    let read = project_population(point, &definitions, &intervals, scoped, |_| None).unwrap();
+    assert!(!read.partial && read.limitations.is_empty());
+    let workload = read.workload.unwrap();
+    assert!(workload.windowed);
+    assert_eq!(workload.window_start.as_deref(), Some(canonical_time("2026-10-01T01:30:00Z").unwrap().as_str()));
+    assert_eq!((workload.total_executions, workload.total_time_ms, workload.query_count), (23.0, 230.0, 3.0));
+    assert_eq!(workload.queries.iter().map(|query| query.executions).collect::<Vec<_>>(), [15.0, 3.0]);
+}
+
+#[test]
+fn all_work_of_an_interval_is_ranked_and_a_nested_statement_is_no_part_of_the_whole() {
+    let (context, population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let mut listed = Vec::from(listed(&population.observed_at));
+    for (id, calls) in [("44", 5), ("45", 100)] {
+        listed.push((measured(id, calls, population.observed_at.as_str()), EarlierTotals::Absent));
+    }
+    listed[2].0.identity.qualifiers.insert("toplevel".into(), "false".into());
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let sql =
+        DefinitionPayload::sql_with_grammar("SELECT * FROM invoices", culprit_postgres_portable::PROFILE.grammar());
+    let mut definitions = Definitions::default();
+    // Nobody knows the text of 43, and 45 is a read of the collector.
+    for (at, origin) in
+        [(0, StatementOrigin::Application), (2, StatementOrigin::Application), (3, StatementOrigin::Culprit)]
+    {
+        definitions.record(defined(at, &listed[at].0, origin, &sql)).unwrap();
+    }
+    let id = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let rank = |recorded: RecordedInterval<'_>| {
+        let whole = &recorded.whole.work;
+        assert_eq!((whole.calls, whole.elapsed_ms, whole.extent), (23.0, Some(230.0), WorkExtent::Exact));
+        assert_eq!((whole.totals.logical_reads, whole.totals.physical_reads), (Some(200.0), Some(60.0)));
+        assert_eq!((whole.totals.io_ms, whole.totals.log_bytes), (Some(25.0), None));
+        let ran: Vec<_> =
+            recorded.queries.iter().map(|query| (query.query.query_id.as_str(), query.work.calls)).collect();
+        assert_eq!(ran, [("42", 15.0), ("44", 5.0)]);
+        assert!(recorded.queries.iter().all(|query| query.text == Some("SELECT * FROM invoices")));
+        assert_eq!(recorded.undescribed.iter().map(|work| work.calls).collect::<Vec<_>>(), [3.0]);
+        let rest = recorded.unlisted.unwrap();
+        assert_eq!((rest.statements, rest.work.calls, rest.unidentified.calls), (2, 5.0, 5.0));
+        assert_eq!((rest.nested.calls, rest.unidentified_nested.calls), (7.0, 7.0));
+        let ranked = RankedStatements {
+            whole: vec![recorded.whole],
+            statements: vec![],
+            omitted: None,
+            compared: vec![],
+            call_patterns: vec![],
+            followed: vec![],
+            contended: None,
+            growing: None,
+        };
+        Some(RecognizedStatements { ranked, ids: vec![Some(id("first")), Some(id("second"))] })
+    };
+    let workload = project_population(point, &definitions, &point.intervals(None), scoped, rank).unwrap().workload;
+    let workload = workload.unwrap();
+    let [query] = &workload.queries[..] else { panic!("one statement of the application") };
+    assert_eq!(query.statement, Some(id("first")));
+    assert_eq!(workload.recorded_totals.unwrap().physical_reads, Some(60.0));
+    assert!(workload.contributors.unwrap().is_valid());
+}
+
+/// The server keeps the longest run since it began to count a statement. If that was before the interval, one long run
+/// would come back in every later hour.
+#[test]
+fn the_longest_run_of_an_interval_is_known_only_for_a_statement_that_is_new_in_it() {
+    use crate::{
+        fixtures::statement_rows::{metadata, row},
+        statements::counters,
+    };
+    let (context, population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let mut listed = listed(&population.observed_at);
+    for (sample, _) in &mut listed {
+        sample.distributions = counters(&row(), &metadata(180_006)).unwrap().distributions;
+        for distribution in &mut sample.distributions {
+            (distribution.reset, distribution.extrema_reset) = (sample.reset.clone(), sample.reset.clone());
+        }
+    }
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let sql = DefinitionPayload::sql_with_grammar("SELECT 1", culprit_postgres_portable::PROFILE.grammar());
+    let mut definitions = Definitions::default();
+    for (position, (sample, _)) in listed.iter().enumerate() {
+        definitions.record(defined(position, sample, StatementOrigin::Application, &sql)).unwrap();
+    }
+    let recorded = recorded::<Statements>(intervals.current.as_ref().unwrap(), &definitions).unwrap().unwrap();
+    let longest = recorded.queries.iter().map(|query| (query.work.longest_ms, query.work.longest_normal_ms));
+    assert_eq!(longest.collect::<Vec<_>>(), [(None, None), (Some(9.0), Some(9.0))]);
+}
+
+/// Only such an interval proves that an incident is over.
+#[test]
+fn an_interval_is_ranked_also_when_nothing_ran_or_no_text_is_known() {
+    let context = context(3, 4);
+    let ranked = |population: &StatementPopulation, listed: &[(StatementCounterSample, EarlierTotals)]| {
+        let rows = rows(listed);
+        let point = guarded(STATEMENTS, &context, &rows, Some(population)).unwrap();
+        let rank = |recorded: RecordedInterval<'_>| {
+            assert!(recorded.queries.is_empty());
+            let mut ranked = RankedStatements::without_work(recorded.whole.interval.clone());
+            ranked.whole = vec![recorded.whole];
+            Some(RecognizedStatements { ranked, ids: vec![] })
+        };
+        let read = project_population(point, &Definitions::default(), &point.intervals(None), scoped, rank).unwrap();
+        assert!(read.workload.is_none());
+        let [period] = <[_; 1]>::try_from(read.ranked.unwrap().whole).unwrap();
+        (period.work.calls, period.work.elapsed_ms)
+    };
+    let mut quiet = all(time(1, 30), time(3, 30));
+    let since = quiet.since.as_mut().unwrap();
+    (since.unchanged, since.unlisted, since.nested) = (10, UnlistedStatements::none(), UnlistedStatements::none());
+    assert_eq!(ranked(&quiet, &[]), (0.0, Some(0.0)));
+
+    let busy = all(time(1, 30), time(3, 30));
+    assert_eq!(ranked(&busy, &listed(&busy.observed_at)), (23.0, Some(230.0)));
+}
+
+#[test]
+fn a_nested_statement_without_a_text_is_left_out_and_not_forgotten() {
+    let (context, population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let mut listed = listed(&population.observed_at);
+    listed[1].0.identity.qualifiers.insert("toplevel".into(), "false".into());
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let recorded =
+        recorded::<Statements>(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
+    let rest = recorded.unlisted.unwrap();
+    assert_eq!((rest.statements, rest.work.calls, rest.nested.calls), (3, 5.0, 10.0));
+    assert_eq!(rest.unidentified_nested, rest.nested);
+    assert_eq!(recorded.whole.work.calls, 20.0, "its callers have its work");
+}
+
+#[test]
+fn an_unlisted_statement_did_no_more_than_the_largest_of_them() {
+    let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let since = population.since.as_mut().unwrap();
+    since.unlisted =
+        UnlistedStatements { statements: 20, totals: work(60), highest: work(9), ..since.unlisted.clone() };
+    since.nested = UnlistedStatements { statements: 4, totals: work(30), highest: work(20), ..since.nested.clone() };
+    let listed = listed(&population.observed_at);
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let recorded =
+        recorded::<Statements>(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
+    let rest = recorded.unlisted.unwrap();
+    assert_eq!((rest.statements, rest.work.calls, rest.nested.calls), (24, 60.0, 30.0));
+    let parts = [&rest.unidentified, &rest.unidentified_nested];
+    assert_eq!(parts.map(|part| (part.calls, part.elapsed_ms)), [(9.0, Some(90.0)), (20.0, Some(200.0))]);
+    assert_eq!((rest.highest.calls, rest.highest.elapsed_ms), (29.0, Some(290.0)), "one of them can have done both");
+    assert_eq!(recorded.whole.work.calls, 78.0, "the whole still has the work of all");
+}
+
+#[test]
+fn the_work_of_statements_that_nobody_can_compare_is_never_nothing() {
+    let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let unlisted = &mut population.since.as_mut().unwrap().unlisted;
+    (unlisted.totals, unlisted.highest) = (vec![], vec![]);
+    (unlisted.without_earlier, unlisted.extent) = (1, WorkExtent::AtLeast);
+    let listed = listed(&population.observed_at);
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let recorded =
+        recorded::<Statements>(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
+    let rest = recorded.unlisted.unwrap();
+    assert_eq!((rest.statements, rest.work.extent, rest.nested.extent), (2, WorkExtent::AtLeast, WorkExtent::Exact));
+    assert_eq!((recorded.whole.work.extent, recorded.whole.work.calls), (WorkExtent::AtLeast, 18.0));
+}
+
+#[test]
+fn a_read_that_is_compared_with_none_has_no_interval() {
+    let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    population.since = None;
+    let point = |all| guarded(STATEMENTS, &context, &[], all);
+    assert!(point(Some(&population)).unwrap().intervals(None).current.is_none());
+    assert!(point(None).unwrap().intervals(None).current.is_none());
+    let later = StatementPopulation { observed_at: time(4, 1), ..population.clone() };
+    assert!(point(Some(&later)).is_none(), "outside of the read");
+    let node = StatementPopulation { scope: MeasurementScope::Node, ..population.clone() };
+    assert!(point(Some(&node)).is_none());
+    let unknown = NativeReadContext { database_writable: None, ..context.clone() };
+    assert!(guarded(STATEMENTS, &unknown, &[], Some(&population)).is_none(), "it may be a standby");
+}
+
+#[test]
+fn work_that_the_server_may_have_lost_is_at_least_that_much() {
+    type Edit = fn(&mut [(StatementCounterSample, EarlierTotals); 2], &mut StatementPopulation);
+    let extent = |edit: Edit| {
+        let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+        let mut listed = listed(&population.observed_at);
+        edit(&mut listed, &mut population);
+        let rows = rows(&listed);
+        let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+        let intervals = point.intervals(None);
+        let read = project_population(point, &Definitions::default(), &intervals, scoped, |_| None).unwrap();
+        let lost = read.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::CountersLost);
+        let interval = intervals.current.unwrap();
+        assert_eq!(lost, interval.extent == WorkExtent::AtLeast);
+        let said = read.removed.map(|text| text.to_string());
+        let removed = population.removals == Some(Counter::new(5));
+        assert_eq!(said, removed.then(|| culprit_model::t!("evidence.statements_removed", n = 1, count = "1")));
+        (interval.extent, interval.statements.len())
+    };
+    assert_eq!(extent(|_, _| ()), (WorkExtent::Exact, 2));
+    assert_eq!(extent(|_, all| all.removals = Some(Counter::new(5))), (WorkExtent::AtLeast, 2));
+    assert_eq!(extent(|_, all| all.statements = 11), (WorkExtent::AtLeast, 2), "one that the read never saw");
+    assert_eq!(
+        extent(|_, all| all.since.as_mut().unwrap().unlisted.extent = WorkExtent::AtLeast),
+        (WorkExtent::AtLeast, 2)
+    );
+    assert_eq!(extent(|listed, _| listed[1].1 = EarlierTotals::NotListed), (WorkExtent::AtLeast, 1));
+    let restarted: Edit = |listed, _| {
+        let since = "2026-10-01T02:30:00.000000000Z";
+        listed[0].0.identity.qualifiers.insert("stats_since".into(), since.into());
+        listed[0].0.reset = ResetMarker::At(since.into());
+    };
+    assert_eq!(extent(restarted), (WorkExtent::AtLeast, 2));
+    let silent: Edit = |listed, _| {
+        for (sample, earlier) in listed {
+            sample.identity.qualifiers.remove("stats_since");
+            sample.reset = ResetMarker::Unknown;
+            if let EarlierTotals::Counted { reset, .. } = earlier {
+                *reset = ResetMarker::Unknown;
+            }
+        }
+    };
+    assert_eq!(extent(silent), (WorkExtent::AtLeast, 2), "before version 1.11 of the extension");
+}
+
+#[test]
+fn only_two_short_intervals_that_meet_are_compared() {
+    let compared = |[from, middle, end]: [UtcInstant; 3], met: UtcInstant| {
+        let (earlier, later) = (context(1, 2), context(3, 4));
+        let populations = [all(from, met), all(middle, end)];
+        let listed = populations.each_ref().map(|all| listed(&all.observed_at));
+        let [before, now] = listed.each_ref().map(|listed| rows(listed));
+        let before = guarded(STATEMENTS, &earlier, &before, Some(&populations[0])).unwrap();
+        let now = guarded(STATEMENTS, &later, &now, Some(&populations[1])).unwrap();
+        let intervals = now.intervals(Some(before));
+        assert!(intervals.current.is_some());
+        intervals.previous.is_some()
+    };
+    assert!(compared([time(1, 0), time(2, 0), time(3, 0)], time(2, 0)));
+    assert!(!compared([time(1, 0), time(2, 0), time(3, 1)], time(2, 0)), "over an hour");
+    assert!(!compared([time(0, 59), time(2, 0), time(3, 0)], time(2, 0)), "over an hour before");
+    assert!(!compared([time(1, 0), time(2, 0), time(3, 0)], time(1, 59)), "a capture is missing in between");
 }

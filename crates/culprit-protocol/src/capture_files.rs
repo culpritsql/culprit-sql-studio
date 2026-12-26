@@ -2,7 +2,10 @@
 use culprit_model::{Engine, EngineId, EngineOwners, Result, Roster, error::ErrorDiagnostic};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{CollectedFile, CollectionManifest, CollectionStop, RetainedRecord, SourceDomain, TelemetryStream};
+use crate::{
+    CollectedFile, CollectionManifest, CollectionStop, RetainedRecord, SavedInvestigation, SourceDomain,
+    TelemetryStream,
+};
 
 pub trait CaptureFileDomain:
     SourceDomain<
@@ -12,7 +15,7 @@ pub trait CaptureFileDomain:
         ReadMetrics: Serialize,
     >
 {
-    type Investigation: Serialize;
+    type Investigation: SavedInvestigation<Self::Request>;
 
     fn streams(request: &Self::Request) -> &'static [TelemetryStream];
     fn is_snapshot(request: &Self::Request) -> bool;

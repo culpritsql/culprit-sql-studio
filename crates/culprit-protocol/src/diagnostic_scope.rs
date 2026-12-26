@@ -3,7 +3,7 @@ use crate::{
     ActivityPopulation, CollectionTarget, DiagnosticScopeKey, SourcePartition, TelemetryRange, capture_digest,
     invalid_page, valid_key,
 };
-use culprit_model::{Result, time::ObservationBounds};
+use culprit_model::{Result, derived_diagnosis::CollectedQueryPopulation, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -21,13 +21,26 @@ pub trait DiagnosticSource: Serialize + PartialEq {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum DiagnosticPopulation<Source> {
-    Activity { population: ActivityPopulation },
-    Source { source: Source, range: TelemetryRange },
+    Activity {
+        population: ActivityPopulation,
+    },
+    Source {
+        source: Source,
+        range: TelemetryRange,
+    },
+    /// Every hour of one query history. Unlike an interval of it, it can have an incident that lasts for hours.
+    QueryHistory {
+        history: CollectedQueryPopulation,
+    },
 }
 
 impl<Source: DiagnosticSource> DiagnosticPopulation<Source> {
     pub fn is_valid(&self) -> bool {
-        let Self::Source { source, range } = self else { return true };
+        let (source, range) = match self {
+            Self::Activity { .. } => return true,
+            Self::QueryHistory { history } => return history.is_known(),
+            Self::Source { source, range } => (source, range),
+        };
         match (source.period(), range) {
             (DiagnosticPeriod::Current, TelemetryRange::Current) => true,
             (DiagnosticPeriod::NativeInterval, TelemetryRange::NativeInterval { interval }) => {
@@ -76,14 +89,15 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
                 SourcePartition::InstanceLocal { epoch, .. } => epoch == &self.native_epoch,
             }
     }
-    /// Unknown actor visibility is never recovery. The source must have finished reading this generation.
-    pub fn can_resolve_activity(&self, coverage: &culprit_model::coverage::StateSourceCoverage) -> bool {
+    /// Unknown actor visibility is never recovery. The source must have read this generation
+    /// to the end, or have counted whom it left out.
+    pub fn can_resolve_activity(&self, read: &crate::ActivitySnapshotDescription) -> bool {
         matches!(self.population, DiagnosticPopulation::Activity { .. })
-            && self.source == coverage.source
+            && self.source == read.coverage.source
             && self.is_valid()
             && self.native_epoch.is_some()
             && self.partition.is_qualified()
-            && coverage.fully_observed()
+            && read.can_show_absence()
     }
 
     pub fn key(&self) -> Result<String> {
@@ -109,7 +123,7 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
                 &self.source,
                 &population.receipt_identity(&self.native_epoch, self.measurement_scope, &()),
             ),
-            DiagnosticPopulation::Source { .. } => {
+            DiagnosticPopulation::Source { .. } | DiagnosticPopulation::QueryHistory { .. } => {
                 self.partition.scoped_id(crate::CAPTURE_SCOPE_DOMAIN, &self.target, &self.source, &())
             }
         }
@@ -122,14 +136,41 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             && self.source == other.source
             && self.partition.same_member(&other.partition)
     }
+    /// The same history of the same database, which was restored or made anew since the other one. What belongs to the
+    /// other one can't go on here. Without an ID on both sides, nobody knows that.
+    pub fn replaces(&self, other: &Self) -> bool {
+        matches!(self.population, DiagnosticPopulation::QueryHistory { .. })
+            && self.native_epoch.is_some()
+            && other.native_epoch.is_some()
+            && self.native_epoch != other.native_epoch
+            && self.same_but_for_epoch(other)
+    }
+
     /// Compare the typed inputs to the persisted key. Neither invalid owners nor missing source
     /// names can establish identity, even when the malformed values are identical.
     pub fn same_scope(&self, other: &Self) -> bool {
+        self.native_epoch == other.native_epoch && self.same_but_for_epoch(other)
+    }
+
+    /// Another history of the same database, for example the one of another server that counts only its own work. The IDs of
+    /// their queries mean the same.
+    pub fn is_beside(&self, other: &Self) -> bool {
+        let is_history = |scope: &Self| matches!(scope.population, DiagnosticPopulation::QueryHistory { .. });
+        is_history(self)
+            && is_history(other)
+            && self.population != other.population
+            && self.native_epoch == other.native_epoch
+            && self.same_read(other)
+    }
+
+    fn same_but_for_epoch(&self, other: &Self) -> bool {
+        self.population == other.population && self.same_read(other)
+    }
+
+    fn same_read(&self, other: &Self) -> bool {
         self.source == other.source
             && self.partition == other.partition
-            && self.native_epoch == other.native_epoch
             && self.measurement_scope == other.measurement_scope
-            && self.population == other.population
             && self.is_valid()
             && other.is_valid()
             && self.target.same_resource(&other.target)
@@ -145,7 +186,10 @@ impl<Source: DiagnosticSource> DiagnosticScopeKey for DiagnosticScope<Source> {
 mod tests {
     use super::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource};
     use crate::{SourcePartition, TelemetryRange};
-    use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope, TelemetryInterval};
+    use culprit_model::{
+        DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, TelemetryInterval,
+        derived_diagnosis::CollectedQueryPopulation,
+    };
     use serde::Serialize;
 
     #[derive(Serialize, PartialEq, Clone, Debug)]
@@ -184,6 +228,52 @@ mod tests {
                 assert_eq!(population.is_valid(), expected == range, "{population:?}");
             }
         }
+    }
+
+    #[test]
+    fn an_incident_needs_to_know_which_history_its_hours_are_from() {
+        let identity = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+        let is_valid = |history| DiagnosticPopulation::<Kind>::QueryHistory { history }.is_valid();
+        assert!(is_valid(CollectedQueryPopulation::Unpartitioned));
+        assert!(is_valid(CollectedQueryPopulation::Population { identity: identity("primary") }));
+        assert!(!is_valid(CollectedQueryPopulation::Population { identity: identity("") }));
+        assert!(!is_valid(CollectedQueryPopulation::Unknown));
+    }
+
+    /// The receipts of an hour are the same, whatever they're used for.
+    #[test]
+    fn the_hours_of_a_history_share_a_scope_but_two_histories_do_not() {
+        let history = |id: &str| {
+            let identity = NativeIdentity { id: id.into(), qualifiers: Default::default() };
+            let history = CollectedQueryPopulation::Population { identity };
+            DiagnosticScope { population: DiagnosticPopulation::QueryHistory { history }, ..database_scope() }
+        };
+        assert!(history("primary").same_scope(&history("primary")));
+        assert!(!history("primary").same_scope(&history("replica")));
+        assert!(history("primary").is_beside(&history("replica")));
+        assert!(!history("primary").is_beside(&history("primary")));
+        let restored = DiagnosticScope { native_epoch: Some("second".into()), ..history("replica") };
+        assert!(!history("primary").is_beside(&restored), "its queries can have other IDs");
+        assert!(!history("primary").is_beside(&database_scope()), "that one isn't a history");
+        assert_eq!(history("primary").receipt_scope_id().unwrap(), database_scope().receipt_scope_id().unwrap());
+    }
+
+    #[test]
+    fn only_another_id_of_the_same_database_replaces_its_history() {
+        let history = |epoch: Option<&str>| DiagnosticScope {
+            population: DiagnosticPopulation::QueryHistory { history: CollectedQueryPopulation::Unpartitioned },
+            native_epoch: epoch.map(str::to_owned),
+            ..database_scope()
+        };
+        let restored = history(Some("second"));
+        assert!(restored.replaces(&history(Some("first"))));
+        assert!(!restored.replaces(&restored));
+        assert!(!restored.replaces(&history(None)) && !history(None).replaces(&restored), "nobody knows");
+        let other = DiagnosticScope { source: "waits".into(), ..history(Some("first")) };
+        assert!(!restored.replaces(&other));
+        // For anything else, another epoch is a restart of the server.
+        let live = DiagnosticScope { native_epoch: Some("second".into()), ..database_scope() };
+        assert!(!live.replaces(&database_scope()));
     }
 
     fn database_scope() -> DiagnosticScope<Kind> {

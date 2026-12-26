@@ -98,6 +98,11 @@ impl<D> CatalogCoverage<D> {
         self.native.push(outcome);
     }
 
+    /// Every source that a catalog said something about.
+    pub fn recorded(&self) -> impl Iterator<Item = &SourceId> {
+        self.native.iter().chain(&self.canonical).map(|outcome| &outcome.source)
+    }
+
     pub fn apply_to(&self, sources: &mut Vec<SourceOutcome>) {
         for outcome in &self.native {
             if let Some(existing) = sources.iter_mut().find(|row| row.source == outcome.source) {
@@ -115,12 +120,12 @@ impl<D> CatalogCoverage<DatasetFields<D>> {
     /// observations retain the outcomes from their own snapshot instead.
     pub fn record_declared(&mut self, dataset: DatasetFields<D>, input: u16, projected: &ProjectedCatalog) {
         let source = match dataset {
-            DatasetFields::Tables => sources::TABLES,
-            DatasetFields::Indexes => sources::INDEXES,
-            DatasetFields::Columns => sources::COLUMNS,
-            DatasetFields::ForeignKeys => sources::FOREIGN_KEYS,
-            DatasetFields::CheckConstraints => sources::CHECK_CONSTRAINTS,
-            DatasetFields::Sequences => sources::SEQUENCE_CAPACITY,
+            DatasetFields::Tables
+            | DatasetFields::Indexes
+            | DatasetFields::Columns
+            | DatasetFields::ForeignKeys
+            | DatasetFields::CheckConstraints
+            | DatasetFields::Sequences => canonical_sources(&dataset)[0],
             _ => return self.record(dataset, input, false),
         };
         self.set_canonical(SourceId::from_static(source), projected.rows.is_empty(), projected.complete);
@@ -144,14 +149,49 @@ impl<D: PartialEq> CatalogCoverage<DatasetFields<D>> {
     /// an index snapshot cannot establish a full interval of index usage.
     pub fn standalone_capabilities(&self, tables_prove_statistics: bool) -> Coverage {
         let mut granted = Coverage::default();
-        let tables = self.complete.contains(&DatasetFields::Tables);
-        if tables || self.complete.contains(&DatasetFields::Indexes) {
-            granted.delivered(Capability::TableStats);
-        }
-        if self.complete.contains(&DatasetFields::Statistics) || (tables && tables_prove_statistics) {
-            granted.delivered(Capability::Statistics);
+        for capability in self.complete.iter().flat_map(|dataset| delivers(dataset, tables_prove_statistics)) {
+            granted.delivered(*capability);
         }
         granted
+    }
+}
+
+/// What a complete catalog supplies to the checks. Empty for a dataset that isn't a catalog.
+pub fn delivers<D>(dataset: &DatasetFields<D>, tables_prove_statistics: bool) -> &'static [Capability] {
+    match dataset {
+        DatasetFields::Tables if tables_prove_statistics => &[Capability::TableStats, Capability::Statistics],
+        DatasetFields::Tables | DatasetFields::Indexes => &[Capability::TableStats],
+        DatasetFields::Statistics => &[Capability::Statistics],
+        _ => &[],
+    }
+}
+
+/// The sources that a check knows a catalog by, its own one first. Empty for a dataset that isn't a catalog.
+pub fn canonical_sources<D>(dataset: &DatasetFields<D>) -> &'static [&'static str] {
+    match dataset {
+        DatasetFields::Tables => &[sources::TABLES],
+        DatasetFields::Indexes => &[sources::INDEXES],
+        DatasetFields::Columns => &[sources::COLUMNS],
+        DatasetFields::ForeignKeys => &[sources::FOREIGN_KEYS, sources::CONSTRAINTS],
+        DatasetFields::CheckConstraints => &[sources::CHECK_CONSTRAINTS, sources::CONSTRAINTS],
+        DatasetFields::Sequences => &[sources::SEQUENCE_CAPACITY],
+        DatasetFields::Statistics => &[sources::STATISTICS],
+        DatasetFields::Partitions => &[sources::PARTITIONS],
+        DatasetFields::Triggers => &[sources::TRIGGERS],
+        DatasetFields::Settings => &[sources::SETTINGS],
+        DatasetFields::StatementCounters
+        | DatasetFields::StatementDefinitions
+        | DatasetFields::Cleanup
+        | DatasetFields::Operational
+        | DatasetFields::Replication
+        | DatasetFields::CurrentRequestWork
+        | DatasetFields::ReadableSecondaryRecovery
+        | DatasetFields::NativeFailures
+        | DatasetFields::Jobs
+        | DatasetFields::MaintenanceProgress
+        | DatasetFields::Objects
+        | DatasetFields::RetainedPlans
+        | DatasetFields::Native(_) => &[],
     }
 }
 

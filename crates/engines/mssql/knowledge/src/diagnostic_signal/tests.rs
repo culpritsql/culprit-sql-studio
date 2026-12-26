@@ -1,12 +1,16 @@
 //! Which waits of a request start an investigation, and what the request has to carry for it.
 use super::MssqlDiagnosticSignal as Signal;
-use crate::{activity::MssqlActivityPoint, source_read::MssqlQuestion, test_support::page_waits};
+use crate::{activity::MssqlActivityPoint, test_support::page_waits};
+use culprit_check_kit::{
+    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    own_signals::{GeneralQuestion, OwnSignal, SignalName},
+};
 use culprit_model::{
     ActivityScopeBasis::{self, InstanceMember, OtherDatabase, RequestDatabase},
     NativeIdentity,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_protocol::{ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream};
+use culprit_protocol::{ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream, blocking::Contended};
 
 /// A request of the database, or of the whole instance, in a wait of this class.
 fn waiting(class: Option<Class>, scope: ActivityScopeBasis) -> MssqlActivityPoint {
@@ -23,7 +27,32 @@ fn resource(kind: WaitResourceKind, id: &str) -> ObservedWaitResource {
 
 /// The one question a signal has, or the reason its history has none.
 fn question(signal: &Signal) -> String {
-    signal.history_question().map_or_else(str::to_owned, |_| "workers".into())
+    match signal.name() {
+        SignalName::Own(_) => "workers".into(),
+        SignalName::Kind(kind) => kind.into(),
+    }
+}
+
+/// Only the coordinator's own wait says that worker tasks do the work. Any other wait, or none, says nothing about them.
+#[test]
+fn a_request_shows_that_it_waits_for_its_workers_only_by_its_own_wait() {
+    use crate::request_work::participant::waits_for_its_workers;
+    let mut request = waiting(None, RequestDatabase);
+    for (native, workers) in [
+        ("CXPACKET", true),
+        ("CXCONSUMER", true),
+        ("CXSYNC_PORT", true),
+        ("PAGELATCH_EX", false),
+        ("LCK_M_X", false),
+        ("SOS_SCHEDULER_YIELD", false),
+    ] {
+        request.wait.as_mut().unwrap().native_type = Some(native.into());
+        assert_eq!(waits_for_its_workers(&request), workers, "{native}");
+    }
+    request.wait.as_mut().unwrap().native_type = None;
+    assert!(!waits_for_its_workers(&request), "a wait without a name");
+    request.wait = None;
+    assert!(!waits_for_its_workers(&request), "a request that runs");
 }
 
 /// Memory and compilation are resources of the instance. Workers and the log limit are followed for one database.
@@ -48,13 +77,65 @@ fn each_wait_is_followed_where_its_resource_is_known() {
 }
 
 #[test]
-fn only_a_worker_wait_is_asked_about_without_an_enrolled_request() {
+fn each_shortage_asks_about_the_others_too() {
     for class in [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance] {
         let signal = Signal::request(&waiting(Some(class), RequestDatabase)).unwrap();
-        let expected = (class == Class::WorkerQueue).then_some(MssqlQuestion::WorkerStarvation);
-        assert_eq!(signal.unenrolled_wait_question(), expected, "{class:?}");
-        assert!(!signal.accepts_participant_recovery(), "{class:?}");
+        // Memory and compilation have a report of their own. The case follows it, and not each of its other reads.
+        let general = match class {
+            Class::ExecutionGrant | Class::CompilationAdmission => GeneralQuestion::AboutTheRequestAndOthers,
+            // No poll shows a text. The question about the log's components names nobody, and the one about the workers
+            // reads only the texts of those who are still there.
+            _ => GeneralQuestion::AboutThoseInvolved,
+        };
+        assert_eq!(signal.general_question(), general, "{class:?}");
+        assert_eq!(signal.contended(), Some(Contended::Shortage(class)), "what all who wait like this have in common");
     }
+}
+
+/// Each of them only counts if it lasts, or together with others in the same trouble.
+#[test]
+fn a_short_wait_for_memory_compiling_a_worker_or_the_log_is_no_incident_by_itself() {
+    let classes = [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance];
+    let mut troubles = std::collections::BTreeSet::new();
+    for class in classes {
+        let signal = |id: &str| {
+            let mut request = waiting(Some(class), RequestDatabase);
+            request.key = page_waits::request(id).key;
+            Signal::request(&request).unwrap()
+        };
+        let (one, other) = (signal("42"), signal("43"));
+        assert_eq!(one.incident_limit(), Some(IncidentLimit::Wait(WaitLimit::WAIT)), "{class:?}");
+        assert_eq!(one.shared_trouble(), other.shared_trouble(), "{class:?}");
+        troubles.insert(one.shared_trouble().expect("they wait for the same thing").into_owned());
+    }
+    assert_eq!(troubles.len(), classes.len(), "{troubles:?}");
+}
+
+/// The request that opened the incident can have ended long before somebody asks.
+#[test]
+fn anybody_who_waits_for_the_same_can_be_asked_about_a_shortage() {
+    use crate::request_work::participant::MssqlRequestFocus as _;
+    let opened = |class| {
+        let mut request = waiting(Some(class), RequestDatabase);
+        request.key = page_waits::request("43").key;
+        Signal::request(&request).unwrap()
+    };
+    let mut other = page_waits::identified_request();
+    let mut accepted = |opened: &Signal, class: Option<Class>, native: &str| {
+        let wait = other.original.wait.as_mut().unwrap();
+        (wait.class, wait.native_type, wait.identified_resources) = (class, Some(native.into()), vec![]);
+        assert_ne!(opened.activity_key(), &other.original.key);
+        [opened.matches_request_memory(&other), opened.matches_compilation_admission(&other)]
+    };
+    let (memory, compiling) = (Class::ExecutionGrant, Class::CompilationAdmission);
+    let (for_memory, for_compiling) = ("RESOURCE_SEMAPHORE", "RESOURCE_SEMAPHORE_QUERY_COMPILE");
+    assert_eq!(accepted(&opened(memory), Some(memory), for_memory), [true, false]);
+    assert_eq!(accepted(&opened(compiling), Some(compiling), for_compiling), [false, true]);
+    assert_eq!(accepted(&opened(memory), Some(compiling), for_compiling), [false, false]);
+    assert_eq!(accepted(&opened(compiling), Some(memory), for_memory), [false, false]);
+    // The question about a grant also serves a request whose client doesn't fetch its rows. That one lacks no memory.
+    assert_eq!(accepted(&opened(memory), None, "ASYNC_NETWORK_IO"), [false, false]);
+    assert!(other.is_request_memory_focus());
 }
 
 #[test]
@@ -73,9 +154,9 @@ fn every_page_a_request_waits_for_is_followed() {
     });
     assert_eq!(named.collect::<Vec<_>>(), ["5:1:42", "5:1:44"]);
     for signal in &followed {
-        assert!(signal.is_valid() && signal.accepts_participant_recovery());
+        assert!(signal.is_valid() && matches!(signal.contended(), Some(Contended::Resource(_))));
         assert_eq!((signal.activity_key(), question(signal).as_str()), (&request.key, "page"));
-        assert_eq!(signal.unenrolled_wait_question(), None);
+        assert_eq!(signal.general_question(), GeneralQuestion::AboutTheRequestAndOthers);
     }
 }
 
@@ -87,8 +168,8 @@ fn a_signal_names_its_request_and_its_statement() {
         let mut signals = Signal::pages(&request).chain(Signal::request(&request)).collect::<Vec<_>>();
         change(&mut request);
         for signal in &mut signals {
-            let (Signal::PageWait { key, statement_identity, .. } | Signal::RequestMemory { key, statement_identity }) =
-                signal
+            let (Signal::PageWait { key, statement_identity, .. }
+            | Signal::RequestMemory { key, statement_identity, .. }) = signal
             else {
                 unreachable!()
             };
@@ -104,9 +185,79 @@ fn a_signal_names_its_request_and_its_statement() {
     let lock = Signal::PageWait {
         key: page_waits::request("42").key,
         statement_identity: None,
+        code: None,
         resource: resource(WaitResourceKind::DataLock, "5:1:42"),
     };
     assert!(!lock.is_valid(), "a lock is no page");
+}
+
+/// What a page belonged to after the wait doesn't tell who wrote to it before. So the next wait for it is asked about.
+#[test]
+fn only_a_page_that_was_found_in_time_leads_to_its_writers() {
+    use crate::{diagnostic_report::MssqlDiagnosticReport, focused_recipe::MssqlFocusedRecipeKind as Recipe};
+    use culprit_protocol::{diagnostic_revision::NativeAnswer as _, own_focus::OwnAnswer as _};
+    let page = page_waits::observation();
+    let mut request = page.request.clone();
+    request.wait.as_mut().unwrap().identified_resources = vec![page.resource.clone()];
+    let signal = Signal::pages(&request).next().unwrap();
+    let key = NativeRecordIdentity::Operational { source: page.source.clone(), key: page.key().unwrap() };
+    let observation = page_waits::reference(key, 0);
+    let [in_time, late] = [false, true].map(|after_wait| MssqlDiagnosticReport::PageWait {
+        observation: observation.clone(),
+        blocking_contexts: vec![],
+        after_wait,
+    });
+    assert_eq!(signal.primary_questions(None), [Some(Recipe::PageWait), None]);
+    assert_eq!(signal.primary_questions(Some(&in_time)), [Some(Recipe::PageWaitWriters), Some(Recipe::PageWait)]);
+    assert_eq!(signal.primary_questions(Some(&late)), [Some(Recipe::PageWait), None]);
+    assert_eq!((in_time.leads_on_from(), late.leads_on_from()), (Some(&observation), None));
+    assert!(in_time.came_in_time() && !late.came_in_time());
+}
+
+/// The collector plans its first questions here and asks only what is declared. A read that the declaration forgot would
+/// never be asked.
+#[test]
+fn a_signal_declares_the_reads_of_its_first_questions() {
+    use crate::{
+        capture_recipes::{DECLARED, Selects},
+        diagnostic_report::MssqlDiagnosticReport,
+    };
+    let mut page = waiting(None, RequestDatabase);
+    page.wait.as_mut().unwrap().identified_resources = vec![resource(WaitResourceKind::MemoryPage, "5:1:42")];
+    let (focus, ..) = page_waits::holder();
+    let known = MssqlDiagnosticReport::PageWait {
+        observation: focus.participant.parent.clone(),
+        blocking_contexts: vec![],
+        after_wait: false,
+    };
+    let requests = [Class::ExecutionGrant, Class::CompilationAdmission]
+        .map(|class| Signal::request(&waiting(Some(class), RequestDatabase)).unwrap());
+    let mut asked = Vec::new();
+    for (signal, report) in requests
+        .into_iter()
+        .map(|signal| (signal, None))
+        .chain(Signal::pages(&page).flat_map(|signal| [(signal.clone(), None), (signal, Some(&known))]))
+    {
+        for question in signal.primary_questions(report).into_iter().flatten() {
+            let reads =
+                DECLARED.iter().filter(|read| matches!(read.selects, Selects::Focused(kind) if kind == question));
+            for read in reads {
+                assert!(signal.asks().includes(read.id), "{}", read.id);
+                asked.push(read.id);
+            }
+        }
+    }
+    asked.sort_unstable();
+    asked.dedup();
+    let expected = [
+        "mssql.focused-compiler-admission",
+        "mssql.focused-page-wait",
+        "mssql.focused-page-wait-writers",
+        "mssql.focused-request-memory",
+        "mssql.focused-shared-compiler-admission",
+        "mssql.focused-shared-tempdb-page-wait",
+    ];
+    assert_eq!(asked, expected);
 }
 
 /// A task address is used again, so the page that was read with the task tells which wait it was.
@@ -121,8 +272,9 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
         task: Box::new(focus.task.clone()),
         database_writable: true,
     };
-    assert!(signal.is_valid() && !signal.accepts_participant_recovery());
+    assert!(signal.is_valid() && signal.contended().is_none());
     assert_eq!(question(&signal), "task-page");
+    assert_eq!(signal.general_question(), GeneralQuestion::AboutItsEvidence, "the poll's row doesn't have the task");
     type Change = fn(&mut Signal);
     let changed: [(&str, Change); 8] = [
         ("statement", |signal| {
@@ -164,4 +316,43 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
         change(&mut other);
         assert!(!other.is_valid(), "another {what}");
     }
+}
+
+/// The poll can find a request before SQL Server names its first statement, and the next one while that statement runs.
+#[test]
+fn a_request_shares_the_same_trouble_before_and_after_it_reaches_a_statement() {
+    let page = |id: &str| vec![resource(WaitResourceKind::MemoryPage, id)];
+    let request = |class, on: &str, statement: Option<&str>| {
+        let mut request = waiting(Some(class), RequestDatabase);
+        request.wait.as_mut().unwrap().identified_resources = page(on);
+        request.statement_identity = statement.map(NativeIdentity::new);
+        let code = crate::request_work::mssql_request_code("AB12", 7).unwrap();
+        request.code = request.statement_identity.is_none().then_some(code);
+        Signal::request(&request).into_iter().chain(Signal::pages(&request)).collect::<Vec<_>>()
+    };
+    let shared = |signals: &[Signal]| signals.iter().map(Trouble::contended).collect::<Vec<_>>();
+    let classes = [Class::ExecutionGrant, Class::CompilationAdmission, Class::WorkerQueue, Class::LogRateGovernance];
+    for (class, next) in classes.into_iter().zip(classes.into_iter().cycle().skip(1)) {
+        let (before, now) = (request(class, "5:1:42", None), request(class, "5:1:42", Some("AB12")));
+        assert_ne!(before, now);
+        assert_eq!(shared(&before), shared(&now), "{class:?}");
+        let other = shared(&request(next, "5:1:43", None));
+        assert!(shared(&before).iter().all(|one| one.is_some() && !other.contains(one)), "{class:?}, another trouble");
+    }
+}
+
+#[test]
+fn a_signal_has_a_statement_or_its_code() {
+    use crate::request_work::{mssql_request_code_identity, mssql_request_statement_identity};
+    let code = mssql_request_code_identity("AB12", 7);
+    let signal = |statement_identity, code| Signal::RequestMemory {
+        key: page_waits::request("42").key,
+        statement_identity,
+        code,
+    };
+    let statement = || mssql_request_statement_identity("AB12", 0, -1, 7);
+    assert!(signal(None, code.clone()).is_valid() && signal(statement(), None).is_valid());
+    assert!(!signal(statement(), code).is_valid());
+    let nameless = culprit_protocol::activity::CodeIdentity::new(NativeIdentity::new(""));
+    assert!(!signal(None, Some(nameless)).is_valid());
 }

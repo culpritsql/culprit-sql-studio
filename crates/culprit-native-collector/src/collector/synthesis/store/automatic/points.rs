@@ -4,7 +4,7 @@ use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use culprit_model::locate_error;
 use culprit_model::{ActivityScopeBasis, time::ObservationBounds};
-use culprit_protocol::replication_pressure::{ReplicationSource, replication_history};
+use culprit_protocol::replication_pressure::{ReplicationSource, replication_series};
 use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{
     ActivityWaitClass, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
@@ -12,7 +12,7 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 mod counter_history;
-mod replication;
+pub(super) mod replication;
 mod selection;
 
 // This bounds retained enrichment freshness, not native sampling/causal duration or source cost.
@@ -20,7 +20,7 @@ const MAX_POINT_DISTANCE_SECONDS: i64 = 300;
 // Same-owner statement definitions and prior counter rosters run on slower hourly/baseline cadences.
 const MAX_STATEMENT_CONTEXT_SECONDS: i64 = 86_400;
 
-// Two adjacent per-call intervals share their middle counter capture.
+// A comparison takes a counter capture and the one before. One more shows whether the time of that one is its own.
 pub(super) const STATEMENT_COMPARISON_CAPTURES: u32 = 3;
 pub(super) fn is_statement_counter(source: &CollectionDescription) -> bool {
     dataset(source) == Some(SnapshotDataset::StatementCounters)
@@ -81,6 +81,12 @@ fn scope(context: &NativeReadContext) -> Result<Option<String>> {
     ))
     .map(Some)
 }
+fn retained_scope(source: &CollectionDescription) -> Result<Option<String>> {
+    match native(source) {
+        Some(context) => scope(&context),
+        None => replication::series(source),
+    }
+}
 pub(super) fn retain(
     tx: &CaptureTx<'_>,
     original: &DiagnosticCaptureRef,
@@ -91,12 +97,7 @@ pub(super) fn retain(
     if dataset(source).is_none() {
         return Ok(());
     }
-    let Some(context) = native(source) else {
-        return Ok(());
-    };
-    let Some(scope) = scope(&context)? else {
-        return Ok(());
-    };
+    let Some(scope) = retained_scope(source)? else { return Ok(()) };
     heads::retain(tx, original, source, &scope, &family(source)?, from, until)
 }
 
@@ -189,8 +190,8 @@ impl FrozenPoint {
                 capture_anchor(original, Purpose::StatementWorkload)?
             }
             PointWitness::ReplicationHistory => {
-                let history = replication_history(original.source(), [(0, point.source())])?;
-                return Ok(history.preceding.contains(&0));
+                let series = replication_series(original.source(), [(0, point.source())])?;
+                return Ok(series.preceding.contains(&0));
             }
         };
         Ok(matches_bound_anchor(point, Ok(binding)))
@@ -321,8 +322,8 @@ pub(crate) fn pin_diagnostic_history(
     if counter_history_source(source) || counter_history_barrier(source) {
         return counter_history::pin_and_retain(tx, capture, source, from, until);
     }
-    let Some(context) = source.replication_trend_context() else { return Ok(()) };
-    let selection = replication::select(tx, source, capture, &context)?;
+    let Some(scope) = replication::series(source)? else { return Ok(()) };
+    let selection = replication::select(tx, source, capture, &scope, replication::Before::Measures)?;
     for hint in selection.hints {
         capture_journal::pin(
             tx,
@@ -347,9 +348,9 @@ pub(super) fn select(
     capture: &SynthesisCapture,
     owner: culprit_model::Engine,
 ) -> Result<FrozenPointSelection> {
-    let replication = capture.source().replication_trend_context();
-    let chosen = if let Some(context) = &replication {
-        replication::select(conn, capture.source(), capture.original(), context)?
+    let replication = replication::series(capture.source())?;
+    let chosen = if let Some(scope) = &replication {
+        replication::select(conn, capture.source(), capture.original(), scope, replication::Before::Trouble)?
     } else {
         match anchor(capture, owner)? {
             AnchorSelection::NotRequired => Ok(PointSelection { hints: vec![], issues: vec![] }),
@@ -411,15 +412,19 @@ fn owner_matches(point: &NativeReadContext, anchor: &NativeReadContext) -> bool 
         _ => false,
     }
 }
-fn role_matches(dataset: SnapshotDataset, point: &NativeReadContext, anchor: &NativeReadContext) -> bool {
-    // The bounded transaction statistic can support producer subtraction only with known unchanged role.
-    // Statement definitions and counter deltas also stay within the same observed primary/standby role.
-    !(dataset == SnapshotDataset::Cleanup
-        || matches!(
-            dataset.retained_point_family(),
-            Some(RetainedPointFamily::Statement | RetainedPointFamily::TransactionMetadata)
-        ))
-        || point.database_writable.is_some() && point.database_writable == anchor.database_writable
+/// The bounded transaction statistic can support producer subtraction only with known unchanged role. What belongs to
+/// statements also stays within the role that the read observed, if its server has one: a read that names its owner was
+/// only accepted without a role if there is none.
+fn role_matches(source: &CollectionDescription, point: &NativeReadContext, anchor: &NativeReadContext) -> bool {
+    let Some(dataset) = dataset(source) else { return false };
+    let known = point.database_writable.is_some();
+    let settled = match dataset.retained_point_family() {
+        Some(RetainedPointFamily::Statement) => known || source.observation.snapshot_acquisition_context().is_some(),
+        Some(RetainedPointFamily::TransactionMetadata) => known,
+        _ if dataset == SnapshotDataset::Cleanup => known,
+        _ => return true,
+    };
+    settled && point.database_writable == anchor.database_writable
 }
 fn near(point: &NativeReadContext, anchor: &Anchor) -> bool {
     let (Some(from), Some(until)) = (instant(&point.observed_from), instant(&point.observed_until)) else {
@@ -446,6 +451,6 @@ fn matches_bound_anchor(point: &SynthesisCapture, anchor: Result<AnchorSelection
     };
     anchor.accepts(dataset)
         && owner_matches(&context, &anchor.context)
-        && role_matches(dataset, &context, &anchor.context)
+        && role_matches(point.source(), &context, &anchor.context)
         && near(&context, &anchor)
 }

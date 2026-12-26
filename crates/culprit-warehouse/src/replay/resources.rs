@@ -10,6 +10,7 @@ use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_evidence::analytical::evidence::PublishedResourceContent;
 use culprit_evidence::analytical::evidence::PublishedResourceHint;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
+use culprit_evidence::analytical::evidence::WindowAnalyses;
 use culprit_evidence::analytical::evidence::resource_namespace_id;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
@@ -23,6 +24,7 @@ use culprit_protocol::{
     IncidentDatabaseSelector, PublishedDatabaseResource, PublishedResourceGap, PublishedResourceRequest,
     PublishedResourceSelector, PublishedResourceTime, PublishedResources, TelemetryRange, WarehouseWindowQuery,
 };
+use std::future::Future;
 use tokio_util::sync::CancellationToken;
 
 impl<D: ArchiveDomain> EvidenceService<D> {
@@ -35,7 +37,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         self.session(budget, cancellation)?.resources(request).await
     }
 }
-impl<D: ArchiveDomain> EvidenceSession<'_, D> {
+impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     pub(super) async fn validate_resource_selector(&mut self, selector: &PublishedResourceSelector) -> Result<()> {
         self.perform(
             |_| selector.validate(),
@@ -87,6 +89,36 @@ impl<D: ArchiveDomain> EvidenceSession<'_, D> {
 
     /// One more warehouse query, bounded to the publications of this database since the start of the window.
     pub(super) async fn unanalyzed_intervals(&mut self, request: &WarehouseWindowQuery) -> Result<u32> {
+        let selection = PublishedResourceRequest { page_rows: 1, after: None, ..selection_of(request) };
+        self.ask(request, selection, PublishedResourceContent::QueryHistory, |service, query, budget| async move {
+            let (intervals, metrics) = service.reader.unanalyzed_intervals(&service.contract, &query, budget).await?;
+            Ok((intervals, SessionUsage { metrics, candidate_rows: 0 }))
+        })
+        .await
+    }
+
+    /// Which analyses answer this window, the worst case first, and the key of a cursor into their list.
+    pub(super) async fn window_analyses(&mut self, request: &WarehouseWindowQuery) -> Result<(WindowAnalyses, String)> {
+        let selection = selection_of(request);
+        self.ask(request, selection, PublishedResourceContent::DerivedDiagnosis, |service, query, budget| async move {
+            let page = service.reader.window_analyses(&service.contract, &query, budget).await?;
+            let usage = SessionUsage { metrics: page.metrics.clone(), candidate_rows: page.charged_candidate_rows };
+            Ok(((page, query.key(&service.contract)?), usage))
+        })
+        .await
+    }
+
+    /// A question about the window itself. The recovery store is opened for its name, which every publication carries.
+    async fn ask<T, Asking>(
+        &mut self,
+        request: &WarehouseWindowQuery,
+        selection: PublishedResourceRequest,
+        content: PublishedResourceContent,
+        ask: impl FnOnce(&'a EvidenceService<D>, PublishedResourceQuery, EvidenceReadBudget) -> Asking,
+    ) -> Result<T>
+    where
+        Asking: Future<Output = Result<(T, SessionUsage)>>,
+    {
         self.perform(
             |budget| budget.validate(),
             |service, budget, fence| async move {
@@ -98,29 +130,34 @@ impl<D: ArchiveDomain> EvidenceSession<'_, D> {
                 );
                 let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
                 let query = PublishedResourceQuery {
-                    selection: PublishedResourceRequest {
-                        as_of: request.as_of.clone(),
-                        window: Some(request.window.clone()),
-                        after: None,
-                        page_rows: 1,
-                    },
+                    selection,
                     recovery_store_id: recovery.id().into(),
                     database: Some(request.resource.database.clone()),
                     clock: PublishedResourceClock::NativeWindowCandidates,
-                    content: PublishedResourceContent::QueryHistory,
+                    content,
                 };
                 fence.check()?;
-                let (intervals, metrics) =
-                    service.reader.unanalyzed_intervals(&service.contract, &query, budget).await?;
-                let mut usage = SessionUsage { metrics, candidate_rows: 0 };
+                let (answer, mut usage) = ask(service, query, budget).await?;
                 usage.include_metadata(accounting.work()?.bytes)?;
-                Ok((intervals, usage))
+                Ok((answer, usage))
             },
         )
         .await
     }
 }
+
+pub(super) fn selection_of(request: &WarehouseWindowQuery) -> PublishedResourceRequest {
+    PublishedResourceRequest {
+        as_of: request.as_of.clone(),
+        window: Some(request.window.clone()),
+        after: request.after.clone(),
+        page_rows: request.page_rows,
+    }
+}
+
 pub(super) struct SelectedPublications<D: ArchiveDomain> {
+    /// Of a cursor into this selection.
+    pub(super) selection_key: String,
     pub(super) report: PublishedResources<D::Collection>,
     pub(super) metadata: Vec<EvidenceCaptureMetadata<D>>,
 }
@@ -200,7 +237,8 @@ async fn discover<D: ArchiveDomain>(
         archive_work: usage.metrics.clone(),
         recovery_metadata_reads: metadata_work.reads,
     };
-    Ok((SelectedPublications { report, metadata: selected_metadata }, usage))
+    let selection_key = request.key(&service.contract)?;
+    Ok((SelectedPublications { selection_key, report, metadata: selected_metadata }, usage))
 }
 fn project<D: ArchiveDomain>(
     hint: &PublishedResourceHint,

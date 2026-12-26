@@ -92,7 +92,7 @@ async fn operational_conversion_keeps_all_original_rows_shared_scope_clocks_and_
         serde_json::to_value(expected_rows).unwrap()
     );
     assert_eq!(retained.captured_references().unwrap(), references);
-    assert_eq!(retained.source_coverage(culprit_core::source_id::MEMORY_CLERKS).unwrap().records, 2);
+    assert_eq!(retained.source_coverage(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).unwrap().records, 2);
     let unrelated = retained.source_coverage("independent-native-counters").unwrap();
     assert_eq!(unrelated.records, 1);
     assert_eq!(unrelated.state, SourceState::Collected);
@@ -433,7 +433,7 @@ async fn scoped_attempts_require_both_saved_generation_and_original_seal_for_sna
             assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
         }
         let mut substituted = attempt.clone();
-        substituted.manifest_sha256 = Some(digest(b"another manifest"));
+        substituted.manifest_sha256 = Some(digest(b"another manifest").into());
         let error = read_at_route(&fixture, route, &substituted, budget, &cancellation).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         let insufficient = CompletedCaptureBudget { max_bytes: budget.max_bytes - 1, ..budget };

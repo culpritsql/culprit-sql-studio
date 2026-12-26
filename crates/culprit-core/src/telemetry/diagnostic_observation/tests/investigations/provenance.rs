@@ -1,12 +1,13 @@
 use super::{
     ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionStop, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticPopulation,
-    MeasurementScope, NativeIdentity, Scenario, activity_scope, actor, completed_result, digest, frame, observe,
-    result_source, scenario,
+    MeasurementScope, NativeIdentity, Scenario, activity_scope, actor, after_fifteen_quiet_minutes, completed_result,
+    digest, frame, observe, result_source, scenario,
 };
+use crate::telemetry::EngineFocus;
 use crate::telemetry::{
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
-    DiagnosticRevision,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticInvestigationEvent,
+    DiagnosticInvestigationOutcome, DiagnosticRevision, MssqlDiagnosticFocus,
 };
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState};
@@ -23,7 +24,7 @@ fn attempt(sequence: u64, manifest: bool) -> DiagnosticAttemptReceipt {
                 sequence: sequence.to_string(),
             }),
         },
-        manifest_sha256: manifest.then(|| digest(format!("attempt-manifest-{sequence}").as_bytes())),
+        manifest_sha256: manifest.then(|| digest(format!("attempt-manifest-{sequence}").as_bytes()).into()),
     }
 }
 
@@ -60,7 +61,7 @@ fn captured(scenario: &Scenario) -> DiagnosticInvestigationEvent {
     DiagnosticInvestigationEvent {
         attempt: Some(attempt),
         source_work: SourceWorkState::Quiescent,
-        outcome: DiagnosticInvestigationOutcome::Captured { capture },
+        outcome: DiagnosticInvestigationOutcome::Captured { capture, found: None },
         ..event(scenario)
     }
 }
@@ -77,7 +78,7 @@ fn attempt_receipts_require_a_full_native_independent_outbox_identity_and_bounde
             "epoch" => receipt.capture.revision.as_mut().unwrap().owner_epoch = "01".into(),
             "sequence" => receipt.capture.revision.as_mut().unwrap().sequence = "0".into(),
             "identity" => receipt.capture.observation_id = "x".repeat(513),
-            _ => receipt.manifest_sha256 = Some("a".repeat(65)),
+            _ => receipt.manifest_sha256 = Some("a".repeat(65).into()),
         }
         assert!(!receipt.is_valid(), "{changed}");
     }
@@ -98,15 +99,18 @@ fn owner_events_keep_admission_allocation_and_explicit_native_settlement_distinc
             for outcome in [
                 DiagnosticInvestigationOutcome::Admitted,
                 DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::Interrupted },
+                DiagnosticInvestigationOutcome::Refused { issue: DiagnosticAnalysisIssue::Unsupported },
                 captured.outcome.clone(),
             ] {
                 let expected = match outcome {
                     DiagnosticInvestigationOutcome::Admitted => state == SourceWorkState::NotStarted && !allocated,
-                    DiagnosticInvestigationOutcome::Stopped { .. } => match state {
-                        SourceWorkState::NotStarted | SourceWorkState::Unconfirmed => true,
-                        SourceWorkState::Quiescent => allocated,
-                        SourceWorkState::Active => false,
-                    },
+                    DiagnosticInvestigationOutcome::Stopped { .. } | DiagnosticInvestigationOutcome::Refused { .. } => {
+                        match state {
+                            SourceWorkState::NotStarted | SourceWorkState::Unconfirmed => true,
+                            SourceWorkState::Quiescent => allocated,
+                            SourceWorkState::Active => false,
+                        }
+                    }
                     DiagnosticInvestigationOutcome::Captured { .. } => state == SourceWorkState::Quiescent && allocated,
                 };
                 let current = DiagnosticInvestigationEvent {
@@ -137,10 +141,10 @@ fn captured_events_bind_the_exact_attempt_and_sealed_manifest_without_faking_a_n
         match changed {
             "capture" => current.attempt.as_mut().unwrap().capture.observation_id = "other-attempt".into(),
             "revision" => current.attempt.as_mut().unwrap().capture.revision.as_mut().unwrap().sequence = "4".into(),
-            "digest" => current.attempt.as_mut().unwrap().manifest_sha256 = Some(digest(b"other-manifest")),
+            "digest" => current.attempt.as_mut().unwrap().manifest_sha256 = Some(digest(b"other-manifest").into()),
             "missing-digest" => current.attempt.as_mut().unwrap().manifest_sha256 = None,
             "scope" => {
-                let DiagnosticInvestigationOutcome::Captured { capture } = &mut current.outcome else { panic!() };
+                let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut current.outcome else { panic!() };
                 capture.source_scope_id.clear();
             }
             _ => current.source_work = SourceWorkState::Unconfirmed,
@@ -157,7 +161,8 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
     let mut newer = scenario.episode.clone();
     newer.revision = "3".parse().unwrap();
     assert!(current.matches_episode(&newer));
-    for changed in ["episode", "future-revision", "epoch", "source", "population", "scope", "statement", "resource"] {
+    // Every request that waits for the page belongs to the incident, so the statement can be another one.
+    for changed in ["episode", "future-revision", "epoch", "source", "population", "scope", "resource"] {
         let mut other = current.clone();
         match changed {
             "episode" => other.intent.episode_id = digest(b"other-episode"),
@@ -180,14 +185,13 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
                 activity_scope(other.intent.qualification.measured_mut().unwrap()).measurement_scope =
                     MeasurementScope::Server
             }
-            "statement" => {
-                other.intent.focus.activity_participant_mut().unwrap().statement_identity =
-                    Some(NativeIdentity::new("different-statement"));
-                other.intent.focus.activity_participant_mut().unwrap().original.statement_identity =
-                    other.intent.focus.activity_participant().unwrap().statement_identity.clone();
-            }
             _ => {
-                other.intent.focus.page_wait_mut().unwrap().resource.native = NativeIdentity::new("5:1:100");
+                let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, .. })) =
+                    &mut other.intent.focus
+                else {
+                    panic!("the question is about a page")
+                };
+                focus.resource.native = NativeIdentity::new("5:1:100");
                 other
                     .intent
                     .focus
@@ -319,10 +323,13 @@ fn recovered_lifecycle_and_first_native_recovery_proof_survive_owner_events() {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: scenario.episode.scope.target.clone(),
         input: scenario.episode.first.capture_ref(),
+        watch: observe(&frame(1, vec![actor()], true), None).checkpoint.watch,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![collecting],
     };
     let empty = frame(2, vec![], true);
-    let recovered = observe(&empty, Some(&previous)).checkpoint.episodes.remove(0);
+    let recovered = observe(&empty, Some(&after_fifteen_quiet_minutes(&previous))).checkpoint.episodes.remove(0);
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(recovered.analysis.needs_work());
     assert!(event(&scenario).matches_episode(&recovered));

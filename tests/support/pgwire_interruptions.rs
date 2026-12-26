@@ -132,8 +132,12 @@ mod live {
     async fn until_asleep(observer: &Provider, expected: i64) {
         let sql = "SELECT count(*) AS asleep FROM pg_stat_activity WHERE wait_event = 'PgSleep'";
         let deadline = Instant::now() + Duration::from_secs(4);
-        while observer.run(sql, 1).await.unwrap().rows != [[expected]] {
-            assert!(Instant::now() < deadline, "never saw {expected} asleep");
+        loop {
+            let seen = observer.run(sql, 1).await.unwrap().rows;
+            if seen == [[expected]] {
+                break;
+            }
+            assert!(Instant::now() < deadline, "never saw {expected} asleep, and last {seen:?}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }

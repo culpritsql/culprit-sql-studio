@@ -4,7 +4,7 @@ use crate::catalog::indexes::{
     MssqlStoredIndexOptions,
 };
 use crate::catalog::tables::MssqlTableSnapshot;
-use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
+use crate::row::{NativeRow, invalid_data, optional_boolean, optional_text};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
@@ -237,7 +237,7 @@ fn options(row: &NativeRow) -> Result<MssqlStoredIndexOptions> {
     let boolean = |name| optional_boolean(row, &format!("configuration_{name}"));
     Ok(MssqlStoredIndexOptions {
         fill_factor_availability: availability("fill_factor")?,
-        fill_factor: optional_integer(row, "configuration_fill_factor")?.map(crate::row::narrow::<u8>).transpose()?,
+        fill_factor: crate::row::optional_code::<u8>(row, "configuration_fill_factor")?,
         padded_availability: availability("is_padded")?,
         padded: boolean("is_padded")?,
         ignore_duplicate_key_availability: availability("ignore_dup_key")?,

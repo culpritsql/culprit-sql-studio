@@ -230,6 +230,7 @@ fn a_shared_task_shows_its_client_and_hides_the_values_of_its_statement() {
         sha256: culprit_model::Digest::sha256(sql.as_bytes()),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     request.client = Some(ActivityClient {
         application: Some("task-private-app-canary".into()),

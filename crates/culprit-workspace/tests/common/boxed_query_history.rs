@@ -30,7 +30,7 @@ pub(crate) fn boxed_query_history_evidence() -> (CollectionDescription, Vec<Tele
         None,
     )
     .into();
-    case.source.source = culprit_core::source_id::QUERY_STORE.into();
+    case.source.source = culprit_mssql::read_sources::query_store::QUERY_STORE.id.into();
     let owner = NativeReadContext {
         target: case.source.target.clone(),
         partition: SourcePartition::InstanceLocal {
@@ -99,7 +99,7 @@ pub(crate) fn boxed_query_history_evidence() -> (CollectionDescription, Vec<Tele
             from: culprit_model::UtcInstant::parse(&completed.interval.from).unwrap(),
             until: culprit_model::UtcInstant::parse(&completed.interval.until).unwrap(),
         },
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         partitioned: true,
         requires_selection: false,
         populations: vec![culprit_protocol::runtime_population::NativeRuntimePopulation {

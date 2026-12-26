@@ -1,10 +1,14 @@
 //! Every row runs against servers that answer by the text of a statement, so a row and its reader must agree on that text.
 use super::*;
+use crate::family::rights;
 use crate::{
     activity::local,
     docdb::clock_sql,
-    family::{activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql},
-    probe::{decode_probe, nodes_sql},
+    family::{
+        activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql, statement_texts,
+    },
+    paged_capture::PageRead,
+    probe::{AshRequests, decode_probe, nodes_sql},
     reads::{
         fixture::{BACKEND, NODE, NOW, REQUEST, probe, row},
         fixture_owner,
@@ -13,11 +17,13 @@ use crate::{
     },
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL, known_columns},
 };
-use culprit_model::DatabaseIdentity;
+use culprit_check_kit::statement_changes::MAX_LISTED;
+use culprit_model::{DatabaseIdentity, SourceFailure};
 use culprit_protocol::{
-    SourcePartition,
+    CollectionTarget, SnapshotScope, SourcePartition,
+    query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
-    text_query::{ArrayParameter, NoticeRead, QueryRead, Row},
+    text_query::{ArrayParameter, NoticeRead, QueryRead, Row, TimedQuery},
 };
 use std::collections::BTreeSet;
 
@@ -26,6 +32,10 @@ const PORT: u16 = 5433;
 
 struct Session {
     probe: Row,
+    /// Whether the node has more statements than a read lists.
+    crowded: bool,
+    /// Whether nobody waits for anybody.
+    calm: bool,
     sent: Vec<String>,
 }
 
@@ -39,9 +49,24 @@ impl QueryRead for Session {
         self.query(sql, limit).await
     }
 }
+impl TimedQuery for Session {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
 impl NoticeRead for Session {
     fn notices(&self) -> u64 {
         0
+    }
+}
+
+/// Every statement is new to it.
+struct Forgetful;
+#[async_trait::async_trait]
+impl SeenStatements for Forgetful {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        Ok(vec![None; ids.len()])
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -54,6 +79,7 @@ impl Session {
             TRUSTED_EXTENSION_FUNCTION_SQL => one("trusted", "t"),
             RELATION_COLUMNS_SQL => known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect(),
             _ if sql == probe_sql() => vec![self.probe.clone()],
+            _ if sql.starts_with("WITH k AS ") => vec![survey(self.crowded)],
             _ if sql == nodes_sql() => one("node", NODE),
             _ if sql == clock_sql() => one("at", NOW),
             _ if sql == statistics_visibility_sql() => one("visible", "t"),
@@ -61,13 +87,22 @@ impl Session {
                 let allowed = Some("t");
                 vec![row(&[("start", Some(BACKEND)), ("end", Some(NOW)), ("all_stats", allowed), ("allowed", allowed)])]
             }
-            _ if sql.contains("pg_stat_activity") && !sql.contains("pg_stat_progress") => vec![actor()],
+            _ if sql == statement_texts::sql() => vec![],
+            _ if sql.contains("pg_stat_activity") && !sql.contains("pg_stat_progress") => vec![actor(self.calm)],
+            _ if sql.contains("yb_lock_status") => vec![nameless_wait(self.calm)],
             _ => vec![],
         }
     }
 }
 
-fn actor() -> Row {
+/// The amounts are whole numbers, so only digits differ from the statement that the row declares.
+fn survey(crowded: bool) -> Row {
+    let statements = if crowded { "5001" } else { "500" };
+    let work = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|name| (name, Some("1")));
+    row(&[&work[..], &[("statements", Some(statements)), ("observed_at", Some(NOW))]].concat())
+}
+
+fn actor(has_just_begun: bool) -> Row {
     row(&[
         ("observed_at", Some(NOW)),
         ("pid", Some("42")),
@@ -77,7 +112,26 @@ fn actor() -> Row {
         ("database_oid", Some("42")),
         ("database", Some("shop")),
         ("state", Some("active")),
-        ("elapsed_ms", Some("2000")),
+        ("wait_event_type", Some("RPCWait")),
+        ("wait_event", Some("TableWrite")),
+        ("elapsed_ms", Some(if has_just_begun { "20" } else { "2000" })),
+        ("query_id", Some("5")),
+    ])
+}
+
+/// Only the history can say whether this is the session above.
+fn nameless_wait(is_over: bool) -> Row {
+    let blocker = (!is_over).then_some("271eb7d968894163b4f92f6cdc82cd89");
+    row(&[
+        ("observed_at", Some(NOW)),
+        ("settings", Some("3")),
+        ("transactions", Some("2")),
+        ("tablet", Some("a994aa242378432")),
+        ("blocker", blocker),
+        ("kind", Some("relation")),
+        ("statements", Some("1")),
+        ("longest_ms", Some("1500")),
+        ("shortest_ms", Some("1500")),
     ])
 }
 
@@ -88,6 +142,7 @@ fn servers() -> [Row; 3] {
         probe(&[
             schema,
             ("ash_request_ids", Some("t")),
+            ("ash_sessions", Some("t")),
             ("metrics", Some("on")),
             ("rpc_metrics", Some("on")),
             ("statement_info", Some("t")),
@@ -99,9 +154,24 @@ fn servers() -> [Row; 3] {
 
 async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> Result<()> {
     match route {
-        Route::Activity => activity::capture(session, HOST, PORT, &budget).await.map(drop),
+        Route::Activity => {
+            let mut last = None;
+            // The second poll sees the wait end. The third one has nothing to ask about it, and wants to know the SQL.
+            for calm in [false, true, true] {
+                session.calm = calm;
+                let poll = activity::capture(session, HOST, PORT, &budget).await?;
+                let (frame, answer) = poll.with_last_question(session, last.as_ref(), Some(&Forgetful)).await?;
+                let coverage = frame.snapshot.coverage;
+                assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
+                last = Some(answer);
+            }
+            Ok(())
+        }
         Route::MaintenanceProgress => {
-            let selected: BackendPoint = local::qualify(ActivityRow::decode(&actor(), "42")?.unwrap(), NODE)?;
+            let selected: BackendPoint = local::qualify(
+                ActivityRow::decode(&actor(false), "42", culprit_yugabyte_portable::PROFILE.grammar())?.unwrap(),
+                NODE,
+            )?;
             let origin = RequestOrigin {
                 target: &DatabaseIdentity::server(culprit_yugabyte_portable::ID, "shop", HOST, PORT, None).into(),
                 partition: &SourcePartition::Target,
@@ -109,6 +179,7 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
                 observed_at: NOW,
                 actor: &selected.key,
                 statement_identity: selected.statement_identity.as_ref(),
+                code: None,
             };
             progress::capture(session, HOST, PORT, origin, &budget).await.map(drop)
         }
@@ -147,8 +218,13 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
         let mut stopped = vec![];
         for server in servers() {
             let known = decode_probe(&server, Some(NODE.into())).unwrap();
-            let mut session = Session { probe: server, sent: vec![] };
-            let outcome = run(read.route, &mut session, CollectionBudget::default().intersection(&read.limit)).await;
+            let mut session = Session { probe: server, crowded: false, calm: false, sent: vec![] };
+            let budget = CollectionBudget::default().intersection(&read.limit);
+            let mut outcome = run(read.route, &mut session, budget.clone()).await;
+            if matches!(read.route, Route::Snapshot(PageRead::Statements)) && outcome.is_ok() {
+                session.crowded = true;
+                outcome = run(read.route, &mut session, budget).await;
+            }
             let declared: BTreeSet<_> = match read.statements(&known) {
                 Ok(row) => row.iter().map(|sql| shape(sql)).collect(),
                 Err(refused) => {
@@ -174,18 +250,90 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
 }
 
 #[test]
+fn a_probe_knows_what_the_samples_of_this_server_say_about_a_request() {
+    let known = |requests: &'static str, sessions: &'static str| {
+        let server = probe(&[("ash_request_ids", Some(requests)), ("ash_sessions", Some(sessions))]);
+        decode_probe(&server, Some(NODE.into())).unwrap().ash_requests
+    };
+    assert_eq!(known("t", "t"), AshRequests::WithSession);
+    assert_eq!(known("t", "f"), AshRequests::Named);
+    assert_eq!(known("f", "t"), AshRequests::Unknown);
+}
+
+#[test]
 fn only_activity_and_progress_use_short_telemetry_deadlines() {
     for read in REGISTRATIONS {
-        let queries = match read.route {
-            Route::Activity => 8,
-            Route::MaintenanceProgress => 10,
+        match read.route {
+            Route::Activity | Route::MaintenanceProgress => (),
             Route::Operational | Route::Snapshot(_) => {
-                assert_eq!(read.limit, CollectionBudget::upper_limits());
+                let rows = match read.route {
+                    Route::Snapshot(PageRead::Statements) => MAX_LISTED,
+                    _ => CollectionBudget::upper_limits().max_snapshot_rows,
+                };
+                assert_eq!(
+                    read.limit,
+                    CollectionBudget { max_snapshot_rows: rows, ..CollectionBudget::upper_limits() }
+                );
                 continue;
             }
         };
         read.limit.validate().unwrap();
-        assert_eq!(read.limit.max_queries, queries);
+        assert_eq!(read.limit.max_queries, 10);
         assert_eq!((read.limit.statement_timeout_ms, read.limit.total_timeout_ms), (1_000, 5_000));
     }
+}
+
+#[tokio::test]
+async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
+    for (server, sees_all) in servers().into_iter().zip([true, true, false]) {
+        let mut session = Session { probe: server, crowded: false, calm: false, sent: vec![] };
+        let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
+        capture.describe(&mut session).await.unwrap();
+        capture.begin(&mut session).await.unwrap();
+        capture.take_rows().unwrap();
+        let scopes = capture.recheck(&mut session).await.unwrap().scopes;
+        let state = |name: &str| {
+            scopes.iter().find_map(|scope| match scope {
+                SnapshotScope::Available { source, complete, failure, .. } if source == name => {
+                    Some((*complete, failure.clone()))
+                }
+                _ => None,
+            })
+        };
+        let whole = Some((true, None));
+        let expected =
+            if sees_all { whole.clone() } else { Some((false, Some(SourceFailure::missing(rights::ALL_STATS)))) };
+        assert_eq!(state("yb_active_session_history"), expected);
+        assert_eq!(state("yb_terminated_queries"), expected);
+        assert_eq!(state("pg_stat_database"), whole);
+    }
+}
+
+/// What opens the server's own views and functions, beside those of PostgreSQL.
+const OWN: &[(&str, &str)] = &[
+    ("yb_active_session_history", "pg_read_all_stats"),
+    ("yb_lock_status", "yb_db_admin"),
+    ("yb_pg_stat_plans", "pg_read_all_stats"),
+    ("yb_servers_metrics", "yb_db_admin"),
+    ("yb_terminated_queries", "pg_read_all_stats"),
+];
+
+#[test]
+fn a_row_names_the_right_that_opens_what_its_statements_read() {
+    let mut wrong = vec![];
+    for read in REGISTRATIONS {
+        let own: BTreeSet<_> = read.rights.iter().flat_map(|right| right.right.split(" + ")).collect();
+        let probes = servers().map(|server| decode_probe(&server, Some(NODE.into())).unwrap());
+        let mut sent: Vec<_> = probes.iter().filter_map(|probe| read.statements(probe).ok()).flatten().collect();
+        // It asks which views the server has and reads none of them.
+        sent.retain(|sql| *sql != probe_sql());
+        let of_family = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap()).flatten();
+        let of_server = OWN.iter().filter(|(name, _)| sent.iter().any(|sql| sql.contains(name)));
+        let needed: BTreeSet<_> =
+            of_family.map(|right| right.right).chain(of_server.map(|(_, right)| *right)).collect();
+        if own != needed {
+            wrong.push((read.id, own, needed));
+        }
+    }
+    assert!(wrong.is_empty(), "read, rights of its row, rights of its statements: {wrong:#?}");
 }

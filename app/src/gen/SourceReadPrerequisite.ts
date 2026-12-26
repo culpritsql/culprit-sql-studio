@@ -6,10 +6,11 @@ import type { MssqlPrerequisite } from "./MssqlPrerequisite";
 import type { MysqlPrerequisite } from "./MysqlPrerequisite";
 import type { NativeLockEvidence } from "./NativeLockEvidence";
 import type { PostgresPrerequisite } from "./PostgresPrerequisite";
+import type { SecondaryReader } from "./SecondaryReader";
 import type { SessionNativeContext } from "./SessionNativeContext";
 
 /**
  * Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
  * original incident evidence; it cannot borrow or manufacture a compilation prerequisite.
  */
-export type SourceReadPrerequisite = { "kind": "observed-readable-secondary-reader", "proof": { request: ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, } } | { "kind": "mssql", "proof": MssqlPrerequisite<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>> } | { "kind": "postgres", "proof": PostgresPrerequisite<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>> } | { "kind": "mysql", "proof": MysqlPrerequisite<ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>> };
+export type SourceReadPrerequisite = { "kind": "observed-readable-secondary-reader", "proof": SecondaryReader<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>> } | { "kind": "mssql", "proof": MssqlPrerequisite<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>> } | { "kind": "postgres", "proof": PostgresPrerequisite<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>> } | { "kind": "mysql", "proof": MysqlPrerequisite<ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>> };

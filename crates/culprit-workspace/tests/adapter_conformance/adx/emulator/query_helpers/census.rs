@@ -1,4 +1,4 @@
-//! Compare the compact native census with the independent old-order oracle and real published rows.
+//! Compare the compact native census with the independent oracle and real published rows.
 mod oracle;
 use super::*;
 use culprit_model::ComponentVersion;
@@ -20,7 +20,7 @@ pub(super) async fn assert_raw_cohorts(emulator: &Emulator, analyzer: &Component
         let actual = emulator.query(batch.request).await.expect("bounded raw census request").rows;
         assert_eq!(
             actual, batch.expected,
-            "compact KQL must match the independent old-order oracle in every complete cohort batch"
+            "compact KQL must match the independent oracle in every complete cohort batch"
         );
     }
     eprintln!("Owned emulator compact census matched {cases} raw cohorts ({rows} rows)");
@@ -39,7 +39,7 @@ fn raw_batch(first_case: usize, cohorts: &[Vec<oracle::Row>], analyzer: &Compone
     for (offset, rows) in cohorts.iter().enumerate() {
         let case = first_case + offset;
         records.extend(rows.iter().map(|row| literals(case, row)));
-        for (key, flags) in oracle::legacy(rows) {
+        for (key, flags) in oracle::expected(rows) {
             let mut values = key_values(case, key);
             values.extend([json!(flags.selected), json!(flags.first)]);
             expected.push(values);
@@ -245,7 +245,7 @@ fn raw_census_batches_fit_actual_query_contract_and_keep_every_cohort_row_and_ex
         rows += batch.row_count;
         expected_classes += batch.expected.len();
     }
-    assert_eq!(case_ids, (0..164).collect::<Vec<_>>(), "each global cohort appears once without splitting its episode");
-    assert_eq!(rows, 311);
-    assert_eq!(expected_classes, 169);
+    assert_eq!(case_ids, (0..166).collect::<Vec<_>>(), "each global cohort appears once without splitting its episode");
+    assert_eq!(rows, 315);
+    assert_eq!(expected_classes, 171);
 }

@@ -247,6 +247,9 @@ pub struct ProcessRow {
     pub written_bytes: u64,
     pub memory_bytes: Option<u64>,
     pub cpu_us: Option<u64>,
+    pub slept_us: Option<u64>,
+    /// The first word of the query, if it names work on the storage itself. Empty for any other.
+    pub maintenance: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]

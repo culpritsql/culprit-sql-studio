@@ -18,6 +18,10 @@ struct PausedAnalysis {
 }
 
 impl culprit_core::Check for PausedAnalysis {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.report-settlement").expect("declared check ID"),
@@ -98,7 +102,7 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
                 fixture_configured(&format!("settle-{name}-{committed}"), None, |ws| ws.with_check(Arc::new(check)));
             let server = server(&f, Options::default());
             let dir = f.ws.reports().directory("replay-demo").unwrap();
-            let count = || reports::list(&dir).unwrap().len();
+            let count = || reports::list(&dir).unwrap().reports.len();
             let before = count();
             let mut request = Box::pin(call(&server, name, json!({"connection":"replay-demo"})));
             tokio::select! {
@@ -586,7 +590,7 @@ async fn round_four_saved_report_survives_latest_pointer_failure() {
         let check = PausedAnalysis { original: report().snapshot.id, entered: entered.clone(), release: wait.into() };
         let f = fixture_configured("partial-scan", None, |ws| ws.with_check(Arc::new(check)));
         let dir = f.ws.reports().directory("replay-demo").unwrap();
-        let before = reports::list(&dir).unwrap().len();
+        let before = reports::list(&dir).unwrap().reports.len();
         let server = server(&f, Options::default());
         let mut request = Box::pin(call(&server, "scan", json!({"connection":"replay-demo"})));
         tokio::select! {reply=&mut request=>panic!("before persistence: {reply:?}"), _=entered.notified()=>()}
@@ -595,13 +599,13 @@ async fn round_four_saved_report_survives_latest_pointer_failure() {
         std::fs::create_dir(&bad).unwrap();
         release.send(()).unwrap();
         if dropped {
-            wait_for_saved_report(|| reports::list(&dir).unwrap().len() > before);
+            wait_for_saved_report(|| reports::list(&dir).unwrap().reports.len() > before);
             drop(request);
         } else {
             let (failed, body) = request.await;
             assert!(failed, "{body}");
         }
-        assert_eq!(reports::list(&dir).unwrap().len(), before + 1);
+        assert_eq!(reports::list(&dir).unwrap().reports.len(), before + 1);
         let row = audit_row(&f.ws).await;
         assert_eq!(row.outcome, AuditOutcome::Error);
         let fixed = "The report was saved. Report publication did not finish.";
@@ -703,10 +707,10 @@ async fn round_four_oversized_saved_reports_record_success() {
         ("scan", json!({"connection":"replay-demo"})),
         ("verify", json!({"connection":"replay-demo","finding_ids":["private-output".repeat(8192)]})),
     ] {
-        let before = reports::list(&dir).unwrap().len();
+        let before = reports::list(&dir).unwrap().reports.len();
         let (_, body) = call(&server, name, args).await;
         assert_eq!(body["error"]["detail"]["delivery"], "capacity", "{name}: {body}");
-        assert_eq!(reports::list(&dir).unwrap().len(), before + 1);
+        assert_eq!(reports::list(&dir).unwrap().reports.len(), before + 1);
         let row = f.ws.audit_log(1).unwrap().pop().unwrap();
         if row.outcome != AuditOutcome::Ok
             || row.message.as_deref() != Some("The report was saved. The response was not delivered.")
@@ -808,11 +812,11 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         let dir = f.ws.reports().directory(connection).unwrap();
         let report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
         reports::save_for_connection(&f.ws, connection, &report).unwrap();
-        let count = reports::list(&dir).unwrap().len();
+        let count = reports::list(&dir).unwrap().reports.len();
         let (failed, body) = call(&server(&f, Options::default()), name, json!({"connection":connection})).await;
         assert_eq!(failed, broken, "{name}: {body}");
         assert_eq!(f.ws.connections().get(connection).unwrap().query_log.as_deref(), log.to_str());
-        assert_eq!(reports::list(&dir).unwrap().len(), count + usize::from(!broken));
+        assert_eq!(reports::list(&dir).unwrap().reports.len(), count + usize::from(!broken));
         let row = audit_row(&f.ws).await;
         assert_eq!(row.outcome, if broken { AuditOutcome::Error } else { AuditOutcome::Ok });
         assert_eq!(

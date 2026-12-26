@@ -19,7 +19,7 @@ pub(super) async fn read<R: SqlServerSession>(
     if settings.layout.edition != acquisition.edition() {
         return Err(culprit_protocol::CollectionStop::SourceChanged.error());
     }
-    let interval = crate::query_store::reads::intervals::exact(session, bounds).await?;
+    let (interval, neighbours) = crate::query_store::reads::intervals::exact(session, bounds).await?;
     let replicas = if settings.layout.partitioned {
         crate::query_store::reads::replicas::read(session).await?
     } else {
@@ -40,7 +40,9 @@ pub(super) async fn read<R: SqlServerSession>(
     Ok(Description {
         history: HistoryMetadata {
             interval,
+            recording: settings.recording(neighbours),
             owner: acquisition.owner()?,
+            query_ids: acquisition.query_id_generation()?,
             settings,
             population_catalog,
             replica_group_ids,

@@ -2,11 +2,13 @@ use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderFixture;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::EngineDiagnosis;
+use culprit_core::telemetry::EngineFocus;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
@@ -65,8 +67,9 @@ impl Scenario {
         .unwrap() else {
             panic!("actual paired original receipts")
         };
-        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
-            *question
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(
+            culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus },
+        )) = *question
         else {
             panic!()
         };
@@ -103,7 +106,10 @@ impl Scenario {
             .episodes
             .into_iter()
             .find(|episode| {
-                matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+                matches!(
+                    episode.signal,
+                    DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+                )
             })
             .unwrap()
     }
@@ -119,7 +125,9 @@ async fn paired_intake_uses_the_actual_task_and_both_durable_originals_without_a
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(episode.matches_page_task_holder_focus(&scenario.focus));
     assert_eq!(episode.first, scenario.page.rows[0].reference);
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, task, .. }) = &episode.signal
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        parent, page, task, ..
+    })) = &episode.signal
     else {
         panic!()
     };
@@ -150,12 +158,10 @@ async fn unpaired_task_population_stays_raw_evidence_and_is_not_a_pending_native
         std::fs::read(harness.path.join("captures").join(&capture.observation_id).join("manifest.json")).unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(&bytes), &rows[0], 0).unwrap();
     assert_eq!(harness.outbox.diagnostic_evidence(&reference).await.unwrap().1, rows[0]);
-    assert!(
-        !harness.checkpoint().await.episodes.iter().any(|episode| matches!(
-            episode.signal,
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })
-        ))
-    );
+    assert!(!harness.checkpoint().await.episodes.iter().any(|episode| matches!(
+        episode.signal,
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+    )));
     assert_ne!(capture, original);
 }
 
@@ -165,6 +171,7 @@ async fn declaration_only_holder_recipe_defers_the_exact_question_without_native
     let recipe = RecipeDescriptor {
         id: "fixture.task-holders".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
@@ -172,6 +179,7 @@ async fn declaration_only_holder_recipe_defers_the_exact_question_without_native
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     };
     scenario.harness.policies =
         DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default())
@@ -215,7 +223,7 @@ async fn settled_holder_results_retire_only_their_point_question_and_leave_immut
             }
         );
         assert!(
-            matches!(&episode.report,Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders{page,parent,..}))
+            matches!(&episode.report,Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageTaskHolders{page,parent,..})))
             if page.as_ref()==&scenario.focus.page && parent.as_ref()==&scenario.focus.participant.parent)
         );
         for prerequisite in [&scenario.focus.page, &scenario.focus.participant.parent] {
@@ -305,10 +313,18 @@ async fn cold_pending_population_recovers_its_manifest_named_original_without_a_
     let episode = checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+            )
+        })
         .unwrap();
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent: original, page: observed, .. }) =
-        &episode.signal
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        parent: original,
+        page: observed,
+        ..
+    })) = &episode.signal
     else {
         panic!()
     };

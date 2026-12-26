@@ -118,12 +118,19 @@ fn consumer(allocated: Option<u64>, used: Option<u64>) -> NativeCounterSet {
 fn rows(samples: Vec<NativeCounterSet>) -> Vec<crate::Observation> {
     samples
         .into_iter()
-        .map(|sample| crate::Observation::from_counters(crate::source_id::TEMPDB_METADATA_MEMORY, sample).unwrap())
+        .map(|sample| {
+            crate::Observation::from_counters(culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id, sample)
+                .unwrap()
+        })
         .collect()
 }
 
 fn coverage(records: u32, complete: bool) -> StateSourceCoverage {
-    StateSourceCoverage::observed(crate::source_id::TEMPDB_METADATA_MEMORY.into(), records, complete)
+    StateSourceCoverage::observed(
+        culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(),
+        records,
+        complete,
+    )
 }
 
 fn report(rows: &[crate::Observation], complete: bool) -> GenericSection {
@@ -278,7 +285,11 @@ fn source_failures_explain_missing_consumers_without_erasing_an_independent_nati
             let mut source = if retained_feature {
                 coverage(1, false)
             } else {
-                StateSourceCoverage::unavailable(crate::source_id::TEMPDB_METADATA_MEMORY.into(), error, None)
+                StateSourceCoverage::unavailable(
+                    culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(),
+                    error,
+                    None,
+                )
             };
             source.error_code = Some(error);
             let rows = if retained_feature { native.iter().collect::<Vec<_>>() } else { vec![] };
@@ -298,8 +309,11 @@ fn source_failures_explain_missing_consumers_without_erasing_an_independent_nati
 fn a_recorded_stop_keeps_its_specific_lifecycle_reason_instead_of_a_generic_read_error() {
     for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
         let error = stop.error();
-        let source =
-            StateSourceCoverage::unavailable(crate::source_id::TEMPDB_METADATA_MEMORY.into(), error.code, Some(stop));
+        let source = StateSourceCoverage::unavailable(
+            culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(),
+            error.code,
+            Some(stop),
+        );
         let report =
             explain(Saved { context: &context(), coverage: &source, observations: &[], read_complete: true }).unwrap();
         assert_eq!(report.header.unavailable_reasons[0].message, stop.message().into());
@@ -442,7 +456,7 @@ fn duplicate_ids_mixed_native_points_and_wrong_source_families_withdraw_the_inte
         let mut rows = rows(vec![feature(Some(true)), consumer(Some(8192), Some(4096)), other]);
         let mut source = coverage(3, true);
         if changed == "source" {
-            source.source = crate::source_id::MEMORY_CLERKS.into();
+            source.source = culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into();
             for row in &mut rows {
                 row.source = source.source.clone().into();
             }

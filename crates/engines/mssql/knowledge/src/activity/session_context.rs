@@ -1,15 +1,19 @@
 //! SQL Server session clocks, native state and optional idle connection evidence.
 use culprit_model::{
-    ActivityKey,
+    ActivityKey, Counter,
     identity::{SessionLifecycle, valid_activity_label as identifier},
 };
-use culprit_protocol::activity::{ActivitySessionContext, NativeSessionDetails};
+use culprit_protocol::activity::{
+    ActivitySessionContext, NativeSessionDetails, RunKey, RunningRequest, TransactionLog,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod census;
 
 const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
+const MAX_HANDLE_BYTES: usize = 64;
+const PLAN_HASH_BYTES: usize = 8;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -50,8 +54,61 @@ pub struct MssqlSessionContext {
     /// A separately observed primary connection for this idle session, never a current-request identity.
     #[serde(deserialize_with = "Option::deserialize")]
     pub idle_connection: Option<MssqlIdleSessionConnection>,
+    /// `None` for a session without a current request, and for a read that didn't ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub request: Option<MssqlRequestExecution>,
+    /// The oldest transaction that the session has open where the read looked. A request of a session with several
+    /// (MARS) can run in another one, which [`MssqlRequestExecution::transaction_id`] names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transaction: Option<MssqlSessionTransaction>,
+}
+
+/// What SQL Server names a running request by, apart from its text. The next read of the same session can show another
+/// statement, and these names tell.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct MssqlRequestExecution {
+    /// The transaction that the current statement runs in.
+    pub transaction_id: Option<String>,
+    /// 0 for a statement of the batch itself, and more for one in a procedure, a trigger or sp_executesql.
+    pub nest_level: Option<String>,
+    /// Query Store's handle of the current statement. SQL Server names none while Query Store is off and for a
+    /// statement that Query Store doesn't record, such as WAITFOR, and SQL Server 2012 never does. So a missing handle
+    /// doesn't say that Query Store lacks the statement.
+    pub statement_handle: Option<String>,
+    /// Query Store's ID of the settings that the statement was compiled with.
+    pub statement_context: Option<String>,
+    pub plan_hash: Option<String>,
+    /// The memory that SQL Server has set aside for the sorts and hashes of the statement. The statement can use less.
+    pub reserved_memory_bytes: Option<Counter>,
+}
+
+/// A transaction that a session has open.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct MssqlSessionTransaction {
+    pub id: String,
+    pub began_without_offset: Option<String>,
+    /// Whether the session opened it with BEGIN TRANSACTION or as an implicit transaction. Every other one belongs to one
+    /// outermost statement and ends with it. The statement that a poll sees can be another one that this one runs, in a
+    /// trigger, a function or INSERT … EXEC.
+    pub opened_by_user: Option<bool>,
+    /// What it has written to the log of its databases, without that of tempdb.
+    pub log_bytes: Option<Counter>,
 }
 impl MssqlSessionContext {
+    /// SQL Server gives a statement without a plan, such as WAITFOR, a hash of zeros.
+    pub fn plan_id(&self) -> Option<&str> {
+        let hash = self.request.as_ref()?.plan_hash.as_deref()?;
+        hash.bytes().any(|digit| digit != b'0').then_some(hash)
+    }
+
     pub fn redact_for_sharing(&mut self) {
         culprit_model::hide_secrets(&mut self.session_database_name);
     }
@@ -82,6 +139,8 @@ impl MssqlSessionContext {
             && self.database_context_is_valid(key.request.is_some())
             && context.client_process_id.as_deref().is_none_or(native_integer_code)
             && self.times.is_valid()
+            && self.request.as_ref().is_none_or(|request| key.request.is_some() && request.is_valid())
+            && self.transaction.as_ref().is_none_or(MssqlSessionTransaction::is_valid)
             && self.times.login_without_offset == key.session.generation
             && self.login_established
                 == MssqlSessionContext::login_is_established(&self.times.login_without_offset, lifecycle)
@@ -128,6 +187,23 @@ impl MssqlSessionContext {
     }
 }
 
+impl MssqlRequestExecution {
+    fn is_valid(&self) -> bool {
+        [&self.transaction_id, &self.nest_level, &self.statement_context]
+            .into_iter()
+            .flatten()
+            .all(|id| native_count(id))
+            && self.statement_handle.as_deref().is_none_or(|handle| native_hex(handle, MAX_HANDLE_BYTES))
+            && self.plan_hash.as_deref().is_none_or(|hash| native_hex(hash, PLAN_HASH_BYTES))
+    }
+}
+
+impl MssqlSessionTransaction {
+    fn is_valid(&self) -> bool {
+        native_count(&self.id) && self.began_without_offset.as_deref().is_none_or(native_local_time)
+    }
+}
+
 impl culprit_protocol::activity::SingleEngineSession for MssqlSessionContext {}
 
 impl NativeSessionDetails for MssqlSessionContext {
@@ -145,8 +221,49 @@ impl NativeSessionDetails for MssqlSessionContext {
             && Self::key_has_established_generation(key)
     }
 
+    fn plan_id(&self) -> Option<&str> {
+        Self::plan_id(self)
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.request.as_ref()?.reserved_memory_bytes
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        let open = self.transaction.as_ref()?;
+        let current = self.request.as_ref().and_then(|request| request.transaction_id.as_ref());
+        let of_current_statement = open.opened_by_user == Some(false) && current == Some(&open.id);
+        Some(TransactionLog { bytes: open.log_bytes?, of_current_statement })
+    }
+
     fn key_has_established_generation(key: &ActivityKey) -> bool {
         key.is_valid() && Self::login_is_established(&key.session.generation, SessionLifecycle::Unknown)
+    }
+
+    /// The transaction of the current statement stands in if the session has none open itself.
+    fn open_transaction(&self) -> Option<&str> {
+        let statement = || self.request.as_ref()?.transaction_id.as_deref().filter(|id| *id != "0");
+        self.transaction.as_ref().map(|open| open.id.as_str()).or_else(statement)
+    }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        let MssqlSessionTimeTokens { last_request_start_without_offset, last_request_end_without_offset, .. } =
+            &self.times;
+        Some((last_request_start_without_offset.as_deref()?, last_request_end_without_offset.as_deref()?))
+    }
+
+    fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
+        crate::query_store::matching::history_name(self.request.as_ref()?)
+    }
+
+    /// The handle that the poll recorded stands for the same batch or procedure as long as its plan is cached.
+    fn remembers_ended_work(&self) -> bool {
+        true
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        let level = self.request.as_ref().and_then(|running| running.nest_level.as_deref()?.parse().ok());
+        level.map(|level| crate::request_work::run_keys(level, request)).unwrap_or_default()
     }
 }
 
@@ -173,6 +290,17 @@ fn native_connection_token(value: &str) -> bool {
 
 fn native_database_id(value: &str) -> bool {
     value.parse::<i16>().is_ok_and(|native| native >= 0 && native.to_string() == value)
+}
+
+fn native_count(value: &str) -> bool {
+    value.parse::<i64>().is_ok_and(|native| native >= 0 && native.to_string() == value)
+}
+
+fn native_hex(value: &str, most_bytes: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= most_bytes * 2
+        && value.len().is_multiple_of(2)
+        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'A'..=b'F').contains(&byte))
 }
 
 fn native_integer_code(value: &str) -> bool {
@@ -252,8 +380,10 @@ mod tests {
             wait: None,
             query_hash: None,
             statement_identity: None,
+            code: None,
             client: None,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            previous: None,
             statement_maintenance: None,
         }
     }
@@ -282,6 +412,8 @@ mod tests {
                 has_current_request: false,
                 request_connection_id: None,
                 idle_connection: None,
+                request: None,
+                transaction: None,
             })),
         }
     }
@@ -362,6 +494,29 @@ mod tests {
         ] {
             assert!(!MssqlSessionContext::login_is_established(invalid, SessionLifecycle::Idle), "{invalid:?}");
             assert!(!point(invalid, None).has_session_generation_authority(), "{invalid:?}");
+        }
+    }
+
+    /// SQL Server gives a statement without a plan, such as WAITFOR, a hash of zeros.
+    #[test]
+    fn a_hash_of_zeros_names_no_plan() {
+        for (hash, plan) in [
+            (Some("FEDCBA9876543210"), Some("FEDCBA9876543210")),
+            (Some("0000000000000000"), None),
+            (Some(""), None),
+            (None, None),
+        ] {
+            let mut session = native("Running", ESTABLISHED_LOGIN).native.unwrap();
+            assert_eq!(session.plan_id(), None, "it runs nothing");
+            session.request = Some(MssqlRequestExecution {
+                transaction_id: None,
+                nest_level: None,
+                statement_handle: None,
+                statement_context: None,
+                plan_hash: hash.map(str::to_owned),
+                reserved_memory_bytes: None,
+            });
+            assert_eq!(session.plan_id(), plan, "{hash:?}");
         }
     }
 }

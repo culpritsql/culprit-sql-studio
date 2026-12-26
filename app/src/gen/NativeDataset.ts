@@ -3,4 +3,4 @@ import type { MssqlDataset } from "./MssqlDataset";
 import type { MysqlDataset } from "./MysqlDataset";
 import type { PostgresDataset } from "./PostgresDataset";
 
-export type NativeDataset = { "mssql": MssqlDataset } | { "mysql": MysqlDataset } | { "postgres": PostgresDataset };
+export type NativeDataset = { "mssql": MssqlDataset } | { "postgres": PostgresDataset } | { "mysql": MysqlDataset };

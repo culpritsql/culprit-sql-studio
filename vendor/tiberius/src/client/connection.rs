@@ -14,10 +14,10 @@ use crate::{
         stream::TokenStream,
         Context, HEADER_BYTES,
     },
-    EncryptionLevel, SqlReadBytes,
+    EncryptionLevel, SqlReadBytes, TokenType,
 };
 use asynchronous_codec::Framed;
-use bytes::BytesMut;
+use bytes::{Buf, BytesMut};
 #[cfg(any(windows, feature = "integrated-auth-gssapi", feature = "sspi-rs"))]
 use codec::TokenSspi;
 use futures_util::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -425,8 +425,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 
     /// Sends a TDS Attention signal (packet type `0x06`, MS-TDS section
     /// 2.2.1.6) to request cancellation of the request currently in flight on
-    /// this connection, then drains the token stream until the acknowledging
-    /// DONE token (with the `DONE_ATTN` status bit set) is received.
+    /// this connection, then reads until the acknowledging DONE token (with the
+    /// `DONE_ATTN` status bit set) is received.
     ///
     /// The Attention message carries no payload, so it is written to the wire
     /// as a single end-of-message packet. Draining the acknowledgement leaves
@@ -457,7 +457,43 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.flush_sink().await?;
         self.poisoned = false;
 
-        TokenStream::new(self).flush_done_attention().await
+        self.read_attention_ack().await
+    }
+
+    /// Reads whole packets until the server acknowledges an Attention.
+    ///
+    /// The cancelled response can have been dropped in the middle of a row, and
+    /// then nobody can decode the rest of its tokens. But every message ends
+    /// with a DONE token, so only the end of each message is looked at. The
+    /// same bytes elsewhere are data. The server can end the cancelled response
+    /// first and acknowledge the Attention in the next message.
+    async fn read_attention_ack(&mut self) -> crate::Result<TokenDone> {
+        self.buf.clear();
+        let width = 5 + usize::from(self.context.version().done_row_count_bytes());
+        let mut end = BytesMut::new();
+
+        while let Some(packet) = self.try_next().await? {
+            let last = packet.is_last();
+            end.extend(packet.into_parts().1);
+            end.advance(end.len().saturating_sub(width));
+
+            if last {
+                if end.len() == width && end[0] == TokenType::Done as u8 {
+                    self.buf = end.split_off(1);
+                    let done = TokenDone::decode(self).await?;
+                    if done.is_attention() {
+                        return Ok(done);
+                    }
+                }
+                end.clear();
+            }
+        }
+
+        Err(crate::Error::Io {
+            kind: io::ErrorKind::UnexpectedEof,
+            message: "the server closed the connection before it acknowledged the Attention"
+                .to_string(),
+        })
     }
 
     /// Cleans the packet stream from previous use. It is important to use the

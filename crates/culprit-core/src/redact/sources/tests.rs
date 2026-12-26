@@ -151,7 +151,7 @@ fn a_shared_reason_is_our_sentence_or_says_that_it_was_left_out() {
         (LocalizedText::engine(PRIVATE), &omitted),
     ];
     for owner in culprit_portable_roster::builtin_roster().engines() {
-        let labels = SourceLabels::for_test(&owner.id());
+        let mut labels = SourceLabels::for_test(&owner.id());
         for (text, expected) in &cases {
             let mut read = outcome(culprit_model::coverage::sources::TABLES);
             read.reason = Some(text.clone());

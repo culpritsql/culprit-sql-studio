@@ -573,6 +573,7 @@ fn held_cleanup_words() {
 const INFOS: &[(&str, &str)] = &[(
     "infos",
     r#"memory-grant: Recorded memory grant/use imbalance: Native cache entries whose recorded mean grant is large relative to mean use. These lifetime counters do not identify a current pressure cause.
+query-spills: Statements that keep running out of memory: Statements that needed more memory than SQL Server had reserved for them, and wrote the rest to tempdb. Counts from five runs and 64 MB a run on average.
 memory-queue: Queries waiting in line for memory: Waiting for memory takes a real amount of time (a minute an hour or more), or queries in this database were queueing for a memory grant when the scan ran.
 compile-pressure: Instance compilation context: Shared compilation counters provide context for this database's literal query families; measured Query Store costs establish its compilation impact.
 compile-queue: Compiler admission: Requests in this database delayed by compiler admission, with recent per-query compile-memory evidence where available.
@@ -583,7 +584,8 @@ held-cleanup: A long open transaction holds cleanup back: The transaction that h
 network-wait: Queries with recorded network waits: Statements with material recorded network waits. These totals do not by themselves identify a slow client, transport problem or responsible component.
 tier-limit: Resource use near the cloud tier's limits: Azure SQL Database resources (CPU, data IO, log writes, workers) persistently near their limits in the available selected-period samples.
 checkpoint-pressure: Requested checkpoints: The server's requested checkpoints, with the possible causes and the evidence needed before changing WAL settings.
-row-lock-waits: Transactions waiting for row locks: InnoDB row-lock waits add up to real time (a minute an hour or more across the server), from long transactions or updates that scan instead of using an index."#,
+row-lock-waits: Transactions waiting for row locks: InnoDB row-lock waits add up to real time (a minute an hour or more across the server), from long transactions or updates that scan instead of using an index.
+metadata-lock-waits: Sessions waiting for metadata locks: Waits for metadata locks add up to real time (a minute an hour or more across the server), often because an open transaction holds up a change to a table."#,
 )];
 const CHECKPOINT_PRESSURE: &[(&str, &str)] = &[
     (

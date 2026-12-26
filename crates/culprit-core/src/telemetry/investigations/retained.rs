@@ -3,7 +3,10 @@ use super::{
     CollectionDescription, CollectionRequest, CollectionTarget, DiagnosticFocus, DiagnosticInvestigationIntent,
     DiagnosticInvestigationLineage, Result, invalid,
 };
-use culprit_model::{error_detail::DeliveryProblem, locate_error};
+use crate::telemetry::RecipeExecutionAdmission;
+use culprit_model::{Digest, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::{DiagnosticEvidenceRef, EpisodeRevision, SavedInvestigation};
+use serde::{Deserialize, Serialize};
 
 impl culprit_protocol::ManifestInvestigation<CollectionRequest, CollectionDescription>
     for DiagnosticInvestigationLineage
@@ -16,6 +19,66 @@ impl culprit_protocol::ManifestInvestigation<CollectionRequest, CollectionDescri
 
     fn validate_source(source: &CollectionDescription, request: &CollectionRequest) -> Result<()> {
         source.matches_request(request)
+    }
+}
+
+/// An investigation in the file of its capture.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedLineage {
+    intent_key: Digest,
+    intent: SavedIntent,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedIntent {
+    episode_id: String,
+    episode_revision: EpisodeRevision,
+    focus: SavedFocus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shared_owner: Option<Box<DiagnosticEvidenceRef>>,
+    qualification: RecipeExecutionAdmission,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum SavedFocus {
+    /// The request beside it asks exactly this. The key of the investigation covers it all the same.
+    AsRequested,
+    /// The request says less, such as only the capture that the question is about.
+    Stated(Box<DiagnosticFocus>),
+}
+
+impl SavedInvestigation<CollectionRequest> for DiagnosticInvestigationLineage {
+    type Saved = SavedLineage;
+
+    fn save(&self, request: &CollectionRequest) -> SavedLineage {
+        let Self { intent_key, intent } = self;
+        let DiagnosticInvestigationIntent { episode_id, episode_revision, focus, shared_owner, qualification } = intent;
+        let is_requested = DiagnosticFocus::from_selection(&request.selection).as_ref() == Some(focus);
+        SavedLineage {
+            intent_key: intent_key.clone(),
+            intent: SavedIntent {
+                episode_id: episode_id.clone(),
+                episode_revision: *episode_revision,
+                focus: if is_requested { SavedFocus::AsRequested } else { SavedFocus::Stated(Box::new(focus.clone())) },
+                shared_owner: shared_owner.clone(),
+                qualification: qualification.clone(),
+            },
+        }
+    }
+
+    fn restore(saved: SavedLineage, request: &CollectionRequest) -> Result<Self> {
+        let SavedLineage { intent_key, intent } = saved;
+        let SavedIntent { episode_id, episode_revision, focus, shared_owner, qualification } = intent;
+        let focus = match focus {
+            SavedFocus::AsRequested => DiagnosticFocus::from_selection(&request.selection)
+                .ok_or_else(|| locate_error!(invalid(), "collection.manifest.requested_focus"))?,
+            SavedFocus::Stated(focus) => *focus,
+        };
+        let intent = DiagnosticInvestigationIntent { episode_id, episode_revision, focus, shared_owner, qualification };
+        Ok(Self { intent_key, intent })
     }
 }
 

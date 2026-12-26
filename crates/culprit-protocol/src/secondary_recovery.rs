@@ -1,20 +1,39 @@
 //! A recovery sample belongs to an observed read-only request on a qualified local member.
 //! Engines validate the pair of native endpoints before exposing the verified window.
 use crate::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use crate::own_datasets::OwnQuestions;
+use crate::own_rows::{FactOwner, MemberReads};
 use crate::request_work::NativeRequestOrigin;
-use crate::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
+use crate::required_answers::ReplacedPart;
+use crate::source_read::{
+    NoSharedResource, QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows,
+    SourceReadExecutionScope,
+};
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
-    i18n::ReportText,
+    error_detail::DeliveryProblem,
+    i18n::{Message, ReportText},
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
-impl<Native> QuestionDefinition<crate::DatasetFields<Native>> {
-    pub const fn secondary_recovery() -> Self {
-        Self::Snapshot(SnapshotQuestion {
+/// Owns the question about the recovery of a readable secondary, because several engines ask it with one rule.
+pub struct SecondaryRecovery;
+
+impl FactOwner for SecondaryRecovery {
+    type Dataset = Infallible;
+    type Question = ();
+    const MEMBER_READS: Option<MemberReads<Infallible>> = None;
+}
+
+impl OwnQuestions for SecondaryRecovery {
+    const QUESTIONS: &'static [()] = &[()];
+
+    fn definition((): ()) -> QuestionDefinition<crate::DatasetFields<Infallible>> {
+        QuestionDefinition::Snapshot(SnapshotQuestion {
             policy: ReadPolicy {
                 order: 4,
                 authority: ReadAuthority::ReadableSecondary,
@@ -27,6 +46,21 @@ impl<Native> QuestionDefinition<crate::DatasetFields<Native>> {
             rows: SnapshotRows::Restricted,
         })
     }
+
+    fn admit_before((): ()) -> Option<()> {
+        None
+    }
+
+    fn history_reuse((): ()) -> Option<(Message, [Message; 2])> {
+        None
+    }
+}
+
+/// The request that reads from the secondary, as a poll saw it. It justifies the question.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+pub struct SecondaryReader<Activity> {
+    pub request: Box<ActivityRequestFocus<Activity>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -119,6 +153,29 @@ impl<Endpoint> SecondaryRecoveryPoint<NativeRequestOrigin, Endpoint> {
             before: self.before,
             after: self.after,
         })
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock, Endpoint: RecoveryEndpoint>
+    SecondaryRecoveryPoint<ActivityRequestFocus<RequestPoint<N, L>>, Endpoint>
+{
+    /// Both endpoints must prove the same request and interval before anything of the row is published.
+    pub fn replaced_parts(&self) -> Result<Vec<ReplacedPart>>
+    where
+        ActivityRequestFocus<RequestPoint<N, L>>: Serialize,
+    {
+        let window = self.verified_window().ok_or_else(|| {
+            culprit_model::locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.worker_projection.secondary_recovery"
+            )
+        })?;
+        let read =
+            SourceReadExecutionScope::<NoSharedResource>::under(ReadAuthority::ReadableSecondary, window.context())?;
+        Ok(vec![
+            ReplacedPart::read_context(read.key()?, window.context()),
+            ReplacedPart::request_focus(window.focus())?,
+        ])
     }
 }
 
@@ -260,6 +317,8 @@ pub struct ReadableSecondaryRecoveryAnswer {
     #[serde(deserialize_with = "Option::deserialize")]
     pub observation: Option<DiagnosticEvidenceRef>,
 }
+
+crate::about_one_request!(ReadableSecondaryRecoveryAnswer);
 
 impl ReadableSecondaryRecoveryAnswer {
     pub fn is_valid_for(&self, supports_engine: impl FnOnce(culprit_model::EngineId) -> bool) -> bool {

@@ -64,13 +64,13 @@ fn a_copy_is_behind_from_half_a_minute_or_a_gigabyte() {
     assert_eq!(behind(Some(30.0), None, None), Some(Medium));
     assert_eq!(behind(Some(599.0), None, None), Some(Medium));
     assert_eq!(behind(Some(600.0), None, None), Some(High));
-    assert_eq!(behind(None, Some(GB), None), Some(Medium));
-    assert_eq!(behind(None, Some(GB - 1.0), None), None);
+    assert_eq!(behind(None, Some(FAR_BEHIND), None), Some(Medium));
+    assert_eq!(behind(None, Some(FAR_BEHIND - 1.0), None), None);
     // Nothing waits when no time has passed, and a delay asked for keeps log on purpose.
-    assert_eq!(behind(Some(0.0), Some(GB), None), None);
-    assert_eq!(behind(Some(0.1), Some(GB), None), Some(Medium));
-    assert_eq!(behind(None, Some(GB), Some(3_600.0)), None);
-    assert_eq!(behind(Some(30.0), Some(GB), Some(3_600.0)), Some(Medium));
+    assert_eq!(behind(Some(0.0), Some(FAR_BEHIND), None), None);
+    assert_eq!(behind(Some(0.1), Some(FAR_BEHIND), None), Some(Medium));
+    assert_eq!(behind(None, Some(FAR_BEHIND), Some(3_600.0)), None);
+    assert_eq!(behind(Some(30.0), Some(FAR_BEHIND), Some(3_600.0)), Some(Medium));
 }
 
 /// Bytes are a measurement of their own where the engine has no seconds. Where it has, without them the copy may be
@@ -79,7 +79,7 @@ fn a_copy_is_behind_from_half_a_minute_or_a_gigabyte() {
 fn a_copy_is_graded_low_without_the_seconds_its_engine_measures() {
     let late = |measures, role, seconds| {
         let mut copy = Replica::new("copy", role);
-        (copy.lag_seconds, copy.lag_bytes) = (seconds, Some(GB));
+        (copy.lag_seconds, copy.lag_bytes) = (seconds, Some(FAR_BEHIND));
         severity(&reported_where(&PROFILE, copy, measures))
     };
     use Severity::{High, Low, Medium};
@@ -112,7 +112,7 @@ fn a_copy_is_graded_low_until_it_is_known_whose_it_is() {
 fn a_late_copy_says_by_how_much_and_why() {
     let late = |role, seconds: Option<f64>| {
         only(replica(role, |copy| {
-            (copy.lag_seconds, copy.lag_bytes) = (seconds, Some(2.0 * GB));
+            (copy.lag_seconds, copy.lag_bytes) = (seconds, Some(2.0 * FAR_BEHIND));
         }))
     };
     let time = late(ReplicaRole::Replica, Some(120.0));
@@ -186,11 +186,11 @@ fn slot(bytes: f64, change: impl FnOnce(&mut Replica)) -> Vec<Finding> {
 
 #[test]
 fn an_unused_slot_matters_from_a_gigabyte() {
-    assert!(slot(GB - 1.0, |_| ()).is_empty());
-    assert_eq!(severity(&slot(GB, |_| ())), Some(Severity::Low));
-    assert!(slot(GB, |slot| slot.condition = ReplicaCondition::SlotActive).is_empty());
-    assert!(slot(GB, |slot| slot.lag_bytes = None).is_empty());
-    let status = |status: &str| only(slot(GB, |slot| slot.wal_status = Some(status.into())));
+    assert!(slot(FAR_BEHIND - 1.0, |_| ()).is_empty());
+    assert_eq!(severity(&slot(FAR_BEHIND, |_| ())), Some(Severity::Low));
+    assert!(slot(FAR_BEHIND, |slot| slot.condition = ReplicaCondition::SlotActive).is_empty());
+    assert!(slot(FAR_BEHIND, |slot| slot.lag_bytes = None).is_empty());
+    let status = |status: &str| only(slot(FAR_BEHIND, |slot| slot.wal_status = Some(status.into())));
     assert_eq!(status("reserved").severity, Severity::Low);
     assert_eq!(status("unreserved").severity, Severity::Medium);
     let lost = status("lost");
@@ -201,9 +201,9 @@ fn an_unused_slot_matters_from_a_gigabyte() {
 
 #[test]
 fn a_slot_says_what_limits_the_log_it_keeps() {
-    let said = |change: fn(&mut Replica)| only(slot(GB, change)).summary;
+    let said = |change: fn(&mut Replica)| only(slot(FAR_BEHIND, change)).summary;
     let known = |slot: &mut Replica| slot.wal_status = Some("reserved".into());
-    assert!(said(|slot| slot.safe_wal_bytes = Some(5.0 * GB)).contains("WAL safety margin is 5.0 GB"));
+    assert!(said(|slot| slot.safe_wal_bytes = Some(5.0 * FAR_BEHIND)).contains("WAL safety margin is 5.0 GB"));
     assert!(said(known).contains("no configured WAL retention limit"));
     assert!(!said(|_| ()).contains("no configured WAL retention limit"), "the status wasn't read");
     assert!(said(|slot| slot.sync = Some("logical".into())).contains("logical slot"));
@@ -222,4 +222,28 @@ fn a_slot_needs_its_owners_statement() {
     };
     assert_eq!(lost(Some(inspect)), 1);
     assert_eq!(lost(None), 0);
+}
+
+#[test]
+fn a_copy_counts_only_when_the_capture_before_was_in_trouble_too() {
+    let copy = |name: &str, database: &str, lag: f64| {
+        let mut copy = Replica::new(name, ReplicaRole::Replica);
+        (copy.database, copy.lag_seconds) = (Some(database.into()), Some(lag));
+        copy
+    };
+    let server = ScanFixture::of(&PROFILE).admit().scan().server().clone();
+    let judged = |before: &[Replica], now: Replica| {
+        let lasting = Lasting::between(before, vec![((), now)], &server, NativeAdvice::default());
+        (lasting.copies.len(), lasting.unconfirmed)
+    };
+    let (kept, held_back) = ((1, false), (0, true));
+
+    assert_eq!(judged(&[], copy("east", "shop", 60.0)), held_back);
+    assert_eq!(judged(&[copy("east", "shop", 60.0)], copy("east", "shop", 60.0)), kept);
+    // In time before, another copy, the same name in another database: none of them says that this one was late.
+    for before in [copy("east", "shop", 1.0), copy("west", "shop", 60.0), copy("east", "crm", 60.0)] {
+        assert_eq!(judged(&[before], copy("east", "shop", 60.0)), held_back);
+    }
+    // A copy that is in time is shown at once.
+    assert_eq!(judged(&[], copy("east", "shop", 1.0)), kept);
 }

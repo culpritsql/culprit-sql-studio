@@ -1,5 +1,9 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_mysql_knowledge::own_histories::MysqlChange;
+use culprit_protocol::derived_diagnosis::participants::{
+    DerivedParticipantStatement as Statement, DerivedStatementIdentity,
+};
 
 async fn digest_originals() -> Vec<EvidenceCapture> {
     let mut captures = Vec::new();
@@ -41,7 +45,7 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
     assert!(!interval.authenticates(&middle, &end).unwrap());
     assert!(!interval.authenticates_with_baseline(Some(&middle), &start, &end).unwrap());
 
-    let CounterIncidentInterval::MysqlDigest(regression) = interval else { unreachable!() };
+    let CounterIncidentInterval::Mysql(MysqlChange::Digest(regression)) = interval else { unreachable!() };
     let mut without_temporary_measurements = regression.clone();
     for point in [
         &mut without_temporary_measurements.start,
@@ -67,14 +71,16 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
     altered.start.executions = culprit_model::Counter::new(2);
     assert!(altered.is_valid());
     assert!(
-        !CounterIncidentInterval::MysqlDigest(&altered)
+        !CounterIncidentInterval::Mysql(MysqlChange::Digest(&altered))
             .authenticates_with_baseline(Some(&start), &middle, &end)
             .unwrap()
     );
     let last = captures[2].verified_original().unwrap();
-    let query = queries::from_record(&last, 0).unwrap().unwrap();
-    assert!(query.is_valid());
-    assert_eq!(query.identity, Some(DerivedQueryIdentity::StatementCounters(regression.digest.clone())));
-    assert!(query.caller.is_none() && query.causal_role.is_none());
-    assert_eq!(query.evidence.as_slice(), std::slice::from_ref(&regression.end.reference));
+    let affected = revision.episode.signal.incident_statement();
+    assert_eq!(affected, Some(&regression.digest));
+    let measured = queries::from_record(&last, 0, affected).unwrap().unwrap();
+    let [Statement::Suffered { statement }] = measured.statements.as_slice() else { panic!("its own totals") };
+    assert_eq!(statement.identity, Some(DerivedStatementIdentity::StatementCounters(regression.digest.clone())));
+    assert!(measured.actor.is_none() && measured.client.is_none());
+    assert_eq!(measured.evidence.as_slice(), std::slice::from_ref(&regression.end.reference));
 }

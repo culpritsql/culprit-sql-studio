@@ -287,7 +287,7 @@ fn captured_read() -> CapturedManagedInstanceResourceRead {
         source.clone(),
         DiagnosticCaptureRef {
             capture,
-            manifest_sha256: digest(b"mi saved manifest"),
+            manifest_sha256: digest(b"mi saved manifest").into(),
             source_scope_id: source.captured_range().unwrap().scope_id,
         },
         vec![CapturedSnapshotPosition::from_export(&row, 0).unwrap()],
@@ -339,7 +339,7 @@ fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and
                 assert_eq!(changed.description.resource_sample_records(), None);
             }
             "ordinal" => changed.origin.positions[0].row_ordinal = 1,
-            "digest" => changed.origin.positions[0].payload_sha256 = digest(b"altered"),
+            "digest" => changed.origin.positions[0].payload_sha256 = digest(b"altered").into(),
             _ => unreachable!(),
         };
         assert!(!changed.is_valid(), "{label}");

@@ -1,0 +1,200 @@
+//! The incidents that PostgreSQL's own captures hold.
+
+use crate::{
+    diagnostic_incident::PostgresDiagnosticIncident,
+    facts::PostgresFact,
+    incident_history::{
+        PostgresIncidentFamily as Family,
+        counter_events::{FailurePopulation, qualified_sequence, recorded_failure},
+    },
+    replication::slot::PostgresSlotLoss,
+    retention::cleanup::{CleanupCapture, CleanupRow, holder_database},
+    timescale::jobs::evidence::{SchedulerRow, TimescaleJobPoint, TimescaleOriginal},
+    transaction_metadata::TransactionActor,
+};
+use culprit_check_kit::{
+    incident_limit::Extent,
+    own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
+};
+use culprit_model::{ObservationBounds, i18n::Message, resources::capacity_steps};
+use culprit_protocol::{
+    DatasetFields,
+    own_rows::{RowSource, RowView, SharedBody, StoredRow},
+    scheduler::SchedulerOriginal,
+};
+use std::{convert::Infallible, num::NonZeroU16};
+
+type Fact<Observed, Focus, Actor, Original, Conflicts, Replay> =
+    PostgresFact<Observed, Focus, Actor, Original, Conflicts, Replay>;
+
+impl<Observed, Focus, Actor, Original, Conflicts, Replay, Row: StoredRow> SchedulerRow
+    for RowView<'_, Fact<Observed, Focus, Actor, Original, Conflicts, Replay>, Row>
+{
+    fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)> {
+        let sample = self.row.sample();
+        let point = self.own.filter(|_| self.row.is_valid())?.as_scheduler_point()?;
+        Some((sample.source, sample.key, point))
+    }
+}
+
+fn jobs<'a, Observed, Focus, Actor, Original, Conflicts, Replay, Row, Source: RowSource<Row>>(
+    read: &IncidentRead<'a, Fact<Observed, Focus, Actor, Original, Conflicts, Replay>, Source>,
+) -> Option<TimescaleOriginal<'a>> {
+    let Recorded::Scope(PostgresFact::TimescaleJobsScope { metadata }) = read.recorded else { return None };
+    metadata.original(SchedulerOriginal::of(read.source, read.source.operational_header()?)?)
+}
+
+/// The transactions that keep old rows from being removed, as one read found them.
+fn cleanup<'a, Own, Row, Source>(read: &IncidentRead<'a, Own, Source>) -> Option<CleanupCapture<'a>>
+where
+    Own: culprit_protocol::own_rows::FactOwner,
+    Source: RowSource<Row>,
+{
+    let (target, partition) = read.source.target_partition();
+    let database = holder_database(target, partition, &read.dataset)?;
+    CleanupCapture::from_snapshot(database, read.source.operational_header()?)
+}
+
+fn cleanup_row<'a, Observed, Focus, Actor, Original, Conflicts, Replay, Row: StoredRow>(
+    row: &RowView<'a, Fact<Observed, Focus, Actor, Original, Conflicts, Replay>, Row>,
+) -> Option<CleanupRow<'a>> {
+    let sample = row.row.sample();
+    let (source, key) = (sample.source.as_str(), sample.key);
+    match row.own? {
+        PostgresFact::RetentionCoverage(coverage) => Some(CleanupRow::Coverage { source, key, coverage }),
+        PostgresFact::Retention(holder) => Some(CleanupRow::Holder { source, key, holder }),
+        _ => None,
+    }
+}
+
+impl<Observed, Focus, Actor, Original, Conflicts, Replay, Source, Row> OwnIncidents<Source, Row>
+    for Fact<Observed, Focus, Actor, Original, Conflicts, Replay>
+where
+    Actor: TransactionActor,
+    Source: RowSource<Row>,
+    Row: StoredRow,
+{
+    type Incident = PostgresDiagnosticIncident;
+
+    fn families(read: &IncidentRead<'_, Self, Source>) -> &'static [Family] {
+        match (&read.recorded, &read.dataset) {
+            (Recorded::Nothing, DatasetFields::Cleanup) => &[Family::Cleanup],
+            (Recorded::Nothing, DatasetFields::Sequences) => &[Family::Sequences],
+            (Recorded::Nothing, DatasetFields::Operational) => &[Family::Database, Family::Archiver],
+            (Recorded::Acquisition, DatasetFields::Replication) => &[Family::Slots],
+            (Recorded::Scope(_), _) if jobs(read).is_some() => &[Family::TimescaleJobs],
+            _ => &[],
+        }
+    }
+
+    fn incident(
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<PostgresDiagnosticIncident> {
+        let snapshot = read.source.operational_header()?;
+        let row = match row {
+            IncidentRow::Operational(row) => row,
+            IncidentRow::Replica { source, sample: ReplicaSample::Shared(point) } if family == Family::Slots => {
+                let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;
+                return PostgresSlotLoss::from_record(source, point, &bounds).map(PostgresDiagnosticIncident::SlotLost);
+            }
+            IncidentRow::Replica { .. } => return None,
+        };
+        let sample = row.row.sample();
+        match (family, row.row.shared_body()) {
+            (Family::TimescaleJobs, _) => PostgresDiagnosticIncident::from_scheduler(jobs(read)?.incident(row)?),
+            (Family::Sequences, Some(SharedBody::Catalog(point))) => {
+                let sequence = qualified_sequence(sample.source, point)?;
+                let steps = capacity_steps(sample.key, point, &sequence)?;
+                Some(PostgresDiagnosticIncident::SequenceBoundary {
+                    sequence: sequence.name,
+                    remaining_steps: NonZeroU16::new(steps),
+                })
+            }
+            (Family::Database | Family::Archiver, Some(SharedBody::Counters(point))) => {
+                if point.key().ok()? != sample.key {
+                    return None;
+                }
+                let (target, _) = read.source.target_partition();
+                let population = match family {
+                    Family::Database => FailurePopulation::Database(&target.database()?.database),
+                    _ => FailurePopulation::Archiver,
+                };
+                let failure = recorded_failure(population, sample.source, point, &snapshot.observed_until)?;
+                PostgresDiagnosticIncident::from_failure(failure)
+            }
+            // The oldest transaction shows only among all of them.
+            (Family::Cleanup, _) => None,
+            (Family::Sequences | Family::Database | Family::Archiver | Family::Slots, _) => None,
+        }
+    }
+
+    fn incidents_of_all(
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
+    ) -> Option<Vec<(usize, PostgresDiagnosticIncident)>> {
+        if family != Family::Cleanup {
+            return None;
+        }
+        let holders = || rows.iter().map(|row| cleanup_row(row.as_ref()?));
+        // Without the whole roster nobody is the oldest.
+        let Some(roster) = cleanup(read).and_then(|capture| capture.qualify(holders())) else {
+            return Some(Vec::new());
+        };
+        let pin = |(place, row): (usize, Option<CleanupRow<'_>>)| {
+            let pin = Box::new(roster.pin(row?)?);
+            Some((place, PostgresDiagnosticIncident::PostgresCleanupHorizon { pin }))
+        };
+        Some(holders().enumerate().filter_map(pin).collect())
+    }
+
+    fn still_says(
+        incident: &PostgresDiagnosticIncident,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<bool> {
+        let PostgresDiagnosticIncident::PostgresCleanupHorizon { pin } = incident else { return None };
+        let IncidentRow::Operational(row) = row else { return Some(false) };
+        Some(cleanup(read).zip(cleanup_row(row)).is_some_and(|(capture, holder)| capture.matches_pin(holder, pin)))
+    }
+
+    fn is_over(family: Family, read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {
+        match (family, row) {
+            (Family::TimescaleJobs, IncidentRow::Operational(row)) => {
+                jobs(read).is_some_and(|original| original.observes_healthy(row))
+            }
+            (Family::TimescaleJobs, IncidentRow::Replica { .. }) => false,
+            // The absence of a failure, a slot or an old transaction doesn't show that its cause is gone.
+            (Family::Database | Family::Sequences | Family::Cleanup | Family::Archiver | Family::Slots, _) => false,
+        }
+    }
+
+    fn verdict(
+        _: &PostgresDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Infallible> {
+        None
+    }
+
+    fn detail(
+        incident: &PostgresDiagnosticIncident,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Message> {
+        let PostgresDiagnosticIncident::TimescaleMaterializationLate { view, max_lag_minutes } = incident else {
+            return None;
+        };
+        let IncidentRow::Operational(row) = row else { return None };
+        let original = jobs(read)?;
+        let point = original.freshness(row)?;
+        let same = &point.view == view && point.objective()?.max_lag_minutes == *max_lag_minutes;
+        (same && point.behind_objective()?).then(|| point.freshness_description()).flatten()
+    }
+
+    fn extent(_: &IncidentRead<'_, Self, Source>, _: &RowView<'_, Self, Row>) -> Option<Extent> {
+        None
+    }
+}

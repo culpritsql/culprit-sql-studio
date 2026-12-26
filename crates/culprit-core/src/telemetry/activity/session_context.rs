@@ -1,5 +1,6 @@
 //! Session metadata is context. Its lifetimes, client claims and connection tokens do not identify a request owner.
 use culprit_model::ActivityKey;
+use culprit_protocol::activity::ActivitySession as _;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,10 +14,21 @@ pub type ActivitySessionContext = culprit_protocol::activity::ActivitySessionCon
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
+#[expect(clippy::large_enum_variant, reason = "a session holds it in a box of its own")]
 pub enum SessionNativeContext {
     Mssql(MssqlSessionContext),
     Postgres(BackendSample),
     Mysql(MysqlSessionContext),
+}
+
+macro_rules! ask_the_engine {
+    ($details:expr, $native:ident => $answer:expr) => {
+        match $details {
+            SessionNativeContext::Mssql($native) => $answer,
+            SessionNativeContext::Postgres($native) => $answer,
+            SessionNativeContext::Mysql($native) => $answer,
+        }
+    };
 }
 
 impl culprit_postgres_knowledge::backend_activity::CapturedBackend for SessionNativeContext {
@@ -32,37 +44,12 @@ impl SessionNativeContext {
     /// This client claim describes the reported application, independent of job execution authority.
     pub fn reported_agent_step(
         engine: &culprit_model::EngineId,
-        caller: &crate::DerivedCaller,
+        client: &culprit_model::plan::ActivityClient,
     ) -> Option<culprit_mssql::agent_jobs::ReportedMssqlAgentStep> {
-        if !crate::engines::native_spec_for_id(engine).requests().reports_sql_agent_step() {
-            return None;
-        }
-        if caller
-            .session_context
-            .as_deref()
-            .and_then(|session| session.native.as_deref())
-            .is_some_and(|native| !native.fits_engine(engine))
-        {
-            return None;
-        }
-        caller.client.as_ref().and_then(culprit_mssql::agent_jobs::ReportedMssqlAgentStep::from_client)
-    }
-
-    /// Resolve the single proven engine owner of a saved incident without defaulting unattributed rows to SQL Server.
-    pub fn incident_engine(incident: &crate::DerivedIncident) -> Option<culprit_model::EngineId> {
-        if let Ok(claims) = culprit_model::OwnerVisitor::collect(incident) {
-            if let [owner] = claims.owners() {
-                culprit_protocol::require_capture_owner(incident, owner).ok()?;
-                return Some(owner.clone());
-            }
-            if claims.owners().len() > 1 {
-                return None;
-            }
-        }
-        let prefix = incident.entry.followup_recipe.as_deref()?.split_once('.')?.0;
-        let profile = culprit_portable_roster::profile_for_tag(prefix)?;
-        culprit_protocol::require_capture_owner(incident, profile.id).ok()?;
-        Some(profile.id.clone())
+        crate::engines::native_spec_for_id(engine)
+            .requests()
+            .reports_sql_agent_step()
+            .then(|| culprit_mssql::agent_jobs::ReportedMssqlAgentStep::from_client(client))?
     }
 
     pub fn client_database_oid(actor: &super::ActivityObservation) -> Option<&str> {
@@ -71,15 +58,11 @@ impl SessionNativeContext {
     }
 
     pub(crate) fn redact_for_sharing(&mut self) {
-        match self {
-            Self::Mssql(native) => native.redact_for_sharing(),
-            Self::Postgres(native) => native.redact_for_sharing(),
-            Self::Mysql(native) => native.redact_for_sharing(),
-        }
+        ask_the_engine!(self, native => native.redact_for_sharing())
     }
 }
 
-use culprit_protocol::activity::NativeSessionDetails;
+use culprit_protocol::activity::{NativeSessionDetails, RunKey, RunningRequest};
 
 impl NativeSessionDetails for SessionNativeContext {
     fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
@@ -105,6 +88,46 @@ impl NativeSessionDetails for SessionNativeContext {
             }
             Self::Mysql(native) => native.has_established_generation(key),
         }
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        ask_the_engine!(self, native => native.open_transaction())
+    }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        ask_the_engine!(self, native => native.last_request())
+    }
+
+    fn counted_waiters(&self) -> Option<culprit_protocol::activity::CountedWaiters> {
+        ask_the_engine!(self, native => native.counted_waiters())
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&culprit_model::derived_diagnosis::DerivedUnseen> {
+        ask_the_engine!(self, native => native.unseen_owner(transaction))
+    }
+
+    fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
+        ask_the_engine!(self, native => native.history_name())
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        ask_the_engine!(self, native => native.remembers_ended_work())
+    }
+
+    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+        ask_the_engine!(self, native => native.reserved_memory())
+    }
+
+    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
+        ask_the_engine!(self, native => native.transaction_log())
+    }
+
+    fn plan_id(&self) -> Option<&str> {
+        ask_the_engine!(self, native => native.plan_id())
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        ask_the_engine!(self, native => native.run_keys(request))
     }
 }
 

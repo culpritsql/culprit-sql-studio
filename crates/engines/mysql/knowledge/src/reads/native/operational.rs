@@ -1,9 +1,10 @@
 //! Server totals, InnoDB trouble and native I/O. Shared scope and reset uncertainty remain explicit.
 use super::*;
 use crate::operations as owner;
-use crate::reads::Flavor;
+use crate::reads::{Flavor, capture::recipes::rights};
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceIdentity,
+    error::DeclaredRight,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     time::canonical_time,
 };
@@ -38,6 +39,14 @@ impl Kind {
     pub fn requires_instrumentation(self) -> bool {
         matches!(self, Self::Waits | Self::Files | Self::Tables)
     }
+    /// What a login needs for this one source.
+    pub fn rights(self) -> &'static [DeclaredRight] {
+        match self {
+            Self::Status => rights::OPEN,
+            Self::InnoDb | Self::Transactions => rights::PROCESS,
+            Self::Waits | Self::Files | Self::Tables => rights::INSTRUMENTS,
+        }
+    }
     pub fn database_scoped(self) -> bool {
         matches!(self, Self::Tables)
     }
@@ -52,7 +61,7 @@ impl Kind {
             Self::Files => format!("{FILES_QUERY} LIMIT {limit}"),
             // Preserve a text-protocol read for server-wide cleanup and the existing schema bind for table I/O.
             Self::Tables => owner::TABLE_IO_QUERY.replace("LIMIT ?", &format!("LIMIT {limit}")),
-            Self::Transactions => owner::TRANSACTIONS_QUERY.replace("LIMIT ?", &format!("LIMIT {limit}")),
+            Self::Transactions => owner::transactions_query(limit),
         }
     }
     pub fn decode(
@@ -182,7 +191,7 @@ impl Kind {
                     session_id: Some(Counter::new(session_id.parse().map_err(|_| invalid())?)),
                     state: text(row, "state")?,
                     isolation_level: Some(text(row, "isolation_level")?),
-                    age_ms: read("age_ms")?,
+                    age_ms: row.unsigned("age_ms")?.map(Counter::new),
                     rows_locked: read("rows_locked")?,
                     rows_modified: read("rows_modified")?,
                 };
@@ -235,3 +244,31 @@ fn counter(
     }
 }
 pub use crate::operations::{FILES_QUERY, WAITS_QUERY};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::session::Value;
+
+    #[test]
+    fn a_transaction_without_a_known_age_keeps_everything_else() {
+        let row = |age| {
+            Rec::from_values(vec![
+                ("id", Value::from("421")),
+                ("session_id", Value::from("42")),
+                ("state", Value::from("RUNNING")),
+                ("isolation_level", Value::from("REPEATABLE READ")),
+                ("started_without_offset", Value::from("2026-10-25T02:30:00")),
+                ("age_ms", age),
+                ("rows_locked", Value::UInt(3)),
+                ("rows_modified", Value::UInt(1)),
+            ])
+        };
+        let read = |age| Kind::Transactions.decode(&row(age), "shop", Flavor::Mysql, None).unwrap();
+        let keys = |set: &NativeCounterSet| set.counters.iter().map(|c| c.key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&read(Value::Int(1_500))), ["age_ms", "rows_locked", "rows_modified"]);
+        let unknown = read(Value::Null);
+        assert_eq!(keys(&unknown), ["rows_locked", "rows_modified"]);
+        assert_eq!(unknown.identity, read(Value::Int(1_500)).identity);
+    }
+}

@@ -223,9 +223,9 @@ fn replay_prefers_the_newest_compilation_read_across_offsets_and_submillisecond_
     let reference = current.mssql().unwrap().compilations_before.clone().unwrap().reference.unwrap();
     assert_eq!(reference.id.as_deref(), Some(newer.0));
     assert_eq!(reference.taken_at, newer.1);
-    assert_eq!(latest_summary(directory.path(), None).unwrap().id, newer.0);
+    assert_eq!(latest_summary(directory.path(), None).unwrap().unwrap().id, newer.0);
     let history = list(directory.path()).unwrap();
-    assert_eq!(history.iter().map(|scan| scan.taken_at.as_str()).collect::<Vec<_>>(), [newer.1, older.1]);
+    assert_eq!(history.reports.iter().map(|scan| scan.taken_at.as_str()).collect::<Vec<_>>(), [newer.1, older.1]);
 }
 
 #[test]

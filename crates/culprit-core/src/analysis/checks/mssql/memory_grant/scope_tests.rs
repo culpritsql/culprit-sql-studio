@@ -1,4 +1,4 @@
-use super::{MemoryGrantCheck, Snapshot, memory_grant, source_id};
+use super::{MemoryGrantCheck, Snapshot, memory_grant};
 use crate::analysis::{checks::KitCheck, statement_grant_fixture, statement_grants};
 use crate::telemetry::SourceObservation;
 use culprit_model::Counter;
@@ -34,7 +34,7 @@ fn scoped(snapshot: &mut Snapshot, group: Option<(&str, bool)>) {
     workload.population = group.map(|(id, _)| NativeIdentity::new(id));
     workload.population_catalog = Some(RuntimePopulationCatalog {
         membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-        source: source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         partitioned: group.is_some(),
         requires_selection: group.is_some_and(|(_, automatic)| !automatic),
         populations: group
@@ -74,6 +74,41 @@ fn matching_hashes_cannot_borrow_unpartitioned_selected_or_automatic_workload_ev
         assert_eq!(reference.identity, read.observations[0].context.identity);
         assert_eq!(serde_json::to_value(&finding.metrics).unwrap(), serde_json::to_value(&expected.metrics).unwrap());
     }
+}
+
+#[test]
+fn a_shared_finding_opens_its_row_in_the_shared_scan_and_hides_the_values_of_the_statement() {
+    let mut original = snapshot();
+    let read = &mut original.pressure.as_mut().unwrap().native.grants[0];
+    read.capture.revision = Some(culprit_model::CaptureRevision {
+        outbox_id: "outbox".into(),
+        owner_epoch: "1".into(),
+        sequence: "2".into(),
+    });
+    let text = "SELECT value FROM dbo.grant_input WHERE note = N'private-note'";
+    let row = &mut read.observations[0];
+    row.context.source_text_bytes = Some(Counter::new(text.encode_utf16().count() as u64 * 2));
+    row.statement = culprit_model::plan::DefinitionPayload::Available {
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
+        text: text.into(),
+        redaction_version: culprit_model::plan::REDACTION_VERSION,
+        recompile_on_execution: None,
+        cut_by_source: false,
+    };
+    let finding = memory_grant(&original).remove(0);
+    assert!(serde_json::to_string(&finding).unwrap().contains("private-note"));
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = crate::test_support::snapshot(&roster, &original);
+    let shared = crate::redact::redact_finding_in(&finding, &admitted).unwrap();
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
+    let reference = shared.facts.statement_grant.as_ref().unwrap();
+    assert_eq!(Some(reference), finding.facts.statement_grant.as_ref());
+    let copy = crate::test_support::shared(&original);
+    assert!(!serde_json::to_string(&copy).unwrap().contains("private-note"));
+    let read = &copy.pressure.as_ref().unwrap().native.grants[0];
+    assert_eq!((&reference.capture, &reference.snapshot_key), (&read.capture, &read.key().unwrap()));
+    assert_eq!(reference.identity, read.observations[0].context.identity);
 }
 
 #[test]
@@ -121,7 +156,7 @@ fn ambiguous_cache_receipts_never_hide_an_independent_grant_or_authorize_a_findi
     assert!(shifted.is_valid());
     assert_ne!(shifted.key().unwrap(), first.key().unwrap());
     let mut invalid = first.clone();
-    invalid.description.source = source_id::CURRENT_REQUEST_MEMORY.into();
+    invalid.description.source = crate::source_id::CURRENT_REQUEST_MEMORY.into();
     assert!(!invalid.is_valid());
 
     for duplicate in [&conflicting, &shifted, &invalid] {
@@ -244,7 +279,11 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     let mut snapshot = snapshot();
     snapshot.workload = None;
     assert_eq!(memory_grant(&snapshot).len(), 1);
-    let source = snapshot.sources.iter_mut().find(|source| source.source == source_id::GRANTS).unwrap();
+    let source = snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
+        .unwrap();
     source.state = culprit_model::coverage::SourceState::Collected;
     source.reason = None;
     assert!(matches!(
@@ -257,6 +296,7 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
                 &MemoryGrantCheck,
                 snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
+                &culprit_check_kit::Contributions::default(),
             )
         },
         culprit_model::check_evidence::CheckEvidence::Insufficient(_)
@@ -272,15 +312,20 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
                 &MemoryGrantCheck,
                 snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
+                &culprit_check_kit::Contributions::default(),
             )
         },
         culprit_model::check_evidence::CheckEvidence::Insufficient(_)
     ));
-    let source = snapshot.sources.iter_mut().find(|source| source.source == source_id::GRANTS).unwrap();
+    let source = snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
+        .unwrap();
     source.state = culprit_model::coverage::SourceState::Unavailable;
     source.reason = Some(culprit_model::LocalizedText::engine("Original cache source was denied"));
     assert!(
-        matches!({ let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); KitCheck::evidence_in(&MemoryGrantCheck, snapshot, culprit_model::engine_access::EngineAccess::admitted(owner)) }, culprit_model::check_evidence::CheckEvidence::Unavailable(reason) if reason.text() == "Original cache source was denied")
+        matches!({ let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); KitCheck::evidence_in(&MemoryGrantCheck, snapshot, culprit_model::engine_access::EngineAccess::admitted(owner), &culprit_check_kit::Contributions::default()) }, culprit_model::check_evidence::CheckEvidence::Unavailable(reason) if reason.text() == "Original cache source was denied")
     );
 }
 

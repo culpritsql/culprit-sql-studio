@@ -78,7 +78,7 @@ pub fn successful() -> ActivityReader<FakeRead> {
         Ok(vec![context()]),
         Ok(columns()),
         Ok(vec![row()]),
-        Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+        Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
         Ok(vec![context()]),
     ])
 }

@@ -16,6 +16,7 @@ pub fn decode(row: &Row) -> Result<NativeCatalogCounters> {
         properties,
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let counters = NativeCounterSet {
         ratios: Vec::new(),

@@ -3,23 +3,28 @@ use super::{
     MssqlActivityPoint,
     waits::{CurrentWait, current_waits},
 };
-use culprit_model::{ActivityKey, Counter, NativeIdentity, Result, SessionAction, plan::ActivityClient};
+use culprit_model::{
+    ActivityKey, Counter, NativeIdentity, Result, SessionAction,
+    plan::{ActivityClient, PayloadUnavailable},
+};
 use culprit_protocol::{
     NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
     activity::{
         ActivityCounters, ActivityFrame, ActivityFrameParticipant, ActivityIndex, ActivityWait, ActivityWaitOwner,
+        MissingPart, RequestCode,
     },
 };
 
 pub struct LiveParticipant {
     pub point: MssqlActivityPoint,
-    pub sql: Option<String>,
+    pub sql: std::result::Result<String, PayloadUnavailable>,
 }
 
 pub struct LiveReading {
     pub census: ActivityFrame<LiveParticipant>,
     pub action_context: Option<NativeReadContext>,
     pub notes: Vec<culprit_model::i18n::ReportText>,
+    pub missing: Vec<MissingPart>,
 }
 
 pub struct ProjectedLive {
@@ -48,7 +53,7 @@ impl ProjectedLive {
 impl<'a, Lock> LiveSessionInput<'a, Lock> {
     pub fn from_activity_point<SessionCtx>(
         row: &'a culprit_protocol::activity::RequestPoint<SessionCtx, Lock>,
-        sql: Option<String>,
+        sql: std::result::Result<String, PayloadUnavailable>,
         frame_session_authoritative: bool,
     ) -> Self
     where
@@ -70,6 +75,7 @@ impl<'a, Lock> LiveSessionInput<'a, Lock> {
             has_session_generation_authority: row
                 .has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
             sql,
+            code: row.code.as_ref(),
             maintenance: (!row.idle
                 && row.key.request.is_some()
                 && row.statement_identity.is_some()
@@ -94,7 +100,8 @@ pub struct LiveSessionInput<'a, Lock> {
     pub transaction_age_ms: Option<Counter>,
     pub statement_identity: Option<&'a NativeIdentity>,
     pub has_session_generation_authority: bool,
-    pub sql: Option<String>,
+    pub code: Option<&'a RequestCode>,
+    pub sql: std::result::Result<String, PayloadUnavailable>,
     pub maintenance: Option<culprit_model::MaintenanceKind>,
     pub frame_session_authoritative: bool,
 }
@@ -144,6 +151,7 @@ impl LiveReading {
                     statement_identity: point.statement_identity.as_ref(),
                     has_session_generation_authority: point.has_session_generation_authority(),
                     sql: row.sql.clone(),
+                    code: point.code.as_ref(),
                     maintenance: point.key.request.as_ref().and_then(|_| {
                         point.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind)
                     }),
@@ -197,10 +205,11 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
             ActivityWaitOwner::Unknown { .. } => None,
         })
     });
+    let (sql, sql_unavailable) = Session::sql_or_reason(facts.sql.clone(), facts.code);
     Session {
         resource_usage: None,
         progress_eligible: None,
-        sql_context: facts.sql.as_ref().map(|_| {
+        sql_context: sql.as_ref().map(|_| {
             if facts.key.request.is_some() {
                 SessionStatementContext::CurrentRequest
             } else {
@@ -225,7 +234,9 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
         transaction_ms: number(facts.transaction_age_ms),
         cpu_ms: number(counters.cpu_ms),
         reads: number(counters.logical_reads),
-        sql: facts.sql.clone(),
+        sql,
+        code: facts.code.cloned(),
+        sql_unavailable,
         maintenance: facts.maintenance,
     }
 }
@@ -273,12 +284,14 @@ mod tests {
             wait: None,
             query_hash: None,
             statement_identity: request_id.map(|_| NativeIdentity::new("stmt-1")),
+            code: None,
             client: Some(ActivityClient {
                 user: Some("app_user".into()),
                 application: Some(app.into()),
                 host: Some("app-host".into()),
             }),
             statement: DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::NotCollected },
+            previous: None,
             statement_maintenance: None,
         }
     }
@@ -313,10 +326,34 @@ mod tests {
                 owners: vec![ActivityWaitOwner::Session { id: blocker.into(), generation: None }],
                 resources: None,
             });
-            project_session(&LiveSessionInput::from_activity_point(&row, None, true), None).blocked_by
+            project_session(&LiveSessionInput::from_activity_point(&row, Err(PayloadUnavailable::Missing), true), None)
+                .blocked_by
         };
         assert_eq!(blocked_by("51"), None);
         assert_eq!(blocked_by("52").as_deref(), Some("52"));
+    }
+
+    #[test]
+    fn a_request_without_a_current_statement_shows_its_batch_apart_from_its_sql() {
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, RequestCode};
+
+        let mut row = point("51", "shop", "worker", Some("0"), Some(500));
+        let shown = |row: &MssqlActivityPoint| {
+            let session = project_session(
+                &LiveSessionInput::from_activity_point(row, Err(PayloadUnavailable::Missing), true),
+                None,
+            );
+            (session.sql, session.code, session.sql_unavailable)
+        };
+        assert_eq!(shown(&row), (None, None, Some(PayloadUnavailable::Missing)));
+        let text = DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into());
+        let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+        row.code = Some(RequestCode {
+            identity,
+            content: CodeContent::Batch { text },
+            phase: culprit_protocol::activity::CodePhase::Unknown,
+        });
+        assert_eq!(shown(&row), (None, row.code.clone(), None), "the batch needs no reason");
     }
 
     #[test]
@@ -334,27 +371,29 @@ mod tests {
                     scope: culprit_model::MeasurementScope::Database,
                     population: culprit_protocol::activity::ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
                     native_rows: 4,
+                    counted: Default::default(),
                     observations: 4,
                     coverage: culprit_model::StateSourceCoverage::collected("sessions".into(), 4),
                 },
                 rows: vec![
                     LiveParticipant {
                         point: point("51", "shop", "Culprit", Some("0"), Some(500)),
-                        sql: Some("SELECT 1".into()),
+                        sql: Ok("SELECT 1".into()),
                     },
                     LiveParticipant {
                         point: point("52", "other_db", "worker", Some("0"), Some(900)),
-                        sql: Some("SELECT 2".into()),
+                        sql: Ok("SELECT 2".into()),
                     },
-                    LiveParticipant { point: point("53", "shop", "", None, Some(100)), sql: Some("SELECT 3".into()) },
+                    LiveParticipant { point: point("53", "shop", "", None, Some(100)), sql: Ok("SELECT 3".into()) },
                     LiveParticipant {
                         point: point("54", "shop", "worker", Some("0"), Some(250)),
-                        sql: Some("SELECT 4".into()),
+                        sql: Ok("SELECT 4".into()),
                     },
                 ],
             },
             action_context: Some(context),
             notes: Vec::new(),
+            missing: Vec::new(),
         };
 
         let projected = reading.project().unwrap();

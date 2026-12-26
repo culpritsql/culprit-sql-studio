@@ -14,15 +14,15 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget
 }
 
-use super::profile::CaptureHost;
+use super::{profile::CaptureHost, recipes::rights::PROCESS};
 use crate::reads::{
     native::{self, metadata},
     session::{QueryRead, SameConnection},
 };
-use culprit_model::{ErrorCode, MeasurementScope, Result};
+use culprit_model::{MeasurementScope, Result, SourceFailure};
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
+    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, CountedSessions},
 };
 
 pub async fn capture<R: QueryRead>(
@@ -42,9 +42,8 @@ pub async fn capture<R: QueryRead>(
     let reader = &mut held;
     if let Some(profile) = host.profile() {
         profile.verify_metadata(&before)?;
-        if !before.process_wide || !before.connection.performance_schema {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
+        before.connection.require_performance_schema()?;
+        // Without the right PROCESS the poll says in its coverage what it couldn't see. It still sees who waits.
         profile.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
     }
     let frame = native::activity::observe(reader, &before, budget).await?;
@@ -55,9 +54,9 @@ pub async fn capture<R: QueryRead>(
     }
     let mut coverage = frame.coverage;
     if !after.process_wide {
+        coverage = coverage.with_failure(Some(SourceFailure::missing(PROCESS)));
         coverage.state = culprit_model::SourceState::Partial;
         coverage.complete_scope = false;
-        coverage.error_code = Some(ErrorCode::PermissionDenied);
         coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
     }
     let epoch = context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned();
@@ -75,6 +74,7 @@ pub async fn capture<R: QueryRead>(
         scope: MeasurementScope::Database,
         population: ActivityPopulation::DefaultDatabaseConnections,
         native_rows: frame.native_rows,
+        counted: CountedSessions { waiting_for_lock: frame.waiting_rows, ..CountedSessions::default() },
         observations: frame.observations.len() as u32,
         coverage,
     };

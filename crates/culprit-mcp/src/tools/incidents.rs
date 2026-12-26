@@ -53,9 +53,9 @@ impl CulpritMcp {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         self.roster().admit_value(&report).map_err(Error::from)?;
-        let value = presentation::value(&report)?;
+        let value = Disclosed::from_archive(delegation, self.roster(), || presentation::value(&report))?;
         check(&cancellation)?;
-        Ok(Disclosed::from_archive(delegation, value)?)
+        Ok(value)
     }
 }
 #[cfg(test)]

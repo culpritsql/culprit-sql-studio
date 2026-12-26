@@ -1,7 +1,7 @@
 use super::{
     ActivityObservation, CollectionDescription, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef,
     DiagnosticLifecycle, DiagnosticSignal, ExportedRecord, NativeIdentity, SourceObservation, SourcePartition,
-    TelemetryRecord, actor, frame, observe,
+    TelemetryRecord, actor, frame, lock_wait_actor, observe,
 };
 use crate::telemetry::{MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
@@ -178,7 +178,7 @@ fn a_stage_with_the_same_engine_still_needs_its_own_episode_and_original() {
 
 #[test]
 fn another_replica_cannot_recover_or_revise_the_original_members_episode() {
-    let original = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![actor()]), None);
+    let original = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![lock_wait_actor()]), None);
     let empty_other = local_frame(2, partition(Some("member-b"), Some("start")), vec![]);
     let independent = observe(&empty_other, Some(&original.checkpoint));
     assert!(independent.revisions.is_empty());
@@ -210,7 +210,7 @@ fn a_poll_opens_a_session_incident_exactly_when_its_partition_names_no_gap() {
         (Some("member-a"), Some("start"), None),
         (Some("member-a"), None, Some(MissingIdentity::Epoch)),
         (None, Some("start"), Some(MissingIdentity::Member)),
-        (None, None, Some(MissingIdentity::Epoch)),
+        (None, None, Some(MissingIdentity::Member)),
     ] {
         let partition = partition(member, epoch);
         assert_eq!(partition.continuity_gap(), gap);

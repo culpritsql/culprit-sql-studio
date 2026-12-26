@@ -2,12 +2,15 @@
 use crate::{
     ActivityApproval,
     conn::Pool,
-    read::{NativeRead, ReadSession},
+    read::{NativeRead, ReadSession, steps::Steps},
 };
 use async_trait::async_trait;
-use culprit_model::Result;
 #[cfg(test)]
 use culprit_model::SharedResourceKind;
+use culprit_model::{
+    Result,
+    error::{ReadStep, StoppedRead},
+};
 #[cfg(test)]
 use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::deadlock_history::{
@@ -35,6 +38,7 @@ impl DeadlockSelection {
         subject: &CollectionSubject,
         from: &str,
         until: &str,
+        after: Option<&str>,
         budget: &CollectionBudget,
         profiled: bool,
     ) -> Result<Self> {
@@ -45,7 +49,7 @@ impl DeadlockSelection {
             shared_budget(budget)
         };
         let bounded = crate::capture_budgets::approved(profiled, budget, bounded)?;
-        EventRequest::new(subject, from, until, bounded).map(Self)
+        EventRequest::new(subject, from, until, after, bounded).map(Self)
     }
 }
 pub type DeadlockCapture = Box<
@@ -73,6 +77,7 @@ pub(crate) fn open(
 
 struct EventReader<R> {
     read: EventRead<R>,
+    steps: Steps,
 }
 impl<R: NativeRead> EventReader<R> {
     fn new(
@@ -92,6 +97,7 @@ impl<R: NativeRead> EventReader<R> {
                 approval.as_ref().map(ActivityApproval::binding),
                 record_size,
             ),
+            steps: Steps::default(),
         }
     }
 }
@@ -103,7 +109,9 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
     type Work = crate::SourceReadMetrics;
 
     async fn observe(&mut self) -> Result<DeadlockHistoryHeader> {
-        self.read.observe().await
+        self.steps.begin(ReadStep::Describe);
+        let header = self.read.observe().await;
+        self.steps.settled(header)
     }
     fn read_metrics(&self) -> Option<Self::Work> {
         self.read.session().source_metrics()
@@ -115,12 +123,20 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
         self.read.check_lifetime()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<EventPage> {
-        self.read.read_page(stream, cursor).await
+        self.steps.begin(ReadStep::Page);
+        let page = self.read.read_page(stream, cursor).await;
+        self.steps.settled_page(page)
     }
     async fn recheck(&mut self) -> Result<bool> {
-        self.read.recheck().await
+        self.steps.begin(ReadStep::Recheck);
+        let verified = self.read.recheck().await;
+        self.steps.settled(verified)
+    }
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        Some(self.steps.stopped_in_streams(self.read.session().session_end()))
     }
     async fn close(&mut self) -> SourceShutdown {
+        self.steps.stop();
         self.read.close().await
     }
 }
@@ -153,8 +169,22 @@ fn fixture_with_approval<R: NativeRead>(
     port: u16,
     approval: Option<ActivityApproval>,
 ) -> Result<EventReader<R>> {
-    let selection = DeadlockSelection::new(subject, from, until, budget, approval.is_some())?;
+    let selection = DeadlockSelection::new(subject, from, until, None, budget, approval.is_some())?;
     Ok(EventReader::new(io, selection, host, port, approval, record_size))
+}
+
+/// Go on from the position that an earlier answer named.
+#[cfg(test)]
+fn fixture_after<R: NativeRead>(
+    io: R,
+    subject: &CollectionSubject,
+    from: &str,
+    until: &str,
+    after: Option<&str>,
+    budget: &CollectionBudget,
+) -> Result<EventReader<R>> {
+    let selection = DeadlockSelection::new(subject, from, until, after, budget, false)?;
+    Ok(EventReader::new(io, selection, "unused".into(), 1433, None, record_size))
 }
 
 #[cfg(test)]
@@ -245,6 +275,34 @@ pub(super) mod tests {
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         captured(read, "a database", &source.read.session().calls)
     }
+    /// While a server is too busy, one deadlock poll a minute asks whether that is over. The same goes for a database whose
+    /// log is full.
+    #[tokio::test]
+    async fn a_busy_server_answers_five_short_questions_and_none_about_deadlocks() {
+        use culprit_model::MeasurementScope::{Database, Server};
+        for (scope, metric) in [(Server, "avg_instance_cpu_percent"), (Database, "avg_log_write_percent")] {
+            let mut replies = ring_script(server(), vec![]);
+            replies.truncate(4);
+            replies.push(Ok(vec![replace(&pressure(), &[(metric, Val::Float(90.0))])]));
+            let subject = CollectionSubject::Database;
+            let mut source =
+                fixture(FakeRead::new(replies), &subject, FROM, UNTIL, &budget(), "host".into(), 1433).unwrap();
+            source.observe().await.unwrap();
+            let refused = source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap_err();
+            assert_eq!(CollectionStop::from_error(&refused), CollectionStop::Pressure);
+            let reading = refused.diagnostic().unwrap().pressure.as_ref().unwrap();
+            assert_eq!((reading.scope, reading.metric.as_deref(), reading.value), (scope, Some(metric), Some(90.0)));
+            assert_eq!(source.read.session().passed_loads, []);
+            let calls = &source.read.session().calls;
+            assert_eq!(calls.len(), 5);
+            // One row each. The ring with the events is another statement.
+            for call in calls {
+                assert!(call.limit <= 2 && !call.sql.contains("target_data"), "{} rows of {}", call.limit, call.sql);
+            }
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        }
+    }
+
     #[tokio::test]
     async fn ambiguous_database_clock_cannot_authorize_an_event_read() {
         let io = FakeRead::new(vec![Ok(vec![server()]), Ok(vec![identity()]), Ok(vec![server(), server()])]);
@@ -318,7 +376,9 @@ pub(super) mod tests {
             )
             .unwrap();
             let header = source.observe().await.unwrap();
-            assert!(!header.history.history_complete && header.history.retained_from.is_none());
+            assert!(!header.history.history_complete);
+            let left = Some("2020-01-01T06:00:30.153333300Z");
+            assert_eq!(header.history.retained_from.as_deref(), left, "the ring overwrote what happened before it");
             let EventPage::Page { records, .. } =
                 source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
             else {
@@ -464,15 +524,7 @@ pub(super) mod tests {
         io.shutdown = SourceShutdown::Unconfirmed;
         let mut source =
             fixture(io, &CollectionSubject::Database, FROM, UNTIL, &budget(), "host".into(), 1433).unwrap();
-        source.observe().await.unwrap();
-        assert!(
-            tokio::time::timeout(
-                std::time::Duration::from_millis(10),
-                source.read_page(TelemetryStream::DeadlockEvents, None),
-            )
-            .await
-            .is_err()
-        );
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.observe()).await.is_err());
         assert_eq!(source.read.session().calls.len(), 6);
         assert_eq!(source.read.session().closed, 0);
         assert_eq!(source.close().await, SourceShutdown::Unconfirmed);

@@ -1,12 +1,13 @@
 //! Query Store metadata observed on the held database connection for one closed interval.
 
-use super::{layout::NativeLayout, waits};
+use super::{layout::NativeLayout, reads::intervals::Neighbours, settings::has_stopped, waits};
 use crate::query_store::page_server_reads::PageServerProperty;
-use crate::row::{NativeRow, optional_boolean, text};
+use crate::row::{NativeRow, optional_boolean, optional_code, text};
 use culprit_model::{Result, time::TelemetryInterval};
 use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
 use culprit_protocol::{
-    NativeReadContext, runtime_population::NativeRuntimePopulationCatalog, wait_semantics::WaitCaptureState,
+    IntervalRecording, NativeReadContext, PartlyRecorded, QueryIdGeneration,
+    runtime_population::NativeRuntimePopulationCatalog, wait_semantics::WaitCaptureState,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +16,9 @@ const REPLICA_GROUP_DIMENSION: &str = "replica_group_id";
 #[derive(Clone)]
 pub struct HistoryMetadata {
     pub interval: TelemetryInterval,
+    pub recording: IntervalRecording,
     pub owner: NativeReadContext,
+    pub query_ids: QueryIdGeneration,
     pub settings: HistorySettings,
     pub population_catalog: Option<NativeRuntimePopulationCatalog>,
     pub replica_group_ids: Vec<String>,
@@ -54,7 +57,9 @@ impl HistoryMetadata {
         };
         QueryHistoryDescription {
             interval: self.interval.clone(),
+            recording: self.recording,
             acquisition_owner: Some(Box::new(self.owner.clone())),
+            query_ids: self.query_ids.clone(),
             population_catalog: self.population_catalog.clone(),
             population_binding,
             dimensions: self.dimensions(),
@@ -69,6 +74,7 @@ pub struct HistorySettings {
     pub layout: NativeLayout,
     pub capture_mode: String,
     pub actual_state: String,
+    pub read_only_reason: Option<u64>,
     pub wait_capture: WaitCaptureState,
 }
 
@@ -81,9 +87,29 @@ impl HistorySettings {
         Ok(Self {
             layout,
             actual_state: text(row, "actual_state_desc")?,
+            read_only_reason: optional_code(row, "readonly_reason")?,
             capture_mode: text(row, "query_capture_mode_desc")?,
             wait_capture: if layout.waits { waits::capture_state(row)? } else { WaitCaptureState::Unavailable },
         })
+    }
+
+    /// The borders of an interval are the usual ones, whether Query Store recorded all the time between them or not.
+    pub fn recording(&self, neighbours: Neighbours) -> IntervalRecording {
+        // It begins no interval while it's read-only. So only the last one can be the one in which it stopped.
+        let because = if !neighbours.newer && has_stopped(self.layout.mode, self.read_only_reason) {
+            PartlyRecorded::Stopped
+        } else if !neighbours.older {
+            PartlyRecorded::NothingOlder
+        } else {
+            return IntervalRecording::Throughout;
+        };
+        IntervalRecording::MaybePartly { because }
+    }
+
+    /// `None` if it may be the history of a secondary, which its primary goes on recording.
+    pub fn records_now(&self) -> Option<bool> {
+        let has_stopped = has_stopped(self.layout.mode, self.read_only_reason);
+        (!has_stopped || self.read_only_reason.is_some()).then_some(!has_stopped)
     }
 
     pub fn native_properties(&self) -> BTreeMap<String, String> {
@@ -180,6 +206,8 @@ mod tests {
                 observed_from: "2026-01-01T01:00:00Z".into(),
                 observed_until: "2026-01-01T01:00:01Z".into(),
             },
+            recording: IntervalRecording::Throughout,
+            query_ids: QueryIdGeneration::Unknown { refusal: None },
             settings: HistorySettings {
                 layout: NativeLayout {
                     edition: 3,
@@ -193,10 +221,56 @@ mod tests {
                 },
                 capture_mode: "AUTO".into(),
                 actual_state: "READ_WRITE".into(),
+                read_only_reason: Some(0),
                 wait_capture: WaitCaptureState::Enabled,
             },
             population_catalog: None,
             replica_group_ids,
+        }
+    }
+
+    #[test]
+    fn an_hour_is_whole_unless_query_store_may_have_begun_or_stopped_in_it() {
+        const FULL: u64 = 65_536;
+        const SECONDARY: u64 = 8;
+        let partly = |because| IntervalRecording::MaybePartly { because };
+        let (whole, begun, stopped) =
+            (IntervalRecording::Throughout, partly(PartlyRecorded::NothingOlder), partly(PartlyRecorded::Stopped));
+        for (mode, reason, neighbours, expected) in [
+            (QueryStoreReadMode::ReadWrite, 0, (true, true), whole),
+            // An hour is read soon after its end. Nothing may have run since then.
+            (QueryStoreReadMode::ReadWrite, 0, (true, false), whole),
+            (QueryStoreReadMode::ReadWrite, 0, (false, true), begun),
+            (QueryStoreReadMode::ReadWrite, 0, (false, false), begun),
+            (QueryStoreReadMode::ReadOnly, FULL, (true, false), stopped),
+            (QueryStoreReadMode::ReadOnly, 0, (true, false), stopped),
+            (QueryStoreReadMode::ReadOnly, FULL, (false, false), stopped),
+            // It went on after this hour and stopped in a later one.
+            (QueryStoreReadMode::ReadOnly, FULL, (true, true), whole),
+            (QueryStoreReadMode::ReadOnly, SECONDARY, (true, false), whole),
+            (QueryStoreReadMode::ReadCaptureSecondary, SECONDARY, (true, false), whole),
+        ] {
+            let mut settings = metadata(Vec::new()).settings;
+            (settings.layout.mode, settings.read_only_reason) = (mode, Some(reason));
+            let (older, newer) = neighbours;
+            assert_eq!(settings.recording(Neighbours { older, newer }), expected, "{mode:?} {reason} {neighbours:?}");
+        }
+    }
+
+    #[test]
+    fn query_store_says_that_it_doesnt_record_only_if_no_primary_goes_on_for_it() {
+        for (mode, reason, expected) in [
+            (QueryStoreReadMode::ReadWrite, Some(0), Some(true)),
+            (QueryStoreReadMode::ReadWrite, None, Some(true)),
+            (QueryStoreReadMode::ReadCaptureSecondary, Some(8), Some(true)),
+            (QueryStoreReadMode::ReadOnly, Some(8), Some(true)),
+            (QueryStoreReadMode::ReadOnly, Some(0), Some(false)),
+            (QueryStoreReadMode::ReadOnly, Some(65_536), Some(false)),
+            (QueryStoreReadMode::ReadOnly, None, None),
+        ] {
+            let mut settings = metadata(Vec::new()).settings;
+            (settings.layout.mode, settings.read_only_reason) = (mode, reason);
+            assert_eq!(settings.records_now(), expected, "{mode:?} {reason:?}");
         }
     }
 

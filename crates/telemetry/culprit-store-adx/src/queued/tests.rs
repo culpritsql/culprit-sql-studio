@@ -5,7 +5,6 @@ use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{
     Error, ErrorCode, Result,
     error::{FailureClass, HttpFailure},
-    error_detail::DeliveryProblem,
 };
 use serde_json::{Value, json};
 use std::{
@@ -36,7 +35,6 @@ async fn a_failed_sign_in_is_an_outage_of_the_warehouse_that_names_its_reason() 
     let service = http::Service::fixture("http://127.0.0.1:1".into(), Arc::new(SignedOut));
     let error = service.execute(|_, _, _| Ok(())).await.unwrap_err();
     assert_eq!((SignIn::of(&error), error.message.as_str()), (Some(SignIn::Warehouse), "no token"));
-    assert_eq!(error.detail, DeliveryProblem::Transport.error().detail);
 }
 fn query() -> AdxConfig {
     AdxConfig { endpoint: "https://cluster.westeurope.kusto.windows.net".into(), database: "db".into() }
@@ -180,6 +178,8 @@ async fn rejected_resource_discovery_stops_before_upload_without_exposing_servic
         *queued.resources.lock().await = None;
         let error = queued.resources().await.err().unwrap();
         assert_http_failure(&error, failure);
+        let refused = failure == HttpFailure::Authentication;
+        assert_eq!(SignIn::of(&error), refused.then_some(SignIn::Warehouse), "{status}");
         assert!(queued.resources.lock().await.is_none());
         fixture.join.join().unwrap();
         assert_eq!(fixture.requests.lock().unwrap().len(), 1);

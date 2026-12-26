@@ -29,7 +29,7 @@ impl Cause<'_> {
     ) -> Vec<DeadlockFix> {
         use DeadlockFixKind as Fix;
         let mut fixes = match self {
-            Self::KeyLookup { secondary, .. } if policy.key_lookup_uses_rcsi => {
+            Self::KeyLookup { secondary, .. } if policy.key_lookup_avoided_by_row_versions => {
                 vec![skip_lookup(secondary), rcsi(policy, database)]
             }
             Self::KeyLookup { .. } => vec![Fix::PrimaryKey.advice(

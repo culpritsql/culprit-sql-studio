@@ -27,7 +27,8 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedResource
     ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    let input = CapturedState::selected(capture, dataset, crate::source_id::COMPILATION_GATEWAYS)?;
+    let input =
+        CapturedState::selected(capture, dataset, culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id)?;
     let source = input.outcome()?;
     let context = capture
         .source()

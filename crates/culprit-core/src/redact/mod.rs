@@ -4,10 +4,10 @@
 //! Server's `[names]` and `N'…'`, Postgres's `"names"`, `E'…'` and `$$…$$`, MySQL's `` `names` ``, `"…"` strings and
 //! backslash escapes.
 
-use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
+use crate::{FindingFacts, finding::Finding};
 use culprit_model::dialect::grammar::GrammarProfile;
-use culprit_model::redact::{is_state_word, redact_reference};
+use culprit_model::redact::{is_state_word, public};
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
 mod connection_outcomes;
@@ -70,11 +70,12 @@ pub fn redact_query_progress_fields(
     admit_owner_progress_field(phase_basis, |text| profile.is_public_progress_phase_basis(text));
 }
 
-use culprit_protocol::redact::FactShareDisposition;
-
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
 pub(crate) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
     culprit_model::hide_secrets(&mut observation.database);
+    if let Some(wait) = &mut observation.wait {
+        wait.hide_values_of_locks();
+    }
     if let Some(session) = observation.session_context.as_deref_mut() {
         if let Some(library) = &mut session.client_library {
             library.hide_secrets();
@@ -83,15 +84,6 @@ pub(crate) fn redact_activity_context_for_sharing(observation: &mut crate::telem
             native.redact_for_sharing();
         }
     }
-}
-
-pub(crate) fn redact_counter_reference(
-    reading: &mut Option<culprit_model::measurement::CounterReading>,
-) -> FactShareDisposition {
-    if let Some(reference) = reading.as_mut().and_then(|reading| reading.reference.as_mut()) {
-        redact_reference(reference);
-    }
-    FactShareDisposition::Keep
 }
 
 /// Redact a checked snapshot and its plans under the same roster.
@@ -110,8 +102,8 @@ fn redact_plan_in_roster(
 }
 
 /// Build a detached sharing projection under the admitted snapshot and evidence grammars.
-/// Admit the finding's engine-bearing references, including any statement grant, before masking
-/// and removing its private receipts. Unresolved provenance requires every grammar in the roster.
+/// Admit the finding's engine-bearing references, including any statement grant, before masking.
+/// Unresolved provenance requires every grammar in the roster.
 /// Use the original for joins.
 pub fn redact_finding_in(
     finding: &Finding,
@@ -174,8 +166,14 @@ fn redact_finding_with_grammars(
     profile: &culprit_model::Profile,
 ) -> culprit_model::error::Result<Finding> {
     let mut f = finding.clone();
-    // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
-    f.facts.statement_grant = None;
+    let FindingFacts { base, statement_grant, case } = &mut f.facts;
+    public(base); // Checks decides below for each of these facts.
+    if let Some(reference) = statement_grant {
+        reference.hide_secrets();
+    }
+    if let Some(case) = case {
+        case.redact_for_sharing(profile.grammar());
+    }
     let known_error = |error: &str| public_error_label(profile, error);
     culprit_checks::finding_names::redact_finding_fields(
         &mut f.base,

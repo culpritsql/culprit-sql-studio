@@ -18,10 +18,10 @@ impl Synthesizer for ScopedAssessment {
         self.observer.rules_version()
     }
 
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         use culprit_model::{check_evidence::CheckStatus, derived_diagnosis::DerivedCheckEvaluation};
         use culprit_protocol::derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope};
-        let mut output = self.observer.synthesize(input)?;
+        let mut output = self.observer.synthesize(input)?.diagnosis;
         output.description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         output.description.finding_evaluations = DerivedFindingEvaluations {
             checks: vec![DerivedCheckEvaluation {
@@ -43,7 +43,7 @@ impl Synthesizer for ScopedAssessment {
             omitted_assessments: 0,
         };
         input.validate_diagnosis(&output, &self.analyzer())?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 
@@ -94,7 +94,7 @@ impl Synthesizer for FailureOnce {
     fn rules_version(&self) -> &str {
         self.ordinary.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         if self.first.swap(false, Ordering::AcqRel) {
             return Err(self.reason.error());
         }
@@ -126,9 +126,10 @@ async fn explicit_local_budget_failures_retire_only_that_job_and_the_next_origin
         let second = complete(&mut outbox).await;
         let first = original(&root, &first);
         let second = original(&root, &second);
-        let SynthesisTurn::Failed { primary, code } = turn(&outbox, &automatic).await else { panic!() };
+        let SynthesisTurn::Failed { primary, code, rule } = turn(&outbox, &automatic).await else { panic!() };
         assert_eq!(primary, first);
         assert_eq!(code, reason.error().code);
+        assert_eq!(rule, "synthesis.step.analysis", "the analyzer's error names no rule of its own");
         let state = backlog(&outbox).await;
         assert_eq!((state.pending, state.failed, state.failure_watermark.total), (1, 1, 1));
         let latest = state.failure_watermark.latest.unwrap();
@@ -152,7 +153,7 @@ impl Synthesizer for HeldOnce {
     fn rules_version(&self) -> &str {
         self.ordinary.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
         if let Some(entered) = self.entered.lock().unwrap().take() {
             entered.send(()).unwrap();
             let (mutex, ready) = self.release.as_ref();
@@ -198,7 +199,7 @@ async fn an_actual_local_deadline_is_a_durable_failed_job_without_expiring_the_o
         *mutex.lock().unwrap() = true;
         ready.notify_one();
     }
-    let SynthesisTurn::Failed { primary, code } = synthesis.await.unwrap() else { panic!() };
+    let SynthesisTurn::Failed { primary, code, .. } = synthesis.await.unwrap() else { panic!() };
     assert_eq!(primary, original(&root, &first));
     assert_eq!(code, culprit_model::ErrorCode::Timeout);
     assert!(!owner.handle().is_cancelled());
@@ -225,7 +226,7 @@ async fn caller_cancellation_retains_the_job_and_pins_without_recording_an_analy
     empty_watermark(&backlog(&outbox).await.failure_watermark);
 }
 
-struct NewRules(QueueAnalysis);
+pub(super) struct NewRules(pub QueueAnalysis);
 impl Synthesizer for NewRules {
     fn analyzer(&self) -> ComponentVersion {
         self.0.analyzer()
@@ -233,11 +234,11 @@ impl Synthesizer for NewRules {
     fn rules_version(&self) -> &str {
         "queue-controlled-2"
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let mut diagnosis = self.0.synthesize(input)?;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        let mut diagnosis = self.0.synthesize(input)?.diagnosis;
         diagnosis.description.rules_version = self.rules_version().into();
         diagnosis.description.analysis_id = diagnosis.description.expected_analysis_id()?;
-        Ok(diagnosis)
+        Ok(diagnosis.into())
     }
 }
 
@@ -255,8 +256,12 @@ async fn failed_original_archival_and_restart_retire_capture_markers_without_era
     let recorded = backlog(&outbox).await.failure_watermark;
     let prepared = outbox.delivery().prepare(&manifest.capture.observation_id, contract, vec![]).await.unwrap();
     let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
+    // The newest history stays for captures that name statements without their texts. The next one takes its place.
+    assert!(!outbox.delivery().evict(&committed).await.unwrap());
+    complete(&mut outbox).await;
+    assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Committed { .. }));
     assert!(outbox.delivery().evict(&committed).await.unwrap());
-    assert_eq!(counts(&outbox).await, (0, 0, 0, 0));
+    assert_eq!(counts(&outbox).await, (0, 1, 1, 0), "only the next history is left");
     let state = backlog(&outbox).await;
     assert_eq!((state.pending, state.failed), (0, 0));
     assert_eq!(state.failure_watermark, recorded);

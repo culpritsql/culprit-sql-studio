@@ -146,7 +146,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
         };
         let key = point.key().unwrap();
         vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
-            culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK,
+            culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id,
             key,
             culprit_core::facts::MssqlFact::CurrentRequestWork(Box::new(point)).into(),
         ))]
@@ -156,7 +156,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     let source = CollectionDescription {
         target: focus.target.clone(),
         partition: focus.partition.clone(),
-        source: culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
+        source: culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::current_request_work(
             CurrentRequestWorkProfile::MssqlRequest,
@@ -166,7 +166,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
                 observed_until: UNTIL.into(),
                 records: records.len() as u32,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
+                    culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
                     records.len() as u32,
                     !matches!(case, MssqlWorkCase::Partial | MssqlWorkCase::NotObserved | MssqlWorkCase::Changed),
                 )],

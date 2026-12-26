@@ -154,6 +154,25 @@ test("a request that waited between two statements is never described as the sam
     .toContain(t("ui.page_waits.recheck.request.same") + "<");
 });
 
+test("a request that was still being compiled shows its whole batch as such", () => {
+  const row = pageWait();
+  row.statement_identity = undefined;
+  row.plan_identity = undefined;
+  row.request.statement_identity = undefined;
+  row.request.statement = { state: "unavailable", reason: "missing" };
+  row.request.code = {
+    identity: { id: "BATCH-HANDLE", qualifiers: { database_id: "5" } },
+    phase: "compiling",
+    content: { kind: "batch", text: { state: "available", text: "SELECT first_of_batch", sha256: "d".repeat(64), redaction_version: 1 } },
+  };
+  const html = renderToStaticMarkup(<PageWaitTargets evidence={pageEvidence([row])} report={pageReport([row])} />).replaceAll("&#x27;", "'");
+  expect(html).toContain(t("ui.page_waits.recheck.request.same_code"));
+  expect(html).not.toContain(t("ui.page_waits.recheck.request.same_without_statement"));
+  expect(html).toContain(`${t("view.request_code.compiling")} ${t("view.request_code.batch")}`);
+  expect(html).toContain("SELECT first_of_batch");
+  expect(html).not.toContain(t("ui.page_waits.original_statement"));
+});
+
 test("changed, missing or unverified request checks preserve historical wait and independent mapping but never expose unqualified handles", () => {
   for (const state of ["changed", "missing", "unverified"] as const) {
     const row = pageWait();
@@ -341,6 +360,26 @@ test("unavailable earlier task SQL never borrows the unqualified later statement
     expect(html).toContain(t("ui.statement_grants.unavailable", { reason }));
     expect(html).not.toContain("<pre");
     expect(html).not.toContain("private_current_sql_canary");
+  }
+});
+
+test("a recorded request without a statement shows its batch, marked as such, or its procedure", () => {
+  const text = { state: "available", text: "UPDATE dbo.batch_canary SET total = ?", sha256: "c".repeat(64), redaction_version: 1 } as const;
+  const object = { id: "7", qualifiers: {} };
+  for (const [content, shown] of [
+    [{ kind: "batch", text }, "dbo.batch_canary"],
+    [{ kind: "module", object, name: "dbo.close_day" }, "dbo.close_day"],
+  ] as const) {
+    const row = pageTaskWait();
+    const code = { identity: { id: "handle-canary", qualifiers: {} }, content, phase: "compiling" } as const;
+    const report = pageReport([row]);
+    report.entries[0]!.recorded_request = { ...recordedPageRequest(row), sql: { state: "unavailable", reason: "missing" }, code };
+    report.recorded_incident = { ...recordedPageIncident(), sql: { state: "unavailable", reason: "missing" }, code };
+    const html = renderToStaticMarkup(<PageWaitTargets evidence={pageEvidence([row])} report={report} />);
+    expect(html.split(shown)).toHaveLength(3);
+    expect(html.split(t("view.request_code.compiling"))).toHaveLength(3);
+    expect(html).not.toContain(t("ui.statement_grants.unavailable", { reason: "missing" }));
+    expect(html).not.toContain("handle-canary");
   }
 });
 

@@ -4,13 +4,12 @@
 use crate::ChangeEvent;
 use crate::Finding;
 use crate::telemetry::*;
+pub use contract::DerivedIncident;
 use culprit_model::error::Result;
-use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_protocol::derived_diagnosis as contract;
 #[cfg(test)]
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEntry;
-pub type DerivedDiagnosis =
-    contract::DerivedDiagnosis<SessionNativeContext, CachedStatementContext, Finding, crate::JobExecutionIdentity>;
+pub type DerivedDiagnosis = contract::DerivedDiagnosis<Finding, crate::JobExecutionIdentity>;
 
 pub type DerivedFinding = contract::DerivedFinding<Finding>;
 
@@ -26,11 +25,6 @@ impl contract::RecordedFinding for Finding {
     }
 }
 
-/// Native session data and statement handles are the only host-specific query fields.
-pub type DerivedCaller = contract::DerivedCaller<SessionNativeContext>;
-pub type DerivedQueryIdentity = contract::DerivedQueryIdentity<CachedStatementContext>;
-pub type DerivedIncidentQuery = contract::DerivedIncidentQuery<SessionNativeContext, CachedStatementContext>;
-pub type DerivedIncident = contract::DerivedIncident<SessionNativeContext, CachedStatementContext>;
 /// Bind the retained change contract to the native scheduler identity union.
 pub type DerivedChange = culprit_protocol::derived_diagnosis::DerivedChange<crate::JobExecutionIdentity>;
 

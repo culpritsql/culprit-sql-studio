@@ -120,6 +120,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl::new(
         SharedCheck::ParameterSensitive,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::ParameterSpread)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.parameter_sensitive.info.title"),

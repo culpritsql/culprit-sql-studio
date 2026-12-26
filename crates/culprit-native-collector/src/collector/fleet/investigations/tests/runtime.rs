@@ -21,11 +21,11 @@ use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::NativeRange;
 use culprit_core::telemetry::*;
-use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
+use culprit_model::{CaptureIdentity, ErrorCode, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_protocol::{
-    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent,
-    FleetWork, SourceWorkState,
+    ActivitySnapshotDescription, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    FleetCollectionEvent, FleetWork, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use std::{path::Path, sync::atomic::Ordering};
@@ -33,6 +33,8 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod first_follow_up;
+mod late_admission;
+mod next_wait;
 mod provenance;
 
 pub(super) struct Runtime {
@@ -44,15 +46,40 @@ pub(super) struct Runtime {
     pub(super) crowded: bool,
 }
 impl Runtime {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let fixture = Harness::new(1).await;
         Self::from_fixture(fixture).await
     }
 
     pub(super) async fn from_fixture(fixture: Harness) -> Self {
         let mut runtime = Self::initialize(fixture).await;
+        // A wait of a second is worth an incident at one look, so the poll of the harness may already have opened one.
+        if runtime.fixture.runs_long() && runtime.issues().await.is_empty() {
+            runtime.earlier_baseline().await;
+        }
         runtime.baseline().await;
         runtime
+    }
+
+    /// The poll of a minute before saw the requests that already ran. None of them waited yet, so whatever they wait for
+    /// opens its incident in the next poll, the first one that sees it.
+    async fn earlier_baseline(&mut self) {
+        const MINUTE: u64 = 60_000;
+        let activity = self.fixture.backend.activity.clone();
+        let earlier = activity.records.iter().filter_map(|record| {
+            let TelemetryRecord::Activity(row) = record else { return Some(record.clone()) };
+            let mut row = row.clone();
+            (row.wait, row.waiting_on_lock) = (None, row.waiting_on_lock.map(|_| false));
+            if let Some(elapsed) = row.elapsed_ms {
+                row.elapsed_ms = Some(culprit_model::Counter::new(elapsed.get().checked_sub(MINUTE)?));
+            }
+            Some(TelemetryRecord::Activity(row))
+        });
+        let earlier = earlier.collect();
+        self.baseline_after(-chrono::Duration::minutes(1), earlier).await;
+        assert!(self.issues().await.is_empty(), "one poll can't know whether a request works in rounds");
+        self.fixture.backend.activity = activity;
+        self.started -= self.scheduler.wait_allowed(self.started.elapsed(), |_| false);
     }
 
     /// The Harness already sealed this original through the same factory/Outbox owner. Resume scheduler
@@ -76,6 +103,12 @@ impl Runtime {
         scheduler.persisted(fixture.journal.initialize_scheduler(state).await.unwrap()).unwrap();
         let investigations = Investigations::new(&fixture.inventory, "one");
         Self { fixture, investigations, scheduler, started, crowded: false }
+    }
+
+    /// Another poll that sees the same.
+    pub(super) async fn baseline_again(&mut self) {
+        self.started -= self.scheduler.wait_allowed(self.started.elapsed(), |_| false);
+        self.baseline().await;
     }
 
     pub(super) async fn baseline(&mut self) {
@@ -121,7 +154,11 @@ impl Runtime {
         let recipes = std::iter::once(self.fixture.backend.recipe.clone())
             .chain(self.fixture.backend.additional_recipes.iter().cloned())
             .collect();
-        let mut policies = policies.unwrap().with_recipes("saved-source", recipes).unwrap();
+        let mut policies = policies.unwrap();
+        // As in the service, a connection whose list of reads is invalid goes on without it.
+        if let Err(error) = policies.set_recipes("saved-source", recipes) {
+            assert!(!self.fixture.backend.recipe.is_valid(), "{error}");
+        }
         policies.set_crowded(&self.crowded.then(|| "saved-source".to_owned()).into_iter().collect());
         policies
     }
@@ -130,17 +167,49 @@ impl Runtime {
         self.next_baseline(vec![]).await;
     }
 
+    /// What many wait for, such as a page or a worker, is quiet between two waits. So its incident ends only when polls saw
+    /// nobody wait for it for fifteen minutes.
+    pub(super) async fn fifteen_quiet_minutes(&mut self) {
+        for _ in 0..8 {
+            self.baseline_after(chrono::Duration::minutes(2), vec![]).await;
+        }
+    }
+
     /// The next poll, a second later by the clock of the database, sees exactly these sessions.
     pub(super) async fn next_baseline(&mut self, records: Vec<TelemetryRecord>) {
+        self.baseline_after(chrono::Duration::seconds(1), records).await;
+    }
+
+    async fn baseline_after(&mut self, pause: chrono::Duration, records: Vec<TelemetryRecord>) {
+        self.poll_after(pause, records, |_| {}).await;
+    }
+
+    /// The next poll as `change` leaves it, for one that doesn't see every session.
+    pub(super) async fn next_poll(
+        &mut self,
+        records: Vec<TelemetryRecord>,
+        change: impl FnOnce(&mut ActivitySnapshotDescription),
+    ) {
+        self.poll_after(chrono::Duration::seconds(1), records, change).await;
+    }
+
+    async fn poll_after(
+        &mut self,
+        pause: chrono::Duration,
+        records: Vec<TelemetryRecord>,
+        change: impl FnOnce(&mut ActivitySnapshotDescription),
+    ) {
         let activity = &mut self.fixture.backend.activity;
         let SourceObservation::Activity { snapshot: frame, .. } = &mut activity.source.observation else { panic!() };
-        let at = chrono::DateTime::parse_from_rfc3339(&frame.at).unwrap() + chrono::Duration::seconds(1);
+        let at = chrono::DateTime::parse_from_rfc3339(&frame.at).unwrap() + pause;
         frame.at = at.to_rfc3339();
         frame.observed_from = frame.at.clone();
         frame.observed_until = (at + chrono::Duration::seconds(1)).to_rfc3339();
         frame.native_rows = records.len() as u32;
         frame.observations = records.len() as u32;
+        frame.counted = Default::default();
         frame.coverage = StateSourceCoverage::collected(activity.source.source.clone(), records.len() as u32);
+        change(frame);
         activity.records = records;
         self.started -= self.scheduler.wait_allowed(self.started.elapsed(), |_| false);
         self.baseline().await;
@@ -241,49 +310,101 @@ impl Runtime {
             .unwrap();
     }
 
-    async fn only_issue(&self) -> Option<DiagnosticAnalysisIssue> {
-        let page = self.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-        let mut episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
-        let episode = episodes.next().unwrap();
-        assert!(episodes.next().is_none());
-        episode.into_history().issue
+    pub(super) async fn only_issue(&self) -> Option<DiagnosticAnalysisIssue> {
+        let [(_, issue)] = self.issues().await.try_into().expect("one incident");
+        issue
     }
 
-    /// What the fleet does right after the poll of its only database.
-    pub(super) async fn follow_poll(&mut self) {
+    /// How often the only incident was written down so far. Each one goes to the archive and to the warehouse.
+    pub(super) async fn written(&self) -> u64 {
+        let page = self.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+        let episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect::<Vec<_>>();
+        let [episode] = &episodes[..] else { panic!("one incident") };
+        episode.revision.get()
+    }
+
+    /// The incidents in the order in which a round of planning goes through them, and what each says.
+    pub(super) async fn issues(&self) -> Vec<(String, Option<DiagnosticAnalysisIssue>)> {
+        let page = self.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+        let episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
+        episodes.map(|episode| (episode.id.clone(), episode.into_history().issue)).collect()
+    }
+
+    /// What the fleet does right after a poll or a follow-up of its only database.
+    pub(super) async fn follow_read(&mut self) {
+        self.follow_read_of(0).await;
+    }
+
+    pub(super) async fn follow_read_of(&mut self, target: usize) {
         let owners = QueueOwners {
             backend: &self.fixture.backend,
             journal: &self.fixture.journal,
             storage: &mut CaptureStorage::local(&mut self.fixture.outbox),
             scheduler: &mut self.scheduler,
         };
-        let target = &self.fixture.inventory.targets[0].id;
-        self.investigations.follow_poll(owners, self.started, target, &CancellationToken::new()).await.unwrap();
+        let target = &self.fixture.inventory.targets[target].id;
+        self.investigations.follow_read(owners, self.started, target, &CancellationToken::new()).await.unwrap();
+    }
+
+    /// What came of the newest poll.
+    pub(super) async fn revisions_of_last_poll(&self) -> Vec<DiagnosticRevision> {
+        self.revisions(&self.last_poll().await).await
+    }
+
+    pub(super) async fn last_poll(&self) -> CaptureIdentity {
+        let status = self.fixture.outbox.status(100, None).await.unwrap();
+        let polls = status.entries.into_iter();
+        let polls = polls.filter(|entry| matches!(entry.request.selection, CollectionSelection::Activity { .. }));
+        let last = polls.max_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
+        last.expect("a poll").capture
     }
 
     pub(super) async fn revisions(&self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {
+        let [only] = self.transitions(parent).await.try_into().expect("one input owns one offline transition");
+        only
+    }
+
+    /// The analysis of an input, and then what became of the questions that it raised.
+    pub(super) async fn transitions(&self, parent: &CaptureIdentity) -> Vec<Vec<DiagnosticRevision>> {
+        self.analyses(|input| input == parent).await
+    }
+
+    /// Every state of this incident from the first one on, read back from the files of the queue.
+    pub(super) async fn stored_revisions(&self, incident: &str) -> Vec<DiagnosticRevision> {
+        let stored = self.analyses(|_| true).await.into_iter().flatten();
+        let mut stored = stored.filter(|revision| revision.episode.id == incident).collect::<Vec<_>>();
+        stored.sort_by_key(|revision| revision.episode.revision.get());
+        stored
+    }
+
+    /// What each stored analysis of such an input has changed.
+    async fn analyses(&self, of: impl Fn(&CaptureIdentity) -> bool) -> Vec<Vec<DiagnosticRevision>> {
         let status = self.fixture.outbox.status(100, None).await.unwrap();
-        let captures: Vec<_> = status.entries.iter().filter(|entry| {
-            matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent: input, .. } if input.capture == *parent)
-        }).collect();
-        assert_eq!(captures.len(), 1, "one input owns one offline transition");
-        let directory = self
-            .fixture
-            ._directory
-            .path()
-            .join(format!("offline-revision-{}", digest(&serde_json::to_vec(parent).unwrap())));
-        replay(&self.fixture._directory.path().join("outbox"), &captures[0].capture, &directory)
-            .await
-            .into_iter()
-            .filter_map(|row| match row.record {
-                TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::DiagnosticRevision(revision),
-                    ..
-                }) => Some(*revision),
-                TelemetryRecord::DiagnosticCheckpoint(_) => None,
-                _ => panic!("offline history must reference original native evidence, without duplicating its payload"),
-            })
-            .collect()
+        let mut transitions = Vec::new();
+        let copies = tempfile::tempdir().unwrap();
+        for entry in &status.entries {
+            if !matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. } if of(&parent.capture))
+            {
+                continue;
+            }
+            let directory = copies.path().join(&entry.capture.observation_id);
+            let outbox = self.fixture._directory.path().join("outbox");
+            let rows = replay(&outbox, &entry.capture, &directory).await.into_iter();
+            transitions.push(
+                rows.filter_map(|row| match row.record {
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+                        ..
+                    }) => Some(*revision),
+                    TelemetryRecord::DiagnosticCheckpoint(_) => None,
+                    _ => panic!(
+                        "offline history must reference original native evidence, without duplicating its payload"
+                    ),
+                })
+                .collect(),
+            );
+        }
+        transitions
     }
 
     pub(super) fn native_calls(&self) -> [usize; 5] {
@@ -388,7 +509,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let episode = &revisions[0].episode;
     assert_eq!(episode.id, intent.episode_id);
     assert_eq!(episode.latest, intent.focus.parent().clone());
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active, "others can still wait for the page");
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     assert!(episode.report.is_none(), "a missing participant never supplies a mapped target or causal report");
@@ -398,10 +519,16 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     assert!(runtime.fixture.journal.focused_intent(&key).await.unwrap().is_none());
     assert!(runtime.scheduler.focused_keys().is_empty());
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
+    let stage = intent.episode_stage_key().unwrap();
+    let remembers = |stage: Option<FocusedStage>| {
+        let Some(FocusedStage::Cancelled { key: asked, may_be_asked_again: false }) = stage else { return false };
+        asked == key
+    };
     assert!(
-        runtime.fixture.journal.focused_stage(&intent.episode_stage_key().unwrap()).await.unwrap().is_none(),
-        "terminal episodes retire current replay receipts after immutable result consumption"
+        remembers(runtime.fixture.journal.focused_stage(&stage).await.unwrap()),
+        "only a later poll of the page can ask again"
     );
+    assert!(!runtime.enroll().await, "the same question gets the same answer");
 
     let Harness { _directory: directory, inventory, outbox, journal, backend, .. } = runtime.fixture;
     drop(outbox);
@@ -436,7 +563,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     let journal =
         crate::collector::fleet::FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();
     assert!(journal.focused_intents().await.unwrap().is_empty());
-    assert!(journal.focused_stage(&intent.episode_stage_key().unwrap()).await.unwrap().is_none());
+    assert!(remembers(journal.focused_stage(&stage).await.unwrap()));
     assert_eq!(backend.calls.captured.load(Ordering::SeqCst), 2);
 }
 
@@ -446,33 +573,29 @@ async fn a_wait_that_a_complete_poll_saw_end_is_not_asked_about_any_more() {
     assert!(runtime.enroll().await);
     let [key] = runtime.scheduler.focused_keys().try_into().unwrap();
     let intent = runtime.fixture.journal.focused_intent(&key).await.unwrap().unwrap();
-    runtime.complete_empty_baseline().await;
-    let status = runtime.fixture.outbox.status(100, None).await.unwrap();
-    let last_poll = status.entries.iter().find(|entry| {
-        matches!(entry.request.selection, CollectionSelection::Activity { .. })
-            && entry.capture != intent.focus.parent().capture
-    });
-    let ended = runtime.revisions(&last_poll.unwrap().capture).await;
+    runtime.fifteen_quiet_minutes().await;
+    let ended = runtime.revisions_of_last_poll().await;
     let [ended] = ended.as_slice() else { panic!("one incident ended") };
     assert_eq!(ended.episode.id, intent.episode_id);
     assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(matches!(ended.episode.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
     assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(ended.episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
-    runtime.follow_poll().await;
+    runtime.follow_read().await;
     assert!(runtime.scheduler.focused_keys().is_empty(), "the queued question left with the wait");
     let receipt = runtime.fixture.journal.focused_receipt(&intent.episode_stage_key().unwrap()).await.unwrap().unwrap();
     assert_eq!(receipt.settlement, FocusedSettlement::Cancelled { reason: DiagnosticAnalysisIssue::NativeContextGone });
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
     assert!(!runtime.enroll().await);
-    assert_eq!(runtime.native_calls(), [2; 5], "two polls and no follow-up");
+    assert_eq!(runtime.native_calls(), [9; 5], "nine polls and no follow-up");
 }
 
 #[tokio::test]
 async fn a_follow_up_that_finds_no_gap_between_the_polls_says_so_from_the_second_poll_on() {
     let mut runtime = Runtime::initialize(Harness::new(1).await).await;
-    // The fixture has already polled its own wait once, so this is another one.
     let mut waiting = runtime.fixture.backend.activity.records.clone();
+    // The fixture has already polled its own wait once, so this is another one.
+    runtime.fifteen_quiet_minutes().await;
     let TelemetryRecord::Activity(request) = &mut waiting[0] else { panic!() };
     request.key.session.id = "200".into();
     for (crowded, reason) in [
@@ -506,7 +629,7 @@ async fn uncertain_result_retires_the_full_intent_but_keeps_a_compact_replay_rec
 
     let revisions = runtime.revisions(&captured.capture).await;
     assert_eq!(revisions.len(), 1);
-    assert_eq!(revisions[0].episode.lifecycle, DiagnosticLifecycle::Uncertain);
+    assert_eq!(revisions[0].episode.lifecycle, DiagnosticLifecycle::Active, "one request says nothing about the page");
     assert_eq!(revisions[0].episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(revisions[0].episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
     assert!(revisions[0].episode.recovery.is_none(), "an unverified request proves no recovery");
@@ -719,7 +842,9 @@ fn sibling_read(
             work,
             status,
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: None,
             diagnostic: None,
@@ -727,12 +852,16 @@ fn sibling_read(
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         },
         source: None,
         cost: Default::default(),
+        passed: vec![],
         outcome: Outcome::More,
         refused: None,
+        needs_recovery: false,
         changed: None,
+        doubt: None,
     };
     (job, result)
 }
@@ -748,6 +877,7 @@ async fn another_read_ends_a_route_only_when_it_went_another_way() {
     let counters = ScheduledCollection::Snapshot { dataset: SnapshotDataset::StatementCounters };
     let activity = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
     let failed = CollectionStatus::Incomplete(CollectionStop::SourceUnavailable);
+    let slow = CollectionStatus::Incomplete(CollectionStop::TimedOut);
     let mut wrong = Vec::new();
     for (collection, work) in [
         (&history, FleetWork::SkipCommitted),
@@ -758,14 +888,15 @@ async fn another_read_ends_a_route_only_when_it_went_another_way() {
         (&counters, FleetWork::Capture),
         (&activity, FleetWork::Capture),
     ] {
-        for status in [CollectionStatus::Complete, failed.clone()] {
+        for status in [CollectionStatus::Complete, failed.clone(), slow.clone()] {
             for (route, same_way) in [(Some(revision.as_str()), true), (None, true), (Some("different-route"), false)] {
                 runtime.investigations.bindings.observe(&target, &source, &revision).unwrap();
                 let (job, result) = sibling_read(&runtime, collection.clone(), work, status.clone());
                 let outbox = &mut runtime.fixture.outbox;
                 runtime.investigations.completed_baseline(&job, &result, route, outbox).await.unwrap();
-                // A poll without a usable answer says that nothing is known about the source any more.
-                let stays = same_way && !matches!(collection, ScheduledCollection::Activity { .. });
+                // A finished poll without a usable source, or one that found no server, leaves nothing to rely on.
+                let is_poll = matches!(collection, ScheduledCollection::Activity { .. });
+                let stays = same_way && (!is_poll || status == slow);
                 if runtime.investigations.bindings.get(&target).is_some() != stays {
                     wrong.push((collection.collection(), work, status.clone(), route.map(str::to_owned), stays));
                 }
@@ -773,4 +904,61 @@ async fn another_read_ends_a_route_only_when_it_went_another_way() {
         }
     }
     assert!(wrong.is_empty(), "the route has to stay where the last value is true: {wrong:#?}");
+}
+
+/// What the poll of the runtime's only target came to, when it didn't finish.
+async fn failed_poll(
+    runtime: &mut Runtime,
+    stopped: CollectionStop,
+    code: Option<ErrorCode>,
+    found: Option<CollectionDescription>,
+) {
+    let activity = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
+    let (job, mut result) = sibling_read(runtime, activity, FleetWork::Capture, CollectionStatus::Incomplete(stopped));
+    result.event.error_code = code;
+    result.source = found;
+    let outbox = &mut runtime.fixture.outbox;
+    runtime.investigations.completed_baseline(&job, &result, None, outbox).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_poll_ends_the_route_only_when_another_server_may_answer_now() {
+    use CollectionStop::*;
+    let mut runtime = Runtime::new().await;
+    let target = runtime.fixture.inventory.targets[0].id.clone();
+    let binding = runtime.investigations.bindings.get(&target).unwrap();
+    let (source, revision) = (binding.source.clone(), binding.revision.clone());
+    let mut restarted = source.clone();
+    let SourceObservation::Activity { snapshot, .. } = &mut restarted.observation else { panic!("an activity poll") };
+    snapshot.epoch = Some("another-start".into());
+    assert!(!restarted.diagnostic_scope().unwrap().same_scope(&source.diagnostic_scope().unwrap()));
+    for (stopped, code, found, stays) in [
+        (TimedOut, Some(ErrorCode::Timeout), None, true),
+        (RowLimit, None, Some(source.clone()), true),
+        (RowLimit, None, Some(restarted), false),
+        (Pressure, None, None, true),
+        (Cancelled, None, None, true),
+        (SourceUnavailable, Some(ErrorCode::PermissionDenied), None, true),
+        (SourceUnavailable, Some(ErrorCode::QueryFailed), None, true),
+        (SourceUnavailable, Some(ErrorCode::ConnectionFailed), None, false),
+        (SourceUnavailable, Some(ErrorCode::AuthFailed), None, false),
+        (SourceUnavailable, Some(ErrorCode::Unsupported), None, false),
+        (SourceUnavailable, None, None, false),
+        (SourceChanged, Some(ErrorCode::QueryFailed), None, false),
+    ] {
+        runtime.investigations.bindings.observe(&target, &source, &revision).unwrap();
+        failed_poll(&mut runtime, stopped, code, found.clone()).await;
+        let found = found.is_some();
+        assert_eq!(runtime.investigations.bindings.get(&target).is_some(), stays, "{stopped:?} {code:?} {found}");
+    }
+}
+
+#[tokio::test]
+async fn a_queued_question_is_still_answered_after_a_poll_that_ran_out_of_time() {
+    let mut runtime = Runtime::new().await;
+    assert!(runtime.enroll().await);
+    failed_poll(&mut runtime, CollectionStop::TimedOut, Some(ErrorCode::Timeout), None).await;
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    assert!(matches!(result.outcome, Outcome::FocusedComplete { .. }));
 }

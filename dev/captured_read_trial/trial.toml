@@ -206,32 +206,32 @@ pub(in crate::telemetry) async fn security_predicates(read: &CaptureRead) -> Vec
 
 [[step]]
 name = "binding"
-file = "crates/culprit-core/src/facts/mssql/security_predicate_capture.rs"
+file = "crates/engines/mssql/host/src/captures/security_predicate.rs"
 new = "binding.rs"
 
 [[step]]
 name = "binding-module"
-file = "crates/culprit-core/src/facts/mssql.rs"
-after = "mod selected_snapshot;"
-insert = "mod security_predicate_capture;"
+file = "crates/engines/mssql/host/src/captures.rs"
+after = "mod retained_history_source;"
+insert = "mod security_predicate;"
 
 [[step]]
 name = "workspace-arm"
-file = "crates/culprit-workspace/src/registry/mssql/declared.rs"
+file = "crates/engines/mssql/host/src/declared.rs"
 after = "            Reader::MissingIndexes => self.frozen_source::<MissingIndexesRequest>(read, request, approval),"
 insert = """
             Reader::SecurityPredicates => {
                 self.frozen_source::<culprit_mssql_provider::SecurityPredicatesRequest>(read, request, approval)
             }"""
 
-# Steps that only Workspace's tests ask for. Leaving one out isn't tried, because that takes all of them.
+# Steps that only the tests of the host package and of Workspace ask for. Leaving one out isn't tried, because that takes all of them.
 [[step]]
 name = "builtin-list"
-file = "crates/culprit-workspace/src/registry/mssql/builtin_safety.rs"
+file = "crates/engines/mssql/host/src/builtin_safety.rs"
 within = "pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &["
 after = '    "mssql.retained-plans",'
 insert = '    "mssql.security-predicates",'
-pinned = "Workspace's selected_registration_admits_only_declared_builtin_readers_and_rejects_forged_policies"
+pinned = "The host package's only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_headers_stay_unqualified"
 
 [[step]]
 name = "enrolled-list"
@@ -243,7 +243,7 @@ pinned = "Workspace's standard_builtin_mssql_enrollment_needs_no_operator_receip
 
 [[step]]
 name = "catalog-count"
-file = "crates/culprit-workspace/src/registry/mssql/recipes/tests.rs"
+file = "crates/engines/mssql/host/src/recipes/tests.rs"
 within = "fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits() {"
 after = "        .collect::<Vec<_>>();"
-pinned = "Workspace's durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits"
+pinned = "The host package's durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits"

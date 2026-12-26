@@ -71,7 +71,6 @@ pub mod presentation;
 mod private_fs;
 mod program;
 mod progress_presentation;
-pub mod provider;
 mod provider_observation;
 mod provider_registration;
 mod query_log;
@@ -118,7 +117,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::connection::ConnectionSpec;
-pub use provider::{
+pub use culprit_provider_contract::{
     Provider, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
 };
 pub use provider_observation::{
@@ -233,6 +232,8 @@ pub struct Workspace {
     dashboard_bindings: execution::dashboard_binding::DashboardBindings,
     source_gates: source_operation::SourceGates,
     #[cfg(feature = "collector")]
+    seen_logins: source_operation::SeenLogins,
+    #[cfg(feature = "collector")]
     qualification_bindings: Arc<qualification_bindings::QualificationBindings>,
 }
 
@@ -319,6 +320,8 @@ impl Workspace {
             dashboard_bindings: Default::default(),
             source_gates: Default::default(),
             #[cfg(feature = "collector")]
+            seen_logins: Default::default(),
+            #[cfg(feature = "collector")]
             qualification_bindings: Default::default(),
         }
     }
@@ -345,6 +348,8 @@ impl Workspace {
             provider_pool: &self.provider_pool,
             ssh: &self.ssh,
             source_gates: &self.source_gates,
+            #[cfg(feature = "collector")]
+            seen_logins: &self.seen_logins,
             pending_imports: &self.pending_imports,
             pending_discoveries: &self.pending_discoveries,
             #[cfg(feature = "collector")]
@@ -424,12 +429,20 @@ impl Workspace {
         connection: &str,
         provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
     ) -> Result<Workspace> {
+        self.bind_connection_tokens(connection, provider)?;
+        Ok(self)
+    }
+    fn bind_connection_tokens(
+        &mut self,
+        connection: &str,
+        provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
+    ) -> Result<()> {
         if self.connection_tokens.contains_key(connection) {
             return Err(Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")));
         }
         let registered = RegisteredTokenProvider::new(provider)?;
         self.connection_tokens.insert(connection.into(), registered);
-        Ok(self)
+        Ok(())
     }
     #[cfg(feature = "collector")]
     fn tokens_for(&self, connection: &str) -> Option<&RegisteredTokenProvider> {
@@ -525,7 +538,7 @@ impl Workspace {
         let route = connection.route()?;
         let directory = self.paths.reports_dir(&route.stored.id);
         connections.require_current_route(&route)?;
-        let Some(summary) = self::reports::latest_summary(&directory, None) else {
+        let Some(summary) = self::reports::latest_summary(&directory, None)? else {
             connections.require_current_route(&route)?;
             return Ok(None);
         };

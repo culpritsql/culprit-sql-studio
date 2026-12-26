@@ -131,7 +131,7 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
         .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert!(workspace.reports().history("local-evidence").unwrap().is_empty());
+        assert!(workspace.reports().history("local-evidence").unwrap().reports.is_empty());
     }
 }
 

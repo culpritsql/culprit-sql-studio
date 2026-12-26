@@ -154,10 +154,10 @@ async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report
 async fn an_operational_capture_without_clerk_coverage_is_not_a_successful_empty_clerk_report() {
     let (mut source, mut records) =
         crate::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(MemoryClerkCase::Exact);
-    records.retain(|record| matches!(record, TelemetryRecord::Operational(row) if row.source != culprit_core::source_id::MEMORY_CLERKS));
+    records.retain(|record| matches!(record, TelemetryRecord::Operational(row) if row.source != culprit_mssql::read_sources::resources::MEMORY_CLERKS.id));
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else { panic!() };
     snapshot.records = records.len() as u32;
-    snapshot.sources.retain(|coverage| coverage.source != culprit_core::source_id::MEMORY_CLERKS);
+    snapshot.sources.retain(|coverage| coverage.source != culprit_mssql::read_sources::resources::MEMORY_CLERKS.id);
     let fixture = Fixture::new(source, records).await;
     let opened = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

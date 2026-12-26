@@ -39,6 +39,11 @@ pub fn unavailable_waits_window() -> NativeRow {
     replace(&window_row(), &[("wait_stats_capture_mode_desc", Val::Null)])
 }
 
+/// How long Query Store's intervals are.
+pub fn interval_row(minutes: i64) -> NativeRow {
+    NativeRow::of(&[("minutes", Val::Int(minutes))])
+}
+
 pub fn runtime_replies(summary: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![
         Ok(vec![NativeRow::of(&[
@@ -98,7 +103,7 @@ pub fn complete_replies(
         replies.extend([Ok(vec![length_row(&plan)]), Ok(vec![plan])]);
     }
     replies.extend([
-        Ok(vec![]), // Timeline interval layout.
+        Ok(vec![interval_row(60)]),
         Ok(vec![]), // No timeline population.
         Ok(vec![unavailable_waits_window()]),
     ]);

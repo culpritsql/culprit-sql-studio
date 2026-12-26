@@ -1,4 +1,5 @@
 use super::fixture;
+use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, DiagnosticFocus, DiagnosticFocusPlan,
@@ -51,6 +52,7 @@ impl Scenario {
                 scope: culprit_model::MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: 1,
+                counted: Default::default(),
                 observations: 1,
                 coverage: StateSourceCoverage::collected(focus.participant.source, 1),
             }),
@@ -153,7 +155,9 @@ impl Scenario {
 fn explicit_task_question_uses_both_original_receipts_without_creating_a_coordinator_wait_or_incident() {
     let scenario = Scenario::new();
     let DiagnosticFocusPlan::Ready(question) = scenario.plan(true).unwrap() else { panic!("qualified original task") };
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) = &*question else {
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus })) =
+        &*question
+    else {
         panic!("native task question")
     };
     assert_eq!(focus.participant.parent, scenario.refs[0]);
@@ -172,7 +176,9 @@ fn holder_session_authority_is_checked_against_every_original_mars_peer() {
     for lifecycle in [SessionLifecycle::Unknown, SessionLifecycle::Connecting, SessionLifecycle::PoolResetPrelogin] {
         let mut scenario = Scenario::new();
         let DiagnosticFocusPlan::Ready(question) = scenario.plan(true).unwrap() else { panic!("original holder") };
-        let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { mut focus }) = *question
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
+            mut focus,
+        })) = *question
         else {
             panic!("holder question")
         };
@@ -212,7 +218,7 @@ fn present_page_payload_digest_or_receipt_scope_mismatch_is_integrity_failure_ev
             "counter" => {
                 scenario.page.task_wait.as_mut().unwrap().wait_duration_ms = Some(culprit_model::Counter::new(1001))
             }
-            "payload" => scenario.page_ref.payload_sha256 = digest(b"not-the-original-page"),
+            "payload" => scenario.page_ref.payload_sha256 = digest(b"not-the-original-page").into(),
             "scope" => scenario.page_ref.source_scope_id = digest(b"another-scope"),
             _ => scenario.page_ref.row_ordinal = 1,
         }
@@ -400,8 +406,9 @@ fn a_paired_page_cannot_replace_its_original_with_an_identical_native_actor_from
     let roster = culprit_portable_roster::builtin_roster();
     let mut scenario = Scenario::new();
     let DiagnosticFocusPlan::Ready(original_question) = scenario.plan(true).unwrap() else { panic!() };
-    let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus: original_focus }) =
-        *original_question
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
+        focus: original_focus,
+    })) = *original_question
     else {
         panic!()
     };

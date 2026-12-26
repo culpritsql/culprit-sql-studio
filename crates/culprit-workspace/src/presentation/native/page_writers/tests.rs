@@ -214,6 +214,7 @@ fn sql_and_database_labels_are_escaped_bounded_excerpts_without_changing_the_rep
         text: sql.clone(),
         redaction_version: REDACTION_VERSION,
         recompile_on_execution: None,
+        cut_by_source: false,
     });
     report.entries[0].client = Some(ActivityClient {
         application: Some(format!("app\u{1b}[0m\n{}", "λ".repeat(512)).into()),

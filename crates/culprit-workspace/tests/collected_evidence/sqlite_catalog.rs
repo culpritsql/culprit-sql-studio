@@ -133,7 +133,7 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
     assert_eq!(key.delete_rule.as_deref(), Some("CASCADE"));
     let object =
         CatalogObjectRef::ForeignKey { schema: key.schema.clone(), table: key.table.clone(), name: key.name.clone() };
-    let provenance = report.provenance.references(&companions, &[object]).unwrap();
+    let (provenance, None) = report.provenance.references(&companions, &[object]).unwrap().finish() else { panic!() };
     let [receipt] = provenance.as_slice() else { panic!("one explicit foreign key row") };
     assert!(receipt.belongs_to(companions[3].original()));
     assert_eq!(receipt.stream, TelemetryStream::ObjectDefinitions);

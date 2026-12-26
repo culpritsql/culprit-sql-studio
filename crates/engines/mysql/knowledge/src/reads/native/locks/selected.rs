@@ -1,11 +1,10 @@
 //! One selected projection over the existing lock layouts/decoder. No sys TEMPTABLE or formatted-query work.
 pub use crate::lock_capture::{
-    METADATA_INSTRUMENT_SQL, SelectedLockEdge as Edge, SelectedLockFamily as Family, decode_instrument_enabled,
-    decode_selected_edge, selected_lock_query,
+    InFront, METADATA_INSTRUMENT_SQL, RowLockList, SelectedLockEdge as Edge, SelectedLockFamily as Family,
+    decode_instrument_enabled, decode_selected_edge, selected_lock_query, settled,
 };
 use crate::reads::session::Value;
 use crate::{
-    reads::Flavor,
     reads::native::{self, metadata::Metadata},
     reads::session::QueryRead,
 };
@@ -21,20 +20,32 @@ pub async fn instrumented<R: QueryRead>(reader: &mut R) -> Result<bool> {
     decode_instrument_enabled(&row)
 }
 
-pub async fn read<R: QueryRead>(
+/// Who has the row for which this session waits.
+pub async fn rows<R: QueryRead>(
+    reader: &mut R,
+    meta: &Metadata,
+    (waiter, thread): (u64, u64),
+    limit: usize,
+) -> Result<Edges> {
+    let list = RowLockList::of(meta.connection.flavor, &meta.connection.version);
+    read(reader, meta, Family::Data, &[list.waiter(waiter, thread)], limit).await
+}
+
+/// Who is in front of these threads that wait for a table.
+pub async fn tables<R: QueryRead>(reader: &mut R, meta: &Metadata, threads: &[u64], limit: usize) -> Result<Edges> {
+    read(reader, meta, Family::Metadata { waiters: threads.len() }, threads, limit).await
+}
+
+async fn read<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     family: Family,
-    waiter: u64,
-    waiter_thread: u64,
+    selectors: &[u64],
     limit: usize,
 ) -> Result<Edges> {
-    let sql = selected_lock_query(meta.connection.flavor, &meta.connection.version, family, limit + 1)?;
-    let selector = match family {
-        Family::Data if meta.connection.flavor == Flavor::Mariadb => waiter,
-        Family::Data | Family::Metadata => waiter_thread,
-    };
-    let rows = reader.read(&sql, vec![Value::UInt(selector)], limit + 1).await?;
+    let (flavor, version) = (meta.connection.flavor, &meta.connection.version);
+    let sql = selected_lock_query(flavor, version, family, limit + 1)?;
+    let rows = reader.read(&sql, selectors.iter().copied().map(Value::UInt).collect(), limit + 1).await?;
     if rows.len() > limit + 1 {
         return Err(native::invalid());
     }
@@ -42,7 +53,7 @@ pub async fn read<R: QueryRead>(
     let edges = rows
         .iter()
         .take(limit)
-        .map(|row| decode_selected_edge(row, meta.connection.flavor, family))
+        .map(|row| decode_selected_edge(row, flavor, version, family))
         .collect::<Result<Vec<_>>>()?;
     Ok(Edges { edges, limited })
 }

@@ -7,6 +7,7 @@ use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPl
 
 use super::*;
 use crate::capture_fixtures::{
+    failing_hours::failing_statement,
     object_definitions::{
         parameters::{ParameterEvidenceCase, parameter_evidence},
         tvp_loops::TvpLoopCase,
@@ -206,7 +207,7 @@ fn build_scalar_retained(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
                     ),
                     source_utf16_bytes: Some(Counter::new(sql.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(sql.as_bytes())),
+                    native_sha256: Some(digest(sql.as_bytes()).into()),
                 },
                 module_parameters: None,
                 current_type_schema: None,
@@ -221,7 +222,7 @@ fn build_scalar_retained(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
                     source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(xml.as_bytes())),
+                    native_sha256: Some(digest(xml.as_bytes()).into()),
                 },
             };
             def.parameter_context_proof = Some(bind_retained_parameter_context(source, &def, param_ctx).unwrap());
@@ -257,7 +258,7 @@ fn build_scalar_retained(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
                     ),
                     source_utf16_bytes: Some(Counter::new(sql.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(sql.as_bytes())),
+                    native_sha256: Some(digest(sql.as_bytes()).into()),
                 },
                 module_parameters: None,
                 current_type_schema: None,
@@ -272,7 +273,7 @@ fn build_scalar_retained(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
                     source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(xml.as_bytes())),
+                    native_sha256: Some(digest(xml.as_bytes()).into()),
                 },
             };
             def.parameter_context_proof = Some(bind_retained_parameter_context(source, &def, param_ctx).unwrap());
@@ -446,6 +447,9 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         input: basis.capture_ref(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -455,7 +459,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: basis.capture_ref(),
             step_id: digest(format!("scalar-parameter-step-{seq_base}").as_bytes()),
@@ -491,14 +495,9 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
     let lookup_out = synthesize_scalar_episode(ScalarCase::CachedLookup, 8_850_000).await;
     lookup_out.validate().unwrap();
     let [incident] = lookup_out.incidents.as_slice() else { panic!() };
-    assert_eq!(incident.affected_queries.len(), 1);
-    assert!(incident.culprit_queries.is_empty(), "retained scalar reuse never becomes an exclusive culprit");
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert!(matches!(&incident.affected_queries[0].identity, Some(DerivedQueryIdentity::Activity { .. })));
-    let [candidate] = incident.candidate_queries.as_slice() else { panic!() };
-    assert!(matches!(&candidate.identity, Some(DerivedQueryIdentity::CachedStatement(_))));
-    assert!(candidate.causal_role.is_none());
-    let mech = incident.mechanism.as_deref().expect("parameterized lookup mechanism");
+    assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);
+    its_own_plan_is_a_candidate(incident);
+    let mech = incident.claimed();
     assert!(mech.contains(&t!("insight.parameter_lookup.limit")));
     assert!(!incident.developer_action.contains(&t!("insight.parameter_lookup.verify")));
     assert!(incident.verification.contains(&t!("insight.parameter_lookup.verify")));
@@ -511,10 +510,9 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
     let scan_out = synthesize_scalar_episode(ScalarCase::SelectiveScan, 8_850_010).await;
     scan_out.validate().unwrap();
     let [scan_inc] = scan_out.incidents.as_slice() else { panic!() };
-    assert!(scan_inc.culprit_queries.is_empty());
-    assert_eq!(scan_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(scan_inc.candidate_queries.len(), 1);
-    assert!(scan_inc.mechanism.as_deref().unwrap().contains("Clustered Index Scan"));
+    assert_eq!(scan_inc.case.status, DerivedAttributionStatus::CandidatesOnly);
+    its_own_plan_is_a_candidate(scan_inc);
+    assert!(scan_inc.claimed().contains("Clustered Index Scan"));
     assert!(scan_inc.developer_action.contains(&t!("insight.parameter_context.fix")));
     assert!(!scan_inc.developer_action.contains("INCLUDE"), "large-to-small scan never invents a lookup INCLUDE fix");
     assert!(!serde_json::to_string(&scan_out).unwrap().contains("scan-canary-7711"));
@@ -523,7 +521,7 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
         synthesize_scalar_episode(ScalarCase::Evidence(ParameterEvidenceCase::AccessMismatch), 8_850_020).await;
     seek_out.validate().unwrap();
     let [seek_inc] = seek_out.incidents.as_slice() else { panic!() };
-    assert_eq!(seek_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
+    assert_eq!(seek_inc.case.status, DerivedAttributionStatus::CandidatesOnly);
     assert!(seek_inc.developer_action.contains(&t!("insight.parameter_context.access_fix")));
 }
 
@@ -544,9 +542,8 @@ async fn healthy_psp_variants_covering_access_and_equal_integers_never_manufactu
         let out = synthesize_scalar_episode(case, 8_850_100 + idx as u64 * 10).await;
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty(), "{case:?}");
-        assert!(incident.candidate_queries.is_empty(), "healthy/equal/unqualified {case:?} adds no candidate");
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        assert!(incident.others().is_empty(), "healthy/equal/unqualified {case:?} adds no candidate");
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
     }
 
     // Healthy PSP child variants without a dispatcher runtime row and converged plans emit zero parameter findings in Gold.
@@ -644,7 +641,7 @@ async fn a_reopened_compilation_response_proves_its_own_counters_selection_and_c
             .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
     };
 
-    assert!(replay(observed.clone()).unwrap().mechanism.is_some());
+    assert!(!replay(observed.clone()).unwrap().explanation.claims.is_empty());
     let mut altered = observed.clone();
     let QueryCompilationSelection::Observed { counters, .. } = &mut altered.selection else { panic!() };
     counters.compilations = Counter::new(counters.compilations.get() * 10);
@@ -676,8 +673,8 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         let out = synthesize_scalar_episode(case, 8_850_400 + idx as u64 * 10).await;
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.affected_queries.len(), 1, "resolved/transient incident preserves original victim");
-        assert!(incident.candidate_queries.is_empty() && incident.culprit_queries.is_empty());
+        assert!(incident.only(Role::Affected).sql().is_some(), "resolved/transient incident preserves original victim");
+        assert!(incident.others().is_empty());
         assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_reason));
     }
 
@@ -707,22 +704,13 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         .await;
         let full_history = history_warehouse.read(QUERY_FAMILIES).await;
         drop(history_cap);
-        let runtime_pos = full_history
-            .records()
-            .iter()
-            .position(|r| DiagnosticOriginalCondition::from_record(full_history.source(), &r.row().record).is_some())
-            .unwrap();
-        let basis = reference(&full_history, runtime_pos);
-        let update = observe_diagnostic_original(
-            full_history.source(),
-            &basis.capture_ref(),
-            &[DiagnosticOriginalRow { reference: &basis, record: &full_history.records()[runtime_pos].row().record }],
-            None,
-            &[],
-            "2020-01-01T12:00:01.000000000Z",
-        )
-        .unwrap();
-        let episode = update.checkpoint.episodes[0].finish_original_observation_planning().unwrap();
+        let runtime_pos =
+            full_history.records().iter().position(|row| row.row().record == orig.original.record).unwrap();
+        let references = (0..full_history.records().len()).map(|at| reference(&full_history, at)).collect::<Vec<_>>();
+        let basis = &references[runtime_pos];
+        let rows = full_history.records().iter().zip(&references);
+        let rows = rows.map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.row().record });
+        let episode = failing_statement(full_history.source(), &rows.collect::<Vec<_>>());
         let focus =
             episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().unwrap();
         let execution = SourceReadExecutionScope::from_context(
@@ -773,6 +761,9 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             input: basis.capture_ref(),
             part: 0,
             parts: 1,
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },
         };
         checkpoint.id = checkpoint.expected_id().unwrap();
@@ -782,7 +773,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             source: DIAGNOSTICS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-                refusal: None,
+                refusals: Default::default(),
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 parent: basis.capture_ref(),
                 step_id: digest(format!("compilation-followup-step-{seq}").as_bytes()),
@@ -813,14 +804,14 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             policy(false).synthesize_captures(&diag_cap, &[&full_history, &comp_cap], RECORDED_AT, &display()).unwrap();
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty(), "{case:?}");
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert!(incident.others().is_empty(), "{case:?}");
         assert!(incident.original_interval.is_some());
         if matches!(case, QueryCompilationFollowupCase::Exact | QueryCompilationFollowupCase::Partial) {
-            assert!(incident.mechanism.is_some(), "{case:?}");
+            assert!(!incident.claimed().is_empty(), "{case:?}");
             assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.compilation.limit.lifetime")));
         } else {
-            assert!(incident.mechanism.is_none(), "changed/missing/unavailable {case:?} attaches no foreign entry");
+            assert!(incident.claimed().is_empty(), "changed/missing/unavailable {case:?} attaches no foreign entry");
         }
     }
 }

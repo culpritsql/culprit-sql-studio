@@ -107,10 +107,10 @@ export function Indexes({ report, table, indexes }: { report: Report; table: Tab
                           title={
                             planned === 0
                               ? t("ui.indexes.no_plans_title")
-                              : t("ui.indexes.unused_title", { n: planned, count: String(planned) })
+                              : t(i.reads == null ? "ui.indexes.unused_unmeasured_title" : "ui.indexes.unused_title", { n: planned, count: String(planned) })
                           }
                         >
-                          {planned === 0 ? t("ui.indexes.no_plans") : (i.reads ?? 0) > 0 ? t("ui.indexes.lighter_queries") : t("ui.indexes.no_query")}
+                          {planned === 0 ? t("ui.indexes.no_plans") : i.reads == null ? t("ui.indexes.unmeasured") : i.reads > 0 ? t("ui.indexes.lighter_queries") : t("ui.indexes.no_query")}
                         </span>
                       )}
                     </td>

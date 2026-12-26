@@ -1,14 +1,21 @@
 //! Bind the concrete native signal and source-read answers to the shared history view.
 use crate::telemetry::{
-    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal,
-    SourceReadStageState,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalCondition,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, SourceReadStageState, shared_answer,
 };
-use culprit_checks::views::incident_history::{Guidance, NativeLinks, ReportedEpisode};
+use culprit_check_kit::{
+    own_signals::{OwnSignal, SignalName},
+    replication::OwnGauge,
+};
+use culprit_checks::{
+    views::incident_history::{Guidance, NativeLinks, ReportedEpisode, shortened_list},
+    work_share::incident,
+};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle};
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, diagnostic_revision::Recurrence};
 mod mssql;
 
 impl ReportedEpisode for DiagnosticEpisode {
@@ -33,6 +40,17 @@ impl ReportedEpisode for DiagnosticEpisode {
         }
     }
 
+    fn missing_right(intent: &DiagnosticInvestigationIntent) -> Option<Message> {
+        match &intent.focus {
+            DiagnosticFocus::SourceRead { .. } => None,
+            question => question.missing_right(),
+        }
+    }
+
+    fn finding(intent: &DiagnosticInvestigationIntent, found: Option<u32>) -> Option<Message> {
+        intent.focus.finding(found)
+    }
+
     fn native_guidance(&self) -> Guidance {
         let verdict =
             self.report.as_ref().and_then(DiagnosticReport::original_verdict).and_then(|v| v.detail(&self.signal));
@@ -48,14 +66,39 @@ impl ReportedEpisode for DiagnosticEpisode {
             } else {
                 verdict.and_then(|v| v.investigation).unwrap_or_else(|| native.guidance())
             })
+        } else if let Some(opened) = self.signal.heavy_statement() {
+            if self.lifecycle == DiagnosticLifecycle::Resolved {
+                Some(incident::verification())
+            } else {
+                self.answered_next_step().or_else(|| incident::next_step(opened))
+            }
         } else {
-            self.source_reads.iter().find_map(|stage| match &stage.state {
-                SourceReadStageState::Answered { answer } => answer.history_next_step(),
-                _ => None,
-            })
+            self.answered_next_step()
         };
         let mut guidance =
             Guidance { condition, next_step, signal_reasons: self.signal.recorded_details(), read_reasons: Vec::new() };
+        if let Some(task) = self.signal.task_point() {
+            guidance.signal_reasons.extend(task.missing_right(self.issue.as_ref()));
+        }
+        if let Some(DiagnosticReport::OriginalObservation { peers, left_out: more @ 1.., .. }) = &self.report {
+            guidance.signal_reasons.push(shortened_list(1 + peers.len(), *more));
+        }
+        guidance.signal_reasons.extend(incident::whole_hour(&self.whole_hour));
+        if let Some(Recurrence::Statement(returned)) = &self.recurrence {
+            guidance.signal_reasons.extend(incident::came_back(returned));
+        }
+        guidance.signal_reasons.extend(self.normal_by_now());
+        guidance.signal_reasons.extend(self.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in));
+        match &self.recovery {
+            Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) => {
+                let over = self.signal.heavy_statement().map(|opened| incident::over(opened, since, until));
+                guidance.signal_reasons.extend(over);
+            }
+            Some(DiagnosticRecoveryProof::HistoryReplaced { at, .. }) => {
+                guidance.signal_reasons.push(incident::replaced(at));
+            }
+            _ => {}
+        }
         if let Some(trigger) = self.signal.replication_pressure() {
             guidance.signal_reasons.push(message!("incident.trend.sustained"));
             if let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, point, .. }) = &self.recovery {
@@ -75,9 +118,10 @@ impl ReportedEpisode for DiagnosticEpisode {
                 continue;
             }
             let mut details: Vec<_> = stage.focus.question.recorded_prompt().into_iter().collect();
-            stage.focus.question.append_history_prerequisite(&stage.focus.prerequisite, &mut details);
+            details.extend(stage.focus.prerequisite.history());
             if let SourceReadStageState::Answered { answer } = &stage.state {
-                answer.append_history(&mut details);
+                details.extend(shared_answer(stage));
+                details.extend(answer.history());
             }
             if stage.state.lacks_permission() {
                 details.extend(stage.focus.question.missing_right());
@@ -85,6 +129,16 @@ impl ReportedEpisode for DiagnosticEpisode {
             guidance.record_stage(&stage.state, details);
         }
         guidance
+    }
+}
+
+impl DiagnosticEpisode {
+    /// What the answer of one of its questions says to do.
+    fn answered_next_step(&self) -> Option<Message> {
+        self.source_reads.iter().find_map(|stage| match &stage.state {
+            SourceReadStageState::Answered { answer } => answer.history_next_step(),
+            _ => None,
+        })
     }
 }
 
@@ -96,12 +150,12 @@ fn question_label(signal: &DiagnosticSignal) -> Message {
         DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. } => "blocked",
         DiagnosticSignal::Activity { condition: ActivityCondition::IdleBlocker, .. } => "idle-blocker",
         DiagnosticSignal::LockWait { .. } => "lock",
-        DiagnosticSignal::ClientResultOutput { .. } => return message!("view.output_grant_retention.title"),
-        DiagnosticSignal::Mssql(signal) => match signal.history_question() {
-            Ok(label) => return label,
-            Err(kind) => kind,
+        // The poll says nothing about memory, and only one of the engines measures it afterwards.
+        DiagnosticSignal::ClientResultOutput { .. } => "client-output",
+        DiagnosticSignal::Engine(signal) => match signal.name() {
+            SignalName::Own(name) => return name,
+            SignalName::Kind(kind) => kind,
         },
-        DiagnosticSignal::Postgres(signal) => return signal.history_question(),
     };
     message!("view.incident_history.condition", kind = MessageValue::keyword(kind))
 }

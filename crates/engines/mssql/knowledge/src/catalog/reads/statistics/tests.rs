@@ -1,7 +1,7 @@
 use super::fixture::row;
 use super::*;
 use crate::catalog::statistics::MssqlStatisticsSnapshot;
-use crate::row::{NativeRow, Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use culprit_model::Counter;
@@ -52,6 +52,15 @@ fn absent_or_invalid_properties_do_not_become_zero_or_an_epoch() {
     ] {
         assert!(MssqlStatisticsSnapshot::decode(&replace(&row(), &[change])).is_err());
     }
+}
+#[tokio::test]
+async fn a_count_that_can_not_be_right_is_missing_from_its_own_statistics() {
+    let sent = replace(&row(), &[("modification_counter", Val::Int(-1)), ("steps", Val::Int(i64::MAX))]);
+    let read = application(&mut FakeRead::new(vec![Ok(vec![sent, row()])])).await.unwrap();
+    let shown = read.statistics.iter().map(|one| (one.rows.is_some(), one.modifications.is_some()));
+    assert_eq!(shown.collect::<Vec<_>>(), [(true, false), (true, true)]);
+    assert_eq!(read.unread_counts, [lacks("steps", 1), lacks("modification_counter", 1)]);
+    assert!(read.properties_complete);
 }
 #[tokio::test]
 async fn oversized_and_failed_native_reads_never_fall_back_or_claim_complete_properties() {

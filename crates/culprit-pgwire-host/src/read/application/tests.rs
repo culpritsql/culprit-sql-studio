@@ -30,7 +30,7 @@ fn normal_setup_preserves_the_original_native_batch_and_independent_collector_se
         let scope = ApplicationReadScope::new();
         let reader = ReadSession::application(connector(), limits, scope.clone());
         assert_eq!(reader.setup_sql(), crate::connect::session_setup(limits));
-        assert_eq!(reader.deadline, scope.deadline);
+        assert_eq!(reader.deadline(), scope.deadline);
         assert!(reader.remaining().unwrap() <= limits.statement_timeout);
         assert_eq!(reader.budget.page_bytes as usize, culprit_model::limits::MAX_RESULT_BYTES);
         assert_eq!(reader.queries(), 0);
@@ -99,16 +99,16 @@ async fn an_exhausted_shared_allowance_cannot_be_borrowed_for_another_session_se
 fn optional_existing_readers_keep_their_tighter_budget_deadline_and_original_setup() {
     let budget = CollectionBudget { max_queries: 5, total_timeout_ms: 500, ..Default::default() };
     let original = ReadSession::new(connector(), budget.clone());
-    let deadline = original.deadline;
+    let deadline = original.deadline();
     let setup = original.setup_sql();
     let scoped = original.under_scope(ApplicationReadScope::new());
-    assert_eq!(scoped.deadline, deadline);
+    assert_eq!(scoped.deadline(), deadline);
     assert_eq!(scoped.budget, budget);
     assert_eq!(scoped.setup_sql(), setup);
     let parent = ApplicationReadScope::until(Instant::now() + Duration::from_millis(1));
     let expected = parent.deadline;
     let scoped = ReadSession::new(connector(), CollectionBudget::default()).under_scope(parent);
-    assert_eq!(scoped.deadline, expected);
+    assert_eq!(scoped.deadline(), expected);
 }
 
 #[tokio::test]

@@ -1,9 +1,6 @@
 use crate::analysis::views::jobs::executions::RecordedExecutions;
 use crate::analysis::views::jobs::outcome;
-use crate::{
-    JobEntry, JobEntryKind, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection, JobExecutionTime,
-    JobsReport, telemetry::MssqlAgentJobsSnapshot,
-};
+use crate::{JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, telemetry::MssqlAgentJobsSnapshot};
 use culprit_model::{Result, reports::jobs::MAX_JOB_EXECUTION_ENTRIES};
 use culprit_mssql::agent_jobs::{AgentObservation, AgentRowRef};
 pub(crate) mod agent;
@@ -20,20 +17,10 @@ impl crate::analysis::views::jobs::NativeSchedule for MssqlAgentJobsSnapshot {
             |binding| {
                 let Some(sample) = binding.row.agent_sample() else { return Ok(None) };
                 Ok(match sample.row {
-                    AgentRowRef::History(point) => Some(binding.attach(
-                        point.recorded_execution(),
-                        JobExecutionIdentity::MssqlAgentHistory,
-                        JobExecutionTime::MssqlLocal,
-                        JobExecutionDiagnostics::Mssql,
-                    )),
-                    AgentRowRef::Job(point) => point.active_execution(window.as_ref())?.map(|record| {
-                        binding.attach(
-                            record,
-                            JobExecutionIdentity::MssqlAgentActive,
-                            JobExecutionTime::MssqlAgentActive,
-                            |()| JobExecutionDiagnostics::Unavailable,
-                        )
-                    }),
+                    AgentRowRef::History(point) => Some(binding.attach(point.recorded_execution())),
+                    AgentRowRef::Job(point) => {
+                        point.active_execution(window.as_ref())?.map(|record| binding.attach(record))
+                    }
                     AgentRowRef::Context(_) | AgentRowRef::Step(_) => None,
                 })
             },

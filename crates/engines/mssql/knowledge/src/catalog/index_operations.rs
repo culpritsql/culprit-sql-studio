@@ -3,7 +3,9 @@ pub mod contention;
 pub mod summary;
 
 use super::valid_counter;
-use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, optional_integer, optional_text};
+use crate::row::{
+    NativeRow, RowError, invalid_data, optional_boolean, optional_count, optional_integer, optional_text,
+};
 use culprit_model::{Counter, Result, measurement::CounterUnit, plan::digest};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -130,19 +132,19 @@ impl MssqlIndexOperations {
     pub fn decode(
         row: &NativeRow,
         counters: impl IntoIterator<Item = (MssqlIndexCounter, &'static str)>,
-    ) -> Result<Self> {
+    ) -> Result<Self, RowError> {
         let counters = counters
             .into_iter()
             .map(|(kind, column)| Ok((kind, optional_count(row, column)?)))
-            .collect::<Result<_>>()?;
+            .collect::<Result<_, RowError>>()?;
         let default =
             optional_text(row, "leading_default")?.as_deref().and_then(super::defaults::mssql_default_generator);
         let value = Self {
             identity: MssqlIndexIdentity {
-                database_id: crate::row::narrow(integer(row, "database_id")?)?,
-                object_id: crate::row::narrow(integer(row, "object_id")?)?,
-                index_id: crate::row::narrow(integer(row, "index_id")?)?,
-                partition_number: crate::row::narrow(integer(row, "partition_number")?)?,
+                database_id: crate::row::code(row, "database_id")?,
+                object_id: crate::row::code(row, "object_id")?,
+                index_id: crate::row::code(row, "index_id")?,
+                partition_number: crate::row::code(row, "partition_number")?,
                 hobt_id: optional_integer(row, "hobt_id")?.map(|value| value.to_string()),
             },
             schema: optional_text(row, "schema_name")?,
@@ -157,7 +159,7 @@ impl MssqlIndexOperations {
             reset: culprit_model::ResetMarker::Unknown,
         };
         if !value.is_valid() {
-            return Err(invalid_data());
+            return Err(invalid_data().into());
         }
         Ok(value)
     }

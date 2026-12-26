@@ -1,0 +1,102 @@
+{
+  "kind": "source-read",
+  "focus": {
+    "basis": {
+      "capture": {
+        "observation_id": "query-history-compilation-basis",
+        "revision": {
+          "outbox_id": "query-history-compilation-outbox",
+          "owner_epoch": "1",
+          "sequence": "1"
+        }
+      },
+      "manifest_sha256": "a9dca280bedbcbf2d6aabcc18fd3e2a8867619be71822309a443a83be6a6bb5d",
+      "source_scope_id": "198ed435b9fa25c842a6aad6889590c272a8bfccf017181d988620a82d363675",
+      "stream": "query-runtime",
+      "native_key": {
+        "kind": "runtime",
+        "data": {
+          "id": "17",
+          "qualifiers": {
+            "execution_type": "4",
+            "plan_id": "4",
+            "replica_group_id": "1"
+          }
+        }
+      },
+      "batch_id": "aae500dcd62418a6ada844eb8fceb872e231942da66e04cfef3540f9e99a3b6a",
+      "record_id": "28d1c3cccf96a8702eb053638272ff6ef0fe014427d07e5e397ad823c9fb2a0b",
+      "payload_sha256": "c7cc8371dcbc00642dda653de995110dc285e1947a0f9d18a625dcdd90aa5e7e",
+      "representation_version": 8,
+      "row_ordinal": 0
+    },
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": "query-store-logical-database"
+      }
+    },
+    "question": {
+      "mssql": "compilation-history"
+    },
+    "prerequisite": {
+      "kind": "mssql",
+      "proof": {
+        "kind": "observed-query-history-failure",
+        "query": {
+          "query_id": "42",
+          "qualifiers": {
+            "context_settings_id": "5",
+            "initial_compile_at": "2020-01-01T05:00:00Z",
+            "object_id": "0",
+            "query_hash": "0123456789ABCDEF"
+          }
+        },
+        "query_ids": {
+          "kind": "in-target"
+        }
+      }
+    }
+  },
+  "execution": {
+    "kind": "local",
+    "scope": {
+      "target": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": "query-store-logical-database"
+      },
+      "partition": {
+        "kind": "instance-local",
+        "member": {
+          "engine": "mssql",
+          "kind": "instance",
+          "namespace": {
+            "id": "private-compute-namespace",
+            "qualifiers": {}
+          },
+          "native": {
+            "id": "private-compute-a",
+            "qualifiers": {}
+          }
+        },
+        "epoch": "start-a"
+      },
+      "database_writable": true
+    }
+  }
+}

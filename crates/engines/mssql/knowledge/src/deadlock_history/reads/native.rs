@@ -27,6 +27,18 @@ pub struct Event {
     pub graphs: Vec<Deadlock>,
 }
 
+/// What one read found, and which part of its window that covers.
+#[derive(Default)]
+pub struct Covered {
+    pub events: Vec<Event>,
+    /// The source has shown that events from before this instant are gone or unread.
+    pub retained_from: Option<String>,
+    /// The read stopped early and has only what happened before this instant.
+    pub read_until: Option<String>,
+    /// Where the next read goes on.
+    pub next: Option<String>,
+}
+
 #[derive(Debug)]
 pub struct ReadFailure {
     pub error: culprit_model::Error,

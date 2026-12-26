@@ -490,37 +490,14 @@
     "rows_returned": "512",
     "writes": "7"
   },
-  "workers_after": {
-    "limited": false,
-    "observed_at": "2026-11-22T20:45:37.678644800Z",
-    "tasks": [
-      {
-        "address": "0000000C00079848",
-        "execution_context_id": 0,
-        "parent_node_id": 0,
-        "request": {
-          "request": {
-            "generation": "2026-11-22T20:45:35.7200000",
-            "id": "0"
-          },
-          "session": {
-            "generation": "2026-11-22T20:45:35.6666667",
-            "id": "70"
-          },
-          "transaction": null
-        },
-        "request_id": 0,
-        "scheduler_id": 0,
-        "scheduler_work_queue_count": "0",
-        "session_id": 70,
-        "state": "SUSPENDED",
-        "wait": {
-          "blocking_execution_context_id": null,
-          "blocking_session_id": 72,
-          "blocking_task_address": null,
-          "elapsed_ms": "1951",
+  "workers": {
+    "after": {
+      "limited": false,
+      "observed_at": "2026-11-22T20:45:37.678644800Z",
+      "tasks": [
+        {
+          "address": "0000000C00079848",
           "execution_context_id": 0,
-          "native_type": "LCK_M_S",
           "parent_node_id": 0,
           "request": {
             "request": {
@@ -535,51 +512,51 @@
           },
           "request_id": 0,
           "scheduler_id": 0,
+          "scheduler_work_queue_count": "0",
           "session_id": 70,
-          "task_address": "0000000C00079848"
-        },
-        "worker": {
-          "address": "0000000C09AB8180",
-          "created_ms_ticks": "280228035",
-          "is_preemptive": false,
           "state": "SUSPENDED",
-          "task_address": "0000000C00079848",
-          "task_bound_ms_ticks": "280241394"
+          "wait": {
+            "blocking_execution_context_id": null,
+            "blocking_session_id": 72,
+            "blocking_task_address": null,
+            "elapsed_ms": "1951",
+            "execution_context_id": 0,
+            "native_type": "LCK_M_S",
+            "parent_node_id": 0,
+            "request": {
+              "request": {
+                "generation": "2026-11-22T20:45:35.7200000",
+                "id": "0"
+              },
+              "session": {
+                "generation": "2026-11-22T20:45:35.6666667",
+                "id": "70"
+              },
+              "transaction": null
+            },
+            "request_id": 0,
+            "scheduler_id": 0,
+            "session_id": 70,
+            "task_address": "0000000C00079848"
+          },
+          "worker": {
+            "address": "0000000C09AB8180",
+            "created_ms_ticks": "280228035",
+            "is_preemptive": false,
+            "state": "SUSPENDED",
+            "task_address": "0000000C00079848",
+            "task_bound_ms_ticks": "280241394"
+          }
         }
-      }
-    ]
-  },
-  "workers_before": {
-    "limited": false,
-    "observed_at": "2026-11-22T20:45:37.561036200Z",
-    "tasks": [
-      {
-        "address": "0000000C00079848",
-        "execution_context_id": 0,
-        "parent_node_id": 0,
-        "request": {
-          "request": {
-            "generation": "2026-11-22T20:45:35.7200000",
-            "id": "0"
-          },
-          "session": {
-            "generation": "2026-11-22T20:45:35.6666667",
-            "id": "70"
-          },
-          "transaction": null
-        },
-        "request_id": 0,
-        "scheduler_id": 0,
-        "scheduler_work_queue_count": "0",
-        "session_id": 70,
-        "state": "SUSPENDED",
-        "wait": {
-          "blocking_execution_context_id": null,
-          "blocking_session_id": 72,
-          "blocking_task_address": null,
-          "elapsed_ms": "1835",
+      ]
+    },
+    "before": {
+      "limited": false,
+      "observed_at": "2026-11-22T20:45:37.561036200Z",
+      "tasks": [
+        {
+          "address": "0000000C00079848",
           "execution_context_id": 0,
-          "native_type": "LCK_M_S",
           "parent_node_id": 0,
           "request": {
             "request": {
@@ -594,18 +571,44 @@
           },
           "request_id": 0,
           "scheduler_id": 0,
+          "scheduler_work_queue_count": "0",
           "session_id": 70,
-          "task_address": "0000000C00079848"
-        },
-        "worker": {
-          "address": "0000000C09AB8180",
-          "created_ms_ticks": "280228035",
-          "is_preemptive": false,
           "state": "SUSPENDED",
-          "task_address": "0000000C00079848",
-          "task_bound_ms_ticks": "280241394"
+          "wait": {
+            "blocking_execution_context_id": null,
+            "blocking_session_id": 72,
+            "blocking_task_address": null,
+            "elapsed_ms": "1835",
+            "execution_context_id": 0,
+            "native_type": "LCK_M_S",
+            "parent_node_id": 0,
+            "request": {
+              "request": {
+                "generation": "2026-11-22T20:45:35.7200000",
+                "id": "0"
+              },
+              "session": {
+                "generation": "2026-11-22T20:45:35.6666667",
+                "id": "70"
+              },
+              "transaction": null
+            },
+            "request_id": 0,
+            "scheduler_id": 0,
+            "session_id": 70,
+            "task_address": "0000000C00079848"
+          },
+          "worker": {
+            "address": "0000000C09AB8180",
+            "created_ms_ticks": "280228035",
+            "is_preemptive": false,
+            "state": "SUSPENDED",
+            "task_address": "0000000C00079848",
+            "task_bound_ms_ticks": "280241394"
+          }
         }
-      }
-    ]
+      ]
+    },
+    "state": "observed"
   }
 }

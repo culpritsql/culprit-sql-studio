@@ -1,11 +1,8 @@
-use super::{fixtures, shared_target};
-use crate::{
-    facts::mssql::bind_activity_point,
-    telemetry::{
-        ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, ActivityWaitFocus, CollectionDescription,
-        ExportedRecord, NativeDataset, PageWaitWriterFocus, PageWaitWriterObservation, SnapshotDataset,
-        SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    },
+use super::{bind_point, fixtures, shared_target};
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, ActivityWaitFocus, CollectionDescription,
+    ExportedRecord, NativeDataset, PageWaitWriterFocus, PageWaitWriterObservation, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage, identity::SessionLifecycle};
 use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageTargetScope};
@@ -24,7 +21,7 @@ pub(in crate::telemetry::mssql::page_waits) fn bind_participant(
         source: focus.source,
         epoch: focus.epoch,
         original_observed_at: focus.original_observed_at,
-        original: bind_activity_point(focus.original),
+        original: bind_point(focus.original),
         statement_identity: focus.statement_identity,
     }
 }
@@ -42,7 +39,7 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
         target: focus.target,
         candidates: focus.candidates,
     };
-    (focus, context, observation.map_requests(bind_activity_point))
+    (focus, context, observation.map_requests(bind_point))
 }
 
 #[test]
@@ -180,7 +177,7 @@ fn a_parallel_task_page_cannot_be_reconstructed_as_a_coordinator_writer_question
         execution_context_id: 3,
         task_address: "00000000ABCDEF01".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some(culprit_model::Counter::new(1)),
+        wait_duration_ms: Some(culprit_model::Counter::new(1_000)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,

@@ -1,4 +1,4 @@
-//! A wait can be over in seconds. Its follow-up has to start while the wait may still be there.
+//! A wait or a statement can be over in seconds. The follow-up has to start while it may still be there.
 use super::super::{
     current_request_work,
     support::{Backend, Harness},
@@ -10,6 +10,7 @@ use crate::collector::fleet::{
 use crate::collector::outbox::{Outbox, UnsettledCapture};
 use culprit_core::telemetry::*;
 use culprit_model::{ComponentVersion, Error, ErrorCode, Result};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, FleetCollectionEvent, SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -37,11 +38,17 @@ struct Busy<'a> {
 
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
+    fn saved_connection(&self, connection: &str) -> Result<Option<String>> {
+        self.source.saved_connection(connection)
+    }
     fn validate_target(&self, connection: &str) -> Result<()> {
         self.source.validate_target(connection)
     }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
         self.source.telemetry_recipes(connection)
+    }
+    fn asks(&self, connection: &str, trigger: Trigger, recipe: &str) -> Result<bool> {
+        self.source.asks(connection, trigger, recipe)
     }
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
         self.source.route_revision(connection)
@@ -75,11 +82,18 @@ impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
     async fn check_lost_read(&self, observation_id: &str) -> ReadEnd {
         self.source.check_lost_read(observation_id).await
     }
+    async fn end_lost_read(
+        &self,
+        observation_id: &str,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> bool {
+        self.source.end_lost_read(observation_id, sessions).await
+    }
     async fn discover(
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         self.source.discover(connection, request, admission).await
     }
@@ -89,7 +103,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let read = match (&request.selection, &admission.investigation) {
             (CollectionSelection::Activity { .. }, _) => Read::Poll,
@@ -194,15 +208,18 @@ fn times(reads: &[(Read, Duration)], wanted: Read) -> Vec<Duration> {
 }
 
 #[tokio::test]
-async fn a_page_wait_is_followed_up_before_the_next_poll_although_other_work_is_always_ready() {
-    let mut harness = Harness::new(1).await;
-    busy_minute(&mut harness.inventory);
-    let (reads, delays) = until_the_second_poll(&mut harness, true).await;
-    let (polls, follow_ups) = (times(&reads, Read::Poll), times(&reads, Read::FollowUp));
-    assert!(times(&reads, Read::Other).len() >= 5, "other work was ready all the time: {reads:?}");
-    assert!(polls[1] - polls[0] <= Duration::from_secs(62), "the next poll was on time: {reads:?}");
-    assert!(follow_ups.first().is_some_and(|first| *first < polls[1]), "{reads:?}");
-    assert_eq!(delays.len(), 1, "only the first question about a wait says how late it was");
+async fn a_new_incident_is_followed_up_before_the_next_poll_although_other_work_is_always_ready() {
+    for runs_long in [false, true] {
+        let mut harness = if runs_long { current_request_work::fixture().await } else { Harness::new(1).await };
+        assert_eq!(harness.runs_long(), runs_long, "a page wait, then a statement that runs for long");
+        busy_minute(&mut harness.inventory);
+        let (reads, delays) = until_the_second_poll(&mut harness, true).await;
+        let (polls, follow_ups) = (times(&reads, Read::Poll), times(&reads, Read::FollowUp));
+        assert!(times(&reads, Read::Other).len() >= 5, "other work was ready all the time: {reads:?}");
+        assert!(polls[1] - polls[0] <= Duration::from_secs(62), "the next poll was on time: {reads:?}");
+        assert!(follow_ups.first().is_some_and(|first| *first < polls[1]), "runs long: {runs_long}, {reads:?}");
+        assert_eq!(delays.len(), 1, "only the first question says how late it was, runs long: {runs_long}");
+    }
 }
 
 /// An Azure SQL Database and MySQL read their deadlocks as polls of the same target. Such a poll goes before a question.

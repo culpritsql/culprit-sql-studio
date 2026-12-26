@@ -250,6 +250,24 @@ fn one_servers_counts_say_only_that_nobody_read_an_index_there() {
     assert!(!Usage { scope: None, ..MONTH }.unread(&index, TAKEN_AT), "nobody knows whose reads were counted");
 }
 
+/// The counters of a server that restarts often never cover a week themselves.
+#[test]
+fn days_that_a_collector_added_up_count_instead_of_the_counters_and_the_age() {
+    let index = |days: f64| {
+        with("a", &["note"], |index| {
+            (index.reads, index.size_bytes, index.unread_days) = (Some(0.0), Some(1.0e6), Some(days));
+            index.created_at_latest = Some(TAKEN_AT.into());
+        })
+    };
+    let after_a_restart = Usage { watched_days: Some(0.5), ..MONTH_HERE };
+    assert!(after_a_restart.unread(&index(7.0), TAKEN_AT));
+    assert!(!after_a_restart.unread(&index(6.9), TAKEN_AT));
+    assert!(!MONTH_HERE.unread(&index(6.9), TAKEN_AT), "a long life of the counters is part of the days");
+    assert!(!Usage { scope: None, ..after_a_restart }.unread(&index(30.0), TAKEN_AT));
+    let read = IndexStat { reads: Some(1.0), ..index(30.0) };
+    assert!(!after_a_restart.unread(&read, TAKEN_AT));
+}
+
 /// Dropping both would leave the reads of the first without an index.
 #[test]
 fn an_unread_index_that_takes_over_anothers_reads_isnt_called_unused() {

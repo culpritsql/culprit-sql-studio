@@ -120,14 +120,14 @@ fn requested<D: EvidenceDomain>(
         },
     )?;
     let manifest = range.manifest();
-    let scope = D::captured_range(&manifest.source)?.scope_id;
+    let capture = DiagnosticCaptureRef {
+        capture: manifest.capture.clone(),
+        manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
+        source_scope_id: D::captured_range(&manifest.source)?.scope_id,
+    };
     let mut wanted = BTreeMap::new();
     for reference in references {
-        if !reference.is_valid()
-            || reference.capture != manifest.capture
-            || reference.manifest_sha256 != manifest.capture_manifest_sha256
-            || reference.source_scope_id != scope
-        {
+        if !reference.can_be_opened() || !reference.capture_ref().means(&capture) {
             return Err(locate_error!(invalid()));
         }
         let batch = manifest
@@ -139,18 +139,24 @@ fn requested<D: EvidenceDomain>(
             return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         let expected = batch.rows.get(reference.row_ordinal as usize).ok_or_else(|| locate_error!(invalid()))?;
+        // The reader can have the reference without its digests. The manifest has them, and the row is checked against it.
+        let original = DiagnosticEvidenceRef {
+            manifest_sha256: capture.manifest_sha256.clone(),
+            payload_sha256: expected.payload_digest.clone().into(),
+            ..reference.clone()
+        };
         if expected.record_id.as_deref() != Some(reference.record_id.as_str())
             || expected.native_key != reference.native_key
-            || expected.payload_digest != reference.payload_sha256
             || expected.key.representation_version != reference.representation_version
+            || !reference.means(&original)
         {
             return Err(locate_error!(invalid()));
         }
         let key = (reference.batch_id.clone(), reference.row_ordinal);
-        if wanted.get(&key).is_some_and(|previous| previous != reference) {
+        if wanted.get(&key).is_some_and(|previous| *previous != original) {
             return Err(locate_error!(invalid()));
         }
-        wanted.insert(key, reference.clone());
+        wanted.insert(key, original);
     }
     Ok(wanted)
 }

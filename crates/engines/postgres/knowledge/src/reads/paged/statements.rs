@@ -4,10 +4,11 @@ use crate::{
     family::catalog::statistics_visibility_sql,
     instance::{self, Metadata, MetadataCatalogs, StatementCatalog},
     memory::{self, Access},
-    reads::recipes::{Registration, Route, TESTED_MAJOR, statements::DATABASE_OID},
+    reads::recipes::{Registration, Route, statements::DATABASE_OID},
     replication::ReplayPauseAccess,
-    statements::guarded_catalog,
+    statements::{declared_condition, query, shipped_catalog, survey_sql},
 };
+use culprit_check_kit::statement_changes::listed_within;
 use culprit_model::{DatabaseIdentity, Result};
 
 /// What a page has to know about its server before it can read.
@@ -25,7 +26,7 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
     if names_instance(page, version) {
         statements.push(instance::instance_sql(version)?);
     }
-    let limit = read.limit.max_snapshot_rows as usize + 1;
+    let limit = super::row_limit(page, &read.limit) + 1;
     for (server, access) in servers(page, version) {
         let sql = rows::query(page, &server, &read.limit, access, &culprit_postgres_portable::PROFILE, limit)?;
         if !statements.contains(&sql) {
@@ -33,6 +34,18 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
         }
     }
     match page {
+        Recipe::Statements => {
+            let (listed, profile) = (listed_within(&read.limit), &culprit_postgres_portable::PROFILE);
+            statements.push(survey_sql(&metadata(version), listed, profile)?);
+            for (server, _) in servers(page, version) {
+                let chosen = declared_condition(&server)?;
+                let bytes = read.limit.max_sql_bytes as usize;
+                let sql = query(&server, false, Some(&chosen), listed as usize, bytes, profile)?;
+                if !statements.contains(&sql) {
+                    statements.push(sql);
+                }
+            }
+        }
         Recipe::InstanceOperational if memory::supported(version) => statements.push(memory::access_sql()),
         Recipe::Catalog(native::catalog::Kind::Statistics) => statements.push(statistics_visibility_sql()),
         _ => {}
@@ -40,18 +53,15 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
     Ok(statements)
 }
 
-/// The release that the safety policy covers also names its instance around the reads that a profile can admit.
+/// A release that the safety policy covers also names its instance around the reads that a profile can admit.
 fn names_instance(page: Recipe, version: u32) -> bool {
-    match page {
-        Recipe::Replication | Recipe::InstanceOperational => true,
-        Recipe::Settings | Recipe::Statements | Recipe::Definitions => version / 10_000 == TESTED_MAJOR,
-        _ => false,
-    }
+    matches!(page, Recipe::Replication | Recipe::InstanceOperational)
+        || super::measured_with(page)
+            .is_some_and(|page| Route::Snapshot(page).declared().approved.contains(&(version / 10_000)))
 }
 
-/// One server for each text that the page can take.
-fn servers(page: Recipe, version: u32) -> Vec<(Metadata, Access)> {
-    let server = Metadata {
+fn metadata(version: u32) -> Metadata {
+    Metadata {
         database: DatabaseIdentity::server(crate::ID, "database", "localhost", 5432, None),
         database_oid: DATABASE_OID,
         version,
@@ -62,22 +72,27 @@ fn servers(page: Recipe, version: u32) -> Vec<(Metadata, Access)> {
         counter_member_access: true,
         standby: false,
         replay_pause_access: ReplayPauseAccess { requested: true, state: true },
-        statements: Some(guarded_catalog()),
-    };
+        statements: Some(shipped_catalog(version)),
+    }
+}
+
+/// One server for each text that the page can take.
+fn servers(page: Recipe, version: u32) -> Vec<(Metadata, Access)> {
+    let server = metadata(version);
     let standby = Metadata { standby: true, ..server.clone() };
+    // An upgraded server can still have a version of the extension that doesn't tell of its resets.
+    let older = StatementCatalog { info: false, ..shipped_catalog(version) };
+    let older = Metadata { statements: Some(older), ..server.clone() };
     match page {
+        Recipe::Statements => vec![(server, Access::Unsupported), (older, Access::Unsupported)],
         Recipe::Operational => {
             let restricted = Metadata { counter_member_access: false, ..server.clone() };
             vec![(server, Access::Unsupported), (restricted, Access::Unsupported)]
         }
-        Recipe::InstanceOperational => {
-            let older = StatementCatalog { info: false, ..guarded_catalog() };
-            let older = Metadata { statements: Some(older), ..server.clone() };
-            [server, older]
-                .into_iter()
-                .flat_map(|server| [Access::Available, Access::Restricted].map(|access| (server.clone(), access)))
-                .collect()
-        }
+        Recipe::InstanceOperational => [server, older]
+            .into_iter()
+            .flat_map(|server| [Access::Available, Access::Restricted].map(|access| (server.clone(), access)))
+            .collect(),
         Recipe::Replication => ReplayPauseAccess::ALL
             .into_iter()
             .map(|replay_pause_access| Metadata { replay_pause_access, ..standby.clone() })

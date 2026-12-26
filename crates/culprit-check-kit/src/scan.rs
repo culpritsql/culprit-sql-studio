@@ -1,15 +1,27 @@
 use crate::{
-    CheckDecl, SharedCheck,
+    CheckDecl, SavedHours, SharedCheck,
+    captured::Captured,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
+    outlook::{EarlierLevels, SoonFull},
 };
 use culprit_model::finding::DashboardSignalSlot;
-use culprit_model::workload::QueryStat;
+use culprit_model::outlook::LimitReading;
+use culprit_model::wait_resources::RepeatedWait;
+use culprit_model::workload::{PlanVariant, QueryStat, sampled::SampledHour, share::ContendedTime};
 use culprit_model::{
     CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
-    OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SnapshotBase, UtcInstant, parse_utc_instant,
+    OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SharedResourceIdentity, SnapshotBase, UtcInstant,
+    parse_utc_instant,
 };
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
+
+/// How the plans of each query ran on the day up to a saved hour, by the ID of the query. A plan that another one replaced
+/// before that day has its runs too, from the last day that it ran.
+pub type PlansOfDay = BTreeMap<String, Vec<PlanVariant>>;
+
+/// For so many days after its last run, a replaced plan is in [`PlansOfDay`].
+pub const DAYS_WITH_A_REPLACED_PLAN: u16 = 10;
 
 /// Positive configuration cases selected by the owner from a qualified settings read.
 #[derive(Clone, Debug, PartialEq, EngineOwners)]
@@ -66,6 +78,8 @@ pub enum CaptureModeRemedy {
     AutomaticCapture,
     Disk,
     Wait,
+    /// Somebody set it, perhaps on purpose.
+    Resume,
 }
 
 #[derive(Clone, Debug, PartialEq, EngineOwners)]
@@ -115,6 +129,19 @@ pub struct Contributions {
     pub dashboard: Option<Contributed<Vec<DashboardSignal>>>,
     pub jobs: Option<JobsSection<JobEntryRow>>,
     pub sections: Vec<GenericSection>,
+    /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
+    pub whole_server: Option<SharedResourceIdentity>,
+    /// What a saved capture brought itself. `None` for a scan, which is about everything that it has.
+    pub captured: Option<Captured>,
+    /// How full the limits of this database were before. `None` where nobody keeps the hours.
+    pub earlier_levels: Option<EarlierLevels>,
+    /// What many sessions waited for at once, if this hour is the first to show it. `None` where nobody keeps the hours.
+    pub repeated_waits: Option<Vec<RepeatedWait>>,
+    /// The statements that were active for much longer than before, in an hour that has just ended. `None` where nobody
+    /// keeps the hours.
+    pub sampled_hours: Option<Vec<SampledHour>>,
+    /// `None` for a scan, whose own window is long enough, and where nobody keeps the hours.
+    pub plans_of_day: Option<PlansOfDay>,
 }
 
 impl Contributions {
@@ -123,7 +150,7 @@ impl Contributions {
             slot.value.iter().all(ConfigCase::is_valid) && ConfigCase::cases_are_ordered_and_consistent(&slot.value)
         }) && self.dashboard.as_ref().is_none_or(|slot| {
             slot.value.iter().flat_map(|signal| &signal.metrics).all(|metric| metric.value.is_finite())
-        })
+        }) && self.sampled_hours.iter().flatten().all(SampledHour::is_valid)
     }
 }
 
@@ -167,9 +194,64 @@ impl<'s> Scan<'s> {
         Ok(scan)
     }
 
-    /// Whether this scan's engine runs the check.
+    /// Whether this scan's engine runs the check, and the check may judge what the scan is about.
     pub fn runs(&self, declaration: &CheckDecl) -> bool {
-        declaration.applies(self.engine, self.opt_in_checks)
+        declaration.applies(self.engine, self.opt_in_checks) && self.is_for(declaration)
+    }
+
+    /// Whether the check may judge what the scan is about, on any engine.
+    pub fn is_for(&self, declaration: &CheckDecl) -> bool {
+        declaration.judges.covers(self.whole_server())
+            && declaration.needs_hours.is_none_or(|hours| self.has_hours(hours))
+            && self.contributions.captured.as_ref().is_none_or(|captured| captured.is_for(declaration.requires))
+    }
+
+    fn has_hours(&self, hours: SavedHours) -> bool {
+        match hours {
+            // Both come from the same comparison with the hours before.
+            SavedHours::ContendedTime | SavedHours::GrowingWork => self.contended().is_some(),
+            SavedHours::RepeatedWaits => self.contributions.repeated_waits.is_some(),
+            SavedHours::SampledHours => self.contributions.sampled_hours.is_some(),
+        }
+    }
+
+    /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
+    pub fn whole_server(&self) -> Option<&'s SharedResourceIdentity> {
+        self.contributions.whole_server.as_ref()
+    }
+
+    /// How long the statements of the last day waited for each other. `None` where nobody keeps the hours.
+    pub fn contended(&self) -> Option<&'s ContendedTime> {
+        self.base.fields().workload.as_ref()?.contributors.as_ref()?.contended.as_ref()
+    }
+
+    /// What many sessions waited for at once just now, and in how many hours before. Empty also where nobody keeps the
+    /// hours.
+    pub fn repeated_waits(&self) -> &'s [RepeatedWait] {
+        self.contributions.repeated_waits.as_deref().unwrap_or_default()
+    }
+
+    /// The statements that were active for much longer than before, as far as samples say.
+    pub fn sampled_hours(&self) -> &'s [SampledHour] {
+        self.contributions.sampled_hours.as_deref().unwrap_or_default()
+    }
+
+    pub fn is_of_a_saved_hour(&self) -> bool {
+        self.contributions.plans_of_day.is_some()
+    }
+
+    /// The plans to compare for this query: those of the day for a saved hour, and otherwise its own.
+    pub fn plans_to_compare(&self, query: &'s QueryStat) -> &'s [PlanVariant] {
+        self.contributions
+            .plans_of_day
+            .as_ref()
+            .and_then(|day| day.get(&query.id))
+            .map_or(query.workload_plans(), Vec::as_slice)
+    }
+
+    /// Whether this limit is reached soon. `None` also where nobody keeps the hours.
+    pub fn soon_full(&self, reading: &LimitReading) -> Option<SoonFull> {
+        self.contributions.earlier_levels.as_ref()?.soon_full(reading)
     }
 
     /// What this scan's engine answers about its own evidence, if it registered a policy.

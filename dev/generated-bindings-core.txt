@@ -31,7 +31,7 @@ DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts
 DiagnosticOriginalCondition.ts
 DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
-ElapsedTimeExplanation.ts EngineFact.ts
+ElapsedTimeExplanation.ts EngineCondition.ts EngineConditionSource.ts EngineDiagnosis.ts EngineFact.ts EngineFocus.ts EngineIncident.ts EngineReport.ts EngineReportKind.ts EngineRunDiagnostics.ts EngineRunTime.ts EngineSignal.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
@@ -45,7 +45,6 @@ JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LimitUse.ts
 LogRateGovernanceReason.ts
 MetadataQueueResource.ts
-MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts
@@ -58,8 +57,9 @@ ObjectDefinitionFact.ts
 Observation.ts ObservationBody.ts
 OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
+PageDamage.ts
 PlanHistory.ts PlanIndexUse.ts
-PopulationSnapshots.ts PostgresAnswer.ts
+PopulationSnapshots.ts
 PostgresCopyWorkObservation.ts
 Pressure.ts
 ProviderIncident.ts ProviderIncidentSource.ts
@@ -92,7 +92,7 @@ StatementEvidence.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StorageReading.ts
-Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
+Subject.ts SubjectKind.ts SuspectPage.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts
 TelemetryRange.ts TelemetryRecord.ts

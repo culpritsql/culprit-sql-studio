@@ -1,7 +1,6 @@
 use super::{CompilationPolicyCheck, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::compilation::{policy::tests::measured_recompile, tests::native};
-use crate::source_id;
 use crate::{QueryCosts, telemetry::*};
 use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
@@ -23,7 +22,7 @@ pub(crate) fn install(snapshot: &mut Snapshot) {
     database.incarnation = Some("synthetic-query-store-namespace".into());
     snapshot.identity = Some(database.clone());
     let mut row = measured_recompile();
-    row.source = source_id::QUERY_COMPILATION.into();
+    row.source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into();
     crate::facts::mssql::set_query_compilation(
         snapshot,
         Some(CompilationSnapshot {
@@ -42,7 +41,8 @@ pub(crate) fn install(snapshot: &mut Snapshot) {
     )
     .unwrap();
     snapshot.sources.push(SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::QUERY_COMPILATION).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -67,9 +67,11 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
     assert_eq!(finding.facts.workload_dependency, Some(WorkloadDependency::Independent));
     assert_eq!(
         finding.title,
-        t!("view.compilation.entry.recompile_title", statement = "SELECT id FROM dbo.orders WHERE customer_id = ? …")
+        t!(
+            "view.compilation.entry.recompile_title",
+            statement = "SELECT id FROM dbo.orders WHERE customer_id = ? OPTION (RECOMPILE)"
+        )
     );
-    assert!(!finding.title.contains("OPTION"));
     assert!(!finding.title.contains("91234"));
     assert!(finding.caveats.contains(&t!("view.compilation.limit.lifetime")));
     assert!(finding.caveats.contains(&t!("view.compilation.limit.admission")));
@@ -229,7 +231,15 @@ fn sharing_cannot_make_a_foreign_query_store_namespace_the_recorded_database() {
     let withheld = share(foreign);
     assert!(crate::facts::mssql::query_compilation(&withheld).is_none());
     assert!(withheld.sources.iter().any(|outcome| {
-        outcome.source == source_id::QUERY_COMPILATION && outcome.state == SourceState::Unavailable
+        outcome.source == culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id
+            && outcome.state == SourceState::Unavailable
     }));
-    assert_eq!(withheld.notes.iter().filter(|note| note.collector == source_id::QUERY_COMPILATION).count(), 1);
+    assert_eq!(
+        withheld
+            .notes
+            .iter()
+            .filter(|note| note.collector == culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id)
+            .count(),
+        1
+    );
 }

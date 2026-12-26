@@ -36,12 +36,15 @@ impl Run {
     fn hold(&self) -> &GroupWait {
         let last = self.notices.iter().rev().find_map(|notice| match notice {
             SourceNotice::Wait(wait) => Some(wait),
-            SourceNotice::Unreadable(_) | SourceNotice::Changed(_) | SourceNotice::Accepted(_) => None,
+            SourceNotice::Unreadable(_)
+            | SourceNotice::Unusable { .. }
+            | SourceNotice::Changed(_)
+            | SourceNotice::Accepted(_) => None,
         });
         last.expect("a group is held")
     }
     fn unreadable(&self) -> Option<&PathBuf> {
-        let WaitReason::MayStillRun { unreadable, .. } = &self.hold().reason;
+        let WaitReason::MayStillRun { unreadable, .. } = &self.hold().reason else { panic!("nothing was tried") };
         unreadable.as_ref()
     }
 }
@@ -172,7 +175,9 @@ async fn a_lost_read_without_a_record_holds_its_group_under_the_new_name_of_its_
         assert!(run.events.iter().all(|(connection, _)| connection == "other"), "{:?}", run.events);
         let hold = run.hold();
         assert_eq!((hold.group.as_str(), hold.connection.as_str()), ("first", "renamed"));
-        let WaitReason::MayStillRun { observation_id, unreadable, .. } = &hold.reason;
+        let WaitReason::MayStillRun { observation_id, unreadable, .. } = &hold.reason else {
+            panic!("nothing was tried")
+        };
         assert_eq!((observation_id, unreadable), (&observation, &None));
     }
     // The check wrote the record again, so the one command works.

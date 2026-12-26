@@ -1,39 +1,51 @@
 //! Controlled derived outputs consume the existing original revision corpus, not invented native observations.
 use super::{CollectionDescription, DiagnosticRevision, ExportedRecord, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::{
+    analyses_of_a_revision::{self, Case, Shown},
     diagnostics::{diagnostic_evidence, diagnostic_evidence_cases},
     fixture,
 };
 use culprit_core::{
-    ChangeEvent, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
+    ChangeEvent, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident,
     evidence::{EvidenceCapture, NativeRange},
     finding::Finding,
 };
 use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchivedRow};
-use culprit_model::ComponentVersion;
+use culprit_model::{ComponentVersion, UtcInstant, outlook::Outlook};
 use culprit_model::{
-    Severity,
+    Counter, DatabaseIdentity, NativeIdentity, Severity,
     analysis_provenance::AnalysisOrigin,
+    cause::{CauseId, CauseIdentity, CauseSubject, SubjectId},
     derived_diagnosis::{
         DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedGuidance, DerivedInputRole,
-        DerivedOutputCoverage, DerivedOutputGap,
+        DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap, DerivedParticipantRole, DerivedWaitBasis,
     },
     events::{EventKind, EventSource},
     finding::{Actionability, Category, Confidence, Impact, Subject, SubjectKind, VerificationBasis},
-};
-use culprit_model::{
-    derived_diagnosis::DerivedOutputCoverageSet,
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
+    wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind},
 };
 use culprit_protocol::{
-    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryStream,
-    collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+    ActivityWaitOwner, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    TelemetryStream, collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
 };
 use culprit_protocol::{
     IncidentDatabaseSelector,
-    derived_diagnosis::{DerivedCause, DerivedDiagnosisDescription, DerivedInputReference},
+    derived_diagnosis::{
+        CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
+        participants::{
+            DerivedActor, DerivedParticipant, DerivedParticipants, DerivedStatement, DerivedWaitBlocker,
+            DerivedWaitEdge, DerivedWaitResource, DerivedWhen,
+        },
+    },
 };
+
+const AT: &str = "2020-01-01T12:00:00Z";
+/// The row that the incident waits for. The database, the object and the table are names. The hash is made of the row's key.
+pub const LOCKED_ROW: &str = "KEY: 5:72057594043432960";
+pub const LOCKED_TABLE: &str = "dbo.orders";
+pub const HASH_OF_THE_ROW: &str = "8194443284a0";
 
 pub fn derived_diagnosis_output(shared: bool, partial: bool) -> (CollectionDescription, DerivedDiagnosis) {
     let (source, records) = diagnostic_evidence_cases().remove(if shared { 2 } else { 0 });
@@ -62,21 +74,7 @@ pub fn first_observation_evidence(
 ) -> (CollectionDescription, DerivedDiagnosis) {
     let (source, mut records) = diagnostic_evidence_cases().remove(if shared { 2 } else { 0 });
     if matches!(case, FirstObservationCase::LaterActive) {
-        let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
-        let culprit_core::ObservationBody::DiagnosticRevision(previous) = &row.body else { unreachable!() };
-        let mut next = previous.episode.clone();
-        next.analysis = DiagnosticAnalysisStatus::Deferred;
-        next.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
-        let next =
-            DiagnosticRevision::between(Some(&previous.episode), next, previous.analyzed_at.as_str()).unwrap().unwrap();
-        assert_eq!(next.episode.lifecycle, DiagnosticLifecycle::Active);
-        row.key = next.id.clone();
-        let episode = next.episode.clone();
-        row.body = culprit_core::ObservationBody::DiagnosticRevision(Box::new(next));
-        let Some(TelemetryRecord::DiagnosticCheckpoint(checkpoint)) = records.get_mut(1) else { unreachable!() };
-        checkpoint.episodes = vec![episode];
-        checkpoint.id = checkpoint.expected_id().unwrap();
-        assert!(checkpoint.is_valid());
+        to_second_revision(&mut records);
     }
     let (mut derived_source, mut output) = from_history(source, records, false);
     if shared {
@@ -91,7 +89,8 @@ pub fn first_observation_evidence(
         FirstObservationCase::ConflictingReference => {
             let incident = &mut output.incidents[0];
             let previous = incident.revision_reference.capture_ref();
-            incident.revision_reference.manifest_sha256 = digest(b"deliberately conflicting original revision receipt");
+            incident.revision_reference.manifest_sha256 =
+                digest(b"deliberately conflicting original revision receipt").into();
             incident.entry.original = Some(incident.revision_reference.clone());
             let next = incident.revision_reference.capture_ref();
             let input = output.description.inputs.iter_mut().find(|input| input.capture == previous).unwrap();
@@ -103,6 +102,25 @@ pub fn first_observation_evidence(
     (derived_source, output)
 }
 
+/// Turns the first recorded revision of an incident into the one that followed.
+fn to_second_revision(records: &mut [TelemetryRecord]) {
+    let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
+    let culprit_core::ObservationBody::DiagnosticRevision(previous) = &row.body else { unreachable!() };
+    let mut next = previous.episode.clone();
+    next.analysis = DiagnosticAnalysisStatus::Deferred;
+    next.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
+    let next =
+        DiagnosticRevision::between(Some(&previous.episode), next, previous.analyzed_at.as_str()).unwrap().unwrap();
+    assert_eq!(next.episode.lifecycle, DiagnosticLifecycle::Active);
+    row.key = next.id.clone();
+    let episode = next.episode.clone();
+    row.body = culprit_core::ObservationBody::DiagnosticRevision(Box::new(next));
+    let Some(TelemetryRecord::DiagnosticCheckpoint(checkpoint)) = records.get_mut(1) else { unreachable!() };
+    checkpoint.episodes = vec![episode];
+    checkpoint.id = checkpoint.expected_id().unwrap();
+    assert!(checkpoint.is_valid());
+}
+
 /// The diagnosis by whose label a warehouse query finds this database.
 pub fn labeled_diagnosis(target: CollectionTarget, label: &str) -> (CollectionDescription, DerivedDiagnosis) {
     let (source, records) = diagnostic_evidence(target);
@@ -110,6 +128,57 @@ pub fn labeled_diagnosis(target: CollectionTarget, label: &str) -> (CollectionDe
     output.description.display.connection_alias = label.into();
     seal(&mut source, &mut output);
     (source, output)
+}
+
+/// The stored analyses of a case, in a database of their own that is found by the returned label. `current` stands for
+/// the rules that the installed views regard as their own.
+pub fn analyses_of_a_revision(
+    case: &Case,
+    current: &DerivedDiagnosisDescription,
+) -> (String, Vec<(CollectionDescription, DerivedDiagnosis)>) {
+    let label = format!("Analyses: {}", case.name);
+    let analyses = case.saved.iter().map(|saved| {
+        let database = DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            &format!("analyses of a revision, {}", case.name),
+            "private-diagnostic-host.internal",
+            54339,
+            None,
+        );
+        let (source, mut records) = diagnostic_evidence(database.into());
+        match saved.revision {
+            1 => {}
+            2 => to_second_revision(&mut records),
+            other => panic!("no original of revision {other}"),
+        }
+        let (mut source, mut output) = from_history(source, records, false);
+        let description = &mut output.description;
+        description.display.connection_alias.clone_from(&label);
+        description.analyzer = current.analyzer.clone();
+        description.rules_version = rules_version(saved.rules, current);
+        description.recorded_at = recorded_on(saved.day).to_rfc3339();
+        seal(&mut source, &mut output);
+        (source, output)
+    });
+    let analyses = analyses.collect();
+    (label, analyses)
+}
+
+/// The rules of a case as they are stored.
+pub fn rules_version(rules: &str, current: &DerivedDiagnosisDescription) -> String {
+    if rules == analyses_of_a_revision::CURRENT { current.rules_version.clone() } else { rules.to_owned() }
+}
+
+/// The other rules that analyzed a shown revision, in alphabetical order.
+pub fn hidden_rules(case: &Case, shown: &Shown) -> String {
+    let others = case.saved.iter().filter(|saved| saved.revision == shown.revision && saved.rules != shown.rules);
+    let others = others.map(|saved| saved.rules).collect::<std::collections::BTreeSet<_>>();
+    others.into_iter().collect::<Vec<_>>().join(",")
+}
+
+/// When the analyses of a case that were made on this day were recorded.
+pub fn recorded_on(day: i64) -> chrono::DateTime<chrono::Utc> {
+    culprit_model::parse_utc_instant("2020-01-01T12:01:00Z").unwrap() + chrono::Duration::days(day)
 }
 
 fn seal(source: &mut CollectionDescription, output: &mut DerivedDiagnosis) {
@@ -173,13 +242,14 @@ fn from_history(
         language: "en".into(),
         display: display.clone(),
         recorded_at: "2020-01-01T12:01:00Z".into(),
-        observed_from: "2020-01-01T12:00:00Z".into(),
+        observed_from: AT.into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         inputs,
         origin: AnalysisOrigin::Collected,
         finding_evaluations: Default::default(),
         change_evaluations: vec![],
         context_issues: vec![],
+        left_out: None,
         input_read_complete: !partial,
         counts: DerivedDiagnosisCounts { incidents: 1, findings: 1, changes: 1 },
         output_coverage: DerivedOutputCoverageSet {
@@ -202,37 +272,71 @@ fn from_history(
         &entry,
         None,
         None,
-        None,
         culprit_model::message!("view.synthesis.verify"),
     );
+    let engine = source.target.engine();
+    let suffered = DerivedStatement::new(DefinitionPayload::sql_with_grammar(
+        "SELECT 'private-gold-canary'",
+        roster.require(&engine).unwrap().grammar(),
+    ));
+    let mut participants = DerivedParticipants::default();
+    let seen = || vec![revision.episode.first.clone()];
+    let waiter = participants
+        .add(DerivedParticipant::without_session(suffered, DerivedWhen::look(AT), None, revision.episode.first.clone()))
+        .unwrap();
+    // Nothing is known about it except its number.
+    let holder = DerivedActor::WaitOwner(ActivityWaitOwner::Session { id: "61".into(), generation: None });
+    let mut holder = DerivedParticipant::new(Some(holder), DerivedWhen::look(AT), [DerivedParticipantRole::Context]);
+    holder.evidence = seen();
+    let holder = participants.add(holder).unwrap();
+    participants
+        .connect(DerivedWaitEdge {
+            waiter,
+            blocker: DerivedWaitBlocker::Participant { id: holder },
+            observed_at: AT.into(),
+            wait_type: Some("LCK_M_U".into()),
+            mode: Some("U".into()),
+            held_mode: None,
+            resource: Some(DerivedWaitResource::Identified {
+                resource: ObservedWaitResource {
+                    kind: WaitResourceKind::DataLock,
+                    native: NativeIdentity::new(LOCKED_ROW).qualified(VALUE_HASH, HASH_OF_THE_ROW),
+                },
+            }),
+            object: Some(LOCKED_TABLE.into()),
+            index: None,
+            object_kind: None,
+            being_changed: None,
+            elapsed_ms: Some(Counter::new(900)),
+            basis: DerivedWaitBasis::EngineReported,
+            evidence: seen(),
+        })
+        .unwrap();
     let incident = DerivedIncident {
         analysis_id: description.analysis_id.clone(),
+        engine,
         database: database.clone(),
         display: display.clone(),
         entry,
         original_interval: None,
         revision_reference,
         victim_summary: messages.victim_summary.render(),
-        affected_queries: vec![DerivedIncidentQuery {
-            causal_role: None,
-            identity: None,
-            sql: DefinitionPayload::sql_with_grammar(
-                "SELECT 'private-gold-canary'",
-                roster.require(&source.target.engine()).unwrap().grammar(),
-            ),
-            caller: None,
-            evidence: vec![revision.episode.first.clone()],
-        }],
-        culprit_queries: vec![],
-        candidate_queries: vec![],
-        attribution_status: DerivedAttributionStatus::Unestablished,
-        mechanism: None,
+        case: DerivedCase::new(unestablished(Confidence::Low), vec![], participants),
+        earlier: None,
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),
-        caller: None,
         messages,
     };
     let check = culprit_model::CheckId::parse("controlled").unwrap();
+    let day = |day| UtcInstant::parse(&format!("2020-02-{day}T00:00:00Z")).unwrap();
+    let outlook = Outlook::ReachesLimit {
+        from: day("10"),
+        until: day("14"),
+        per_day: 1.5,
+        used: 60.0,
+        room: 128.0,
+        watched_days: 14.0,
+    };
     let finding = Finding {
         base: culprit_model::finding::Finding {
             id: culprit_model::FindingId::new(&check, "subject").unwrap(),
@@ -253,31 +357,30 @@ fn from_history(
             caveats: vec!["A retained observation does not establish an exclusive cause".into()],
             last_seen: None,
             inactive: false,
-            facts: Default::default(),
+            facts: culprit_core::FindingFacts {
+                base: culprit_model::finding::FindingFacts { outlook: Some(outlook), ..Default::default() },
+                ..Default::default()
+            },
         },
     };
+    let subject = SubjectId::of(&source.target.telemetry_id().unwrap(), &CauseSubject::Database).unwrap();
     let finding = DerivedFinding {
+        identity: CauseIdentity { id: CauseId::of(&subject, finding.id.as_str()).unwrap(), subject },
         advice_engine: None,
         analysis_id: description.analysis_id.clone(),
         database: database.clone(),
         display: display.clone(),
         finding,
         inputs: vec![revision.episode.first.clone()],
-        query: None,
-        cause: None::<DerivedCause>,
+        unlinked_inputs: None,
+        case: DerivedCase::new(unestablished(Confidence::High), vec![], DerivedParticipants::default()),
         guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
     };
     let change = DerivedChange {
         analysis_id: description.analysis_id.clone(),
         database,
         display,
-        change: ChangeEvent::new(
-            EventKind::Mark,
-            EventSource::Mark,
-            "controlled-mark",
-            "2020-01-01T12:00:00Z",
-            "Deployment marked",
-        ),
+        change: ChangeEvent::new(EventKind::Mark, EventSource::Mark, "controlled-mark", AT, "Deployment marked"),
         inputs: vec![revision.episode.first.clone()],
     };
     let output =
@@ -291,6 +394,16 @@ fn from_history(
         continuity: SourceContinuity::Unverified,
     };
     (source, output)
+}
+
+/// Nobody knows who or what is responsible.
+fn unestablished(level: Confidence) -> CaseVerdict {
+    CaseVerdict {
+        status: DerivedAttributionStatus::Unestablished,
+        headline: None,
+        confidence: DerivedConfidence { level, reasons: vec![] },
+        impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![], over_day: vec![] },
+    }
 }
 
 pub fn derived_diagnosis_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -318,9 +431,12 @@ pub fn assert_derived_projection(values: &serde_json::Map<String, serde_json::Va
             assert_eq!(values["EpisodeId"], row.entry.episode_id);
             assert_eq!(values["VictimSummary"], row.victim_summary);
             assert_eq!(values["AttributionStatus"], "unestablished");
-            assert_eq!(values["CulpritQueries"], json!([]));
-            assert_eq!(values["AffectedQueries"], json!(row.affected_queries));
-            assert_eq!(values["Caller"], Value::Null);
+            assert_eq!(values["Participants"], json!(row.case.participants.entries));
+            assert_eq!(values["WaitEdges"], json!(row.case.participants.edges));
+            // Cases are matched by it, and only the operator reads this store.
+            assert!(values["WaitEdges"].to_string().contains(HASH_OF_THE_ROW));
+            assert_eq!(values["SharedWaits"], json!([]));
+            assert_eq!(values["ResponsibleParts"], json!([]));
             assert_eq!(values["Lifecycle"], json!(row.entry.lifecycle));
             assert_eq!(values["EnrichmentStatus"], json!(row.entry.analysis));
             assert_eq!(values["OriginalReference"], json!(row.revision_reference));
@@ -330,8 +446,13 @@ pub fn assert_derived_projection(values: &serde_json::Map<String, serde_json::Va
         }
         TelemetryRecord::DerivedFinding(row) => {
             assert_eq!(values["FindingId"], row.finding.id.as_str());
+            assert_eq!(values["CaseId"], row.identity.id.as_str());
+            assert_eq!(values["SubjectId"], row.identity.subject.as_str());
             assert_eq!(values["Guidance"], "historical-requires-fresh-verification");
-            assert_eq!(values["EstablishedCause"], Value::Null);
+            assert_eq!(values["AttributionStatus"], json!(row.case.status));
+            assert_eq!(values["Claims"], json!([]));
+            assert_eq!(values["Outlook"], json!(row.finding.facts.outlook));
+            assert_eq!(values["Outlook"]["kind"], "reaches-limit");
             assert_eq!(values["OriginalReferences"], json!(row.inputs));
         }
         TelemetryRecord::DerivedChange(row) => {

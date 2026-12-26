@@ -8,6 +8,7 @@ use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::error::Error;
 use culprit_protocol::collector_fleet::MissingIdentity;
 mod mssql;
+pub(crate) use mssql::page_task_signal;
 pub use mssql::{plan_page_task_holder_focus, plan_page_wait_writer_focus};
 
 pub type PageWaitFocusPlan = culprit_protocol::diagnostic_revision::FocusPlan<ActivityWaitFocus>;
@@ -26,7 +27,7 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        if matches!(self.signal, DiagnosticSignal::LockWait { .. }) {
+        if self.signal.asks_about_those_involved() {
             return self.plan_blocking_focus(source, original, reference);
         }
         if matches!(self.signal, DiagnosticSignal::Activity { .. }) {
@@ -82,7 +83,7 @@ impl DiagnosticEpisode {
             .activity()
             .filter(|snapshot| snapshot.is_valid())
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        if self.signal.activity_key() != Some(&original.key)
+        if !self.can_be_shown_by(&original.key)
             || !ObservationBounds::new(self.first_seen_at.as_str(), self.last_seen_at.as_str())
                 .is_some_and(|bounds| bounds.contains(&native.at))
         {

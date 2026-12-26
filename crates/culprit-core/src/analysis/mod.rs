@@ -6,6 +6,7 @@
 //! - The other modules are the checks, grouped by what they look at, and the views built from a report (dashboard,
 //!   digest, index advice, drift, agent brief).
 
+pub(crate) mod cases;
 pub(crate) mod checks;
 pub mod evidence;
 pub mod history;
@@ -89,6 +90,15 @@ pub fn is_builtin_check_id(id: &str) -> bool {
     BUILTIN_CHECK_IDS.contains(id)
 }
 
+/// The checks whose findings say that a query runs slower than before, or than its other runs.
+pub fn regression_checks() -> Vec<culprit_model::CheckId> {
+    let declared = checks::builtins().map(|check| check.declaration());
+    declared
+        .filter(|check| check.refine_role.is_some_and(culprit_model::finding::FindingRole::compares_runs))
+        .map(|check| check.id.clone())
+        .collect()
+}
+
 pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &culprit_model::Roster) -> Pipeline {
     let engines = culprit_model::CheckEngines::Admitted(roster);
     extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines))
@@ -167,6 +177,34 @@ mod tests {
     }
 
     #[test]
+    fn a_scan_keeps_its_findings_and_says_so_if_nobody_can_say_who_is_responsible() {
+        let (engine, fixture) = engine_fixtures().into_iter().next().unwrap();
+        let named: Snapshot = serde_json::from_str(fixture).unwrap();
+        let mut nameless = named.clone();
+        // Its rows can't be named.
+        nameless.id.clear();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let owner = roster.require(&engine).unwrap();
+        let [named, nameless] =
+            [named, nameless].map(|snapshot| analyze_admitted(snapshot, &[], &roster, owner).unwrap().findings);
+        assert_eq!(nameless.len(), named.len());
+        let mut without_an_answer = 0;
+        for finding in &nameless {
+            let named = named.iter().find(|named| named.id == finding.id).unwrap();
+            let Some(case) = &finding.facts.case else {
+                without_an_answer += 1;
+                let said = finding.caveats.last().unwrap();
+                assert!(said.starts_with("Culprit couldn't work out who is responsible for this: "), "{said}");
+                continue;
+            };
+            // It names no row, so it needs no name for one.
+            assert!(case.participants.is_empty(), "{}", finding.id);
+            assert_eq!((Some(case), &finding.caveats), (named.facts.case.as_ref(), &named.caveats), "{}", finding.id);
+        }
+        assert!((1..nameless.len()).contains(&without_an_answer), "{without_an_answer} of {}", nameless.len());
+    }
+
+    #[test]
     fn pipeline_and_views_execute_across_all_engines() {
         let fixtures = engine_fixtures();
         let builtins = culprit_portable_roster::builtin_roster();
@@ -182,6 +220,10 @@ mod tests {
             let plans = CheckEngines::Admitted(&roster).plans();
             let report = analyze_admitted(snapshot, &[], &roster, owner).unwrap();
             assert_eq!(report.snapshot.server.engine, engine);
+            for finding in &report.findings {
+                let case = finding.facts.case.as_ref();
+                assert!(case.is_some_and(|case| case.is_valid()), "{engine} {}: {:?}", finding.id, finding.caveats);
+            }
             let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
             let _ = dashboard_in(&admitted);
             let _ = index_advice_in(&admitted);

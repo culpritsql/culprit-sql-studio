@@ -1,6 +1,9 @@
 use super::fixture::{CurrentRoute, Fixture, Workers, line, position};
 use super::*;
-use crate::collector::{capture::CollectionAdmissionWindow, outbox::Outbox};
+use crate::collector::{
+    capture::{CollectionAdmissionWindow, ReadAdmission},
+    outbox::Outbox,
+};
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity},
@@ -150,11 +153,14 @@ async fn cancelled_or_retargeted_admission_spends_no_file_work_or_outbox_slot() 
         (CancellationToken::new(), digest(b"replacement-route"), CollectionStop::SourceChanged),
     ] {
         let admission = FleetSourceAdmission {
-            window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &fixture.request.budget).unwrap(),
+            start: ReadAdmission::granted(
+                CollectionAdmissionWindow::new(tokio::time::Instant::now(), &fixture.request.budget).unwrap(),
+            ),
             route_revision: Some(route),
             investigation: None,
             profile: None,
             definitions: None,
+            statements: None,
         };
         let mut work = SourceWorkState::NotStarted;
         let error = fixture

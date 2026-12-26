@@ -74,8 +74,10 @@ pub fn request(id: &str) -> MssqlActivityPoint {
         wait: None,
         query_hash: None,
         statement_identity: None,
+        code: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        previous: None,
         statement_maintenance: None,
     }
 }
@@ -90,6 +92,7 @@ pub fn reference(key: NativeRecordIdentity, ordinal: u32) -> DiagnosticEvidenceR
         _ => panic!("a page investigation only joins a page with its original activity roster"),
     };
     DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity {
             observation_id: frame.into(),
             revision: Some(CaptureRevision {
@@ -99,12 +102,12 @@ pub fn reference(key: NativeRecordIdentity, ordinal: u32) -> DiagnosticEvidenceR
             }),
         },
         batch_id: batch_id(frame, stream).unwrap(),
-        manifest_sha256: digest(format!("{frame}-manifest").as_bytes()),
+        manifest_sha256: digest(format!("{frame}-manifest").as_bytes()).into(),
         source_scope_id: digest(format!("{frame}-scope").as_bytes()),
         stream,
         native_key: key,
         record_id: digest(format!("{frame}-{ordinal}").as_bytes()),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: ordinal,
     }
@@ -184,6 +187,7 @@ pub fn observation() -> NativePageWait {
         resolution: PageWaitResolution::ObservedAtBothBounds,
         target: Some(Box::new(target())),
         index_operations: None,
+        read_once: None,
     }
 }
 
@@ -599,6 +603,7 @@ pub fn waiting<Request: PageWaitRequest + DeserializeOwned>(
         statement_identity: Some(NativeIdentity::new("native-handle").qualified("statement_start_offset", "0")),
         plan_identity: None,
         index_operations: None,
+        read_once: None,
         resource,
         observed_address: Some(PageWaitAddress { database_id: 7, file_id: 1, page_id: 4144 }),
         resolution: PageWaitResolution::ObservedAtBothBounds,

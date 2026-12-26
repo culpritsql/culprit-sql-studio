@@ -16,7 +16,6 @@ mod unused_index;
 #[cfg(test)]
 pub(crate) mod wording;
 
-pub(crate) use crate::analysis::checks::mssql::missing_index::MissingIndexCheck;
 pub(crate) use duplicate_index::DuplicateIndexCheck;
 #[cfg(test)]
 pub(crate) use duplicate_index::duplicate_index;
@@ -178,7 +177,7 @@ pub(crate) fn index_write_cost(
     IndexWriteCost::measure(
         schema,
         table,
-        diagnosis::counter_reading(snapshot, access),
+        diagnosis::index_usage_reading(snapshot, access),
         diagnosis::usage(snapshot, access.profile()).covers_week(),
         snapshot.table(schema, table).map(|row| &row.base),
         snapshot.indexes.iter().map(|row| &row.base),

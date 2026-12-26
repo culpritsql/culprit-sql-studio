@@ -7,6 +7,7 @@ import { nativeIdentityKey } from "../../lib/native-identity";
 import { observationRows } from "../../lib/observation-rows";
 import { NativeReference, NativeTime, NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { RequestCodeDetails } from "../../components/RequestCodeDetails";
 import { ReadPeriod } from "../../components/ui/When";
 
 type Entry = { kind: "waiter"; value: CompilerAdmissionReport["waiters"][number] }
@@ -44,6 +45,7 @@ export function CompilerAdmission({ evidence, report }: { evidence: CompilerAdmi
               <NativeValue label={t("ui.native_failures.database_context")} value={request.database} />
               <NativeValue label={t("ui.memory_participants.application")} value={request.client?.application} />
             </dl>
+            {request.code && <RequestCodeDetails code={request.code} />}
           </details>
         </article>;
       }

@@ -31,7 +31,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     history.coverage = StateSourceCoverage::observed(history.coverage.source.clone(), 1, false);
     history.coverage.stopped = Some(CollectionStop::RowLimit);
     history.native_rows = 2;
-    *coverage = history.coverage.clone();
+    **coverage = history.coverage.clone();
     assert!(original.observation.covers_request(), "the partial original remains valid for offline analysis");
     *backend.description_override.lock().unwrap() = Some(original.clone());
 
@@ -65,7 +65,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     };
     history.coverage = StateSourceCoverage::collected(history.coverage.source.clone(), 1);
     history.native_rows = 1;
-    *coverage = history.coverage.clone();
+    **coverage = history.coverage.clone();
     *backend.description_override.lock().unwrap() = Some(original);
     let retry = work::execute(
         &admitted(&backend),
@@ -189,8 +189,8 @@ async fn physically_complete_native_rows_can_advance_without_claiming_semantic_r
 
 #[tokio::test]
 async fn an_activity_poll_names_what_keeps_its_sessions_from_being_followed() {
-    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-    use culprit_protocol::{SourcePartition, collector_fleet::MissingIdentity};
+    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, UnplacedAnswer};
+    use culprit_protocol::{SourcePartition, UntrackedSessions, collector_fleet::MissingIdentity};
 
     let (mut source, _) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let inventory = inventory(ScheduledCollection::Activity { policy: ActivityPolicy::default() });
@@ -200,13 +200,16 @@ async fn an_activity_poll_names_what_keeps_its_sessions_from_being_followed() {
         namespace: NativeIdentity::new("database"),
         native: NativeIdentity::new("replica"),
     };
-    for (epoch, gap) in [(Some("start"), None), (None, Some(MissingIdentity::Epoch))] {
+    let answer = UnplacedAnswer::new("process_start", None).needs("SEE STATE");
+    let gap = UntrackedSessions { missing: MissingIdentity::Epoch, answer: Some(answer.clone()) };
+    for (epoch, answer, gap) in [(Some("start"), None, None), (None, Some(answer), Some(gap))] {
         source.partition =
             SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: epoch.map(str::to_owned) };
         let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
         snapshot.epoch = epoch.map(str::to_owned);
         snapshot.coverage =
             StateSourceCoverage::observed(source.source.clone(), snapshot.observations, epoch.is_some());
+        snapshot.coverage.unplaced = answer.clone();
         let root = tempfile::tempdir().unwrap();
         let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
         let mut outbox = outbox(&root.path().join("outbox")).await;

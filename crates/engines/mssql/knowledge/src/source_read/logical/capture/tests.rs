@@ -1,0 +1,289 @@
+//! What a question about compiles and an export of them keep of the rows that SQL Server sends, and what they say about
+//! the others.
+use super::*;
+use crate::{
+    activity::reads::held::database_context,
+    instance::fixture::{epoch, metadata},
+    query_store::reads::fixture::compilation_row,
+    resources::reads::history::fixture::{instance_pressure_row, latest_row},
+    row::{Val, lacks, replace},
+    session::{StreamDeclaration, scripted::FakeRead},
+};
+use culprit_model::error::SourceRefusal;
+use culprit_protocol::QueryIdGeneration;
+
+const HOST: &str = "fixture.invalid";
+const PORT: u16 = 1433;
+
+const BEFORE: &str = "2020-01-01T08:01:00Z";
+const AFTER: &str = "2020-01-01T08:01:01Z";
+const ENTERPRISE: i64 = 3;
+const AZURE: i64 = 5;
+
+type Answers = Vec<crate::session::ReadResult<Vec<NativeRow>>>;
+
+fn one(name: &str, value: Val) -> Vec<NativeRow> {
+    vec![NativeRow::of(&[(name, value)])]
+}
+
+fn clock(at: &str) -> Vec<NativeRow> {
+    vec![NativeRow::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(1))])]
+}
+
+/// What a server says about itself and its database.
+fn authority(edition: i64, at: &str) -> Answers {
+    let at = [("observed_at", Val::Text(at.into()))];
+    let database = vec![replace(&database_context::fixture::row(edition), &at)];
+    if edition == AZURE {
+        return vec![Ok(database)];
+    }
+    vec![Ok(vec![replace(&metadata(), &at)]), Ok(vec![epoch(100)]), Ok(database)]
+}
+
+fn calm(edition: i64) -> Vec<NativeRow> {
+    if edition != AZURE {
+        return vec![instance_pressure_row()];
+    }
+    let idle = ["avg_instance_cpu_percent", "max_worker_percent", "avg_data_io_percent", "avg_log_write_percent"];
+    vec![replace(&latest_row("2020-01-01T06:01:30Z"), &idle.map(|name| (name, Val::Float(10.0))))]
+}
+
+/// The incident comes from this server. A failed run also names its query.
+async fn focus(edition: i64, id: Option<&str>) -> LogicalFocus {
+    let mut answers = authority(edition, BEFORE);
+    if edition == AZURE {
+        answers.insert(0, Ok(vec![crate::local_source::fixture::azure_platform()]));
+    }
+    let context = Context::read(&mut FakeRead::new(answers), HOST, PORT).await.unwrap();
+    let query_ids = query_id_generation(&context).unwrap();
+    LogicalFocus {
+        owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
+        query: id.map(|id| RecordedQuery { id: id.into(), query_ids }),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Asked {
+    /// The one query of a failed run.
+    Query,
+    AfterACompileWait,
+    Export,
+}
+
+#[derive(Debug, PartialEq)]
+struct Kept {
+    rows: usize,
+    limit: usize,
+    /// Without rows from a Query Store that is off, the answer is the setting that is off.
+    complete: std::result::Result<bool, Option<SourceRefusal>>,
+}
+
+async fn after_a_compile_wait(edition: i64, recorded: usize, state: &str, max_snapshot_rows: u32) -> Kept {
+    read(edition, Asked::AfterACompileWait, recorded, state, max_snapshot_rows).await
+}
+
+/// Query Store has so many queries, and reports this state after the read.
+async fn read(edition: i64, asked: Asked, recorded: usize, state: &str, max_snapshot_rows: u32) -> Kept {
+    let mut answers = vec![Ok(one("edition", Val::Int(edition)))];
+    answers.extend(authority(edition, BEFORE));
+    answers.extend([
+        Ok(clock(BEFORE)),
+        Ok(calm(edition)),
+        Ok(calm(edition)),
+        Ok(one("actual_state_desc", Val::Text(state.into()))),
+    ]);
+    // An export from Azure SQL Database belongs to the database and not to one server.
+    let of_the_database = edition == AZURE && matches!(asked, Asked::Export);
+    if of_the_database {
+        answers.extend(authority(edition, AFTER));
+    }
+    answers.push(Ok(clock(AFTER)));
+    if !of_the_database {
+        answers.extend(authority(edition, AFTER));
+    }
+    let mut io = FakeRead::new(answers);
+    let budget = CollectionBudget { max_snapshot_rows, ..CollectionBudget::default() };
+    let focus = match asked {
+        Asked::Export => None,
+        Asked::Query => Some(focus(edition, Some("1")).await),
+        Asked::AfterACompileWait => Some(focus(edition, None).await),
+    };
+    let read = LogicalRead::QueryCompilation;
+    let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    capture.describe(&mut io).await.unwrap();
+    let query = capture.begin(&mut io).await.unwrap().unwrap();
+    let most = match asked {
+        Asked::Query => None,
+        Asked::AfterACompileWait => Some("TOP (21) "),
+        Asked::Export => Some("TOP (257) "),
+    };
+    assert!(most.is_none_or(|most| query.parameters.is_empty() && query.sql.contains(most)), "{}", query.sql);
+
+    let sent = (0..recorded.min(query.row_limit))
+        .map(|id| replace(&compilation_row(), &[("query_id", Val::Int(id as i64 + 1))]))
+        .collect::<Vec<_>>();
+    let rows = sent.chunks(8).map(|batch| capture.decode(batch).unwrap().len()).sum();
+    let complete = match capture.recheck(&mut io).await {
+        Err(error) => Err(Some(error.diagnostic().and_then(|cause| cause.refusal.clone()).expect("a setting"))),
+        Ok(recheck) => match recheck.scopes.as_slice() {
+            [SnapshotScope::Available { complete, failure: None, .. }] if recheck.unchanged => Ok(*complete),
+            [SnapshotScope::Unavailable { failure, .. }] if failure.code() == ErrorCode::Unsupported => Err(None),
+            _ => panic!("one source"),
+        },
+    };
+    Kept { rows, limit: query.row_limit, complete }
+}
+
+/// On a server of its own as on Azure SQL Database.
+#[tokio::test]
+async fn a_busy_query_store_answers_with_the_first_twenty_queries() {
+    for edition in [ENTERPRISE, AZURE] {
+        for (recorded, rows, complete) in [(3, 3, true), (20, 20, true), (21, 20, false), (257, 20, false)] {
+            let kept = after_a_compile_wait(edition, recorded, "READ_WRITE", 256).await;
+            assert_eq!((kept.rows, kept.limit, kept.complete), (rows, 21, Ok(complete)), "{edition} {recorded}");
+        }
+    }
+}
+
+/// Only Azure SQL Database has these components. Other servers aren't asked for them.
+#[tokio::test]
+async fn a_server_of_its_own_has_no_log_components() {
+    let read = LogicalRead::HyperscaleLogComponents;
+    let budget = CollectionBudget::default();
+    let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    let mut io = FakeRead::new(vec![Ok(one("edition", Val::Int(ENTERPRISE)))]);
+    assert_eq!(capture.describe(&mut io).await.err().unwrap().code, ErrorCode::Unsupported);
+    assert_eq!(io.queries(), 1);
+}
+
+/// Without the start of the server, nobody knows which run of it an answer is from. The right is what's missing.
+#[tokio::test]
+async fn an_answer_without_the_right_to_see_the_server_names_the_right_and_no_changed_server() {
+    let refused = crate::session::ReadError::Source(Error::database(
+        ErrorCode::PermissionDenied,
+        culprit_model::error::DatabaseFailure::Permission,
+        None,
+    ));
+    let database = replace(&database_context::fixture::row(ENTERPRISE), &[("observed_at", Val::Text(BEFORE.into()))]);
+    let mut io = FakeRead::new(vec![
+        Ok(one("edition", Val::Int(ENTERPRISE))),
+        Ok(vec![replace(&metadata(), &[("observed_at", Val::Text(BEFORE.into()))])]),
+        Err(refused),
+        Ok(vec![database]),
+    ]);
+    let focus = Some(focus(ENTERPRISE, None).await);
+    let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
+    let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    assert_eq!(capture.describe(&mut io).await.err().unwrap().code, ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn a_smaller_budget_keeps_fewer_queries_and_says_that_there_are_more() {
+    for (recorded, rows, complete) in [(5, 5, true), (6, 5, false)] {
+        let kept = after_a_compile_wait(AZURE, recorded, "READ_WRITE", 5).await;
+        assert_eq!((kept.rows, kept.complete), (rows, Ok(complete)), "{recorded}");
+    }
+}
+
+/// With 22,000 queries in Query Store, an export used to end without an answer.
+#[tokio::test]
+async fn an_export_keeps_the_first_queries_and_says_that_there_are_more() {
+    for edition in [ENTERPRISE, AZURE] {
+        for (recorded, max_rows, rows, complete) in [
+            (3, 256, 3, true),
+            (256, 256, 256, true),
+            (257, 256, 256, false),
+            (22_000, 256, 256, false),
+            (6, 5, 5, false),
+        ] {
+            let kept = read(edition, Asked::Export, recorded, "READ_WRITE", max_rows).await;
+            assert_eq!(kept, Kept { rows, limit: 257, complete: Ok(complete) }, "{edition} {recorded}");
+        }
+    }
+}
+
+/// SQL Server reports no error for a Query Store that is off. It only has no rows.
+#[tokio::test]
+async fn no_rows_are_an_answer_only_while_query_store_records() {
+    let off = |setting| Err(Some(SourceRefusal::switched_off(setting)));
+    for asked in [Asked::Query, Asked::AfterACompileWait, Asked::Export] {
+        for (state, complete) in [
+            ("READ_WRITE", Ok(true)),
+            ("READ_CAPTURE_SECONDARY", Ok(true)),
+            ("READ_ONLY", off("QUERY_STORE (OPERATION_MODE = READ_WRITE)")),
+            ("OFF", off("QUERY_STORE")),
+            ("ERROR", Err(None)),
+        ] {
+            assert_eq!(read(AZURE, asked, 0, state, 256).await.complete, complete, "{state}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn queries_from_before_query_store_stopped_are_kept_as_a_part() {
+    for asked in [Asked::Query, Asked::AfterACompileWait, Asked::Export] {
+        let kept = read(AZURE, asked, 1, "READ_ONLY", 256).await;
+        assert_eq!((kept.rows, kept.complete), (1, Ok(false)));
+    }
+}
+
+/// After a restore, Query Store can have another query under the same ID.
+#[tokio::test]
+async fn a_failed_run_from_before_a_restore_isnt_looked_up() {
+    let budget = CollectionBudget::default();
+    let before = QueryIdGeneration::Known { id: "before the restore".into() };
+    for state in [before, QueryIdGeneration::InTarget, QueryIdGeneration::Unknown { refusal: None }] {
+        let mut focus = focus(ENTERPRISE, Some("1")).await;
+        focus.query.as_mut().unwrap().query_ids = state;
+        let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
+        answers.extend(authority(ENTERPRISE, BEFORE));
+        let mut io = FakeRead::new(answers);
+        let read = LogicalRead::QueryCompilation;
+        let mut capture = LogicalCapture::new(read, &budget, Some(focus), HOST.into(), PORT, SnapshotPurpose::Dataset);
+        let error = capture.describe(&mut io).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert!(io.calls.iter().all(|call| !call.sql.contains("query_store_query")));
+    }
+}
+
+#[tokio::test]
+async fn a_number_that_can_not_be_right_costs_at_most_its_own_query() {
+    let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
+    answers.extend(authority(ENTERPRISE, BEFORE));
+    answers.extend([Ok(clock(BEFORE)), Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
+    answers.push(Ok(one("actual_state_desc", Val::Text("READ_WRITE".into()))));
+    answers.push(Ok(clock(AFTER)));
+    answers.extend(authority(ENTERPRISE, AFTER));
+    let mut io = FakeRead::new(answers);
+    let (budget, focus) = (CollectionBudget::default(), Some(focus(ENTERPRISE, None).await));
+    let read = LogicalRead::QueryCompilation;
+    let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    capture.describe(&mut io).await.unwrap();
+    capture.begin(&mut io).await.unwrap().unwrap();
+
+    let query =
+        |id, changes: &[(&str, Val)]| replace(&replace(&compilation_row(), &[("query_id", Val::Int(id))]), changes);
+    let sent = [
+        query(1, &[("last_bind_cpu_time", Val::Int(-1)), ("avg_compile_memory_kb", Val::Float(-1.0))]),
+        query(2, &[("avg_compile_duration", Val::Float(-1.0))]),
+        query(3, &[("count_compiles", Val::Int(-1))]),
+        query(4, &[]),
+    ];
+    let kept = capture.decode(&sent).unwrap();
+    let ids = kept.iter().map(|row| {
+        let LogicalRow::Compilation(row) = row else { panic!() };
+        (row.identity.query_id.as_str(), row.timings.binding.last_cpu_us.is_some())
+    });
+    assert_eq!(ids.collect::<Vec<_>>(), [("1", false), ("4", true)]);
+    let scopes = capture.recheck(&mut io).await.unwrap().scopes;
+    let [SnapshotScope::Available { unread_counts, .. }] = scopes.as_slice() else { panic!() };
+    let left_out = |column| culprit_model::coverage::UnreadCount { rows_left_out: true, ..lacks(column, 1) };
+    let expected = [
+        lacks("avg_compile_memory_kb", 1),
+        lacks("last_bind_cpu_time", 1),
+        left_out("avg_compile_duration"),
+        left_out("count_compiles"),
+    ];
+    assert_eq!(unread_counts.len(), expected.len());
+    assert!(expected.iter().all(|gap| unread_counts.contains(gap)), "{unread_counts:?}");
+}

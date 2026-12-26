@@ -6,7 +6,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::plan::DefinitionPayload;
 use culprit_mssql::query_store::identity::{query_store_database_namespace, query_store_query_identity_is_complete};
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 #[tokio::test]
 async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_original_definition_binding() {
@@ -50,7 +50,7 @@ async fn boxed_history_sdk_keeps_query_global_data_local_acquisition_and_origina
     let owner = analysis.context.source.query_history().unwrap().acquisition_owner.as_ref().unwrap();
     assert!(owner.has_qualified_local_owner());
     assert_eq!(owner.database_writable, Some(false));
-    assert!(NativeSourceReadScope::from_context(owner).is_err());
+    assert!(!SourcePartition::Target.identifies_database(&owner.target));
     let entry = &analysis.report.entries[0];
     assert_eq!(entry.executions, "9007199254740993");
     let statement = entry.statement.as_ref().unwrap();

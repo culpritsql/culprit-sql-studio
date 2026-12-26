@@ -8,7 +8,7 @@ use crate::telemetry::{
 use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity};
 use culprit_mssql_knowledge::capture_recipes::CaptureRead;
-use culprit_mssql_knowledge::deadlock_history::reads::fixture::file_row;
+use culprit_mssql_knowledge::deadlock_history::reads::fixture::{file_end, file_row};
 use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
 use culprit_mssql_knowledge::plan_capture::fixture::{KEY_LOOKUP_XDL, event};
 
@@ -30,13 +30,12 @@ fn budget() -> CollectionBudget {
     CollectionBudget { page_rows: 1, ..Default::default() }
 }
 
-fn replies(events: Vec<Rec>, verified: Vec<Rec>, final_configuration: Vec<Rec>, final_instance: Rec) -> FakeRead {
+fn replies(events: Vec<Rec>, final_configuration: Vec<Rec>, final_instance: Rec) -> FakeRead {
     FakeRead::new(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![configuration()]),
         Ok(events),
-        Ok(verified),
         Ok(final_configuration),
         Ok(vec![replace(&final_instance, &[("observed_at", Val::Text("2020-01-01T06:03:00Z".into()))])]),
         Ok(vec![epoch(100)]),
@@ -73,7 +72,7 @@ async fn consume(source: &mut EventReader<FakeRead>) -> (DeadlockHistoryHeader, 
 async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_a_database_owner_or_complete_history() {
     let rows = rows();
     let mut source = fixture(
-        replies(rows.clone(), rows, vec![configuration()], metadata()),
+        replies(rows, vec![configuration()], metadata()),
         &subject(),
         FROM,
         UNTIL,
@@ -103,7 +102,7 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     let shutdown = source.close().await;
     assert!(verified);
     assert_eq!(shutdown, SourceShutdown::Quiescent);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 7);
     assert!(
         source.read.session().calls.iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")),
         "active emitter state is not retained-file ownership"
@@ -119,9 +118,10 @@ async fn native_tick_xel_parameters_preserve_the_original_window_through_recheck
     use culprit_model::parse_utc_instant;
     let from = "2020-01-01T08:00:01.123456701+02:00";
     let until = "2020-01-01T06:00:01.123456801Z";
-    let selected = vec![rows().remove(1)];
+    let next = "2020-01-01T06:00:01.1234569Z";
+    let selected = vec![rows().remove(1), file_row(next, &event(next))];
     let mut source = fixture(
-        replies(selected.clone(), selected, vec![configuration()], metadata()),
+        replies(selected, vec![configuration()], metadata()),
         &subject(),
         from,
         until,
@@ -138,10 +138,8 @@ async fn native_tick_xel_parameters_preserve_the_original_window_through_recheck
     assert!(!header.history.accepts("2020-01-01T06:00:01.1234567Z"));
     assert!(source.recheck().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    for read in &source.read.session().calls[3..=4] {
-        assert_eq!(read.parameters[1], Parameter::Text("2020-01-01T06:00:01.1234568Z".into()));
-        assert_eq!(read.parameters[2], Parameter::Text("2020-01-01T06:00:01.1234569Z".into()));
-    }
+    let read = &source.read.session().calls[3];
+    assert_eq!(read.parameters[3], Parameter::Text("2020-01-01T06:00:01.1234568Z".into()));
 }
 
 #[tokio::test]
@@ -149,7 +147,7 @@ async fn current_process_and_xe_witness_do_not_relabel_the_generation_of_an_olde
     let at = "2019-01-01T06:00:01Z";
     let rows = vec![file_row(at, &event(at))];
     let mut source = fixture(
-        replies(rows.clone(), rows, vec![configuration()], metadata()),
+        replies(rows, vec![configuration()], metadata()),
         &subject(),
         "2019-01-01T06:00:00Z",
         "2019-01-01T06:01:00Z",
@@ -188,7 +186,7 @@ async fn changed_native_process_or_persistent_file_configuration_prevents_comple
         }
         let final_configuration = if changed == "dropped" { vec![] } else { vec![final_configuration] };
         let mut source = fixture(
-            replies(rows(), rows(), final_configuration, final_instance),
+            replies(rows(), final_configuration, final_instance),
             &subject(),
             FROM,
             UNTIL,
@@ -210,12 +208,12 @@ async fn changed_native_process_or_persistent_file_configuration_prevents_comple
 }
 
 #[tokio::test]
-async fn denied_or_relative_native_configuration_and_wrong_subject_never_trigger_runtime_target_fallback() {
+async fn a_path_from_an_unknown_folder_and_wrong_subject_never_trigger_runtime_target_fallback() {
     let mut source = fixture(
         FakeRead::new(vec![
             Ok(vec![metadata()]),
             Ok(vec![epoch(100)]),
-            Ok(vec![replace(&configuration(), &[("file_path", Val::Text("system_health.xel".into()))])]),
+            Ok(vec![replace(&configuration(), &[("file_path", Val::Text("log/system_health.xel".into()))])]),
         ]),
         &subject(),
         FROM,
@@ -269,68 +267,43 @@ async fn unsupported_native_file_timestamp_profiles_stop_before_configuration_or
 }
 
 #[tokio::test]
-async fn event_overflow_malformed_graphs_and_late_membership_change_never_become_complete_history() {
-    let mut bounded = budget();
-    bounded.max_snapshot_rows = 1;
-    let mut source = fixture(
-        replies(rows(), vec![], vec![configuration()], metadata()),
-        &subject(),
-        FROM,
-        UNTIL,
-        &bounded,
-        "unused".into(),
-        1433,
-    )
-    .unwrap();
-    source.observe().await.unwrap();
-    assert_eq!(
-        CollectionStop::from_error(&source.read_page(TelemetryStream::DeadlockEvents, None).await.err().unwrap()),
-        CollectionStop::RowLimit
-    );
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+async fn a_full_answer_says_how_far_it_reaches_and_the_next_read_goes_on_from_there() {
+    let bounded = CollectionBudget { max_snapshot_rows: 1, ..budget() };
+    let source = |rows, after: Option<&str>| {
+        let io = replies(rows, vec![configuration()], metadata());
+        fixture_after(io, &subject(), FROM, UNTIL, after, &bounded).unwrap()
+    };
+    let mut first = source(rows(), None);
+    let (header, records) = consume(&mut first).await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(header.history.read_until.as_deref(), Some("2020-01-01T06:00:01.123456800+00:00"));
+    assert!(first.recheck().await.unwrap());
+    assert_eq!(first.close().await, SourceShutdown::Quiescent);
+
+    let mut second = source(rows(), header.history.next.as_deref());
+    let (header, others) = consume(&mut second).await;
+    assert_eq!(others.len(), 1);
+    assert_ne!(others[0].position, records[0].position, "the same block again, but only its other deadlock");
+    assert_eq!(header.history.read_until, None);
+    assert_eq!(second.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_malformed_graph_never_becomes_an_empty_history() {
     let bad = file_row("2020-01-01T06:00:01Z", &KEY_LOOKUP_XDL.replace("</deadlock>", ""));
-    let mut source = fixture(
-        replies(vec![bad], vec![], vec![configuration()], metadata()),
-        &subject(),
-        FROM,
-        UNTIL,
-        &budget(),
-        "unused".into(),
-        1433,
-    )
-    .unwrap();
+    let io = replies(vec![bad], vec![configuration()], metadata());
+    let mut source = fixture(io, &subject(), FROM, UNTIL, &budget(), "unused".into(), 1433).unwrap();
     source.observe().await.unwrap();
     assert!(source.read_page(TelemetryStream::DeadlockEvents, None).await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut source = fixture(
-        replies(vec![rows().remove(0)], rows(), vec![configuration()], metadata()),
-        &subject(),
-        FROM,
-        UNTIL,
-        &budget(),
-        "unused".into(),
-        1433,
-    )
-    .unwrap();
-    consume(&mut source).await;
-    assert!(!source.recheck().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn cancellation_keeps_the_same_original_reader_and_unconfirmed_close_remains_failure() {
-    let mut io = replies(rows(), vec![], vec![configuration()], metadata()).pause_on_query(4);
+    let mut io = replies(vec![file_end(None, None)], vec![configuration()], metadata()).pause_on_query(4);
     io.shutdown = SourceShutdown::Unconfirmed;
     let mut source = fixture(io, &subject(), FROM, UNTIL, &budget(), "unused".into(), 1433).unwrap();
-    source.observe().await.unwrap();
-    assert!(
-        tokio::time::timeout(
-            std::time::Duration::from_millis(10),
-            source.read_page(TelemetryStream::DeadlockEvents, None),
-        )
-        .await
-        .is_err()
-    );
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.observe()).await.is_err());
     assert_eq!(source.read.session().calls.len(), 4);
     assert_eq!(source.read.session().closed, 0);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
@@ -352,7 +325,7 @@ fn shared_profile_only_intersects_caller_limits_and_never_becomes_a_database_or_
         total_timeout_ms: 20,
     };
     assert_eq!(shared_budget(&strict), strict);
-    assert_eq!(shared_budget(&CollectionBudget::upper_limits()).max_queries, 8 + ReadSession::SESSION_SETUP_QUERIES);
+    assert_eq!(shared_budget(&CollectionBudget::upper_limits()).max_queries, 7 + ReadSession::SESSION_SETUP_QUERIES);
     let mut unsupported = subject();
     let CollectionSubject::Shared { resource } = &mut unsupported else { panic!() };
     resource.kind = SharedResourceKind::Pool;
@@ -361,11 +334,30 @@ fn shared_profile_only_intersects_caller_limits_and_never_becomes_a_database_or_
 
 /// The files of the event session that every instance runs, over two pages.
 pub(in crate::telemetry) async fn system_health(read: &CaptureRead) -> Captured {
-    let io = replies(rows(), rows(), vec![configuration()], metadata());
+    let io = replies(rows(), vec![configuration()], metadata());
     let budget = CollectionBudget { page_rows: 1, ..held::tests::budget(read) };
     let mut source = fixture(io, &subject(), FROM, UNTIL, &budget, "unused-label".into(), 1433).unwrap();
     consume(&mut source).await;
     assert!(source.recheck().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     captured(read, "an instance", &source.read.session().calls)
+}
+
+#[tokio::test]
+async fn an_event_read_that_stops_names_its_part() {
+    let source =
+        |replies| fixture(FakeRead::new(replies), &subject(), FROM, UNTIL, &budget(), "unused".into(), 1433).unwrap();
+    let mut failing = source(vec![Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut))]);
+    assert!(failing.observe().await.is_err());
+    let _ = failing.close().await;
+    assert_eq!(failing.stopped_read().unwrap().step, Some(ReadStep::Describe));
+    let mut premature = source(vec![]);
+    assert!(premature.read_page(TelemetryStream::DeadlockEvents, None).await.is_err());
+    let _ = premature.close().await;
+    let read = premature.stopped_read().unwrap();
+    assert_eq!((read.step, read.page), (Some(ReadStep::Page), None));
+    let mut premature = source(vec![]);
+    assert!(premature.recheck().await.is_err());
+    let _ = premature.close().await;
+    assert_eq!(premature.stopped_read().unwrap().step, Some(ReadStep::Recheck));
 }

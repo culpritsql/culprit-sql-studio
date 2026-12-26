@@ -26,9 +26,11 @@ mod metadata_context;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_mysql_knowledge::reads::capture::blocking::metadata_budget;
 #[cfg(any(test, feature = "native-test-support"))]
-use culprit_mysql_knowledge::reads::capture::blocking::{METADATA_MAX_QUERIES, bounded_budget};
+use culprit_mysql_knowledge::reads::capture::blocking::{MAX_QUERIES, METADATA_MAX_QUERIES, bounded_budget};
 #[cfg(feature = "native-test-support")]
 pub use metadata_context::acquire_blocking_fixture;
+#[cfg(feature = "native-test-support")]
+pub use tests::acquire_row_lock_fixture;
 pub(super) fn native_source(
     connector: Arc<Connector>,
     focus: BlockingRequest,
@@ -79,6 +81,9 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     }
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.io.stopped_read()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

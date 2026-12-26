@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
+use culprit_core::telemetry::EngineConditionSource;
 use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
 use culprit_evidence::delivery::mutations::Fence;
@@ -7,6 +8,7 @@ use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest, time::SourceContinuity,
 };
+use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -144,6 +146,7 @@ impl SharedInvestigation {
             source: FocusSourceState::Matched,
             request: if missing { PageWaitRequestState::Missing } else { PageWaitRequestState::SameStatement },
             wait: if missing { PageWaitRelation::Unqualified } else { PageWaitRelation::OriginalObserved },
+            waiters: None,
         };
         let rows = if missing {
             vec![]
@@ -163,6 +166,7 @@ impl SharedInvestigation {
                 resolution: PageWaitResolution::Unavailable,
                 target: None,
                 index_operations: None,
+                read_once: None,
             };
             vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
                 page.source.clone(),
@@ -214,7 +218,10 @@ fn observe_owner_capture(files: &mut Files, capture: &CaptureIdentity) {
     let input = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     assert_eq!(&input.parent.capture, capture);
     assert!(matches!(input.source.target, CollectionTarget::Shared(_)));
-    assert_eq!(diagnostic_original_source_kind(&input.source), Some(DiagnosticSourceKind::WorkerQueues));
+    assert_eq!(
+        diagnostic_original_source_kind(&input.source),
+        Some(DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::WorkerQueues)))
+    );
     let rows = input
         .rows
         .iter()

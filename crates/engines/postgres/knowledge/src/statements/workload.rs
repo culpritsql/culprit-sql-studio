@@ -162,25 +162,60 @@ pub fn query_stat(row: &impl NativeRow) -> Result<PostgresStatement> {
     Ok(query)
 }
 
-/// What a scan says about the heavy statements it didn't plan: those it tried and couldn't, and other roles' it left.
-pub fn plan_notes(planned: u32, attempted: u32, others: u32) -> Option<Message> {
-    let mut notes = Vec::new();
-    if planned < attempted {
-        notes.push(culprit_model::message!(
-            "provider.postgres.plans.some_failed",
-            planned = MessageValue::Digits(planned.to_string()),
-            n = attempted,
-            attempted = MessageValue::Digits(attempted.to_string())
-        ));
+/// Planning is quick unless another session locks one of the tables. After this many statements that ran out of time a
+/// scan plans no more, so that its other reads still have some.
+pub const MAX_SLOW_PLANS: u32 = 3;
+
+/// What happened to the heavy statements that a scan wanted a plan of.
+#[derive(Default)]
+pub struct PlanCounts {
+    /// Those it tried to plan, without the `slow` ones.
+    pub attempted: u32,
+    pub planned: u32,
+    /// Other roles' statements, which it left.
+    pub others: u32,
+    /// Planning ran out of time.
+    pub slow: u32,
+    /// They have a plan, but the sizes of its tables couldn't be read.
+    pub without_table_sizes: u32,
+}
+
+impl PlanCounts {
+    pub fn message(&self) -> Option<Message> {
+        let digits = |count: u32| MessageValue::Digits(count.to_string());
+        let mut notes = Vec::new();
+        if self.planned < self.attempted {
+            notes.push(culprit_model::message!(
+                "provider.postgres.plans.some_failed",
+                planned = digits(self.planned),
+                n = self.attempted,
+                attempted = digits(self.attempted)
+            ));
+        }
+        if self.slow > 0 {
+            notes.push(culprit_model::message!(
+                "provider.postgres.plans.out_of_time",
+                n = self.slow,
+                count = digits(self.slow),
+                most = digits(MAX_SLOW_PLANS)
+            ));
+        }
+        if self.without_table_sizes > 0 {
+            notes.push(culprit_model::message!(
+                "provider.postgres.plans.without_table_sizes",
+                n = self.without_table_sizes,
+                count = digits(self.without_table_sizes)
+            ));
+        }
+        if self.others > 0 {
+            notes.push(culprit_model::message!(
+                "provider.postgres.plans.others_unplanned",
+                n = self.others,
+                count = digits(self.others)
+            ));
+        }
+        (!notes.is_empty()).then(|| Message::paragraph(notes))
     }
-    if others > 0 {
-        notes.push(culprit_model::message!(
-            "provider.postgres.plans.others_unplanned",
-            n = others,
-            count = MessageValue::Digits(others.to_string())
-        ));
-    }
-    (!notes.is_empty()).then(|| Message::paragraph(notes))
 }
 
 const TYPED_LITERAL_TYPES: &[&str] =
@@ -316,9 +351,17 @@ mod tests {
         let others = "2 heavy statements other roles ran were left unplanned: this login can do more than read \
                       statistics, and planning a statement runs the functions it reaches with this login's privileges. \
                       A login with only pg_monitor, and SELECT on the tables, plans them.";
-        assert_eq!(plan_notes(5, 5, 0), None);
-        assert_eq!(plan_notes(3, 5, 0).map(|note| note.render()).as_deref(), Some(failed));
-        assert_eq!(plan_notes(5, 5, 2).map(|note| note.render()).as_deref(), Some(others));
-        assert_eq!(plan_notes(3, 5, 2).map(|note| note.render()), Some(format!("{failed} {others}")));
+        let slow = "2 heavy statements have no plan because planning them ran out of time, for example because another \
+                    session locks one of their tables. After 3 of those, a scan plans no more.";
+        let sizes = "2 plans don't say how many rows their tables have, because that read failed.";
+        let note = |counts: PlanCounts| counts.message().map(|note| note.render());
+        let all = || PlanCounts { attempted: 5, planned: 5, ..PlanCounts::default() };
+        assert_eq!(note(PlanCounts::default()), None);
+        assert_eq!(note(all()), None);
+        assert_eq!(note(PlanCounts { planned: 3, ..all() }).as_deref(), Some(failed));
+        assert_eq!(note(PlanCounts { others: 2, ..all() }).as_deref(), Some(others));
+        assert_eq!(note(PlanCounts { slow: 2, ..all() }).as_deref(), Some(slow));
+        assert_eq!(note(PlanCounts { without_table_sizes: 2, ..all() }).as_deref(), Some(sizes));
+        assert_eq!(note(PlanCounts { planned: 3, others: 2, ..all() }), Some(format!("{failed} {others}")));
     }
 }

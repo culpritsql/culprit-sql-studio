@@ -39,7 +39,7 @@ fn section(owner: &str, (from, until): (&str, &str), queries: &[Measured]) -> Co
             original: DiagnosticCaptureRef {
                 capture: CaptureIdentity { observation_id: from.into(), revision: None },
                 source_scope_id: "b".repeat(64),
-                manifest_sha256: "c".repeat(64),
+                manifest_sha256: "c".repeat(64).into(),
             },
             interval: TelemetryInterval { native_id: from.into(), from: from.into(), until: until.into() },
             runtime_rows: Some(1),

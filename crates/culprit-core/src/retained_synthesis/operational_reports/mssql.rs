@@ -1,34 +1,19 @@
 use super::{
-    CompilationEvidence, DeliveryProblem, EngineAccess, LocalSnapshotReport, Result, SingleSource,
-    VerifiedOperationalRead, invalid,
+    CompilationEvidence, EngineAccess, LocalSnapshotReport, Result, SingleSource, VerifiedOperationalRead, invalid,
 };
-use crate::LocalCaptureAnalysisKind;
 use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
+use crate::{EngineReport, EngineReportKind};
 use culprit_model::locate_error;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::NativeReadContext;
 
 impl SingleSource<'_> {
     pub(in crate::retained_synthesis) fn task_space(self) -> Result<TaskSpaceReport> {
-        let header = self.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        if !LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::TaskSpace).accepts_snapshot_dataset(header.dataset) {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
-        let context = self.description.snapshot_read_context()?;
-        let tasks = self
-            .input
-            .rows()
-            .iter()
-            .map(|row| row.body.task_allocation().ok_or_else(|| locate_error!(invalid())))
-            .collect::<Result<Vec<_>>>()?;
-        culprit_mssql::request_work::task_space::report::explain_capture(
-            &tasks,
-            &self.input.outcome()?,
-            &context,
-            self.access,
-        )
-        .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
+        let EngineReport::Mssql(MssqlReport::TaskSpace(report)) =
+            self.engine_report(EngineReportKind::Mssql(MssqlReportKind::TaskSpace))?;
+        Ok(*report)
     }
 
     pub(in crate::retained_synthesis) fn request_memory(self) -> Result<MemoryParticipantsReport> {
@@ -74,9 +59,6 @@ impl MssqlCaptureAnalysis {
             }
             MssqlCaptureAnalysis::RequestMemory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(
                 Box::new(SingleSource::local(read, access)?.request_memory()?),
-            ))),
-            MssqlCaptureAnalysis::TaskSpace => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(
-                Box::new(SingleSource::local(read, access)?.task_space()?),
             ))),
             MssqlCaptureAnalysis::CompletedSpills => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::CompletedSpills(Box::new(

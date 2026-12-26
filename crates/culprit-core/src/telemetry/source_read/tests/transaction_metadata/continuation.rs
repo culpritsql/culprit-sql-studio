@@ -68,7 +68,7 @@ fn restored_metadata_stages_require_one_statement_across_both_observations() {
     let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
     let focus = continuation(&episode, &source, &row, &reference);
     let first = episode.source_reads.get(focus.question).unwrap().clone();
-    let next = crate::telemetry::SourceReadStage { focus, state: SourceReadStageState::Pending };
+    let next = crate::telemetry::SourceReadStage::new(focus, SourceReadStageState::Pending);
     assert!(SourceReadStages::from_stages(vec![first.clone(), next.clone()]).is_ok());
     let mut changed = first;
     let SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataWait {
@@ -107,7 +107,7 @@ fn failed_continuation_enrollment_cannot_leave_an_orphan() {
     let trial = trial();
     let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
     let focus = continuation(&episode, &source, &row, &reference);
-    let pending = crate::telemetry::SourceReadStage { focus, state: SourceReadStageState::Pending };
+    let pending = crate::telemetry::SourceReadStage::new(focus, SourceReadStageState::Pending);
     assert!(pending.is_valid());
     let mut empty = SourceReadStages::new();
     assert!(!empty.needs_admission(&pending.focus, DiagnosticLifecycle::Active));

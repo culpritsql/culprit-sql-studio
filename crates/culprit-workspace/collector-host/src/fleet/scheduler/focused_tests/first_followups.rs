@@ -1,6 +1,7 @@
 //! What a new incident may expect of the scheduler.
 use super::super::tests::pools;
 use super::*;
+use culprit_model::MeasurementScope;
 
 /// One database that is polled every two minutes and has nothing else to read.
 fn quiet() -> (FleetInventory, Scheduler, ScheduleState) {
@@ -25,14 +26,14 @@ fn answer(scheduler: &mut Scheduler, state: &mut ScheduleState, job: &FocusedJob
     persist(scheduler, state, update);
 }
 /// The longest time without a turn, also before the first and after the last one.
-fn longest_gap(turns: &[u64], end: u64) -> u64 {
+pub(super) fn longest_gap(turns: &[u64], end: u64) -> u64 {
     let ends = turns.iter().copied().chain([end]);
     [0].into_iter().chain(turns.iter().copied()).zip(ends).map(|(from, until)| until - from).max().unwrap()
 }
 
 /// The first question about a request that a poll saw at `seen`.
 fn incident(fleet: &FleetInventory, seed: &str, recipe: &str, seen: u64) -> FocusedJob {
-    FocusedJob { first_seen_at: Some(wall(seen as i64)), ..job(fleet, seed, recipe) }
+    FocusedJob { live: Some(seen_waiting(seen as i64)), ..job(fleet, seed, recipe) }
 }
 
 fn started(work: Work) -> FocusedJob {
@@ -48,6 +49,30 @@ fn the_newest_incident_is_followed_up_first() {
     }
     let first = started(reserve(&mut scheduler, &mut state, 2));
     assert_eq!(first.key, job(&fleet, "newer", "page-target").key);
+}
+
+/// The rights of a whole pool may be missing, and nothing says that this time the server answers.
+#[test]
+fn a_question_that_was_refused_before_lets_every_other_one_go_first_and_still_gets_its_turn() {
+    let (fleet, mut scheduler, mut state) = quiet();
+    let refused = incident(&fleet, "refused", "page-target", 1).asked_again_after_a_refusal();
+    assert!(refused.is_valid() && !FocusedJob { live: Some(seen_waiting(1)), ..refused.clone() }.is_valid());
+    enqueue(&mut scheduler, &mut state, refused, 1);
+    enqueue(&mut scheduler, &mut state, job(&fleet, "general", "blocker"), 2);
+    enqueue(&mut scheduler, &mut state, incident(&fleet, "new", "holder", 0), 2);
+    let mut order = Vec::new();
+    let mut at = 3;
+    while order.len() < 3 {
+        at += scheduler.wait(seconds(at)).as_secs() + 1;
+        match reserve(&mut scheduler, &mut state, at) {
+            Work::Scheduled(_) => finish(&mut scheduler, &mut state, at, Outcome::Complete),
+            Work::Focused(next) => {
+                answer(&mut scheduler, &mut state, &next, at);
+                order.push(next.recipe_id);
+            }
+        }
+    }
+    assert_eq!(order, ["holder", "blocker", "page-target"]);
 }
 
 #[test]
@@ -84,10 +109,11 @@ fn a_pool_under_pressure_makes_a_new_incident_wait_too() {
     enqueue(&mut scheduler, &mut state, incident(&fleet, "newer", "page-target", 4), 4);
     assert!(scheduler.take(seconds(62)).unwrap().is_none(), "the pool rests a minute after its first refusal");
     assert_eq!(started(reserve(&mut scheduler, &mut state, 63)).key, job(&fleet, "newer", "page-target").key);
-    finish(&mut scheduler, &mut state, 64, Outcome::FocusedComplete { result: result("newer") });
+    let measured = LoadCheck { refused_by: None, passed: vec![MeasurementScope::Database] };
+    settle(&mut scheduler, &mut state, 64, Outcome::FocusedComplete { result: result("newer") }, &measured);
     // Nothing was asked about the older one, so it is still a first question and rests no longer than one.
     let refused = &state.focused[&job(&fleet, "older", "blocker").key];
-    assert_eq!((refused.asked, refused.failures), (false, 1));
+    assert_eq!((refused.asked, refused.failures), (false, 0));
     assert_eq!(started(scheduler.take(seconds(66)).unwrap().unwrap()).key, job(&fleet, "older", "blocker").key);
 }
 

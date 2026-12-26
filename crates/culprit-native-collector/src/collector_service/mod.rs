@@ -18,6 +18,8 @@ pub use host::{EnrollableSource, SavedSource, SourceHost, SourceProvider, Source
 pub use runtime::CollectorRuntime;
 #[cfg(test)]
 mod startup_tests;
+#[cfg(test)]
+mod unusable_tests;
 /// Parts of the service that a host's own tests run against its real sources.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -45,10 +47,11 @@ use crate::collector::{
     synthesis::AutomaticSynthesis,
 };
 use config::*;
+use culprit_collector::ending::Ended;
 use culprit_core::{evidence::NativeRange, telemetry::*};
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
 use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport, sign_in::SignIn};
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{Error, Result, error_detail::DeliveryProblem};
 use culprit_protocol::FleetSummary;
 use observed::{ArchiveNotice, HealthSources, ObservedReporter};
 use restore::{Journals, RecoveredOutbox, Restoration};
@@ -72,6 +75,8 @@ pub struct Adapters<H, R> {
     pub host: H,
     credentials: Arc<dyn culprit_auth::CredentialResolver>,
     pub recovery: R,
+    /// The bucket or container of the archive, as an operator knows it.
+    pub archive: String,
     pub destination: Box<dyn StoreWriteDestination>,
     pub contract: Contract,
 }
@@ -101,7 +106,10 @@ impl<H: SourceHost> ConfiguredAdapters<H> {
         config.validate()?;
         let mut host = runtime.host(&config.workspace);
         if mode == SourceMode::Collect {
-            host = sources::bind(host, config, credentials.as_ref())?;
+            // Somebody who checks the configuration wants every connection to work.
+            if let Some(error) = sources::bind(&mut host, config, credentials.as_ref()).into_values().next() {
+                return Err(error);
+            }
         }
         let recovery = runtime.recovery.configure(&config.recovery, credentials.as_ref())?;
         let transport = recovery.transport;
@@ -115,15 +123,15 @@ impl<H: SourceHost> ConfiguredAdapters<H> {
             destination.destination().into(),
             destination.schema_digest().into(),
         )?;
-        Ok(Self { host, credentials, recovery: transport, destination, contract })
+        Ok(Self { host, credentials, recovery: transport, archive: recovery.access_scope, destination, contract })
     }
     pub async fn open(self, start: RecoveryStart) -> Result<OpenAdapters<H>> {
-        let Self { host, credentials, recovery: transport, destination, contract } = self;
+        let Self { host, credentials, recovery: transport, archive, destination, contract } = self;
         let recovery = Arc::new(match start {
             RecoveryStart::Initialize => ObjectRecoveryStore::create(transport, contract.clone()).await?,
             RecoveryStart::Open => ObjectRecoveryStore::open(transport, contract.clone()).await?,
         });
-        Ok(Adapters { host, credentials, recovery, destination, contract })
+        Ok(Adapters { host, credentials, recovery, archive, destination, contract })
     }
 }
 
@@ -144,7 +152,7 @@ async fn run_with_runtime<H: SourceHost>(
     reporter: &dyn ServiceReporter,
 ) -> Result<FleetSummary> {
     // Startup must inspect durable source debt and restore native evidence before resolving source profiles.
-    // Explicit validate() still checks every configured source offline.
+    // Explicit validate() still checks every configured source offline. A start sets the unusable ones aside.
     let delivery = ConfiguredAdapters::new(config, SourceMode::DeliveryOnly, runtime)?;
     if mode == SourceMode::DeliveryOnly && max_work.is_some() {
         return Err(DeliveryProblem::InvalidContract.error());
@@ -156,7 +164,11 @@ async fn run_with_runtime<H: SourceHost>(
     let probes = HealthServer::bind(config.health_listen, health.clone()).await?;
     let observed = ObservedReporter { health: &health, delegate: reporter };
     let run = ServiceRun { config, cancellation, observed, mode, max_work };
-    with_background(cancellation, run_configured(runtime, delivery, &run), probes.run(cancellation)).await
+    let probes = async {
+        probes.run(cancellation).await;
+        Ok(())
+    };
+    with_background(cancellation, run_configured(runtime, delivery, &run), probes).await
 }
 
 /// Everything that needs the archive before the first read.
@@ -177,7 +189,8 @@ async fn start<H: SourceHost>(
     delivery: ConfiguredAdapters<H>,
     run: &ServiceRun<'_>,
 ) -> Result<Option<Started<H>>> {
-    let Adapters { host, credentials, recovery, destination, contract } = delivery.open(RecoveryStart::Open).await?;
+    let Adapters { host, credentials, recovery, destination, contract, .. } =
+        delivery.open(RecoveryStart::Open).await?;
     if run.cancellation.is_cancelled() {
         return Ok(None);
     }
@@ -188,7 +201,8 @@ async fn start<H: SourceHost>(
         return Ok(None);
     };
     let roster = host.roster().clone();
-    let sources = sources::activate(run, host, credentials.as_ref(), &recovery, &mut recovered).await?;
+    let sources = sources::activate(run, host, credentials.as_ref(), &recovery, &mut recovered).await;
+    let sources = recovered.outbox.records().step(run.max_work.is_none(), sources).await?;
     Ok(sources.map(|sources| Started {
         recovery,
         destination,
@@ -217,6 +231,7 @@ async fn start_when_archive_answers<H: SourceHost>(
             Some(first) => first,
             None => ConfiguredAdapters::new(run.config, SourceMode::DeliveryOnly, runtime)?,
         };
+        let archive = adapters.archive.clone();
         match start(runtime, adapters, run).await {
             // Finite work reports its error instead of becoming a service.
             Err(error) if run.max_work.is_none() && unreachable(&error) => {
@@ -224,7 +239,7 @@ async fn start_when_archive_answers<H: SourceHost>(
                 run.observed.delivery(None, Err(error))?;
                 notice.update(
                     &run.observed,
-                    Some(ArchiveOutage { lasted: asked.elapsed(), collecting: false, sign_in }),
+                    Some(ArchiveOutage { lasted: asked.elapsed(), awaited: Some(archive), sign_in }),
                 )?;
             }
             started => {
@@ -248,6 +263,7 @@ async fn run_configured<H: SourceHost>(
         return Ok(FleetSummary::default());
     };
     let Started { recovery, destination, contract, roster, automatic, mut recovered, mut journals, sources } = started;
+    let (records, is_service) = (recovered.outbox.records().clone(), run.max_work.is_none());
     let store = destination.store();
     let publication = destination::open(
         destination,
@@ -255,7 +271,8 @@ async fn run_configured<H: SourceHost>(
         recovery.clone(),
         &run.config.state.join("scratch"),
         publication_domain(roster),
-    )?;
+    );
+    let publication = records.step(is_service, publication).await?;
     #[cfg(any(test, feature = "test-support"))]
     let publication = match &runtime.sink {
         Some(sink) => publication.delivering_to(sink)?,
@@ -263,8 +280,12 @@ async fn run_configured<H: SourceHost>(
     };
     let (outbox, restoration) = (&mut recovered.outbox, &mut recovered.restoration);
     let backlogs = journals.backlogs();
-    let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;
+    let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence);
+    let delivery = records.step(is_service, delivery).await?;
     let readers = HealthSources::new(outbox.delivery(), recovery.clone(), backlogs, delivery.obstacles(), store);
+    if is_service {
+        records.runs().await?;
+    }
     let health = run.observed.health;
     health.initialized()?;
     let background = with_background(
@@ -273,7 +294,12 @@ async fn run_configured<H: SourceHost>(
         synthesis::run(outbox.delivery(), &automatic, run.cancellation, health, &run.observed),
     );
     let work = run_workers(run, &sources, outbox, restoration, &recovery, delivery);
-    with_background(run.cancellation, work, background).await
+    let ended = with_background(run.cancellation, work, background).await;
+    if is_service {
+        // If even this can't be written down, the next start says that nobody knows.
+        _ = records.ends(&ended).await;
+    }
+    ended.map_err(Error::from)
 }
 
 async fn run_workers<H: SourceHost>(
@@ -283,16 +309,21 @@ async fn run_workers<H: SourceHost>(
     restoration: &mut Restoration,
     recovery: &ObjectRecoveryStore,
     mut delivery: DeliveryWorker<'_, NativeRange>,
-) -> Result<FleetSummary> {
-    let fleet = sources.fleet(run).await?;
-    if fleet.is_none() || !restoration.is_finished() {
+) -> Result<FleetSummary, Ended> {
+    let fleet = sources.fleet(run).await.map_err(Ended::at_start)?;
+    // A service reads while the archive gives the rest back. A fixed amount of work begins with all of it.
+    if fleet.is_none() || run.max_work.is_some() && !restoration.is_finished() {
         let ended = run.cancellation.child_token();
-        let policies = DiagnosticPolicies::from_inventory(&run.config.inventory, &run.config.shard)?;
+        let policies = DiagnosticPolicies::from_inventory(&run.config.inventory, &run.config.shard);
+        let policies = policies.map_err(Ended::at_start)?;
         let (has_fleet, max_work) = (fleet.is_some(), run.max_work);
         let pending = restore::finish_pending(outbox, restoration, &policies, recovery, has_fleet, max_work, &ended);
         with_background(&ended, pending, run_delivery(&mut delivery, &ended, &run.observed)).await?;
     }
     let Some(fleet) = fleet else { return Ok(FleetSummary::default()) };
-    let source = fleet.runner(outbox, recovery)?;
-    CollectorService::new(source, delivery).run(run.cancellation, run.max_work, &run.observed).await
+    let returning = restore::bring_back(outbox.beside(), restoration, recovery, run.cancellation);
+    let source = fleet.runner(outbox, recovery).map_err(Ended::at_start)?;
+    let mut service = CollectorService::new(source, delivery);
+    let service = service.run(run.cancellation, run.max_work, &run.observed);
+    with_background(run.cancellation, service, returning).await
 }

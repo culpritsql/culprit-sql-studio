@@ -1,10 +1,9 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
-use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::telemetry::CapturedOperationalRead;
-use crate::telemetry::NativeDataset;
+use super::{CollectionDescription, NativeReadContext, Result};
+use crate::facts::{EngineFact, MssqlFact};
+use crate::telemetry::{CapturedOperationalRead, SourceObservation};
 use crate::{Observation, ObservationBody, observation::DeclaredSample};
-use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::suspect_pages::{PageHistorySample, READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope};
 use culprit_protocol::CollectionDescriptionFields;
 use culprit_protocol::CollectionStop;
 
@@ -12,11 +11,15 @@ pub fn suspect_page_observation(sample: SuspectPageSample) -> Observation {
     Observation::declared_sample(DeclaredSample::SuspectPages(Box::new(sample)))
 }
 
-pub fn suspect_page_sample(observation: &Observation) -> Result<&SuspectPageSample> {
-    match &observation.body {
-        ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) if observation.is_valid() => Ok(sample),
-        _ => Err(invalid()),
+impl PageHistorySample for Observation {
+    fn page_history(&self) -> Option<&SuspectPageSample> {
+        let ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) = &self.body else { return None };
+        self.is_valid().then_some(&**sample)
     }
+}
+
+pub fn suspect_page_sample(observation: &Observation) -> Result<&SuspectPageSample> {
+    observation.page_history().ok_or_else(invalid)
 }
 
 /// A selected read's custody envelope supplies the frame and scope, and its original rows supply the samples.
@@ -32,36 +35,22 @@ pub(crate) fn retained_suspect_pages_from_captured(read: &CapturedOperationalRea
     if !read.is_valid() {
         return Err(invalid());
     }
-    READ.retain(
-        selected_description(&read.description)?,
-        read.observations.iter().map(suspect_page_sample),
-        read.read_complete,
-    )
+    let rows: Vec<_> = read.observations.iter().collect();
+    retained_suspect_pages(&read.description, &rows, read.read_complete)
 }
 
-/// The current selected native ID and process are acquisition provenance, not the history row's incarnation.
 pub(crate) fn selected_description(
     source: &CollectionDescription,
 ) -> Result<CollectionDescriptionFields<SuspectPagesScope>> {
-    if source.source != READ.selected.source {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: None,
+        scope: Some(EngineFact::Mssql(MssqlFact::SuspectPagesScope { native_database, database_writable })),
+    } = &source.observation
+    else {
         return Err(invalid());
-    }
-    source.declared_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages)), |scope| {
-        let Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
-            native_database,
-            database_writable,
-        })) = scope
-        else {
-            return Err(invalid());
-        };
-        Ok((
-            READ.source_id(),
-            SuspectPagesScope::Selected {
-                native_database: native_database.as_ref().clone(),
-                database_writable: *database_writable,
-            },
-        ))
-    })
+    };
+    culprit_mssql::suspect_pages::selected_description(source, snapshot, native_database, *database_writable)
 }
 
 pub fn suspect_page_context(source: &CollectionDescription) -> Result<NativeReadContext> {

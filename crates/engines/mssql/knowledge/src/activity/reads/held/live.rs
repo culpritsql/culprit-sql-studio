@@ -1,13 +1,13 @@
 //! Build the interactive census while retaining any qualified native action context.
+use super::NativeStatement;
 use crate::activity::live::{LiveParticipant, LiveReading};
 use crate::session::SqlServerSession;
-use culprit_model::{DatabaseIdentity, Result, i18n::ReportText, message};
-use culprit_protocol::activity::ActivityFrame;
+use culprit_model::{DatabaseIdentity, Result, i18n::ReportText, message, plan::PayloadUnavailable};
+use culprit_protocol::activity::{ActivityFrame, AnswerPart, MissingPart, MissingReason};
 pub async fn read<R: SqlServerSession>(
     reader: &mut super::ActivityReader<R>,
     qualify_actions: bool,
 ) -> Result<(LiveReading, DatabaseIdentity)> {
-    use culprit_protocol::activity::ActivityDetailStatus;
     let authority = if qualify_actions {
         super::capture::ActivityAuthorityPolicy::AdministrativeCandidates
     } else {
@@ -15,17 +15,20 @@ pub async fn read<R: SqlServerSession>(
     };
     let mut pending = super::capture::PendingActivityFrame::begin(reader, authority).await?;
     pending.require_complete()?;
-    let keys = pending.baseline.frame.sql_context_keys();
-    let limit = reader.sql_limit();
-    let details = reader.enrich(&mut pending.baseline.frame, &keys, true, limit).await?;
-    let completed = pending.finish(reader).await?;
+    // The sessions are there. The server is checked first, and their SQL comes last, because it can cost only itself then.
+    let (completed, is_late) = pending.finish_view(reader).await?;
     let context = completed.action_context;
-    let frame = completed.frame;
-    let mut notes: Vec<ReportText> = if matches!(details, ActivityDetailStatus::Unavailable { .. }) {
-        vec![message!("provider.mssql.activity.details_unavailable").into()]
+    let mut frame = completed.frame;
+    let keys = frame.sql_context_keys();
+    let limit = reader.sql_limit();
+    let reason = if is_late {
+        // The session ended with that check, and another one doesn't have to be the same server.
+        (!keys.is_empty()).then_some(MissingReason::NotInTime)
     } else {
-        Vec::new()
+        reader.enrich_last(&mut frame, &keys, limit).await?
     };
+    let missing = reason.map(|reason| MissingPart { part: AnswerPart::Statements, reason }).into_iter().collect();
+    let mut notes: Vec<ReportText> = Vec::new();
     if qualify_actions && context.is_none() {
         notes.push(message!("model.session_action.unavailable").into());
     }
@@ -40,7 +43,15 @@ pub async fn read<R: SqlServerSession>(
         .into_iter()
         .map(|record| {
             let statement = if record.facts.key.request.is_some() { &record.current_sql } else { &record.previous_sql };
-            let sql = statement.text().map(str::trim).filter(|sql| !sql.is_empty()).map(String::from);
+            let sql = match statement {
+                // The text of a request without a current statement is its whole batch. The point has it as such.
+                NativeStatement::Available(_) if record.facts.code_without_a_statement().is_some() => {
+                    Err(PayloadUnavailable::Missing)
+                }
+                NativeStatement::Available(text) if text.trim().is_empty() => Err(PayloadUnavailable::Missing),
+                NativeStatement::Available(text) => Ok(text.trim().to_owned()),
+                NativeStatement::Unavailable(reason) => Err(*reason),
+            };
             LiveParticipant { point: record.into_redacted_point(), sql }
         })
         .collect();
@@ -48,6 +59,7 @@ pub async fn read<R: SqlServerSession>(
         census: ActivityFrame { context: completed.context, snapshot: completed.snapshot, rows },
         action_context: context,
         notes,
+        missing,
     };
     Ok((live, database))
 }

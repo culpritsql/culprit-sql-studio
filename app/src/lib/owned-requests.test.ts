@@ -35,7 +35,7 @@ test("Owned desktop requests: discovery and previews, ordered registration, over
     registration.resolve();
     check(await old, "A search aborted during registration must reject");
     check(calls.length === 2 && calls[1]?.command === cancel && calls[0]?.id === calls[1]?.id, "Registration must be followed by cancellation, not dispatch");
-    check(await run("discover_azure", { terms: ["rcs"] }) === "next result", "An aborted registration must not wedge the next search");
+    check(await run("discover_azure", { terms: ["parcels"] }) === "next result", "An aborted registration must not wedge the next search");
   }
 
   // Register in user order even when native IPC acknowledges the first registration late.
@@ -51,7 +51,7 @@ test("Owned desktop requests: discovery and previews, ordered registration, over
     });
     const old = run<string>("discover_azure", { terms: ["or-"] });
     await until(() => calls.length === 1);
-    const next = run<string>("discover_aws", { terms: ["rcs"], regions: [] });
+    const next = run<string>("discover_aws", { terms: ["parcels"], regions: [] });
     await Promise.resolve();
     check(calls.length === 1, "A newer registration must wait for the prior registration acknowledgment");
     registration.resolve();

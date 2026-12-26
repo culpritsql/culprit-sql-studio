@@ -17,7 +17,7 @@ pub(super) const MSSQL_PARAMETER_CONTEXT_SCOPE_DOMAIN: &str = "mssql-parameter-c
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlParameterContextProof {
     pub source_scope: String,
-    pub input_sha256: String,
+    pub input_sha256: OriginalDigest,
     pub context: PlanParameterContext,
 }
 
@@ -52,7 +52,7 @@ impl MssqlParameterContextProof {
 
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.source_scope)
-            && valid_digest(&self.input_sha256)
+            && self.input_sha256.is_valid()
             && self.context.is_valid()
             && json_size(self, MAX_MSSQL_PARAMETER_CONTEXT_BYTES).is_ok()
             && {
@@ -76,7 +76,7 @@ impl MssqlParameterContextProof {
         scope: &str,
         value: &MssqlRetainedPlanDefinition,
         context: &PlanParameterContext,
-    ) -> Result<String> {
+    ) -> Result<OriginalDigest> {
         serde_json::to_vec(&(
             "mssql-retained-parameter-context-v1",
             scope,
@@ -86,7 +86,7 @@ impl MssqlParameterContextProof {
             PayloadBinding::from(&value.batch_plan),
             context,
         ))
-        .map(|bytes| digest(&bytes))
+        .map(|bytes| digest(&bytes).into())
         .map_err(|_| culprit_model::locate_error!(invalid()))
     }
 }

@@ -28,6 +28,7 @@ impl Runtime {
             executions: cell(&row.executions)?,
             metrics: cell(&row.metrics)?,
             page_server_reads: cell(&row.page_server_reads)?,
+            is_forced: cell(&row.is_forced)?,
             first_execution_at: cell(&row.first_execution_at)?,
             last_execution_at: cell(&row.last_execution_at)?,
         }
@@ -44,6 +45,7 @@ impl Runtime {
             "executions": row.executions.value()?,
             "metrics": row.metrics.value()?,
             "page_server_reads": row.page_server_reads.value()?,
+            "is_forced": row.is_forced.value()?,
             "first_execution_at": row.first_execution_at.value()?,
             "last_execution_at": row.last_execution_at.value()?,
         })))

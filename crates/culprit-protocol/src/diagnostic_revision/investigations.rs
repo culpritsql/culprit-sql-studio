@@ -10,14 +10,25 @@ use culprit_model::{Result, error_detail::CollectionStop, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// After a refusal the collector may ask the same question again. After any other stop it doesn't.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api=culprit_model,id=culprit_model::EngineId)]
 pub enum DiagnosticInvestigationOutcome {
     Admitted,
-    Stopped { issue: DiagnosticAnalysisIssue },
-    Captured { capture: DiagnosticCaptureRef },
+    Stopped {
+        issue: DiagnosticAnalysisIssue,
+    },
+    Refused {
+        issue: DiagnosticAnalysisIssue,
+    },
+    Captured {
+        capture: DiagnosticCaptureRef,
+        /// How often the follow-up found what it looked for in this incident. None if its report says it, or if the
+        /// read didn't see everything.
+        found: Option<u32>,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -33,14 +44,15 @@ pub struct DiagnosticInvestigationEvent<Intent> {
 }
 
 impl DiagnosticInvestigationOutcome {
-    /// Before interpreting a retained answer, a source read records only the attempt's native result.
-    pub fn source_read_state<Answer>(&self) -> crate::source_read::SourceReadStageState<Answer> {
+    /// The stage of a source read whose attempt began or stopped. A stored result says nothing until it is an answer.
+    pub fn source_read_state<Answer>(&self) -> Option<crate::source_read::SourceReadStageState<Answer>> {
         use crate::source_read::SourceReadStageState;
-        match self {
+        Some(match self {
             Self::Admitted => SourceReadStageState::Collecting,
-            Self::Captured { capture } => SourceReadStageState::Captured { capture: capture.clone() },
+            Self::Captured { .. } => return None,
             Self::Stopped { issue } => SourceReadStageState::Stopped { issue: issue.clone() },
-        }
+            Self::Refused { issue } => SourceReadStageState::Refused { issue: issue.clone() },
+        })
     }
 }
 
@@ -53,12 +65,14 @@ impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
             DiagnosticInvestigationOutcome::Admitted => {
                 self.attempt.is_none() && self.source_work == SourceWorkState::NotStarted
             }
-            DiagnosticInvestigationOutcome::Stopped { .. } => match self.source_work {
-                SourceWorkState::NotStarted | SourceWorkState::Unconfirmed => true,
-                SourceWorkState::Quiescent => self.attempt.is_some(),
-                SourceWorkState::Active => false,
-            },
-            DiagnosticInvestigationOutcome::Captured { capture } => {
+            DiagnosticInvestigationOutcome::Stopped { .. } | DiagnosticInvestigationOutcome::Refused { .. } => {
+                match self.source_work {
+                    SourceWorkState::NotStarted | SourceWorkState::Unconfirmed => true,
+                    SourceWorkState::Quiescent => self.attempt.is_some(),
+                    SourceWorkState::Active => false,
+                }
+            }
+            DiagnosticInvestigationOutcome::Captured { capture, .. } => {
                 self.source_work == SourceWorkState::Quiescent
                     && capture.is_valid()
                     && self.attempt.as_ref().is_some_and(|attempt| {
@@ -164,7 +178,7 @@ pub fn primary_investigation_progress(
             (DiagnosticAnalysisStatus::Unresolved, Some(DiagnosticAnalysisIssue::NativeContextGone))
         }
         (true, DiagnosticInvestigationOutcome::Captured { .. }) => (DiagnosticAnalysisStatus::Analyzed, None),
-        (_, DiagnosticInvestigationOutcome::Stopped { issue }) => {
+        (_, DiagnosticInvestigationOutcome::Stopped { issue } | DiagnosticInvestigationOutcome::Refused { issue }) => {
             (DiagnosticAnalysisStatus::Deferred, Some(issue.clone()))
         }
         (_, DiagnosticInvestigationOutcome::Admitted | DiagnosticInvestigationOutcome::Captured { .. }) => {

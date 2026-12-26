@@ -40,6 +40,8 @@ fn original_runtime() -> (CollectionDescription, RuntimeMeasurement) {
         source: "native-query-store".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             interval: TelemetryInterval {
                 native_id: "1".into(),
@@ -66,6 +68,7 @@ fn original_runtime() -> (CollectionDescription, RuntimeMeasurement) {
         executions: culprit_model::Counter::new(1),
         metrics: vec![],
         page_server_reads: Some(Box::new(statistics())),
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     };

@@ -10,10 +10,10 @@ export type PostgresLockPoint = { observed_at: string,
  */
 waiter: ActivityKey, waiter_matches: boolean, single_backend: boolean, 
 /**
- * Retained relevant backend/parallel-worker rows, bounded separately from the lock snapshot.
+ * The sessions of this read that were still there, with their parallel workers.
  */
 actor_rows: number, resource: PostgresRelationLockTag | null, requested_mode: PostgresRelationLockMode | null, 
 /**
- * A bounded prefix is never a complete resource/mode census, even when the owning Activity frame reached EOF.
+ * The locks that these sessions wait for, and those that they have on the same relations. None is left out.
  */
-snapshot_rows: number, snapshot_limit: number, snapshot_complete: boolean, blockers_complete: boolean, blockers: Array<PostgresLockBlocker>, };
+snapshot_rows: number, blockers_complete: boolean, blockers: Array<PostgresLockBlocker>, };

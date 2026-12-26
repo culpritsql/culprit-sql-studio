@@ -122,9 +122,10 @@ fn a_writes_rows_say_which_totals_they_come_from() {
     let said = |scan: ScanFixture| {
         decided(scan, None, |cx, case| {
             let window = cx.snapshot.workload.as_ref().unwrap().window_phrase();
-            let cost = write_cost(cx, case.query, &case.proof);
-            let (fewer, _) = heavy_remedy(cx, &case.proof, None, None, case.query, StatementKind::Write, true);
-            let fix = fewer.fix(cx, case.query, &case.proof, None).summary;
+            let cost = write_cost(cx, case.statement.query, &case.proof);
+            let (fewer, _) =
+                heavy_remedy(cx, &case.proof, None, None, case.statement.query, StatementKind::Write, true);
+            let fix = fewer.fix(cx, case.statement.query, &case.proof, None).summary;
             (cost.contains(&format!("on average over {window}")), fix.contains(&format!("nothing over {window}")))
         })
     };
@@ -137,7 +138,8 @@ fn a_writes_rows_say_which_totals_they_come_from() {
     assert_eq!(said(scanned(UPDATE, 500.0, 10.0, 0.0, few)), (false, false), "half of all its runs");
 
     let rewrites = |text: &str| {
-        decided(one(text, cheap), None, |cx, case| write_cost(cx, case.query, &case.proof)).contains("rewrites it")
+        decided(one(text, cheap), None, |cx, case| write_cost(cx, case.statement.query, &case.proof))
+            .contains("rewrites it")
     };
     let known =
         "INSERT INTO app.orders (id, note) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET id = orders.id RETURNING id";
@@ -178,7 +180,7 @@ fn a_steps_advice_is_about_that_step() {
             });
             q.plan = Some(under(filtered, NodeKind::Sort, |_| {}));
         });
-        decided(scan, None, |cx, case| operator_fix(cx, &case.proof, case.query, id).map(|fix| fix.summary))
+        decided(scan, None, |cx, case| operator_fix(cx, &case.proof, case.statement.query, id).map(|fix| fix.summary))
     };
     let (scan, sort) = (advice(1).unwrap(), advice(100).unwrap());
     assert!(scan.contains("orders") && !sort.contains("orders"), "{scan} | {sort}");
@@ -198,8 +200,8 @@ fn a_step_is_narrowed_only_where_it_filters_a_scan() {
             }));
         });
         decided(scan, None, |_, case| {
-            let input = admitted_plan(case.query, &case.proof).unwrap();
-            scan_step(&case.proof, input, &case.plan.unwrap().root, case.query, StatementKind::Read).is_some()
+            let input = admitted_plan(case.statement.query, &case.proof).unwrap();
+            scan_step(&case.proof, input, &case.plan.unwrap().root, case.statement.query, StatementKind::Read).is_some()
         })
     };
     assert!(narrowed(NodeKind::Scan, Some("kind = 7")));

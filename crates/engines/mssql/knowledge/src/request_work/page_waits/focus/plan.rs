@@ -2,7 +2,8 @@
 //! The caller authenticates the page receipt and the original frame independently.
 use super::{PageCapture, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, invalid, writers::PageWaitWriterRequest};
-use culprit_model::{ActivityScopeBasis, ObservationBounds, Result};
+use crate::rights;
+use culprit_model::{ActivityScopeBasis, ObservationBounds, Result, error::SourceRefusal};
 use culprit_protocol::{
     DiagnosticEvidenceRef, SourcePartition,
     activity::{
@@ -24,54 +25,17 @@ where
         frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, impl ActivityFocusSource>,
     ) -> Result<FocusPlan<Self>> {
         let Some(task) = &page.task_wait else { return Ok(FocusPlan::NotRequired) };
-        let (target, partition) = source.target_partition();
-        if !page.supports_task_holders(target) {
-            return Ok(FocusPlan::Unavailable(Issue::Unsupported));
+        if !page.supports_task_holders(source.target_partition().0) {
+            return Ok(FocusPlan::Unavailable(if page.hides_task_page() {
+                Issue::Refused { refusal: SourceRefusal::missing_right(rights::PAGE_OWNER) }
+            } else {
+                Issue::Unsupported
+            }));
         }
-        if !frame.read_complete() {
-            return Ok(FocusPlan::Unavailable(Issue::EvidenceUnavailable));
-        }
-        if !frame.context().has_qualified_local_owner()
-            || !partition.is_qualified_for(target)
-            || !matches!(partition, SourcePartition::InstanceLocal { .. })
-        {
-            let owner = &frame.context().partition;
-            let part = owner.missing_part().or(partition.missing_part());
-            return Ok(part.unwrap_or(MissingIdentity::Member).into());
-        }
-        let role = source.observed_role()?;
-        if frame.native().database_writable.is_none() || role.is_none() {
-            return Ok(FocusPlan::Unavailable(Issue::EvidenceUnavailable));
-        }
-        if frame.context().target != *target
-            || frame.context().partition != *partition
-            || frame.native().database_writable != role
-            || ObservationBounds::new(&frame.native().observed_until, &page.observed_from).is_none()
-        {
-            return Ok(FocusPlan::Unavailable(Issue::SourceChanged));
-        }
-        let Some((original, parent)) = frame.established_row(&page.request.key) else {
-            let saved = frame.row(&page.request.key).is_some_and(|row| row.reference.is_some());
-            return Ok(if saved { MissingIdentity::Session } else { MissingIdentity::Original }.into());
-        };
-        if frame.native().epoch.is_none() {
-            return Ok(MissingIdentity::Epoch.into());
-        }
-        let Some(statement) = &original.statement_identity else {
-            return Ok(MissingIdentity::Statement.into());
-        };
-        if source.activity_receipt().is_some_and(|expected| !parent.belongs_to(expected)) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(page_statement) = page.statement_identity.as_ref() else {
-            return Ok(MissingIdentity::Statement.into());
-        };
-        if original.scope != ActivityScopeBasis::RequestDatabase || page_statement != statement {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let participant = match ActivityRequestFocus::from_original(frame.source(), original, parent)? {
-            Ok(participant) => participant,
-            Err(part) => return Ok(part.into()),
+        let participant = match coordinator(source, page, frame)? {
+            FocusPlan::Ready(participant) => *participant,
+            FocusPlan::Unavailable(issue) => return Ok(FocusPlan::Unavailable(issue)),
+            FocusPlan::NotRequired => return Ok(FocusPlan::NotRequired),
         };
         let focus = Self {
             participant,
@@ -86,6 +50,63 @@ where
         }
         Ok(FocusPlan::Ready(Box::new(focus)))
     }
+}
+
+/// The request of the original frame whose task the page row names.
+pub(crate) fn coordinator<N: RequestSession, L: ActivityLock>(
+    source: &impl PageCapture<RequestPoint<N, L>>,
+    page: &PageWaitObservation<RequestPoint<N, L>>,
+    frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, impl ActivityFocusSource>,
+) -> Result<FocusPlan<ActivityRequestFocus<RequestPoint<N, L>>>>
+where
+    RequestPoint<N, L>: Clone + PartialEq,
+{
+    let (target, partition) = source.target_partition();
+    if !frame.read_complete() {
+        return Ok(FocusPlan::Unavailable(Issue::EvidenceUnavailable));
+    }
+    if !frame.context().has_qualified_local_owner()
+        || !partition.is_qualified_for(target)
+        || !matches!(partition, SourcePartition::InstanceLocal { .. })
+    {
+        let owner = &frame.context().partition;
+        let part = owner.missing_part().or(partition.missing_part());
+        return Ok(part.unwrap_or(MissingIdentity::Member).into());
+    }
+    let role = source.observed_role()?;
+    if frame.native().database_writable.is_none() || role.is_none() {
+        return Ok(FocusPlan::Unavailable(Issue::EvidenceUnavailable));
+    }
+    if frame.context().target != *target
+        || frame.context().partition != *partition
+        || frame.native().database_writable != role
+        || ObservationBounds::new(&frame.native().observed_until, &page.observed_from).is_none()
+    {
+        return Ok(FocusPlan::Unavailable(Issue::SourceChanged));
+    }
+    let Some((original, parent)) = frame.established_row(&page.request.key) else {
+        let saved = frame.row(&page.request.key).is_some_and(|row| row.reference.is_some());
+        return Ok(if saved { MissingIdentity::Session } else { MissingIdentity::Original }.into());
+    };
+    if frame.native().epoch.is_none() {
+        return Ok(MissingIdentity::Epoch.into());
+    }
+    let Some(statement) = &original.statement_identity else {
+        return Ok(MissingIdentity::Statement.into());
+    };
+    if source.activity_receipt().is_some_and(|expected| !parent.belongs_to(expected)) {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    let Some(page_statement) = page.waiting_statement() else {
+        return Ok(MissingIdentity::Statement.into());
+    };
+    if original.scope != ActivityScopeBasis::RequestDatabase || page_statement != statement {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    Ok(match ActivityRequestFocus::from_original(frame.source(), original, parent)? {
+        Ok(participant) => FocusPlan::Ready(Box::new(participant)),
+        Err(part) => part.into(),
+    })
 }
 
 impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
@@ -103,6 +124,10 @@ where
             return Ok(FocusPlan::Unavailable(issue));
         }
         let participant = original.participant();
+        // The text of the statement couldn't be read, for example because its procedure is encrypted.
+        if page.statement_identity.is_none() && participant.statement_identity.is_some() {
+            return Ok(MissingIdentity::Statement.into());
+        }
         if !frame.context().partition.is_qualified_for(&frame.context().target)
             || frame.capture_ref().is_some_and(|capture| capture != participant.parent.capture_ref())
             || frame.context().target != participant.target

@@ -1,9 +1,10 @@
 //! Bind Timescale scheduler points to the host's checked capture.
-use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_model::error::Result;
 use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleOriginal;
+use culprit_protocol::scheduler::SchedulerOriginal;
 
-use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleJobPoint, TimescaleJobsMetadata};
+use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobPoint;
 
 impl CollectionDescription {
     pub(crate) fn timescale_original(&self) -> Option<TimescaleOriginal<'_>> {
@@ -15,7 +16,7 @@ impl CollectionDescription {
         else {
             return None;
         };
-        metadata.original(super::scheduler_original(self, snapshot)?)
+        metadata.original(SchedulerOriginal::of(self, snapshot)?)
     }
 }
 
@@ -35,33 +36,6 @@ impl culprit_postgres_knowledge::redact::SharedSchedulerRow for crate::Observati
         self.key = fact.redact_scheduler_point()?;
         Ok(())
     }
-}
-
-pub(crate) fn timescale_metadata_accepts(
-    metadata: &TimescaleJobsMetadata,
-    snapshot: &StateSnapshotDescription,
-    row: &crate::Observation,
-) -> bool {
-    timescale_row_point(row).is_some_and(|point| {
-        metadata.accepts(&snapshot.observed_from, &snapshot.observed_until, row.source.as_str(), point)
-    })
-}
-
-pub(crate) fn timescale_metadata_matches_snapshot(
-    metadata: &TimescaleJobsMetadata,
-    snapshot: &StateSnapshotDescription,
-) -> bool {
-    snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Jobs
-        && metadata.matches_population(&snapshot.observed_from, snapshot.records, &snapshot.sources)
-}
-
-pub(crate) fn timescale_metadata_matches_source(
-    metadata: &TimescaleJobsMetadata,
-    source: &CollectionDescription,
-    snapshot: &StateSnapshotDescription,
-) -> bool {
-    super::scheduler_original(source, snapshot).and_then(|header| metadata.original(header)).is_some()
 }
 
 pub type TimescaleJobsSnapshot =

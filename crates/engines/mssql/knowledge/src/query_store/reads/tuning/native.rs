@@ -1,7 +1,7 @@
 use super::Kind;
 use crate::row::{
-    NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_boolean, optional_integer,
-    optional_signed_integer, optional_text, optional_text_count, text,
+    NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_boolean, optional_integer, optional_text,
+    optional_text_count, text,
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -120,13 +120,18 @@ pub async fn read_kind<R: SqlServerSession>(
     }
     let mut keys = std::collections::BTreeSet::new();
     let mut unread_counts = Vec::new();
-    let rows = decode_rows(&rows, &mut unread_counts, |row| {
+    let mut rows = decode_rows(&rows, &mut unread_counts, |row| {
         let fact = decode(row, kind, layout)?;
         if !fact.evidence().is_valid() || !keys.insert(fact.evidence().key()) {
             return Err(invalid_data().into());
         }
         Ok(fact)
     })?;
+    // SQL Server would reserve memory to sort these, and more rows than the limit are refused, not cut.
+    rows.sort_by(|left, right| match (left, right) {
+        (TuningRow::Recommendation(left), TuningRow::Recommendation(right)) => left.name.cmp(&right.name),
+        _ => std::cmp::Ordering::Equal,
+    });
     Ok(Some(TuningRows { rows, unread_counts }))
 }
 pub use crate::query_store::sql::{forced_plans_sql, recommendations_sql};
@@ -147,7 +152,6 @@ pub fn hints_sql(replica: bool, source: bool) -> String {
     )
 }
 /// The layout, and what each layout that a server can have selects.
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> Vec<String> {
     let mut statements = vec![LAYOUT.to_owned(), OPTIONS.to_owned(), recommendations_sql()];
     statements.extend([false, true].map(forced_plans_sql));
@@ -180,7 +184,7 @@ fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow, Row
             hint: hint_payload(row)?,
             failures: count(row, "query_hint_failure_count")?,
             last_failure_reason: optional_text(row, "last_query_hint_failure_reason_desc")?,
-            native_source: optional_signed_integer(row, "native_source")?.map(crate::row::narrow::<i32>).transpose()?,
+            native_source: crate::row::optional_code::<i32>(row, "native_source")?,
             native_source_name: optional_text(row, "native_source_name")?,
             reset: culprit_model::ResetMarker::Unknown,
         })),
@@ -208,7 +212,7 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
         reason: optional_text(row, "reason")?,
         state: optional_text(row, "state")?,
         state_reason: optional_text(row, "state_reason")?,
-        score: optional_integer(row, "score")?.map(crate::row::narrow::<u8>).transpose()?,
+        score: crate::row::optional_code::<u8>(row, "score")?,
         query_id: native_id(row, "query_id")?,
         regressed: plan_statistics(row, "regressed")?,
         recommended: plan_statistics(row, "recommended")?,

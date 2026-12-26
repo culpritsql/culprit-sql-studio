@@ -1,11 +1,14 @@
 //! Offline namespace-bound helpers consume published Gold; no KQL detector or native current-state inference.
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
-    query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, render_friendly_query},
+    query_helpers::{
+        QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query, statuses_that_show_absence,
+    },
+    ranked_answers::SHOWN_FIRST,
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::Result;
-fn string(value: &str) -> Result<String> {
+pub(crate) fn string(value: &str) -> Result<String> {
     serde_json::to_string(value).map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
 }
 fn split(text: &str) -> impl Iterator<Item = String> {
@@ -50,17 +53,27 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             ("$HEADER_ANALYZER_MATCH", analyzer("Header.analyzer")?),
             ("$ANALYZER_MATCH", analyzer("Analyzer")?),
             ("$RULES", string(&binding.policy.rules_version)?),
+            ("$SHOWN_FIRST", SHOWN_FIRST.into()),
+            ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
+            ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, string)?),
+            ("$CONCLUSIVE", statuses_that_show_absence(false, string)?),
         ],
     )?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding)?);
+    commands.extend(answers::commands(&catalog, &binding)?);
     let name = &binding.policy.name;
     let mut examples = vec![
         QueryExample { name: "resources", query: format!("{name}Resources(now())") },
         QueryExample { name: "status", query: format!("{name}Status(\"orders\",now(),30m)") },
+        QueryExample { name: "answers", query: format!("{name}Answers(\"orders\",ago(1d),now())") },
         QueryExample { name: "incidents", query: format!("{name}Incidents(\"orders\",ago(1h),now(),now())") },
         QueryExample { name: "history", query: format!("{name}IncidentHistory(\"orders\",ago(1d),now(),now())") },
         QueryExample { name: "findings", query: format!("{name}Findings(\"orders\",ago(1h),now(),now())") },
+        QueryExample {
+            name: "finding-history",
+            query: format!("{name}FindingHistory(\"orders\",ago(1d),now(),now())"),
+        },
         QueryExample { name: "changes", query: format!("{name}Changes(\"orders\",ago(1h),now(),now())") },
         QueryExample {
             name: "new-recorded-incident-alert",
@@ -75,8 +88,10 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     ];
     let window = "declare query_parameters(resource:string,window_from:datetime,window_until:datetime);\n";
     for (label, function) in [
+        ("answer-window", "Answers"),
         ("incident-window", "IncidentsDuring"),
         ("finding-window", "FindingsDuring"),
+        ("warning-window", "WarningsDuring"),
         ("change-window", "ChangesDuring"),
         ("recorded-incident-alert-window", "RecordedIncidentAlertsDuring"),
         ("new-high-findings-alert-window", "NewHighFindingsDuring"),
@@ -119,8 +134,10 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let operator = operators::assets(&binding)?;
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
+mod answers;
 mod freshness;
 mod operators;
 mod query_store;
+pub(crate) mod ranked_cases;
 #[cfg(test)]
 mod tests;

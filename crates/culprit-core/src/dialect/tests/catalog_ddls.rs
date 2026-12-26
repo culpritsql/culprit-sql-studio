@@ -180,7 +180,7 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
     assert!(
         !render(yugabyte, TableDdlRenderer::new(yugabyte).render(&yb_table, &[], &[], &[])).contains("CREATE TABLE")
     );
-    yb_table.native = Some(crate::NativeTableFacts::Yugabyte(DocdbTable {
+    yb_table.native = Some(crate::NativeTableFacts::from(DocdbTable {
         tablets: Some(3),
         hash_key_columns: Some(2),
         colocated: false,
@@ -212,12 +212,13 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
             last_read: None,
             definition: None,
             created_at_latest: None,
+            unread_days: None,
             partition_of: None,
             opclasses: None,
             counters_since: None,
             filter_facts: None,
         },
-        native: Some(crate::NativeIndexFacts::Yugabyte(DocdbIndex {
+        native: Some(crate::NativeIndexFacts::from(DocdbIndex {
             hash_columns: vec!["tenant".into(), "id".into()],
             tablets: Some(3),
         })),

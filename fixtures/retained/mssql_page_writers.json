@@ -1,0 +1,839 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "private-writer-machine-canary",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-writer-instance-canary",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "original-writer-native-process"
+    },
+    "source": "page wait targets",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": {
+            "mssql": "page-wait-writers"
+          },
+          "observed_from": "2020-01-01T12:00:02.000000000Z",
+          "observed_until": "2020-01-01T12:00:02.900000000Z",
+          "records": 1,
+          "sources": [
+            {
+              "source": "page wait targets",
+              "state": "collected",
+              "records": 1,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        },
+        "scope": {
+          "engine": "mssql",
+          "fact": {
+            "kind": "page-wait-writers-scope",
+            "data": {
+              "focus": {
+                "waiter": {
+                  "participant": {
+                    "parent": {
+                      "capture": {
+                        "observation_id": "native-observation-820001",
+                        "revision": {
+                          "outbox_id": "outbox",
+                          "owner_epoch": "1",
+                          "sequence": "820001"
+                        }
+                      },
+                      "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+                      "source_scope_id": "cd557d1a1658b006730c5e54787b7438d68c34d3f951d858b889c29a513f9218",
+                      "stream": "activity-observations",
+                      "native_key": {
+                        "kind": "activity",
+                        "data": {
+                          "session": {
+                            "id": "61",
+                            "generation": "2020-01-01T07:00:00.1533333"
+                          },
+                          "request": {
+                            "id": "0",
+                            "generation": "request-1"
+                          },
+                          "transaction": null
+                        }
+                      },
+                      "batch_id": "cc6fabbd183029fdbbcc87009e71c12f4d69031d9248a74833e40717ed9cd24b",
+                      "record_id": "8eecbd4c7d9de9d50d33b89408f7b7baf9874745cb1588ec45cdc05ef84aac33",
+                      "payload_sha256": "e99ea0bf8a2bb7c5c939464743c2f22acab2b40e1e4281aa32c3ac5a28aab577",
+                      "representation_version": 8,
+                      "row_ordinal": 0
+                    },
+                    "target": {
+                      "scope": "database",
+                      "identity": {
+                        "engine": "mssql",
+                        "database": "db",
+                        "location": {
+                          "kind": "server",
+                          "host": "fixture.invalid",
+                          "port": 1433,
+                          "instance": null
+                        },
+                        "incarnation": null
+                      }
+                    },
+                    "partition": {
+                      "kind": "instance-local",
+                      "member": {
+                        "engine": "mssql",
+                        "kind": "instance",
+                        "namespace": {
+                          "id": "private-writer-machine-canary",
+                          "qualifiers": {}
+                        },
+                        "native": {
+                          "id": "private-writer-instance-canary",
+                          "qualifiers": {}
+                        }
+                      },
+                      "epoch": "original-writer-native-process"
+                    },
+                    "database_writable": true,
+                    "source": "sessions",
+                    "epoch": "original-writer-native-process",
+                    "original_observed_at": "2020-01-01T12:00:00.000100000Z",
+                    "original": {
+                      "blocking_status": "known",
+                      "waiting_on_lock": null,
+                      "key": {
+                        "session": {
+                          "id": "61",
+                          "generation": "2020-01-01T07:00:00.1533333"
+                        },
+                        "request": {
+                          "id": "0",
+                          "generation": "request-1"
+                        },
+                        "transaction": null
+                      },
+                      "idle": false,
+                      "scope": "request-database",
+                      "state": "suspended",
+                      "database": "db",
+                      "command": "INSERT",
+                      "last_request_age_ms": null,
+                      "open_transactions": 0,
+                      "elapsed_ms": "1000",
+                      "transaction_age_ms": null,
+                      "session_counters": {
+                        "cpu_ms": null,
+                        "logical_reads": null,
+                        "physical_reads": null,
+                        "writes": null
+                      },
+                      "request_counters": {
+                        "cpu_ms": null,
+                        "logical_reads": null,
+                        "physical_reads": null,
+                        "writes": null
+                      },
+                      "wait": {
+                        "class": null,
+                        "identified_resources": [
+                          {
+                            "kind": "memory-page",
+                            "native": {
+                              "id": "5:1:42",
+                              "qualifiers": {
+                                "source": "sys.dm_exec_requests.wait_resource"
+                              }
+                            }
+                          }
+                        ],
+                        "native_type": "PAGELATCH_EX",
+                        "elapsed_ms": "1000",
+                        "owners": [
+                          {
+                            "kind": "unknown",
+                            "native_id": "-5",
+                            "reason": "untracked-latch"
+                          }
+                        ],
+                        "resources": null
+                      },
+                      "query_hash": null,
+                      "statement_identity": {
+                        "id": "native-sql-61",
+                        "qualifiers": {
+                          "statement_start_offset": "0"
+                        }
+                      },
+                      "client": null,
+                      "statement": {
+                        "state": "available",
+                        "text": "INSERT INTO dbo.orders(customer_id) VALUES (?)",
+                        "sha256": "e1b4c5e375c57dca3e7cf2a982705718f3db95753e3ffa99261f57e139b6ec45",
+                        "redaction_version": 2,
+                        "recompile_on_execution": false
+                      }
+                    },
+                    "statement_identity": {
+                      "id": "native-sql-61",
+                      "qualifiers": {
+                        "statement_start_offset": "0"
+                      }
+                    }
+                  },
+                  "resource": {
+                    "kind": "memory-page",
+                    "native": {
+                      "id": "5:1:42",
+                      "qualifiers": {
+                        "source": "sys.dm_exec_requests.wait_resource"
+                      }
+                    }
+                  }
+                },
+                "page": {
+                  "capture": {
+                    "observation_id": "native-observation-820002",
+                    "revision": {
+                      "outbox_id": "outbox",
+                      "owner_epoch": "1",
+                      "sequence": "820002"
+                    }
+                  },
+                  "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+                  "source_scope_id": "5ed344a64653bfd5db49534fe619a762ab95380725ebead2644c7544e04046c6",
+                  "stream": "operational-samples",
+                  "native_key": {
+                    "kind": "operational",
+                    "data": {
+                      "source": "page wait targets",
+                      "key": "75680b1e7ba6f47a71d72ba9633d3725663cfc9d07d9b1521c4d0652909e0a39"
+                    }
+                  },
+                  "batch_id": "deea10aafb599e334904fa6bebab668f43d0a62e5727b9d1c34789ebb6fae1de",
+                  "record_id": "e029fbacaae963c4658b4f8922258a159fba018ec1b1e91d7191882b34c1a916",
+                  "payload_sha256": "59c606ad452fc1fadfe8899809d7cb1d85b116bc4e8b51dd2c1d736ff8d7b447",
+                  "representation_version": 8,
+                  "row_ordinal": 0
+                },
+                "address": {
+                  "database_id": 5,
+                  "file_id": 1,
+                  "page_id": 42
+                },
+                "target": {
+                  "scope": {
+                    "kind": "request-database"
+                  },
+                  "identity_basis": "local-database-file-epoch",
+                  "database": {
+                    "id": "5",
+                    "qualifiers": {
+                      "database_guid": "native-database-guid"
+                    }
+                  },
+                  "file": {
+                    "id": "native-file-guid",
+                    "qualifiers": {
+                      "create_lsn": "00000001:00000001:0001"
+                    }
+                  },
+                  "header": {
+                    "database_id": 5,
+                    "file_id": 1,
+                    "page_id": 42,
+                    "header_version": 1,
+                    "page_type": 2,
+                    "level": 0,
+                    "object_id": "128",
+                    "index_id": "1",
+                    "partition_id": "9007199254740993",
+                    "allocation_unit_id": "72057594000000001",
+                    "lsn": "00000001:00000020:0001",
+                    "next_file_id": 1,
+                    "next_page_id": 43
+                  },
+                  "kind": "index-leaf",
+                  "object": {
+                    "native": {
+                      "id": "128",
+                      "qualifiers": {
+                        "created_without_offset": "2019-01-01T10:00:00.0000000",
+                        "index_id": "1",
+                        "index_type": "1",
+                        "modified_without_offset": "2019-01-02T10:00:00.0000000",
+                        "native_object": "sys.all_objects"
+                      }
+                    },
+                    "schema": "dbo",
+                    "name": "orders",
+                    "index_name": "orders_id"
+                  }
+                },
+                "candidates": [
+                  {
+                    "parent": {
+                      "capture": {
+                        "observation_id": "native-observation-820001",
+                        "revision": {
+                          "outbox_id": "outbox",
+                          "owner_epoch": "1",
+                          "sequence": "820001"
+                        }
+                      },
+                      "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+                      "source_scope_id": "cd557d1a1658b006730c5e54787b7438d68c34d3f951d858b889c29a513f9218",
+                      "stream": "activity-observations",
+                      "native_key": {
+                        "kind": "activity",
+                        "data": {
+                          "session": {
+                            "id": "73",
+                            "generation": "2020-01-01T07:00:13.1533333"
+                          },
+                          "request": {
+                            "id": "0",
+                            "generation": "original-writer-request-0"
+                          },
+                          "transaction": null
+                        }
+                      },
+                      "batch_id": "cc6fabbd183029fdbbcc87009e71c12f4d69031d9248a74833e40717ed9cd24b",
+                      "record_id": "63b8ede0b2bc550f6cecae195ea2d2d8208a4687a554bab3e67d360dee659f45",
+                      "payload_sha256": "8ecb6c7fa6494e395c3b014364911b827c1c2bccf63c5b81a7ca3552796d2321",
+                      "representation_version": 8,
+                      "row_ordinal": 1
+                    },
+                    "key": {
+                      "session": {
+                        "id": "73",
+                        "generation": "2020-01-01T07:00:13.1533333"
+                      },
+                      "request": {
+                        "id": "0",
+                        "generation": "original-writer-request-0"
+                      },
+                      "transaction": null
+                    },
+                    "statement_identity": {
+                      "id": "original-native-writer-statement-0",
+                      "qualifiers": {
+                        "native_object": "sys.dm_exec_requests.sql_handle",
+                        "statement_end_offset": "-1",
+                        "statement_start_offset": "0"
+                      }
+                    }
+                  },
+                  {
+                    "parent": {
+                      "capture": {
+                        "observation_id": "native-observation-820001",
+                        "revision": {
+                          "outbox_id": "outbox",
+                          "owner_epoch": "1",
+                          "sequence": "820001"
+                        }
+                      },
+                      "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+                      "source_scope_id": "cd557d1a1658b006730c5e54787b7438d68c34d3f951d858b889c29a513f9218",
+                      "stream": "activity-observations",
+                      "native_key": {
+                        "kind": "activity",
+                        "data": {
+                          "session": {
+                            "id": "73",
+                            "generation": "2020-01-01T07:00:13.1533333"
+                          },
+                          "request": {
+                            "id": "1",
+                            "generation": "original-writer-request-1"
+                          },
+                          "transaction": null
+                        }
+                      },
+                      "batch_id": "cc6fabbd183029fdbbcc87009e71c12f4d69031d9248a74833e40717ed9cd24b",
+                      "record_id": "45beabbedcc872402caf0b41b00381ec47b177c5168362b0a3a33c7358130995",
+                      "payload_sha256": "ad408ec76cf478b2804639a46ee53ef13454d5dcab9d9bff056844fedaa9941e",
+                      "representation_version": 8,
+                      "row_ordinal": 2
+                    },
+                    "key": {
+                      "session": {
+                        "id": "73",
+                        "generation": "2020-01-01T07:00:13.1533333"
+                      },
+                      "request": {
+                        "id": "1",
+                        "generation": "original-writer-request-1"
+                      },
+                      "transaction": null
+                    },
+                    "statement_identity": {
+                      "id": "original-native-writer-statement-1",
+                      "qualifiers": {
+                        "native_object": "sys.dm_exec_requests.sql_handle",
+                        "statement_end_offset": "-1",
+                        "statement_start_offset": "0"
+                      }
+                    }
+                  }
+                ]
+              },
+              "database_writable": true
+            }
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "page wait targets",
+        "key": "3bf0618cb8e6e59d1db3e06ad5466caea66dd74c22d6c1ba9bf1cbc8855af3d8",
+        "scope": "database",
+        "body": {
+          "kind": "engine",
+          "data": {
+            "engine": "mssql",
+            "fact": {
+              "kind": "page-wait-writers",
+              "data": {
+                "observed_from": "2020-01-01T12:00:02.000000000Z",
+                "observed_until": "2020-01-01T12:00:02.900000000Z",
+                "focus_key": "2bc93e3a0dc6be2dc4e3eccfa6236f7708b3198c917077ec9cdc0e4c9ba20d15",
+                "target_state": "current-mapped",
+                "page": {
+                  "source": "page wait targets",
+                  "observed_from": "2020-01-01T12:00:02.100000000Z",
+                  "observed_until": "2020-01-01T12:00:02.800000000Z",
+                  "request": {
+                    "blocking_status": "known",
+                    "waiting_on_lock": null,
+                    "key": {
+                      "session": {
+                        "id": "61",
+                        "generation": "2020-01-01T07:00:00.1533333"
+                      },
+                      "request": {
+                        "id": "0",
+                        "generation": "request-1"
+                      },
+                      "transaction": null
+                    },
+                    "idle": false,
+                    "scope": "request-database",
+                    "state": "suspended",
+                    "database": "db",
+                    "command": "INSERT",
+                    "last_request_age_ms": null,
+                    "open_transactions": 0,
+                    "elapsed_ms": "1000",
+                    "transaction_age_ms": null,
+                    "session_counters": {
+                      "cpu_ms": null,
+                      "logical_reads": null,
+                      "physical_reads": null,
+                      "writes": null
+                    },
+                    "request_counters": {
+                      "cpu_ms": null,
+                      "logical_reads": null,
+                      "physical_reads": null,
+                      "writes": null
+                    },
+                    "wait": {
+                      "class": null,
+                      "identified_resources": [
+                        {
+                          "kind": "memory-page",
+                          "native": {
+                            "id": "5:1:42",
+                            "qualifiers": {
+                              "source": "sys.dm_exec_requests.wait_resource"
+                            }
+                          }
+                        }
+                      ],
+                      "native_type": "PAGELATCH_EX",
+                      "elapsed_ms": "1000",
+                      "owners": [
+                        {
+                          "kind": "unknown",
+                          "native_id": "-5",
+                          "reason": "untracked-latch"
+                        }
+                      ],
+                      "resources": null
+                    },
+                    "query_hash": null,
+                    "statement_identity": {
+                      "id": "native-sql-61",
+                      "qualifiers": {
+                        "statement_start_offset": "0"
+                      }
+                    },
+                    "client": null,
+                    "statement": {
+                      "state": "available",
+                      "text": "INSERT INTO dbo.orders(customer_id) VALUES (?)",
+                      "sha256": "e1b4c5e375c57dca3e7cf2a982705718f3db95753e3ffa99261f57e139b6ec45",
+                      "redaction_version": 2,
+                      "recompile_on_execution": false
+                    }
+                  },
+                  "before_check": {
+                    "observed_at": "2020-01-01T12:00:02.200000000Z",
+                    "request": "same-statement",
+                    "wait": "original-observed"
+                  },
+                  "after_check": {
+                    "observed_at": "2020-01-01T12:00:02.700000000Z",
+                    "request": "same-statement",
+                    "wait": "original-observed"
+                  },
+                  "statement_identity": {
+                    "id": "native-sql-61",
+                    "qualifiers": {
+                      "statement_start_offset": "0"
+                    }
+                  },
+                  "plan_identity": {
+                    "id": "native-plan-61",
+                    "qualifiers": {}
+                  },
+                  "resource": {
+                    "kind": "memory-page",
+                    "native": {
+                      "id": "5:1:42",
+                      "qualifiers": {
+                        "source": "sys.dm_exec_requests.wait_resource"
+                      }
+                    }
+                  },
+                  "observed_address": {
+                    "database_id": 5,
+                    "file_id": 1,
+                    "page_id": 42
+                  },
+                  "resolution": "observed-at-both-bounds",
+                  "target": {
+                    "scope": {
+                      "kind": "request-database"
+                    },
+                    "identity_basis": "local-database-file-epoch",
+                    "database": {
+                      "id": "5",
+                      "qualifiers": {
+                        "database_guid": "native-database-guid"
+                      }
+                    },
+                    "file": {
+                      "id": "native-file-guid",
+                      "qualifiers": {
+                        "create_lsn": "00000001:00000001:0001"
+                      }
+                    },
+                    "header": {
+                      "database_id": 5,
+                      "file_id": 1,
+                      "page_id": 42,
+                      "header_version": 1,
+                      "page_type": 2,
+                      "level": 0,
+                      "object_id": "128",
+                      "index_id": "1",
+                      "partition_id": "9007199254740993",
+                      "allocation_unit_id": "72057594000000001",
+                      "lsn": "00000001:00000020:0001",
+                      "next_file_id": 1,
+                      "next_page_id": 43
+                    },
+                    "kind": "index-leaf",
+                    "object": {
+                      "native": {
+                        "id": "128",
+                        "qualifiers": {
+                          "created_without_offset": "2019-01-01T10:00:00.0000000",
+                          "index_id": "1",
+                          "index_type": "1",
+                          "modified_without_offset": "2019-01-02T10:00:00.0000000",
+                          "native_object": "sys.all_objects"
+                        }
+                      },
+                      "schema": "dbo",
+                      "name": "orders",
+                      "index_name": "orders_id"
+                    }
+                  }
+                },
+                "candidates": [
+                  {
+                    "parent": {
+                      "capture": {
+                        "observation_id": "native-observation-820001",
+                        "revision": {
+                          "outbox_id": "outbox",
+                          "owner_epoch": "1",
+                          "sequence": "820001"
+                        }
+                      },
+                      "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+                      "source_scope_id": "cd557d1a1658b006730c5e54787b7438d68c34d3f951d858b889c29a513f9218",
+                      "stream": "activity-observations",
+                      "native_key": {
+                        "kind": "activity",
+                        "data": {
+                          "session": {
+                            "id": "73",
+                            "generation": "2020-01-01T07:00:13.1533333"
+                          },
+                          "request": {
+                            "id": "0",
+                            "generation": "original-writer-request-0"
+                          },
+                          "transaction": null
+                        }
+                      },
+                      "batch_id": "cc6fabbd183029fdbbcc87009e71c12f4d69031d9248a74833e40717ed9cd24b",
+                      "record_id": "63b8ede0b2bc550f6cecae195ea2d2d8208a4687a554bab3e67d360dee659f45",
+                      "payload_sha256": "8ecb6c7fa6494e395c3b014364911b827c1c2bccf63c5b81a7ca3552796d2321",
+                      "representation_version": 8,
+                      "row_ordinal": 1
+                    },
+                    "request_state": "same-statement",
+                    "request": {
+                      "blocking_status": "known",
+                      "waiting_on_lock": false,
+                      "key": {
+                        "session": {
+                          "id": "73",
+                          "generation": "2020-01-01T07:00:13.1533333"
+                        },
+                        "request": {
+                          "id": "0",
+                          "generation": "original-writer-request-0"
+                        },
+                        "transaction": null
+                      },
+                      "idle": false,
+                      "scope": "request-database",
+                      "state": "running",
+                      "database": "db",
+                      "command": "INSERT",
+                      "last_request_age_ms": null,
+                      "open_transactions": null,
+                      "elapsed_ms": "1",
+                      "transaction_age_ms": null,
+                      "session_counters": {
+                        "cpu_ms": "11",
+                        "logical_reads": "18446744073709551615",
+                        "physical_reads": null,
+                        "writes": null
+                      },
+                      "request_counters": {
+                        "cpu_ms": "0",
+                        "logical_reads": null,
+                        "physical_reads": "0",
+                        "writes": null
+                      },
+                      "wait": null,
+                      "query_hash": null,
+                      "statement_identity": {
+                        "id": "original-native-writer-statement-0",
+                        "qualifiers": {
+                          "native_object": "sys.dm_exec_requests.sql_handle",
+                          "statement_end_offset": "-1",
+                          "statement_start_offset": "0"
+                        }
+                      },
+                      "client": {
+                        "application": "collector-name",
+                        "user": "",
+                        "host": null
+                      },
+                      "statement": {
+                        "state": "available",
+                        "text": "INSERT INTO dbo.orders(customer_id) VALUES (?)",
+                        "sha256": "e1b4c5e375c57dca3e7cf2a982705718f3db95753e3ffa99261f57e139b6ec45",
+                        "redaction_version": 2,
+                        "recompile_on_execution": false
+                      },
+                      "statement_maintenance": {
+                        "state": "other-statement"
+                      }
+                    },
+                    "plan_identity": {
+                      "id": "AABBCC00",
+                      "qualifiers": {
+                        "native_object": "sys.dm_exec_requests.plan_handle"
+                      }
+                    },
+                    "plan": {
+                      "state": "available",
+                      "text": "<ShowPlanXML Version=\"1.539\" xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"><BatchSequence><Batch><Statements>\n        <StmtSimple StatementId=\"1\" StatementText=\"INSERT INTO dbo.orders(customer_id) VALUES (?)\" StatementType=\"INSERT\" StatementSubTreeCost=\"0.1\"><QueryPlan CachedPlanSize=\"16\" CompileTime=\"1\" CompileCPU=\"1\" CompileMemory=\"128\">\n        <RelOp NodeId=\"1\" PhysicalOp=\"Clustered Index Insert\" LogicalOp=\"Insert\" EstimateRows=\"1\" EstimateIO=\"0.01\" EstimateCPU=\"0.001\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\">\n        <OutputList><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[orders]\" Column=\"customer_id\" /></OutputList>\n        <Update DMLRequestSort=\"false\"><Object Database=\"[db]\" Schema=\"[dbo]\" Table=\"[orders]\" Index=\"[orders_id]\" IndexKind=\"Clustered\" />\n            <SetPredicate><ScalarOperator ScalarString=\"[db].[dbo].[orders].[customer_id]=(?)\"><ScalarExpressionList><ScalarOperator><MultipleAssign><Assign><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[orders]\" Column=\"customer_id\" /><ScalarOperator><Const ConstValue=\"(?)\" /></ScalarOperator></Assign></MultipleAssign></ScalarOperator></ScalarExpressionList></ScalarOperator></SetPredicate>\n            <RelOp NodeId=\"2\" PhysicalOp=\"Constant Scan\" LogicalOp=\"Constant Scan\" EstimateRows=\"1\" EstimateCPU=\"0.001\" EstimatedTotalSubtreeCost=\"0.001\"><OutputList /><ConstantScan><Values><Row><ScalarOperator ScalarString=\"(?)\"><Const ConstValue=\"(?)\" /></ScalarOperator></Row></Values></ConstantScan></RelOp></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>",
+                      "sha256": "dd33c205cac8a13560dd1b64da0e7628edadb371676edbf1ee2a11df06f242d1",
+                      "redaction_version": 2
+                    },
+                    "relation": "target-object-write",
+                    "binding": {
+                      "target_key": "fc3715bb0ff6ddacb15b2d42dd67b2734190bdfdecddb87957c5624f228226f0",
+                      "native_plan_sha256": "fe276183e20a87fa4746740007be664d9f6924b2b611f3beda95648a990a289e",
+                      "native_statement_sha256": "a615a8129d2f99e29853f9b58484bee040644ab2be1a3aa7bb486c6ad01929e0",
+                      "input_sha256": "a952e51b4d07a24a7b361f305906a1b3d5ab284fbc45429a782969d0628d9b8e",
+                      "accesses": [
+                        {
+                          "node_id": 1,
+                          "operation": "insert"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "parent": {
+                      "capture": {
+                        "observation_id": "native-observation-820001",
+                        "revision": {
+                          "outbox_id": "outbox",
+                          "owner_epoch": "1",
+                          "sequence": "820001"
+                        }
+                      },
+                      "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+                      "source_scope_id": "cd557d1a1658b006730c5e54787b7438d68c34d3f951d858b889c29a513f9218",
+                      "stream": "activity-observations",
+                      "native_key": {
+                        "kind": "activity",
+                        "data": {
+                          "session": {
+                            "id": "73",
+                            "generation": "2020-01-01T07:00:13.1533333"
+                          },
+                          "request": {
+                            "id": "1",
+                            "generation": "original-writer-request-1"
+                          },
+                          "transaction": null
+                        }
+                      },
+                      "batch_id": "cc6fabbd183029fdbbcc87009e71c12f4d69031d9248a74833e40717ed9cd24b",
+                      "record_id": "45beabbedcc872402caf0b41b00381ec47b177c5168362b0a3a33c7358130995",
+                      "payload_sha256": "ad408ec76cf478b2804639a46ee53ef13454d5dcab9d9bff056844fedaa9941e",
+                      "representation_version": 8,
+                      "row_ordinal": 2
+                    },
+                    "request_state": "same-statement",
+                    "request": {
+                      "blocking_status": "known",
+                      "waiting_on_lock": false,
+                      "key": {
+                        "session": {
+                          "id": "73",
+                          "generation": "2020-01-01T07:00:13.1533333"
+                        },
+                        "request": {
+                          "id": "1",
+                          "generation": "original-writer-request-1"
+                        },
+                        "transaction": null
+                      },
+                      "idle": false,
+                      "scope": "request-database",
+                      "state": "running",
+                      "database": "db",
+                      "command": "SELECT",
+                      "last_request_age_ms": null,
+                      "open_transactions": null,
+                      "elapsed_ms": "1",
+                      "transaction_age_ms": null,
+                      "session_counters": {
+                        "cpu_ms": "11",
+                        "logical_reads": "18446744073709551615",
+                        "physical_reads": null,
+                        "writes": null
+                      },
+                      "request_counters": {
+                        "cpu_ms": "0",
+                        "logical_reads": null,
+                        "physical_reads": "0",
+                        "writes": null
+                      },
+                      "wait": null,
+                      "query_hash": null,
+                      "statement_identity": {
+                        "id": "original-native-writer-statement-1",
+                        "qualifiers": {
+                          "native_object": "sys.dm_exec_requests.sql_handle",
+                          "statement_end_offset": "-1",
+                          "statement_start_offset": "0"
+                        }
+                      },
+                      "client": {
+                        "application": "collector-name",
+                        "user": "",
+                        "host": null
+                      },
+                      "statement": {
+                        "state": "available",
+                        "text": "SELECT customer_id FROM dbo.orders WHERE customer_id = ?",
+                        "sha256": "3eb15fdd785b141184f08141175366a157e645adffd5f6ca3318a50fbff3f8be",
+                        "redaction_version": 2,
+                        "recompile_on_execution": false
+                      },
+                      "statement_maintenance": {
+                        "state": "other-statement"
+                      }
+                    },
+                    "plan_identity": {
+                      "id": "AABBCC01",
+                      "qualifiers": {
+                        "native_object": "sys.dm_exec_requests.plan_handle"
+                      }
+                    },
+                    "plan": {
+                      "state": "available",
+                      "text": "<ShowPlanXML Version=\"1.539\" xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"><BatchSequence><Batch><Statements>\n        <StmtSimple StatementId=\"1\" StatementText=\"SELECT customer_id FROM dbo.orders WHERE customer_id = ?\" StatementType=\"SELECT\" StatementSubTreeCost=\"0.1\"><QueryPlan CachedPlanSize=\"16\" CompileTime=\"1\" CompileCPU=\"1\" CompileMemory=\"128\">\n        <RelOp NodeId=\"1\" PhysicalOp=\"Index Seek\" LogicalOp=\"Index Seek\" EstimateRows=\"1\" EstimateIO=\"0.01\" EstimateCPU=\"0.001\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\">\n        <OutputList><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[orders]\" Column=\"customer_id\" /></OutputList>\n        <IndexScan Ordered=\"false\" Storage=\"RowStore\"><DefinedValues><DefinedValue><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[orders]\" Column=\"customer_id\" /></DefinedValue></DefinedValues>\n        <Object Database=\"[db]\" Schema=\"[dbo]\" Table=\"[orders]\" Index=\"[orders_id]\" IndexKind=\"Clustered\" />\n        <SeekPredicates><SeekPredicateNew><SeekKeys><Prefix ScanType=\"EQ\"><RangeColumns><ColumnReference Database=\"[db]\" Schema=\"[dbo]\" Table=\"[orders]\" Column=\"customer_id\" /></RangeColumns><RangeExpressions><ScalarOperator ScalarString=\"(?)\"><Const ConstValue=\"(?)\" /></ScalarOperator></RangeExpressions></Prefix></SeekKeys></SeekPredicateNew></SeekPredicates></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>",
+                      "sha256": "8d8d82fea17255d44b58ea6a9e7202bcc4e6667740c54162dc2e21115fcb9ebb",
+                      "redaction_version": 2
+                    },
+                    "relation": "read-only-plan",
+                    "binding": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+]

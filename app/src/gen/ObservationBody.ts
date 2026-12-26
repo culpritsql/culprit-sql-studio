@@ -18,13 +18,16 @@ import type { PostureSnapshot } from "./PostureSnapshot";
 import type { ProviderAcquisitionSummary } from "./ProviderAcquisitionSummary";
 import type { RecordedRead } from "./RecordedRead";
 import type { SequenceCapacity } from "./SequenceCapacity";
+import type { ShownStatements } from "./ShownStatements";
 import type { SpaceUsage } from "./SpaceUsage";
+import type { StatementCounterBlock } from "./StatementCounterBlock";
 import type { StatementCounterSample } from "./StatementCounterSample";
 import type { StatementCounterSnapshot } from "./StatementCounterSnapshot";
+import type { StatementPopulation } from "./StatementPopulation";
 import type { StatementRuntimeDistribution } from "./StatementRuntimeDistribution";
 
 /**
  * Payload of an [`Observation`]. Shared variants carry engine-free operational evidence; [`Self::Engine`] carries
  * records owned by one engine's `facts/<engine>.rs` catalog.
  */
-export type ObservationBody = { "kind": "space", "data": SpaceUsage } | { "kind": "counter", "data": OperationalCounter } | { "kind": "sequence", "data": SequenceCapacity } | { "kind": "log-failure", "data": LoggedFailure } | { "kind": "index-usage-scope", "data": IndexUsageScope } | { "kind": "posture", "data": PostureSnapshot } | { "kind": "statement-work", "data": StatementCounterSnapshot<Observation> } | { "kind": "source-acquisition", "data": RecordedRead<CapturedSourceAcquisition<NativeSessionReadSummary>> } | { "kind": "provider-acquisition", "data": ProviderAcquisitionSummary<NativeSessionReadSummary> } | { "kind": "operational-space", "data": OperationalSpace } | { "kind": "counter-sample", "data": NativeCounterSample } | { "kind": "counter-set", "data": NativeCounterSet } | { "kind": "catalog-counters", "data": NativeCatalogCounters } | { "kind": "statement-counters", "data": StatementCounterSample } | { "kind": "runtime-distribution", "data": StatementRuntimeDistribution } | { "kind": "diagnostic-revision", "data": DiagnosticRevision<DiagnosticEpisode, DiagnosticInvestigationIntent> } | { "kind": "declared-sample", "data": DeclaredSample } | { "kind": "engine", "data": EngineFact };
+export type ObservationBody = { "kind": "space", "data": SpaceUsage } | { "kind": "counter", "data": OperationalCounter } | { "kind": "sequence", "data": SequenceCapacity } | { "kind": "log-failure", "data": LoggedFailure } | { "kind": "index-usage-scope", "data": IndexUsageScope } | { "kind": "posture", "data": PostureSnapshot } | { "kind": "statement-work", "data": StatementCounterSnapshot<Observation> } | { "kind": "source-acquisition", "data": RecordedRead<CapturedSourceAcquisition<NativeSessionReadSummary>> } | { "kind": "provider-acquisition", "data": ProviderAcquisitionSummary<NativeSessionReadSummary> } | { "kind": "operational-space", "data": OperationalSpace } | { "kind": "counter-sample", "data": NativeCounterSample } | { "kind": "counter-set", "data": NativeCounterSet } | { "kind": "catalog-counters", "data": NativeCatalogCounters } | { "kind": "statement-counters", "data": StatementCounterSample } | { "kind": "statement-counter-block", "data": StatementCounterBlock } | { "kind": "statement-population", "data": StatementPopulation } | { "kind": "shown-statements", "data": ShownStatements } | { "kind": "runtime-distribution", "data": StatementRuntimeDistribution } | { "kind": "diagnostic-revision", "data": DiagnosticRevision<DiagnosticEpisode, DiagnosticInvestigationIntent> } | { "kind": "declared-sample", "data": DeclaredSample } | { "kind": "engine", "data": EngineFact };

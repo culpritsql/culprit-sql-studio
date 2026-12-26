@@ -63,6 +63,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::MemoryGrant,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[
             Requirement::Source(crate::read_sources::activity::STATEMENT_GRANTS.id),
             Requirement::Incomplete(culprit_model::key!("evidence.statement_grants_historical")),
@@ -244,7 +245,8 @@ impl StatementGrantStatistics {
     }
 }
 
-const MIN_RECORDED_EXECUTIONS: u64 = 5;
+/// Fewer runs don't say what a statement usually does.
+pub(crate) const MIN_RECORDED_EXECUTIONS: u64 = 5;
 const MIN_AVERAGE_GRANT_KIBIBYTES: u128 = 50 * 1024;
 const LOW_USE_DENOMINATOR: u128 = 4;
 

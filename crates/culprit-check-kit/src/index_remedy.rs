@@ -28,7 +28,17 @@ pub trait IndexCatalog<'a>: Send + Sync {
         linked: &[&culprit_model::workload::QueryStat],
         policies: &crate::engine_policy::AnalysisPolicies,
     ) -> IndexFix;
-    fn new_index_cost(&self, schema: &str, table: &str) -> Option<String>;
+    /// The same choice for a table that the scan has, with its [`Self::write_cost`].
+    fn remedy_costing(
+        &self,
+        shape: IndexShape<'_>,
+        linked: &[&culprit_model::workload::QueryStat],
+        policies: &crate::engine_policy::AnalysisPolicies,
+        writes: Option<crate::index_findings::write_cost::IndexWriteCost>,
+    ) -> IndexFix;
+    /// What one more index costs the writes of a table. Every finding and every advice takes it from here, so that
+    /// they count the same writes over the same period.
+    fn write_cost(&self, schema: &str, table: &str) -> Option<crate::index_findings::write_cost::IndexWriteCost>;
 }
 
 pub enum ExistingIndexAdvice {

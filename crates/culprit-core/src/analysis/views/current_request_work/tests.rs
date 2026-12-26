@@ -1,5 +1,5 @@
 use super::{CurrentRequestWorkSnapshot, explain, t};
-use crate::telemetry::{CurrentRequestWorkProfile, FocusedRequestResult, bind_mysql_request_work};
+use crate::telemetry::{CurrentRequestWorkProfile, FocusedRequestResult};
 use culprit_model::Counter;
 use culprit_model::format;
 use culprit_model::{
@@ -121,7 +121,11 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![bind_mysql_request_work(obs, "mysql-current-request-work").unwrap()],
+        observations: vec![crate::Observation::engine_sample(
+            "mysql-current-request-work",
+            obs.key().unwrap(),
+            MysqlFact::CurrentRequestWork(Box::new(obs)).into(),
+        )],
     }
 }
 

@@ -1,5 +1,7 @@
 //! Supply one held native reader to a test provider. Only its query results cross this boundary.
-use super::{NativeRead, NativeStreamRead, Output, Parameter, ReadError, ReadOutcome, ReadResult, ReadSession};
+use super::{
+    NativeRead, NativeStreamRead, Output, Parameter, ReadBatch, ReadError, ReadOutcome, ReadResult, ReadSession,
+};
 use crate::{MssqlProvider, value::Rec};
 use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
@@ -8,6 +10,7 @@ use culprit_mssql_knowledge::session::{
     scripted::{FakeRead, Held, refused_only_this_statement, traced::ReadTrace},
 };
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
+use culprit_read::ReadTaskOutcome;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
 enum Reader {
@@ -113,16 +116,27 @@ impl Slot {
     }
 
     pub(super) fn claim(&self) -> Session {
+        // A server that answers by what it is asked is measured like a real one.
+        let measured = matches!(self.0, SlotKind::Scan(_));
         let reader = match &self.0 {
             SlotKind::Single(slot) => slot.lock().unwrap().take(),
-            SlotKind::Scan(handler) => Some(Reader::Query(Box::new(RoutedRead {
+            SlotKind::Scan(handler) => Some(Reader::Stream(Box::new(RoutedRead {
                 handler: handler.clone(),
                 queries: 0,
                 shutdown: SourceShutdown::Quiescent,
                 held: Held::new(1),
+                streamed: vec![],
             }))),
         };
-        Session { reader, retired_reader: None, active: None, active_generation: None, pending: false, shutdown: None }
+        Session {
+            reader,
+            measured,
+            retired_reader: None,
+            active: None,
+            active_generation: None,
+            pending: false,
+            shutdown: None,
+        }
     }
 }
 
@@ -131,6 +145,8 @@ struct RoutedRead {
     queries: u32,
     shutdown: SourceShutdown,
     held: Held,
+    /// The answer to a statement whose rows are read as they arrive. They all arrive at once.
+    streamed: Vec<Rec>,
 }
 
 #[async_trait::async_trait]
@@ -143,7 +159,7 @@ impl SqlServerSession for RoutedRead {
         self.queries += 1;
         self.held.before_query(None)?;
         let (result, shutdown) = (self.handler)(sql, &parameters, row_limit);
-        self.held.after_query(&result);
+        self.held.after_query(&result, None);
         if shutdown == Some(SourceShutdown::Unconfirmed) {
             self.shutdown = SourceShutdown::Unconfirmed;
         }
@@ -165,10 +181,23 @@ impl SqlServerSession for RoutedRead {
 
 impl NativeRead for RoutedRead {}
 
+#[async_trait::async_trait]
+impl NativeStreamRead for RoutedRead {
+    async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<()> {
+        self.streamed = self.query(sql, parameters, row_limit).await?;
+        Ok(())
+    }
+
+    async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
+        Ok(ReadBatch { rows: std::mem::take(&mut self.streamed), complete: true })
+    }
+}
+
 type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Vec<Rec>>)>;
 
 pub(super) struct Session {
     reader: Option<Reader>,
+    measured: bool,
     retired_reader: Option<Reader>,
     active: Option<ScriptedActive>,
     active_generation: Option<u64>,
@@ -244,11 +273,25 @@ impl ReadSession {
         let timeout = self.admit()?;
         let script = self.script.as_mut().unwrap();
         script.pending = true;
-        let result = tokio::time::timeout(timeout, script.reader.as_mut().unwrap().query(sql, parameters, limit))
-            .await
-            .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
-        script.pending = false;
-        if script.generation().is_none() {
+        let template = if script.measured { self.metrics.begin(sql) } else { None };
+        let started = std::time::Instant::now();
+        let answer = tokio::time::timeout(timeout, script.reader.as_mut().unwrap().query(sql, parameters, limit)).await;
+        script.pending = answer.is_err();
+        let result = answer.unwrap_or(Err(ReadError::Stopped(CollectionStop::TimedOut)));
+        if let Some(template) = &template {
+            let progress = crate::read_metrics::Progress::default();
+            let outcome = match &result {
+                Ok(rows) => {
+                    rows.iter().for_each(|_| progress.row_arrived());
+                    progress.drained.store(true, Ordering::Relaxed);
+                    Default::default()
+                }
+                Err(ReadError::Stopped(reason)) => ReadTaskOutcome::stopped(*reason),
+                Err(ReadError::Source(_)) => ReadTaskOutcome { failed: true, ..Default::default() },
+            };
+            self.metrics.finish(Some(template), started.elapsed(), &progress, &outcome);
+        }
+        if !script.pending && script.generation().is_none() {
             self.session_ended(&result);
         }
         let rows = result?;

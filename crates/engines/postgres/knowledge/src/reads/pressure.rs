@@ -8,7 +8,7 @@ use crate::{
     connection_outcomes::DatabaseOutcomes,
     scan::pressure::{self as knowledge, ScanPressure as Pressure},
 };
-use culprit_model::{Coverage, Result, t, waits::WaitSample};
+use culprit_model::{Coverage, Result, SourceFailure, t, waits::WaitSample};
 use culprit_protocol::text_query::{QueryRead, query, query_one};
 
 /// The pressure counters, each source read through `Coverage::read` (`crate::scan_sources`).
@@ -41,7 +41,7 @@ pub async fn collect(
                     context,
                     source: culprit_model::StateSourceCoverage::unavailable(
                         crate::reads::native::sessions::SOURCE.into(),
-                        error.code,
+                        SourceFailure::of(&error, crate::family::rights::OPEN),
                         error.detail.as_ref().map(|_| culprit_protocol::CollectionStop::from_error(&error)),
                     ),
                     observation: None,
@@ -235,7 +235,7 @@ mod tests {
             assert_eq!(unread.reason_text(), Some(CollectionStop::TimedOut.error().message.as_str()));
         }
         let needed = crate::analysis_policy::EVIDENCE_POLICY.settings_sources;
-        assert!(needed.iter().all(|source| source_outcome(&outcomes, source).is_none()));
+        assert!(needed.iter().all(|(source, _)| source_outcome(&outcomes, source).is_none()));
     }
 
     #[test]

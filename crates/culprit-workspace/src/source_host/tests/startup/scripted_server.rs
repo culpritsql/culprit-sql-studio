@@ -1,0 +1,759 @@
+//! A whole collector that reads through the installed SQL Server reader. Only the server's rows, the archive and the
+//! warehouse are stand-ins, and a test reads back what they got.
+
+use super::scripted_chain::{Chain, attribute};
+use super::scripted_deadlock::ScriptedDeadlock;
+use super::shard::{self, Archive, Samples, Warehouse, schedule};
+use super::*;
+use chrono::{DateTime, TimeDelta, Utc};
+use culprit_collector::clock;
+use culprit_core::evidence::{NativeRange, RangeManifest};
+use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
+use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
+use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
+use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, details, without_statement};
+use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql::sql_parameter::SqlParameter;
+use culprit_mssql::statement_texts;
+use culprit_mssql_provider::native_test_support::scripted::{
+    self, ClosingHour, RecordedHours, ScriptError, page_targets,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionTarget, RecipePurpose, TelemetryStream, connection::ConnectionSpec, source_observation::SourceObservation,
+};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Mutex;
+
+/// A request that waits here has a text, but SQL Server names no statement of it until it is compiled.
+pub(super) const COMPILE_QUEUE: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
+/// The session that every waiting request names.
+pub(super) const NAMED: i64 = 55;
+/// A request that already waited this long still waits when a follow-up asks for it. The others have ended.
+pub(super) const LASTING_MS: i64 = 5_000;
+/// A request that has run for so long is slow at the first poll, although nobody knows how long it usually takes.
+pub(super) const SLOW_MS: i64 = culprit_protocol::collector_fleet::UNKNOWN_RUN_MS as i64 + 5_000;
+/// This one is slow at the second poll.
+pub(super) const SOON_SLOW_MS: i64 = SLOW_MS - 45_000;
+/// SQL that a customer wrote. Nobody asked the server for it.
+pub(super) const CUSTOMER_TEXT: &str = "UPDATE orders SET card = '4111-1111'";
+
+/// The server's own clock is two hours ahead of UTC.
+pub(super) fn native(at: DateTime<Utc>) -> String {
+    (at + TimeDelta::hours(2)).format("%Y-%m-%dT%H:%M:%S%.6f").to_string()
+}
+
+pub(super) fn text(value: impl Into<String>) -> Val {
+    Val::Text(value.into())
+}
+
+pub(super) fn with(row: &NativeRow, extra: &[(&str, Val)]) -> NativeRow {
+    let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+    columns.retain(|(name, _)| extra.iter().all(|(changed, _)| changed != name));
+    columns.extend_from_slice(extra);
+    NativeRow::of(&columns)
+}
+
+/// What the server says about the session that a request waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Owner {
+    Login,
+    Nobody,
+    LoginUnknown,
+    /// The session ID belongs to somebody else by now.
+    EarlierLogin,
+}
+
+#[derive(Clone)]
+pub(super) struct Wait {
+    pub(super) session: i64,
+    pub(super) kind: &'static str,
+    pub(super) page: &'static str,
+    /// How long it had waited at the first poll. A later request has a negative number.
+    pub(super) ms: i64,
+    pub(super) has_statement: bool,
+    pub(super) owner: Owner,
+}
+
+/// A right that a login can lack. SQL Server then shows less, and says so in a column of its answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Right {
+    /// To see the tasks of other sessions.
+    SeeTasks,
+    /// To see what a page belongs to.
+    SeePages,
+}
+
+/// The engine edition that a server reports. Azure SQL Database hides more about a statement than the others.
+pub(super) const AZURE: i64 = 5;
+pub(super) const ENTERPRISE: i64 = 3;
+
+/// One answer of the server, or its refusal.
+pub(super) type Reply = std::result::Result<Vec<NativeRow>, ScriptError>;
+
+/// The answer to the statement that looks for the subject, and then one for each further statement of the same read.
+pub(super) type Answers = fn(&Server, &[SqlParameter], DateTime<Utc>) -> Vec<Reply>;
+
+/// What the server answers to one investigation. A poll that finds a fitting request is what starts it.
+#[derive(Clone, Copy)]
+pub(super) struct Script {
+    /// The recipe. A test counts by it how often somebody asked.
+    pub(super) recipe: &'static str,
+    /// Tells the statement that looks for the subject from every other one, by the one before it and its own text.
+    pub(super) asks: fn(&str, &str) -> bool,
+    pub(super) answers: Answers,
+}
+
+/// Tells the statement that stalls from its text, its parameters and the time.
+pub(super) type Stall = Box<dyn Fn(&str, &[SqlParameter], DateTime<Utc>) -> bool + Send>;
+
+/// What the scripted server answers, and what it was asked.
+pub(super) struct Server {
+    database: String,
+    pub(super) edition: i64,
+    pub(super) since: DateTime<Utc>,
+    /// One census each. Later ones find nobody waiting.
+    pub(super) waits: Vec<Vec<Wait>>,
+    /// What a poll shows of every session, for a test that needs more than the usual columns.
+    pub(super) as_polled: fn(NativeRow) -> NativeRow,
+    pub(super) first_census: Option<DateTime<Utc>>,
+    pub(super) censuses: usize,
+    /// With it, every census finds requests that have only just begun to wait.
+    pub(super) hour: Option<ClosingHour>,
+    /// A Query Store that goes on for hours.
+    pub(super) hours: Option<RecordedHours>,
+    /// Changes when the server starts again.
+    pub(super) started: i64,
+    /// Changes when somebody restores the database.
+    pub(super) fork: &'static str,
+    /// Sessions that one poll finds beside the ones that wait.
+    pub(super) chains: Vec<Chain>,
+    /// The chain that a poll found is still there when the collector asks about it.
+    pub(super) chains_last: bool,
+    /// The rows of the chain in the last poll.
+    chained: Vec<NativeRow>,
+    /// `None` if nobody set up the event session.
+    pub(super) deadlocks: Option<Vec<ScriptedDeadlock>>,
+    /// The first statement that fits runs into its time limit. The server confirms its end.
+    pub(super) stalls: Option<Stall>,
+    /// The rest of what a follow-up reads about a request that still waits.
+    followup: VecDeque<Reply>,
+    pub(super) scripts: Vec<Script>,
+    pub(super) lacks: Option<Right>,
+    /// The statement and the plan of a session. None if each session has a statement of its own and names no plan.
+    pub(super) work: Option<fn(i64) -> i64>,
+    /// What the cache holds for the running statement of a session. The plan of any other one is gone.
+    pub(super) plans: BTreeMap<i64, NativeRow>,
+    /// Each scripted investigation that somebody asked, and when.
+    pub(super) investigated: Vec<(&'static str, DateTime<Utc>)>,
+    pub(super) statements: Vec<(String, usize)>,
+}
+
+impl Server {
+    pub(super) fn new(database: &str, waits: Vec<Vec<Wait>>) -> Self {
+        let since = clock::now() - TimeDelta::hours(1);
+        let (followup, statements) = (VecDeque::new(), vec![]);
+        Self {
+            database: database.into(),
+            edition: AZURE,
+            since,
+            waits,
+            as_polled: |row| row,
+            first_census: None,
+            censuses: 0,
+            hour: None,
+            hours: None,
+            started: 100,
+            fork: "native-recovery-fork",
+            chains: vec![],
+            chains_last: false,
+            chained: vec![],
+            deadlocks: None,
+            stalls: None,
+            followup,
+            scripts: vec![],
+            lacks: None,
+            work: None,
+            plans: BTreeMap::new(),
+            investigated: vec![],
+            statements,
+        }
+    }
+
+    pub(super) fn row(&self, row: &NativeRow, now: DateTime<Utc>) -> NativeRow {
+        let mut changed = vec![
+            ("observed_at", text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())),
+            ("native_observed_at", text(native(now))),
+            ("session_generation", text(native(self.since))),
+            ("last_request_start", text(native(self.since))),
+            ("last_request_end", text(native(self.since))),
+        ];
+        let has = |name: &str| row.columns().any(|(column, _)| column == name);
+        for name in ["database_name", "catalog_database_name", "session_database", "session_database_name"] {
+            if has(name) {
+                changed.push((name, text(self.database.as_str())));
+            }
+        }
+        for name in ["sample_at", "profiles_observed_from"] {
+            if has(name) {
+                changed.push((name, text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())));
+            }
+        }
+        let id = |name: &str| text(format!("{name} of {}", self.database));
+        let ids = if self.edition == AZURE {
+            ["incarnation", "physical_incarnation", "database_file_guid"].map(|name| (name, id(name))).to_vec()
+        } else {
+            let fork = ("recovery_fork_guid", text(self.fork));
+            let own = [("database_file_guid", id("database_file_guid")), ("database_guid", id("database_guid")), fork];
+            // Only Azure SQL Database has these two.
+            own.into_iter().chain([("incarnation", Val::Null), ("physical_incarnation", Val::Null)]).collect()
+        };
+        changed.extend(ids.into_iter().filter(|(name, _)| has(name)));
+        let hidden = self.lacks.map(|right| match right {
+            Right::SeeTasks => ("task_visibility", Val::Bool(false)),
+            Right::SeePages => ("page_permission", Val::Int(0)),
+        });
+        changed.extend(hidden.filter(|(name, _)| has(name)));
+        let server = scripted::database_context(self.edition);
+        if self.edition != AZURE && has("server_version") {
+            // Every row that names the server says the same about it.
+            let named = server.columns().filter(|(name, _)| ["edition", "major", "server_version"].contains(name));
+            changed.extend(named.map(|(name, value)| (name, value.clone())));
+        }
+        with(row, &changed)
+    }
+
+    /// A request that the last poll found, as the server shows it now.
+    pub(super) fn found(&self, session: i64, now: DateTime<Utc>) -> Option<NativeRow> {
+        let last = self.waits.get(self.censuses.checked_sub(1)?)?;
+        last.iter().find(|wait| wait.session == session).map(|wait| self.waiting(wait, now))
+    }
+
+    fn waiting(&self, wait: &Wait, now: DateTime<Utc>) -> NativeRow {
+        let request = census_row(wait.session, Some(0), "Running");
+        let request = if wait.kind == COMPILE_QUEUE {
+            with(&without_statement(&request), &[("sql_handle", text("02AB"))])
+        } else if wait.has_statement {
+            let work = self.work.map(|of| format!("{:016X}", of(wait.session)));
+            let hash = text(work.clone().unwrap_or_else(|| format!("{:016X}", wait.session)));
+            with(&request, &[("query_hash", hash), ("request_plan_hash", work.map_or(Val::Null, text))])
+        } else {
+            awaiting_command(&request)
+        };
+        let began = self.first_census.unwrap() - TimeDelta::milliseconds(wait.ms);
+        let ms = Val::Int((now - began).num_milliseconds());
+        let began = text(native(began));
+        let (owner, login) = match wait.owner {
+            Owner::Login => (NAMED, Some(self.since)),
+            Owner::Nobody => (0, None),
+            Owner::LoginUnknown => (NAMED, None),
+            Owner::EarlierLogin => (NAMED, Some(self.since - TimeDelta::hours(1))),
+        };
+        with(
+            &self.row(&request, now),
+            &[
+                ("request_generation", began.clone()),
+                ("transaction_start", began),
+                ("elapsed_ms", ms.clone()),
+                ("wait_type", text(wait.kind)),
+                ("wait_resource", if wait.page.is_empty() { Val::Null } else { text(wait.page) }),
+                ("wait_ms", ms),
+                ("blocking_session_id", Val::Int(owner)),
+                ("blocker_generation", login.map_or(Val::Null, |login| text(native(login)))),
+                ("payload", text(CUSTOMER_TEXT)),
+            ],
+        )
+    }
+
+    fn answer(&mut self, sql: &str, parameters: &[SqlParameter]) -> Reply {
+        let now = clock::now();
+        let before = self.statements.last().map_or("", |(sql, _)| sql.as_str());
+        let script = self.scripts.iter().copied().find(|script| (script.asks)(before, sql));
+        self.statements.push((sql.into(), parameters.len()));
+        if self.stalls.take_if(|stalls| stalls(sql, parameters, now)).is_some() {
+            return Err(ScriptError::Stopped(CollectionStop::TimedOut));
+        }
+        if self.followup.is_empty()
+            && let Some(script) = script
+        {
+            self.investigated.push((script.recipe, now));
+            self.followup = (script.answers)(self, parameters, now).into();
+        }
+        if sql.contains("/activity/row") && sql.contains("0 AS no_current_request") {
+            self.find_writers(parameters, now);
+        }
+        if let Some(reply) = self.followup.pop_front() {
+            if reply.is_err() {
+                // A refused statement ends its read.
+                self.followup.clear();
+            }
+            return reply.map(|rows| rows.iter().map(|row| self.row(row, now)).collect());
+        }
+        Ok(self.unscripted(sql, parameters, now))
+    }
+
+    /// The number of parameters tells these statements apart.
+    fn unscripted(&mut self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<NativeRow> {
+        let hour = self.hour.as_ref().and_then(|hour| hour.answer(sql, parameters, now));
+        let hours = || self.hours.as_ref().and_then(|hours| hours.answer(sql, parameters, now));
+        if let Some(rows) = hour.or_else(hours) {
+            return rows;
+        }
+        let mut polled = self.chains.iter().filter(|chain| chain.seen_by < self.censuses);
+        if let Some(rows) = polled.next_back().and_then(|chain| chain.recalled(parameters, now)) {
+            return rows;
+        }
+        let deadlocks = self.deadlocks.as_deref();
+        if let Some(rows) =
+            deadlocks.and_then(|deadlocks| ScriptedDeadlock::answer(deadlocks, &self.database, sql, self.edition, now))
+        {
+            return rows;
+        }
+        // The wait was over, so this asks only what its page belongs to.
+        if let Some(page) = lone_page(parameters) {
+            return vec![self.row(&page_targets::header(0, page), now)];
+        }
+        let context = self.row(&scripted::database_context(self.edition), now);
+        match parameters.len() {
+            0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(self.started)],
+            // A database of Azure SQL Database says how busy it is before some follow-ups, and this one isn't.
+            0 if sql.contains("sys.dm_db_resource_stats") => vec![self.row(&scripted::catalog::pressure(), now)],
+            // Which database this is, for a read that isn't about a running session.
+            0 if sql.contains("sys.dm_user_db_resource_governance") => vec![context],
+            0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
+            // The question about a page ends with the texts of everybody who waited for it.
+            1 if sql == statement_texts::query() => texts(parameters),
+            1 if self.chains_last && sql.contains("AS checked_session_id") => {
+                let [SqlParameter::Text(asked)] = parameters else { panic!("{parameters:?}") };
+                let number = |row: &str, name: &str| attribute(row, name).unwrap().parse::<i64>().unwrap();
+                let checked = |row: &str| {
+                    let found = self.in_the_chain(number(row, "session"))?;
+                    // The reader numbers its sessions by their place in the poll, and expects the same numbers back.
+                    Some(self.row(&page_targets::participant(number(row, "ordinal") as usize, found), now))
+                };
+                asked.split("<row ").skip(1).filter_map(checked).collect()
+            }
+            1 => {
+                let rights = [
+                    ("page_info_available", Val::Int(1)),
+                    ("page_permission", Val::Int(1)),
+                    ("task_visibility", Val::Bool(true)),
+                ];
+                vec![self.row(&with(&context, &rights), now)]
+            }
+            2 if !sql.contains("idle_connection_scope") && self.chains_last && !self.chained.is_empty() => {
+                self.chained.iter().map(|row| self.row(row, now)).collect()
+            }
+            // The whole question about a chain begins with the same view as a poll, and by then its sessions are gone.
+            2 if !sql.contains("idle_connection_scope") => vec![self.row(&census_row(NAMED, None, "Sleeping"), now)],
+            2 => {
+                if self.hour.is_some() {
+                    self.first_census = None;
+                }
+                self.first_census.get_or_insert(now);
+                let waits = self.waits.get(self.censuses).map_or(&[][..], Vec::as_slice);
+                let named = self.row(&census_row(NAMED, None, "Sleeping"), now);
+                let chained = self.chains.iter().filter(|chain| chain.seen_by == self.censuses);
+                let chained = chained.flat_map(|chain| chain.rows(self, now)).collect::<Vec<_>>();
+                let rows = waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).chain(chained.clone());
+                let rows = rows.map(self.as_polled).collect();
+                self.chained = chained;
+                self.censuses += 1;
+                rows
+            }
+            3 => {
+                let [_, SqlParameter::Integer(session), _] = parameters else { panic!("{parameters:?}") };
+                let last =
+                    self.waits.get(self.censuses - 1).into_iter().flatten().find(|wait| wait.session == *session);
+                let Some(wait) = last.filter(|wait| wait.ms >= LASTING_MS) else {
+                    return vec![with(&context, &[("session_id", Val::Null)])];
+                };
+                let waiting = self.waiting(wait, now);
+                let columns = waiting.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+                let row = with(&page_targets::page_wait(wait.session, wait.kind, wait.page), &columns);
+                if wait.page.is_empty() {
+                    // The request goes on without the page, so nobody asks what the page is.
+                    return vec![row];
+                }
+                let mut replies = page_targets::coordinator_replies(vec![row]).into_iter();
+                let focused = replies.nth(2).unwrap().unwrap();
+                self.followup = replies.collect();
+                focused
+            }
+            _ => panic!("nobody expected {sql}"),
+        }
+    }
+
+    /// The requests that may write to a page are those of the last poll. The reader asks in the middle of its question
+    /// about the page, so the answers about them come before the rest of that one.
+    fn find_writers(&mut self, parameters: &[SqlParameter], now: DateTime<Utc>) {
+        let ended = |session| {
+            let row = census_row(session, Some(0), "Running");
+            NativeRow::of(&row.columns().map(|(name, _)| (name, Val::Null)).collect::<Vec<_>>())
+        };
+        let requests =
+            sessions(parameters).into_iter().map(|session| self.found(session, now).unwrap_or_else(|| ended(session)));
+        let requests = requests.collect::<Vec<_>>();
+        for reply in page_targets::writer_checks(&requests, &self.database).into_iter().rev() {
+            self.followup.push_front(Ok(reply));
+        }
+    }
+
+    fn in_the_chain(&self, session: i64) -> Option<&NativeRow> {
+        let id = Val::Int(session);
+        self.chained.iter().find(|row| row.columns().any(|(name, value)| name == "session_id" && *value == id))
+    }
+
+    /// How often somebody asked for the counters of the hour.
+    pub(super) fn reads_of_the_hour(&self) -> usize {
+        self.statements.iter().filter(|(sql, _)| ClosingHour::is_counted_by(sql)).count()
+    }
+
+    pub(super) fn asked(&self, parameters: usize) -> usize {
+        self.statements.iter().filter(|(_, count)| *count == parameters).count()
+    }
+}
+
+/// The sessions that a question names.
+fn sessions(parameters: &[SqlParameter]) -> Vec<i64> {
+    let [SqlParameter::Text(selected)] = parameters else { panic!("{parameters:?}") };
+    selected.split("session=\"").skip(1).map(|row| row.split('"').next().unwrap().parse().unwrap()).collect()
+}
+
+/// The number of the page that a question names.
+fn lone_page(parameters: &[SqlParameter]) -> Option<i64> {
+    let [SqlParameter::Text(asked)] = parameters else { return None };
+    let page = asked.strip_prefix("<pages>").and_then(|pages| attribute(pages, " page"))?;
+    Some(page.parse().unwrap())
+}
+
+/// SQL Server still has every text.
+fn texts(parameters: &[SqlParameter]) -> Vec<NativeRow> {
+    let [SqlParameter::Text(wanted)] = parameters else { panic!("{parameters:?}") };
+    let ordinal = |wanted: &str| attribute(wanted, "ordinal").unwrap().parse().unwrap();
+    wanted.split("<text ").skip(1).map(|wanted| details(ordinal(wanted), CUSTOMER_TEXT)).collect()
+}
+
+type Servers = Arc<Mutex<BTreeMap<String, Server>>>;
+
+/// The installed SQL Server reader with its own recipes and safety rules. Of the baseline it has the activity poll, and
+/// Query Store if a server has an hour of it.
+fn installed(servers: &Servers) -> ProviderRegistration {
+    let hour = servers.lock().unwrap().values().any(|server| server.hour.is_some() || server.hours.is_some());
+    let deadlocks = servers.lock().unwrap().values().any(|server| server.deadlocks.is_some());
+    let servers = servers.clone();
+    let factory = move |connection: &ConnectionSpec, _: crate::ProviderReadContext| {
+        let (servers, database) = (servers.clone(), connection.database.clone().unwrap());
+        let answer: scripted::ScanHandler = Arc::new(move |sql, parameters, _| {
+            (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters), None)
+        });
+        Ok(culprit_mssql_host::test_support::bind(scripted::scan_provider("fixture.invalid", 1433, answer)?))
+    };
+    registration(Arc::new(factory), hour, deadlocks)
+}
+
+/// The reads of SQL Server's own registration, with only these on the schedule.
+fn registration(factory: crate::ProviderFactory, hour: bool, deadlocks: bool) -> ProviderRegistration {
+    let polled = move |selector: &RecipeSelector| match selector {
+        RecipeSelector::Collection(TelemetryCollection::Activity) => true,
+        RecipeSelector::Collection(TelemetryCollection::QueryHistory) => hour,
+        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => deadlocks,
+        _ => false,
+    };
+    let mut declared = culprit_mssql_host::declaration();
+    declared.recipes.retain(|recipe| recipe.purpose != RecipePurpose::Baseline || polled(&recipe.selector));
+    declared.profile_selectors.retain(polled);
+    ProviderRegistration::declared_with(declared, factory).unwrap()
+}
+
+/// A row as the warehouse gets it, by the names of its columns.
+pub(super) type Row = Map<String, Value>;
+
+pub(super) fn string<'a>(row: &'a Row, column: &str) -> &'a str {
+    row[column].as_str().unwrap()
+}
+
+/// The warehouse keeps lists and objects as text.
+pub(super) fn parsed(row: &Row, column: &str) -> Value {
+    serde_json::from_str(string(row, column)).unwrap()
+}
+
+/// What a participant was at any time.
+pub(super) fn roles(participant: &Value) -> Vec<&str> {
+    let times = participant["roles"].as_array().unwrap().iter();
+    times.flat_map(|at| at["roles"].as_array().unwrap()).map(|role| role.as_str().unwrap()).collect()
+}
+
+/// All sentences of a revision about its cause.
+pub(super) fn claims(revision: &Row) -> String {
+    let claims = parsed(revision, "Claims");
+    let said = claims.as_array().unwrap().iter().map(|claim| claim["text"].as_str().unwrap());
+    said.collect::<Vec<_>>().join(" ")
+}
+
+/// What the answer says that it doesn't know.
+pub(super) fn unknown(revision: &Row) -> Vec<String> {
+    serde_json::from_value(parsed(revision, "Details")["entry"]["reasons"].clone()).unwrap()
+}
+
+pub(super) struct Collector {
+    pub(super) config: CollectorConfig,
+    pub(super) runtime: CollectorRuntime,
+    pub(super) archive: Archive,
+    pub(super) local: OpenAdapters<Workspace>,
+    pub(super) servers: Servers,
+    pub(super) warehouse: Warehouse,
+    pub(super) log: Samples,
+    _root: tempfile::TempDir,
+}
+
+impl Collector {
+    pub(super) async fn new(servers: Vec<Server>) -> Self {
+        Self::with(servers.into_iter().map(|server| (server, "west")).collect(), None).await
+    }
+
+    /// Each server with its pool. The warehouse can batch, for the first time and be done after the second.
+    pub(super) async fn with(servers: Vec<(Server, &str)>, batching: Option<(Duration, Duration)>) -> Self {
+        let databases = servers.iter().map(|(server, pool)| (server.database.clone(), *pool)).collect::<Vec<_>>();
+        let databases = databases.iter().map(|(database, pool)| (database.as_str(), *pool)).collect::<Vec<_>>();
+        let servers = servers.into_iter().map(|(server, _)| (server.database.clone(), server)).collect();
+        let servers = Arc::new(Mutex::new(servers));
+        Self::reading(&databases, installed(&servers), servers, batching).await
+    }
+
+    /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) async fn of_a_real_server(database: &str, connection: ConnectionSpec) -> Self {
+        let factory = move |_: &ConnectionSpec, _: crate::ProviderReadContext| {
+            Ok(culprit_mssql_host::test_support::bind(culprit_mssql_provider::MssqlProvider::new(&connection)?))
+        };
+        let source = registration(Arc::new(factory), false, false);
+        Self::reading(&[(database, "west")], source, Servers::default(), None).await
+    }
+
+    async fn reading(
+        databases: &[(&str, &str)],
+        source: ProviderRegistration,
+        servers: Servers,
+        batching: Option<(Duration, Duration)>,
+    ) -> Self {
+        let (root, archive) = (tempfile::tempdir().unwrap(), Archive::default());
+        let placeholder = schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() });
+        let mut config = shard::config(root.path(), databases, &[placeholder]);
+        // The policy that a new collector has, not a schedule of this test.
+        config.inventory.targets.iter_mut().for_each(|target| target.schedules.clear());
+        config.monitoring = MonitoringPolicy::default();
+        culprit_admission::durable_fs::skip_the_disk();
+        let mut warehouse = Warehouse::at(root.path());
+        if let Some((window, ingestion)) = batching {
+            let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
+                panic!("the fixture delivers to ADX")
+            };
+            delivery.batching_window_seconds = Some(window.as_secs().try_into().unwrap());
+            warehouse = warehouse.with_windows(window, ingestion);
+        }
+        let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_recovery_provider(Arc::new(ExternalRecovery::new(archive.clone())))
+            .unwrap()
+            .with_provider(engine_ids::MSSQL, source)
+            .unwrap()
+            .with_credentials(Arc::new(super::collection::LocalProfiles::slow_warehouse(Duration::from_secs(20))))
+            .unwrap()
+            .with_sink(warehouse.sink());
+        let local = ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &runtime)
+            .unwrap()
+            .open(RecoveryStart::Initialize)
+            .await
+            .unwrap();
+        Self { config, runtime, archive, local, servers, warehouse, log: Samples::default(), _root: root }
+    }
+
+    /// Stops as soon as the collector has this many polls of every database.
+    pub(super) async fn polls(&self, times: usize) {
+        let accepted = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
+        self.process(|servers| servers.values().all(|server| server.censuses >= times), accepted).await;
+    }
+
+    /// The same, and this many questions about each of these databases too. It doesn't wait for a question any longer than
+    /// for `at_most` polls, so one that nobody asks fails its test and doesn't hold it up.
+    pub(super) async fn polls_and_asks(&self, times: usize, questions: &[(&str, usize)], at_most: usize) {
+        let accepted = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
+        let reached = |servers: &BTreeMap<String, Server>| {
+            let polled = |times| servers.values().all(|server| server.censuses >= times);
+            let asked = |(database, count): &(&str, usize)| servers[*database].investigated.len() >= *count;
+            polled(at_most) || polled(times) && questions.iter().all(asked)
+        };
+        self.process(reached, accepted).await;
+    }
+
+    /// Stops as soon as the collector has the answer of this database to this question.
+    pub(super) async fn has_answer(&self, database: &str, recipe: &str) {
+        let asked = |servers: &BTreeMap<String, Server>| {
+            servers[database].investigated.iter().any(|(asked, _)| *asked == recipe)
+        };
+        self.process(asked, || self.log.taken.lock().unwrap().get(database).map_or(0, Vec::len)).await;
+    }
+
+    /// One process, from its start until it has one sample more than when this became true.
+    async fn process(&self, reached: impl Fn(&BTreeMap<String, Server>) -> bool, accepted: impl Fn() -> usize) {
+        let answered = || reached(&self.servers.lock().unwrap());
+        let script = async {
+            while !answered() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let before = accepted();
+            while accepted() == before {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        shard::during(&self.runtime, &self.config, &self.log, script).await;
+    }
+
+    /// Runs until there are this many samples of the one database. Polls and answers both count.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) async fn samples(&self, times: usize) {
+        let taken = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
+        let script = async {
+            while taken() < times {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        shard::during(&self.runtime, &self.config, &self.log, script).await;
+    }
+
+    pub(super) async fn delivers_the_rest(&self) {
+        shard::everything_is_delivered(&self.runtime, &self.config, &self.log).await;
+    }
+
+    /// The captures that are still on the collector's own disk.
+    pub(super) async fn local_copies(&self) -> BTreeSet<String> {
+        let state = self.config.state.join("outbox");
+        let kept = Outbox::inspect(&state, 100, None).await.unwrap();
+        assert_eq!(kept.next_cursor, None);
+        kept.entries.into_iter().map(|entry| entry.capture.observation_id).collect()
+    }
+
+    /// The polls among them. Everything else can stay for the answers to come, such as the newest hour of Query Store
+    /// and the last few reads that have the SQL of a statement.
+    pub(super) async fn local_polls(&self) -> Vec<String> {
+        let copies = self.local_copies().await;
+        let archived = self.local.recovery.committed_ranges().await.unwrap();
+        let archived = archived.iter().filter(|range| copies.contains(&range.capture.observation_id));
+        let is_poll = |range: &&RangeManifest| {
+            matches!(range.source.observation, SourceObservation::Activity { .. }) && range.investigation.is_none()
+        };
+        let polls = archived.clone().filter(is_poll).map(|range| range.capture.observation_id.clone()).collect();
+        assert_eq!(archived.count(), copies.len(), "the archive has all of them");
+        polls
+    }
+
+    /// What the warehouse gets, read back from the archive.
+    pub(super) async fn delivered(&self) -> Delivered {
+        let catalog = LogicalCatalog::new().unwrap();
+        let mut delivered = Delivered::default();
+        for range in self.local.recovery.committed_ranges().await.unwrap() {
+            let range = reopen::<NativeRange>(&*self.local.recovery, &range.range_id).await.unwrap();
+            for batch in &range.manifest().batches {
+                let rows = match batch.stream {
+                    TelemetryStream::ActivityObservations => &mut delivered.activity,
+                    TelemetryStream::DerivedIncidents => &mut delivered.incidents,
+                    TelemetryStream::DerivedFindings => &mut delivered.findings,
+                    TelemetryStream::QueryRuntime => &mut delivered.runtime,
+                    TelemetryStream::QueryWaits => &mut delivered.waited,
+                    TelemetryStream::PlanDefinitions => &mut delivered.plans,
+                    _ => continue,
+                };
+                let CollectionTarget::Database(database) = &range.manifest().source.target else { panic!() };
+                let (schema, mut ordinal) = (catalog.get(batch.stream).unwrap(), 0);
+                let envelope = Envelope::committed(&range, &batch.batch_id).unwrap();
+                let archive = &*self.local.recovery;
+                let mut records = TypedRecoveryRecords::<ExportedRecord>::open(archive, batch).await.unwrap();
+                while let Some(record) = records.next().await.unwrap() {
+                    ordinal += 1;
+                    let row = schema.project(&envelope.input(ordinal, &record).unwrap()).unwrap();
+                    let mut row: Row = serde_json::from_slice(&schema.encode(&row).unwrap()).unwrap();
+                    // The warehouse has the name in the list of ranges.
+                    row.insert("Database".into(), database.database.clone().into());
+                    rows.push(row);
+                }
+            }
+        }
+        delivered
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Delivered {
+    pub(super) activity: Vec<Row>,
+    pub(super) incidents: Vec<Row>,
+    pub(super) findings: Vec<Row>,
+    pub(super) runtime: Vec<Row>,
+    pub(super) waited: Vec<Row>,
+    pub(super) plans: Vec<Row>,
+}
+
+impl Delivered {
+    pub(super) fn waits(&self, database: &str) -> Vec<&Row> {
+        let waits = self.activity.iter().filter(|row| row["WaitType"].is_string());
+        waits.filter(|row| string(row, "NativeDatabase") == database).collect()
+    }
+
+    /// The named session, as the same poll saw it.
+    pub(super) fn sleeping(&self, waiting: &Row) -> &Row {
+        let same = |row: &&Row| {
+            row["ObservationId"] == waiting["ObservationId"] && string(row, "SessionId") == NAMED.to_string()
+        };
+        self.activity.iter().find(same).unwrap()
+    }
+
+    /// Every revision of every page wait, in order. A request that lasts gets other incidents too.
+    pub(super) fn incidents(&self, database: &str) -> BTreeMap<&str, Vec<&Row>> {
+        let mut incidents = BTreeMap::<_, Vec<_>>::new();
+        for row in self.incidents.iter().filter(|row| string(row, "ConnectionAlias") == database) {
+            if string(row, "Title").starts_with("Page-wait") {
+                incidents.entry(string(row, "EpisodeId")).or_default().push(row);
+            }
+        }
+        for revisions in incidents.values_mut() {
+            revisions.sort_by_key(|row| string(row, "Revision").parse::<u32>().unwrap());
+        }
+        incidents
+    }
+
+    /// The recorded wait that this revision is about. Others can wait for the same thing, and only this one is what the
+    /// incident began with. The same columns have to agree as in the warehouse.
+    pub(super) fn affected(&self, revision: &Row) -> Option<&Row> {
+        let participants = parsed(revision, "Participants");
+        let participants = participants.as_array().unwrap();
+        if participants.is_empty() {
+            return None;
+        }
+        let first = parsed(revision, "Details")["entry"]["evidence"][0]["reference"].clone();
+        let saw = |one: &&Value| one["sightings"].as_array().unwrap().iter().any(|seen| seen["evidence"] == first);
+        let own = participants.iter().find(saw).unwrap_or_else(|| panic!("nobody is behind {first}"));
+        assert!(roles(own).contains(&"affected"), "{own}");
+        let link = &first;
+        assert_eq!(link["stream"], "activity-observations");
+        let (capture, manifest) = (&link["capture"], &link["manifest_sha256"]);
+        let inputs = parsed(revision, "InputReferences");
+        let received = |input: &Value| {
+            let input = &input["capture"];
+            (&input["capture"], &input["manifest_sha256"], &input["source_scope_id"])
+                == (capture, manifest, &link["source_scope_id"])
+        };
+        assert!(inputs.as_array().unwrap().iter().any(received), "the analysis hasn't read what it links to");
+        let mut linked = self.activity.iter().filter(|row| {
+            row["ObservationId"] == capture["observation_id"]
+                && row["BatchId"] == link["batch_id"]
+                && row["RecordId"] == link["record_id"]
+                && row["RowOrdinal"].as_u64().unwrap() == link["row_ordinal"].as_u64().unwrap() + 1
+                && row["NativePayloadDigest"] == link["payload_sha256"]
+                && row["SourceId"] == link["source_scope_id"]
+                && row["RepresentationVersion"] == link["representation_version"]
+        });
+        let row = linked.next().expect("no delivered row is behind this link");
+        assert!(linked.next().is_none());
+        Some(row)
+    }
+}

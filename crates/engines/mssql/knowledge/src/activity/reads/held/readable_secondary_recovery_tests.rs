@@ -5,7 +5,7 @@ use crate::activity::reads::held::{IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
 use crate::replication::recovery::RecoveryRead;
-use crate::row::{NativeRow, Val, replace};
+use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::{ReadError, ReadResult};
 use culprit_model::{ActivityKey, NativeActivityIdentity};
 use culprit_protocol::request_work::{NativeRequestOrigin, RequestOrigin};
@@ -36,8 +36,10 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
         transaction: None,
     };
-    let statement_identity =
-        crate::activity::reads::held::RequestLocator::from_native("AABB".into(), 0, -1, 7).unwrap().identity();
+    let statement_identity = crate::activity::reads::held::RequestLocator::from_native("AABB".into(), 0, -1, 7)
+        .unwrap()
+        .statement()
+        .unwrap();
     let origin = RequestOrigin {
         target: &target,
         partition: &partition,
@@ -45,6 +47,7 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
         observed_at: "2020-01-01T05:59:59Z",
         actor: &actor,
         statement_identity: Some(&statement_identity),
+        code: None,
     }
     .into_owned();
     let scope = LocalResourceReadScope::from_context(&context).unwrap();
@@ -91,6 +94,22 @@ async fn actual_local_database_recovery_epoch_and_readonly_ag_redo_bind_the_read
         );
     }
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+/// The view holds the wait as a 32-bit number of milliseconds, which ends after 25 days.
+#[tokio::test]
+async fn a_replay_whose_wait_can_not_be_right_still_names_the_reader_that_blocks_it() {
+    let mut scripted = replies();
+    let rows = scripted[6].as_mut().unwrap();
+    rows[0] = replace(&rows[0], &[("redo_wait_ms", Val::Int(-1))]);
+    let (result, origin, reader) = capture(scripted).await;
+    let read = result.unwrap();
+    let (before, after) = (read.before.unwrap(), read.after.unwrap());
+    let session = &origin.as_origin().actor.session;
+    assert!(
+        before.requests[0].reader_is_native_blocker(session) && after.requests[0].reader_is_native_blocker(session)
+    );
+    assert_eq!((before.requests[0].wait_ms.as_ref(), after.requests[0].wait_ms.is_some()), (None, true));
+    assert_eq!(reader.unread_of_record(), [lacks("redo_wait_ms", 1)]);
 }
 #[tokio::test]
 async fn native_error_or_cancel_at_each_phase_never_reacquires_or_finishes_an_uncertain_original() {

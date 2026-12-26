@@ -154,9 +154,11 @@ mod tests {
             (include_str!("../../../../../fixtures/sqlite-demo.json"), None),
         ] {
             let mut snapshot: SnapshotDraft = serde_json::from_str(fixture).unwrap();
-            snapshot.sources.retain(|source| source.source.as_str() != source_id::DOCDB_ACTIVITY_HISTORY);
+            snapshot.sources.retain(|source| {
+                source.source.as_str() != culprit_yugabyte_knowledge::scan_sources::ACTIVITY_HISTORY.name
+            });
             snapshot.sources.push(SourceOutcome {
-                source: SourceId::parse(source_id::DOCDB_ACTIVITY_HISTORY).unwrap(),
+                source: SourceId::parse(culprit_yugabyte_knowledge::scan_sources::ACTIVITY_HISTORY.name).unwrap(),
                 state: SourceState::Unavailable,
                 reason: Some(LocalizedText::engine("fixture activity is unavailable")),
             });

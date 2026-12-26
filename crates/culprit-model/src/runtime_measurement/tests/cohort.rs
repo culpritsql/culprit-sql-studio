@@ -39,13 +39,14 @@ fn malformed_cohort_invalidates_both_runtime_and_wait_measurements() {
         page_server_reads: None,
         first_execution_at: None,
         last_execution_at: None,
+        is_forced: None,
     };
     assert!(!runtime.is_valid());
     let waits = WaitMeasurement {
         key: native,
         category: "native-lock".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(1),
+        total: Some(MeasurementValue::count(1)),
         average: None,
         minimum: None,
         maximum: None,

@@ -1,0 +1,217 @@
+//! What the collector knows about its own work, saved beside the captures so that it outlives a restart. The writer, the
+//! analysis and whoever reports about them share it.
+use super::{Files, records::service, repository::Journal};
+use crate::collector::blocking_state::BlockingState;
+use culprit_collector::{
+    ending::Ended,
+    failing::{Failed, Failing, Fate, Piece, SharedFailing, Stage, stages},
+    runs::{End, Runs},
+    service::FailedWork,
+};
+use culprit_model::{Error, Result};
+use culprit_protocol::{FailedStage, UnreadDatabase};
+
+const FAILING: &str = "failing";
+const RUNS: &str = "runs";
+const UNREAD: &str = "unread";
+/// More failures than this between two reports are the same thing again.
+const MAX_UNTOLD: usize = 256;
+
+#[derive(Clone)]
+pub struct ServiceRecords {
+    files: BlockingState<Files>,
+    failing: SharedFailing,
+    runs: std::sync::Arc<std::sync::Mutex<Runs>>,
+    untold: tokio::sync::watch::Sender<Vec<FailedWork>>,
+    /// How many connections the fleet reads. Until it says so, any three pieces in a row mean a broken stage.
+    connections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Read before the files move to their worker.
+pub(super) struct SavedRecords {
+    failing: SharedFailing,
+    runs: Runs,
+}
+impl SavedRecords {
+    pub fn read(files: &Files) -> Result<Self> {
+        let read = |name| files.journal.with_conn(|conn| service::read(conn, name));
+        let failing = saved_failures(&files.journal)?;
+        // A damaged value only means that nobody knows about the runs before.
+        let runs = read(RUNS)?.and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or_default();
+        Ok(Self { failing, runs })
+    }
+    pub fn beside(self, files: BlockingState<Files>) -> ServiceRecords {
+        let runs = std::sync::Arc::new(std::sync::Mutex::new(self.runs));
+        let connections = std::sync::Arc::new(1.into());
+        ServiceRecords { files, failing: self.failing, runs, untold: Default::default(), connections }
+    }
+}
+
+fn saved_failures(journal: &Journal) -> Result<SharedFailing> {
+    let saved = journal.with_conn(|conn| service::read(conn, FAILING))?;
+    Ok(SharedFailing::from_json(saved.as_deref().unwrap_or_default()))
+}
+
+/// The stages in which something failed lately. A command can ask beside a running collector.
+pub(super) fn failed_work(journal: &Journal) -> Result<Vec<FailedStage>> {
+    let failing = saved_failures(journal)?.lock().clone();
+    let mut failed = stages(&[failing], culprit_collector::clock::now().timestamp_millis());
+    failed.retain(|stage| stage.broken.is_some() || stage.example.is_some());
+    Ok(failed)
+}
+
+/// The databases that the collector hadn't read for a while when it looked last.
+pub(super) fn unread(journal: &Journal) -> Result<Vec<UnreadDatabase>> {
+    let saved = journal.with_conn(|conn| service::read(conn, UNREAD))?;
+    // A damaged value is written again by the next change.
+    Ok(saved.and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or_default())
+}
+
+impl ServiceRecords {
+    pub fn reads_connections(&self, connections: usize) {
+        self.connections.store(connections, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Keeps the piece with its reason and says what becomes of it. Somebody hears of the first failure and of the end.
+    pub async fn failed(&self, failed: Failed<'_>, error: &Error) -> Result<Fate> {
+        let now = culprit_collector::clock::now().timestamp_millis();
+        let failed = Failed { connections: self.connections.load(std::sync::atomic::Ordering::Relaxed), ..failed };
+        let (is_known, fate) = {
+            let mut failing = self.failing.lock();
+            (failing.knows(failed.stage, failed.piece), failing.failed(failed, error, now))
+        };
+        if !is_known || fate.is_given_up() {
+            let work = FailedWork::new(failed, error, fate);
+            self.untold.send_modify(|untold| untold.extend((untold.len() < MAX_UNTOLD).then_some(work)));
+        }
+        self.save(FAILING, self.failing.to_json()).await?;
+        Ok(fate)
+    }
+
+    pub async fn went_well(&self, stage: Stage, piece: &str) -> Result<()> {
+        let is_news = self.failing.lock().went_well(stage, piece);
+        if is_news { self.save(FAILING, self.failing.to_json()).await } else { Ok(()) }
+    }
+
+    /// One step went well, although its piece isn't done yet.
+    pub async fn stage_works(&self, stage: Stage) -> Result<()> {
+        let is_news = self.failing.lock().stage_works(stage);
+        if is_news { self.save(FAILING, self.failing.to_json()).await } else { Ok(()) }
+    }
+
+    /// What a turn of work that comes back anyway costs. An error ends the loop only if it is on the list, or if somebody
+    /// waits for a run with a fixed amount of work. Otherwise the turn is over without a result.
+    pub async fn turn<T>(&self, stage: Stage, is_service: bool, result: Result<T>) -> Result<Option<T>, Ended> {
+        Ended::unless_service(is_service, &result)?;
+        let (kept, result) = match result {
+            Ok(value) if self.failing.lock().knows(stage, stage.word()) => {
+                (self.went_well(stage, stage.word()).await, Some(value))
+            }
+            Ok(value) => return Ok(Some(value)),
+            Err(error) => (self.failed(Failed::turn(stage), &error).await.map(drop), None),
+        };
+        Ended::check(&kept)?;
+        Ok(result)
+    }
+
+    pub fn failing(&self) -> Failing {
+        self.failing.lock().clone()
+    }
+
+    /// The process that began then takes over. A start can take several tries.
+    pub async fn starts(&self, began_ms: i64) -> Result<()> {
+        self.change_runs(|runs| runs.starts(began_ms)).await
+    }
+
+    /// Hands on the result of a step of the start. If it failed, the next start can name the place.
+    pub async fn step<T>(&self, is_service: bool, result: Result<T>) -> Result<T> {
+        if let Err(error) = &result
+            && is_service
+        {
+            // The caller reports the error in any case.
+            _ = self.change_runs(|runs| runs.start_failed(error)).await;
+        }
+        result
+    }
+
+    pub async fn runs(&self) -> Result<()> {
+        self.change_runs(Runs::runs).await
+    }
+
+    pub async fn ends<T>(&self, result: &std::result::Result<T, Ended>) -> Result<()> {
+        self.change_runs(|runs| runs.ends(End::of(result))).await
+    }
+
+    /// For a command that asks beside the collector, which can't see how the reads go.
+    pub async fn unread(&self, databases: &[UnreadDatabase]) -> Result<()> {
+        self.save(UNREAD, serde_json::to_string(databases).unwrap_or_default()).await
+    }
+
+    pub fn known_runs(&self) -> Runs {
+        self.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    async fn change_runs(&self, change: impl FnOnce(&mut Runs)) -> Result<()> {
+        let saved = {
+            let mut runs = self.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            change(&mut runs);
+            serde_json::to_string(&*runs).unwrap_or_default()
+        };
+        self.save(RUNS, saved).await
+    }
+
+    /// The groups that wait for one of their pieces.
+    pub fn waiting_groups(&self, stage: Stage) -> Vec<String> {
+        let now = culprit_collector::clock::now().timestamp_millis();
+        self.failing.lock().waiting_groups(stage, now).map(str::to_owned).collect()
+    }
+
+    /// The pieces that rest now.
+    pub fn resting(&self, stage: Stage) -> Vec<String> {
+        let now = culprit_collector::clock::now().timestamp_millis();
+        let failing = self.failing.lock();
+        failing
+            .resting(stage, now)
+            .map(|(piece, _)| piece.to_owned())
+            .filter(|piece| failing.waits(stage, piece, now))
+            .collect()
+    }
+
+    pub fn waits(&self, stage: Stage, piece: &str) -> bool {
+        self.failing.lock().waits(stage, piece, culprit_collector::clock::now().timestamp_millis())
+    }
+
+    pub fn stage_waits(&self, stage: Stage) -> bool {
+        self.failing.lock().stage_waits(stage, culprit_collector::clock::now().timestamp_millis())
+    }
+
+    /// For work that somebody still holds although another try has to wait.
+    pub fn held_back(&self, stage: Stage, piece: &str) -> Option<Piece> {
+        self.failing.lock().held_back(stage, piece, culprit_collector::clock::now().timestamp_millis()).cloned()
+    }
+
+    /// For work without a queue of its own, which would come up again.
+    pub fn given_up(&self, stage: Stage, piece: &str) -> Option<Piece> {
+        self.failing.lock().given_up(stage, piece).cloned()
+    }
+
+    /// What failed for the first time or was given up since the last call.
+    pub fn take_untold(&self) -> Vec<FailedWork> {
+        self.untold.send_replace(Vec::new())
+    }
+
+    async fn save(&self, name: &'static str, value: String) -> Result<()> {
+        self.files.run(|| move |files| files.journal.with_tx(|tx| service::write(tx, name, &value))).await
+    }
+}
+
+/// Lets so much time go by at once, for the pauses of failed work as well.
+#[cfg(test)]
+pub(crate) async fn pass(time: std::time::Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
+#[cfg(test)]
+mod tests;

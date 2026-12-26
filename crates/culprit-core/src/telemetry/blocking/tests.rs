@@ -9,27 +9,36 @@ use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticSignal, ExportedRecord, SourceObservation, analyze_diagnostic_blocking, observe_diagnostic_activity,
 };
-use culprit_model::MeasurementScope;
 use culprit_model::identity::BlockingRequestState;
-use culprit_model::plan::digest;
+use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_model::{
     ActivityScopeBasis,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_model::{ErrorCode, MeasurementScope};
+use culprit_mssql::activity::session_context::MssqlSessionTransaction;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticLifecycle,
-    TransactionWaitOwner, activity::ActivityCounters, collector_fleet::ActivityPolicy,
+    TransactionWaitOwner,
+    activity::ActivityCounters,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use culprit_protocol::{ActivitySnapshotDescription, SourcePartition};
-use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
-    activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
+    activity::{
+        AnswerPart, AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainAnswers,
+        ChainMember, EndedRequest, HeldLock, HeldLockMode, LockTaker, MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
+    },
+    derived_diagnosis::participants::DerivedUnproven,
+    diagnostic_revision::AnsweredPart,
 };
 
 mod maintenance;
@@ -97,6 +106,7 @@ fn fixture_from(
     ];
     let rows = vec![waiter, owner];
     let result = ActivityBlockingFocusResult {
+        chain: Default::default(),
         focus,
         binding: if qualified_parent {
             FocusedRequestBinding::Matched
@@ -127,6 +137,7 @@ fn fixture_from(
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
+                counted: Default::default(),
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed("focused-blocking".into(), rows.len() as u32, false),
             },
@@ -161,7 +172,7 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
     let mut bounded = request.clone();
     bounded.budget.max_snapshot_rows = 1;
     let mut foreign_focus = result.focus.clone();
-    foreign_focus.parent.manifest_sha256 = digest(b"foreign admitted original");
+    foreign_focus.parent.manifest_sha256 = digest(b"foreign admitted original").into();
     let foreign = CollectionRequest {
         selection: CollectionSelection::focused_blocking(Box::new(foreign_focus)),
         ..bounded.clone()
@@ -350,7 +361,7 @@ fn original_checkpoint(focus: &ActivityRequestFocus) -> (CollectionDescription, 
     assert!(focus.matches_parent(&original, &focus.original, &focus.parent));
     let episode = DiagnosticEpisode::start(
         scope,
-        DiagnosticSignal::LockWait { key: focus.original.key.clone() },
+        DiagnosticSignal::LockWait { key: focus.original.key.clone(), head: None },
         culprit_model::UtcInstant::parse(&focus.original_observed_at).unwrap(),
         focus.parent.clone(),
     )
@@ -359,6 +370,9 @@ fn original_checkpoint(focus: &ActivityRequestFocus) -> (CollectionDescription, 
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: original.target.clone(),
         input: focus.parent.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![episode],
     };
     assert!(checkpoint.is_valid());
@@ -376,15 +390,23 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
         row.blocking_status = ActivityBlockingStatus::Unknown;
         row.wait.as_mut().unwrap().elapsed_ms = duration;
         let refs = frames::references(&source, std::slice::from_ref(&row));
-        let update = observe_diagnostic_activity(
-            &source,
-            &refs[0].capture_ref(),
-            &[DiagnosticActivityRow { reference: &refs[0], observation: &row }],
-            None,
-            &ActivityPolicy::default(),
-            "2026-11-13T10:00:02Z",
-        )
-        .unwrap();
+        let poll = |source: &CollectionDescription, reference: &DiagnosticEvidenceRef, before| {
+            let rows = [DiagnosticActivityRow { reference, observation: &row }];
+            let (capture, policy) = (reference.capture_ref(), ActivityPolicy::default());
+            observe_diagnostic_activity(source, &capture, &rows, before, &policy, "2026-11-13T10:00:02Z").unwrap()
+        };
+        // Without a duration it takes two polls in a row to know that the request still waits.
+        let before = duration.is_none().then(|| {
+            let mut earlier = source.clone();
+            let SourceObservation::Activity { snapshot, .. } = &mut earlier.observation else { panic!() };
+            for time in [&mut snapshot.observed_from, &mut snapshot.observed_until, &mut snapshot.at] {
+                *time = "2026-11-13T09:59:45Z".into();
+            }
+            let first = poll(&earlier, &current_references(&earlier, std::slice::from_ref(&row))[0], None);
+            assert!(first.checkpoint.episodes.is_empty() && first.focuses.is_empty());
+            first.checkpoint
+        });
+        let update = poll(&source, &refs[0], before.as_ref());
         let native = update
             .checkpoint
             .episodes
@@ -393,7 +415,7 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
             .unwrap();
         assert_eq!(update.focuses.len(), 1, "native and timed symptoms must not open duplicate native questions");
         assert_eq!(update.focuses[0].0, native.id);
-        let DiagnosticFocus::Blocking { focus } = &update.focuses[0].1 else { panic!("native blocking question") };
+        let DiagnosticFocus::Blocking { focus, .. } = &update.focuses[0].1 else { panic!("native blocking question") };
         assert!(focus.matches_parent(&source, &row, &refs[0]));
         let timed = update
             .checkpoint
@@ -403,18 +425,27 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
                 matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. })
             })
             .count();
-        assert_eq!(timed, usize::from(duration.is_some()));
+        assert_eq!(timed, 0, "the incident of the wait already says how long it lasts");
     }
 }
 
 fn current_references(source: &CollectionDescription, rows: &[ActivityObservation]) -> Vec<DiagnosticEvidenceRef> {
+    references_of("later-focused-blocking-native-read", "2", source, rows)
+}
+
+fn references_of(
+    read: &str,
+    sequence: &str,
+    source: &CollectionDescription,
+    rows: &[ActivityObservation],
+) -> Vec<DiagnosticEvidenceRef> {
     let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity {
-        observation_id: "later-focused-blocking-native-read".into(),
+        observation_id: read.into(),
         revision: Some(CaptureRevision {
             outbox_id: digest(b"controlled blocking reader outbox"),
             owner_epoch: "1".into(),
-            sequence: "2".into(),
+            sequence: sequence.into(),
         }),
     };
     rows.iter()
@@ -448,7 +479,10 @@ fn a_genuinely_qualified_original_plans_one_question_and_retains_every_explanati
     let DiagnosticFocusPlan::Ready(question) = planned else {
         panic!("qualified original asks a native lock question")
     };
-    assert_eq!(*question, DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) });
+    assert_eq!(
+        *question,
+        DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()), chain: AskedChain::none() }
+    );
     assert_eq!(DiagnosticFocus::from_selection(&question.activity_selection().unwrap()), Some(*question));
 
     let references = current_references(&source, &rows);
@@ -691,4 +725,224 @@ fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_re
         update.checkpoint.episodes[0].report.is_some(),
         "the authentic raw relationship remains explained as unresolved"
     );
+}
+
+/// Without a row, only the texts say that this read belongs to the incident.
+#[test]
+fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
+    let with_hash = |id: &str| ActivityObservation { query_hash: Some("AB12".into()), ..frames::request(id) };
+    for known in [true, false] {
+        let (mut source, asked, rows) = fixture_from(true, frames::source(1), with_hash);
+        let (_, checkpoint) = original_checkpoint(&asked.focus);
+        let input = current_references(&source, &rows)[0].capture_ref();
+        let at = culprit_model::UtcInstant::parse(&asked.focus.original_observed_at).unwrap();
+        let SourceObservation::Activity {
+            snapshot,
+            header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+            ..
+        } = &mut source.observation
+        else {
+            unreachable!()
+        };
+        snapshot.observations = 0;
+        snapshot.coverage = StateSourceCoverage::observed("focused-blocking".into(), 0, false);
+        result.binding = FocusedRequestBinding::ParticipantMissing;
+        result.membership = FocusedRequestMembership::NotObserved;
+        result.request_end = BlockingRequestState::NotRead;
+        result.closure.status = BlockingClosureStatus::NotRead;
+        if known {
+            result.chain.answers = vec![ChainAnswer {
+                statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
+                ..ChainAnswer::about(&ChainMember::of(&asked.focus.original))
+            }];
+        }
+        let watch = culprit_checks::blocking::watched(None, &asked.focus.parent.source_scope_id, &at, true);
+        let checkpoint = DiagnosticCheckpoint { watch: Some(watch), ..checkpoint };
+        let update =
+            analyze_diagnostic_blocking(&source, &input, &[], &checkpoint, "2026-11-13T11:00:01Z", None).unwrap();
+        let remembered: Vec<_> = update.checkpoint.watch.iter().flat_map(|watch| watch.captures()).collect();
+        assert_eq!(
+            remembered,
+            if known { vec![&input] } else { vec![] },
+            "the next incident can show the text at once"
+        );
+        let episode = &update.checkpoint.episodes[0];
+        let issue =
+            if known { DiagnosticAnalysisIssue::OnlyStatements } else { DiagnosticAnalysisIssue::NativeContextGone };
+        assert_eq!((episode.issue.as_ref(), episode.report.is_none()), (Some(&issue), true));
+        let kept: Vec<_> = episode.answers.iter().map(|answer| &answer.capture).collect();
+        assert_eq!(kept, if known { vec![&input] } else { vec![] });
+        assert_eq!(episode.recovery, None, "a later look at the sessions says nothing about the end of the wait");
+    }
+}
+
+/// One follow-up about the same wait, with what `change` makes of its answer.
+fn follow_up(
+    checkpoint: &DiagnosticCheckpoint,
+    sequence: &str,
+    change: impl FnOnce(&mut ActivityBlockingFocusResult, &[ActivityObservation]),
+) -> (DiagnosticCheckpoint, DiagnosticCaptureRef) {
+    let (mut source, _, mut rows) = fixture(true);
+    rows[0].wait.as_mut().unwrap().owners.retain(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result: read }), .. } =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
+    change(read, &rows);
+    let references = references_of(&format!("read-{sequence}"), sequence, &source, &rows);
+    let observed = rows
+        .iter()
+        .zip(&references)
+        .map(|(observation, reference)| DiagnosticActivityRow { reference, observation })
+        .collect::<Vec<_>>();
+    let input = references[0].capture_ref();
+    let at = "2026-11-13T11:00:01Z";
+    let update = analyze_diagnostic_blocking(&source, &input, &observed, checkpoint, at, None).unwrap();
+    (update.checkpoint, input)
+}
+
+/// The first answer named the statement of the blocker. By the next one the blocker runs something else, and only the
+/// text of another session is new.
+#[test]
+fn the_text_of_a_blocker_stays_in_the_case_when_a_later_answer_has_other_texts() {
+    let (_, asked, _) = fixture(true);
+    let (_, opened) = original_checkpoint(&asked.focus);
+    let late = MissingPart { part: AnswerPart::ObjectName, reason: MissingReason::NotInTime };
+    let read = |checkpoint: &DiagnosticCheckpoint, sequence: &str, texts: &[(&str, &str)]| {
+        follow_up(checkpoint, sequence, |read, rows| {
+            let about = |(session, text): &(&str, &str)| {
+                let mut row = rows[1].clone();
+                row.key.session.id = (*session).into();
+                let statement = DefinitionPayload::from_redacted_text((*text).into());
+                ChainAnswer { statement, ..ChainAnswer::about(&ChainMember::of(&row)) }
+            };
+            read.chain.answers = texts.iter().map(about).collect();
+            read.chain.missing = vec![late.clone()];
+        })
+    };
+    let (first, first_input) = read(&opened, "2", &[("43", "UPDATE orders SET paid = ?")]);
+    let (second, second_input) = read(&first, "3", &[("43", "SELECT ?"), ("44", "DELETE orders")]);
+    let (third, _) = read(&second, "4", &[("44", "DELETE orders")]);
+    let [head, other] = third.episodes[0].answers.as_slice() else { panic!("two of them said something new") };
+    assert_eq!((&head.capture, head.has_text_of_a_blocker), (&first_input, true));
+    assert!(head.adds.iter().any(|one| one.session.id == "43" && one.parts.contains(&AnsweredPart::Text)));
+    assert_eq!((&other.capture, other.has_text_of_a_blocker), (&second_input, false));
+    assert_eq!(other.adds.iter().map(|one| one.session.id.as_str()).collect::<Vec<_>>(), ["44"]);
+    let mut twice = third.clone();
+    twice.episodes[0].answers.push(head.clone());
+    assert!(third.is_valid() && !twice.is_valid(), "a case refers to each of them once");
+}
+
+/// The follow-up read who waits for whom, and one of its later questions ran out of time. The chain counts, the incident
+/// says why the rest is missing, and the next poll asks again.
+#[test]
+fn a_part_that_ran_out_of_time_keeps_the_question_open_and_never_costs_an_answer_that_is_there() {
+    use DiagnosticAnalysisStatus::{Analyzed, Partial};
+    let late = |part| MissingPart { part, reason: MissingReason::NotInTime };
+    let refused = MissingReason::Refused { code: ErrorCode::PermissionDenied };
+    let late_issue = Some(DiagnosticAnalysisIssue::not_in_time());
+    let answered = |checkpoint: &DiagnosticCheckpoint, sequence: &str, missing: Vec<MissingPart>| {
+        follow_up(checkpoint, sequence, |read, _| read.chain.missing = missing)
+    };
+    let (_, asked, _) = fixture(true);
+    let (_, opened) = original_checkpoint(&asked.focus);
+    let read_by = |checkpoint: &DiagnosticCheckpoint| {
+        checkpoint.episodes[0].report.as_ref().map(|report| report.evidence().capture_ref())
+    };
+
+    let (first, first_input) = answered(&opened, "2", vec![late(AnswerPart::Statements)]);
+    let episode = &first.episodes[0];
+    assert_eq!((episode.analysis, &episode.issue), (Partial, &late_issue));
+    assert_eq!(read_by(&first).as_ref(), Some(&first_input), "the chain is there without the texts");
+
+    // The next one lacks a part of the chain too, so it doesn't take the place of the first.
+    let (again, _) = answered(&first, "3", vec![late(AnswerPart::Locks)]);
+    assert_eq!((again.episodes[0].analysis, &again.episodes[0].issue), (Partial, &late_issue));
+    assert_eq!(read_by(&again).as_ref(), Some(&first_input));
+
+    // This one has the whole chain, and only a name is still open.
+    let (whole, whole_input) = answered(&first, "4", vec![late(AnswerPart::ObjectName)]);
+    assert_eq!((whole.episodes[0].analysis, read_by(&whole).as_ref()), (Partial, Some(&whole_input)));
+
+    // Asking again wouldn't change a refusal.
+    let denied = MissingPart { part: AnswerPart::Statements, reason: refused };
+    let (ended, _) = answered(&opened, "5", vec![denied]);
+    assert_eq!((ended.episodes[0].analysis, &ended.episodes[0].issue), (Analyzed, &None));
+}
+
+#[test]
+fn a_question_names_each_session_of_the_same_poll_once_and_every_answer_is_about_one_of_them() {
+    let (_, result, _) = fixture(true);
+    let other = |id: &str| {
+        let mut row = result.focus.original.clone();
+        row.key.session.id = id.into();
+        ChainMember::of(&row)
+    };
+    let answer = |id: &str| ChainAnswer {
+        statement: DefinitionPayload::from_redacted_text("SELECT ?".into()),
+        ..ChainAnswer::about(&other(id))
+    };
+    let accepts = |members: Vec<_>, answers: Vec<_>| {
+        let chain = AskedChain { members, left_out: 0 };
+        result.focus.accepts_chain(&chain)
+            && result.focus.is_answered_by(&chain, &ChainAnswers { answers, ..Default::default() })
+    };
+    assert!(accepts(vec![other("43"), other("44")], vec![answer("44"), answer("42")]));
+    assert!(!accepts(vec![other("43"), other("43")], vec![]), "twice");
+    assert!(!accepts(vec![other("42")], vec![]), "the request itself is in the question already");
+    let many = |last: u32| (43..=last).map(|id| other(&id.to_string())).collect::<Vec<_>>();
+    assert!(accepts(many(53), vec![]) && !accepts(many(54), vec![]), "twelve with the request itself");
+    assert!(!accepts(vec![other("43")], vec![answer("44")]), "nobody asked about it");
+    assert!(!accepts(vec![other("43")], vec![answer("43"), answer("43")]));
+    let mut exchanged = answer("43");
+    exchanged.ran = None;
+    assert!(!accepts(vec![other("43")], vec![exchanged]), "the session ran something else");
+}
+
+/// The poll saw the head in transaction 9001. What is said about its lock later is about the same transaction, or it
+/// doesn't count.
+#[test]
+fn a_proof_from_a_later_reading_counts_only_for_the_transaction_that_the_poll_saw() {
+    let (_, result, _) = fixture(true);
+    let mut head = result.focus.original.clone();
+    head.key.session.id = "43".into();
+    crate::telemetry::activity::tests::native_session_context(&mut head, "running", "2020-01-01T07:00:00");
+    let native = head.session_context.as_mut().and_then(|session| session.native.as_deref_mut());
+    let Some(crate::telemetry::activity::SessionNativeContext::Mssql(native)) = native else {
+        panic!("SQL Server's session")
+    };
+    let id = "9001".to_owned();
+    native.transaction =
+        Some(MssqlSessionTransaction { id, began_without_offset: None, opened_by_user: Some(false), log_bytes: None });
+    let head = ChainMember::of(&head);
+    let answers = |head: &ChainMember, lock: LockTaker, transaction: Option<&str>, mode: Option<HeldLockMode>| {
+        let held = transaction.map(|transaction| HeldLock {
+            seen_at: "2026-11-13T11:00:01Z".into(),
+            transaction: transaction.into(),
+            resource: ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("a row") },
+            mode,
+        });
+        let answer = ChainAnswer { lock: Some(lock), held, ..ChainAnswer::about(head) };
+        let said = ChainAnswers { answers: vec![answer], ..Default::default() };
+        result.focus.is_answered_by(&AskedChain::of([head.clone()]), &said)
+    };
+    let accepts = |lock: LockTaker, transaction: Option<&str>| answers(&head, lock, transaction, None);
+    let basis = culprit_model::derived_diagnosis::DerivedLockBasis::ServerListed;
+    for proven in [LockTaker::Statement { basis }, LockTaker::ProbablyStatement] {
+        assert!(accepts(proven.clone(), Some("9001")), "{proven:?}");
+        assert!(!accepts(proven.clone(), Some("9002")), "another transaction");
+        assert!(!accepts(proven, None), "nobody knows which transaction had the lock");
+    }
+    assert!(!accepts(LockTaker::LastRequest { basis }, Some("9001")), "the request still ran, so it had no last one");
+    let unknown = LockTaker::Unknown { reason: DerivedUnproven::StatementChanged };
+    assert!(accepts(unknown.clone(), None) && accepts(unknown.clone(), Some("9001")));
+    assert!(!accepts(unknown, Some("9002")));
+
+    let ended = EndedRequest { began: "2020-01-01T07:00:01".into(), ended: "2020-01-01T07:00:02".into() };
+    let idle = ChainMember { statement: None, code: None, query_hash: None, last_request: Some(ended), ..head.clone() };
+    let changed = |mode| answers(&idle, LockTaker::LastRequestChangesObject, Some("9001"), mode);
+    let mode = |changes_object| Some(HeldLockMode { native: "of this server".into(), changes_object });
+    assert!(changed(mode(true)));
+    assert!(!changed(mode(false)) && !changed(None), "the lock isn't the one of a change");
 }

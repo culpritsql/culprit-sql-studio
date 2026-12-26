@@ -1125,6 +1125,7 @@ mod tests {
                 reason_about: Vec::new(),
                 assessed_queries: Vec::new(),
                 unlisted: Vec::new(),
+                limits: Vec::new(),
             },
             culprit_model::check_evidence::CheckAssessment {
                 check: culprit_model::CheckId::from_static("team:policy"),
@@ -1134,6 +1135,7 @@ mod tests {
                 reason_about: Vec::new(),
                 assessed_queries: Vec::new(),
                 unlisted: Vec::new(),
+                limits: Vec::new(),
             },
         ];
         assert!(

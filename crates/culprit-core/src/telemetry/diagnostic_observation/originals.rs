@@ -1,17 +1,19 @@
 //! Closed positive source conditions feed the existing journal. They never authorize a new native question.
 use super::{
     Baseline, CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
-    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ReplicationHistoryFrame, Result,
-    TelemetryRecord, invalid,
+    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence, ReplicationHistoryFrame,
+    Result, TelemetryRecord, invalid,
 };
 use crate::telemetry::DiagnosticScope;
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
 use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticSourceKind,
-    OriginalObservationVerdict, ProviderIncident,
+    EngineIncident, OriginalObservationVerdict, ProviderIncident, counter_history,
 };
-use culprit_protocol::diagnostic_revision::{OriginalGroups, OriginalState, RevisionEpisode};
-use culprit_protocol::{DiagnosticLifecycle, DiagnosticOriginals};
+use culprit_check_kit::incident_limit::LimitedIncident;
+use culprit_checks::blocking::was_recorded_before;
+use culprit_protocol::DiagnosticOriginals;
+use culprit_protocol::diagnostic_revision::{GroupExtent, OriginalGroups, OriginalState, RevisionEpisode};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -56,15 +58,40 @@ impl DiagnosticOriginalEvidence {
                 }
             },
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
+            |signal, records| {
+                let DiagnosticSignal::OriginalObservation { condition, .. } = signal else {
+                    return GroupExtent { opens_a_case: false, is_crowd: false, sampled: None };
+                };
+                let (limit, seen) = (condition.incident_limit(), classifier.extent(records));
+                GroupExtent {
+                    opens_a_case: limit.is_reached_by(&seen),
+                    is_crowd: limit.is_crowd(&seen),
+                    sampled: seen.sampled,
+                }
+            },
+            |record| classifier.extent(&[record]).count.unwrap_or_default(),
         )?;
         Ok(Self {
             pressure: ReplicationHistoryFrame::from_verified(&originals)?,
-            counter_history: CounterIncidentFrame::from_verified(&originals, &scope)?,
+            counter_history: counter_history::counter_frame(&originals, &scope)?,
             groups,
             scope,
         })
     }
-    pub fn with_replication_history(
+    /// What the reads before this one say about it. One read alone can't show that something goes on.
+    pub fn with_history(
+        mut self,
+        previous: Option<&DiagnosticCheckpoint>,
+        predecessors: &[ReplicationHistoryFrame],
+    ) -> Result<Self> {
+        if let Some(before) = previous {
+            let (scope, at) = (self.scope.key()?, self.groups.observed_at()?.clone());
+            self.groups.confirm_crowds(|trouble| was_recorded_before(&before.recorded, &scope, trouble, &at));
+        }
+        self.with_replication_history(previous, predecessors)
+    }
+
+    fn with_replication_history(
         mut self,
         previous: Option<&DiagnosticCheckpoint>,
         predecessors: &[ReplicationHistoryFrame],
@@ -73,26 +100,26 @@ impl DiagnosticOriginalEvidence {
         let mut owned = BTreeSet::new();
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes) {
             let Some(trigger) = episode.signal.replication_pressure() else { continue };
-            if episode.scope != *self.scope || episode.lifecycle == DiagnosticLifecycle::Resolved {
+            if episode.scope != *self.scope || episode.lifecycle.has_ended() {
                 continue;
             }
             let key = episode.signal.key()?;
             owned.insert(key);
             if let Some(reference) = frame.persisting(trigger) {
-                self.groups.record(episode.signal.clone(), reference.clone())?;
+                self.groups.record(episode.signal.clone(), reference.clone(), true)?;
             }
         }
         let preceding = frame.preceding(predecessors)?;
         let member_incidents = super::replication_pressure::member_incidents(frame, preceding.first().copied());
         for trigger in frame.confirmed_from(&preceding)? {
             let reference = trigger.confirmation.reference.clone();
-            let condition = DiagnosticOriginalCondition::Provider {
-                incident: ProviderIncident::ReplicationPressure { trigger: Box::new(trigger) },
-            };
+            let incident = ProviderIncident::ReplicationPressure { trigger: Box::new(trigger) };
+            let opens_a_case = incident.opens_an_incident();
+            let condition = DiagnosticOriginalCondition::Provider { incident };
             let signal = DiagnosticSignal::OriginalObservation { condition, native_key: reference.native_key.clone() };
             let key = signal.key()?;
             if !owned.contains(&key) {
-                self.groups.record(signal, reference)?;
+                self.groups.record(signal, reference, opens_a_case)?;
             }
         }
         self.add_counter_incidents(member_incidents)?;
@@ -104,16 +131,17 @@ impl DiagnosticOriginalEvidence {
     }
     pub fn with_counter_predecessors(mut self, preceding: &[CounterIncidentFrame]) -> Result<Self> {
         if let Some(current) = self.counter_history.as_ref() {
-            self.add_counter_incidents(current.changes_with_predecessors(preceding))?;
+            self.add_counter_incidents(current.changes_since(preceding))?;
         }
         Ok(self)
     }
 
     pub(in crate::telemetry) fn add_counter_incidents(
         &mut self,
-        incidents: impl IntoIterator<Item = ProviderIncident>,
+        incidents: impl IntoIterator<Item = EngineIncident>,
     ) -> Result<()> {
-        for incident in incidents {
+        for incident in incidents.into_iter().map(ProviderIncident::Engine) {
+            let opens_a_case = incident.opens_an_incident();
             let condition = DiagnosticOriginalCondition::Provider { incident };
             let reference = condition
                 .counter_interval()
@@ -122,7 +150,7 @@ impl DiagnosticOriginalEvidence {
                 .after
                 .clone();
             let signal = DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
-            self.groups.record(signal, reference)?;
+            self.groups.record(signal, reference, opens_a_case)?;
         }
         Ok(())
     }
@@ -152,10 +180,13 @@ impl DiagnosticOriginalEvidence {
     }
 
     pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(DiagnosticReport::OriginalObservation { observation, peers, verdict }) = &episode.report else {
+        let Some(DiagnosticReport::OriginalObservation { observation, peers, left_out, definitions, verdict }) =
+            &episode.report
+        else {
             return false;
         };
-        if episode.scope != *self.scope || !episode.is_valid() || observation != &episode.latest {
+        let has_texts = !definitions.is_empty();
+        if episode.scope != *self.scope || !episode.is_valid() || observation != &episode.latest || has_texts {
             return false;
         }
         if let Some(interval) = episode.signal.counter_interval() {
@@ -165,11 +196,30 @@ impl DiagnosticOriginalEvidence {
             return peers.is_empty()
                 && self.pressure.as_ref().and_then(|frame| frame.persisting(trigger)) == Some(observation);
         }
-        self.groups.matches(&episode.signal, observation, peers, *verdict)
+        self.groups.matches(&episode.signal, observation, (peers, *left_out), *verdict)
     }
 
     pub fn recovery_proof(&self, episode: &DiagnosticEpisode) -> Option<DiagnosticRecoveryProof> {
         self.groups.recovery_proof(&self.scope, episode.history(), |trigger| self.pressure.as_ref()?.recovery(trigger))
+    }
+}
+
+impl OriginalEvidence for DiagnosticOriginalEvidence {
+    fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool> {
+        Self::starts_episode(self, episode)
+    }
+
+    fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
+        Self::matches_episode(self, episode)
+    }
+
+    fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool {
+        self.recovery_proof(episode).as_ref() == Some(proof)
+    }
+
+    /// One observation isn't about an hour.
+    fn confirms_whole_hour(&self, _: &DiagnosticEpisode) -> bool {
+        false
     }
 }
 
@@ -183,7 +233,7 @@ pub fn observe_diagnostic_original(
     historical: &[DiagnosticEpisode],
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
-    DiagnosticOriginalEvidence::new(source, input, rows)?.with_replication_history(previous, &[])?.observe(
+    DiagnosticOriginalEvidence::new(source, input, rows)?.with_history(previous, &[])?.observe(
         previous,
         historical,
         analyzed_at,
@@ -202,6 +252,11 @@ impl DiagnosticOriginalEvidence {
         }
         let (input, at) = (self.groups.input(), self.groups.observed_at()?);
         let batch = Baseline::admit(previous, historical, &self.scope, input, at, analyzed_at)?;
-        Ok(batch.originals(&self.groups, |trigger| self.pressure.as_ref()?.recovery(trigger))?.with_focuses(Vec::new()))
+        let commit = batch.originals(
+            &self.groups,
+            |trigger| self.pressure.as_ref()?.recovery(trigger),
+            culprit_checks::blocking::case_of,
+        )?;
+        Ok(commit.with_focuses(Vec::new()))
     }
 }

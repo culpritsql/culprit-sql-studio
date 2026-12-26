@@ -6,8 +6,10 @@ fn buffered_and_streaming_monitoring_descriptors_keep_real_tags_and_original_tem
     let original = "SELECT N'/* culprit */' AS literal_value; SELECT 2 AS second_value";
     let (streaming, _receiver) = Output::streaming(1, 1024);
     let native = Rec::of(&[("engine_internal", Val::Int(0)), ("cloud_internal", Val::Int(0))]);
-    for output in [Output::buffered(), streaming] {
-        let query = ReadQuery::new(original, vec![], 2, 1024, output, QueryDispatch::Monitoring);
+    for (output, limit, begins) in [(Output::buffered(), 10_000, ""), (streaming, 1_000, "SET LOCK_TIMEOUT 750;\n")] {
+        let wait = lock_wait_ms(limit);
+        let query = ReadQuery::new(original, vec![], 2, 1024, output, QueryDispatch::Monitoring, wait);
+        assert_eq!(query.sql.strip_prefix(begins).unwrap(), crate::statement_origin::monitoring_batch(original));
         let provenance = culprit_mssql_knowledge::statement_origin::fixture::read(&native, Some(&query.sql));
         assert_eq!(provenance.origin, StatementOrigin::CulpritMonitoring);
         assert_eq!(provenance.template_id, Some(crate::statement_origin::template_id(original)));

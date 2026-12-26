@@ -81,6 +81,9 @@ impl<'a> FocusedAnalysis<'a> {
                     controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                     target: input.source.target.clone(),
                     input: input.capture.clone(),
+                    watch: None,
+                    ended: vec![],
+                    recorded: vec![],
                     episodes: Vec::new(),
                 };
                 &empty

@@ -103,7 +103,10 @@ mod tests {
         let summary = plans[1].page_server_reads.as_deref().unwrap();
         assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
         assert_eq!(summary.statistics().last_pages.as_deref(), Some("9007199254740993"));
-        let gaps = shared.notes.iter().filter(|note| note.collector == crate::source_id::QUERY_STORE);
+        let gaps = shared
+            .notes
+            .iter()
+            .filter(|note| note.collector == culprit_mssql::read_sources::query_store::QUERY_STORE.id);
         assert_eq!(
             gaps.filter(|note| note.message.message() == culprit_model::message!("view.page_server_reads.invalid"))
                 .count(),
@@ -146,7 +149,11 @@ mod tests {
                     .flat_map(|query| &query.plans)
                     .all(|plan| plan.page_server_reads.is_none())
             );
-            let outcome = shared.sources.iter().find(|source| source.source == crate::source_id::QUERY_STORE).unwrap();
+            let outcome = shared
+                .sources
+                .iter()
+                .find(|source| source.source == culprit_mssql::read_sources::query_store::QUERY_STORE.id)
+                .unwrap();
             assert_eq!(outcome.state, culprit_model::coverage::SourceState::Unavailable);
             assert_eq!(outcome.reason_text(), Some(culprit_model::t!("view.page_server_reads.invalid").as_str()));
             assert_eq!(

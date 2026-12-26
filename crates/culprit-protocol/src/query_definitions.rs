@@ -1,6 +1,7 @@
 //! Stable native definition namespaces and their exact, source-bound statement links.
 //! Availability and sharing policy may change the body, never the identity of a definition.
 
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
     Result,
     error_detail::CollectionStop,
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod hydration;
+pub mod seen;
 
 #[cfg(test)]
 mod retained_plan_tests;
@@ -118,6 +120,8 @@ pub struct QueryDefinition {
 impl QueryDefinition {
     /// Canonical field in a captured telemetry record and its analytical payload inventory.
     pub const PAYLOAD_POINTER: &'static str = "/record/data/sql";
+    /// The name of an object with its schema can have 257 characters of up to three bytes.
+    pub const MAX_CONTEXT_VALUE_BYTES: usize = 1024;
 
     /// Exact native definition namespace only. Payload availability and wrapper hashes cannot repair a foreign ID.
     pub fn matches_source(&self, source: &impl DefinitionSource) -> Result<bool> {
@@ -132,8 +136,18 @@ impl QueryDefinition {
             && (self.monitoring_template_id.is_none() || self.origin == StatementOrigin::CulpritMonitoring)
             && self.sql.is_valid()
             && self.context.len() <= 32
-            && self.context.iter().all(|(name, value)| name.len() <= 64 && value.len() <= 128)
+            && self.context.iter().all(|(name, value)| name.len() <= 64 && value.len() <= Self::MAX_CONTEXT_VALUE_BYTES)
     }
+}
+
+/// What one read of a query history has of the queries of a database, each with the receipt of its row.
+pub struct RecordedDefinitions<'a> {
+    pub database: &'a str,
+    pub capture: &'a DiagnosticCaptureRef,
+    pub queries: &'a [(&'a QueryDefinition, DiagnosticEvidenceRef)],
+    pub plans: &'a [(&'a PlanDefinition, DiagnosticEvidenceRef)],
+    /// These are all queries that the history had then. Only then a missing one says anything.
+    pub complete: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

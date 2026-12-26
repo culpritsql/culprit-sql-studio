@@ -3,7 +3,12 @@
 use std::marker::PhantomData;
 
 use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
-use crate::{DiagnosticLifecycle, diagnostic_revision::RevisionEpisode, invalid_page};
+use crate::{
+    DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_revision::{RevisionEpisode, RevisionSignal},
+    invalid_page,
+};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -71,16 +76,25 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
     }
 
     pub fn answers(&self) -> impl Iterator<Item = (&Focus, &Answer)> {
-        self.iter().filter_map(|stage| match &stage.state {
-            SourceReadStageState::Answered { answer } => Some((&stage.focus, answer.as_ref())),
-            _ => None,
-        })
+        self.iter().filter_map(SourceReadStage::answered)
     }
 
     /// The first response owns the initial interpretation. A continuation can
     /// qualify that interpretation without becoming a second independent answer.
-    pub fn initial_answers(&self) -> impl Iterator<Item = (&Focus, &Answer)> {
-        self.answers().filter(|(focus, _)| focus.observation_ordinal() == ObservationOrdinal::Initial)
+    pub fn initial(&self) -> impl Iterator<Item = &SourceReadStage<Focus, Answer>> {
+        self.iter().filter(|stage| stage.focus.observation_ordinal() == ObservationOrdinal::Initial)
+    }
+
+    /// These questions, with what the same ones found out for another incident. None if that answers none of them.
+    pub fn answered_by(&self, others: &Self, lifecycle: DiagnosticLifecycle) -> Option<Self>
+    where
+        Answer: Clone,
+    {
+        let answered = self.iter().map(|stage| stage.answered_by(others, lifecycle)).collect::<Vec<_>>();
+        answered.iter().any(Option::is_some).then(|| {
+            let stages = self.iter().zip(answered);
+            Self(stages.map(|(stage, answered)| answered.unwrap_or_else(|| stage.clone())).collect())
+        })
     }
 
     /// Reorder pending siblings without changing the saved order or granting a route.
@@ -113,7 +127,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
     pub fn needs_admission(&self, focus: &Focus, lifecycle: DiagnosticLifecycle) -> bool {
         focus.question().can_start_during(lifecycle)
             && match self.get_focus(focus) {
-                Some(stage) => stage.needs_admission(),
+                Some(stage) => stage.needs_admission() && !stage.cannot_start(lifecycle),
                 None => self.has_room_for(focus) && focus.is_valid() && focus.follows(self),
             }
     }
@@ -167,6 +181,33 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         }
         self.source_reads.recover_pending(self.lifecycle)
     }
+
+    /// Nobody reads its database any more, so it ends without a proof that the trouble is over. If the database is read
+    /// again later, its trouble opens a new incident, because nobody saw what happened in between. Its questions end with
+    /// this reason, except for one that is being read right now. An incident of a single capture has nothing else that
+    /// could end. The caller says whether the general question is still open.
+    pub fn stop_observing(&mut self, asks_in_general: bool, issue: &DiagnosticAnalysisIssue) -> Result<()>
+    where
+        Signal: RevisionSignal,
+    {
+        use DiagnosticAnalysisStatus::{Deferred, Partial, Pending, Unresolved};
+        match self.analysis {
+            Pending | Deferred if asks_in_general => {
+                (self.analysis, self.issue) = (Unresolved, Some(issue.unless_refused(self.issue.as_ref())));
+            }
+            // What the answer lacked stays the reason.
+            Partial if asks_in_general && !self.brought_something() => {
+                self.analysis = Unresolved;
+                self.issue.get_or_insert_with(|| issue.clone());
+            }
+            _ => {}
+        }
+        self.source_reads.stop_unasked(issue, self.lifecycle)?;
+        if !self.lifecycle.has_ended() && !self.signal.is_capture_point() {
+            self.lifecycle = DiagnosticLifecycle::NoLongerObserved;
+        }
+        Ok(())
+    }
 }
 
 impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer> {
@@ -201,15 +242,35 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
         Ok(())
     }
 
+    fn stop_unasked(&mut self, issue: &DiagnosticAnalysisIssue, lifecycle: DiagnosticLifecycle) -> Result<()> {
+        for stage in self.0.iter_mut().filter(|stage| stage.needs_admission()) {
+            let stopped = SourceReadStageState::Stopped { issue: issue.unless_refused(stage.state.issue()) };
+            stage.check_transition(&stopped, lifecycle)?;
+            stage.state = stopped;
+        }
+        Ok(())
+    }
+
+    /// Whether nothing changed but that every question nobody had asked was stopped.
+    pub(super) fn only_stops_unasked(&self, next: &Self) -> bool {
+        self.len() == next.len()
+            && self.iter().zip(next.iter()).all(|(before, after)| {
+                let is_stopped = matches!(after.state, SourceReadStageState::Stopped { .. });
+                before == after && !before.needs_admission()
+                    || before.focus == after.focus && before.needs_admission() && is_stopped
+            })
+    }
+
     pub(super) fn accepts_transition(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
         self.is_valid()
             && next.is_valid()
-            && self.iter().all(|before| {
-                next.get_focus(&before.focus).is_some_and(|after| before.permits(&after.state, lifecycle))
-            })
+            && self
+                .iter()
+                .all(|before| next.get_focus(&before.focus).is_some_and(|after| before.accepts_next(after, lifecycle)))
             && next.iter().all(|after| {
                 self.get_focus(&after.focus).is_some()
-                    || after.needs_admission() && self.needs_admission(&after.focus, lifecycle)
+                    || (after.needs_admission() || after.asked_as.is_some())
+                        && self.needs_admission(&after.focus, lifecycle)
             })
     }
 

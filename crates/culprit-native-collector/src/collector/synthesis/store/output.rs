@@ -12,7 +12,6 @@ use culprit_model::serialization::{JsonSizeError, json_size};
 use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
-    time::SourceContinuity,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
@@ -105,13 +104,12 @@ impl Files {
             crate::collector::outbox::saved_binding::for_capture(&reservation.entry),
         )?;
         let DerivedDiagnosis { description, incidents, findings, changes } = diagnosis;
-        files.describe(CollectionDescription {
-            target: input.primary().source().target.clone(),
-            partition: SourcePartition::Target,
-            source: DERIVED_DIAGNOSIS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::DerivedDiagnosis(Box::new(description)),
-        })?;
+        files.describe(CollectionDescription::of_read(
+            input.primary().source().target.clone(),
+            SourcePartition::Target,
+            DERIVED_DIAGNOSIS_SOURCE,
+            SourceObservation::DerivedDiagnosis(Box::new(description)),
+        ))?;
         let streams = [
             incidents.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>(),
             findings.into_iter().map(TelemetryRecord::from).collect(),
@@ -154,6 +152,7 @@ fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
         finding_evaluations,
         change_evaluations,
         context_issues,
+        left_out,
     } = &diagnosis.description;
     let mut buffer = crate::collector::durable_fs::LimitedBuffer::new(OUTPUT_BYTES as usize);
     serde_json::to_writer(
@@ -168,6 +167,7 @@ fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
             finding_evaluations,
             change_evaluations,
             context_issues,
+            left_out,
             &diagnosis.incidents,
             &diagnosis.findings,
             &diagnosis.changes,
@@ -189,7 +189,7 @@ pub(crate) fn complete_output(tx: &CaptureTx<'_>, validated: &ValidatedCapture) 
     let SourceObservation::DerivedDiagnosis(description) = &source.observation else { return Ok(()) };
     let receipt = DiagnosticCaptureRef {
         capture: validated.manifest.capture.clone(),
-        manifest_sha256: validated.manifest_sha.clone(),
+        manifest_sha256: validated.manifest_sha.clone().into(),
         source_scope_id: source.captured_range()?.scope_id,
     };
     outputs::complete(tx, &description.analysis_id, &receipt)?;

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_check_kit::incident_limit::Extent;
+use std::time::Duration;
 
 pub const CLICKHOUSE_SLOW_VIEW_MS: u64 = 1000;
 
@@ -160,6 +162,13 @@ impl ClickHouseDistributedRegression {
             started_us: *started_us,
             ended_us: *ended_us,
         }
+    }
+    /// How much more time the later runs took than as many of the earlier ones.
+    pub(super) fn more_time(&self) -> Extent {
+        let usual = self.earlier_ms as f64 / self.earlier_runs as f64 * self.recent_runs as f64;
+        let more = Duration::from_secs_f64((self.recent_ms as f64 - usual).max(0.0) / 1_000.0);
+        let window = u64::try_from(self.until_us - self.boundary_us).unwrap_or_default();
+        Extent::more_in_an_hour(more, Duration::from_micros(window))
     }
     pub fn request(&self) -> ClickHouseRequestIdentity {
         self.witness(&self.example)

@@ -5,12 +5,12 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, memory::request_memory_investigation_fixture,
     observe_diagnostic_activity,
 };
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     ActivityCompilationAdmissionFocusResult, CollectionRequest, CompilerWaiterObservation, DiagnosticFocusPlan,
     DiagnosticSignal,
 };
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -62,7 +62,10 @@ pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
         .episodes
         .into_iter()
         .find(|episode| {
-            matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
+            )
         })
         .unwrap();
     let DiagnosticFocusPlan::Ready(focus) =
@@ -98,13 +101,12 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
     let at = "2020-01-01T12:00:01Z";
     let waiter = CompilerWaiterObservation { observed_at: at.into(), request: focus.original.clone() };
     let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-        culprit_core::source_id::COMPILATION_GATEWAYS,
+        culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
         waiter.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
         )),
     ))];
-    let mut gateways = Vec::new();
     for (pool, gate, active, waiting, threshold) in
         [("2", "Big Gateway", 1, 3, "-1"), ("3", "Small Gateway", 2, 0, "9007199254740993")]
     {
@@ -133,7 +135,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         let native = NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
-            identity: identity.clone(),
+            identity,
             scope: MeasurementScope::Server,
             counters,
             properties: [
@@ -143,16 +145,18 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
             ]
             .into(),
         };
-        let row =
-            culprit_core::Observation::from_counters(culprit_core::source_id::COMPILATION_GATEWAYS, native).unwrap();
+        let row = culprit_core::Observation::from_counters(
+            culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
+            native,
+        )
+        .unwrap();
         assert!(row.compiler_gateway_facts().is_ok());
         records.push(TelemetryRecord::Operational(row));
-        gateways.push(identity);
     }
     let source = CollectionDescription {
         target: focus.target.clone(),
         partition: focus.partition.clone(),
-        source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
+        source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -161,7 +165,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
                 observed_until: at.into(),
                 records: records.len() as u32,
                 sources: vec![StateSourceCoverage::collected(
-                    culprit_core::source_id::COMPILATION_GATEWAYS.into(),
+                    culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
                     records.len() as u32,
                 )],
             },
@@ -172,7 +176,8 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
                     observed_until: at.into(),
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::Observed,
-                    gateways,
+                    gateways: records.len() as u32 - 1,
+                    waiters: None,
                 }),
             },
         ),

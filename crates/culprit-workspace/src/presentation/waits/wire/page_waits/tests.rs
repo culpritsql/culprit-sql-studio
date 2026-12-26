@@ -8,6 +8,7 @@ use culprit_model::{
     ActivityKey, CaptureIdentity, NativeActivityIdentity,
     identity::NativeIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+    request_code::{CodeContent, CodeIdentity, CodePhase, RequestCode},
 };
 use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream};
@@ -21,14 +22,15 @@ fn incident(sql: DefinitionPayload) -> PageWaitRecordedIncident {
     };
     PageWaitRecordedIncident {
         original: DiagnosticEvidenceRef {
+            origin: Default::default(),
             capture: CaptureIdentity { observation_id: "private-original-capture-canary".into(), revision: None },
-            manifest_sha256: digest(b"private manifest"),
+            manifest_sha256: digest(b"private manifest").into(),
             source_scope_id: digest(b"private scope"),
             stream: TelemetryStream::ActivityObservations,
             native_key: NativeRecordIdentity::Activity(request.clone()),
             batch_id: digest(b"private batch"),
             record_id: digest(b"private semantic record"),
-            payload_sha256: digest(b"private original payload"),
+            payload_sha256: digest(b"private original payload").into(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: 17,
         },
@@ -39,6 +41,7 @@ fn incident(sql: DefinitionPayload) -> PageWaitRecordedIncident {
             native: NativeIdentity::new("5:1:42"),
         },
         sql,
+        code: None,
         client: Some(ActivityClient {
             application: Some("observed-app".into()),
             user: Some("observed-user".into()),
@@ -97,6 +100,7 @@ fn task_report(sql: DefinitionPayload) -> Report {
                     observed_at: original.observed_at,
                     request: original.request,
                     sql: original.sql,
+                    code: original.code,
                     client: original.client,
                 }),
                 blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
@@ -172,6 +176,24 @@ fn every_original_statement_unavailability_reason_survives_without_a_preview_or_
         assert!(statement.get("preview").is_none());
         assert!(statement.get("preview_truncated").is_none());
     }
+}
+
+#[test]
+fn the_batch_of_a_recorded_request_is_never_exported_as_its_statement() {
+    let batch = DefinitionPayload::from_redacted_text("UPDATE dbo.batch_canary SET total = ?".into());
+    let code = RequestCode {
+        identity: CodeIdentity::new(NativeIdentity::new("private-handle-canary")),
+        content: CodeContent::Batch { text: batch },
+        phase: CodePhase::Ended,
+    };
+    let mut recorded = incident(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
+    recorded.code = Some(code);
+    let value = compact(&report(Some(recorded)));
+    let context = &value["recorded_incident"];
+    assert_eq!(context["statement"], json!({"availability":"unavailable","reason":"missing"}));
+    assert_eq!((&context["code"]["phase"], &context["code"]["kind"]), (&json!("ended"), &json!("batch")));
+    assert!(context["code"]["text"]["preview"].as_str().unwrap().contains("dbo.batch_canary"));
+    assert!(!value.to_string().contains("private-handle-canary"));
 }
 
 #[test]

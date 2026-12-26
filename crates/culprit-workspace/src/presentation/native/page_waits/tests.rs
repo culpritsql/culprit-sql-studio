@@ -9,6 +9,7 @@ use culprit_model::i18n::ReportText;
 use culprit_model::{
     identity::NativeIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    request_code::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     t,
 };
 use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
@@ -38,6 +39,7 @@ fn report(sql: DefinitionPayload) -> PageWaitReport {
             request: original.original.key.clone(),
             resource: focus.waiter.resource.clone(),
             sql,
+            code: None,
             client: Some(ActivityClient {
                 application: Some("recorded-application".into()),
                 user: Some("recorded-login".into()),
@@ -67,6 +69,7 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
             observed_at: original.observed_at,
             request: original.request,
             sql: original.sql,
+            code: original.code,
             client: original.client,
         }),
         blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
@@ -95,7 +98,7 @@ fn an_empty_current_capture_keeps_recorded_sql_client_and_time_without_native_pr
     assert!(output.contains("recorded-application") && output.contains("recorded-login"));
     assert!(output.contains(&t!("view.page_waits.recorded.qualification")));
     assert!(!output.contains("8765"));
-    assert!(!output.contains(&incident.original.manifest_sha256));
+    assert!(!output.contains(incident.original.manifest_sha256.as_str()));
     assert!(!output.contains(&incident.original.record_id));
     assert!(report.entries.is_empty());
 }
@@ -117,6 +120,44 @@ fn every_recorded_sql_unavailability_stays_explicit_without_a_fallback_statement
         assert!(output.contains(&expected));
         assert!(!output.contains("dbo.recorded_waiter"));
     }
+}
+
+/// What a request ran while the server named none of its statements is said, never presented as a statement.
+#[test]
+fn a_recorded_request_without_a_statement_shows_its_batch_or_its_procedure() {
+    let missing = || DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    let batch = DefinitionPayload::from_redacted_text("UPDATE dbo.batch_canary SET total = ?".into());
+    let procedure = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+    for (content, shown, hidden) in [
+        (CodeContent::Batch { text: batch }, "dbo.batch_canary", "dbo.close_day"),
+        (procedure, "dbo.close_day", "dbo.batch_canary"),
+    ] {
+        let identity = CodeIdentity::new(NativeIdentity::new("handle-canary"));
+        let code = RequestCode { identity, content, phase: CodePhase::Compiling };
+        let mut incident = report(missing());
+        incident.recorded_incident.as_mut().unwrap().code = Some(code.clone());
+        let mut task = task_report(missing());
+        task.entries[0].recorded_request.as_mut().unwrap().code = Some(code.clone());
+        for output in [page_waits(&incident), page_waits(&task)] {
+            assert!(output.contains(shown) && !output.contains(hidden), "{output}");
+            assert!(output.contains(&t!("view.request_code.compiling")), "{output}");
+            assert!(!output.contains(&statement::sql(Some(&missing()))), "{output}");
+            assert!(!output.contains("handle-canary"), "{output}");
+        }
+    }
+}
+
+#[test]
+fn a_recorded_statement_shows_its_text_and_the_procedure_around_it() {
+    let statement = || DefinitionPayload::from_redacted_text("UPDATE dbo.days SET closed = ?".into());
+    let identity = CodeIdentity::new(NativeIdentity::new("handle-canary"));
+    let content = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+    let code = RequestCode { identity, content, phase: CodePhase::Running };
+    let mut incident = report(statement());
+    incident.recorded_incident.as_mut().unwrap().code = Some(code);
+    let output = page_waits(&incident);
+    assert!(output.contains("dbo.close_day") && output.contains(&statement::sql(Some(&statement()))), "{output}");
+    assert!(!output.contains(&t!("view.request_code.unknown")), "{output}");
 }
 
 #[test]
@@ -174,7 +215,7 @@ fn task_sql_uses_its_earlier_context_without_borrowing_a_resource_or_exposing_pr
     assert!(!output.contains("5:1:42"));
     assert!(!output.contains(&t!("view.page_waits.recorded.title")));
     assert!(!output.contains("8821"));
-    assert!(!output.contains(&context.original.manifest_sha256));
+    assert!(!output.contains(context.original.manifest_sha256.as_str()));
     assert!(!output.contains(&context.original.record_id));
     assert!(!output.contains("private-later-task-reference"));
 }

@@ -4,7 +4,7 @@ use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_model::reports::blocking_explanations::BlockingExplanation;
 use culprit_model::{format, t};
 use culprit_model::{
-    i18n::{MessageValue, ReportText},
+    i18n::{Message, MessageValue, ReportText},
     message,
 };
 use culprit_protocol::{blocking::queue::MetadataQueueEvidence, reports::blocking::MetadataQueueReport};
@@ -97,7 +97,7 @@ pub fn report<Resource: QueueResource, Candidate: MetadataTicket>(
     explanations.extend(evidence.candidates.iter().map(MetadataTicket::explanation));
     let mut limitations = vec![
         ReportText::from(message!("view.metadata_queue.limit.scope")),
-        ReportText::from(message!("view.metadata_queue.limit.sql")),
+        ReportText::from(holder_sql()),
         ReportText::from(message!("view.metadata_queue.limit.point")),
     ];
     for issue in &evidence.issues {
@@ -105,6 +105,11 @@ pub fn report<Resource: QueueResource, Candidate: MetadataTicket>(
     }
     MetadataQueueReport { evidence, summary, explanations, limitations }
 }
+
+pub(super) fn holder_sql() -> Message {
+    message!("view.metadata_queue.limit.sql")
+}
+
 fn reason(issue: MetadataQueueIssue) -> ReportText {
     match issue {
         MetadataQueueIssue::UnqualifiedOriginal => ReportText::from(message!("view.metadata_queue.issue.original")),

@@ -252,6 +252,8 @@ fn kind_label(kind: MaintenanceKind) -> String {
         MaintenanceKind::Statistics => t!("view.maintenance.kind.statistics"),
         MaintenanceKind::TableOptimize => t!("view.maintenance.kind.table_optimize"),
         MaintenanceKind::TableRepair => t!("view.maintenance.kind.table_repair"),
+        MaintenanceKind::Backup => t!("view.maintenance.kind.backup"),
+        MaintenanceKind::IntegrityCheck => t!("view.maintenance.kind.integrity_check"),
     }
 }
 

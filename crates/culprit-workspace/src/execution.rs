@@ -789,10 +789,7 @@ impl Execution<'_> {
                         return Err(error);
                     }
                     Err(error) => {
-                        live.notes.push(
-                            culprit_model::message!("engine.execution.no_lock_details", why = error.summary_message())
-                                .into(),
-                        );
+                        live.notes = live_evidence::without_lock_details(live.notes, &error);
                         Vec::new()
                     }
                 };
@@ -1338,6 +1335,7 @@ mod tests {
             has_secret: true,
             display: String::new(),
             last_report: None,
+            last_report_error: None,
             agent_access: Default::default(),
             query_log: None,
             ssh: None,

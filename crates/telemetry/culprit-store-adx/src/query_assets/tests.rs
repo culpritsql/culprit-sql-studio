@@ -18,7 +18,7 @@ fn the_script_stops_at_the_first_command_that_fails() {
     let assets = configured(binding()).unwrap();
     assert!(assets.script.starts_with(".execute database script with (ContinueOnErrors=false) <|\n"));
     assert!(assets.script.ends_with('\n'));
-    assert_eq!(assets.examples.len(), 31);
+    assert_eq!(assets.examples.len(), 36);
     let text = assets.commands.join("\n");
     let basis = text.find("PilotHeadBasis").unwrap();
     let heads = text.find("PilotHeads").unwrap();
@@ -163,6 +163,7 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
         "OriginalIntervalFrom",
         "OriginalIntervalUntil",
         "FirstRecordedObservation",
+        "SeenFrom",
         "InterpretationRecordedAt",
     ] {
         assert!(alert.contains(field), "{field}");
@@ -210,27 +211,40 @@ fn optional_queued_batching_is_adx_owned_and_never_part_of_helper_or_dashboard_i
 }
 
 #[test]
-fn latest_interpretation_census_precedes_latest_timestamp_and_conflict_refusal_without_older_fallback() {
+fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_and_one_function_says_so() {
     let assets = configured(binding()).unwrap();
-    let heads =
-        assets.commands.iter().find(|command| command.starts_with(".create-or-alter function PilotHeads(")).unwrap();
-    let latest_order = heads.find("RecordedAt desc").unwrap();
-    let latest_gate = heads.find("| where CulpritNotLatest == 0").unwrap();
+    let definition = |name: &str| {
+        let start = format!(".create-or-alter function Pilot{name}(");
+        assets.commands.iter().find(|command| command.starts_with(&start)).unwrap()
+    };
+    let shown = definition("ShownAnalyses");
+    assert!(shown.contains("ConfiguredRules desc,RecordedAt desc,AnalysisId desc"));
+    assert!(shown.contains("coalesce(PilotConfiguredInterpretation(Analyzer,RulesVersion),false)"));
+    let users = assets.commands.iter().filter(|command| command.contains("PilotShownAnalyses(Rows)"));
+    let users = users.map(|command| defined_by(command)).collect::<Vec<_>>();
+    assert_eq!(users, ["PilotEpisodeCensus", "PilotHeadBasis", "PilotHistoryWindow"]);
+    let cases = definition("AnswerCases");
+    let analysis =
+        cases.find("| order by CaseId asc,Revision asc,ConfiguredRules desc,RecordedAt desc,AnalysisId desc,");
+    assert!(analysis.unwrap() < cases.find("Seen=Found").unwrap(), "one analysis of a revision is one reading");
+    assert!(cases.contains("coalesce(PilotConfiguredInterpretation(Analyzer,RulesVersion),false)"));
+    assert!(
+        cases.contains("| where PilotConfiguredInterpretation(Analyzer,RulesVersion)"),
+        "a finding has no revision"
+    );
+    assert!(!definition("AnswerReads").contains("rules_version"), "an older analysis can be the only one");
+    let heads = definition("Heads");
+    assert_eq!(heads.matches("PilotHeadBasis(asof)").count(), 1);
+    assert!(heads.contains("isnotnull(RecordedAt)"));
     let census = heads.find("CulpritSigConflict=").unwrap();
     let accepted = heads.find("| where CulpritEpOrd == 1 and CulpritConflicts == 0").unwrap();
-    assert!(
-        latest_order < latest_gate && latest_gate < census && census < accepted,
-        "a conflicting latest timestamp must not revive an older unique interpretation"
-    );
-    assert!(
-        heads.contains("isnotnull(RecordedAt)"),
-        "head selection must not return a row from an entirely unknown clock population"
-    );
-    assert_eq!(heads.matches("PilotHeadBasis(asof)").count(), 1);
+    assert!(census < accepted, "copies of one analysis that contradict each other show nothing");
     assert!(heads.contains("PilotInterpretationSignature(AnalysisId,DetailSha256,"));
-    assert!(heads.contains("PilotConfiguredInterpretation(Analyzer,RulesVersion)"));
     assert!(heads.contains("| project-away InterpretationSignature,"));
     assert!(!heads.contains("take_any(*)") && !heads.contains("arg_max("));
+    for window in ["IncidentWindow", "HistoryWindow", "NewIncidentWindow"] {
+        assert!(definition(window).contains(",ConfiguredRules,OtherAnalyses,OtherRulesVersions\n"), "{window}");
+    }
     for command in &assets.commands {
         let owners = ["PilotEpisodeCensus(", "PilotQueryStoreSelection("];
         if !owners.iter().any(|owner| command.starts_with(&format!(".create-or-alter function {owner}"))) {
@@ -258,6 +272,8 @@ fn head_basis_applies_one_whole_resource_veto_after_original_consistency_and_raw
     assert_eq!(basis.matches("CompleteResources on ResourceId").count(), 1);
     assert!(basis.contains("let Rows=OriginalRows;"));
     assert!(basis.trim_end().ends_with("| join kind=leftsemi CompleteResources on ResourceId\n}"));
+    let shown = basis.find("(PilotShownAnalyses(Rows)) on ResourceId,").unwrap();
+    assert!(raw_head < shown && shown < complete, "the newest revision is chosen before its analysis");
     assert!(!basis.contains("RulesVersion") && !basis.contains("Analyzer"));
 }
 
@@ -308,16 +324,16 @@ fn bounded_signature_sets_keep_unknown_classes_and_raw_revision_selection_in_the
         !census.contains("| where"),
         "unknown or unconfigured newer raw revisions cannot be filtered before head selection"
     );
-    assert!(census.contains("make_set_if(InterpretationSignature,isnotnull(ConfiguredAt),2)"));
-    assert!(census.contains("UnknownSignatures=countif(isnotnull(ConfiguredAt) and isempty(InterpretationSignature))"));
-    assert!(census.contains("arg_max(ConfiguredAt,InterpretationValid) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision"));
+    assert!(
+        census.contains(
+            "make_set(InterpretationSignature,2),UnknownSignatures=countif(isempty(InterpretationSignature))"
+        )
+    );
+    assert!(census.contains("InterpretationValid=array_length(Signatures) == 1 and UnknownSignatures == 0"));
     assert!(census.contains("join kind=leftouter Interpretations on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision"));
     assert!(census.contains("OriginalValid and isnotnull(Revision) and coalesce(InterpretationValid,false)"));
     assert!(census.contains("FirstOriginalCount=countif(Revision == todecimal(1) and OriginalValid),arg_max(Revision,SelectedInterpretation)"));
-    assert!(
-        census.contains("PilotInterpretationSignature(AnalysisId,DetailSha256,")
-            && census.contains("PilotConfiguredInterpretation(Analyzer,RulesVersion)")
-    );
+    assert!(census.contains("PilotInterpretationSignature(AnalysisId,DetailSha256,"));
     let consistent = definition("ConsistentOriginals");
     assert_eq!(consistent.matches("PilotIncidentRows(asof)").count(), 1);
     assert!(consistent.contains("PilotOriginalRevisionCensus(PilotIncidentRows(asof))"));
@@ -463,4 +479,13 @@ fn the_freshness_queries_name_only_columns_that_the_tables_have() {
             .collect::<std::collections::BTreeSet<_>>();
         assert!(unknown.is_empty(), "{name}: {unknown:?}");
     }
+}
+
+/// A collector that lost its journal reads the last hour again.
+#[test]
+fn a_deadlock_that_was_captured_twice_is_one_row() {
+    let assets = configured(binding()).unwrap();
+    let rows =
+        assets.commands.iter().find(|command| command.contains("function CulpritDeadlocksV1NamespaceRows(")).unwrap();
+    assert!(rows.contains("HeadSequence=max(CaptureSequence) by SourceId, RecordId"), "{rows}");
 }

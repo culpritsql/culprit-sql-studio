@@ -78,6 +78,14 @@ impl AnalyticalReadStore for PublishedFixture {
             response_bytes: serde_json::to_vec(&self.publication).unwrap().len(),
         })
     }
+    async fn window_analyses(
+        &self,
+        contract: &Contract,
+        query: &PublishedResourceQuery,
+        limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.originals.window_analyses(contract, query, limit).await
+    }
     async fn unanalyzed_intervals(
         &self,
         _: &Contract,
@@ -109,6 +117,7 @@ async fn archive(engine: EngineId, plan_text: Option<&str>) -> (EvidenceService,
                     sha256: culprit_model::Digest::sha256(text.as_bytes()),
                     redaction_version: REDACTION_VERSION,
                     recompile_on_execution: None,
+                    cut_by_source: false,
                 };
             }
         }
@@ -393,6 +402,7 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                     request_schema: Some("orders".into()),
                     thread_type: None,
                     thread_name: None,
+                    last_statement_ms: None,
                 }))),
             }));
         }
@@ -509,7 +519,7 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
         output.description.inputs.iter_mut().find(|input| input.role == DerivedInputRole::Observation).unwrap();
     observation.capture = DiagnosticCaptureRef {
         capture: original.manifest.capture.clone(),
-        manifest_sha256: original.manifest.capture_manifest_sha256.clone(),
+        manifest_sha256: original.manifest.capture_manifest_sha256.clone().into(),
         source_scope_id: parent.captured_range().unwrap().scope_id,
     };
     output.description.analysis_id = output.description.expected_analysis_id().unwrap();

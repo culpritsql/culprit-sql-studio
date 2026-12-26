@@ -47,18 +47,7 @@ pub fn metadata(session: i64) -> NativeRow {
     activity_metadata(session)
 }
 
-pub fn details(id: i64, sql: &str) -> NativeRow {
-    NativeRow::of(&[
-        ("session_id", Val::Int(id)),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("request_id", Val::Int(0)),
-        ("request_generation", Val::Text("2020-01-01T07:58:00.3066667".into())),
-        ("matched", Val::Int(1)),
-        ("encrypted", Val::Bool(false)),
-        ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
-        ("payload", Val::Text(sql.into())),
-    ])
-}
+pub use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 
 fn healthy_resources_rec() -> NativeRow {
     replace_native(
@@ -113,7 +102,8 @@ pub fn buffer_resource(page: u32, task: &str) -> String {
     )
 }
 
-fn participant_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
+/// What SQL Server says about one request when the collector looks at it again.
+pub fn participant(ordinal: usize, row: &NativeRow) -> NativeRow {
     let mut values = vec![
         ("ordinal", Val::Int(ordinal as i64)),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
@@ -139,7 +129,7 @@ fn participant_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
 }
 
 fn checked_task_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
-    let participant = participant_rec(ordinal, row);
+    let participant = participant(ordinal, row);
     let mut fields = participant.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     for (output, input) in [
         ("checked_task_address", "task_address"),
@@ -199,7 +189,7 @@ pub fn header(ordinal: usize, page: i64) -> NativeRow {
 }
 
 fn successful_rec_replies(rows: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
-    let participants = rows.iter().enumerate().map(|(index, row)| participant_rec(index, row)).collect::<Vec<_>>();
+    let participants = rows.iter().enumerate().map(|(index, row)| participant(index, row)).collect::<Vec<_>>();
     let addresses = rows
         .iter()
         .filter_map(|row| {
@@ -211,16 +201,9 @@ fn successful_rec_replies(rows: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
         .enumerate()
         .map(|(ordinal, address)| header(ordinal, i64::from(address.page)))
         .collect::<Vec<_>>();
-    // Only a request with a statement has a text to read.
-    let texts = rows
-        .iter()
-        .filter(|row| !matches!(native(row, "sql_handle"), Val::Null))
-        .map(|row| {
-            let Val::Int(id) = native(row, "session_id") else { panic!() };
-            details(*id, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")
-        })
-        .collect::<Vec<_>>();
-    let texts = (!texts.is_empty()).then_some(texts);
+    // Only a request with a statement has a text to read. All of these run the same one.
+    let texts = rows.iter().any(|row| !matches!(native(row, "sql_handle"), Val::Null));
+    let texts = texts.then(|| vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")]);
     let mut replies = vec![vec![context()], rows, participants.clone(), vec![healthy_resources_rec()], headers.clone()];
     replies.extend(texts);
     replies.extend([vec![healthy_resources_rec()], headers, participants, vec![context()]]);
@@ -247,7 +230,7 @@ pub fn task_replies(rows: Vec<NativeRow>) -> Vec<Reply> {
     core[2] = checks.clone();
     core[4] = vec![header(0, 4144)];
     core[7] = vec![header(0, 4144)];
-    core[5] = vec![details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
+    core[5] = vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
     core[8] = checks;
     wrap_azure_source(core)
 }
@@ -257,7 +240,7 @@ fn holder_point(task: &NativeRow, owners: &[NativeRow]) -> Vec<NativeRow> {
     rows.extend(owners.iter().map(|owner| {
         merge_rec(
             owner,
-            &participant_rec(1, owner),
+            &participant(1, owner),
             &[
                 ("task_visibility", Val::Bool(true)),
                 ("actor_user_process", Val::Bool(true)),
@@ -279,19 +262,22 @@ pub fn holder_task_row() -> NativeRow {
 }
 
 pub fn holder_replies() -> Vec<Reply> {
-    let task = holder_task_row();
-    let owner = activity_metadata(43);
+    holder_replies_of(holder_task_row(), activity_metadata(43))
+}
+
+/// The task that waits, and the request that the server names as the holder of its page.
+pub fn holder_replies_of(task: NativeRow, owner: NativeRow) -> Vec<Reply> {
     let checks = vec![checked_task_rec(0, &task)];
     let mut core = successful_rec_replies(vec![task.clone()]);
     core[2] = checks.clone();
     core[4] = vec![header(0, 4144)];
     core[7] = vec![header(0, 4144)];
-    core[5] = vec![details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
+    core[5] = vec![details(0, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
     core[8] = checks;
     let healthy = core[3].clone();
     core[1] = holder_point(&task, std::slice::from_ref(&owner));
     core.extend([
-        vec![details(43, "INSERT dbo.orders(id) VALUES(7)")],
+        vec![details(0, "INSERT dbo.orders(id) VALUES(7)")],
         healthy,
         vec![header(0, 4144)],
         holder_point(&task, &[owner]),
@@ -300,32 +286,52 @@ pub fn holder_replies() -> Vec<Reply> {
     wrap_azure_source(core)
 }
 
-pub fn writer_replies() -> Vec<Reply> {
+/// What a server answers when somebody asks which requests plan to write to a page. The last row is the request that
+/// waits for the page, and the others may write. A row without a session stands for a request that has ended. The plan
+/// of every other one inserts into the table of the page.
+pub fn writer_checks(rows: &[NativeRow], database: &str) -> Vec<Vec<NativeRow>> {
     const STATEMENT: &str = "INSERT INTO dbo.orders(id) VALUES (1)";
     let plan = format!(
-        "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"{STATEMENT}\" StatementType=\"INSERT\"><QueryPlan><RelOp NodeId=\"1\" PhysicalOp=\"Clustered Index Insert\" LogicalOp=\"Insert\" EstimateRows=\"1\" EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimateCPU=\"0.001\" EstimateIO=\"0.01\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\"><Update><Object Database=\"[shop]\" Schema=\"[dbo]\" Table=\"[orders]\" Index=\"[PK_orders]\"/></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"
+        "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"{STATEMENT}\" StatementType=\"INSERT\"><QueryPlan><RelOp NodeId=\"1\" PhysicalOp=\"Clustered Index Insert\" LogicalOp=\"Insert\" EstimateRows=\"1\" EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimateCPU=\"0.001\" EstimateIO=\"0.01\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\"><Update><Object Database=\"[{database}]\" Schema=\"[dbo]\" Table=\"[orders]\" Index=\"[PK_orders]\"/></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"
     );
+    let is_there = |row: &&NativeRow| !matches!(native(row, "session_id"), Val::Null);
+    let checks = rows.iter().enumerate().map(|(index, row)| participant(index, row)).collect::<Vec<_>>();
+    let requests = rows.iter().zip(&checks).map(|(row, check)| merge_rec(row, check, &[])).collect();
+    let (waiter, candidates) = rows.split_last().unwrap();
+    if !is_there(&waiter) {
+        // Nobody asks for a plan when nobody waits any more.
+        return vec![requests];
+    }
+    let Val::Text(resource) = native(waiter, "wait_resource") else { panic!("{waiter:?}") };
+    let page = PageAddress::parse(resource).unwrap().page;
+    let payload = |ordinal: usize| {
+        NativeRow::of(&[
+            ("ordinal", Val::Int(ordinal as i64)),
+            ("statement_bytes", Val::Int((STATEMENT.encode_utf16().count() * 2) as i64)),
+            ("statement", Val::Text(STATEMENT.into())),
+            ("plan_bytes", Val::Int((plan.encode_utf16().count() * 2) as i64)),
+            ("plan", Val::Text(plan.clone())),
+            ("statement_changing", Val::Bool(false)),
+            ("plan_changing", Val::Bool(false)),
+            ("encrypted", Val::Bool(false)),
+        ])
+    };
+    let payloads = candidates.iter().enumerate().filter(|(_, row)| is_there(row)).map(|(ordinal, _)| payload(ordinal));
+    vec![
+        requests,
+        vec![healthy_resources_rec()],
+        payloads.collect(),
+        checks,
+        vec![healthy_resources_rec()],
+        vec![header(0, i64::from(page))],
+    ]
+}
+
+pub fn writer_replies() -> Vec<Reply> {
     let wait = page_wait(42, "PAGELATCH_EX", "7:1:4144");
-    let writer = activity_metadata(43);
     let mut core = successful_rec_replies(vec![wait.clone()]);
-    let healthy = core[3].clone();
-    let payload = NativeRow::of(&[
-        ("ordinal", Val::Int(0)),
-        ("statement_bytes", Val::Int((STATEMENT.encode_utf16().count() * 2) as i64)),
-        ("statement", Val::Text(STATEMENT.into())),
-        ("plan_bytes", Val::Int((plan.encode_utf16().count() * 2) as i64)),
-        ("plan", Val::Text(plan)),
-        ("encrypted", Val::Bool(false)),
-    ]);
-    core.extend([
-        vec![merge_rec(&writer, &participant_rec(0, &writer), &[]), merge_rec(&wait, &participant_rec(1, &wait), &[])],
-        healthy.clone(),
-        vec![payload],
-        vec![participant_rec(0, &writer), participant_rec(1, &wait)],
-        healthy,
-        vec![header(0, 4144)],
-        vec![context()],
-    ]);
+    core.extend(writer_checks(&[activity_metadata(43), wait], "shop"));
+    core.push(vec![context()]);
     wrap_azure_source(core)
 }
 

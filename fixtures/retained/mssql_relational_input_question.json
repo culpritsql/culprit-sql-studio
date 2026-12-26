@@ -1,0 +1,160 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "private-cache-machine-canary",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-cache-instance-canary",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "native-cache-epoch-a"
+    },
+    "source": "sessions",
+    "observation": {
+      "kind": "activity",
+      "data": {
+        "snapshot": {
+          "epoch": "native-cache-epoch-a",
+          "database_writable": true,
+          "observed_from": "2020-01-01T12:00:00Z",
+          "observed_until": "2020-01-01T12:00:00Z",
+          "at": "2020-01-01T12:00:00Z",
+          "scope": "database",
+          "population": "active-requests-open-transactions-and-blockers",
+          "native_rows": 1,
+          "observations": 1,
+          "coverage": {
+            "source": "sessions",
+            "state": "collected",
+            "records": 1,
+            "complete_scope": true,
+            "error_code": null,
+            "stopped": null
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  {
+    "basis": {
+      "capture": {
+        "observation_id": "relational-adverse-activity",
+        "revision": {
+          "outbox_id": "controlled-relational-question-outbox",
+          "owner_epoch": "1",
+          "sequence": "1"
+        }
+      },
+      "manifest_sha256": "c199c6c21647c3c288cebd528e1393a1e9537a59e5ab12d4e1fb91d889a70501",
+      "source_scope_id": "1649014aaccb4bb9c6aedbdab6bffa3a16704918ed42aba8771429a11eb4e1e8",
+      "stream": "activity-observations",
+      "native_key": {
+        "kind": "activity",
+        "data": {
+          "session": {
+            "id": "42",
+            "generation": "2020-01-01T10:00:00.0030000"
+          },
+          "request": {
+            "id": "0",
+            "generation": "2020-01-01T11:59:00.0030000"
+          },
+          "transaction": null
+        }
+      },
+      "batch_id": "b932525d7c0f792426b6d448277bb09c1938706bd0f335097ef16e25a0999bf9",
+      "record_id": "8a1d27a48ced3fe449ed328204547af58af2d6bf381bb59029e4e929fc8fbc0f",
+      "payload_sha256": "43346e32ccc51329b717ef007da3337504b6b5335ab22b8d8291ffedb87cb609",
+      "representation_version": 8,
+      "row_ordinal": 0
+    },
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "question": {
+      "mssql": "relational-input-context"
+    },
+    "prerequisite": {
+      "kind": "mssql",
+      "proof": {
+        "kind": "observed-current-request-plan",
+        "observation": {
+          "capture": {
+            "observation_id": "relational-current-work",
+            "revision": {
+              "outbox_id": "controlled-relational-question-outbox",
+              "owner_epoch": "1",
+              "sequence": "2"
+            }
+          },
+          "manifest_sha256": "08a838db7ff25f5c7097ac28b9a1bb5788935e31a5e695d990dabf0f772684a9",
+          "source_scope_id": "0f56fdcca5d3ade88a4ff8ad1460f97fde46fa77c0054175827e32fb5036d21d",
+          "stream": "operational-samples",
+          "native_key": {
+            "kind": "operational",
+            "data": {
+              "source": "mssql-current-request-work",
+              "key": "2b726128c99c2a5adb7498144060ac0804705927b90cc2f8be41faa6a23b6bc9"
+            }
+          },
+          "batch_id": "200cf66562ec131df9e957793079cede438fce1c5a4a96cd68e6cdd4b8805d25",
+          "record_id": "b3af9297a07f74c5fa64838a70385b8e565b8f47c300f842972d2676ce78392c",
+          "payload_sha256": "10829b3353b317044bddfe5be7ba7692050df04e19261f7cd0a367e871191248",
+          "representation_version": 8,
+          "row_ordinal": 0
+        },
+        "context": {
+          "identity": {
+            "plan_handle": "0x01020304",
+            "sql_handle": "0x05060708",
+            "statement_start_bytes": 0,
+            "statement_end_bytes": -1,
+            "created_without_offset": "2020-01-01T11:00:00.003",
+            "plan_generation": "1"
+          },
+          "database_id": 7,
+          "query_hash": "0x0123456789ABCDEF",
+          "origin": "application",
+          "monitoring_template_id": null,
+          "source_text_bytes": "230",
+          "source_text_complete": true
+        },
+        "observed_from": "2020-01-01T12:00:01.2Z",
+        "observed_until": "2020-01-01T12:00:01.4Z"
+      }
+    }
+  }
+]

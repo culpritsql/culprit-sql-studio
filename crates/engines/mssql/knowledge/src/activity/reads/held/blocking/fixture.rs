@@ -1,12 +1,13 @@
+use crate::activity::MssqlActivityPoint;
 use crate::activity::blocking::BlockingLookup;
 use crate::activity::reads::held::database_context::fixture::row as authority;
-use crate::activity::reads::held::fixture::{details, metadata};
+use crate::activity::reads::held::fixture::{details, metadata, with_session};
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::instance::fixture::{epoch, metadata as platform};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
-use culprit_protocol::activity::ActivityWaitOwner;
+use culprit_protocol::activity::{ActivityFrame, ActivityWaitOwner, ChainMember};
 use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -23,6 +24,7 @@ pub fn owner() -> NativeRow {
             ("replica_id", Val::Null),
             ("request_id", Val::Null),
             ("request_generation", Val::Null),
+            ("request_database_id", Val::Null),
             ("state", Val::Text("sleeping".into())),
             ("no_current_request", Val::Int(1)),
             ("wait_type", Val::Null),
@@ -37,17 +39,65 @@ pub fn bound() -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![Ok(vec![platform()]), Ok(vec![epoch(100)]), Ok(vec![replace(&authority(3), &[("replica_id", Val::Null)])])]
 }
 
-pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<ReadResult<Vec<NativeRow>>> {
-    let mut result = bound();
-    result.push(Ok(if rows.is_empty() { vec![replace(&authority(3), &[("replica_id", Val::Null)])] } else { rows }));
-    if enrich {
-        result.push(Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]));
+pub type Reply = ReadResult<Vec<NativeRow>>;
+
+/// The answers to one follow-up. A test names them, and only this knows in which order the reader asks.
+pub struct Answers {
+    /// Which server and which database it is, before and after the graph.
+    pub server: fn() -> Vec<Reply>,
+    pub sessions: Reply,
+    /// Two lists that have to agree, or none.
+    pub locks: Vec<Reply>,
+    /// What the request that waits does now, if it is still there.
+    pub check: Option<Reply>,
+    /// The texts, who took the lock and the name of what was locked, as far as somebody asks for them.
+    pub parts: Vec<Reply>,
+}
+
+impl Answers {
+    pub fn in_order(self) -> Vec<Reply> {
+        let Self { server, sessions, locks, check, parts } = self;
+        let mut replies = server();
+        replies.push(sessions);
+        replies.extend(locks);
+        replies.extend(check);
+        replies.extend(server());
+        replies.extend(parts);
+        replies
     }
-    if observed {
-        result.push(Ok(vec![crate::activity::reads::held::page_targets::fixture::participant(0, &waiter())]));
+}
+
+pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<Reply> {
+    let nobody = || vec![replace(&authority(3), &[("replica_id", Val::Null)])];
+    let check = || Ok(vec![crate::activity::reads::held::page_targets::fixture::participant(0, &waiter())]);
+    let text = || Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]);
+    Answers {
+        server: bound,
+        sessions: Ok(if rows.is_empty() { nobody() } else { rows }),
+        locks: Vec::new(),
+        check: observed.then(check),
+        parts: enrich.then(text).into_iter().collect(),
     }
-    result.extend(bound());
-    result
+    .in_order()
+}
+
+/// Edition, version and replica.
+pub type Server<'a> = (i64, i64, Option<&'a str>);
+
+/// The same rows from a server of another edition and version. Every row names both.
+pub fn from_server(
+    (edition, major, replica): Server<'_>,
+    replies: Vec<ReadResult<Vec<NativeRow>>>,
+) -> Vec<ReadResult<Vec<NativeRow>>> {
+    let replica = replica.map_or(Val::Null, |id| Val::Text(id.into()));
+    let named = |row: &NativeRow| {
+        let has = |name| row.columns().any(|(column, _)| column == name);
+        let major = if has("server_name") { Val::Text(major.to_string()) } else { Val::Int(major) };
+        let named = [("edition", Val::Int(edition)), ("major", major), ("replica_id", replica.clone())];
+        let named = named.into_iter().filter(|(name, _)| has(name)).collect::<Vec<_>>();
+        replace(row, &named)
+    };
+    replies.into_iter().map(|reply| reply.map(|rows| rows.iter().map(named).collect())).collect()
 }
 
 pub fn reader(replies: Vec<ReadResult<Vec<NativeRow>>>, budget: CollectionBudget) -> ActivityReader<FakeRead> {
@@ -63,17 +113,44 @@ pub async fn native_lookup() -> BlockingLookup {
     lookup_of(waiter()).await
 }
 
-pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
+/// What a poll makes of these sessions.
+pub async fn poll(sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint> {
+    poll_of((3, 16, None), sessions).await
+}
+
+/// What a question about all of them says.
+pub async fn asked(sessions: Vec<NativeRow>) -> Vec<ChainMember> {
+    poll(sessions).await.rows.iter().map(ChainMember::of).collect()
+}
+
+async fn poll_of(server: Server<'_>, sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint> {
+    let named = |row: &NativeRow| {
+        let idle = matches!(row.get("request_id"), Some(Val::Null));
+        with_session(row, if idle { "sleeping" } else { "running" })
+    };
     let mut values = bound();
-    values.push(Ok(vec![waiter, owner()]));
+    values.push(Ok(sessions.iter().map(named).collect()));
     values.extend(bound());
-    let mut original = reader(values, CollectionBudget::default());
+    let mut original = reader(from_server(server, values), CollectionBudget::default());
     let frame = crate::activity::reads::held::census::capture(&mut original, None).await.unwrap();
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
+    frame
+}
+
+pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
+    lookup_from((3, 16, None), waiter).await
+}
+
+/// The question that a poll of this server leads to. Another server never answers it.
+pub async fn lookup_from(server: Server<'_>, waiter: NativeRow) -> BlockingLookup {
+    let frame = poll_of(server, vec![waiter, owner()]).await;
     let current = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
     let owners = current.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session).collect();
     let statement_identity = current.statement_identity.as_ref();
     BlockingLookup {
+        recorded: Vec::new(),
+        ends: Vec::new(),
+        locks: Vec::new(),
         origin: RequestOrigin {
             target: &frame.context.target,
             partition: &frame.context.partition,
@@ -81,10 +158,12 @@ pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
             observed_at: &frame.snapshot.at,
             actor: &current.key,
             statement_identity,
+            code: current.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
         epoch: frame.snapshot.epoch.clone().unwrap(),
         query_hash: current.query_hash.clone(),
         owner_sessions: owners,
+        waits_for_lock: true,
     }
 }

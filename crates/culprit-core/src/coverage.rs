@@ -9,14 +9,21 @@ use culprit_model::coverage::{CollectorNote, Coverage, SourceOutcome, SourceStat
 #[cfg(test)]
 use culprit_model::error::Error;
 
-/// The names coverage is recorded under. Each engine declares its own beside its reads, so a new source isn't added here.
+/// The names of the sources that no single engine owns. An engine's own ones are declared beside its reads.
 pub mod source_id {
     pub use culprit_model::coverage::sources::{
-        CONSTRAINTS, NATIVE_FAILURES, OPEN_TRANSACTIONS, REPLICATION, SEQUENCE_CAPACITY, WAITS,
+        CONSTRAINTS, FILE_CAPACITY, FILE_LATENCY, LOG_CAPACITY, NATIVE_FAILURES, OPEN_TRANSACTIONS, REPLICATION,
+        RESOURCES, SEQUENCE_CAPACITY, SIGNALS, TEMP_CAPACITY, WAITS,
     };
-    pub use culprit_protocol::scan_sources::ARCHIVE_FRAMEWORK_SOURCES;
+    pub use culprit_protocol::{
+        activity::ACTIVITY_SESSIONS_SOURCE as SESSIONS, scan_sources::ARCHIVE_FRAMEWORK_SOURCES,
+    };
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::LazyLock;
+
+    pub const QUERY_LOG: &str = culprit_model::Source::QUERY_LOG.name;
+    pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
+    pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
 
     /// Every name that a built-in engine declares or that the host records itself, sorted. Only these stay readable in
     /// a shared report.
@@ -25,119 +32,26 @@ pub mod source_id {
         <dyn crate::NativeScan>::every_engine().flat_map(|sources| sources.names()).chain(host).collect()
     });
 
-    pub const DOCDB_INDEX_USAGE: &str = culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name;
-    pub const DOCDB_PLAN_HISTORY: &str = culprit_yugabyte_knowledge::scan_sources::PLAN_HISTORY.name;
-    pub const DOCDB_ACTIVITY_HISTORY: &str = culprit_yugabyte_knowledge::scan_sources::ACTIVITY_HISTORY.name;
-    pub const DOCDB_TERMINATIONS: &str = culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name;
-    pub const DOCDB_NODE_RESOURCES: &str = culprit_yugabyte_knowledge::scan_sources::NODE_RESOURCES.name;
-    pub const QUERY_STORE: &str = culprit_mssql::read_sources::query_store::QUERY_STORE.id;
-    pub const PLAN_CACHE: &str = culprit_mssql::read_sources::query_store::PLAN_CACHE.id;
-    pub const QUERY_LOG: &str = culprit_model::Source::QUERY_LOG.name;
-    pub const QUERY_COMPILATION: &str = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
-    pub const PLAN_CACHE_USE: &str = culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id;
-    pub const MISSING_INDEXES: &str = culprit_mssql::read_sources::catalog::MISSING_INDEXES.id;
-    pub const INSTANCE_RESOURCES: &str = culprit_mssql::read_sources::resources::INSTANCE_RESOURCES.id;
-    pub const DATABASE_SETTINGS: &str = culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id;
-    pub const SCOPED_SETTINGS: &str = culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id;
-    pub const SERVER_SETTINGS: &str = culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id;
-    pub const QUERY_STORE_SETTINGS: &str = culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id;
-    pub const GLOBAL_STATUS: &str = culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name;
-    pub const PROCESSOR_TOPOLOGY: &str = culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE;
-    pub const CONFIGURED_LOG_RATES: &str = culprit_mssql::read_sources::resources::CONFIGURED_LOG_RATES.id;
-    pub const MEMORY_CLERKS: &str = culprit_mssql::read_sources::resources::MEMORY_CLERKS.id;
-    pub const TEMPDB_METADATA_MEMORY: &str = culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id;
-    pub const MEMORY_FAILURES: &str = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
-    pub const SCHEDULERS: &str = culprit_mssql::read_sources::resources::SCHEDULERS.id;
-    pub const SHARED_MEMORY_ALLOCATIONS: &str = culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
-    pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
-    pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
-    pub const MSSQL_CURRENT_REQUEST_WORK: &str = culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id;
-    pub const CURRENT_EXECUTION_PROFILE: &str =
-        culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
-    pub const SESSION_MEMORY: &str = culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name;
-    pub const PAGE_WAIT_TARGETS: &str = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id;
-    pub const TASK_SPACE: &str = culprit_mssql::read_sources::activity::TASK_SPACE.id;
-    pub const PERFORMANCE_COUNTERS: &str = culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id;
-    pub const DATABASE_STATS: &str = culprit_postgres_knowledge::scan_sources::DATABASE_STATS.name;
-    pub const RESOURCES: &str = culprit_mssql::read_sources::resources::RESOURCES.id;
-    pub const POOL_RESOURCES: &str = culprit_mssql::read_sources::resources::POOL_RESOURCES.id;
-    pub const CLEANUP_SLOTS: &str = culprit_postgres_knowledge::scan_sources::CLEANUP_SLOTS.name;
-    pub const PENDING_GRANTS: &str = culprit_mssql::read_sources::activity::PENDING_GRANTS.id;
-    pub const WORKER_QUEUE: &str = culprit_mssql::read_sources::activity::WORKER_QUEUE.id;
-    pub const COMPILATION_GATEWAYS: &str = culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id;
-    pub const VERSION_STORE: &str = culprit_mssql::read_sources::resources::VERSION_STORE.id;
-    pub const PERSISTENT_VERSION_STORE: &str = culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id;
-    pub const TUNING_RECOMMENDATIONS: &str = culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id;
-    pub const FORCED_PLANS: &str = culprit_mssql::read_sources::query_store::FORCED_PLANS.id;
-    pub const QUERY_HINTS: &str = culprit_mssql::read_sources::query_store::QUERY_HINTS.id;
-    pub const GRANTS: &str = culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id;
-    pub const FILE_LATENCY: &str = culprit_mssql::read_sources::resources::FILE_LATENCY.id;
-    pub const SESSIONS: &str = culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
-    pub const CONNECTIONS: &str = culprit_mysql_knowledge::reads::sources::CONNECTIONS.name;
-    pub const LOGINS: &str = culprit_mssql::read_sources::resources::LOGINS.id;
-    pub const MSSQL_AVAILABILITY_GROUP_STATE: &str =
-        culprit_mssql::read_sources::replication::AVAILABILITY_GROUP_STATE.id;
-    pub const MSSQL_GEO_REPLICATION_LINKS: &str = culprit_mssql::read_sources::replication::GEO_REPLICATION_LINKS.id;
-    pub const SIGNALS: &str = culprit_mysql_knowledge::reads::sources::SIGNALS.name;
-    pub const LOG_CAPACITY: &str = culprit_mssql::pressure_checks::allocation::LOG_CAPACITY_SOURCE;
-    pub const FILE_CAPACITY: &str = culprit_mssql::pressure_checks::allocation::FILE_CAPACITY_SOURCE;
-    pub const TEMP_CAPACITY: &str = culprit_mssql::read_sources::resources::TEMP_CAPACITY.id;
-    pub const SUSPECT_PAGES: &str = culprit_mssql::suspect_pages::SOURCE;
-    pub const MULTIXACTS: &str = culprit_postgres_knowledge::scan_sources::MULTIXACTS.name;
-    pub const STANDBY_CONFLICTS: &str = culprit_postgres_knowledge::scan_sources::STANDBY_CONFLICTS.name;
-    pub const CHECKSUM_FAILURES: &str = culprit_postgres_knowledge::scan_sources::CHECKSUM_FAILURES.name;
-    pub const CLUSTER_HEALTH: &str = culprit_mysql_knowledge::reads::sources::CLUSTER_HEALTH.name;
-
-    /// The names the app's own code reads, written to `app/src/gen/source-ids.json`.
+    /// The names that the app's own code reads, written to `app/src/gen/source-ids.json`: the shared ones and those
+    /// that an engine declares for it.
     pub fn exported_catalog() -> BTreeMap<&'static str, &'static str> {
+        exported().collect()
+    }
+
+    pub(super) fn exported() -> impl Iterator<Item = (&'static str, &'static str)> {
         use culprit_model::coverage::sources::{FOREIGN_KEYS, INDEXES, TABLES};
-        use culprit_mssql::{
-            catalog::database_properties, operations::cdc, operations::change_feed, plan_capture::cache,
-            read_sources::agent_jobs, resources::numa_nodes,
-        };
-        use culprit_postgres_knowledge::timescale::jobs::evidence as timescale;
-        BTreeMap::from([
-            ("COMPILATION_GATEWAYS", COMPILATION_GATEWAYS),
+        let shared = [
             ("CURRENT_REQUEST_MEMORY", CURRENT_REQUEST_MEMORY),
-            ("DATABASE_PROPERTIES", database_properties::DATABASE_PROPERTIES_SOURCE),
             ("FILE_CAPACITY", FILE_CAPACITY),
             ("FOREIGN_KEYS", FOREIGN_KEYS),
-            ("GRANTS", GRANTS),
             ("INDEXES", INDEXES),
-            ("INSTANCE_RESOURCES", INSTANCE_RESOURCES),
-            ("MEMORY_FAILURES", MEMORY_FAILURES),
-            ("MSSQL_AGENT_CONTEXT", agent_jobs::CONTEXT.id),
-            ("MSSQL_AGENT_HISTORY", agent_jobs::HISTORY.id),
-            ("MSSQL_AGENT_JOBS", agent_jobs::JOBS.id),
-            ("MSSQL_AGENT_STEPS", agent_jobs::STEPS.id),
-            ("MSSQL_CDC_ERRORS", cdc::MSSQL_CDC_ERRORS_SOURCE),
-            ("MSSQL_CDC_SCANS", cdc::MSSQL_CDC_SCANS_SOURCE),
-            ("MSSQL_CDC_STATUS", cdc::MSSQL_CDC_STATUS_SOURCE),
-            ("MSSQL_CHANGE_FEED_ERRORS", change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE),
-            ("MSSQL_CHANGE_FEED_SCANS", change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE),
-            ("MSSQL_CHANGE_FEED_STATUS", change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE),
-            ("MSSQL_CPU_NODES", numa_nodes::MSSQL_CPU_NODES_SOURCE),
-            ("MSSQL_MEMORY_NODES", numa_nodes::MSSQL_MEMORY_NODES_SOURCE),
-            ("MYSQL_SCHEDULED_EVENTS", culprit_mysql_knowledge::jobs::SOURCE),
             ("NATIVE_FAILURES", NATIVE_FAILURES),
             ("OPEN_TRANSACTIONS", OPEN_TRANSACTIONS),
-            ("PAGE_WAIT_TARGETS", PAGE_WAIT_TARGETS),
-            ("PERFORMANCE_COUNTERS", PERFORMANCE_COUNTERS),
-            ("PERSISTENT_VERSION_STORE", PERSISTENT_VERSION_STORE),
-            ("QUERY_COMPILATION", QUERY_COMPILATION),
-            ("QUERY_STORE", QUERY_STORE),
-            ("SCHEDULERS", SCHEDULERS),
             ("SESSIONS", SESSIONS),
-            ("SESSION_MEMORY", SESSION_MEMORY),
-            ("STATEMENT_RUNTIME_CACHE", cache::CACHED_RUNTIME_READ_SOURCE),
-            ("SUSPECT_PAGES", SUSPECT_PAGES),
             ("TABLES", TABLES),
-            ("TASK_SPACE", TASK_SPACE),
-            ("TIMESCALE_CONTINUOUS_AGGREGATES", timescale::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE),
-            ("TIMESCALE_JOBS", timescale::TIMESCALE_JOBS_SOURCE),
-            ("TIMESCALE_JOB_RUNS", timescale::TIMESCALE_JOB_RUNS_SOURCE),
             ("WAITS", WAITS),
-        ])
+        ];
+        shared.into_iter().chain(<dyn crate::NativeScan>::every_engine().flat_map(|sources| sources.in_app).copied())
     }
 }
 
@@ -187,6 +101,11 @@ mod tests {
     use super::{CoverageExt, Error, source_id};
     use culprit_model::Capability;
     use culprit_model::coverage::{Coverage, Source, SourceState};
+
+    #[test]
+    fn the_app_gets_each_source_under_a_name_of_its_own() {
+        assert_eq!(source_id::exported().count(), source_id::exported_catalog().len());
+    }
 
     #[test]
     fn unimplemented_requested_shared_details_stay_unavailable_without_withdrawing_other_evidence() {

@@ -184,7 +184,7 @@ pub fn metadata_lock_context_result(
         partition: context.partition.clone(),
         source: name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: culprit_core::facts::mysql::metadata_lock_context_observation(
+        observation: SourceObservation::activity_source_read(
             ActivitySnapshotDescription {
                 epoch: context.partition.native_epoch().map(str::to_owned),
                 database_writable: context.database_writable,
@@ -194,13 +194,15 @@ pub fn metadata_lock_context_result(
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
+                counted: Default::default(),
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed(name.into(), rows.len() as u32, false),
             },
             focus.key().unwrap(),
             Box::new(context),
-            Box::new(MetadataLockContextDescription {
+            culprit_core::facts::MysqlFact::MetadataLockContextScope(Box::new(MetadataLockContextDescription {
                 request: ActivityBlockingFocusResult {
+                    chain: Default::default(),
                     focus: original.clone(),
                     binding: if case == EndedRequest {
                         FocusedRequestBinding::ParticipantMissing
@@ -229,7 +231,7 @@ pub fn metadata_lock_context_result(
                     },
                 },
                 cohort: rows.iter().map(|row| row.key.clone()).collect(),
-            }),
+            })),
         ),
     };
     assert!(source.partition_is_consistent(), "{case:?}");
@@ -273,6 +275,7 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
             request_schema: (!idle).then(|| "db".into()),
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
+            last_statement_ms: None,
         }))),
     }));
     actor.client = Some(ActivityClient {
@@ -350,7 +353,7 @@ mod original_statement_controls {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
         let original = metadata_lock_original();
         assert!(
-            matches!(&original.episode.signal,DiagnosticSignal::LockWait {key} if key==&original.focus.metadata_lock_request().unwrap().original.key)
+            matches!(&original.episode.signal,DiagnosticSignal::LockWait {key, ..} if key==&original.focus.metadata_lock_request().unwrap().original.key)
         );
         let mut focus = original.focus.clone();
         let SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait { request }) =

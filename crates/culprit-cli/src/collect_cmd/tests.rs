@@ -17,7 +17,10 @@ fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_
     let base = ["culprit", "collect", "once", "fixture", "--output", "capture", "--selection", path.to_str().unwrap()];
     let cli = crate::Cli::try_parse_from(base).unwrap();
     let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!() };
-    assert!(matches!(args.request(test_recipes()).unwrap().selection, CollectionSelection::Activity { focus: None }));
+    assert!(matches!(
+        args.request(test_recipes()).unwrap().selection,
+        CollectionSelection::Activity { focus: None, .. }
+    ));
     assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--collection", "activity"])).is_err());
     assert!(
         crate::Cli::try_parse_from(base.into_iter().chain([

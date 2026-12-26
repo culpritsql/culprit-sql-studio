@@ -1,13 +1,17 @@
 //! Automatic work remains local and serialized by the existing Files owner. Native authority is unchanged.
 
-use super::capture::SynthesisCapture;
+use super::capture::{SynthesisCapture, in_step};
 use crate::collector::outbox::{
     CAPTURE_ALLOWANCE, CompletedCaptureBudget, Files, MAX_REQUEST_BYTES, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
     completed_capture::{CaptureWork, CompletedCaptureRead, ReadControl},
-    problem, repository as capture_journal, storage,
+    problem,
+    records::diagnostics as waiting,
+    repository as capture_journal, storage,
 };
 use crate::collector::synthesis::*;
+use crate::collector::{answers, ledger};
+use culprit_collector::failing::rule_of;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -99,14 +103,19 @@ impl OutboxDelivery {
             };
             let attempted = (|| {
                 let mut read = CompletedCaptureRead::synthesis_control(job.primary.clone(), budget, control.clone())?;
-                let primary = files.synthesis_capture(&mut read)?;
-                let (input, plan) = match &job.plan {
-                    Some(plan) => (files.replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())?, None),
-                    None => {
-                        let (input, plan) = files.plan_synthesis_context(primary, &mut read, roster.as_deref())?;
-                        (input, Some(plan))
-                    }
+                let primary = files
+                    .synthesis_capture(&mut read)
+                    .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.sample")))?;
+                let context = match &job.plan {
+                    Some(plan) => files
+                        .replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())
+                        .map(|input| (input, None)),
+                    None => files
+                        .plan_synthesis_context(primary, &mut read, roster.as_deref())
+                        .map(|(input, plan)| (input, Some(plan))),
                 };
+                let (input, plan) =
+                    context.map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.context")))?;
                 read.check()?;
                 files.journal.with_accounted_tx(|tx| {
                     journal::retain_verified(tx, input.primary())?;
@@ -118,11 +127,28 @@ impl OutboxDelivery {
                 files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {
-                Ok(output) => {
+                Ok(Synthesized { output, kept, refused }) => {
                     // Once output commit is known, cancellation or an acknowledgement failure cannot erase it.
+                    let limits = files.journal.limits().clone();
+                    let lost = kept.lost();
+                    let retired = files.journal.with_accounted_tx(|tx| {
+                        journal::complete(tx, &job, &output)?;
+                        for recorded in kept.hours.iter().filter_map(|hour| hour.recorded.as_ref()) {
+                            waiting::save_hour(tx, &job.primary.capture.observation_id, recorded)?;
+                        }
+                        let pages = kept.hours.into_iter().flat_map(|hour| std::iter::once(hour.page).chain(hour.next));
+                        ledger::save(tx, pages.collect(), &limits)?;
+                        answers::save(tx, &kept.answers, &kept.recorded_at, &limits)
+                    });
+                    // Later analyses say what they miss. It doesn't stop the queue.
+                    let is_kept = retired.is_ok();
                     let queue_retired =
-                        files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output)).is_ok();
-                    Ok(CaptureWork::Committed(SynthesisTurn::Committed { primary: job.primary, output, queue_retired }))
+                        is_kept || files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output)).is_ok();
+                    let lost = lost.filter(|_| !is_kept && queue_retired);
+                    let primary = job.primary;
+                    let refused = refused.into_iter().map(Into::into).collect();
+                    let turn = SynthesisTurn::Committed { primary, output, queue_retired, lost, refused };
+                    Ok(CaptureWork::Committed(turn))
                 }
                 Err(error) => {
                     if control.is_cancelled() {
@@ -155,7 +181,8 @@ impl OutboxDelivery {
                     files.journal.with_accounted_tx(|tx| journal::failed(tx, &job, failure.code))?;
                     // This is a known FAILED metadata commit, never a successful diagnosis. Its receipt
                     // must survive the read deadline just as a known output commit survives cancellation.
-                    Ok(CaptureWork::Committed(SynthesisTurn::Failed { primary: job.primary, code: failure.code }))
+                    let (code, rule) = (failure.code, rule_of(&failure));
+                    Ok(CaptureWork::Committed(SynthesisTurn::Failed { primary: job.primary, code, rule }))
                 }
             }
         })

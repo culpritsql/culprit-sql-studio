@@ -28,6 +28,8 @@ fn session(id: &str, state: &str, change: impl FnOnce(&mut Session)) -> Session 
         cpu_ms: None,
         reads: None,
         sql: None,
+        code: None,
+        sql_unavailable: None,
         maintenance: None,
     };
     change(&mut session);

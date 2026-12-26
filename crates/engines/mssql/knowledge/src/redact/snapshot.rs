@@ -10,7 +10,7 @@ use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use crate::request_work::memory::RequestMemorySnapshot;
 use crate::request_work::page_waits::{
-    PageIndexOperationRelation, PageIndexOperations, PageWaitResolution, PageWaitSnapshot,
+    PageIndexOperationRelation, PageIndexOperations, PageReadOnce, PageWaitResolution, PageWaitSnapshot,
 };
 use crate::request_work::task_space::TaskSpaceSnapshot;
 
@@ -148,6 +148,9 @@ impl<Request> PageWaitSnapshot<Request> {
             if let Some(PageIndexOperations::Observed { object: Some(object), .. }) = &mut row.index_operations {
                 redact_native_identity(object);
             }
+            if let Some(owner) = row.read_once.as_mut().and_then(PageReadOnce::owner_id_mut) {
+                redact_native_identity(owner);
+            }
         }
     }
 }
@@ -173,8 +176,7 @@ pub fn redact_statement_grant_fields(
 ) {
     redact_target(target);
     redact_partition(partition);
-    hide_secrets([&mut capture.observation_id]);
-    capture.revision = None;
+    capture.hide_secrets();
     for row in observations {
         row.statement.redact_for_grammar(grammar);
     }
@@ -206,6 +208,8 @@ where
             return Err(CollectionStop::InvalidPage.error());
         };
         CacheRead { target, partition, source, sources, observations: &mut self.observations }.redact(rows, runtime)?;
+        let grammar = culprit_mssql_portable::PROFILE.grammar();
+        self.statements.values_mut().for_each(|sql| sql.redact_for_grammar(grammar));
         self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }

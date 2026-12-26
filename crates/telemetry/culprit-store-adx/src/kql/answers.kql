@@ -1,0 +1,39 @@
+.create-or-alter function $NAnswerReads($PARAMETERS) {
+let Matched=toscalar($NResourceSelection(resource,asof) | project ResourceId);
+CulpritPublishedV1($CONTRACT,$STORE,Matched,max_of($FROM,window_from-$OPEN_FOR),asof)
+| where window_from >= $FROM and window_from < window_until and window_until <= asof
+| where tostring(SourceDescription.observation.kind) == "derived-diagnosis"
+}
+
+.create-or-alter function $NAnswerCases($PARAMETERS) {
+let Reads=materialize($NAnswerReads($ARGS) | project RangeId);
+$RANKED_CASES
+Ranked
+| extend Cases=toscalar(Ranked | count)
+| where Rank <= $MOST
+| project Rank,Cases,Kind,CaseId,IsOpen,ConfiguredRules,Score,SeenFrom,SeenUntil,Readings,RangeId,BatchId,RowOrdinal
+}
+
+$INCIDENT_ROWS
+
+$FINDING_ROWS
+
+.create-or-alter function $NAnswersAt($PARAMETERS) {
+let Listed=materialize($NAnswerCases($ARGS));
+let Incidents=$NAnswerIncidentRows((Listed | where Kind == "incident" | distinct RangeId),$ARGS)
+    | extend Kind="incident",Summary=VictimSummary,Action=DeveloperAction,Fix=dynamic(null),Verification=pack_array(Verification)
+    | project Kind,Summary,Action,Fix,Verification,$SHARED;
+let Findings=$NAnswerFindingRows((Listed | where Kind == "finding" | distinct RangeId),$ARGS)
+    | extend Kind="finding",Action=tostring(DeveloperAction.summary),Fix=DeveloperAction
+    | project Kind,Summary,Action,Fix,Verification,$SHARED;
+Listed
+| join kind=leftouter (union Incidents,Findings) on Kind,RangeId,BatchId,RowOrdinal
+| project Rank,Cases,Kind,CaseId,State=iff(isempty(AnalysisId),"rows-missing","complete"),IsOpen,Title,Headline,Summary,Sql,SqlKind,QueryIds,PlanIds,
+    AttributionStatus,Confidence,ConfidenceReasons,Score,Shares,SharesOverDay,Waiting,Claims,Action,Fix,Verification,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,
+    SeenFrom,SeenUntil,Readings,ConnectionAlias,DatabaseName,ObservedFrom=OriginalObservedFrom,ObservedUntil=OriginalObservedUntil,InputReadComplete,ContextIssues,ConfiguredRules,AnalysisId,RangeId
+| order by Rank asc
+}
+
+.create-or-alter function $NAnswers(resource:string,window_from:datetime,window_until:datetime) {
+$NAnswersAt(resource,window_from,window_until,now())
+}

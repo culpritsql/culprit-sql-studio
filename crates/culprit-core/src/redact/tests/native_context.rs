@@ -10,7 +10,11 @@ use culprit_model::{
     identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
     time::SourceContinuity,
-    workload::StatementOrigin,
+    workload::{
+        StatementOrigin,
+        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
+        share::RankedStatements,
+    },
 };
 use culprit_model::{identity::DatabaseIdentity, time::ResetMarker};
 use culprit_mssql::{
@@ -73,6 +77,7 @@ fn original_grant() -> StatementGrantStatistics {
             text,
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         },
         available_columns: vec!["execution_count".into(), "total_grant_kb".into(), "total_used_grant_kb".into()],
         executions: Some(Counter::new(40)),
@@ -106,14 +111,18 @@ fn grant_read(context: &NativeReadContext) -> StatementGrantSnapshot {
         description: CollectionDescription {
             target: context.target.clone(),
             partition: context.partition.clone(),
-            source: source_id::GRANTS.into(),
+            source: culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 2,
-                sources: vec![StateSourceCoverage::observed(source_id::GRANTS.into(), 2, false)],
+                sources: vec![StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+                    2,
+                    false,
+                )],
             }),
         },
         observations: vec![first, unavailable],
@@ -184,6 +193,40 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let query_id = query.id.clone();
     query.native_identity = Some(native_query);
     query.native_plan_identity = Some(native_plan.clone());
+    let hour = RecordedPeriod {
+        intervals: 1,
+        interval: culprit_model::TelemetryInterval {
+            native_id: "71".into(),
+            from: "2026-11-01T04:00:00Z".into(),
+            until: "2026-11-01T05:00:00Z".into(),
+        },
+        work: RecordedWork::nothing(),
+    };
+    let ranked = StatementFamily {
+        basis: FamilyBasis::QueryHashOnly,
+        id: StatementId::HashOnly { hash: "F1".into(), schema: None },
+        text_digest: None,
+        differs_in: Default::default(),
+        also_in_callers: false,
+        members: vec![FamilyMember {
+            query: query.native_identity.clone().unwrap(),
+            object: None,
+            plans: vec![native_plan.clone()],
+            periods: vec![hour.clone()],
+        }],
+        omitted: None,
+    };
+    let contributors = RankedStatements {
+        whole: vec![hour],
+        statements: vec![ranked],
+        omitted: None,
+        compared: vec![],
+        call_patterns: vec![],
+        followed: vec![],
+        contended: None,
+        growing: None,
+    };
+    assert!(contributors.is_valid());
     query.plans.push(PlanVariant {
         native_identity: Some(native_plan),
         id: "variant".into(),
@@ -215,6 +258,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.native.grants = vec![read.clone()];
     pressure.native.request_memory = Some(requests.clone());
+    snapshot.workload.as_mut().unwrap().contributors = Some(contributors);
     assert!(
         serde_json::to_string(&snapshot).unwrap().contains("NEW-PRIVATE"),
         "the fixture must exercise the new leak surfaces"
@@ -223,6 +267,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_value(&shared).unwrap();
     assert!(!serialized.to_string().contains("NEW-PRIVATE-statement-value"));
+    assert!(serialized["workload"].get("contributors").is_none());
     let query = shared.queries().iter().find(|query| query.id == query_id).unwrap();
     assert!(query.native_identity.is_none() && query.native_plan_identity.is_none());
     assert!(query.plans.iter().all(|plan| plan.native_identity.is_none()));
@@ -235,8 +280,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let pressure = shared.pressure.as_ref().unwrap();
     let shared_read = &pressure.native.grants[0];
     assert!(shared_read.is_valid());
-    assert!(shared_read.capture.revision.is_none());
-    assert_eq!(shared_read.capture.observation_id, read.capture.observation_id);
+    assert_eq!(shared_read.capture, read.capture);
     assert_eq!(shared_read.observations[0].context, read.observations[0].context);
     assert_eq!(shared_read.observations[0].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(shared_read.observations[1].statement, read.observations[1].statement);
@@ -287,7 +331,7 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
 }
 
 #[test]
-fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts() {
+fn a_finding_on_its_own_keeps_the_reference_to_its_grant_and_no_password() {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     let snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -301,14 +345,19 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
         capture: read.capture.clone(),
         identity: read.observations[0].context.identity.clone(),
     });
-    assert!(serde_json::to_string(&finding).unwrap().contains("NEW-PRIVATE"));
+    let reference = finding.facts.statement_grant.clone();
+    let revision = finding.facts.statement_grant.as_mut().unwrap().capture.revision.as_mut().unwrap();
+    revision.outbox_id = "/NEW-PRIVATE/outbox?password=hunter2".into();
     let shared = crate::redact::redact_finding_for_profile(
         &finding,
         crate::test_support::engine(&fixture_roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
     )
     .unwrap();
-    assert!(shared.facts.statement_grant.is_none());
-    assert!(!serde_json::to_string(&shared).unwrap().to_ascii_lowercase().contains("new-private"));
+    let mut kept = shared.facts.statement_grant.clone().unwrap();
+    let outbox = &mut kept.capture.revision.as_mut().unwrap().outbox_id;
+    assert!(outbox.starts_with("/NEW-PRIVATE/outbox") && !outbox.contains("hunter2"), "{outbox}");
+    *outbox = "/NEW-PRIVATE/outbox".into();
+    assert_eq!(Some(kept), reference);
     assert_eq!(shared.metrics.len(), finding.metrics.len());
 
     let snapshot: SnapshotDraft =
@@ -339,6 +388,32 @@ fn a_shared_session_names_its_database_and_its_client() {
     let mut shared = original.clone();
     redact_activity_context_for_sharing(&mut shared);
     assert_eq!(shared, original);
+}
+
+/// Two rows of one table look the same to whoever may not see values, and a request still waits for something.
+#[test]
+fn a_shared_session_waits_for_a_row_whose_hash_nobody_sees() {
+    use culprit_model::{
+        NativeIdentity,
+        wait_resources::{ObservedWaitResource, VALUE_HASH, WaitResourceKind},
+    };
+
+    let row = |hash: &str| ObservedWaitResource {
+        kind: WaitResourceKind::DataLock,
+        native: NativeIdentity::new("KEY: 5:72057594043432960").qualified(VALUE_HASH, hash),
+    };
+    let mut shared = crate::telemetry::activity_frame::tests::idle_connection();
+    shared.wait = Some(culprit_protocol::activity::ActivityWait {
+        class: None,
+        identified_resources: vec![row("8194443284a0"), row("61a06abd401c")],
+        native_type: Some("LCK_M_U".into()),
+        elapsed_ms: None,
+        owners: vec![],
+        resources: None,
+    });
+    redact_activity_context_for_sharing(&mut shared);
+    let [resource] = shared.wait.unwrap().identified_resources.try_into().unwrap();
+    assert_eq!(resource.native, NativeIdentity::new("KEY: 5:72057594043432960"));
 }
 
 #[test]
@@ -385,5 +460,5 @@ fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "…");
-    assert!(shared.facts.statement_grant.is_none());
+    assert_eq!(shared.facts.statement_grant, finding.facts.statement_grant);
 }

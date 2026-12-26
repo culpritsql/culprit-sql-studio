@@ -72,7 +72,11 @@ async fn discovery_cancellation_stops_at_each_native_boundary_without_source_fal
         let mut replies = frame();
         replies[boundary] = Err(CollectionStop::CancellationUnconfirmed.error());
         let mut reader = Read::with(replies);
-        assert!(discover_from(&mut reader, Ok).await.is_err());
+        let error = discover_from(&mut reader, Ok).await.err().unwrap();
+        let read = error.diagnostic().unwrap().stopped_read.as_ref().unwrap();
+        let (sql, ..) = reader.queries.last().unwrap();
+        assert_eq!(read.statement.as_ref().unwrap().template_id, culprit_model::plan::digest(sql.as_bytes()));
+        assert!(!read.stop_confirmed);
         assert_eq!(reader.queries.len(), boundary + 1);
         assert_eq!(reader.closed, 1);
     }

@@ -2,7 +2,10 @@
 use crate::read::{NativeRead, ReadSession};
 use culprit_model::Result;
 use culprit_pgwire_host::Connector;
-use culprit_postgres_knowledge::reads::focused::{FocusedQuestion, ReadEndpoint};
+use culprit_postgres_knowledge::reads::{
+    focused::{FocusedQuestion, ReadEndpoint},
+    recipes::Releases,
+};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown, text_query::ReadBinding};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
@@ -20,7 +23,7 @@ impl<Q> FocusedReader<Q> {
         question: Q,
         budget: CollectionBudget,
         profile: Option<NativeProfileGuard>,
-        required_major: Result<Option<u32>>,
+        approved: Result<Option<Releases>>,
     ) -> Self {
         let mut io = ReadSession::new(connector.clone(), budget.clone());
         if let Some(guard) = &profile {
@@ -31,7 +34,7 @@ impl<Q> FocusedReader<Q> {
             question,
             io,
             profile,
-            endpoint: ReadEndpoint { host: connector.host, port: connector.port, grammar, budget, required_major },
+            endpoint: ReadEndpoint { host: connector.host, port: connector.port, grammar, budget, approved },
             observed: None,
         }
     }
@@ -43,7 +46,7 @@ impl<Q, R> FocusedReader<Q, R> {
         question: Q,
         budget: CollectionBudget,
         profile: Option<NativeProfileGuard>,
-        required_major: Result<Option<u32>>,
+        approved: Result<Option<Releases>>,
     ) -> Self {
         Self {
             question,
@@ -54,7 +57,7 @@ impl<Q, R> FocusedReader<Q, R> {
                 port: 9,
                 grammar: crate::DRIVER.owner().grammar(),
                 budget,
-                required_major,
+                approved,
             },
             observed: None,
         }
@@ -75,6 +78,13 @@ impl<Q: FocusedQuestion, R: NativeRead> NativeFrozenCapture for FocusedReader<Q,
         let Some((context, generation)) = &self.observed else {
             return Ok(false);
         };
+        if self.io.connection_ended() {
+            // An answer came although the last query cost the connection, so the question had checked its server before.
+            if let Some(guard) = &self.profile {
+                guard.ensure_active()?;
+            }
+            return Ok(!Q::REQUIRE_GENERATION);
+        }
         let current = self.io.connection_generation();
         if let Some(guard) = &self.profile {
             guard.verify_final(context, current)?;
@@ -86,6 +96,9 @@ impl<Q: FocusedQuestion, R: NativeRead> NativeFrozenCapture for FocusedReader<Q,
     }
     fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.metrics()
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.io.stopped_read()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

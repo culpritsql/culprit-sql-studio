@@ -4,8 +4,8 @@ use super::super::{
     managed_instance::MssqlManagedInstanceResourceHistory, readable_history::MssqlReadableResourceHistory,
 };
 use crate::publication::PublishedHistory;
-use culprit_model::SourceState;
-use culprit_protocol::{SampleHistoryHeader, SourcePartition, source_observation::CollectionSource};
+use culprit_model::{SourceContinuity, SourceState};
+use culprit_protocol::{CollectionTarget, SampleHistoryHeader, SourcePartition, source_observation::SampleProof};
 
 #[derive(Clone, Copy)]
 pub enum ScopedHistory<'a> {
@@ -21,7 +21,7 @@ impl<'a> ScopedHistory<'a> {
                 from == &history.from
                     && until == &history.until
                     && observed_at == &history.observed_at
-                    && coverage == &history.coverage
+                    && **coverage == history.coverage
             }
             _ => false,
         }
@@ -47,40 +47,63 @@ impl<'a> ScopedHistory<'a> {
     }
 }
 
-impl culprit_protocol::source_observation::SampleProof for ScopedHistory<'_> {
-    fn capture_local(self) -> bool {
-        matches!(self, Self::Readable(_))
+impl SampleProof for MssqlReadableResourceHistory {
+    fn capture_local(&self) -> bool {
+        true
     }
 
-    fn matches_source(&self, declared: &impl CollectionSource) -> bool {
-        let (target, partition) = declared.target_partition();
-        let source = declared.source_name();
-        match self {
-            Self::Readable(history) => history.matches_source(target, partition, declared.continuity(), source),
-            Self::Managed(history) => {
-                source == crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id
-                    && *partition == SourcePartition::Target
-                    && history.matches_target(target)
-            }
-        }
+    fn matches_source(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        continuity: &SourceContinuity,
+        source: &str,
+    ) -> bool {
+        self.matches_source(target, partition, continuity, source)
     }
 
     fn is_valid(&self) -> bool {
-        match self {
-            Self::Readable(history) => history.is_valid(),
-            Self::Managed(history) => history.is_valid(),
-        }
+        self.is_valid()
     }
-    fn covers_request(self) -> bool {
-        match self {
-            Self::Readable(history) => history.is_valid() && history.history.covers_request(),
-            Self::Managed(history) => history.is_valid(),
-        }
+
+    fn covers_request(&self) -> bool {
+        self.is_valid() && self.history.covers_request()
     }
-    fn coverage_state(self) -> culprit_model::Result<SourceState> {
-        match self {
-            Self::Readable(history) => history.coverage_state(),
-            Self::Managed(history) => Ok(history.coverage.state),
-        }
+
+    fn coverage_state(&self) -> culprit_model::Result<SourceState> {
+        self.coverage_state()
     }
 }
+
+impl SampleProof for MssqlManagedInstanceResourceHistory {
+    fn capture_local(&self) -> bool {
+        false
+    }
+
+    fn matches_source(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        _: &SourceContinuity,
+        source: &str,
+    ) -> bool {
+        source == crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id
+            && *partition == SourcePartition::Target
+            && self.matches_target(target)
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+
+    fn covers_request(&self) -> bool {
+        self.is_valid()
+    }
+
+    fn coverage_state(&self) -> culprit_model::Result<SourceState> {
+        Ok(self.coverage.state)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,12 +3,12 @@
 //! Framing, embedded metadata catalogs (`Package`, `Event`, `Action`, `Map`, `Type`), and QPC-to-UTC session clock
 //! decoding live here with zero OS, database-driver, or helper-process dependencies. Decoded events feed the shared
 //! event normalizer in `super::events`.
+use super::MssqlExtendedEventObservation;
 use super::events::{Parsed, ParsedEventXml, RawEvent, normalize_raw_event};
-use super::{ImportedEventLocation, MssqlExtendedEventObservation};
 use chrono::Datelike;
 use culprit_model::{
     deadlock::Deadlock,
-    plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem},
+    plan::{ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem},
 };
 use std::collections::BTreeMap;
 

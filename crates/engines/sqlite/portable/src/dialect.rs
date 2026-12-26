@@ -197,12 +197,11 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES"],
     redact_ddl_modifiers: &["TEMP", "TEMPORARY", "UNIQUE"],
-    declares_parameters: None,
+    redact_definition_kinds: &["TRIGGER"],
+    own_syntax: None,
     redact_explain_forms: &[&["QUERY", "PLAN"], &[]],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[
-        &["CREATE", "TRIGGER"],
-        &["DROP", "TRIGGER"],
         &["CREATE"],
         &["ALTER"],
         &["DROP"],
@@ -256,6 +255,22 @@ fn classify_maintenance(tokens: &[SqlToken<'_>]) -> Result<Option<MaintenanceKin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_body() {
+        for (sql, shown) in [
+            (
+                "CREATE TEMP TRIGGER IF NOT EXISTS audit AFTER INSERT ON orders BEGIN SELECT 'secret', 7",
+                "CREATE TEMP TRIGGER IF NOT EXISTS audit AFTER INSERT ON orders …",
+            ),
+            ("CREATE VIEW v AS SELECT 7", "CREATE VIEW v AS SELECT ?"),
+            ("DROP TRIGGER audit", "DROP TRIGGER audit"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
     use culprit_model::dialect::Online;
 
     #[test]

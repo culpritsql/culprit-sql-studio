@@ -1787,7 +1787,7 @@ verify: Re-scan after migrating shop.ticket_events.event_guid to `binary(16)`: t
         // YSQL's indexes say how DocDB shards them, or nothing is judged.
         for i in &mut target.indexes {
             i.native = (engine == culprit_portable_roster::engine_ids::YUGABYTE).then(|| {
-                culprit_core::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+                culprit_core::NativeIndexFacts::from(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
                     hash_columns: Vec::new(),
                     tablets: Some(1),
                 })

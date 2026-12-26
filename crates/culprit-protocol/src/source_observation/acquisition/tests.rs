@@ -1,9 +1,8 @@
 //! The context of a page that is described before its rows.
 use crate::{
-    ActivitySnapshotDescription, CollectionSubject, CollectionTarget, NativeReadContext, PagedSnapshotDescription,
-    SourcePartition, StateSnapshotDescription, TelemetryCollection,
+    ActivitySnapshotDescription, CollectionTarget, NativeReadContext, PagedSnapshotDescription, SourcePartition,
+    StateSnapshotDescription, TelemetryCollection,
     activity::{ActivityFocusSource, OriginalActivity},
-    collection_selection::SnapshotInput,
     request_work::FocusedRequestResult,
     source_observation::{CollectionSource, SnapshotProof, SourceObservation},
 };
@@ -15,21 +14,10 @@ type Observation = SourceObservation<String, (), (), FocusedRequestResult<()>, (
 struct NoScope;
 
 impl SnapshotProof<String> for NoScope {
-    type Source = Page;
-    type Row = ();
     fn scope_database_writable(&self) -> Option<bool> {
         unreachable!()
     }
     fn investigation_database_writable(&self, _: bool) -> Option<Option<bool>> {
-        unreachable!()
-    }
-    fn matches_selection_scope(
-        &self,
-        _: &Page,
-        _: &StateSnapshotDescription<String>,
-        _: &CollectionSubject,
-        _: Option<&SnapshotInput<(), Self>>,
-    ) -> bool {
         unreachable!()
     }
     fn snapshot_collection(&self, _: &StateSnapshotDescription<String>) -> TelemetryCollection<String> {

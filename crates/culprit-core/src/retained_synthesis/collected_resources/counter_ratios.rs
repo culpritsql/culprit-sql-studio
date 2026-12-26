@@ -15,7 +15,11 @@ pub fn counter_ratios_in(
 }
 
 pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<CounterRatioReport>> {
-    let input = CapturedState::selected(capture, SnapshotDataset::Operational, crate::source_id::PERFORMANCE_COUNTERS)?;
+    let input = CapturedState::selected(
+        capture,
+        SnapshotDataset::Operational,
+        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+    )?;
     let rows = input.rows();
     let bounds = input.bounds()?;
     let samples = rows

@@ -1,0 +1,185 @@
+//! MySQL compares its status counters between two captures and its statements over three, and the counters of a group's
+//! member between two reads of its replication.
+use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
+    digest_history::{DigestOriginal, MysqlDigestFrame, MysqlDigestRegression, is_capture_origin},
+    facts::MysqlFact,
+    incidents::MysqlIncidentFamily,
+    member_history::{ReplicationMemberInterval, ReplicationMemberReading},
+    operational_history::{OperationalChange, OperationalReadings},
+};
+use culprit_model::Result;
+use culprit_protocol::{
+    CollectionTarget,
+    counter_history::{CounterEvidence, CounterHistoryFamily},
+    own_histories::{HistoryCapture, HistoryRow, OwnHistories},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MysqlSeries {
+    Operational,
+    Digests,
+}
+
+impl CounterHistoryFamily for MysqlSeries {
+    fn depth(self) -> u32 {
+        match self {
+            Self::Operational => OperationalReadings::HISTORY_DEPTH,
+            Self::Digests => MysqlDigestFrame::HISTORY_DEPTH,
+        }
+    }
+
+    fn namespace(self) -> &'static str {
+        match self {
+            Self::Operational => OperationalReadings::HISTORY_NAMESPACE,
+            Self::Digests => MysqlDigestFrame::HISTORY_NAMESPACE,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum MysqlReadings {
+    Operational(OperationalReadings),
+    Digests(Box<MysqlDigestFrame>),
+    /// The member of a replication group that the capture was read on.
+    Member(Box<ReplicationMemberReading>),
+}
+
+#[derive(Clone, Copy)]
+pub enum MysqlChange<'a> {
+    Operational(OperationalChange<'a>),
+    Digest(&'a MysqlDigestRegression),
+    Member(&'a ReplicationMemberInterval),
+}
+
+fn digests<'a>(row: &HistoryRow<'a>) -> impl Iterator<Item = DigestOriginal<'a>> {
+    row.statements.iter().map(|point| DigestOriginal::new(point, row.reference))
+}
+
+impl OwnHistories for MysqlFact<(), (), ()> {
+    type Series = MysqlSeries;
+    type Readings = MysqlReadings;
+    type Change<'a> = MysqlChange<'a>;
+    type Incident = MysqlDiagnosticIncident;
+
+    fn series_of(family: MysqlIncidentFamily) -> Option<MysqlSeries> {
+        match family {
+            MysqlIncidentFamily::GlobalStatus => Some(MysqlSeries::Operational),
+            MysqlIncidentFamily::Digests => Some(MysqlSeries::Digests),
+            MysqlIncidentFamily::Allocators
+            | MysqlIncidentFamily::Channels
+            | MysqlIncidentFamily::ThreadPool
+            | MysqlIncidentFamily::Galera
+            | MysqlIncidentFamily::Group => None,
+        }
+    }
+
+    fn series_of_unknown_server(target: &CollectionTarget, source: &str) -> Option<MysqlSeries> {
+        is_capture_origin(target, source).then_some(MysqlSeries::Digests)
+    }
+
+    fn readings<Dataset>(
+        series: MysqlSeries,
+        capture: &HistoryCapture<'_, Dataset>,
+        rows: &[HistoryRow<'_>],
+    ) -> Result<Option<MysqlReadings>> {
+        match series {
+            MysqlSeries::Operational => {
+                let counters = rows
+                    .iter()
+                    .filter_map(|row| Some((row.sample.source.as_str(), row.plain_counters()?, row.reference)));
+                OperationalReadings::from_capture(capture.header, counters).map(MysqlReadings::Operational).map(Some)
+            }
+            MysqlSeries::Digests => {
+                let Some(context) = capture.acquisition else { return Ok(None) };
+                let frame =
+                    MysqlDigestFrame::from_capture(context, &capture.header.sources, rows.iter().flat_map(digests))?;
+                Ok(Some(MysqlReadings::Digests(Box::new(frame))))
+            }
+        }
+    }
+
+    fn incidents(now: &MysqlReadings, before: &[&MysqlReadings]) -> Vec<MysqlDiagnosticIncident> {
+        match (now, before) {
+            (MysqlReadings::Operational(now), [MysqlReadings::Operational(before)]) => now.changes_since(before),
+            (MysqlReadings::Digests(now), [MysqlReadings::Digests(start), MysqlReadings::Digests(middle)]) => now
+                .regressions(start, middle)
+                .into_iter()
+                .map(|regression| MysqlDiagnosticIncident::MysqlDigestRegression { regression: Box::new(regression) })
+                .collect(),
+            (MysqlReadings::Member(now), [MysqlReadings::Member(before)]) => now
+                .intervals_since(before)
+                .into_iter()
+                .map(|interval| MysqlDiagnosticIncident::ReplicationMemberChange { interval: Box::new(interval) })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn change(incident: &MysqlDiagnosticIncident) -> Option<MysqlChange<'_>> {
+        match incident {
+            MysqlDiagnosticIncident::ReplicationMemberChange { interval } => Some(MysqlChange::Member(interval)),
+            MysqlDiagnosticIncident::MysqlDigestRegression { regression } => Some(MysqlChange::Digest(regression)),
+            other => other.operational_change().map(MysqlChange::Operational),
+        }
+    }
+
+    fn series(change: MysqlChange<'_>) -> Option<MysqlSeries> {
+        match change {
+            MysqlChange::Operational(_) => Some(MysqlSeries::Operational),
+            MysqlChange::Digest(_) => Some(MysqlSeries::Digests),
+            MysqlChange::Member(_) => None,
+        }
+    }
+
+    fn evidence(change: Self::Change<'_>) -> CounterEvidence<'_> {
+        match change {
+            MysqlChange::Operational(change) => change.evidence(),
+            MysqlChange::Digest(change) => {
+                CounterEvidence::regression(&change.start.reference, &change.middle.reference, &change.end.reference)
+            }
+            MysqlChange::Member(change) => CounterEvidence::pair(&change.before.reference, &change.after.reference),
+        }
+    }
+
+    fn lies_between(change: MysqlChange<'_>, now: &MysqlReadings, before: &[&MysqlReadings]) -> bool {
+        match (change, now, before) {
+            (
+                MysqlChange::Operational(change),
+                MysqlReadings::Operational(now),
+                [MysqlReadings::Operational(before)],
+            ) => now.matches_endpoints(before, change),
+            (
+                MysqlChange::Digest(change),
+                MysqlReadings::Digests(now),
+                [MysqlReadings::Digests(start), MysqlReadings::Digests(middle)],
+            ) => now.authenticates(start, middle, change),
+            (MysqlChange::Member(change), MysqlReadings::Member(now), [MysqlReadings::Member(before)]) => {
+                now.matches_interval(before, change)
+            }
+            _ => false,
+        }
+    }
+
+    fn ends_in(change: MysqlChange<'_>, now: &MysqlReadings) -> bool {
+        match (change, now) {
+            (MysqlChange::Operational(change), MysqlReadings::Operational(now)) => now.contains_after(change),
+            (MysqlChange::Digest(change), MysqlReadings::Digests(now)) => now.contains_after(change),
+            (MysqlChange::Member(change), MysqlReadings::Member(now)) => now.contains_interval(change),
+            _ => false,
+        }
+    }
+
+    fn confirms<Dataset>(change: MysqlChange<'_>, capture: &HistoryCapture<'_, Dataset>, row: &HistoryRow<'_>) -> bool {
+        match change {
+            MysqlChange::Operational(change) => row
+                .plain_counters()
+                .is_some_and(|counters| change.confirms_after(capture.header, row.sample.source.as_str(), counters)),
+            MysqlChange::Digest(change) => capture
+                .acquisition
+                .is_some_and(|context| digests(row).any(|digest| change.confirms_after(context, &digest))),
+            // A member's row needs the capture of its whole replication, so the host takes the readings from it.
+            MysqlChange::Member(_) => false,
+        }
+    }
+}

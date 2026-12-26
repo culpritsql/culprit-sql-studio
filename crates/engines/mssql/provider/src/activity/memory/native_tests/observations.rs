@@ -140,7 +140,7 @@ pub(super) async fn capture(
                 IdentityDetail::Endpoint,
                 frame.context.request_page_server_read_capability,
             ),
-            selectors: super::super::super::selectors(frame.activity(), &targets, false)?,
+            selectors: frame.activity().text_selectors(&targets, 16 * 1024)?,
         };
         reader.enrich_memory(&mut frame).await?;
         let context = reader.verify_memory_context(&frame.owner).await?;

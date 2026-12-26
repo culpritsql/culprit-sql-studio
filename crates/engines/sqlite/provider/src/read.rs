@@ -1,12 +1,13 @@
 //! One owner retains each blocking SQLite call through statement finalization and connection close.
 mod accounting;
-use crate::{map_error, task_stopped};
+use crate::{lost_read, map_error, task_stopped};
 pub(crate) use accounting::FileAccounting;
 use culprit_model::GrammarProfile;
 use culprit_model::{Result, limits};
+use culprit_protocol::lost_read::SessionJournal;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionStop, ReadConnectionOutcome, ReadConnectionStage, SourceShutdown};
-use culprit_read::{ReadFence, ReadWork, StatementSettlement};
+use culprit_read::{ReadFence, ReadWork, SessionRecord, StatementSettlement};
 
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -58,6 +59,7 @@ pub(crate) struct FileReader {
     worker: Arc<tokio::sync::Semaphore>,
     grammar: &'static GrammarProfile,
     observer: Option<Arc<dyn FileReadObserver>>,
+    sessions: SessionRecord,
 }
 impl FileReader {
     #[cfg(test)]
@@ -70,22 +72,24 @@ impl FileReader {
         grammar: &'static GrammarProfile,
         observer: Option<Arc<dyn FileReadObserver>>,
     ) -> Self {
-        Self { path, fence: ReadFence::default(), worker: Arc::new(tokio::sync::Semaphore::new(1)), grammar, observer }
+        let worker = Arc::new(tokio::sync::Semaphore::new(1));
+        let (fence, sessions) = (ReadFence::default(), SessionRecord::default());
+        Self { path, fence, worker, grammar, observer, sessions }
     }
 
     pub(crate) fn path(&self) -> &std::path::Path {
         &self.path
     }
 
+    /// From here on, no read starts that this journal doesn't know about.
+    pub(crate) fn journal_reads(&self, journal: Arc<dyn SessionJournal>) {
+        self.sessions.keep_in(journal);
+    }
+
     fn partial_coverage(&self) {
         if let Some(observer) = &self.observer {
             observer.partial_coverage();
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_busy(&self) -> bool {
-        self.worker.available_permits() == 0
     }
 
     pub(crate) fn shutdown(&self) -> SourceShutdown {
@@ -129,18 +133,24 @@ impl FileReader {
         + Send
         + 'static,
     ) -> Result<T> {
+        let asked = tokio::time::Instant::now();
+        let permit = tokio::time::timeout(budget, self.worker.clone().acquire_owned())
+            .await
+            .map_err(|_| CollectionStop::TimedOut.error())?
+            .map_err(|_| crate::execution_unavailable())?;
+        let capacity = tokio::time::timeout(budget.saturating_sub(asked.elapsed()), STATEMENTS.acquire())
+            .await
+            .map_err(|_| CollectionStop::TimedOut.error())?
+            .map_err(|_| crate::execution_unavailable())?;
+        let left = budget.saturating_sub(asked.elapsed());
+        let recorded = match self.sessions.journal() {
+            Some(journal) => Some(lost_read::record(&*journal).await?),
+            None => None,
+        };
+        // The file has nothing to do with how long the record took, so the time that was left begins only now.
         // The caller guard fences immediately on abandonment; a later worker completion cannot erase that debt.
-
-        let guard = limits::OperationGuard::new(budget)?;
+        let guard = limits::OperationGuard::new(left)?;
         let handle = guard.handle();
-        let permit = tokio::time::timeout(handle.remaining(), self.worker.clone().acquire_owned())
-            .await
-            .map_err(|_| CollectionStop::TimedOut.error())?
-            .map_err(|_| crate::execution_unavailable())?;
-        let capacity = tokio::time::timeout(handle.remaining(), STATEMENTS.acquire())
-            .await
-            .map_err(|_| CollectionStop::TimedOut.error())?
-            .map_err(|_| crate::execution_unavailable())?;
         let caller = self.fence.start_work()?;
         let worker = self.fence.start_work()?;
         self.partial_coverage();
@@ -150,6 +160,8 @@ impl FileReader {
         let path = self.path.clone();
         let remaining = handle.remaining();
         let mut task = tokio::task::spawn_blocking(move || {
+            // The file is closed when this thread has ended, so the record stays locked until then.
+            let _recorded = recorded;
             let _permit = permit;
             let _capacity = capacity;
             let observed = accounting.clone();

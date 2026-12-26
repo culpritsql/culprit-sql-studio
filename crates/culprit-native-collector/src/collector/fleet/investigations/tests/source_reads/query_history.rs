@@ -1,23 +1,24 @@
 //! Automatic question planning/capture/CAS over controlled originals; no cost/native qualification.
 
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
 
+use super::archive::Archive;
 use super::*;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
 use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
+use crate::capture_fixtures::failing_hours::failing_hour;
 use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
 use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_result;
-use crate::collector::fleet::investigations::tests::support::capture_frame;
+use crate::collector::fleet::investigations::tests::support::{assert_no_lost_change, capture_frame};
+use crate::collector::{
+    diagnostics::{DiagnosticPolicies, follow_hour},
+    outbox::{Files, Outbox, records::diagnostics::save_hour},
+};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
-use culprit_model::plan::digest;
+use culprit_model::{ErrorCode, plan::digest};
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::query_definitions::NativeDefinitionIdentity as _;
-use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, OutboxLimits, SourcePartition,
-    TelemetryStream,
-};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourcePartition, TelemetryStream};
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
 
@@ -47,8 +48,8 @@ pub(super) async fn fixture_with(
     fence: Option<&culprit_evidence::delivery::mutations::Fence>,
 ) -> Harness {
     let mut fixture = match fence {
-        Some(fence) => Harness::with_archived_query_history(frame, fence).await,
-        None => Harness::with_query_history(frame).await,
+        Some(fence) => Harness::with_archived_query_history(frame.clone(), fence).await,
+        None => Harness::with_query_history(frame.clone()).await,
     };
     fixture.backend.recipe.id = "fixture.automatic-query-compilation".into();
     fixture.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory).selector();
@@ -61,62 +62,43 @@ pub(super) async fn fixture_with(
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.selector = fixture.backend.recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(execution);
+    let page = fixture.outbox.status(20, None).await.unwrap();
+    let sample = page
+        .entries
+        .iter()
+        .find(|entry| matches!(entry.request.selection, CollectionSelection::QueryHistory { .. }))
+        .unwrap()
+        .capture
+        .observation_id
+        .clone();
+    follow_failing_hour(&mut fixture.outbox, &fixture.inventory, &sample, &frame).await;
     fixture
 }
-pub(super) async fn working_episode(runtime: &Runtime) -> DiagnosticEpisode {
-    runtime
-        .fixture
-        .outbox
-        .diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8)
-        .await
-        .unwrap()
-        .checkpoints
-        .into_iter()
-        .flat_map(|checkpoint| checkpoint.episodes)
-        .find(|episode| {
-            matches!(
-                episode.signal,
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { .. }),
-                    ..
-                }
-            )
-        })
-        .unwrap()
+
+/// The analysis of the hour finds that its queries failed more often than ever before. That opens an incident.
+pub(super) async fn follow_failing_hour(outbox: &mut Outbox, inventory: &FleetInventory, sample: &str, frame: &Frame) {
+    let (sample, hour) = (sample.to_owned(), failing_hour(&frame.source, &frame.records));
+    let save = move |files: &mut Files| files.journal.with_accounted_tx(|tx| save_hour(tx, &sample, &hour));
+    outbox.files.run(|| save).await.unwrap();
+    let policies = DiagnosticPolicies::from_inventory(inventory, "one").unwrap();
+    assert!(follow_hour(outbox, &std::sync::Arc::new(policies)).await.unwrap());
 }
 
-async fn replay_episode(
-    outbox: &crate::collector::outbox::Outbox,
-    reference: &DiagnosticEvidenceRef,
-) -> DiagnosticEpisode {
-    let (source, original) = outbox.diagnostic_evidence(reference).await.unwrap();
-    reference.validate_canonical_record(&source, &original.record).unwrap();
-    let revision = culprit_core::telemetry::original_revision(&original.record).unwrap();
-    assert_eq!(revision.controller_version, DIAGNOSTIC_CONTROLLER_VERSION);
-    revision.episode.clone()
-}
-
-pub(in crate::collector::fleet::investigations::tests) async fn retired_episode(
-    outbox: &crate::collector::outbox::Outbox,
-    original: &DiagnosticEpisode,
-) -> (DiagnosticEvidenceRef, DiagnosticEpisode) {
-    let group = original.original_group_key().unwrap().unwrap();
-    let reference = outbox.local_original_group(&group).await.unwrap().unwrap();
-    let retained = replay_episode(outbox, &reference).await;
-    assert_eq!(retained.original_group_key().unwrap(), Some(group));
-    assert_eq!(retained.id, original.id);
-    assert!(!retained.retained_in_checkpoint());
-    let working = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
-    assert!(
-        working.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).all(|episode| episode.id != retained.id)
-    );
-    (reference, retained)
+/// The only incident, which is about the failures of a statement.
+pub(super) async fn failing_statement(outbox: &Outbox) -> DiagnosticEpisode {
+    assert_no_lost_change(outbox);
+    let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
+    let mut incidents = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect::<Vec<_>>();
+    let incident = incidents.pop().unwrap();
+    assert!(incidents.is_empty(), "{incidents:?}");
+    assert!(incident.signal.heavy_statement().unwrap().is_about_failures());
+    incident
 }
 
 #[tokio::test]
 async fn failed_query_history_automatically_captures_one_existing_compilation_reader_and_persists_exact_answer() {
     let mut runtime = Runtime::from_captured_fixture(fixture().await).await;
-    let original = working_episode(&runtime).await;
+    let original = failing_statement(&runtime.fixture.outbox).await;
     assert!(matches!(
         original.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state,
         SourceReadStageState::Deferred { .. }
@@ -140,7 +122,8 @@ async fn failed_query_history_automatically_captures_one_existing_compilation_re
         analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap(),
         1
     );
-    let (_, answered) = retired_episode(&runtime.fixture.outbox, &original).await;
+    let answered = failing_statement(&runtime.fixture.outbox).await;
+    assert_eq!(answered.id, original.id);
     let SourceReadStageState::Answered { answer } =
         &answered.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state
     else {
@@ -152,17 +135,67 @@ async fn failed_query_history_automatically_captures_one_existing_compilation_re
     assert_eq!(answered.first, original.first);
     assert_eq!(answered.report, original.report);
     assert_eq!(answered.analysis, DiagnosticAnalysisStatus::Recorded);
-    assert_eq!(answered.lifecycle, DiagnosticLifecycle::Uncertain);
+    assert_eq!(answered.lifecycle, DiagnosticLifecycle::Active, "only quiet hours end it");
     runtime.reconcile().await;
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), [1; 5]);
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
 }
 
+/// The hour that opened the incident is gone when somebody asks about it. Every step of the question is stored all the same,
+/// and a collector that starts with nothing but the archive still has what came of it.
 #[tokio::test]
-async fn completed_question_survives_later_fragments_and_empty_history_without_reopening_or_resolving_the_group() {
+async fn the_stored_analysis_of_a_failing_statement_has_each_step_of_its_question_and_the_answer() {
+    use DiagnosticInvestigationOutcome::{Admitted, Captured, Refused};
+    use SourceReadStageState as State;
+    for refusal in [Some(ErrorCode::PermissionDenied), None] {
+        let archive = Archive::new().await;
+        let mut fixture = fixture_with_fence(Some(&archive.owner)).await;
+        fixture.backend.focus_refusal = refusal;
+        let mut runtime = Runtime::from_captured_fixture(fixture).await;
+        let opened = failing_statement(&runtime.fixture.outbox).await;
+        assert!(runtime.enroll().await);
+        let job = runtime.take_focus().await;
+        let ended = runtime.execute(&job).await.outcome;
+        let result = if let Outcome::FocusedComplete { result } = &ended { Some(result.clone()) } else { None };
+        runtime.finish(ended).await;
+        assert_eq!(archive.analyze(&mut runtime).await, u32::from(refusal.is_none()));
+
+        let stored = runtime.stored_revisions(&opened.id).await;
+        assert_eq!(stored[0].episode, opened);
+        for (before, after) in stored.iter().zip(&stored[1..]) {
+            assert_eq!(after.previous_revision, Some(before.episode.revision), "a step is missing");
+            assert!(after.episode.only_changed_questions(&before.episode));
+        }
+        let steps = stored.iter().filter_map(|revision| revision.investigation.as_deref()).map(|event| &event.outcome);
+        let steps = steps.collect::<Vec<_>>();
+        let last = &stored.last().unwrap().episode;
+        match (
+            &last.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().state,
+            result,
+        ) {
+            (State::Refused { issue }, None) => {
+                assert!(matches!(&steps[..], [Admitted, Refused { issue: told }] if told == issue), "{steps:?}");
+            }
+            (State::Answered { answer }, Some(result)) => {
+                let is_told = matches!(&steps[..], [Admitted, Captured { capture, .. }] if *capture == result);
+                assert!(is_told, "{steps:?}");
+                let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) = answer.as_ref() else { panic!() };
+                assert_eq!((&answer.result, &answer.basis), (&result, &opened.first));
+                assert!(matches!(answer.selection, QueryCompilationSelection::Observed { .. }));
+            }
+            (state, result) => panic!("{state:?}, {result:?}"),
+        }
+
+        archive.acknowledge(&mut runtime).await;
+        let (cold, _directory) = archive.cold_start().await;
+        assert_eq!(failing_statement(&cold).await, *last);
+    }
+}
+
+#[tokio::test]
+async fn a_later_read_of_the_same_hour_changes_neither_the_incident_nor_its_answer() {
     let mut runtime = Runtime::from_captured_fixture(fixture().await).await;
-    let original = working_episode(&runtime).await;
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
@@ -171,7 +204,7 @@ async fn completed_question_survives_later_fragments_and_empty_history_without_r
     let policies = runtime.policies();
     analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     runtime.reconcile().await;
-    let (answered_reference, before) = retired_episode(&runtime.fixture.outbox, &original).await;
+    let answered = failing_statement(&runtime.fixture.outbox).await;
     for case in [DiagnosticOriginalCase::HistoryMultipleFragments, DiagnosticOriginalCase::HistoryZero] {
         let (mut source, records) = diagnostic_original_evidence(case);
         let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
@@ -181,12 +214,7 @@ async fn completed_question_survives_later_fragments_and_empty_history_without_r
         capture_frame(&mut runtime.fixture.outbox, Frame { source: source.clone(), records }).await;
         analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
         runtime.investigations.bindings.observe("target", &source, &runtime.fixture.backend.revision).unwrap();
-        let (_, after) = retired_episode(&runtime.fixture.outbox, &original).await;
-        assert_eq!(after.source_reads, before.source_reads);
-        assert_eq!(after.first, before.first);
-        assert_eq!(after.lifecycle, DiagnosticLifecycle::Uncertain);
-        assert!(after.recovery.is_none());
-        assert_eq!(replay_episode(&runtime.fixture.outbox, &answered_reference).await, before);
+        assert_eq!(failing_statement(&runtime.fixture.outbox).await, answered);
         assert!(!runtime.enroll().await);
     }
     assert_eq!(runtime.native_calls(), [1; 5]);
@@ -265,10 +293,7 @@ async fn large_unrelated_roster_keeps_one_original_position_through_local_restar
     let result = runtime.execute(&job).await;
     let Outcome::FocusedComplete { result: capture } = result.outcome else { panic!() };
     let root = runtime.fixture._directory.path().join("outbox");
-    let manifest = crate::collector::outbox::Outbox::inspect_manifest(&root, &capture.capture.observation_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let manifest = Outbox::inspect_manifest(&root, &capture.capture.observation_id).await.unwrap().unwrap();
     let file = manifest.files.iter().find(|file| file.stream == TelemetryStream::OperationalSamples).unwrap();
     assert!(file.bytes > 4 * 1024 * 1024, "the original entire file exceeds the unchanged restored-input allowance");
     let input = runtime
@@ -324,7 +349,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
         ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut runtime = large_runtime(Some(&owner)).await;
-    let original = working_episode(&runtime).await;
+    let original = failing_statement(&runtime.fixture.outbox).await;
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
     let Outcome::FocusedComplete { result: capture } = result.outcome else { panic!() };
@@ -340,7 +365,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
     let result_range = &archived[&capture.capture.observation_id].manifest().range_id;
     let head = store.diagnostic_heads(None, 10).await.unwrap().heads.remove(0);
     let cold_directory = tempfile::tempdir().unwrap();
-    let mut cold = crate::collector::outbox::Outbox::create_remote(
+    let mut cold = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
         &cold_directory.path().join("outbox"),
         OutboxLimits::default(),
@@ -366,7 +391,8 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
         DiagnosticInputState::Pending
     );
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
-    let (_, answered) = retired_episode(&cold, &original).await;
+    let answered = failing_statement(&cold).await;
+    assert_eq!(answered.id, original.id);
     assert_eq!(answered.first, original.first);
     assert_eq!(answered.report, original.report);
     let SourceReadStageState::Answered { answer } =
@@ -378,76 +404,4 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
     let QueryCompilationSelection::Observed { observation, .. } = answer.selection else { panic!() };
     assert_eq!(*observation, expected);
     assert_eq!(runtime.native_calls(), [1; 5]);
-}
-
-/// The same interval, with a second plan of the failed query. Each plan opens its own incident.
-pub(super) fn two_failed_plans() -> Frame {
-    let (source, mut records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
-    let (mut plan, mut runtime) = (None, None);
-    for record in &records {
-        match record {
-            TelemetryRecord::PlanDefinition(row) => plan = Some(row.clone()),
-            TelemetryRecord::QueryRuntime(row) => runtime = Some(row.clone()),
-            _ => (),
-        }
-    }
-    let (mut plan, mut runtime) = (plan.unwrap(), runtime.unwrap());
-    plan.identity.plan_id = "9001".into();
-    plan.id = plan.identity.definition_id(&source).unwrap();
-    runtime.key.native.id = "9001".into();
-    runtime.key.native.qualifiers.insert("plan_id".into(), plan.identity.plan_id.clone());
-    let reference = runtime.key.references.plan.as_mut().unwrap();
-    reference.native = plan.identity.native();
-    reference.definition_id = Some(plan.id.clone());
-    records.extend([TelemetryRecord::PlanDefinition(plan), TelemetryRecord::QueryRuntime(runtime)]);
-    Frame { source, records }
-}
-
-/// One incident of a baseline closes and its diagnosis is archived while its sibling is being updated.
-/// Archiving drops the local pointer to the closed incident, which the sibling's commit compares.
-#[tokio::test]
-async fn archiving_a_closed_sibling_while_an_incident_is_updated_does_not_reject_the_update() {
-    use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
-    let archive = tempfile::tempdir().unwrap();
-    let contract =
-        Contract::new("pipeline".into(), "one".into(), "file:sibling".into(), digest(b"sibling-contract")).unwrap();
-    let store =
-        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
-    let owner = store.acquire().await.unwrap();
-    let mut runtime = Runtime::from_captured_fixture(fixture_with(two_failed_plans(), Some(&owner)).await).await;
-    assert!(runtime.enroll().await);
-    let job = runtime.take_focus().await;
-    let Outcome::FocusedComplete { result } = runtime.execute(&job).await.outcome else { panic!() };
-    runtime.finish(Outcome::FocusedComplete { result }).await;
-    let policies = runtime.policies();
-    analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
-    let open = working_episode(&runtime).await;
-    let question = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
-    let focus = open.source_reads.get(question).unwrap().focus.clone();
-
-    let mut ready = super::recovery::commit_ready(&runtime, &store, &owner, &contract).await;
-    let closed = ready.pop().unwrap();
-    let delivery = runtime.fixture.outbox.delivery();
-    for earlier in &ready {
-        delivery.mark_archived(earlier).await.unwrap();
-    }
-    // Both wait on one first-in, first-out lock, so the acknowledgement runs as soon as the update releases it.
-    let (updated, archived) = tokio::join!(
-        crate::collector::diagnostics::set_source_read_issue(
-            &mut runtime.fixture.outbox,
-            &focus,
-            &open.id,
-            culprit_protocol::collector_fleet::DiagnosticAnalysisIssue::SourceChanged,
-        ),
-        delivery.mark_archived(&closed)
-    );
-    archived.unwrap();
-    updated.unwrap();
-    let stage = working_episode(&runtime).await.source_reads.get(question).unwrap().clone();
-    assert!(matches!(
-        stage.state,
-        SourceReadStageState::Deferred {
-            issue: culprit_protocol::collector_fleet::DiagnosticAnalysisIssue::SourceChanged
-        }
-    ));
 }

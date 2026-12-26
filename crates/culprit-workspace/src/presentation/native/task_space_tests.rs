@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::task_space::task_space_evidence_cases;
 use crate::disclosure_probe::{PASSWORD, SHOWN_CLIENT, stored_client};
+use culprit_check_kit::own_reports::OwnReport;
 use culprit_core::telemetry::*;
 use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
@@ -9,9 +10,14 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     t,
 };
+use culprit_mssql::own_reports::MssqlReport;
 use culprit_mssql::request_work::task_space::TaskRequestState;
 use culprit_mssql_portable::reports::task_space::TaskAllocationActivity;
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
+
+fn task_space(report: &TaskSpaceReport) -> String {
+    MssqlReport::TaskSpace(Box::new(report.clone())).text()
+}
 
 fn observation() -> TaskSpaceObservation {
     let (_, records) = task_space_evidence_cases().remove(0);
@@ -31,7 +37,8 @@ fn observation() -> TaskSpaceObservation {
 
 fn report(rows: &[TaskSpaceObservation], state: SourceState) -> TaskSpaceReport {
     let source = SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_core::source_id::TASK_SPACE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::TASK_SPACE.id)
+            .expect("a valid source identifier"),
         state,
         reason: None,
     };

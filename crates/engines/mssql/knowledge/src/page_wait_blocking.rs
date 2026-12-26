@@ -140,7 +140,6 @@ mod tests {
     use super::*;
     use crate::{
         activity::MssqlActivityPoint,
-        request_work::page_waits::{PageWaitRelation, PageWaitRequestState, RequestPageEvidence},
         test_support::{
             activity::{ActivitySource, frame, idle, receipts, session},
             page_waits::writer,
@@ -166,21 +165,6 @@ mod tests {
         assert!(!owns_task_population(&target(crate::ID), &SourcePartition::Target, scope));
         let missing_generation = SourcePartition::InstanceLocal { member: Some(member), epoch: None };
         assert!(!owns_task_population(&target(crate::ID), &missing_generation, scope));
-    }
-
-    #[test]
-    fn disappearance_requires_the_original_source_and_a_missing_request_at_or_after_the_positive_point() {
-        let last = "2026-01-03T00:00:00Z";
-        let wait = PageWaitRelation::Unqualified;
-        let missing = PageWaitRequestState::Missing;
-        assert!(missing.confirms_disappearance(wait, last, Some(last)));
-        assert!(missing.confirms_disappearance(wait, last, Some("2026-01-03T00:00:01Z")));
-        assert!(!missing.confirms_disappearance(wait, last, Some("2026-01-02T23:59:59Z")));
-        assert!(!missing.confirms_disappearance(wait, last, Some("not a clock")));
-        assert!(!missing.confirms_disappearance(wait, last, None));
-        assert!(!missing.confirms_disappearance(PageWaitRelation::NoLongerObserved, last, Some(last)));
-        assert!(!PageWaitRequestState::Changed.confirms_disappearance(wait, last, Some(last)));
-        assert!(!PageWaitRequestState::Unverified.confirms_disappearance(wait, last, Some(last)));
     }
 
     /// Session 42 waits for a lock of session 55, in a read of both that came from this partition.

@@ -95,7 +95,8 @@ fn matching_request_fields_do_not_replace_an_exact_original_receipt_or_current_n
                     result.focus = None;
                     result.binding = FocusedRequestBinding::Independent;
                 } else {
-                    result.focus.as_mut().unwrap().parent.manifest_sha256 = digest(b"different original capture proof");
+                    result.focus.as_mut().unwrap().parent.manifest_sha256 =
+                        digest(b"different original capture proof").into();
                 }
             }
         }

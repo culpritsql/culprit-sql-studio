@@ -3,9 +3,10 @@ use culprit_model::{
     ComponentVersion, Result, Roster, error_detail::DeliveryProblem, locate_error, plan::digest, valid_digest,
 };
 use serde::{Deserialize, Serialize};
-pub const SYNTHESIS_CONTEXT_POLICY_VERSION: u32 = 3;
+pub const SYNTHESIS_CONTEXT_POLICY_VERSION: u32 = 4;
 pub const MAX_SYNTHESIS_CONTEXT_CAPTURES: usize = 16;
-pub const MAX_SYNTHESIS_RETAINED_HEADS: u32 = 64;
+/// How many kinds of capture later analyses can read for one database, or for one server or cluster.
+pub const MAX_SYNTHESIS_RETAINED_KINDS: usize = 64;
 pub const MAX_SYNTHESIS_RETAINED_VERSIONS: u32 = 2;
 pub const MAX_SYNTHESIS_PLAN_BYTES: usize = 64 * 1024;
 pub const SYNTHESIS_BACKFILL_PAGE: u32 = 32;

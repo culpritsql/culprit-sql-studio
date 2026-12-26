@@ -1,6 +1,6 @@
 //! Coverage, presentation limits, and labels for original replication evidence.
 use culprit_check_kit::replication::Details;
-use culprit_model::coverage::{SourceOutcome, SourceState, StateSourceCoverage};
+use culprit_model::coverage::{SourceOutcome, SourceState, StateSourceCoverage, read_outcome};
 use culprit_model::replication::{
     NativeReplicationSample, ReplicationCondition, ReplicationEntry, ReplicationReference,
 };
@@ -161,16 +161,17 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Re
     let readable = matches!(source.state, SourceState::Collected | SourceState::Partial | SourceState::Empty);
     let incomplete = readable && (!read_complete || rows != source.records as usize);
     let reason = if incomplete {
-        Some(culprit_model::message!("view.replication.limit.read"))
+        culprit_model::message!("view.replication.limit.read")
     } else if source.error_code.is_some() {
-        Some(culprit_model::message!("view.replication.source_error"))
+        culprit_model::message!("view.replication.source_error")
     } else {
-        None
+        // A limit that left out rows is no error. The source itself says what it lacks.
+        return read_outcome(source, rows, read_complete);
     };
     Ok(SourceOutcome {
         source: source.source_id()?,
         state: if incomplete { SourceState::Partial } else { source.state },
-        reason: reason.map(culprit_model::LocalizedText::new),
+        reason: Some(culprit_model::LocalizedText::new(reason)),
     })
 }
 

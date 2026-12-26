@@ -11,8 +11,11 @@ pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::
     culprit_protocol::confirm_shutdown(reader.close().await, result)
 }
 
+pub mod replica_script;
+
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
+    pub use super::replica_script as replication;
     #[cfg(debug_assertions)]
     pub use crate::activity::page_targets::script_support as page_targets;
     pub use crate::telemetry::compilation_script as compilation;
@@ -20,10 +23,18 @@ pub mod scripted {
     pub use culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture as full_text;
     pub use culprit_mssql_knowledge::catalog::reads::table_memory::fixture as table_memory;
     pub use culprit_mssql_knowledge::columnstore_rowgroups::fixture as columnstore;
+    pub use culprit_mssql_knowledge::query_store::reads::fixture::{
+        closing_hour::ClosingHour,
+        history as query_history,
+        recorded_hours::{self, RecordedHours},
+    };
     use culprit_mssql_knowledge::row::NativeRow;
     pub use culprit_mssql_knowledge::row::replace;
     pub fn pool_member() -> NativeRow {
         crate::resources::pool::test_support::identity_row()
+    }
+    pub fn pool_process_start() -> NativeRow {
+        culprit_mssql_knowledge::resources::reads::history::pool::fixture::process_start(true)
     }
     pub fn pool_pressure(at: &str) -> NativeRow {
         crate::resources::pool::test_support::pressure(at)
@@ -106,6 +117,7 @@ pub use crate::activity::page_targets::native_tests::ag_redo_blocking::{
     save_ag_redo_blocking_receipt,
 };
 
+pub use crate::activity::page_targets::native_tests::late_text::{LATE_TEXT_HEAD, LateTextFixture, run_late_text_case};
 pub use crate::activity::page_targets::native_tests::output_retention::{
     OUTPUT_APPLICATION, OUTPUT_STREAM_ROWS, OUTPUT_WAITER_APPLICATION, OutputRetentionFixture,
     run_output_retention_case, save_output_retention_receipt,
@@ -137,7 +149,7 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
 
 pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode, parsed_tls_verification};
 pub use crate::deadlocks::system_health::owned_fixture::{
-    Fixture as SystemHealthFixture, run as run_system_health_fixture,
+    EventFile, Fixture as SystemHealthFixture, run as run_system_health_fixture,
 };
 pub use crate::indexes::{RowgroupFixture, with_rowgroup_fixture};
 pub use crate::jobs::native_tests::cdc::{Fixture as CdcFixture, PRIVATE_PAYLOAD};
@@ -154,7 +166,7 @@ pub use crate::telemetry::{
 };
 pub use crate::test_support::AgentJob;
 
-pub use crate::test_support::owned_case::{finish_case, require_active, until_cancelled};
+pub use crate::test_support::owned_case::{finish_case, require_active, unexpected, until_cancelled};
 pub use crate::test_support::query_store_probes::seed_closed_interval;
 #[cfg(debug_assertions)]
 pub use crate::test_support::suspect_pages_scan;

@@ -1,17 +1,22 @@
 //! Durable capture envelopes. Native admission and record reconstruction belong to the capture domain.
 use crate::{CollectionStop, TelemetrySemantics, TelemetryStream, valid_key};
 use culprit_model::{
-    ActivityKey, CaptureIdentity, Error, ErrorCode, NativeIdentity, Result, TelemetryInterval, parse_utc_instant,
-    valid_digest,
+    ActivityKey, CaptureIdentity, Error, ErrorCode, NativeIdentity, OriginalDigest, Result, TelemetryInterval,
+    parse_utc_instant, valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub(crate) mod canonical;
 pub use canonical::{DiagnosticOriginalRow, DiagnosticOriginals};
+mod look;
+pub use look::Look;
 pub(super) mod original_receipts;
 mod response;
+mod saved_manifest;
+mod withheld;
 pub use response::{RequiredRows, ResponseRows};
+pub use saved_manifest::SavedInvestigation;
 
 pub const EXPORT_FORMAT_VERSION: u32 = 97;
 pub const REPRESENTATION_VERSION: u32 = 8;
@@ -36,10 +41,10 @@ pub struct CollectedFile {
     pub rows: u32,
     pub bytes: u32,
     pub pages: u32,
-    pub sha256: Option<String>,
+    pub sha256: Option<OriginalDigest>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(TS, Clone, Debug)]
 pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> {
     pub format_version: u32,
     pub capture: CaptureIdentity,
@@ -47,7 +52,6 @@ pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> 
     pub finished_at: Option<String>,
     pub request: Request,
     /// Admitted owner provenance, written before credentials or native source description are requested.
-    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub investigation: Option<Investigation>,
     pub description: Option<Description>,
@@ -56,6 +60,9 @@ pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> 
     pub status: CollectionStatus,
     pub source_queries: u32,
     pub read_metrics: Option<ReadMetrics>,
+    /// Where a read that ended early was. None in a complete capture.
+    #[ts(optional)]
+    pub stopped_read: Option<culprit_model::error::StoppedRead>,
     pub directory_synced: bool,
     pub files: Vec<CollectedFile>,
     pub references: ReferenceCoverage,
@@ -409,22 +416,43 @@ pub fn batch_id(observation_id: &str, stream: TelemetryStream) -> Result<String>
 pub struct DiagnosticCaptureRef {
     pub capture: CaptureIdentity,
     /// Original local CollectionManifest digest, attested by the recovery manifest when archived.
-    pub manifest_sha256: String,
+    pub manifest_sha256: OriginalDigest,
     pub source_scope_id: String,
-}
-fn valid_capture_receipt(capture: &CaptureIdentity, manifest_sha256: &str, source_scope_id: &str) -> bool {
-    capture.is_valid() && valid_digest(manifest_sha256) && valid_digest(source_scope_id)
 }
 
 impl DiagnosticCaptureRef {
     pub fn is_valid(&self) -> bool {
-        valid_capture_receipt(&self.capture, &self.manifest_sha256, &self.source_scope_id)
+        self.manifest_sha256.is_valid() && self.has_its_names()
+    }
+    /// What names the capture, without its digest.
+    fn has_its_names(&self) -> bool {
+        self.capture.is_valid() && valid_digest(&self.source_scope_id)
     }
     pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
+        if !self.can_be_opened() {
             return Err(culprit_model::locate_error!(invalid()));
         }
         capture_digest(&(&self.capture, &self.manifest_sha256, &self.source_scope_id))
+    }
+}
+
+/// Where the row of a reference can be found again.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, Hash, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model)]
+pub enum EvidenceOrigin {
+    /// In a capture that the collector keeps in its queue and in the archive.
+    #[default]
+    Capture,
+    /// In a saved scan. The observation has the scan's ID, and the row its number there.
+    Scan,
+    /// Only in what is on the screen, until somebody saves it.
+    LiveView,
+}
+
+impl EvidenceOrigin {
+    fn is_capture(&self) -> bool {
+        *self == Self::Capture
     }
 }
 
@@ -433,23 +461,42 @@ impl DiagnosticCaptureRef {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct DiagnosticEvidenceRef {
+    /// Without it, the row is in a capture.
+    #[serde(default, skip_serializing_if = "EvidenceOrigin::is_capture")]
+    #[ts(as = "Option<EvidenceOrigin>", optional)]
+    pub origin: EvidenceOrigin,
     pub capture: CaptureIdentity,
-    pub manifest_sha256: String,
+    /// Empty for a scan and for a live view, like the digest of the row. Their rows still have the values of a statement,
+    /// and with a digest somebody could try values until one fits.
+    #[serde(default, skip_serializing_if = "OriginalDigest::is_empty")]
+    #[ts(as = "Option<String>", optional)]
+    pub manifest_sha256: OriginalDigest,
     pub source_scope_id: String,
     pub stream: TelemetryStream,
     pub native_key: NativeRecordIdentity,
     pub batch_id: String,
     pub record_id: String,
-    pub payload_sha256: String,
+    #[serde(default, skip_serializing_if = "OriginalDigest::is_empty")]
+    #[ts(as = "Option<String>", optional)]
+    pub payload_sha256: OriginalDigest,
     pub representation_version: u32,
     pub row_ordinal: u32,
 }
 impl DiagnosticEvidenceRef {
     /// Compare the full identity without allocating a fresh copy for each candidate capture.
     pub fn belongs_to(&self, capture: &DiagnosticCaptureRef) -> bool {
-        self.capture == capture.capture
+        self.origin.is_capture()
+            && self.capture == capture.capture
             && self.manifest_sha256 == capture.manifest_sha256
             && self.source_scope_id == capture.source_scope_id
+    }
+
+    /// Both rows come out of the same read, whether a capture has it, a saved scan or only a view.
+    pub fn is_of_the_read_of(&self, other: &Self) -> bool {
+        self.origin == other.origin
+            && self.capture == other.capture
+            && self.manifest_sha256 == other.manifest_sha256
+            && self.source_scope_id == other.source_scope_id
     }
 
     /// Check the declared stream and native identity agree on the kind of original observation.
@@ -465,17 +512,33 @@ impl DiagnosticEvidenceRef {
         }
     }
     pub fn is_valid(&self) -> bool {
-        valid_capture_receipt(&self.capture, &self.manifest_sha256, &self.source_scope_id)
+        let digests = [&self.manifest_sha256, &self.payload_sha256];
+        let has_its_digests = match self.origin {
+            EvidenceOrigin::Capture => digests.into_iter().all(OriginalDigest::is_valid),
+            EvidenceOrigin::Scan | EvidenceOrigin::LiveView => digests.into_iter().all(OriginalDigest::is_empty),
+        };
+        has_its_digests && self.has_its_names()
+    }
+    /// What names the row, without its digests.
+    fn has_its_names(&self) -> bool {
+        let is_from_its_origin = match self.origin {
+            EvidenceOrigin::Capture => self.capture.is_valid(),
+            // Only the collector numbers what it keeps, and masks a row before it makes a digest of it.
+            EvidenceOrigin::Scan | EvidenceOrigin::LiveView => {
+                valid_key(&self.capture.observation_id) && self.capture.revision.is_none()
+            }
+        };
+        is_from_its_origin
+            && valid_digest(&self.source_scope_id)
             && valid_digest(&self.batch_id)
             && batch_id(&self.capture.observation_id, self.stream).is_ok_and(|expected| expected == self.batch_id)
             && valid_digest(&self.record_id)
-            && valid_digest(&self.payload_sha256)
             && self.representation_version == REPRESENTATION_VERSION
             && self.native_key.stream() == self.stream
             && self.native_key.is_valid()
     }
     pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
+        if !self.can_be_opened() {
             return Err(culprit_model::locate_error!(invalid()));
         }
         capture_digest(self)

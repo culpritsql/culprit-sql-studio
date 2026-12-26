@@ -3,6 +3,7 @@ use super::CaptureStop;
 use crate::collection_files::CaptureFiles;
 use culprit_model::CaptureIdentity;
 use culprit_model::Result;
+use culprit_model::error::StoppedRead;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 use culprit_protocol::{
@@ -31,7 +32,7 @@ impl<D: CaptureReadDomain> ObservationWriter<D> {
         binding: Option<crate::capture_binding::SavedBindingSeal>,
     ) -> Result<Self> {
         let language = culprit_model::i18n::LanguageContext::current();
-        let files = tokio::task::spawn_blocking(move || {
+        let files = culprit_admission::disk::run(move || {
             language.run(|| CaptureFiles::create_in(admission, &directory, request, capture, investigation, binding))
         })
         .await
@@ -45,7 +46,7 @@ impl<D: CaptureReadDomain> ObservationWriter<D> {
         // Take ownership before dispatch. Cancelling the caller cannot reorder a pending write after finalization.
         let mut files = self.files.clone().lock_owned().await;
         let language = culprit_model::i18n::LanguageContext::current();
-        tokio::task::spawn_blocking(move || {
+        culprit_admission::disk::run(move || {
             language.run(move || {
                 operation(files.as_mut().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?)
             })
@@ -58,17 +59,21 @@ impl<D: CaptureReadDomain> ObservationWriter<D> {
         queries: u32,
         metrics: Option<D::ReadMetrics>,
         stop: Option<CaptureStop>,
+        stopped: Option<StoppedRead>,
     ) -> Result<CaptureArtifact<CaptureFileManifest<D>>> {
         let mut files = self.files.clone().lock_owned().await;
         let language = culprit_model::i18n::LanguageContext::current();
-        tokio::task::spawn_blocking(move || {
+        culprit_admission::disk::run(move || {
             language.run(move || {
                 let mut files = files.take().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?;
                 files.manifest.read_metrics = metrics;
+                files.manifest.stopped_read = stopped;
                 if let Some(stop) = stop {
                     files.invalidate(stop.reason, stop.diagnostic());
                 }
-                files.finish_diagnosed(queries)
+                let finished = files.finish_diagnosed(queries);
+                culprit_admission::disk::written();
+                finished
             })
         })
         .await

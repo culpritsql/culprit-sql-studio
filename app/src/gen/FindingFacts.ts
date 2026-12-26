@@ -4,6 +4,7 @@ import type { CatalogObjectRef } from "./CatalogObjectRef";
 import type { CleanupHorizon } from "./CleanupHorizon";
 import type { DashboardSignalSlot } from "./DashboardSignalSlot";
 import type { DeadlockGroup } from "./DeadlockGroup";
+import type { DerivedCase } from "./DerivedCase";
 import type { ElapsedTimeExplanation } from "./ElapsedTimeExplanation";
 import type { FileReference } from "./FileReference";
 import type { FindingBloat } from "./FindingBloat";
@@ -16,10 +17,13 @@ import type { FindingPlanChange } from "./FindingPlanChange";
 import type { FindingPlanRecommendation } from "./FindingPlanRecommendation";
 import type { FindingRole } from "./FindingRole";
 import type { FindingRuntimeVariation } from "./FindingRuntimeVariation";
+import type { FindingStatement } from "./FindingStatement";
 import type { FixActionKind } from "./FixActionKind";
 import type { IndexAdviceRole } from "./IndexAdviceRole";
 import type { NothingToCheck } from "./NothingToCheck";
+import type { Outlook } from "./Outlook";
 import type { PlanBaseline } from "./PlanBaseline";
+import type { SampledHour } from "./SampledHour";
 import type { StatementEvidence } from "./StatementEvidence";
 import type { StatementGrantReference } from "./StatementGrantReference";
 import type { WorkloadDependency } from "./WorkloadDependency";
@@ -29,6 +33,10 @@ export type FindingFacts = {
  * An exact original cached grant entry, independent of workload query references or current ownership.
  */
 statement_grant?: StatementGrantReference, 
+/**
+ * Who or what is responsible, in a scan. A finding of the collector has it beside itself.
+ */
+case?: DerivedCase, 
 /**
  * Advice intent selected with the evidence, independent of translated prose or SQL comments.
  */
@@ -52,7 +60,19 @@ catalog_refs?: Array<CatalogObjectRef>, histogram_columns: Array<string>, index_
 /**
  * The graph group selected by the check, independent of public ID spelling and display names.
  */
-deadlock_group?: DeadlockGroup, lock_wait: FindingLockWait | null, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
+deadlock_group?: DeadlockGroup, lock_wait: FindingLockWait | null, 
+/**
+ * The whole statement that the finding is about, as its source recorded it.
+ */
+recorded_statement?: FindingStatement, 
+/**
+ * The hour that the finding is about, if only samples say how long the statement was active.
+ */
+sampled_hour?: SampledHour, 
+/**
+ * Set only when the finding is an early warning.
+ */
+outlook?: Outlook, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
 /**
  * Recorded performance variation selects an investigation; it does not establish parameter sensitivity.
  */

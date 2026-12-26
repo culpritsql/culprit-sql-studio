@@ -40,6 +40,8 @@ impl Original {
             source: "original-query-history".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 interval: TelemetryInterval {
                     native_id: "1".into(),
@@ -81,6 +83,7 @@ impl Original {
                 executions: culprit_model::Counter::new(9_007_199_254_740_993),
                 metrics: vec![],
                 page_server_reads: None,
+                is_forced: None,
                 first_execution_at: Some("2020-01-01T00:01:00.123456789Z".into()),
                 last_execution_at: None,
             }),
@@ -137,7 +140,7 @@ fn resolved_originals_require_the_existing_strict_reference_and_never_fall_back(
         position: CapturedPosition {
             stream: TelemetryStream::QueryRuntime,
             row_ordinal: 0,
-            payload_sha256: original.row.payload_sha256().unwrap(),
+            payload_sha256: original.row.payload_sha256().unwrap().into(),
         },
     };
     assert!(informational.validate_canonical_record(&original.parent, &original.source, &original.row.record).is_err());
@@ -162,7 +165,7 @@ fn original_bytes_namespace_and_capture_are_not_repaired_or_substituted() {
             }
             2 => source.source = "foreign-source".into(),
             3 => parent.capture.observation_id = "another-capture".into(),
-            4 => parent.source_sha256 = digest(b"another-description"),
+            4 => parent.source_sha256 = digest(b"another-description").into(),
             5 => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
                 database.incarnation = Some("another-incarnation".into());
@@ -239,7 +242,7 @@ fn unresolved_waits_keep_their_original_unit_and_position_too() {
             },
             category: "Lock".into(),
             unit: RuntimeMetricUnit::Milliseconds,
-            total: MeasurementValue::count(9_007_199_254_740_993),
+            total: Some(MeasurementValue::count(9_007_199_254_740_993)),
             average: None,
             minimum: None,
             maximum: None,

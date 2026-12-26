@@ -1,19 +1,20 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::{
-    Arc, ArchiveDomain, Assembly, CancellationToken, DeliveryProblem, DiagnosticCaptureRef, EvidenceCapture,
-    EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService,
-    EvidenceSession, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES,
-    MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow,
-    Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowOriginal, WindowReport,
-    WindowWorkload, capacity, invalid, named,
+    Arc, ArchiveDomain, Assembly, CancellationToken, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata,
+    EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService, EvidenceSession, IncidentRequest,
+    MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor,
+    PublishedResourceRequest, PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery,
+    WarehouseWindowView, WindowOriginal, WindowReport, WindowWorkload, capacity, invalid, named,
 };
-use crate::replay::resources::SelectedPublications;
-use culprit_evidence::analytical::evidence::PublishedResourceClock;
-use culprit_evidence::original_projection::references::from_capture as reference;
+use crate::replay::{resources::SelectedPublications, session::metadata_reference};
+use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceClock, PublishedResourceContent};
+use culprit_evidence::analytical::ranked_answers::{CountedCase, of_the_window};
+use culprit_evidence::{original_projection::references::from_capture as reference, reader_contract};
 use culprit_model::serialization::JsonSizeError;
 use culprit_protocol::{WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS};
 mod published;
 mod selection;
+use published::ReadPage;
 
 impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn window(
@@ -73,17 +74,10 @@ pub(in crate::replay) async fn resolve_named<D: ArchiveDomain>(
     session: &mut EvidenceSession<'_, D>,
     request: &NamedWindowQuery<'_>,
 ) -> Result<WarehouseWindowQuery> {
-    let mut selection = PublishedResourceRequest {
-        as_of: request.as_of.into(),
-        window: None,
-        after: None,
-        page_rows: MAX_PUBLISHED_RESOURCE_PAGE_ROWS,
-    };
-    selection.validate()?;
-    if !request.window.is_valid() {
+    if !request.window.is_valid() || culprit_model::parse_utc_instant(request.as_of).is_err() {
         return Err(DeliveryProblem::InvalidContract.error());
     }
-    let resource = named::resolve(session, request.resource_name, &mut selection).await?;
+    let resource = named::resolve(session, request.resource_name, request.as_of).await?;
     let query = WarehouseWindowQuery {
         resource,
         window: request.window.clone(),
@@ -110,6 +104,11 @@ pub(in crate::replay) struct SelectedWindow<'a, D: ArchiveDomain> {
     incident_request: IncidentRequest,
     discovery_complete: bool,
     next: Option<PublishedResourceCursor>,
+    /// The cases of the whole window as the warehouse counts them, if the view lists them.
+    counted: Option<CountedWindow>,
+    /// Those that this page answers, and how many the pages before it have.
+    cases: Vec<CountedCase>,
+    cases_before: u32,
     originals: Vec<WindowOriginal<D::Collection>>,
     superseded: Vec<culprit_protocol::CollectedWindowSupersession>,
     published: Vec<D::Publication>,
@@ -128,10 +127,30 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     assembly.capture_limit = MAX_COLLECTED_WINDOW_INPUTS;
     assembly.session.validate_resource_selector(&request.resource).await?;
     let mut gaps = Vec::new();
-    let (discovery_complete, next) = selection::discover(&mut assembly, request, &mut gaps).await?;
-    let superseded = selection::select_history_revisions(&mut assembly, request)?;
-    let originals = selection::read_originals(&mut assembly, request, &mut gaps).await?;
-    let published = published::read(&mut assembly, request, &mut gaps).await?;
+    let workload = match request.view {
+        WarehouseWindowView::PublishedAnswers | WarehouseWindowView::EarlyWarnings => None,
+        WarehouseWindowView::CompatibleWorkload => Some(PublishedResourceContent::All),
+        WarehouseWindowView::QueryHistory => Some(PublishedResourceContent::QueryHistory),
+    };
+    let (mut superseded, mut counted, mut cases, mut cases_before) = (Vec::new(), None, Vec::new(), 0);
+    let page = if let Some(content) = workload {
+        let complete = selection::discover(&mut assembly, request, content, &mut gaps).await?;
+        superseded = selection::select_history_revisions(&mut assembly, request)?;
+        let originals = selection::read_originals(&mut assembly, request, &mut gaps).await?;
+        let published = published::read_all(&mut assembly, request, &mut gaps).await?;
+        ReadPage { published, originals, included: 0, next: None, complete }
+    } else {
+        let listing = match request.view {
+            WarehouseWindowView::EarlyWarnings => selection::warnings(&mut assembly, request, &mut gaps).await?,
+            _ => selection::answers(&mut assembly, request, &mut gaps).await?,
+        };
+        let page = published::read_page(&mut assembly, request, &listing, &mut gaps).await?;
+        counted = listing.counted;
+        cases_before = listing.analyses.first().map_or(0, |first| first.cases_before);
+        cases = listing.analyses.into_iter().take(page.included).flat_map(|listed| listed.cases).collect();
+        page
+    };
+    let ReadPage { published, originals, next, complete, .. } = page;
     let incident_request = IncidentRequest {
         database: request.resource.database.clone(),
         from: request.window.from.clone(),
@@ -142,18 +161,23 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     let episodes = assembly.revisions.keys().map(|(controller, episode, _)| (episode.clone(), *controller)).collect();
     assembly.complete_episodes(&incident_request, episodes).await?;
     let relationships = assembly.authenticate_ancestry().await?;
-    if assembly.revisions.len() > MAX_INCIDENT_HISTORY_REVISIONS {
+    // A part of the originals isn't the workload of the window.
+    if assembly.revisions.len() > MAX_INCIDENT_HISTORY_REVISIONS || assembly.is_limited && workload.is_some() {
         return Err(capacity());
     }
     assembly.render_incidents()?;
-    check_size(&(&originals, &published, assembly.incidents.values().collect::<Vec<_>>(), &relationships, &gaps))?;
+    let incidents = (assembly.incidents.values().collect::<Vec<_>>(), &assembly.interpretations);
+    check_size(&(&originals, &published, incidents, &relationships, &gaps))?;
     assembly.session.check()?;
     Ok(SelectedWindow {
         assembly,
         request: request.clone(),
         incident_request,
-        discovery_complete,
+        discovery_complete: complete && next.is_none(),
         next,
+        counted,
+        cases,
+        cases_before,
         originals,
         superseded,
         published,
@@ -198,31 +222,26 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
                 let window = self.request.window.clone();
                 let roster = service.roster.clone();
                 let pipeline = service.pipeline.clone();
-                let (analysis, telemetry) = self
+                let (analysis, telemetry, unexplained) = self
                     .assembly
                     .session
                     .analyze(move |fence| {
                         let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
                         let analysis =
                             D::workload(&captures, &window, self.superseded, &pipeline, &roster, &|| fence.check())?;
+                        let mut unexplained = Vec::new();
                         let telemetry = if include_telemetry {
-                            D::telemetry(&captures, operational, &roster, &|| fence.check())?
+                            D::telemetry(&captures, operational, &roster, &mut unexplained, &|| fence.check())?
                         } else {
                             None
                         };
-                        Ok((analysis, telemetry))
+                        Ok((analysis, telemetry, unexplained))
                     })
                     .await?;
+                self.gaps.extend(unexplained);
                 (WindowWorkload::Evaluated { analysis: Box::new(analysis) }, telemetry)
             }
-            WarehouseWindowView::PublishedAnswers => {
-                // The first page speaks for the whole window. The others belong to the same answer.
-                if self.request.after.is_none() {
-                    let intervals = self.assembly.session.unanalyzed_intervals(&self.request).await?;
-                    if intervals > 0 {
-                        self.gaps.push(WarehouseWindowGap::UnanalyzedIntervals { intervals });
-                    }
-                }
+            WarehouseWindowView::PublishedAnswers | WarehouseWindowView::EarlyWarnings => {
                 culprit_evidence::original_projection::admit_captures_in(
                     captures.iter().map(Arc::as_ref),
                     service.roster(),
@@ -232,6 +251,19 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
         };
         published::place(&self.assembly, &mut self.published, &mut self.gaps, &self.request.window)?;
         let incidents = self.assembly.report(&self.incident_request, self.relationships)?;
+        let window = &self.request.window;
+        let mut answers = reader_contract::archive::answers(incidents.incidents.iter(), &self.published, window)?;
+        if let Some(counted) = self.counted {
+            answers = of_the_window(answers, counted.cases, &self.cases);
+            let told = self.cases_before.saturating_add(u32::try_from(answers.worst.len()).unwrap_or(u32::MAX));
+            match counted.cases.checked_sub(told).filter(|cases| *cases > 0) {
+                Some(cases) => self.gaps.push(WarehouseWindowGap::MoreCases { cases }),
+                None if self.next.is_some() => self.gaps.push(WarehouseWindowGap::MorePublishedAnalyses),
+                None => {}
+            }
+        } else if self.next.is_some() {
+            self.gaps.push(WarehouseWindowGap::MorePublishedAnalyses);
+        }
         let mut report = WarehouseWindowReport {
             request: self.request,
             discovery_complete: self.discovery_complete,
@@ -240,6 +272,7 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
             workload,
             incidents,
             incident_limitations: vec![],
+            answers,
             published: self.published,
             gaps: self.gaps,
             archive_work: self.assembly.session.completed_metrics().clone(),
@@ -263,14 +296,6 @@ fn check_size(value: &impl serde::Serialize) -> Result<()> {
         JsonSizeError::Serialization => invalid(),
     })?;
     Ok(())
-}
-
-fn metadata_reference<D: ArchiveDomain>(metadata: &EvidenceCaptureMetadata<D>) -> Result<DiagnosticCaptureRef> {
-    Ok(DiagnosticCaptureRef {
-        capture: metadata.capture().clone(),
-        manifest_sha256: metadata.capture_manifest_sha256().into(),
-        source_scope_id: D::captured_range(metadata.source())?.scope_id,
-    })
 }
 
 fn families<D: ArchiveDomain>(source: &D::Source) -> Vec<EvidenceFamily> {

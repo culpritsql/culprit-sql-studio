@@ -1,5 +1,5 @@
 //! PostgreSQL session ownership, plan capabilities and native plan decoding.
-use culprit_pgwire_host::{PlanPolicy, WirePolicy};
+use culprit_pgwire_host::{LostReadPolicy, PlanPolicy, WirePolicy};
 
 #[cfg(test)]
 mod dispatch;
@@ -98,7 +98,7 @@ use culprit_protocol::connection::ConnectionSpec;
 
 use culprit_postgres_knowledge::{
     family::{
-        hypopg,
+        hypopg, lost_read,
         session::{self, planner},
     },
     probe,
@@ -106,7 +106,9 @@ use culprit_postgres_knowledge::{
 pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: None,
+    own_setting: None,
     entra_host_refusal,
+    database_access: culprit_postgres_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {
         elevated: |reader| Box::pin(session::elevated(reader)),
         foreign_code: |reader| Box::pin(crate::trust::foreign_code(reader)),
@@ -122,6 +124,11 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
         },
         generic: probe::generic_plan,
         withheld: crate::trust::withheld,
+    },
+    lost_read: LostReadPolicy {
+        identify: || [lost_read::identify(Some(probe::SAME_SERVER)), lost_read::identify(None)],
+        session: lost_read::session,
+        ask: |reader, sessions| Box::pin(lost_read::ask(reader, sessions, probe::SAME_SERVER)),
     },
 };
 

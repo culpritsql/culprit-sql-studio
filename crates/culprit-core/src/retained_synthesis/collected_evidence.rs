@@ -2,23 +2,45 @@
 
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*};
+use crate::{
+    SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, telemetry::CollectionDescription,
+};
+use culprit_check_kit::{Contributions, captured::Captured};
+use culprit_checks::{ledger, query_ranking::rank_statements};
 use culprit_evidence::original_projection::analysis::{
     AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES, apply_executable_fix_policy, report_limitations,
 };
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
-use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
+use culprit_evidence::original_projection::window::{
+    history::index::{HistoryInput, QueryHistory},
+    scope::QuerySource,
+};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
-use culprit_model::{Environment, analysis_provenance::AnalysisOrigin, locate_error};
+use culprit_model::{
+    Environment, LocalizedText, SourceId, UtcInstant,
+    analysis_provenance::AnalysisOrigin,
+    coverage::sources,
+    ledger::EarlierPages,
+    locate_error,
+    workload::{
+        family::RecordedInterval,
+        share::{RankedStatements, RecognizedStatements},
+    },
+};
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
-use culprit_protocol::derived_diagnosis::DerivedFindingScope;
+use culprit_protocol::{
+    AnalyzedHour, CollectionTarget, RecordedHour, derived_diagnosis::DerivedFindingScope,
+    synthesis_catalog::coverage::canonical_sources,
+};
 
 pub mod catalog_findings;
 pub mod catalogs;
+pub(super) mod crowds;
 mod history;
-pub(crate) mod mssql;
+mod index_reads;
 pub mod native_operations;
 mod operational;
+pub(crate) mod own;
 pub mod settings;
 pub mod statement_counters;
 pub use catalog_findings::RetainedCatalogAnalysis;
@@ -28,6 +50,7 @@ pub use catalog_findings::analyze_catalog_originals_in;
 pub use operational::analyze_operational_original_in;
 pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, supports_operational};
+pub use own::{captures_of, every_engine, is_shared, needs_statements, server_of, supplied};
 pub use settings::RetainedSettingsAnalysis;
 #[cfg(test)]
 mod tests;
@@ -68,6 +91,7 @@ pub fn analyze_with_limit_in(
             pipeline,
             origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
             catalogs: &catalogs::CatalogContext::default(),
+            earlier: None,
         },
         roster,
         |_| Ok(()),
@@ -102,6 +126,7 @@ pub fn analyze_original_for_findings(
         analysis_key,
         pipeline,
         catalogs,
+        None,
         roster,
         |checked| inspect(checked.report),
     )?)
@@ -114,6 +139,7 @@ pub(super) struct CheckedPopulation<'a> {
     pub population: &'a CollectedQueryPopulation,
     pub query_inputs: &'a [CollectedQueryInput],
     pub limitations: &'a [CollectedAnalysisLimitation],
+    pub hour: Option<&'a AnalyzedHour>,
 }
 
 pub(super) fn analyze_history<'policy>(
@@ -121,11 +147,12 @@ pub(super) fn analyze_history<'policy>(
     analysis_key: &'policy str,
     pipeline: &'policy dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &'policy catalogs::CatalogContext,
+    earlier: Option<&'policy EarlierPages>,
     roster: &Roster,
     inspect: impl FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<impl Iterator<Item = Result<CollectedQueryAnalysisResult>>> {
     let policy: AnalysisPolicy<'policy> =
-        AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs };
+        AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs, earlier };
     analyze_populations(history, policy, roster, inspect)
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
@@ -136,7 +163,10 @@ pub fn settings_snapshot_in(
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
 ) -> Result<Snapshot> {
-    let database = original.source().target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
+    let target = &original.source().target;
+    if target.database().is_none() {
+        return Err(locate_error!(invalid()));
+    }
     let analysis_key = original.original().key()?;
     let catalogs = catalogs::CatalogContext::default();
     let policy = AnalysisPolicy {
@@ -144,9 +174,10 @@ pub fn settings_snapshot_in(
         pipeline,
         origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
+        earlier: None,
     };
-    let engine = RetainedAccess::resolve(roster, database.engine.clone())?;
-    let mut snapshot = snapshot(original, database, None, false, &policy, engine)?;
+    let engine = RetainedAccess::resolve(roster, target.engine())?;
+    let mut snapshot = snapshot(original, target, None, None, &policy, engine)?;
     snapshot.taken_at = taken_at.into();
     snapshot.settings = settings;
     Ok(snapshot)
@@ -159,39 +190,75 @@ fn analyze_populations(
 ) -> Result<impl Iterator<Item = Result<CollectedQueryAnalysisResult>>> {
     let capture = history.original();
     policy.catalogs.require_primary(capture)?;
+    let source = history.source();
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let parse = RetainedAccess::plan_parser(roster);
+    let rank = ranking(policy.pipeline, engine);
     Ok(history
-        .prepare(engine.owner(), move |text| parse(engine.owner(), text))?
-        .map(move |prepared| finish_population(capture, history.database(), prepared?, &policy, engine, &mut inspect)))
+        .prepare(engine.owner(), move |text| parse(engine.owner(), text), rank)?
+        .map(move |prepared| finish_population(capture, source, prepared?, &policy, engine, &mut inspect)))
+}
+
+/// The rule that finds the statements behind the work of one interval. `None` if the engine can't say which queries are one
+/// statement.
+pub(in crate::retained_synthesis) fn ranking(
+    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    engine: RetainedAccess<'_>,
+) -> impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements> + use<> {
+    let statements = pipeline.recorded_statements(engine.owner());
+    move |interval| Some(rank_statements(statements?, interval))
 }
 
 type PreparedPopulation = culprit_evidence::original_projection::window::PreparedPopulation<Workload>;
 
 fn finish_population(
     capture: &NativeProjection<'_>,
-    database: &culprit_model::identity::DatabaseIdentity,
+    source: QuerySource<'_>,
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
     inspect: &mut dyn FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<CollectedQueryAnalysisResult> {
-    let PreparedPopulation { population, totals, query_inputs, workload, partial, limitations: observations } =
-        prepared;
+    let without_rows = prepared.workload.is_none() && !prepared.nothing_ran(source.history.recording);
+    let PreparedPopulation {
+        population,
+        totals,
+        query_inputs,
+        mut workload,
+        mut ranked,
+        partial,
+        limitations: observations,
+    } = prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
-    let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
+    let ranked = ranked_of(workload.as_mut(), ranked.as_mut());
+    let mut hour = hour_of(capture, &population, ranked, policy.earlier)?;
+    let mut plans_of_day = None;
+    if let (Some(hour), Some(work)) = (&mut hour, &workload) {
+        let ids = source.lasting_ids(&population, &query_inputs)?;
+        ledger::keep_plans(&mut hour.page, &work.queries, &ids);
+        let of_day = |earlier| ledger::plans_of_day(&hour.page, earlier, &work.queries, &ids);
+        plans_of_day = policy.earlier.map(of_day);
+    }
+    let gap = RetainedCoverage::gap(partial, None);
+    let mut snapshot = snapshot(capture, &capture.source().target, workload, gap, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(
         &DerivedFindingScope::QueryHistory { population: population.clone() },
         policy.catalogs.settings_complete(),
     );
     limitations.extend(observations);
-    let report = finish_retained_report(engine.run(policy.pipeline, snapshot)?, policy.origin, &mut limitations);
+    // Somebody who asks about a window of time gets every check. What's published for a capture is about that capture.
+    let captured = (policy.origin == AnalysisOrigin::RetainedInput)
+        .then(|| captured(capture.source(), &snapshot, policy.catalogs, without_rows.then_some(sources::WORKLOAD)));
+    let contributions = Contributions { captured, plans_of_day, ..Contributions::default() };
+    let report = engine.run_with_contributions(policy.pipeline, snapshot, &contributions)?;
+    let report = finish_retained_report(report, policy.origin, &mut limitations);
     inspect(CheckedPopulation {
         report: &report,
         population: &population,
         query_inputs: &query_inputs,
         limitations: &limitations,
+        hour: hour.as_ref(),
     })?;
     Ok(CollectedQueryAnalysisResult {
         runtime_totals,
@@ -206,21 +273,68 @@ fn finish_population(
     })
 }
 
+/// An interval in which nothing ran has a ranking without a workload.
+fn ranked_of<'r>(
+    workload: Option<&'r mut Workload>,
+    without_workload: Option<&'r mut RankedStatements>,
+) -> Option<&'r mut RankedStatements> {
+    match workload {
+        Some(workload) => workload.contributors.as_mut(),
+        None => without_workload,
+    }
+}
+
+/// What later hours are compared with. It also says of each statement what it did in earlier hours, and which ones needed
+/// far more now. `None` if the statements weren't ranked, or if the interval isn't a part of one hour.
+fn hour_of(
+    capture: &NativeProjection<'_>,
+    population: &CollectedQueryPopulation,
+    ranked: Option<&mut RankedStatements>,
+    earlier: Option<&EarlierPages>,
+) -> Result<Option<AnalyzedHour>> {
+    let Some(ranked) = ranked else { return Ok(None) };
+    let source = capture.source();
+    let ([period], Some(recorded)) = (ranked.whole.as_slice(), source.recorded_in(population)) else {
+        return Ok(None);
+    };
+    let Some(scope) = ledger::scope(&source.target.telemetry_id()?, population)? else { return Ok(None) };
+    let read = ledger::ReadInterval {
+        scope,
+        source: source.source.clone(),
+        query_ids: recorded.query_ids,
+        recording: recorded.recording,
+        ..own::read_of(capture)?
+    };
+    let Some(mut page) = ledger::page_of(read, ranked)? else { return Ok(None) };
+    let Some(hour) = page.hour.start() else { return Ok(None) };
+    let read = UtcInstant::parse(&period.interval.until).map_err(|_| locate_error!(invalid()))?;
+    let until = page.hour.end().map_or(read.clone(), |end| read.min(end));
+    let mut recorded = RecordedHour::new(population.clone(), hour, until);
+    let next = ledger::next_page_of(&page, &period.interval);
+    if let Some(earlier) = earlier {
+        let ledger::ComparedHour { heavy, finished } = ledger::compare(ranked, &mut page, earlier)?;
+        (recorded.heavy, recorded.finished) = (heavy, finished);
+    }
+    Ok(Some(AnalyzedHour { page, next, recorded: Some(recorded) }))
+}
+
 fn snapshot(
     capture: &NativeProjection<'_>,
-    database: culprit_model::identity::DatabaseIdentity,
+    target: &CollectionTarget,
     workload: Option<Workload>,
-    partial: bool,
+    gap: Option<LocalizedText>,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
 ) -> Result<Snapshot> {
+    let captures = captures_of(&engine.owner().id());
     let RetainedCoverage { server, sources, note } = RetainedCoverage::for_analysis(
-        &database,
+        engine.owner().id(),
+        target.name(),
         workload.as_ref(),
-        partial,
+        gap,
         policy.pipeline.archive_placeholder_sources(engine.owner()),
-        crate::native_spec(engine.owner()).scan().sources().retained_plans,
-        policy.pipeline.required_capabilities(engine.roster()),
+        crate::native_spec(engine.owner()).scan().sources(),
+        policy.pipeline.required_capabilities(engine.roster()).into_iter().map(|one| (one, captures.only_live(one))),
     )?;
     Ok(Snapshot {
         format: SNAPSHOT_FORMAT,
@@ -254,8 +368,32 @@ fn snapshot(
         sizes_before: None,
         observations: Vec::new(),
         sources,
-        identity: Some(database),
+        identity: target.database().cloned(),
     })
+}
+
+/// What the capture brought itself, for the choice of its checks. `beside` are the sources of the catalogs that came with
+/// it. `without_rows` is what the capture is about although it brought nothing usable of it, so the checks that need it say
+/// that they had nothing. An hour in which nothing ran has no such gap.
+fn captured(
+    source: &CollectionDescription,
+    snapshot: &Snapshot,
+    beside: &catalogs::CatalogContext,
+    without_rows: Option<&'static str>,
+) -> Captured {
+    let companions: Vec<_> = beside.sources().collect();
+    let read = RetainedCoverage::read(&snapshot.sources).filter(|source| !companions.contains(source)).cloned();
+    described(source, read.chain(without_rows.map(SourceId::from_static)))
+}
+
+/// The kind of the capture and the sources that its own description names, with those that were `read`.
+fn described(source: &CollectionDescription, read: impl IntoIterator<Item = SourceId>) -> Captured {
+    let header = source.observation.snapshot();
+    let kind = header.map_or(&[][..], |header| canonical_sources(&header.dataset));
+    let named = header.into_iter().flat_map(|header| &header.sources);
+    let named = named.filter_map(|part| SourceId::parse(&part.source).ok()).chain(read);
+    let rules = crate::engines::native_spec_for_id(&source.target.engine()).evidence().policy();
+    Captured::new(kind, named, rules.plan_cache_source)
 }
 
 fn finish_retained_report(
@@ -281,4 +419,6 @@ struct AnalysisPolicy<'a> {
     pipeline: &'a dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     origin: culprit_model::analysis_provenance::AnalysisOrigin,
     catalogs: &'a catalogs::CatalogContext,
+    /// What was read of the hours before. `None` where nobody keeps it.
+    earlier: Option<&'a EarlierPages>,
 }

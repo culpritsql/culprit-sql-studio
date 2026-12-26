@@ -1,24 +1,27 @@
 use super::{
-    admission::AdmittedBackend,
+    admission::{AdmittedBackend, Stages},
     admission_state::{FocusedJob, state_failed},
     history,
     journal::FleetJournal,
     schedule::{Job, recorded_cost},
-    scheduler::{HistoryLane, Outcome},
+    scheduler::{HistoryLane, LoadCheck, Outcome},
     storage::CaptureStorage,
     windows,
 };
-use crate::collector::capture::CaptureResult;
+use crate::collector::capture::{CaptureResult, ReadStage};
 use chrono::{DateTime, Utc};
+use culprit_collector::ending::Ending;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
-use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, StateSourceCoverage};
 use culprit_protocol::{
-    ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState,
-    TelemetryRange,
+    ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, PoolRest, SourceWorkState,
+    TelemetryRange, UntrackedSessions, WorkTimes,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod catalog;
@@ -40,19 +43,76 @@ pub struct Checkpoint {
     pub(super) retained: Option<Retained>,
     /// Where the next capture of a large catalog goes on. Absent when it starts at the beginning.
     pub(super) catalog: Option<CatalogPosition>,
+    /// Where the source of events said that the next read goes on.
+    pub(super) events: Option<String>,
     pub(super) history: Option<history::Scan>,
     pub(super) recent: history::Reconciliations,
     pub(super) reach: history::Reach,
+    pub(super) recorded: history::Recorded,
     pub(super) failing: history::Failing,
+    pub(super) slow: history::SlowBodies,
 }
 pub(super) struct WorkResult {
     pub event: FleetCollectionEvent,
     pub source: Option<CollectionDescription>,
     pub outcome: Outcome,
     pub cost: culprit_protocol::read_metrics::ReadCost,
+    /// The loads that the source measured before it let the read go on.
+    pub passed: Vec<culprit_model::MeasurementScope>,
     /// The full queue that refused this read.
     pub refused: Option<Error>,
+    /// The queue takes nothing more before it has settled what an earlier read left behind.
+    pub needs_recovery: bool,
     pub changed: Option<Box<ChangedDatabase>>,
+    /// The source's own record has to show that this read has ended.
+    pub doubt: Option<Doubt>,
+}
+/// Why the collector doesn't know what became of a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Doubt {
+    /// Its incident couldn't take the receipt.
+    NoReceipt,
+    /// The provider returned something that belongs to another request or question.
+    OtherAnswer,
+}
+impl WorkResult {
+    pub fn load_check(&self) -> LoadCheck {
+        let pressure = self.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
+        LoadCheck { refused_by: pressure.map(|pressure| pressure.scope), passed: self.passed.clone() }
+    }
+}
+/// When one piece of work passed each of its steps.
+pub(super) struct Times {
+    pub rested: Option<PoolRest>,
+    pub waited: Duration,
+    pub analysis: Duration,
+    pub selected: Instant,
+    pub stages: Stages,
+}
+impl Times {
+    /// A question whose first statement was never sent counts up to its turn.
+    pub fn until_dispatch(&self) -> Duration {
+        self.stages.get(&ReadStage::Dispatched).map_or(Duration::ZERO, |sent| *sent - self.selected)
+    }
+    /// What it brought is safe now.
+    pub fn until_now(&self) -> WorkTimes {
+        let now = Instant::now();
+        let at = |stage| self.stages.get(&stage).copied();
+        let (admitted, sent, ended) = (at(ReadStage::Admitted), at(ReadStage::Dispatched), at(ReadStage::Ended));
+        let between = |from: Option<Instant>, until: Option<Instant>| Some(millis(until? - from?));
+        WorkTimes {
+            rested: self.rested,
+            waited_ms: millis(self.waited),
+            analysis_ms: millis(self.analysis),
+            prepared_ms: millis(admitted.unwrap_or(now) - self.selected),
+            started_ms: between(admitted, sent),
+            source_ms: between(sent, ended),
+            stored_ms: between(ended, Some(now)),
+        }
+    }
+}
+pub(super) fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 /// The connection leads to another database than the one that its checkpoint belongs to.
 #[derive(Debug)]
@@ -110,7 +170,7 @@ pub(super) async fn execute(
     let (request, gap) = match windows::request(&job.schedule, &job.subject, &checkpoint, now) {
         Ok(window) => window,
         // This machine's clock was set back. Nothing was read, so only this schedule waits.
-        Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceNotReady => {
+        Err(error) if CollectionStop::from_error(&error) == CollectionStop::ClockMovedBack => {
             let mut result = failure(job, FleetWork::Capture, error, SourceWorkState::NotStarted)?;
             result.outcome = Outcome::Skipped { more: false };
             return Ok(result);
@@ -123,7 +183,14 @@ pub(super) async fn execute(
     journal.save(&job.key, &checkpoint).await?;
     let capture = match backend.capture(&job.connection, request, storage.outbox, cancellation).await {
         Ok(capture) => capture,
-        Err(error) => return capture_failure(job, error, gap, backend),
+        Err(error) => {
+            let mut failure = capture_failure(job, error, gap, backend)?;
+            if matches!(failure.outcome, Outcome::Pressure) && checkpoint.reopen_window() {
+                journal.save(&job.key, &checkpoint).await?;
+                failure.event.gap = None;
+            }
+            return Ok(failure);
+        }
     };
     let progress = match checkpoint.after_capture(job, &capture.manifest, now) {
         Ok(progress) => progress,
@@ -194,6 +261,7 @@ pub(super) fn completed_for(
         CollectionStatus::Incomplete(stopped) => Outcome::after_stop(stopped, error_code, Some(source_work)),
     };
     let cost = recorded_cost(&manifest);
+    let passed = passed_loads(&manifest);
     let native_coverage = manifest
         .description
         .as_ref()
@@ -209,11 +277,25 @@ pub(super) fn completed_for(
                 coverage
             }
         });
+    // An unfinished capture has its diagnostic, and none of its sources delivered anything.
+    let unavailable_sources = manifest
+        .description
+        .as_ref()
+        .filter(|_| manifest.status == CollectionStatus::Complete)
+        .and_then(|description| description.observation.snapshot())
+        .map(|snapshot| {
+            let unavailable = |source: &&StateSourceCoverage| source.state == culprit_model::SourceState::Unavailable;
+            snapshot.sources.iter().filter(unavailable).cloned().collect()
+        })
+        .unwrap_or_default();
     let untracked_sessions = manifest
         .description
         .as_ref()
-        .filter(|description| description.observation.activity().is_some())
-        .and_then(|description| description.partition.continuity_gap());
+        .and_then(|description| Some((description, description.observation.activity()?)))
+        .and_then(|(description, poll)| {
+            let answer = poll.coverage.unplaced.clone();
+            description.partition.continuity_gap().map(|missing| UntrackedSessions { missing, answer })
+        });
     let diagnostic = diagnostic.filter(|_| manifest.status != CollectionStatus::Complete).map(|value| *value);
     Ok(WorkResult {
         source: manifest.description,
@@ -224,7 +306,9 @@ pub(super) fn completed_for(
             work: FleetWork::Capture,
             status: manifest.status,
             native_coverage,
+            unavailable_sources,
             untracked_sessions,
+            resting_definitions: None,
             capture: Some(manifest.capture),
             error_code,
             diagnostic,
@@ -232,12 +316,21 @@ pub(super) fn completed_for(
             gap,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         },
         outcome,
         cost,
+        passed,
         refused: None,
+        needs_recovery: false,
         changed: None,
+        doubt: None,
     })
+}
+/// The loads that a read measured and that let it come to its end. Any other read proves nothing about them.
+fn passed_loads(manifest: &CollectionManifest) -> Vec<culprit_model::MeasurementScope> {
+    let complete = manifest.read_metrics.as_ref().filter(|_| manifest.status == CollectionStatus::Complete);
+    complete.map(|metrics| metrics.passed_loads.clone()).unwrap_or_default()
 }
 pub(super) fn failure(job: &Job, work: FleetWork, error: Error, source_work: SourceWorkState) -> Result<WorkResult> {
     failure_for(job.into(), work, error, None, Some(source_work))
@@ -273,10 +366,7 @@ pub(super) fn failure_for(
         (true, Some(_)) => CollectionStop::CancellationUnconfirmed.error().with_diagnostic_from(&error),
         (true, None) => locate_error!(CollectionStop::CancellationUnconfirmed.error()),
     };
-    if let Some(ErrorDetail::Outbox(problem)) = error.detail
-        && problem != OutboxProblem::Capacity
-        && !problem.is_full()
-    {
+    if !unconfirmed && Ending::of(&error).is_some() {
         return Err(error);
     }
     let stopped = CollectionStop::from_error(&error);
@@ -295,7 +385,9 @@ pub(super) fn failure_for(
             work,
             status: CollectionStatus::Incomplete(stopped),
             native_coverage: None,
+            unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: Some(error.code),
             diagnostic: error.diagnostic().cloned(),
@@ -303,11 +395,15 @@ pub(super) fn failure_for(
             gap,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         },
         outcome,
         cost: Default::default(),
+        passed: vec![],
+        needs_recovery: error.detail == Some(ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)),
         refused: refused.then_some(error),
         changed: None,
+        doubt: None,
     })
 }
 pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
@@ -318,6 +414,7 @@ pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
 mod tests {
     mod catalogs;
     mod checkpoints;
+    mod events;
     mod expiry;
 
     use culprit_model::{
@@ -344,7 +441,13 @@ mod tests {
         for code in [ErrorCode::Unsupported, ErrorCode::PermissionDenied, ErrorCode::AuthFailed, ErrorCode::NotFound] {
             for state in [SourceWorkState::NotStarted, SourceWorkState::Quiescent] {
                 let retry = fail(code, Some(state)).unwrap();
-                assert!(matches!(retry.outcome, Outcome::ReadUnavailable));
+                // Without its server nobody knows whether a sign-in works or an object is there.
+                let known_before = matches!(code, ErrorCode::Unsupported | ErrorCode::PermissionDenied);
+                if known_before && state == SourceWorkState::NotStarted {
+                    assert!(matches!(retry.outcome, Outcome::NotStarted));
+                } else {
+                    assert!(matches!(retry.outcome, Outcome::ReadUnavailable));
+                }
                 assert_eq!(retry.event.status, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
                 assert_eq!(retry.event.error_code, Some(code));
             }
@@ -365,6 +468,13 @@ mod tests {
         let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
         let full = failure_for(identity, FleetWork::Capture, full, None, Some(SourceWorkState::Quiescent)).unwrap();
         assert!(matches!(full.outcome, Outcome::Pressure));
+        assert_eq!(full.load_check(), LoadCheck::default(), "the server named no load");
+        let pool = culprit_model::error::PressureReading::without_sample(culprit_model::MeasurementScope::Pool, None);
+        let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
+        let ended = Some(SourceWorkState::Quiescent);
+        let measured = failure_for(identity, FleetWork::Capture, pool.refusal(), None, ended).unwrap();
+        let expected = LoadCheck { refused_by: Some(culprit_model::MeasurementScope::Pool), passed: vec![] };
+        assert_eq!(measured.load_check(), expected);
         assert_eq!(full.event.status, CollectionStatus::Incomplete(CollectionStop::Pressure));
         assert_eq!(full.event.diagnostic.unwrap().native_code(), code);
         let unknown = fail(ErrorCode::QueryFailed, Some(SourceWorkState::Quiescent)).unwrap();

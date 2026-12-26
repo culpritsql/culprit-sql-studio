@@ -341,7 +341,7 @@ fn cached_payload_plan(raw: &str) -> MssqlCachedPayload {
 fn cached_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(raw.as_bytes())),
+        native_sha256: Some(digest(raw.as_bytes()).into()),
         payload,
     }
 }
@@ -518,6 +518,7 @@ fn generic_case(engine: EngineId) -> (CollectionDescription, Vec<TelemetryRecord
         identity: NativeIdentity::new("native-object-1").qualified("generation", "catalog-1"),
         object_type: "index".into(),
         properties: [("unique".into(), "1".into())].into(),
+        digests: Default::default(),
         definition: Some(CatalogExpression::sql_for_grammar(
             "CREATE INDEX items_value ON items(value)",
             roster.require(&engine).unwrap().grammar(),
@@ -596,6 +597,7 @@ mod tests {
             sha256: culprit_model::Digest::sha256(SQL.as_bytes()),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         };
         let record = TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(

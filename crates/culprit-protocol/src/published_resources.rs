@@ -114,6 +114,7 @@ pub enum PublishedResourceTime {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[expect(clippy::large_enum_variant, reason = "a page holds at most 32 of them")]
 pub enum PublishedResourceCoverage {
     /// Each original source keeps its own partial/denied/unavailable status; no health is derived here.
     Snapshot {

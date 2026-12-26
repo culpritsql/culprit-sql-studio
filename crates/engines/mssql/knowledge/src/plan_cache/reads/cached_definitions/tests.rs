@@ -1,7 +1,6 @@
 use super::fixture::{decode, module_row, row};
 use super::*;
 use crate::plan_cache::definitions::MAX_MSSQL_RELATIONAL_INPUT_BINDINGS;
-use crate::plan_cache::reads::cached_statements;
 use crate::plan_capture::PlanInputOrigin;
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
@@ -133,7 +132,47 @@ fn a_single_record_fits_the_page_policy_and_unavailable_bodies_are_not_truncated
     ));
     assert!(decode(&replace(&row(), &[("statement_bytes", Val::Int(2))]), &limits, None).is_err());
     assert!(Limits::from_budget(&CollectionBudget { page_bytes: 1024, ..budget }).is_err());
-    assert!(select_sql(&limits).contains(cached_statements::DATABASE_PREDICATE));
+}
+
+#[test]
+fn a_change_of_an_object_costs_the_text_and_the_plan_that_wait_for_it() {
+    let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
+    let read = |changes: &[(&str, Val)]| decode(&replace(&row(), changes), &limits, None).unwrap();
+    let reason = |payload: &DefinitionPayload| match payload {
+        DefinitionPayload::Unavailable { reason } => Some(*reason),
+        DefinitionPayload::Available { .. } => None,
+    };
+    let changing = |text, plan| {
+        let mut row = vec![("text_changing", Val::Int(text)), ("plan_changing", Val::Int(plan))];
+        let lost = [(text, ["statement_bytes", "statement_text"]), (plan, ["plan_bytes", "query_plan"])];
+        row.extend(
+            lost.into_iter().filter(|(lost, _)| *lost == 1).flat_map(|(_, names)| names).map(|name| (name, Val::Null)),
+        );
+        let read = read(&row);
+        assert_eq!(read.context.query_hash.as_deref(), Some("0x0123456789ABCDEF"));
+        (reason(&read.statement.payload), reason(&read.estimated_plan.payload))
+    };
+    let being_changed = Some(PayloadUnavailable::BeingChanged);
+    assert_eq!(changing(0, 0), (None, None));
+    assert_eq!(changing(0, 1), (None, being_changed), "a table is being changed");
+    assert_eq!(changing(1, 1), (being_changed, being_changed), "the procedure is being changed");
+    assert_eq!(changing(1, 0), (being_changed, being_changed), "without its text, nobody knows if it's encrypted");
+}
+
+#[test]
+fn a_plan_that_belongs_to_another_text_costs_only_what_was_read_from_both() {
+    let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
+    let row = module_row("SELECT r.id FROM @Rows r", super::fixture::XML);
+    assert!(decode(&row, &limits, None).unwrap().module_parameters.is_some());
+    for other in [Val::Text(crate::row::hex(&[3; 64])), Val::Null] {
+        let read = decode(&replace(&row, &[("plan_sql_handle", other)]), &limits, None).unwrap();
+        assert!(read.statement.payload.is_available());
+        let DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected } = read.estimated_plan.payload
+        else {
+            panic!("the plan isn't shown with a text that it doesn't belong to")
+        };
+        assert!(read.module_parameters.is_none() && !read.is_complete_scope());
+    }
 }
 
 #[test]

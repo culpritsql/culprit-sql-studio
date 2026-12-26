@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::clickhouse::clickhouse_archive_capture;
 use crate::capture_fixtures::clickhouse::clickhouse_failure_with_family;
+use culprit_clickhouse_knowledge::own_conditions::ClickhouseCondition;
 use culprit_clickhouse_knowledge::{
     evidence::{
         ClickHouseIncident, ClickHouseMutation, ClickHouseObservation, ClickHouseParts, ClickHousePressureEvent,
@@ -9,32 +10,52 @@ use culprit_clickhouse_knowledge::{
     health::original::ClickHouseOriginalCondition,
 };
 use culprit_core::evidence::EvidenceCapture;
+use culprit_core::telemetry::EngineCondition;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::derived_diagnosis::participants::DerivedStatementIdentity;
+
+fn sample(point: ClickHouseObservation) -> TelemetryRecord {
+    let source = point.source_name();
+    let fact = culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(point));
+    let key = fact.capture_key(source).unwrap();
+    TelemetryRecord::Operational(culprit_core::Observation::engine_sample(source, key, fact.into()))
+}
 
 #[tokio::test]
 async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row() {
     use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
 
     let (mut source, mut records) = clickhouse_failure_with_family();
-    let mut repeated = records[0].clone();
-    let TelemetryRecord::Operational(observation) = &mut repeated else { panic!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-        culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
-    )) = &mut observation.body
-    else {
-        panic!()
-    };
-    let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!() };
-    failure.query_id = "failed-insert-again".into();
-    failure.ended_us += 1000;
-    observation.key = point.identity().key().unwrap();
-    records.push(repeated);
+    let first = records.remove(0);
+    // Five failed inserts of five are just enough for an incident.
+    let queries = ["failed-insert", "failed-insert-2", "failed-insert-3", "failed-insert-4", "failed-insert-again"];
+    let failed = queries.into_iter().zip(0..).map(|(query, nth)| {
+        let mut failed = first.clone();
+        let TelemetryRecord::Operational(observation) = &mut failed else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
+        )) = &mut observation.body
+        else {
+            panic!()
+        };
+        let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!() };
+        failure.query_id = query.into();
+        failure.ended_us += 1000 * nth;
+        failure.family_runs = Some(5);
+        observation.key = point.identity().key().unwrap();
+        failed
+    });
+    records.splice(0..0, failed.collect::<Vec<_>>());
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
         panic!()
     };
-    header.records += 1;
-    header.sources[0].records += 1;
+    header.records += 4;
+    header.sources[0].records += 4;
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     let mut scan: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/clickhouse-demo.json")).unwrap();
@@ -62,12 +83,12 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         .iter()
         .find(|row| row.finding.check == "clickhouse-health")
         .expect("retained ClickHouse failure");
-    assert_eq!(retained.inputs.len(), 2);
-    assert!(retained.finding.summary.contains("2 observations"));
+    assert_eq!(retained.inputs.len(), 5);
+    assert!(retained.finding.summary.contains("5 observations"));
     assert!(retained.finding.summary.contains("TOO_MANY_PARTS"));
     assert!(retained.finding.fix.is_some());
     let live = scan_report.findings.iter().find(|row| row.id == retained.finding.id).unwrap();
-    assert!(live.summary.contains("2 observations"));
+    assert!(live.summary.contains("5 observations"));
     assert!(live.summary.contains("TOO_MANY_PARTS"));
     assert!(live.summary.contains("failed-insert-again"));
     assert!(live.summary.contains("node-a") && live.summary.contains("sales"));
@@ -80,11 +101,23 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert_eq!(portable.title, live.title);
     assert_eq!(portable.impact.score, live.impact.score);
     assert_eq!(portable.verify, live.verify);
-    let query = retained.query.as_ref().expect("associated family from the same capture");
-    assert_eq!(query.identity.query_id, "941122");
+    let [failed] = &retained.case.participants.entries[..] else { panic!("{:?}", retained.case.participants) };
+    let is = |role| failed.is(role);
+    assert!(is(DerivedParticipantRole::Affected) && !is(DerivedParticipantRole::Contributor), "it met too many parts");
+    let [known] = &failed.statements[..] else { panic!("{failed:?}") };
+    let Some(DerivedStatementIdentity::QueryHistory(query) | DerivedStatementIdentity::StatementCounters(query)) =
+        &known.statement().identity
+    else {
+        panic!("{known:?}")
+    };
+    assert_eq!(query.query_id, "941122");
     assert!(
-        matches!(&query.sql, DefinitionPayload::Available{text,..} if text == "INSERT INTO sales.orders VALUES (?)")
+        matches!(&known.statement().sql, DefinitionPayload::Available{text,..} if text == "INSERT INTO sales.orders VALUES (?)")
     );
+    let [failure, definition] = &failed.evidence[..] else {
+        panic!("the failure and its family: {:?}", failed.evidence)
+    };
+    assert!(retained.inputs.contains(failure) && !retained.inputs.contains(definition));
 
     let original = capture.verified_original().unwrap();
     let position = original
@@ -96,14 +129,14 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         })
         .unwrap();
     let explanation = original_observation_in(&original, position, &roster).unwrap();
-    let message = explanation.mechanism.as_ref().unwrap();
+    let [(DerivedClaimKind::Observed, message)] = &explanation.claims[..] else { panic!("{:?}", explanation.claims) };
     let mechanism = message.render();
     assert!(mechanism.contains("TOO_MANY_PARTS"));
     assert!(message.is_translatable());
     assert!(explanation.verify.as_ref().unwrap().render().contains("node-a"));
     let [context] = explanation.context_evidence.as_slice() else { panic!("one family from the same capture") };
-    assert_eq!(context.reference.as_ref(), Some(&query.reference));
-    assert!(context.label.contains(&query.identity.query_id), "{}", context.label);
+    assert_eq!(context.reference.as_ref(), Some(definition));
+    assert!(context.label.contains(&query.query_id), "{}", context.label);
     assert_eq!(context.capture, original.reference(position).unwrap().capture_ref());
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
     let refused = original_observation_in(&original, position, &excluded).err().unwrap();
@@ -157,6 +190,8 @@ async fn retained_clickhouse_object_findings_name_their_objects_and_hide_a_part(
             queue_size: 11,
             oldest_seconds: 900,
             absolute_delay: 540,
+            read_seconds: 0,
+            readonly_start_seconds: None,
         }),
         ClickHouseObservation::Mutation(ClickHouseMutation {
             node: "node-a".into(),
@@ -170,12 +205,7 @@ async fn retained_clickhouse_object_findings_name_their_objects_and_hide_a_part(
         }),
     ] {
         let name = point.source_name();
-        let row = culprit_core::facts::clickhouse::capture_observation(
-            name,
-            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(point)),
-        )
-        .unwrap();
-        records.push(TelemetryRecord::Operational(row));
+        records.push(sample(point));
         header.sources.push(StateSourceCoverage::collected(name.into(), 1));
         header.records += 1;
     }
@@ -229,12 +259,7 @@ async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order(
             bytes_on_disk: 1024,
         });
         context_source = Some(point.source_name());
-        let row = culprit_core::facts::clickhouse::capture_observation(
-            point.source_name(),
-            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(point)),
-        )
-        .unwrap();
-        records.push(TelemetryRecord::Operational(row));
+        records.push(sample(point));
     }
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.sources.push(StateSourceCoverage::collected(context_source.unwrap().into(), 8));
@@ -306,14 +331,13 @@ fn verify_incident_journal(capture: &EvidenceCapture) {
     assert!(matches!(
         episode.signal,
         DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
-                incident: ClickHouseIncident::PartsLimit,
-                ..
-            }),
+            condition: DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+                ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, .. }
+            ))),
             ..
         }
     ));
     assert!(references.contains(&episode.first));
     assert_eq!(episode.first, episode.latest);
-    assert!(matches!(&episode.report, Some(DiagnosticReport::OriginalObservation{peers,..}) if peers.len()==1));
+    assert!(matches!(&episode.report, Some(DiagnosticReport::OriginalObservation{peers,..}) if peers.len()==4));
 }

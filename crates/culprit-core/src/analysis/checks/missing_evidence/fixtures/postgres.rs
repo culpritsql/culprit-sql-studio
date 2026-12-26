@@ -11,7 +11,7 @@ use culprit_postgres_knowledge::{
 };
 
 use super::{draft, fixture, sequence};
-use crate::{SnapshotDraft, source_id};
+use crate::SnapshotDraft;
 
 /// A managed server that anyone may reach, with a primary key that is nearly used up.
 pub(super) fn managed() -> SnapshotDraft {
@@ -50,7 +50,7 @@ pub(super) fn managed() -> SnapshotDraft {
 /// Its MultiXacts are past the server's own limit, and pages failed their checksum.
 pub(super) fn aging() -> SnapshotDraft {
     let read = [
-        source_id::MULTIXACTS,
+        culprit_postgres_knowledge::scan_sources::MULTIXACTS.name,
         ARCHIVER.name,
         CHECKSUM_FAILURES.name,
         STANDBY_CONFLICTS.name,

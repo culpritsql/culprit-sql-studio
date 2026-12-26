@@ -37,7 +37,7 @@ pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
     let base = match read {
         CacheRead::Runtime => culprit_mssql_knowledge::plan_cache::reads::cached_runtime::fixture::row(),
         CacheRead::StatementGrants => culprit_mssql_knowledge::plan_cache::reads::grants::fixture::row(),
-        CacheRead::Definitions | CacheRead::RetainedPlans => {
+        CacheRead::Definitions | CacheRead::StatementDefinitions | CacheRead::RetainedPlans => {
             culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row()
         }
     };
@@ -54,6 +54,10 @@ pub fn with_role(base: &NativeRow, writable: bool) -> NativeRow {
             Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into()),
         ))),
     )
+}
+/// The answer to the question which statements the cache has, when this one is all of them.
+pub fn ranking(row: &NativeRow) -> Vec<NativeRow> {
+    vec![culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::ranked(row, 1)]
 }
 pub fn module_row(sql: &str, xml: &str) -> NativeRow {
     culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::module_row(sql, xml)

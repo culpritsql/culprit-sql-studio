@@ -3,6 +3,8 @@
 use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 use crate::capture_fixtures::instance_resources::InstanceResourceCase;
 use crate::capture_fixtures::instance_resources::ProcessCpuCase;
@@ -12,7 +14,7 @@ use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
 use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)
@@ -117,9 +119,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         report.process_cpu_interval = Some(Box::new(compare_cpu_originals(&first, &second)?));
         cases.insert(format!("cpu_profile_{case:?}").to_lowercase(), serde_json::json!({"read":null,"report":report}));
     }
-    let path = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/instance-resources.sample.json")
-    });
+    let path = recordings::folder().join("instance-resources.sample.json");
     std::fs::write(path, serde_json::to_string_pretty(&cases)? + "\n")?;
     Ok(())
 }

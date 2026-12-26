@@ -26,8 +26,8 @@ impl NativeEngineSpec for Mysql {
         scan: NativeScan,
         sections: NativeSections,
         session_census: NativeCensus,
-        source_scope: NativeSourceScope,
         source_vocabulary: NativeSourceVocabulary,
+        statements: NativeStatementCounters,
     }
 
     super::decline_policies! {
@@ -41,7 +41,7 @@ impl NativeEngineSpec for Mysql {
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
         snapshot_redaction: NativeSnapshotRedaction,
-        statements: NativeStatementCounters,
+        source_scope: NativeSourceScope,
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -84,11 +84,11 @@ impl super::NativeSections for Mysql {
     ) -> culprit_checks::views::dashboard::health::OperationalTiles {
         let mut tiles = input.readings.replica_lag(
             &input.findings,
-            Some(crate::source_id::GLOBAL_STATUS),
+            Some(culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name),
             culprit_model::reports::dashboard::TileStatus::Good,
             key!("view.dashboard.replication.none_mysql"),
         );
-        tiles.connection_source = Some(crate::source_id::CONNECTIONS);
+        tiles.connection_source = Some(culprit_mysql_knowledge::reads::sources::CONNECTIONS.name);
         tiles
     }
 
@@ -97,37 +97,9 @@ impl super::NativeSections for Mysql {
     }
 }
 
-impl super::NativeSourceScope for Mysql {
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
-        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
-    }
-}
-
 impl super::NativeSamples for Mysql {
     fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
         culprit_mysql_knowledge::reads::native::operational::claims_mysql_counter_set(sample, source)
-    }
-
-    fn unscoped_verdict(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        row: &crate::Observation,
-    ) -> culprit_model::Result<Option<bool>> {
-        if let Some(accepted) = source.mysql_sample_verdict(row) {
-            return Ok(Some(accepted));
-        }
-        Ok(match &row.body {
-            crate::ObservationBody::CounterSet(sample) => {
-                Some(culprit_mysql_knowledge::reads::native::operational::counter_set_fits(
-                    &source.target,
-                    source.observation.collection(),
-                    row.source.as_str(),
-                    sample,
-                ))
-            }
-            crate::ObservationBody::OperationalSpace(_) => Some(false),
-            _ => None,
-        })
     }
 }
 
@@ -153,6 +125,13 @@ impl super::NativeOperationalReports for Mysql {
             return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
         };
         kind.report_from_snapshot(read.as_read()).map(crate::LocalSnapshotReport::Mysql)
+    }
+}
+
+impl super::NativeStatementCounters for Mysql {
+    fn report(&self) -> Option<&dyn super::StatementReport> {
+        use culprit_mysql_knowledge::digest_history::CountedDigests;
+        Some(&super::native::CountedReport::<CountedDigests>::PORTABLE)
     }
 }
 
@@ -250,18 +229,15 @@ impl super::NativeReplication for Mysql {
         }
     }
 
-    fn conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-    ) -> Vec<culprit_model::replication::ReplicationCondition> {
-        let Some((native, _)) = row.native_sample() else { return Vec::new() };
-        culprit_mysql_knowledge::replica_view::conditions(&native).unwrap_or_default()
+    fn sample_conditions(&self) -> Option<culprit_check_kit::replication::SampleConditions> {
+        Some(culprit_mysql_knowledge::replica_view::conditions)
     }
 
     fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
-        let (native, _) = row.native_sample()?;
+        let (native, sample) = row.native_sample()?;
         let details = culprit_mysql_knowledge::replica_view::explain(&native, || {
-            let condition = crate::telemetry::mysql_purged_gtids_from_observation(row)?;
+            let condition =
+                culprit_mysql_knowledge::incidents::MysqlPurgedGtids::from_replication_sample(&row.source, sample)?;
             Some((condition.explanation(), condition.investigation()))
         })?;
         Some((details, None))

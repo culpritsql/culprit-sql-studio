@@ -32,8 +32,18 @@ fn beginning(begins: impl Fn(DateTime<Utc>) -> DateTime<Utc> + Send + Sync + 'st
 
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Retaining {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
         self.backend.check_lost_read(observation_id).await
+    }
+    async fn end_lost_read(
+        &self,
+        observation_id: &str,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> bool {
+        self.backend.end_lost_read(observation_id, sessions).await
     }
     async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
         self.backend.unsettled_reads(captures).await
@@ -47,7 +57,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Retaining {
         &self,
         _: &str,
         _: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         unreachable!("resource windows do not discover query intervals")
     }
@@ -58,7 +68,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Retaining {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let at = *self.clock.lock().unwrap();
         let begins = (self.begins)(at);

@@ -336,8 +336,10 @@ impl Aggregator {
                 let mean = s.total_ms / s.runs.max(1.0);
                 QueryStat {
                     recompile_on_execution: None,
+                    text_is_cut: false,
                     native_identity: None,
                     native_plan_identity: None,
+                    statement: None,
                     requests: (!s.requests.is_empty()).then(|| RequestEvidence {
                         requests: s.requests.len() as u32,
                         repeated_requests: s
@@ -397,6 +399,8 @@ impl Aggregator {
             window_hours: span_hours,
             total_time_ms,
             total_cpu_ms: None,
+            recorded_totals: None,
+            contributors: None,
             total_executions,
             query_count,
             queries,

@@ -1,6 +1,7 @@
 //! Native-group hints and selected reconciliation reuse the current journal and immutable artifact reader.
 
 use super::*;
+use crate::collector::outbox::is_missing;
 use culprit_core::telemetry::original_revision;
 use culprit_model::locate_error;
 use culprit_model::{
@@ -66,13 +67,22 @@ impl CaptureStore {
             }
         }
         let mut selected = BTreeMap::<String, (DiagnosticEvidenceRef, DiagnosticEpisode)>::new();
+        let mut lost = BTreeSet::new();
         for (capture, requested) in captures {
             // Native local hints still require the complete sealed local artifact, exactly as before. Archived
             // candidates use the existing authenticated restored-body path. Neither body survives this iteration.
             let original = if requested.local.is_empty() {
-                self.diagnostic_reference_rows(&capture)?
+                self.diagnostic_reference_rows(&capture)
             } else {
-                self.canonical_diagnostic_reference_rows(&capture)?
+                self.canonical_diagnostic_reference_rows(&capture)
+            };
+            let original = match original {
+                Err(error) if is_missing(&error) => {
+                    lost.extend(requested.local.into_iter().map(|(key, _)| key));
+                    lost.extend(requested.archived.into_iter().map(|(key, _)| key));
+                    continue;
+                }
+                original => original?,
             };
             if original.source.source != DIAGNOSTICS_SOURCE {
                 return Err(locate_error!(integrity()));
@@ -100,9 +110,11 @@ impl CaptureStore {
                 select_original(&mut selected, &key, &reference, &row.row)?;
             }
         }
-        // A group that the caller doesn't list has lost its history in the archive. It isn't a new one.
+        // A group that the caller doesn't list has lost its history in the archive. It isn't a new one, and neither is
+        // one whose capture is in quarantine here.
         let references = keys
             .iter()
+            .filter(|key| !lost.contains(*key))
             .filter(|key| selected.contains_key(*key) || archived.is_none_or(|entries| entries.contains_key(*key)))
             .map(|key| (key.clone(), selected.get(key).map(|(reference, _)| reference.clone())))
             .collect();
@@ -161,7 +173,7 @@ impl CaptureStore {
                 continue;
             }
             // The checkpoint that owes this incident an answer is lost, so the incident can't go on from here.
-            if episode.retained_in_checkpoint() {
+            if episode.goes_on() {
                 reconciled.remove(&episode.original_group_key()?.ok_or_else(|| locate_error!(integrity()))?);
             } else {
                 closed.push(episode);

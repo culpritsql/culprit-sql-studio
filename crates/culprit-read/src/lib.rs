@@ -5,28 +5,40 @@ mod capture;
 mod capture_buffer;
 mod connection_accounting;
 pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
+mod declared_rights;
+pub use declared_rights::{name_missing_right, with_declared_rights};
 mod driver_profile;
 pub use driver_profile::DriverProfile;
 mod fence;
 mod frozen;
 pub use frozen::{BindFrozenFrame, FrozenBinding, FrozenDomain, FrozenObservation, FrozenSource, ObservationReader};
 mod history_capture;
+mod journal;
+mod last_read;
+pub use last_read::LastRead;
 #[cfg(test)]
 mod lifecycle_tests;
 mod observation;
 pub use history_capture::{HistoryBinding, HistorySource, NativeHistoryCapture};
+pub use journal::{QuestionSessions, SessionRecord};
 mod paged_capture;
 pub use paged_capture::NativePagedCapture;
 mod profile;
 pub mod provider_observation;
+mod read_time;
+pub use read_time::ReadTime;
+#[cfg(any(test, feature = "test-support"))]
+pub use read_time::slow_record;
 #[cfg(test)]
 mod session;
+mod settle;
+pub use settle::{DRAIN_GRACE, Ended, STREAMING_DRAIN_GRACE, until_ended};
 mod snapshot;
-pub use snapshot::{PageBinding, SnapshotDomain, SnapshotSource};
+pub use snapshot::{PageBinding, SettingsBinding, SnapshotDomain, SnapshotSource};
 mod snapshot_pages;
 pub use snapshot_pages::SnapshotPages;
 mod statement_accounting;
-pub use statement_accounting::{ReadMetricsRecorder, ReadTaskOutcome};
+pub use statement_accounting::{ReadMetricsRecorder, ReadTaskOutcome, locate_stop};
 
 pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, PendingDescription, PendingPage, invalid_source};

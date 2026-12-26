@@ -4,7 +4,6 @@ use super::{
     SourcePartition, StateSourceCoverage, Unit, explain, metric, snapshot, t,
 };
 use crate::facts::PostgresFact;
-use crate::telemetry::bind_postgres_copy;
 use culprit_model::Counter;
 use culprit_model::format;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
@@ -52,7 +51,7 @@ fn copy() -> CurrentRequestWorkSnapshot {
             tuples_skipped: None,
         }),
     };
-    input.observations = vec![bind_postgres_copy(obs, input.source.clone()).unwrap()];
+    input.observations = vec![crate::Observation::engine_sample(input.source.as_str(), obs.key().unwrap(), obs.into())];
     input
 }
 

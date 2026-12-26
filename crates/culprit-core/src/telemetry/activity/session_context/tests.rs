@@ -34,6 +34,8 @@ fn session_context_fixture(request: bool) -> (ActivityKey, ActivitySessionContex
             has_current_request: request,
             request_connection_id: request.then(|| "a8a44410-5033-4db1-9e90-79354ab31702".into()),
             idle_connection: None,
+            request: None,
+            transaction: None,
         }))),
     };
     (key, context)

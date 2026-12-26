@@ -6,7 +6,11 @@ use crate::{
     source_read::SharedReadAuthority,
 };
 use async_trait::async_trait;
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, t};
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, Result,
+    error::{ReadInterval, StoppedRead},
+    t,
+};
 use serde::Serialize;
 
 pub fn invalid_source() -> Error {
@@ -25,6 +29,8 @@ pub trait SourceDomain: Sized + 'static {
     fn budget(request: &Self::Request) -> &CollectionBudget;
     fn validate_request(request: &Self::Request) -> Result<()>;
     fn source_streams(request: &Self::Request) -> &'static [TelemetryStream];
+    /// The retained history that the request asks for, if it asks for any.
+    fn interval(request: &Self::Request) -> Option<ReadInterval>;
     fn describe(request: &Self::Request, description: &Self::Description) -> Result<()>;
 }
 
@@ -49,6 +55,9 @@ pub trait CaptureSource<D: SourceDomain>: Send {
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         None
     }
+    /// Where a read that ended early was, asked after `close`. A source that keeps no account of its read says None
+    /// itself: a default would hide that nobody ever answered.
+    fn stopped_read(&self) -> Option<StoppedRead>;
     fn query_count(&self) -> u32;
 }
 
@@ -112,6 +121,18 @@ pub trait PageBinding<D: SnapshotDomain, Header, Row>: Send {
     }
     fn description(&self, header: &Header) -> Result<D::Description>;
     fn record(&self, row: Row, header: &Header, description: &D::Description) -> Result<SnapshotRecord<D::Row>>;
+}
+
+/// Turn the settings a native read reports at its end into the installed ones.
+pub trait SettingsBinding<Native, Settings> {
+    fn settings(&self, native: Native) -> Settings;
+}
+
+/// A read that reports no settings needs no binding for them.
+impl<B, Settings> SettingsBinding<std::convert::Infallible, Settings> for B {
+    fn settings(&self, never: std::convert::Infallible) -> Settings {
+        match never {}
+    }
 }
 
 pub trait HistoryBinding<D: SourceDomain, Header, Row, Completion>: Send {

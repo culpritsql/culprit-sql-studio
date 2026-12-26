@@ -1,7 +1,7 @@
 use super::fixture::{FakeRead, authority, baseline_reader, details, healthy, metadata, reader, replace};
 use super::*;
 use crate::activity::reads::held::rows;
-use crate::row::Val;
+use crate::row::{NativeRow, Val};
 use crate::session::scripted::refusal;
 use culprit_model::{ActivityScopeBasis, SourceState};
 use culprit_protocol::SourcePartition;
@@ -57,6 +57,16 @@ async fn a_session_whose_cpu_time_overflowed_stays_in_the_list_without_it() {
     assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("request_cpu_ms", 1, false));
 }
 #[tokio::test]
+async fn an_impossible_number_of_open_transactions_does_not_end_the_poll() {
+    let odd = replace(&metadata(42), &[("open_transaction_count", Val::Int(-1))]);
+    let mut exporting = baseline_reader(vec![odd, healthy(99)]);
+    let frame = crate::activity::reads::held::census::capture(&mut exporting, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 2);
+    let row = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
+    assert_eq!(row.open_transactions, None);
+    assert_eq!(frame.snapshot.coverage.unread_counts, [crate::row::lacks("open_transaction_count", 1)]);
+}
+#[tokio::test]
 async fn quiet_and_short_request_baselines_never_fetch_sql_or_drop_normal_rows() {
     for (row, expected) in [(replace(&metadata(42), &[("session_id", Val::Null)]), 0), (healthy(42), 1)] {
         let mut reader = baseline_reader(vec![row]);
@@ -86,25 +96,60 @@ async fn native_identity_and_age_keep_local_ticks_without_treating_server_time_a
         assert!(rows::record(&input).unwrap().unwrap().facts.transaction_age_ms.is_none());
     }
 }
+/// The request can run its next statement by now. The handle and the place in the text still name the one that the poll
+/// saw.
 #[tokio::test]
-async fn a_reused_request_or_advancing_statement_never_supplies_unowned_text() {
-    let response = replace(&details(42, "SELECT N'wrong-statement-canary'"), &[("matched", Val::Int(0))]);
-    let mut reader = reader(vec![Ok(vec![metadata(42)]), Ok(vec![response])], IdentityDetail::AzureDatabase);
-    let (_, observations) = enriched(&mut reader).await;
-    assert_eq!(observations[0].statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
+async fn a_text_belongs_to_the_statement_that_the_poll_saw() {
+    for (reply, expected) in [(details(0, "SELECT 1"), true), (fixture::gone(0), false)] {
+        let mut reader = reader(vec![Ok(vec![metadata(42)]), Ok(vec![reply])], IdentityDetail::AzureDatabase);
+        let (_, observations) = enriched(&mut reader).await;
+        assert_eq!(observations[0].statement.is_available(), expected);
+        if !expected {
+            let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+            assert_eq!(observations[0].statement, missing);
+        }
+        let SqlParameter::Text(xml) = &reader.session().calls[1].parameters[0] else { panic!() };
+        assert!(xml.contains(&format!("handle=\"{}\" begin=\"0\" end=\"-1\"", "AB".repeat(64))), "{xml}");
+    }
 }
+/// The first thing that a person asks about a statement is where it stands. A batch has no name, so nothing is said there.
+#[tokio::test]
+async fn a_statement_keeps_its_text_and_the_name_of_the_procedure_around_it() {
+    use culprit_protocol::activity::CodeContent;
+    let procedure = format!("03000700E1A3B20E{}", "0".repeat(24));
+    let of = |handle: &str| fixture::running(&metadata(42), handle);
+    let named = |name: Option<&str>| {
+        replace(&details(0, "SELECT 1"), &[("module_name", name.map_or(Val::Null, |name| Val::Text(name.into())))])
+    };
+    for (row, answer, expected) in [
+        (of(&procedure), named(Some("dbo.close_day")), Some(Some("dbo.close_day"))),
+        (of(&procedure), named(None), Some(None)),
+        (of("02AB"), named(None), None),
+    ] {
+        let mut reader = reader(vec![Ok(vec![row]), Ok(vec![answer])], IdentityDetail::AzureDatabase);
+        let (_, observations) = enriched(&mut reader).await;
+        let [row] = observations.as_slice() else { panic!("{observations:?}") };
+        assert!(row.is_valid() && row.statement.is_available() && row.statement_identity.is_some(), "{row:?}");
+        let name = row.code.as_ref().map(|code| match &code.content {
+            CodeContent::Module { name, .. } => name.as_deref(),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(name, expected);
+    }
+}
+
 #[tokio::test]
 async fn multiple_requests_on_one_session_keep_their_own_text_even_when_results_are_reordered() {
     let second = replace(
         &metadata(42),
         &[("request_id", Val::Int(1)), ("request_generation", Val::Text("2020-01-01T07:59:00".into()))],
     );
-    let second_detail = replace(
-        &details(42, "SELECT * FROM dbo.second_request"),
-        &[("request_id", Val::Int(1)), ("request_generation", Val::Text("2020-01-01T07:59:00".into()))],
-    );
+    let second = fixture::running(&second, "CD12");
     let mut reader = reader(
-        vec![Ok(vec![metadata(42), second]), Ok(vec![second_detail, details(42, "SELECT * FROM dbo.first_request")])],
+        vec![
+            Ok(vec![metadata(42), second]),
+            Ok(vec![details(1, "SELECT * FROM dbo.second_request"), details(0, "SELECT * FROM dbo.first_request")]),
+        ],
         IdentityDetail::AzureDatabase,
     );
     let (_, observations) = enriched(&mut reader).await;
@@ -112,6 +157,7 @@ async fn multiple_requests_on_one_session_keep_their_own_text_even_when_results_
     let text = format!("{observations:?}");
     assert!(text.contains("first_request") && text.contains("second_request"));
     assert_eq!(observations[0].key.request.as_ref().unwrap().id, "0");
+    assert!(format!("{:?}", observations[0].statement).contains("first_request"));
 }
 #[tokio::test]
 async fn baseline_retains_other_database_context_and_unknown_owners_without_promoting_incidents() {
@@ -137,20 +183,17 @@ async fn baseline_retains_other_database_context_and_unknown_owners_without_prom
     }
 }
 #[tokio::test]
-async fn malformed_detail_sets_and_oversized_sql_do_not_replace_valid_metadata() {
-    for (payload, expected_details, expected_reason) in [
+async fn refused_and_oversized_sql_does_not_replace_valid_metadata() {
+    let oversized = replace(&details(0, "SELECT 1"), &[("bytes", Val::Int(999999)), ("payload", Val::Null)]);
+    for (reply, expected_details, expected_reason) in [
+        (Ok(vec![oversized]), ActivityDetailStatus::Collected, PayloadUnavailable::Oversized),
         (
-            replace(&details(42, "SELECT 1"), &[("source_bytes", Val::Int(999999))]),
-            ActivityDetailStatus::Collected,
-            PayloadUnavailable::Oversized,
-        ),
-        (
-            replace(&details(99, "SELECT 1"), &[("matched", Val::Int(1))]),
-            ActivityDetailStatus::Unavailable { code: ErrorCode::QueryFailed },
-            PayloadUnavailable::SourceUnavailable,
+            Err(refusal(ErrorCode::PermissionDenied, 300)),
+            ActivityDetailStatus::Unavailable { code: ErrorCode::PermissionDenied },
+            PayloadUnavailable::Restricted,
         ),
     ] {
-        let mut reader = reader(vec![Ok(vec![metadata(42)]), Ok(vec![payload])], IdentityDetail::AzureDatabase);
+        let mut reader = reader(vec![Ok(vec![metadata(42)]), reply], IdentityDetail::AzureDatabase);
         let (actual_details, observations) = enriched(&mut reader).await;
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
@@ -234,7 +277,7 @@ async fn baseline_retains_prefix_and_permission_limited_positives_without_absenc
     let frame = crate::activity::reads::held::census::capture(&mut restricted, None).await.unwrap();
     assert_eq!(frame.rows.len(), 1);
     assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
-    assert_eq!(frame.snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
+    assert_eq!(frame.snapshot.coverage.failure(), Some(culprit_model::SourceFailure::missing(crate::rights::STATE)));
     assert!(!frame.snapshot.coverage.complete_scope);
 }
 
@@ -326,7 +369,8 @@ async fn denied_optional_authority_retains_native_actors_but_cannot_authorize_fo
         assert_eq!(frame.rows.len(), 1);
         assert!(frame.snapshot.epoch.is_none());
         assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
-        assert_eq!(frame.snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
+        let owner = culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE);
+        assert_eq!(frame.snapshot.coverage.failure(), Some(owner));
         assert!(!frame.snapshot.coverage.complete_scope);
         assert_eq!(reader.query_count(), 3);
     }
@@ -342,10 +386,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
     let baseline = owner.observe_baseline().await.unwrap();
     baseline.into_complete().unwrap();
     assert_eq!(owner.session().calls.len(), 1);
-    assert_eq!(
-        owner.session().calls[0].sql,
-        sql::metadata(IdentityDetail::Endpoint, page_server_reads::Availability::Unknown)
-    );
+    assert_eq!(owner.session().calls[0].sql, sql::metadata(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
     assert!(
         matches!(&owner.session().calls[0].parameters[1], SqlParameter::Integer(value) if *value == CURRENT_DATABASE_SCOPE)
     );
@@ -353,10 +394,33 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
 
+/// The poll of an instance has a second form for a login that may not see the connections, and it sorts as much.
+#[test]
+fn every_form_of_a_poll_and_the_question_about_a_lock_wait_keep_their_memory() {
+    let without = sql::RequestFields::COMMON;
+    let with = sql::RequestFields { memory_hint: true, ..without };
+    let hint = "OPTION(MAXDOP 1,USE HINT('DISABLE_ROW_MODE_MEMORY_GRANT_FEEDBACK'))";
+    for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
+        let forms: [(&dyn Fn(sql::RequestFields) -> String, usize); 4] = [
+            (&|fields| sql::census_query(identity, fields, true), 2),
+            (&|fields| sql::census_query(identity, fields, false), 2),
+            (&|fields| sql::metadata(identity, fields), 1),
+            (&|fields| blocking::output_context::statement(identity, fields), 1),
+        ];
+        for (form, most) in forms {
+            let (plain, kept) = (form(without), form(with));
+            let sorts = plain.matches("OPTION(MAXDOP 1)").count();
+            assert!((1..=most).contains(&sorts) && !plain.contains("USE HINT"), "{plain}");
+            assert_eq!(kept.matches(hint).count(), sorts, "{kept}");
+            assert_eq!(kept.replace(crate::activity::MEMORY_HINT, ""), plain);
+        }
+    }
+}
+
 #[test]
 fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_by_original_name() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
-        let native = sql::metadata(identity, page_server_reads::Availability::Unknown);
+        let native = sql::metadata(identity, sql::RequestFields::COMMON);
         assert_eq!(native.matches(crate::database_identity::catalog::BINDING).count(), 1);
         assert!(native.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS compatibility_level"));
         assert!(native.contains("FROM (SELECT @culprit_catalog_current_name AS database_name) d"));
@@ -364,4 +428,80 @@ fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_b
         assert!(!native.contains("FROM sys.databases WHERE database_id=DB_ID()"));
         assert_eq!(native.contains("g.database_id=DB_ID()"), identity == IdentityDetail::AzureDatabase);
     }
+}
+
+/// With -1 SQL Server names no statement, but still the text around it. Without a handle it names nothing.
+#[test]
+fn a_request_without_a_statement_keeps_the_handle_of_its_text_and_never_as_a_statement() {
+    use culprit_protocol::activity::{CodeContent, RequestWork};
+    let facts = |row: &NativeRow| rows::record(row).unwrap().unwrap().facts;
+    let statement = facts(&metadata(42));
+    assert!(statement.code.is_none() && matches!(statement.work(), RequestWork::Statement(_)));
+    let row = facts(&fixture::without_statement(&metadata(42)));
+    let code = row.code.as_ref().unwrap();
+    assert_eq!((code.identity.handle(), &code.content), ("AB".repeat(64).as_str(), &CodeContent::Unknown));
+    assert!(row.statement_identity.is_none() && row.is_valid());
+    assert!(code.identity.contains(statement.statement_identity.as_ref().unwrap()));
+    let begins = replace(&fixture::without_statement(&metadata(42)), &[("sql_handle", Val::Text("0100AB".into()))]);
+    for nothing in [begins, fixture::awaiting_command(&metadata(42))] {
+        assert_eq!(facts(&nothing).work(), RequestWork::Unnamed);
+    }
+    for start in [Val::Int(-2), Val::Text("-1".into())] {
+        assert!(
+            rows::record(&replace(&fixture::without_statement(&metadata(42)), &[("statement_start", start)])).is_err()
+        );
+    }
+}
+
+/// The text of a batch is the text of all its statements, so it isn't stored as one. A procedure has a name.
+#[tokio::test]
+async fn a_request_without_a_statement_gets_its_whole_batch_or_the_name_of_its_module() {
+    use culprit_protocol::activity::CodeContent;
+    let sql = "SELECT * FROM app.orders WHERE card='4111-1111'; DELETE FROM app.orders";
+    let read = async |handle: &str, changes: &[(&str, Val)]| {
+        let row = replace(&fixture::without_statement(&metadata(42)), &[("sql_handle", Val::Text(handle.into()))]);
+        let details = replace(&details(0, sql), changes);
+        let mut reader = reader(vec![Ok(vec![row]), Ok(vec![details])], IdentityDetail::AzureDatabase);
+        let point = enriched(&mut reader).await.1.remove(0);
+        assert!(!point.statement.is_available() && point.statement_maintenance.is_none() && point.is_valid());
+        point.code.unwrap().content
+    };
+    let (batch, prepared, procedure) = ("0200AB", "0400AB", "0300070010270000AB");
+    let oversized = [("bytes", Val::Int(1_000_000)), ("payload", Val::Null)];
+    let gone = [("bytes", Val::Null), ("payload", Val::Null)];
+    // A handle of another kind belongs to a batch as soon as its text was read.
+    for handle in [batch, prepared] {
+        let CodeContent::Batch { text: DefinitionPayload::Available { text, .. } } = read(handle, &[]).await else {
+            panic!()
+        };
+        assert!(text.contains("DELETE FROM app.orders") && !text.contains("4111"), "{text}");
+    }
+    for (changes, reason) in [(&oversized, PayloadUnavailable::Oversized), (&gone, PayloadUnavailable::Missing)] {
+        let text = DefinitionPayload::Unavailable { reason };
+        assert_eq!(read(batch, changes).await, CodeContent::Batch { text });
+        assert_eq!(read(prepared, changes).await, CodeContent::Unknown);
+    }
+    let name = Val::Text("app.close_day".into());
+    let named = |name| {
+        [("missing", Val::Text("not-collected".into())), gone[0].clone(), gone[1].clone(), ("module_name", name)]
+    };
+    for (changes, expected) in [(&named(name), Some("app.close_day")), (&named(Val::Null), None)] {
+        let CodeContent::Module { object, name, lookup } = read(procedure, changes).await else { panic!() };
+        assert_eq!((object.id.as_str(), name.as_deref()), ("10000", expected));
+        assert_eq!(lookup.is_some(), expected.is_none());
+    }
+}
+
+/// The text of a procedure without a statement would be the whole procedure.
+#[test]
+fn a_poll_asks_for_the_name_of_a_module_and_for_the_text_of_everything_else() {
+    let of = |handle| fixture::running(&fixture::without_statement(&metadata(42)), handle);
+    let record = |row: &NativeRow| rows::record(row).unwrap().unwrap();
+    let code = |row: &NativeRow| record(row).facts.code.unwrap().identity;
+    let (module, batch, statement) = (of("0300070010270000AB"), of("0200070010270000AB"), metadata(42));
+    assert_eq!(record(&module).wanted_text(100), Some(WantedText::name(&code(&module))));
+    assert_eq!(record(&batch).wanted_text(100), Some(WantedText::batch(&code(&batch), 100)));
+    let identity = record(&statement).facts.statement_identity.unwrap();
+    assert_eq!(record(&statement).wanted_text(100), WantedText::statement(&identity, 100));
+    assert_eq!(record(&fixture::awaiting_command(&metadata(42))).wanted_text(100), None);
 }

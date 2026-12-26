@@ -5,7 +5,7 @@ use super::*;
 use crate::statements::SOURCE;
 pub(crate) use crate::statements::decode_temporary_work as temporary_work;
 use crate::{
-    family::statements as family,
+    family::{statement_selection::Selection, statements as family},
     probe::Probe,
     statement_metrics::Instruments,
     statements::{
@@ -32,6 +32,10 @@ pub async fn columns(
         .collect()
 }
 
+fn epoch(profile: &culprit_model::Profile, probe: &Probe, schema: &str) -> Result<Option<[String; 2]>> {
+    probe.statement_info.then(|| family::epoch_columns(profile, schema)).transpose()
+}
+
 pub struct Layout(pub(crate) StatementLayout);
 
 impl Layout {
@@ -55,7 +59,7 @@ impl Layout {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let columns = columns(reader, &function).await?;
-        Ok(Self(StatementLayout::from_columns(function, columns)?))
+        Ok(Self(StatementLayout::from_columns(function, columns, epoch(profile, &meta.probe, schema)?)?))
     }
 
     /// The layout of a server that has every column a capture can use.
@@ -63,13 +67,31 @@ impl Layout {
         let schema = probe.statement_schema.as_deref().ok_or_else(invalid)?;
         let profile = &culprit_yugabyte_portable::PROFILE;
         let function = crate::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements")?;
-        Ok(Self(StatementLayout::from_columns(function, crate::statements::known_columns())?))
+        let columns = crate::statements::known_columns();
+        Ok(Self(StatementLayout::from_columns(function, columns, epoch(profile, probe, schema)?)?))
+    }
+
+    /// Asks for the statements that get a place in the read. None if every one of them does.
+    pub async fn selection(
+        &self,
+        reader: &mut impl QueryRead,
+        probe: &Probe,
+        listed: u32,
+    ) -> Result<Option<Selection>> {
+        let rows = reader.query(&self.survey(probe, listed), 1).await?;
+        let [survey] = <[Row; 1]>::try_from(rows).map_err(|_| invalid())?;
+        self.0.selection(&survey, listed)
+    }
+
+    pub fn survey(&self, probe: &Probe, listed: u32) -> String {
+        self.0.survey_sql(probe.oid, listed)
     }
 
     pub fn query(
         &self,
         probe: &Probe,
         definitions: bool,
+        listed: Option<&str>,
         limit: usize,
         sql_bytes: usize,
         grammar: &culprit_model::GrammarProfile,
@@ -81,6 +103,7 @@ impl Layout {
             probe.statement_role,
             instruments,
             definitions,
+            listed,
             limit,
             sql_bytes,
             grammar,

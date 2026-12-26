@@ -7,20 +7,51 @@ use culprit_native_collector::collector::{
 use culprit_protocol::CollectionSubject;
 use std::time::Duration;
 
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod acceptance;
 mod archive_outage;
 mod collection;
+mod due_polls;
+mod every_analysis;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod first_compile;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod first_hour;
 #[cfg(feature = "mssql")]
 mod first_minutes;
 mod full_queue;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod investigation_case;
 mod late_rows;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod live_plan;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod long_chain;
 mod lost_history;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod own_server_hours;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod parallel_tasks;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod product_read;
+#[cfg(all(feature = "mssql-native-tests", debug_assertions))]
+mod real_trouble;
+mod returning_history;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod scripted_chain;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod scripted_deadlock;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod scripted_server;
 mod server_clock;
 mod shard;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod short_waits;
 mod simulated_day;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod slow_history;
+mod slow_preparation;
+mod stopped_catalogs;
 mod troubled_pool;
 mod unfinished_restore;
 

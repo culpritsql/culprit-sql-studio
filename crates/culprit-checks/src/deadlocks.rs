@@ -1,13 +1,15 @@
-//! Derive findings from database-scoped deadlock graphs or an observed counter.
+//! Derive findings from the deadlock graphs of a database or a server, or from an observed counter.
 use std::sync::LazyLock;
 
 use std::collections::BTreeMap;
 
 pub mod incident;
+mod taking_part;
+pub use taking_part::taking_part;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
-    SharedCheck, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, Judges, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
 };
 use culprit_model::finding::{
@@ -19,7 +21,7 @@ use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, De
 use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::{Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, format, t};
 
-/// What the deadlock report establishes about this database.
+/// What the deadlock report establishes about this database, or about the databases of a server.
 pub enum DeadlockCase<'s> {
     /// Deadlocks of one pattern on the same tables, with their graphs.
     Pattern(Pattern<'s>),
@@ -56,6 +58,9 @@ enum Participants {
     Transactions(usize),
 }
 
+/// What the finding about a counter is called. No pattern has this name.
+pub const COUNTER_KEY: &str = "counter";
+
 /// PostgreSQL's deadlock counter.
 pub struct Counted<'s> {
     counted: f64,
@@ -65,13 +70,18 @@ pub struct Counted<'s> {
     severity: Severity,
 }
 
+/// At least three, and one in ten days on average.
+fn keep_happening(deadlocks: f64, per_day: f64) -> bool {
+    deadlocks >= 3.0 && per_day >= 0.1
+}
+
 /// How serious `n` dated deadlocks are over the `hours` the report covers: by how often, not how many. Ten in a day is
 /// High, as is one a day for ten days or more; a few in a month is Medium, one or two Low.
 fn deadlock_severity(n: usize, hours: f64) -> Severity {
     let per_day = n as f64 / (hours / 24.0).max(1.0);
     if n >= 10 && per_day >= 1.0 {
         Severity::High
-    } else if n >= 3 && per_day >= 0.1 {
+    } else if keep_happening(n as f64, per_day) {
         Severity::Medium
     } else {
         Severity::Low
@@ -95,9 +105,7 @@ fn occurrence_summary<'a>(graphs: &[&'a Deadlock]) -> (usize, &'a Deadlock) {
 }
 
 fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profile) -> Vec<DeadlockCase<'s>> {
-    let Some(report) = report.filter(|report| report.has_database_scope()) else {
-        return Vec::new();
-    };
+    let Some(report) = report else { return Vec::new() };
     let note = report.note.as_ref();
     let mut out = Vec::new();
     let mut groups: BTreeMap<DeadlockGroup, Vec<&Deadlock>> = BTreeMap::new();
@@ -134,7 +142,7 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
     }
 
     if report.deadlocks.is_empty()
-        && let Some(counted) = report.counted.filter(|c| *c > 0.0)
+        && let Some(counted) = report.counted
     {
         // The counter runs from the statistics' last reset. With no reset on record it runs from an unknown time
         // (statistics survive a clean restart), so it is a total, not a rate.
@@ -144,26 +152,35 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
             .and_then(|s| Some((format::epoch_seconds(taken_at)? - format::epoch_seconds(s)?) / 86_400.0))
             .filter(|d| d * 24.0 >= RATE_MIN_HOURS)
             .map(|d| counted / d);
-        out.push(DeadlockCase::Counted(Counted {
-            counted,
-            since: report.counted_since.as_deref(),
-            note,
-            // A count says how many, not when: Medium only for a real rate over a known span (ten a day).
-            severity: if per_day.is_some_and(|d| d >= 10.0) { Severity::Medium } else { Severity::Low },
-        }));
+        // The counter never forgets, so a few deadlocks would stay a finding for years. Without a rate the number
+        // alone decides.
+        if keep_happening(counted, per_day.unwrap_or(f64::INFINITY)) {
+            out.push(DeadlockCase::Counted(Counted {
+                counted,
+                since: report.counted_since.as_deref(),
+                note,
+                // A count says how many, not when: Medium only for a real rate over a known span (ten a day).
+                severity: if per_day.is_some_and(|d| d >= 10.0) { Severity::Medium } else { Severity::Low },
+            }));
+        }
     }
     out
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(SharedCheck::Deadlocks, Category::Queries, &[Requirement::Deadlocks], || {
-        culprit_check_kit::CheckText {
+    let mut declaration = CheckDecl::new(
+        SharedCheck::Deadlocks,
+        Category::Queries,
+        culprit_check_kit::who::DEADLOCK,
+        &[Requirement::Deadlocks],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.deadlocks.info.title"),
             description: culprit_model::t!("check.deadlocks.info.description"),
-        }
-    });
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
+    declaration.judges = Judges::RecordsOfAServerToo;
     declaration
 });
 
@@ -177,7 +194,8 @@ impl Diagnosis for DeadlocksDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(cases(scan.base().fields().deadlocks.as_ref(), scan.taken_at().as_str(), scan.engine().spec())
+        let report = scan.base().fields().deadlocks.as_ref().filter(|report| report.is_about(scan.whole_server()));
+        Ok(cases(report, scan.taken_at().as_str(), scan.engine().spec())
             .into_iter()
             .map(|case| decision(case, &scan.server().database))
             .collect())
@@ -247,7 +265,7 @@ fn decision<'s>(case: DeadlockCase<'s>, database: &str) -> Decision<DeadlockCase
                 .map_or_else(|| subject(SubjectKind::Database, database), |name| subject(SubjectKind::Table, name));
             (group_key(&p.group), subject)
         }
-        DeadlockCase::Counted(_) => ("counter".into(), subject(SubjectKind::Database, database)),
+        DeadlockCase::Counted(_) => (COUNTER_KEY.into(), subject(SubjectKind::Database, database)),
     };
     Decision {
         case,

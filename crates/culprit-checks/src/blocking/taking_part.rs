@@ -1,0 +1,675 @@
+//! Who took part in a case, as one read shows it: what each session did and ran, and who waited for whom.
+//!
+//! It blames nobody. The end of a chain is a session, and the statement next to it is only what it ran at that moment.
+use super::earlier_texts;
+use super::last_request::transaction_start;
+use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
+use crate::case::may_be_responsible;
+use culprit_model::{
+    ActivityKey, Counter, Result,
+    derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    activity::{
+        ActivityBlockingStatus, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession,
+        ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker,
+        NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork, SessionKind, WorkText,
+    },
+    blocking::{BlockingClassifier, Contended, WaitNode, WaitPosition},
+    derived_diagnosis::participants::{
+        DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipants, DerivedRelation, DerivedSharedWait,
+        DerivedSighting, DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount,
+        DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+    },
+};
+use std::borrow::Cow;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The rows of one read, when they were read, and the receipt of each of them.
+pub struct SeenAt<'f, 'a, Row> {
+    pub index: &'f ActivityIndex<'a, Row>,
+    pub receipts: &'f BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
+    pub at: &'f str,
+    pub sees_every_waiter: bool,
+    /// The follow-ups that read the texts of what these rows only name.
+    pub answers: ChainReads<'f, Row>,
+    /// A read before this case that has the texts of the same statements.
+    pub earlier: Option<ChainRead<'f, Row>>,
+}
+
+impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
+    pub fn new(
+        index: &'f ActivityIndex<'a, Row>,
+        receipts: &'f BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
+        at: &'f str,
+        sees_every_waiter: bool,
+    ) -> Self {
+        Self { index, receipts, at, sees_every_waiter, answers: ChainReads::default(), earlier: None }
+    }
+}
+
+impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
+    From<&'f ActivityFrameEvidence<'a, Row, Source>> for SeenAt<'f, 'a, Row>
+{
+    fn from(frame: &'f ActivityFrameEvidence<'a, Row, Source>) -> Self {
+        Self::new(frame.index(), frame.references(), &frame.native().at, frame.sees_all(SessionKind::Waits))
+    }
+}
+
+impl<'f, N: NativeSessionDetails + Clone, L: Clone> SeenAt<'f, '_, RequestPoint<N, L>> {
+    pub fn with_answers(self, answers: &'f [ChainRead<'f, RequestPoint<N, L>>]) -> Self {
+        Self { answers: answers.into(), ..self }
+    }
+
+    pub fn with_earlier(self, earlier: Option<ChainRead<'f, RequestPoint<N, L>>>) -> Self {
+        Self { earlier, ..self }
+    }
+
+    /// The row with its text. One from before this case comes with its receipt, and only if there is no other.
+    pub(super) fn with_text<'r>(
+        &self,
+        row: &'r RequestPoint<N, L>,
+    ) -> (Cow<'r, RequestPoint<N, L>>, Option<DerivedEarlierText>) {
+        let own = self.answers.texts_of(row);
+        let shown = own.fold(Cow::Borrowed(row), |shown, text| Cow::Owned(with_text(shown.into_owned(), text)));
+        let earlier = self.earlier.as_ref().filter(|_| !shows_a_text(&shown));
+        match earlier.and_then(|read| earlier_texts::text_and_receipt(read, row)) {
+            Some((text, receipt)) => (Cow::Owned(with_text(shown.into_owned(), text)), Some(receipt)),
+            None => (shown, None),
+        }
+    }
+}
+
+fn shows_a_text<N, L>(row: &RequestPoint<N, L>) -> bool {
+    let batch = row.code.as_ref().and_then(RequestCode::batch);
+    let ended = row.previous.as_ref().and_then(PreviousRequest::text);
+    [Some(&row.statement), batch, ended].into_iter().flatten().any(DefinitionPayload::is_available)
+}
+
+/// A text that the row already shows stays. As long as there is none, the last read says why.
+fn with_text<N, L>(mut row: RequestPoint<N, L>, text: WorkText<'_>) -> RequestPoint<N, L> {
+    let nobody_asked = PayloadUnavailable::NotCollected;
+    if row.idle {
+        let has_ended_work = match &row.previous {
+            Some(PreviousRequest::Code { code }) => code.is_known(),
+            Some(PreviousRequest::Statement { .. }) => true,
+            None => false,
+        };
+        if let Some(code) = text.code.filter(|_| !has_ended_work) {
+            row.previous = Some(PreviousRequest::Code { code: code.clone() });
+        }
+        return row;
+    }
+    if !row.statement.is_available() && *text.statement != (DefinitionPayload::Unavailable { reason: nobody_asked }) {
+        row.statement = text.statement.clone();
+    }
+    if let Some(code) = text.code.filter(|_| !row.code.as_ref().is_some_and(RequestCode::is_known)) {
+        row.code = Some(code.clone());
+    }
+    row
+}
+
+/// Everybody whom waits connect with `key`, and everybody who waits for the same as others in this case. If the request
+/// itself waited for the memory of a query or for the log rate, also everybody who had much of it.
+///
+/// One case has a fixed size. The request itself comes first, then those at the end of a chain, those in the middle, those
+/// who used up the log rate, those who had the most, and the ones who waited longest. The others are counted.
+pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
+    seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
+    key: &ActivityKey,
+    contended: Option<&Contended>,
+    classifier: &(impl BlockingClassifier + ?Sized),
+) -> Result<DerivedParticipants> {
+    let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
+    let (groups, candidates) = candidates(seen, &waits, key, contended);
+    let case = Case { seen, groups, candidates, start_times_round_to_ms: classifier.start_times_round_to_ms() };
+    largest_that_fits(|most| case.listing(most))
+}
+
+/// The others that a follow-up asks about: those of the chain, those who wait for the same, and those who had much of what
+/// ran short. Those who blocked or used it up come first, because one question has room for few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
+///
+/// A server that forgets what has ended can't answer, so nobody is asked about there.
+pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
+    seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
+    key: &ActivityKey,
+    contended: Option<&Contended>,
+) -> AskedChain {
+    let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
+    let (_, candidates) = candidates(seen, &waits, key, contended);
+    let mut known: Vec<_> = seen.index.by_key().get(key).map(|row| row.work()).into_iter().collect();
+    let mut others = Vec::new();
+    for one in &candidates {
+        let Some(row) = one.row.filter(|row| row.key != *key) else { continue };
+        let is_new = row.work() == RequestWork::Unnamed || !known.contains(&row.work());
+        known.push(row.work());
+        let forgets = row.session_context.as_ref().is_some_and(|session| !session.remembers_ended_work());
+        if !forgets && (one.waiters > 0 || is_new) {
+            others.push(ChainMember::of(row));
+        }
+    }
+    AskedChain::of(others)
+}
+
+/// The rank of somebody whom nobody waits for.
+const ONLY_WAITS: u8 = 4;
+/// So many of those who had what ran short come before the ones who only wait.
+const LARGEST: usize = 8;
+/// Many small changes are normal. A transaction that has written less to the log is never a reason why its rate ran short.
+const MUCH_LOG: u64 = 1024 * 1024;
+/// It is one if it has written at least one part in so many of what all the transactions of running requests have.
+const LOG_PARTS: u64 = 10;
+
+/// The groups of a case, and everybody in it.
+type Concerned<'w, 'a, Row> = (Vec<&'w WaitGroup<'a, Row>>, Vec<Candidate<'a, Row>>);
+
+/// Everybody whom the case concerns, the most useful ones first.
+fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    waits: &'w Waits<'a, RequestPoint<N, L>>,
+    key: &ActivityKey,
+    contended: Option<&Contended>,
+) -> Concerned<'w, 'a, RequestPoint<N, L>> {
+    let own = session_party(&key.session);
+    let wanted = |row: &RequestPoint<N, L>| contended.is_some_and(|contended| row.waits_for(contended));
+    let concerns = |group: &&WaitGroup<'_, RequestPoint<N, L>>| {
+        group.node(&own).is_some() || group.edges.iter().any(|edge| wanted(edge.waiter))
+    };
+    let groups: Vec<_> = waits.groups.iter().filter(concerns).collect();
+    let mut candidates: Vec<_> = groups.iter().flat_map(|group| parties(seen, group)).collect();
+    let known: BTreeSet<_> = candidates.iter().filter_map(|one| Some(&one.row?.key)).collect();
+    let alone = |row: &&&RequestPoint<N, L>| (row.key == *key || wanted(row)) && !known.contains(&row.key);
+    let alone: Vec<_> = seen.index.by_key().values().filter(alone).copied().collect();
+    candidates.extend(alone.into_iter().map(Candidate::alone));
+    let writers = log_writers(seen, key);
+    for one in &mut candidates {
+        if one.row.is_some_and(|row| writers.contains(&row.key)) {
+            one.roles.push(Role::Contributor);
+        }
+    }
+    candidates.sort_by_key(|one| (one.rank(key), Reverse(one.waiters), Reverse(one.waited()), one.label()));
+    let mut having = having_most(seen, key, &candidates);
+    // However many wait, there is room for those who had what they wait for.
+    let first = candidates.partition_point(|one| one.rank(key) < ONLY_WAITS);
+    let largest = having.drain(..having.len().min(LARGEST)).collect::<Vec<_>>();
+    candidates.splice(first..first, largest);
+    candidates.append(&mut having);
+    (groups, candidates)
+}
+
+/// What this request itself waited for.
+fn own_wait<N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
+    key: &ActivityKey,
+) -> Option<ActivityWaitClass> {
+    seen.index.by_key().get(key)?.request_wait()?.class
+}
+
+/// The others who had memory for their queries while this request waited for some, or whose open transaction had written
+/// much to the log while it waited for the log rate, the most first. That shows who had much, and not who used it up.
+fn having_most<'a, N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    key: &ActivityKey,
+    known: &[Candidate<'a, RequestPoint<N, L>>],
+) -> Vec<Candidate<'a, RequestPoint<N, L>>> {
+    let own = own_wait(seen, key);
+    let had = |row: &RequestPoint<N, L>| match own {
+        Some(ActivityWaitClass::ExecutionGrant) => row.session_context.reserved_memory().map_or(0, Counter::get),
+        Some(ActivityWaitClass::LogRateGovernance) => {
+            Some(written(row)).filter(|bytes| *bytes >= MUCH_LOG).unwrap_or(0)
+        }
+        _ => 0,
+    };
+    let known: BTreeSet<_> = known.iter().filter_map(|one| Some(&one.row?.key)).collect();
+    let others = seen.index.by_key().values().filter(|row| !known.contains(&row.key));
+    let mut having: Vec<_> = others.map(|&row| (Reverse(had(row)), row)).filter(|(Reverse(had), _)| *had > 0).collect();
+    having.sort_by_key(|(had, row)| (*had, &row.key));
+    having.into_iter().map(|(_, row)| Candidate { roles: vec![Role::Context], ..Candidate::alone(row) }).collect()
+}
+
+/// Whether the request is one of those who have the most of this shortage, so that a case about it names them first. Only
+/// of the memory for queries can somebody have much who does nothing.
+pub fn has_most_of<S: ActivitySession, L: ActivityLock>(
+    index: &ActivityIndex<'_, ActivityPoint<S, L>>,
+    contended: &Contended,
+    row: &ActivityPoint<S, L>,
+) -> bool {
+    if *contended != Contended::Shortage(ActivityWaitClass::ExecutionGrant) {
+        return false;
+    }
+    let reserved = |row: &ActivityPoint<S, L>| row.session_context.reserved_memory().map_or(0, Counter::get);
+    let own = reserved(row);
+    let more =
+        index.by_key().values().filter(|other| (Reverse(reserved(other)), &other.key) < (Reverse(own), &row.key));
+    own > 0 && more.count() < LARGEST
+}
+
+/// What its open transaction had written to the log. Zero also if the server doesn't say it.
+fn written<N: NativeSessionDetails, L: ActivityLock>(row: &RequestPoint<N, L>) -> u64 {
+    row.session_context.transaction_log().map_or(0, |log| log.bytes.get())
+}
+
+/// Who used up the log rate for which this request waited: those who wait for it too, so that they are writing, and whose
+/// transactions have written a good part of all. Many writers with a small part each are no reason one by one.
+fn log_writers<'a, N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    key: &ActivityKey,
+) -> BTreeSet<&'a ActivityKey> {
+    let log_rate = Some(ActivityWaitClass::LogRateGovernance);
+    if own_wait(seen, key) != log_rate {
+        return BTreeSet::new();
+    }
+    let running = || seen.index.by_key().values().copied().filter(|row| !row.idle);
+    let all = running().map(written).fold(0, u64::saturating_add);
+    let writes = |row: &&RequestPoint<N, L>| row.request_wait().is_some_and(|wait| wait.class == log_rate);
+    let much = |row: &&RequestPoint<N, L>| written(row) >= MUCH_LOG.max(all / LOG_PARTS);
+    running().filter(writes).filter(much).map(|row| &row.key).collect()
+}
+
+/// Long texts can use up the space of a case before the number of its participants does.
+pub(crate) fn largest_that_fits(listing: impl Fn(usize) -> Result<DerivedParticipants>) -> Result<DerivedParticipants> {
+    let mut listed = (1..=MAX_PARTICIPANTS).rev().step_by(3).map(&listing);
+    listed.find(|taken| taken.as_ref().map_or(true, DerivedParticipants::is_valid)).unwrap_or_else(|| listing(1))
+}
+
+struct Case<'c, 'f, 'a, N, L> {
+    seen: &'c SeenAt<'f, 'a, RequestPoint<N, L>>,
+    groups: Vec<&'c WaitGroup<'a, RequestPoint<N, L>>>,
+    candidates: Vec<Candidate<'a, RequestPoint<N, L>>>,
+    start_times_round_to_ms: u64,
+}
+
+struct Candidate<'a, Row> {
+    party: ActivityWaitOwner,
+    /// `None` if only others named it, or if nothing says which of its requests they waited for.
+    row: Option<&'a Row>,
+    /// All of its requests, if nothing says which of them the others waited for.
+    requests: Vec<&'a Row>,
+    roles: Vec<Role>,
+    waits: Option<bool>,
+    unseen: Option<DerivedUnseen>,
+    /// How many requests waited for it directly, named or only counted.
+    waiters: usize,
+    named_by: Vec<&'a DiagnosticEvidenceRef>,
+}
+
+/// The participants of one group: a blocker once, and every request that waits.
+fn parties<'a, N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    group: &WaitGroup<'a, RequestPoint<N, L>>,
+) -> Vec<Candidate<'a, RequestPoint<N, L>>> {
+    let mut found = Vec::new();
+    for node in &group.nodes {
+        let waits = |row: &&&RequestPoint<N, L>| group.edges.iter().any(|edge| edge.waiter.key == row.key);
+        let waiting: Vec<_> = node.rows.iter().filter(waits).copied().collect();
+        let only_row = match node.rows.as_slice() {
+            [row] => Some(*row),
+            _ => None,
+        };
+        if node.waiters > 0 {
+            let affected = only_row.filter(|row| waiting.iter().any(|one| one.key == row.key) && is_own_request(row));
+            let position = match node.position {
+                _ if has_let_go_of_its_page(node, group) => Role::Context,
+                WaitPosition::Waits => Role::IntermediateBlocker,
+                WaitPosition::End => Role::HeadBlocker,
+                WaitPosition::LastKnown => Role::LastKnownBlocker,
+            };
+            let names = |edge: &&super::waits::WaitEdge<'a, RequestPoint<N, L>>| edge.owner == Some(&node.party);
+            let named_by = group.edges.iter().filter(names).filter_map(|edge| seen.receipts.get(&edge.waiter.key));
+            found.push(Candidate {
+                party: node.party.clone(),
+                row: only_row,
+                requests: if only_row.is_none() { node.rows.clone() } else { Vec::new() },
+                roles: std::iter::once(position).chain(affected.map(|_| Role::Affected)).collect(),
+                waits: waited(node.position),
+                unseen: unseen(seen, group, node),
+                waiters: node.waiters,
+                named_by: named_by.copied().collect(),
+            });
+        }
+        if node.waiters == 0 || only_row.is_none() {
+            found.extend(waiting.into_iter().map(Candidate::waiting));
+        }
+    }
+    found
+}
+
+/// A page in memory belongs to a session only while a statement works on it. If the session that the server names runs
+/// nothing, it doesn't have the page any more, and nothing says who does.
+fn has_let_go_of_its_page<N, L>(
+    node: &WaitNode<'_, RequestPoint<N, L>>,
+    group: &WaitGroup<'_, RequestPoint<N, L>>,
+) -> bool {
+    let waits_for_a_page = |row: &RequestPoint<N, L>| {
+        let resources = row.wait.as_ref().map(|wait| wait.identified_resources.as_slice()).unwrap_or_default();
+        !resources.is_empty() && resources.iter().all(|resource| resource.kind == WaitResourceKind::MemoryPage)
+    };
+    let behind: Vec<_> = group.edges.iter().filter(|edge| edge.owner == Some(&node.party)).collect();
+    // Of those whom the server only counted, nobody knows what they wait for.
+    !node.rows.is_empty()
+        && node.rows.iter().all(|row| row.key.request.is_none())
+        && !behind.is_empty()
+        && behind.iter().all(|edge| waits_for_a_page(edge.waiter))
+}
+
+fn waited(position: WaitPosition) -> Option<bool> {
+    match position {
+        WaitPosition::Waits => Some(true),
+        WaitPosition::End => Some(false),
+        WaitPosition::LastKnown => None,
+    }
+}
+
+/// A server names a session that others wait for by its number. It adds the login time only if this login may see the
+/// session, and then a row can still be missing. If it names only a transaction, it can say with those who wait for it
+/// why there is no session.
+fn unseen<N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
+    group: &WaitGroup<'_, RequestPoint<N, L>>,
+    node: &WaitNode<'_, RequestPoint<N, L>>,
+) -> Option<DerivedUnseen> {
+    let generation = match &node.party {
+        ActivityWaitOwner::Session { generation, .. } => generation,
+        ActivityWaitOwner::Transaction { native_id, .. } => {
+            let mut behind = group.edges.iter().filter(|edge| edge.owner == Some(&node.party));
+            return behind.find_map(|edge| edge.waiter.session_context.unseen_owner(native_id)).cloned();
+        }
+        ActivityWaitOwner::Unknown { .. } => return None,
+    };
+    if !node.rows.is_empty() {
+        return None;
+    }
+    if generation.is_none() {
+        return Some(DerivedUnseen::NotVisible);
+    }
+    // Rows that contradict each other about the session don't say that it had none.
+    let refused = node.party.session().is_some_and(|session| seen.index.session_generation_is_disqualified(&session));
+    (!refused).then_some(DerivedUnseen::NotListed)
+}
+
+impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {
+    fn waiting(row: &'a RequestPoint<N, L>) -> Self {
+        Self { waits: Some(true), ..Self::alone(row) }
+    }
+
+    /// Nobody waited for it, and this read doesn't name whom it waited for.
+    fn alone(row: &'a RequestPoint<N, L>) -> Self {
+        Self {
+            party: session_party(&row.key.session),
+            row: Some(row),
+            requests: Vec::new(),
+            roles: vec![if is_own_request(row) { Role::Affected } else { Role::Context }],
+            waits: None,
+            unseen: None,
+            waiters: 0,
+            named_by: Vec::new(),
+        }
+    }
+
+    fn rank(&self, key: &ActivityKey) -> u8 {
+        if self.row.is_some_and(|row| row.key == *key) {
+            0
+        } else if self.roles.iter().any(|role| matches!(role, Role::HeadBlocker | Role::LastKnownBlocker)) {
+            1
+        } else if self.waiters > 0 {
+            2
+        } else if self.roles.contains(&Role::Contributor) {
+            3
+        } else {
+            ONLY_WAITS
+        }
+    }
+
+    fn waited(&self) -> Option<Counter> {
+        self.row.and_then(waited_ms)
+    }
+
+    /// Keeps the order the same in every reading of the same rows.
+    fn label(&self) -> (ActivityWaitOwner, Option<ActivityKey>) {
+        (self.party.clone(), self.row.map(|row| row.key.clone()))
+    }
+}
+
+/// The IDs of the listed ones: a blocker by its session, a request by its key.
+#[derive(Default)]
+struct Listed<'c> {
+    blockers: BTreeMap<&'c ActivityWaitOwner, String>,
+    requests: BTreeMap<&'c ActivityKey, String>,
+}
+
+impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, N, L> {
+    fn listing(&self, most: usize) -> Result<DerivedParticipants> {
+        let mut taken = DerivedParticipants::default();
+        let mut listed = Listed::default();
+        for one in self.candidates.iter().take(most) {
+            let Some(participant) = self.participant(one) else { continue };
+            let id = taken.add(participant?)?;
+            if one.waiters > 0 {
+                listed.blockers.insert(&one.party, id.clone());
+            }
+            if let Some(row) = one.row {
+                listed.requests.insert(&row.key, id);
+            }
+        }
+        taken.omitted_entries = count(self.candidates.len() - taken.entries.len());
+        self.connect(&listed, &mut taken)?;
+        self.share(&mut taken)?;
+        Ok(taken)
+    }
+
+    fn participant(&self, one: &Candidate<'_, RequestPoint<N, L>>) -> Option<Result<DerivedParticipant>> {
+        let roles = one.roles.iter().copied();
+        let Some(row) = one.row else {
+            let party = Some(DerivedActor::WaitOwner(one.party.clone()));
+            let mut named = DerivedParticipant::new(party, DerivedWhen::look(self.seen.at), roles);
+            named.unseen.clone_from(&one.unseen);
+            // They all name the same session, so the first of them is enough to look it up.
+            named.evidence = one.named_by.iter().take(1).map(|&reference| reference.clone()).collect();
+            return self.with_what_its_requests_share(named, one).map(Ok);
+        };
+        let receipt = (*self.seen.receipts.get(&row.key)?).clone();
+        let (shown, text_from) = self.seen.with_text(row);
+        let mut participant =
+            DerivedParticipant::from_activity(&shown, roles, self.seen.at, one.waits, receipt.clone());
+        for (statement, read) in participant.statements.iter_mut().zip(text_from) {
+            statement.text_came_from(read);
+        }
+        if one.roles.contains(&Role::Contributor) {
+            let alone = row.session_context.transaction_log().is_some_and(|log| log.of_current_statement);
+            let why = if alone { DerivedStatementSupport::WritesLogAlone } else { DerivedStatementSupport::WritesLog };
+            for known in participant.statements.iter_mut().filter(|known| known.statement().is_known()) {
+                may_be_responsible(known, why.clone(), &DerivedWhen::look(self.seen.at));
+            }
+        }
+        for transaction in participant.sightings.iter_mut().filter_map(|sighting| sighting.transaction.as_mut()) {
+            transaction.id = row.open_transaction().map(str::to_owned);
+            transaction.began = transaction_start(row, self.start_times_round_to_ms);
+        }
+        Some(match self.seen.answers.lock_of(row) {
+            Some((answer, read)) => with_lock(participant, answer, read.capture, &receipt),
+            None => Ok(participant),
+        })
+    }
+
+    /// A session that ran several requests at once shows none of their statements, because nobody knows which one the
+    /// others waited for. Its client and what it did as a whole are known. A request that waited itself is listed too.
+    fn with_what_its_requests_share(
+        &self,
+        mut named: DerivedParticipant,
+        one: &Candidate<'_, RequestPoint<N, L>>,
+    ) -> Option<DerivedParticipant> {
+        let Some(first) = one.requests.first() else { return Some(named) };
+        let receipt = (*self.seen.receipts.get(&first.key)?).clone();
+        if one.waits != Some(true) {
+            let all_wait = one.requests.iter().all(|row| row.request_wait().is_some());
+            let state = if all_wait { DerivedSessionState::Waiting } else { DerivedSessionState::Running };
+            let seen = DerivedSighting::new(self.seen.at, one.waits, receipt.clone());
+            named.sightings.push(DerivedSighting { state: Some(state), ..seen });
+        }
+        let client = first.client.clone().filter(|_| one.requests.iter().all(|row| row.client == first.client));
+        Some(named.reported_by(client, receipt))
+    }
+
+    fn connect(&self, listed: &Listed<'_>, taken: &mut DerivedParticipants) -> Result<()> {
+        for edge in self.groups.iter().flat_map(|group| &group.edges) {
+            let Some(owner) = edge.owner else { continue };
+            let blocker = match owner {
+                ActivityWaitOwner::Unknown { native_id, reason } => {
+                    Some(DerivedWaitBlocker::Unknown { native_id: native_id.clone(), reason: *reason })
+                }
+                known => listed.blockers.get(known).map(|id| DerivedWaitBlocker::Participant { id: id.clone() }),
+            };
+            let waiter = listed.requests.get(&edge.waiter.key);
+            let receipt = self.seen.receipts.get(&edge.waiter.key);
+            match (waiter, blocker, receipt) {
+                (Some(waiter), Some(blocker), Some(&receipt)) if taken.edges.len() < MAX_WAIT_EDGES => {
+                    let edge = self.edge(edge.waiter, waiter.clone(), blocker, receipt.clone());
+                    taken.connect(self.with_lock_of(owner, edge))?;
+                }
+                _ => taken.omitted_edges = taken.omitted_edges.saturating_add(1),
+            }
+        }
+        Ok(())
+    }
+
+    fn edge(
+        &self,
+        row: &RequestPoint<N, L>,
+        waiter: String,
+        blocker: DerivedWaitBlocker,
+        receipt: DiagnosticEvidenceRef,
+    ) -> DerivedWaitEdge {
+        let wait = row.wait.as_ref();
+        let locks = wait.and_then(|wait| wait.resources.as_deref()).unwrap_or_default();
+        let lock = if let [only] = locks { Some(only) } else { None };
+        let resource = match wait.map(|wait| wait.identified_resources.as_slice()) {
+            Some([only]) => Some(DerivedWaitResource::Identified { resource: only.clone() }),
+            _ => lock.and_then(|lock| lock.resource.clone()).map(|lock| DerivedWaitResource::Lock { lock }),
+        };
+        DerivedWaitEdge {
+            waiter,
+            blocker,
+            observed_at: self.seen.at.into(),
+            wait_type: wait.and_then(|wait| wait.native_type.clone()),
+            mode: lock.and_then(|lock| lock.mode.clone()),
+            held_mode: None,
+            resource,
+            object: lock.and_then(|lock| lock.object.clone()),
+            index: lock.and_then(|lock| lock.index.clone()),
+            object_kind: None,
+            being_changed: None,
+            elapsed_ms: wait.and_then(|wait| wait.elapsed_ms),
+            basis: match row.blocking_status {
+                ActivityBlockingStatus::Concluded => DerivedWaitBasis::Concluded,
+                ActivityBlockingStatus::Known | ActivityBlockingStatus::Unknown => DerivedWaitBasis::EngineReported,
+            },
+            evidence: vec![receipt],
+        }
+    }
+
+    /// The follow-up asked what the lock is on and how the one in front of it held it. A session in between holds nothing:
+    /// it only came first.
+    fn with_lock_of(&self, owner: &ActivityWaitOwner, mut edge: DerivedWaitEdge) -> DerivedWaitEdge {
+        let Some(DerivedWaitResource::Identified { resource }) = &edge.resource else { return edge };
+        let answers = self.seen.answers;
+        let blocker = self.candidates.iter().find(|one| one.party == *owner && one.waiters > 0);
+        let held = blocker.and_then(|one| answers.held_by(one.row?, resource)?.mode.as_ref());
+        if let Some(object) = answers.object_behind(resource).filter(|_| edge.object.is_none()) {
+            edge.object = Some(object.name.clone());
+            edge.index = object.index.clone();
+            edge.object_kind = object.kind;
+        }
+        edge.being_changed = held.map(|mode| mode.changes_object);
+        edge.held_mode = held.map(|mode| mode.native.clone());
+        edge
+    }
+
+    /// What several requests waited for at once. All of them count, listed or not.
+    fn share(&self, taken: &mut DerivedParticipants) -> Result<()> {
+        let mut shared: Vec<(&ObservedWaitResource, Vec<&RequestPoint<N, L>>)> = Vec::new();
+        for row in self.candidates.iter().filter_map(|one| one.row) {
+            for resource in row.wait.iter().flat_map(|wait| &wait.identified_resources) {
+                match shared.iter_mut().find(|(known, _)| *known == resource) {
+                    Some((_, rows)) => rows.push(row),
+                    None => shared.push((resource, vec![row])),
+                }
+            }
+        }
+        let answers = self.seen.answers;
+        shared.retain(|(_, rows)| rows.len() > 1);
+        shared.sort_by_key(|(resource, rows)| (Reverse(rows.len()), &resource.native.id));
+        taken.omitted_shared_waits = count(shared.len().saturating_sub(MAX_SHARED_WAITS));
+        for (resource, rows) in shared.into_iter().take(MAX_SHARED_WAITS) {
+            let mut by_type: BTreeMap<&str, u32> = BTreeMap::new();
+            for wait_type in rows.iter().filter_map(|row| row.wait.as_ref()?.native_type.as_deref()) {
+                *by_type.entry(wait_type).or_default() += 1;
+            }
+            if by_type.is_empty() {
+                continue;
+            }
+            let longest = rows.iter().max_by_key(|row| waited_ms(row));
+            let evidence = longest.and_then(|row| self.seen.receipts.get(&row.key)).map(|&one| one.clone());
+            let counted = |(wait_type, waiters): (&str, u32)| DerivedWaitCount { wait_type: wait_type.into(), waiters };
+            let object = answers.object_behind(resource);
+            taken.share(DerivedSharedWait {
+                observed_at: self.seen.at.into(),
+                resource: resource.clone(),
+                object: object.map(|object| object.name.clone()),
+                object_seen_at: object.map(|object| object.seen_at.clone()),
+                object_kind: object.and_then(|object| object.kind),
+                being_changed: answers.is_being_changed(resource),
+                by_type: by_type.into_iter().map(counted).collect(),
+                longest_ms: longest.and_then(|row| waited_ms(row)),
+                evidence: evidence.into_iter().collect(),
+            })?;
+        }
+        Ok(())
+    }
+}
+
+/// A statement counts as responsible only if the server shows that it took the lock. That another one of the same session
+/// can have done it is said, and then nobody is blamed for more than being there.
+///
+/// The server says this after the poll. So the proof names the transaction and the lock, and counts for a wait only where
+/// both are the same. It also names the read with the answer, because the row of the poll shows only who was there.
+fn with_lock(
+    participant: DerivedParticipant,
+    answer: &ChainAnswer,
+    read: &DiagnosticCaptureRef,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<DerivedParticipant> {
+    let shown = answer.held.as_ref().map(|held| DerivedRelation {
+        transaction: Some(held.transaction.clone()),
+        ..DerivedRelation::at(DerivedWhen::look(&held.seen_at)).holding(held.resource.clone()).said_in(read)
+    });
+    match (&answer.lock, shown) {
+        (Some(LockTaker::Unknown { reason }), _) => Ok(participant.unproven_because(reason.clone())),
+        (Some(LockTaker::Statement { basis }), Some(shown)) => {
+            let proof = DerivedStatementProof::StatementTransaction { basis: *basis };
+            participant.responsible(&shown, &proof, std::slice::from_ref(receipt))
+        }
+        (Some(LockTaker::ProbablyStatement), Some(shown)) => {
+            Ok(participant.supported_in(shown, &DerivedStatementSupport::OwnTransaction))
+        }
+        (Some(LockTaker::LastRequest { basis }), Some(shown)) => {
+            let why = DerivedStatementSupport::InLastRequest { basis: *basis };
+            Ok(participant.supported_by_its_last_request(shown, &why))
+        }
+        (Some(LockTaker::LastRequestChangesObject), Some(shown)) => {
+            Ok(participant.supported_by_its_last_request(shown, &DerivedStatementSupport::LastRequestChangesObject))
+        }
+        // Without the lock that it is about, an answer proves nothing.
+        (None, _) | (Some(_), None) => Ok(participant),
+    }
+}
+
+fn count(number: usize) -> u32 {
+    u32::try_from(number).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests;

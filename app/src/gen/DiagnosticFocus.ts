@@ -2,10 +2,15 @@
 import type { ActivityPoint } from "./ActivityPoint";
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { ActivitySessionContext } from "./ActivitySessionContext";
-import type { MssqlDiagnosticFocus } from "./MssqlDiagnosticFocus";
+import type { AskedChain } from "./AskedChain";
+import type { EngineFocus } from "./EngineFocus";
 import type { NativeLockEvidence } from "./NativeLockEvidence";
 import type { RecordedExecutionFocus } from "./RecordedExecutionFocus";
 import type { SessionNativeContext } from "./SessionNativeContext";
 import type { SourceReadFocus } from "./SourceReadFocus";
 
-export type DiagnosticFocus = { "kind": "recorded-execution", focus: RecordedExecutionFocus, } | { "kind": "source-read", focus: SourceReadFocus, } | { "kind": "blocking", focus: ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, } | { "kind": "current-request-work", focus: ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, } | MssqlDiagnosticFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>;
+export type DiagnosticFocus = { "kind": "recorded-execution", focus: RecordedExecutionFocus, } | { "kind": "source-read", focus: SourceReadFocus, } | { "kind": "blocking", focus: ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, 
+/**
+ * The others of the chain, whose statements a server can name after they ended.
+ */
+chain?: AskedChain, } | { "kind": "current-request-work", focus: ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, } | EngineFocus;

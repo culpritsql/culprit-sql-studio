@@ -1,18 +1,15 @@
 //! SQL Server follow-up questions preserve the precise earlier request, including every
 //! selected participant and page receipt when moving from one lookup to the next.
-use super::MssqlFocusedRecipeKind;
 use crate::dataset::FocusedSelection;
-use crate::request_work::{
-    page_waits::{
-        capture::{ActivityPageRoster, ActivityRequestSelector},
-        focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
-    },
-    participant::MssqlRequestFocus,
+use crate::request_work::page_waits::{
+    capture::{ActivityRequestSelector, AskedRequests, RequestsOfPoll},
+    focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef, NativeReadContext,
+    NativeReadContext,
     activity::{
-        ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession,
+        ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, ActivityWaitFocus, AskedChain, RequestPoint,
+        RequestSession,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -25,6 +22,10 @@ use ts_rs::TS;
 pub enum MssqlDiagnosticFocus<Row> {
     PageWait {
         focus: Box<ActivityWaitFocus<Row>>,
+        /// The others who waited for this page. `None` if the texts of all of them are known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        waiters: Option<AskedChain>,
     },
     PageWaitWriters {
         focus: Box<PageWaitWriterFocus<Row>>,
@@ -34,60 +35,37 @@ pub enum MssqlDiagnosticFocus<Row> {
     },
     RequestMemory {
         focus: Box<ActivityRequestFocus<Row>>,
+        /// The others who have or await query memory. `None` if the texts of all of them are known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        others: Option<AskedChain>,
     },
     CompilationAdmission {
         focus: Box<ActivityRequestFocus<Row>>,
+        /// The others who waited to compile. `None` if the texts of all of them are known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        waiters: Option<AskedChain>,
     },
     /// The incident participant justifies a bounded population lookup. It never makes other task rows this
     /// request's exclusive population; every result still names the exact earlier Activity capture.
     PageWaitTasks {
         focus: Box<ActivityRequestFocus<Row>>,
         original_context: Box<NativeReadContext>,
-        original_requests: Vec<ActivityRequestSelector>,
+        original_requests: AskedRequests,
     },
 }
 
 impl<Row> MssqlDiagnosticFocus<Row> {
-    pub fn participant(&self) -> &ActivityRequestFocus<Row> {
+    /// The request whose tasks the answer counts, and how many others the question has no room for. The other questions have a report of their own.
+    pub(crate) fn counted(&self) -> Option<(&ActivityRequestFocus<Row>, u32)> {
         match self {
-            Self::PageWait { focus } => &focus.participant,
-            Self::PageWaitWriters { focus } => &focus.waiter.participant,
-            Self::PageTaskHolders { focus } => &focus.participant,
-            Self::RequestMemory { focus }
-            | Self::CompilationAdmission { focus }
-            | Self::PageWaitTasks { focus, .. } => focus,
-        }
-    }
-    pub fn participant_mut(&mut self) -> &mut ActivityRequestFocus<Row> {
-        match self {
-            Self::PageWait { focus } => &mut focus.participant,
-            Self::PageWaitWriters { focus } => &mut focus.waiter.participant,
-            Self::PageTaskHolders { focus } => &mut focus.participant,
-            Self::RequestMemory { focus }
-            | Self::CompilationAdmission { focus }
-            | Self::PageWaitTasks { focus, .. } => focus,
-        }
-    }
-    pub fn recipe(&self) -> MssqlFocusedRecipeKind {
-        match self {
-            Self::PageWait { .. } => MssqlFocusedRecipeKind::PageWait,
-            Self::PageWaitWriters { .. } => MssqlFocusedRecipeKind::PageWaitWriters,
-            Self::PageTaskHolders { .. } => MssqlFocusedRecipeKind::PageTaskHolders,
-            Self::RequestMemory { .. } => MssqlFocusedRecipeKind::RequestMemory,
-            Self::CompilationAdmission { .. } => MssqlFocusedRecipeKind::CompilationAdmission,
-            Self::PageWaitTasks { .. } => MssqlFocusedRecipeKind::PageWaitTasks,
-        }
-    }
-
-    pub fn original_context(&self) -> Option<&NativeReadContext> {
-        if let Self::PageWaitTasks { original_context, .. } = self { Some(original_context) } else { None }
-    }
-
-    pub fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
-        match self {
-            Self::PageWaitWriters { focus } => focus.references().collect(),
-            Self::PageTaskHolders { focus } => vec![&focus.participant.parent, &focus.page],
-            _ => vec![&self.participant().parent],
+            Self::PageWaitTasks { focus, original_requests, .. } => Some((focus, original_requests.left_out)),
+            Self::PageWait { .. }
+            | Self::PageWaitWriters { .. }
+            | Self::PageTaskHolders { .. }
+            | Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. } => None,
         }
     }
 }
@@ -105,11 +83,10 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
             && frame.source_name() == culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE
     }
 
-    /// Keep every eligible request in key order. The native budget can refuse
-    /// this population, but cannot quietly replace it with a prefix or the trigger.
+    /// Every eligible request of the poll. The question names as many of them as it has room for and counts the rest.
     pub fn page_wait_task_requests<Source>(
         frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-    ) -> culprit_model::Result<Vec<ActivityRequestSelector>> {
+    ) -> culprit_model::Result<RequestsOfPoll> {
         if !frame.read_complete() || frame.context().target.engine() != crate::ID {
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
@@ -126,44 +103,63 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
             if row.reference.is_none() {
                 return Err(culprit_protocol::CollectionStop::InvalidPage.error());
             }
-            requests.push(ActivityRequestSelector {
+            let named = ActivityRequestSelector {
                 key: observation.key.clone(),
                 statement_identity: statement_identity.clone(),
-            });
+            };
+            requests.push((observation, named));
         }
-        Ok(requests)
-    }
-
-    pub fn is_valid(&self) -> bool {
-        if self.participant().target.engine() != crate::ID {
-            return false;
-        }
-        match self {
-            Self::PageWait { focus } => focus.is_valid(),
-            Self::PageWaitWriters { focus } => focus.is_valid(),
-            Self::PageTaskHolders { focus } => focus.is_valid(),
-            Self::RequestMemory { focus } => focus.is_request_memory_focus(),
-            Self::CompilationAdmission { focus } => focus.is_compilation_admission_focus(),
-            Self::PageWaitTasks { focus, original_context, original_requests } => {
-                focus.is_page_wait_tasks_focus(original_context)
-                    && ActivityRequestSelector::is_canonical(original_requests)
-                    && original_requests.iter().any(|request| {
-                        request.key == focus.original.key
-                            && focus.statement_identity.as_ref() == Some(&request.statement_identity)
-                    })
-            }
-        }
+        Ok(RequestsOfPoll::of(requests))
     }
 }
 
 impl<Row: Clone> From<FocusedSelection<'_, Row>> for MssqlDiagnosticFocus<Row> {
     fn from(selection: FocusedSelection<'_, Row>) -> Self {
         match selection {
-            FocusedSelection::RequestMemory(request) => Self::RequestMemory { focus: Box::new(request.clone()) },
-            FocusedSelection::CompilationAdmission(request, _) => {
-                Self::CompilationAdmission { focus: Box::new(request.clone()) }
+            FocusedSelection::RequestMemory { focus, others } => {
+                Self::RequestMemory { focus: Box::new(focus.clone()), others: others.cloned() }
             }
-            FocusedSelection::PageWait(wait, _) => Self::PageWait { focus: Box::new(wait.clone()) },
+            FocusedSelection::CompilationAdmission { focus, waiters, .. } => {
+                Self::CompilationAdmission { focus: Box::new(focus.clone()), waiters: waiters.cloned() }
+            }
+            FocusedSelection::PageWait { focus, waiters, .. } => {
+                Self::PageWait { focus: Box::new(focus.clone()), waiters: waiters.cloned() }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{activity::MssqlActivityPoint, facts::MssqlFact, test_support::page_waits::holder};
+    use culprit_protocol::own_focus::{FocusedQuestion, QuestionRead};
+
+    #[test]
+    fn only_the_question_about_all_tasks_says_how_many_waited() {
+        let (holders, original_context, _) = holder();
+        let about = |left_out| MssqlDiagnosticFocus::PageWaitTasks {
+            focus: Box::new(holders.participant.clone()),
+            original_context: Box::new(original_context.clone()),
+            original_requests: AskedRequests { named: vec![], left_out },
+        };
+        let tasks = about(0);
+        for (found, said) in [
+            (Some(0), "none of this query's tasks waited"),
+            (Some(1), "one of this query's tasks waited"),
+            (Some(3), "3 of this query's tasks waited"),
+            (None, "can't say how many waited"),
+        ] {
+            let words = tasks.finding(found).unwrap().render();
+            assert!(words.contains(said), "{words}");
+            assert!(!words.contains("left out"), "{words}");
+            let of_a_longer_list = about(1234).finding(found).unwrap().render();
+            assert!(of_a_longer_list.starts_with(&words), "{of_a_longer_list}");
+            assert!(of_a_longer_list.contains("Requests left out: 1.2K."), "{of_a_longer_list}");
+        }
+        let holders = MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) };
+        assert_eq!(holders.finding(Some(1)), None, "its answer names the holder");
+        let no_rows: [&MssqlFact<MssqlActivityPoint, (), ()>; 0] = [];
+        assert_eq!(holders.found(&[], &no_rows).unwrap(), None);
     }
 }

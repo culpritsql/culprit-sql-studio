@@ -20,9 +20,7 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
         }
         return Ok(None);
     };
-    if !authority.matches_original(&source.target, &source.source, &source.partition, &source.continuity)
-        || !authority.matches_snapshot(snapshot)
-    {
+    if !authority.fits_capture(source, snapshot) {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(Some(authority))

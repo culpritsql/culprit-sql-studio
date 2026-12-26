@@ -26,7 +26,6 @@ use culprit_mssql::{
 };
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_mssql_portable::reports::catalog::{TableFullTextReport, TableTemporalReport};
-use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
 use culprit_evidence::original_projection::state::reports::invalid_receipt;
 use std::sync::LazyLock;
@@ -48,7 +47,7 @@ fn database_properties(input: OperationalRows<'_>, access: EngineAccess) -> Resu
 }
 
 fn performance_counters(input: OperationalRows<'_>, access: EngineAccess) -> Result<PerformanceCounterReport> {
-    let selected = input.selected(crate::source_id::PERFORMANCE_COUNTERS)?;
+    let selected = input.selected(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)?;
     crate::analysis::performance_counters::explain_source_in(
         input.source,
         selected.coverage,
@@ -99,7 +98,6 @@ native_analyses!(
         BackupHistory(BackupHistoryReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory))];
             backup_history(Sole, crate::analysis::backup_history::explain, admitted = backup_history_in),
         RequestMemory(MemoryParticipantsReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))],
-        TaskSpace(TaskSpaceReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))],
         CompletedSpills(CompletedSpillReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))],
     }
 );

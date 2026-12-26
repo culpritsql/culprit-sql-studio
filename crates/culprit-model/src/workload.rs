@@ -5,7 +5,7 @@ mod statement_origin;
 pub use statement_origin::StatementOrigin;
 
 use crate::format::{self, digits, moments};
-use crate::i18n::{Message, MessageValue};
+use crate::i18n::{Message, MessageValue, ReportText};
 use crate::plan::PortablePlan;
 use crate::span::{SpanLength, last_span_message, log_span_message, since_reset_span_message, span_length, span_words};
 use crate::time::RATE_MIN_HOURS;
@@ -17,12 +17,16 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod distribution;
+pub mod family;
+pub mod heavy;
 mod map;
 mod measurement;
 pub use map::QueryEvidence;
 mod population;
 mod ranking;
+pub mod sampled;
 mod selection;
+pub mod share;
 mod statement_distribution;
 mod temporary_work;
 mod values;
@@ -80,6 +84,15 @@ pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitS
     pub total_cpu_ms: Option<f64>,
     pub total_executions: f64,
     pub query_count: f64,
+    /// The same for the other measures. `None` when the source gives no totals for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_totals: Option<RecordedTotals>,
+    /// The statements that did most of the recorded work, each with all of its queries. `None` when the source doesn't
+    /// say which queries are the same statement, or for several intervals: each one is ranked on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contributors: Option<share::RankedStatements>,
     pub queries: Vec<QueryStat<P, C, V, W>>,
     /// Database time across the window, oldest first. `None` when the source keeps no history and Culprit has no
     /// earlier scans of this connection to compare with.
@@ -110,6 +123,89 @@ pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitS
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_label: Option<crate::LocalizedText>,
+}
+
+/// What the source recorded for statements in a period, besides their time. `None` is unknown, never zero.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RecordedTotals {
+    pub rows: Option<f64>,
+    pub logical_reads: Option<f64>,
+    pub physical_reads: Option<f64>,
+    /// Bytes written to the transaction log.
+    pub log_bytes: Option<f64>,
+    /// Bytes written to temporary files. It isn't the space that they took at any one time.
+    pub temporary_bytes: Option<f64>,
+    /// Time spent on finding a plan, for a source that doesn't count it in the time of the runs.
+    pub planning_ms: Option<f64>,
+    /// Time spent on reading and writing data files, for a source that measures it apart from other waits.
+    pub io_ms: Option<f64>,
+    /// `None` when some of the period's waits are missing or can't be counted.
+    pub waits: Option<RecordedWaits>,
+}
+
+/// All waits that a source recorded in a period.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RecordedWaits {
+    /// Milliseconds by kind of wait. A kind that isn't here wasn't recorded.
+    pub known_ms: std::collections::BTreeMap<crate::WaitClass, f64>,
+    /// Milliseconds that the source itself assigned to no kind. They belong to none of the kinds above, so a share of
+    /// one kind holds without them.
+    pub unassigned_ms: f64,
+}
+
+/// Makes one amount of two. `None` when that would lose a part of them.
+pub(crate) type OneOfBoth = fn(f64, f64) -> Option<f64>;
+
+pub(crate) fn sum_of(one: f64, other: f64) -> Option<f64> {
+    crate::waits::WaitSum::combine(one, other).measured()
+}
+
+impl RecordedWaits {
+    fn with(mut self, other: &Self, both: OneOfBoth) -> Option<Self> {
+        self.unassigned_ms = both(self.unassigned_ms, other.unassigned_ms)?;
+        for (class, ms) in &other.known_ms {
+            let known = self.known_ms.entry(*class).or_default();
+            *known = both(*known, *ms)?;
+        }
+        Some(self)
+    }
+}
+
+impl RecordedTotals {
+    /// Nothing ran yet, so each sum starts at zero.
+    pub fn nothing() -> Self {
+        Self {
+            rows: Some(0.0),
+            logical_reads: Some(0.0),
+            physical_reads: Some(0.0),
+            log_bytes: Some(0.0),
+            temporary_bytes: Some(0.0),
+            planning_ms: Some(0.0),
+            io_ms: Some(0.0),
+            waits: Some(RecordedWaits::default()),
+        }
+    }
+
+    /// Add what the same statements did in another period. A sum with an unknown part is unknown.
+    pub fn add(&mut self, other: &Self) {
+        self.combine(other, sum_of);
+    }
+
+    pub(crate) fn combine(&mut self, other: &Self, both: OneOfBoth) {
+        let one = |own: Option<f64>, other: Option<f64>| both(own?, other?);
+        self.rows = one(self.rows, other.rows);
+        self.logical_reads = one(self.logical_reads, other.logical_reads);
+        self.physical_reads = one(self.physical_reads, other.physical_reads);
+        self.log_bytes = one(self.log_bytes, other.log_bytes);
+        self.temporary_bytes = one(self.temporary_bytes, other.temporary_bytes);
+        self.planning_ms = one(self.planning_ms, other.planning_ms);
+        self.io_ms = one(self.io_ms, other.io_ms);
+        self.waits = self.waits.take().zip(other.waits.as_ref()).and_then(|(own, other)| own.with(other, both));
+    }
 }
 
 /// Native contributors to distributed cumulative counters. A missing epoch or skipped node cannot establish
@@ -233,6 +329,16 @@ impl<P, C, V, W> Workload<P, C, V, W> {
 
     pub fn is_cumulative(&self) -> bool {
         !self.windowed
+    }
+
+    /// Either nobody ranked the statements, or the ranking is here and the queries say which statement they are. With
+    /// only one of the two, a statement that isn't found can still be there.
+    pub fn ranking_is_whole(&self) -> bool {
+        let says_which = self.queries.iter().any(|query| query.statement.is_some());
+        match &self.contributors {
+            Some(ranked) => says_which || ranked.statements.is_empty(),
+            None => !says_which,
+        }
     }
 
     pub fn is_windowed(&self) -> bool {
@@ -1002,12 +1108,20 @@ pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = Wait
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_plan_identity: Option<NativePlanIdentity>,
+    /// The same in every hour and for every ID that the source gave the statement. `None` where nobody asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement: Option<family::StatementId>,
     pub requests: Option<RequestEvidence>,
     /// A CTE write's unambiguous base table, resolved by shared SQL analysis. Absent when unknown or unnecessary.
     pub resolved_write_target: Option<String>,
     pub id: String,
     pub query_hash: Option<String>,
     pub text: String,
+    /// The server keeps only the beginning of a long statement. What `text` doesn't show can still be in the statement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub text_is_cut: bool,
     /// Statement-level recompile recorded from the original text at ingress. Absent stays unknown;
     /// redaction never derives this from `text`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1117,7 +1231,7 @@ impl TimelineSource {
 }
 
 /// Words the switch from one numbered plan to another, and what differs between them when known.
-type PlanSwitchWords = fn(&str, &str, Option<&str>) -> String;
+type PlanSwitchWords = fn(&str, &str, Option<&ReportText>) -> String;
 
 /// An engine's own words for the query history it records.
 #[derive(Clone, Copy)]
@@ -1218,6 +1332,11 @@ impl QueryTrend {
 }
 
 impl<P, C, V, W> QueryStat<P, C, V, W> {
+    /// The query's number on the server. Its own ID is another one if it comes from a saved hour.
+    pub fn native_id(&self) -> &str {
+        self.native_identity.as_ref().map_or(&self.id, |identity| &identity.query_id)
+    }
+
     /// The measured runs of the attached plan, where the source identifies its variants. A statement's average over
     /// all its plans says nothing about whether this particular plan runs cheaply.
     pub fn captured_plan_variant(&self) -> Option<&V>
@@ -1281,7 +1400,7 @@ impl<P, C, V, W> QueryStat<P, C, V, W> {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct PlanVariant<Remote = NoRemoteReads> {
@@ -1312,8 +1431,15 @@ pub struct PlanVariant<Remote = NoRemoteReads> {
     pub page_server_reads: Option<Box<Remote>>,
 }
 
+impl<Remote> PlanVariant<Remote> {
+    /// The plan's number on the server. Its own ID is another one if it comes from a saved hour.
+    pub fn native_id(&self) -> &str {
+        self.native_identity.as_ref().map_or(&self.id, |identity| &identity.plan_id)
+    }
+}
+
 /// A portable snapshot cannot contain a native remote-page observation.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum NoRemoteReads {}
 
@@ -1385,6 +1511,11 @@ pub enum PlanHistoryKind {
 }
 
 impl<P, C, V, W> QueryStat<P, C, V, W> {
+    /// The text for a rule that concludes something from what a statement doesn't say.
+    pub fn whole_text(&self) -> Option<&str> {
+        (!self.text_is_cut).then_some(self.text.as_str())
+    }
+
     pub fn plan_history_matches_workload(&self) -> bool {
         self.plan_history.as_ref().is_none_or(|history| history.kind == PlanHistoryKind::Workload)
     }

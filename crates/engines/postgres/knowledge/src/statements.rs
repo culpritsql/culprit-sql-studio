@@ -2,18 +2,27 @@
 pub mod recorded;
 pub mod workload;
 
-use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, statements as family};
+use crate::family::{
+    CULPRIT_TAG, QuotedRelation, iso_micros,
+    statement_selection::{Amount, Selection, Work},
+    statements as family,
+};
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
+use culprit_check_kit::statement_changes::CounterEpoch;
 use culprit_model::{
     Counter, Error, ErrorCode, MeasurementScope, NativeQueryIdentity, ObservationBounds, Profile, ResetMarker, Result,
+    UtcInstant,
     native_counters::{MeasurementValue, exact_count},
     runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
     workload::{ParallelWorkerCounts, QueryCosts, StatementTemporaryWork},
 };
-use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution};
+use culprit_protocol::{
+    CollectionStop, CountedHistory, CountedSource, NativeRow, StatementCounterSample, StatementDistribution,
+};
+use std::ops::RangeInclusive;
 
 pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
 pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
@@ -24,6 +33,16 @@ pub const TEMP_WRITTEN_BLOCKS: (&str, RuntimeMetricKey) =
 pub const TEMP_READ_TIME_COLUMN: &str = "temp_blk_read_time";
 pub const TEMP_WRITE_TIME_COLUMN: &str = "temp_blk_write_time";
 const TEMP_BLOCK_BYTES: &str = "temp_block_bytes";
+/// Since when the server counts an entry. Version 1.11 of the extension brought it.
+const ENTRY_START: &str = "stats_since";
+
+/// The control file of a cluster has an ID, and a cluster that is set up again gets another one. Only within one of them
+/// does the ID of a statement stay the same, because it's made from the tables' numbers. Its address says which of its
+/// servers counted, so that the work of a standby isn't added to the one of its primary.
+pub static HOURS: CountedSource = CountedSource {
+    name: crate::paged_capture::POSTGRES_STATEMENT_COUNTERS_SOURCE,
+    history: CountedHistory::of_server,
+};
 
 struct MetricSpec {
     column: &'static str,
@@ -221,71 +240,94 @@ pub fn catalog(meta: &Metadata) -> Result<&StatementCatalog> {
         .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
 }
 
-// PG18 extension 1.12's native function contract, including fields not interpreted by this decoder.
-// Old/partial extension installs never inherit a native work bound from a server version or outer LIMIT.
-// https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.11--1.12.sql
-const GUARDED_EXTENSION: &str = "1.12";
-pub const GUARDED_COLUMNS: &[&str] = &[
-    "userid",
-    "dbid",
-    "toplevel",
-    "queryid",
-    "query",
-    "plans",
-    "total_plan_time",
-    "min_plan_time",
-    "max_plan_time",
-    "mean_plan_time",
-    "stddev_plan_time",
-    "calls",
-    "total_exec_time",
-    "min_exec_time",
-    "max_exec_time",
-    "mean_exec_time",
-    "stddev_exec_time",
-    "rows",
-    "shared_blks_hit",
-    "shared_blks_read",
-    "shared_blks_dirtied",
-    "shared_blks_written",
-    "local_blks_hit",
-    "local_blks_read",
-    "local_blks_dirtied",
-    "local_blks_written",
-    "temp_blks_read",
-    "temp_blks_written",
-    "shared_blk_read_time",
-    "shared_blk_write_time",
-    "local_blk_read_time",
-    "local_blk_write_time",
-    "temp_blk_read_time",
-    "temp_blk_write_time",
-    "wal_records",
-    "wal_fpi",
-    "wal_bytes",
-    "wal_buffers_full",
-    "jit_functions",
-    "jit_generation_time",
-    "jit_inlining_count",
-    "jit_inlining_time",
-    "jit_optimization_count",
-    "jit_optimization_time",
-    "jit_emission_count",
-    "jit_emission_time",
-    "jit_deform_count",
-    "jit_deform_time",
-    "parallel_workers_to_launch",
-    "parallel_workers_launched",
-    "stats_since",
-    "minmax_stats_since",
+/// The columns of `pg_stat_statements` and the versions 1.x of the extension that have them. A profile admits only a view
+/// with all columns of its version, so an incomplete installation never counts as measured.
+/// PostgreSQL 14 brings version 1.9, 15 and 16 bring 1.10, 17 brings 1.11 and 18 brings 1.12.
+const GUARDED_COLUMNS: &[(RangeInclusive<u32>, &[&str])] = &[
+    (
+        9..=12,
+        &[
+            "userid",
+            "dbid",
+            "toplevel",
+            "queryid",
+            "query",
+            "plans",
+            "total_plan_time",
+            "min_plan_time",
+            "max_plan_time",
+            "mean_plan_time",
+            "stddev_plan_time",
+            "calls",
+            "total_exec_time",
+            "min_exec_time",
+            "max_exec_time",
+            "mean_exec_time",
+            "stddev_exec_time",
+            "rows",
+            "shared_blks_hit",
+            "shared_blks_read",
+            "shared_blks_dirtied",
+            "shared_blks_written",
+            "local_blks_hit",
+            "local_blks_read",
+            "local_blks_dirtied",
+            "local_blks_written",
+            "temp_blks_read",
+            "temp_blks_written",
+            "wal_records",
+            "wal_fpi",
+            "wal_bytes",
+        ],
+    ),
+    (9..=10, &["blk_read_time", "blk_write_time"]),
+    (
+        10..=12,
+        &[
+            "temp_blk_read_time",
+            "temp_blk_write_time",
+            "jit_functions",
+            "jit_generation_time",
+            "jit_inlining_count",
+            "jit_inlining_time",
+            "jit_optimization_count",
+            "jit_optimization_time",
+            "jit_emission_count",
+            "jit_emission_time",
+        ],
+    ),
+    (
+        11..=12,
+        &[
+            "shared_blk_read_time",
+            "shared_blk_write_time",
+            "local_blk_read_time",
+            "local_blk_write_time",
+            "jit_deform_count",
+            "jit_deform_time",
+            "stats_since",
+            "minmax_stats_since",
+        ],
+    ),
+    (12..=12, &["wal_buffers_full", "parallel_workers_to_launch", "parallel_workers_launched"]),
 ];
+
+/// The columns that this version of the extension has. None for a version that isn't in the list.
+pub fn guarded_columns(extension: &str) -> Option<Vec<&'static str>> {
+    let minor = extension.strip_prefix("1.")?.parse::<u32>().ok()?;
+    let columns: Vec<_> = GUARDED_COLUMNS
+        .iter()
+        .filter(|(versions, _)| versions.contains(&minor))
+        .flat_map(|(_, names)| names.iter().copied())
+        .collect();
+    (!columns.is_empty()).then_some(columns)
+}
 
 pub fn validate_guarded_counters(meta: &Metadata, max_entries: u32) -> Result<()> {
     let catalog = catalog(meta)?;
-    if meta.version / 10_000 != 18
-        || catalog.extension_version.as_deref() != Some(GUARDED_EXTENSION)
+    let known = catalog.extension_version.as_deref().and_then(guarded_columns);
+    if !known.is_some_and(|names| names.iter().all(|name| catalog.columns.contains(*name)))
         || !catalog.max_entries.is_some_and(|entries| (1..=max_entries).contains(&entries))
-        || !GUARDED_COLUMNS.iter().all(|column| catalog.columns.contains(*column))
     {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
@@ -296,14 +338,20 @@ pub fn validate_guarded_counters(meta: &Metadata, max_entries: u32) -> Result<()
 /// All rows in one pg_stat_statements snapshot belong to one database and one postmaster.
 /// The per-entry stats_since witness can predate the postmaster after statistics are restored.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StatementOwner<'a> {
+pub struct StatementOwner<'a> {
     database_oid: u32,
     started_at: &'a str,
+    /// Whether the server says since when it counts each entry. Before version 1.11 of the extension it doesn't, so an
+    /// entry that was evicted and came back looks like one that stayed.
+    pub(crate) knows_starts: bool,
 }
 
 impl StatementOwner<'_> {
     fn require(self, meta: &Metadata) -> Result<()> {
-        if self.database_oid != meta.database_oid || self.started_at != canonical_time(&meta.started_at)? {
+        if self.database_oid != meta.database_oid
+            || self.started_at != canonical_time(&meta.started_at)?
+            || self.knows_starts != catalog(meta)?.columns.contains(ENTRY_START)
+        {
             return Err(invalid());
         }
         Ok(())
@@ -319,10 +367,15 @@ pub(crate) fn guarded_sample_owner(sample: &StatementCounterSample) -> Result<St
     let owner = guarded_entry(&sample.identity, sample.observed_at.as_str())?;
     if sample.member.is_some()
         || sample.scope != MeasurementScope::Database
-        || !matches!(&sample.reset, ResetMarker::At(at) if sample.identity.qualifiers.get("stats_since") == Some(at))
+        || match &sample.reset {
+            ResetMarker::At(at) => sample.identity.qualifiers.get(ENTRY_START) != Some(at),
+            ResetMarker::Unknown => owner.knows_starts,
+            ResetMarker::Generation(_) => true,
+        }
         || sample.distributions.iter().any(|distribution| match &distribution.extrema_reset {
             ResetMarker::At(at) => ObservationBounds::new(at, sample.observed_at.as_str()).is_none(),
-            ResetMarker::Unknown | ResetMarker::Generation(_) => true,
+            ResetMarker::Unknown => owner.knows_starts,
+            ResetMarker::Generation(_) => true,
         })
     {
         return Err(invalid());
@@ -345,19 +398,22 @@ pub fn validate_guarded_definition(
 }
 
 fn guarded_entry<'a>(identity: &'a NativeQueryIdentity, observed_at: &str) -> Result<StatementOwner<'a>> {
-    let since = identity.qualifiers.get("stats_since").ok_or_else(invalid)?;
+    let since = identity.qualifiers.get(ENTRY_START);
     let started_at = identity.qualifiers.get("postmaster_started_at").ok_or_else(invalid)?;
     let database_oid = entry_oid(identity, "dbid").ok_or_else(invalid)?;
     if entry_oid(identity, "userid").is_none()
-        || *since != canonical_time(since)?
         || *started_at != canonical_time(started_at)?
         || !matches!(identity.qualifiers.get("toplevel").map(String::as_str), Some("true" | "false"))
-        || ObservationBounds::new(since, observed_at).is_none()
         || ObservationBounds::new(started_at, observed_at).is_none()
     {
         return Err(invalid());
     }
-    Ok(StatementOwner { database_oid, started_at })
+    if let Some(since) = since
+        && (*since != canonical_time(since)? || ObservationBounds::new(since, observed_at).is_none())
+    {
+        return Err(invalid());
+    }
+    Ok(StatementOwner { database_oid, started_at, knows_starts: since.is_some() })
 }
 
 fn entry_oid(identity: &NativeQueryIdentity, field: &str) -> Option<u32> {
@@ -373,6 +429,7 @@ pub(crate) fn is_top_level(identity: &NativeQueryIdentity) -> bool {
 pub fn query(
     meta: &Metadata,
     definitions: bool,
+    listed: Option<&str>,
     limit: usize,
     max_sql_bytes: usize,
     profile: &Profile,
@@ -380,10 +437,65 @@ pub fn query(
     let catalog = catalog(meta)?;
     PointRead { catalog, version: meta.version, database_oid: meta.database_oid, block_bytes: meta.block_bytes }.sql(
         definitions,
+        listed,
         limit,
         max_sql_bytes,
         profile,
     )
+}
+
+const READ_AND_WRITTEN_BLOCKS: [&str; 4] =
+    ["shared_blks_read", "shared_blks_written", "local_blks_read", "local_blks_written"];
+
+/// The work by which a statement gets into a read.
+pub fn selected_work(meta: &Metadata) -> Result<Work> {
+    let catalog = catalog(meta)?;
+    let layout = Layout::detect(catalog, meta.version)?;
+    let counters = metrics(meta.block_bytes, &layout);
+    let amount = |names: &[&str]| -> Amount {
+        let counters = counters.iter().filter(|counter| names.contains(&counter.column));
+        let present = counters.filter(|counter| catalog.columns.contains(counter.column));
+        present.map(|counter| (counter.column, counter.key.clone())).collect()
+    };
+    Ok(Work {
+        time: amount(&[layout.total, "total_plan_time"]),
+        others: [
+            amount(&["calls"]),
+            amount(&READ_AND_WRITTEN_BLOCKS),
+            amount(&["wal_bytes"]),
+            amount(&[TEMP_READ_BLOCKS.0, TEMP_WRITTEN_BLOCKS.0]),
+        ],
+    })
+}
+
+/// The counters whose sums a server with more statements than a read may list gives for all of them.
+fn summed_columns(catalog: &StatementCatalog, layout: &Layout) -> Vec<&'static str> {
+    let names = ["calls", "rows", layout.total, "total_plan_time", "wal_bytes"];
+    let blocks = [READ_AND_WRITTEN_BLOCKS[0], READ_AND_WRITTEN_BLOCKS[1], TEMP_READ_BLOCKS.0, TEMP_WRITTEN_BLOCKS.0];
+    names.into_iter().chain(blocks).filter(|name| catalog.columns.contains(*name)).collect()
+}
+
+/// Whether a server can have more statements than a read may list. Without the setting nobody knows.
+pub fn may_exceed(meta: &Metadata, listed: u32) -> Result<bool> {
+    Ok(catalog(meta)?.max_entries.is_none_or(|entries| entries > listed))
+}
+
+pub fn survey_sql(meta: &Metadata, listed: u32, profile: &Profile) -> Result<String> {
+    let catalog = catalog(meta)?;
+    let sums = summed_columns(catalog, &Layout::detect(catalog, meta.version)?);
+    let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
+    Ok(selected_work(meta)?.survey_sql(&function, meta.database_oid, listed, &sums))
+}
+
+/// What the listing of a server with more statements asks for, without the amounts that only a survey can give.
+pub fn declared_condition(meta: &Metadata) -> Result<String> {
+    selected_work(meta)?.declared_condition()
+}
+
+/// None if the server has no more statements than the read may list.
+pub fn selection(survey: &impl NativeRow, meta: &Metadata, listed: u32) -> Result<Option<Selection>> {
+    let layout = Layout::detect(catalog(meta)?, meta.version)?;
+    selected_work(meta)?.selection(survey, listed, totals(survey, meta.block_bytes, &layout)?)
 }
 
 struct PointRead<'a> {
@@ -393,7 +505,14 @@ struct PointRead<'a> {
     block_bytes: u32,
 }
 impl PointRead<'_> {
-    fn sql(self, definitions: bool, limit: usize, max_sql_bytes: usize, profile: &Profile) -> Result<String> {
+    fn sql(
+        self,
+        definitions: bool,
+        listed: Option<&str>,
+        limit: usize,
+        max_sql_bytes: usize,
+        profile: &Profile,
+    ) -> Result<String> {
         let Self { catalog, version, database_oid, block_bytes } = self;
         let layout = Layout::detect(catalog, version)?;
         let mut columns = family::entry_columns(true, layout.toplevel);
@@ -405,6 +524,9 @@ impl PointRead<'_> {
         if definitions {
             columns.extend(family::DefinitionColumn::Query.columns(max_sql_bytes));
         } else {
+            if catalog.info {
+                columns.extend(family::epoch_columns(profile, &catalog.schema)?);
+            }
             for spec in metrics(block_bytes, &layout) {
                 if catalog.columns.contains(spec.column) {
                     columns.push(format!("s.{0}::text AS {0}", spec.column));
@@ -426,17 +548,40 @@ impl PointRead<'_> {
             }
         }
         let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
-        Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
+        Ok(family::point_sql(
+            &function,
+            database_oid,
+            None,
+            definitions.then_some(layout.total),
+            &columns,
+            listed,
+            limit,
+        ))
     }
 }
 
-/// The layout that the guard above admits, installed under an example schema.
-pub(crate) fn guarded_catalog() -> StatementCatalog {
+/// The layout that a server of this version brings, installed under an example schema. The guard above admits it from 14
+/// on. Versions 1.7 and 1.8 of the extension don't tell a statement of a client from one inside a function.
+pub(crate) fn shipped_catalog(version: u32) -> StatementCatalog {
+    let extension = match version / 10_000 {
+        ..=12 => "1.7",
+        13 => "1.8",
+        14 => "1.9",
+        15 | 16 => "1.10",
+        17 => "1.11",
+        _ => "1.12",
+    };
+    let (old, oldest) = (version < 140_000, version < 130_000);
+    let known = guarded_columns(if old { "1.9" } else { extension }).into_iter().flatten();
+    let columns = known
+        .filter(|name| !old || *name != "toplevel")
+        .filter(|name| !oldest || !(name.starts_with("wal_") || name.contains("plan")))
+        .map(|name| if oldest { name.replace("_exec_time", "_time") } else { name.into() });
     StatementCatalog {
         schema: "public".into(),
-        columns: GUARDED_COLUMNS.iter().copied().map(String::from).collect(),
-        info: true,
-        extension_version: Some(GUARDED_EXTENSION.into()),
+        columns: columns.collect(),
+        info: !old,
+        extension_version: Some(extension.into()),
         max_entries: None,
     }
 }
@@ -453,7 +598,7 @@ pub fn entry_identity(
     let mut identity = native.qualified("dbid");
     identity.qualifiers.insert("postmaster_started_at".into(), canonical_time(started_at)?);
     if let Some(since) = stats_since {
-        identity.qualifiers.insert("stats_since".into(), canonical_time(since)?);
+        identity.qualifiers.insert(ENTRY_START.into(), canonical_time(since)?);
     }
     Ok(identity)
 }
@@ -467,17 +612,13 @@ pub fn scan_identity(row: &impl NativeRow) -> Result<NativeQueryIdentity> {
     entry_identity(native, &database_oid, &started_at, row.value("stats_since").flatten())
 }
 
-fn reset_marker(row: &impl NativeRow, name: &str) -> Result<ResetMarker> {
-    opt_text(row, name)
-        .map(|value| canonical_time(&value).map(ResetMarker::At))
-        .transpose()
-        .map(|value| value.unwrap_or(ResetMarker::Unknown))
+fn observed_at(row: &impl NativeRow) -> Result<UtcInstant> {
+    UtcInstant::try_from(text(row, "observed_at")?).map_err(|_| invalid())
 }
 
-pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounterSample> {
-    let layout = Layout::detect(catalog(meta)?, meta.version)?;
+fn totals(row: &impl NativeRow, block_bytes: u32, layout: &Layout) -> Result<Vec<StatementCounter>> {
     let mut totals = vec![];
-    for spec in metrics(meta.block_bytes, &layout) {
+    for spec in metrics(block_bytes, layout) {
         if row.value(spec.column).flatten().is_none() {
             continue;
         }
@@ -488,8 +629,19 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
         };
         totals.push(StatementCounter { key: spec.key, unit: spec.unit, total });
     }
-    let reset = reset_marker(row, "stats_since")?;
-    let extrema_reset = reset_marker(row, "minmax_stats_since")?;
+    Ok(totals)
+}
+
+/// What each row of a read says about the counters of all statements. Before version 1.9 the extension doesn't say it.
+pub fn counter_epoch(row: &impl NativeRow, meta: &Metadata) -> Result<CounterEpoch> {
+    if catalog(meta)?.info { family::counter_epoch(row) } else { Ok(CounterEpoch::UNKNOWN) }
+}
+
+pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounterSample> {
+    let layout = Layout::detect(catalog(meta)?, meta.version)?;
+    let totals = totals(row, meta.block_bytes, &layout)?;
+    let reset = family::reset_marker(row, "stats_since")?;
+    let extrema_reset = family::reset_marker(row, "minmax_stats_since")?;
     let mut distributions = vec![];
     for (key, mean, min, max, stddev) in [
         (RuntimeMetricKey::Duration, layout.mean, layout.min, layout.max, layout.stddev),
@@ -525,7 +677,7 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
         member: None,
         scope: MeasurementScope::Database,
         identity,
-        observed_at: culprit_model::UtcInstant::try_from(text(row, "observed_at")?).map_err(|_| invalid())?,
+        observed_at: observed_at(row)?,
         reset,
         totals,
         distributions,
@@ -857,6 +1009,7 @@ mod parallel_worker_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_protocol::{QueryIdGeneration, SourcePartition};
 
     #[test]
     fn measured_zero_costs_survive_but_unsupported_costs_remain_unknown() {
@@ -932,5 +1085,17 @@ mod tests {
             operational.contains("QuotedRelation::qualified(") && !operational.contains("FROM {namespace}.{name}"),
             "operational::branch must build its relation via QuotedRelation"
         );
+    }
+
+    #[test]
+    fn a_statement_keeps_its_id_within_its_cluster_and_each_server_of_it_counts_for_itself() {
+        let read = |address: &str| {
+            let member = Some(crate::instance::endpoint(address, "5432", "-42").unwrap());
+            (HOURS.history)(&SourcePartition::InstanceLocal { member, epoch: Some("start".into()) }).unwrap()
+        };
+        let (primary, standby) = (read("10.0.0.1"), read("10.0.0.2"));
+        assert_eq!(primary.query_ids, QueryIdGeneration::Known { id: "-42".into() });
+        assert_eq!(primary.query_ids, standby.query_ids);
+        assert_ne!(primary.population, standby.population);
     }
 }

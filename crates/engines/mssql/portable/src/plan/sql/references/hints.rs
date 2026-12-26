@@ -1,5 +1,5 @@
 //! Hints belong to one selected SQL Server statement. Capture their meaning before
-//! the terminal OPTION list is cut. Literal text and other statements supply no evidence.
+//! the masking, which cuts the OPTION list at a hint it doesn't know. Literal text and other statements supply no evidence.
 
 use super::{Token, options, readings_for_grammar, word};
 use culprit_model::plan::{PlanStatementHints, PortablePlan};

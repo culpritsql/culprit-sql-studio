@@ -284,7 +284,7 @@ fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) ->
     };
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
-        manifest_sha256: digest(id.as_bytes()),
+        manifest_sha256: digest(id.as_bytes()).into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let row = crate::Observation::sample(

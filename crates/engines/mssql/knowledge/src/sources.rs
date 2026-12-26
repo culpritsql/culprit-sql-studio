@@ -105,7 +105,13 @@ pub const SEQUENCE_CAPACITY: Source = Source {
 };
 
 /// Query Store's runtime statistics, plans and waits per query, by interval.
-pub use crate::query_store::QUERY_STORE;
+pub use crate::query_store::{QUERY_STORE, QUERY_STORE_TIMELINE};
+/// When the server started, which is when the counters in its views began.
+pub const SERVER_START: Source = Source {
+    name: read_sources::catalog::SERVER_START.id,
+    reads: read_sources::catalog::SERVER_START.reads,
+    delivers: &[],
+};
 /// Query Store wait categories over the selected workload window, including known zeroes.
 pub const QUERY_WAITS: Source = Source {
     name: read_sources::query_store::QUERY_WAITS.id,
@@ -476,6 +482,7 @@ pub const ALL: &[Source] = &[
     SEQUENCE_CAPACITY,
     SUSPECT_PAGES,
     QUERY_STORE,
+    QUERY_STORE_TIMELINE,
     QUERY_WAITS,
     PLAN_CACHE,
     TABLES,
@@ -514,6 +521,7 @@ pub const ALL: &[Source] = &[
     UNENCRYPTED_SESSIONS,
     SCOPED_SETTINGS,
     SERVER_SETTINGS,
+    SERVER_START,
     QUERY_STORE_SETTINGS,
     POOL_GOVERNANCE_SETTINGS,
     PROCESSOR_TOPOLOGY,
@@ -598,8 +606,10 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE,
         crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
         crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
+        crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE,
     ],
     retained_plans: Some(RETAINED_PLANS),
+    query_history: Some(crate::query_store::QUERY_STORE),
     optional: OptionalSources {
         request_memory: &[CURRENT_REQUEST_MEMORY.name],
         session_memory: &[],
@@ -615,6 +625,34 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         ],
         shared_resources: &[MEMORY_CLERKS.name, SCHEDULERS.name, INSTANCE_RESOURCES.name],
     },
+    in_app: &[
+        ("COMPILATION_GATEWAYS", crate::read_sources::query_store::COMPILATION_GATEWAYS.id),
+        ("DATABASE_PROPERTIES", crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE),
+        ("GRANTS", crate::read_sources::activity::STATEMENT_GRANTS.id),
+        ("INSTANCE_RESOURCES", crate::read_sources::resources::INSTANCE_RESOURCES.id),
+        ("MEMORY_FAILURES", crate::read_sources::resources::MEMORY_FAILURES.id),
+        ("MSSQL_AGENT_CONTEXT", crate::read_sources::agent_jobs::CONTEXT.id),
+        ("MSSQL_AGENT_HISTORY", crate::read_sources::agent_jobs::HISTORY.id),
+        ("MSSQL_AGENT_JOBS", crate::read_sources::agent_jobs::JOBS.id),
+        ("MSSQL_AGENT_STEPS", crate::read_sources::agent_jobs::STEPS.id),
+        ("MSSQL_CDC_ERRORS", crate::operations::cdc::MSSQL_CDC_ERRORS_SOURCE),
+        ("MSSQL_CDC_SCANS", crate::operations::cdc::MSSQL_CDC_SCANS_SOURCE),
+        ("MSSQL_CDC_STATUS", crate::operations::cdc::MSSQL_CDC_STATUS_SOURCE),
+        ("MSSQL_CHANGE_FEED_ERRORS", crate::operations::change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE),
+        ("MSSQL_CHANGE_FEED_SCANS", crate::operations::change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE),
+        ("MSSQL_CHANGE_FEED_STATUS", crate::operations::change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE),
+        ("MSSQL_CPU_NODES", crate::resources::numa_nodes::MSSQL_CPU_NODES_SOURCE),
+        ("MSSQL_MEMORY_NODES", crate::resources::numa_nodes::MSSQL_MEMORY_NODES_SOURCE),
+        ("PAGE_WAIT_TARGETS", crate::read_sources::activity::PAGE_WAIT_TARGETS.id),
+        ("PERFORMANCE_COUNTERS", crate::read_sources::resources::PERFORMANCE_COUNTERS.id),
+        ("PERSISTENT_VERSION_STORE", crate::read_sources::resources::PERSISTENT_VERSION_STORE.id),
+        ("QUERY_COMPILATION", crate::read_sources::query_store::QUERY_COMPILATION.id),
+        ("QUERY_STORE", crate::read_sources::query_store::QUERY_STORE.id),
+        ("SCHEDULERS", crate::read_sources::resources::SCHEDULERS.id),
+        ("STATEMENT_RUNTIME_CACHE", crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE),
+        ("SUSPECT_PAGES", crate::suspect_pages::SOURCE),
+        ("TASK_SPACE", crate::read_sources::activity::TASK_SPACE.id),
+    ],
 };
 
 #[cfg(test)]

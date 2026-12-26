@@ -505,10 +505,7 @@ fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_model::Roster>) -> ExitCo
             None => {
                 // A language Culprit doesn't have: English, with a word on stderr (the output itself stays clean).
                 let known: Vec<String> = culprit_model::i18n::languages().iter().map(|l| l.code.clone()).collect();
-                eprintln!(
-                    "{}",
-                    t!("cli.no_language", code = culprit_model::REDACTED_PLACEHOLDER, known = known.join(", "))
-                );
+                eprintln!("{}", t!("cli.no_language", code = code, known = known.join(", ")));
                 culprit_model::i18n::LanguageContext::english()
             }
         },
@@ -1132,7 +1129,7 @@ mod tests {
         let both = scan_args(&["--window", "6h", "--window-days", "2"]).err().expect("conflict");
         assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
         let garbage = scan_args(&["--window", "6"]).err().expect("no unit");
-        assert!(garbage.to_string().contains("isn't a window"), "{garbage}");
+        assert!(garbage.to_string().contains("\"6\" isn't a window"), "{garbage}");
     }
 
     #[test]

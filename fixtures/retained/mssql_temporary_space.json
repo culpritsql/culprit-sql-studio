@@ -1,0 +1,152 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "private-compute-namespace",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-compute-a",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "start-a"
+    },
+    "source": "mssql-cleanup",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": "cleanup",
+          "observed_from": "2020-01-01T12:00:00Z",
+          "observed_until": "2020-01-01T12:00:01Z",
+          "records": 2,
+          "sources": [
+            {
+              "source": "persistent version store",
+              "state": "not-applicable",
+              "records": 0,
+              "complete_scope": false,
+              "error_code": null,
+              "stopped": null
+            },
+            {
+              "source": "open transactions",
+              "state": "collected",
+              "records": 1,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            },
+            {
+              "source": "version store",
+              "state": "collected",
+              "records": 1,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        },
+        "header": {
+          "kind": "local-resource",
+          "data": {
+            "database_writable": true
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "open transactions",
+        "key": "oldest-cleanup-transaction",
+        "scope": "database",
+        "body": {
+          "kind": "engine",
+          "data": {
+            "engine": "mssql",
+            "fact": {
+              "kind": "mssql-cleanup-horizon",
+              "data": {
+                "oldest_confirmed": {
+                  "session": {
+                    "id": "58",
+                    "generation": "2020-01-01T10:00:00.003"
+                  },
+                  "transaction": {
+                    "id": "1002",
+                    "generation": "2020-01-01T12:00:00.003"
+                  },
+                  "observed_time_without_offset": "2020-01-01T13:00:00.003",
+                  "age_seconds": "3600",
+                  "program": "application-worker",
+                  "native_status": "sleeping",
+                  "log_record_count": "0",
+                  "log_bytes_used": "0",
+                  "begin_lsn": null,
+                  "row_version_participant": true,
+                  "snapshot_isolation": true,
+                  "transaction_sequence_number": "9007199254740993",
+                  "versioning_age_seconds": "12"
+                },
+                "oldest_unattributed_versioning": null
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "version store",
+        "key": "tempdb-version-store",
+        "scope": "database",
+        "body": {
+          "kind": "counter-sample",
+          "data": {
+            "key": "tempdb-version-store",
+            "value": {
+              "kind": "integer",
+              "value": "64"
+            },
+            "unit": {
+              "kind": "kibibytes"
+            },
+            "nature": "gauge",
+            "scope": "database",
+            "reset": {
+              "kind": "unknown"
+            },
+            "native_object": "sys.dm_tran_version_store_space_usage",
+            "native_name": "reserved_space_kb",
+            "native_instance": null,
+            "native_type": null
+          }
+        }
+      }
+    }
+  ]
+]

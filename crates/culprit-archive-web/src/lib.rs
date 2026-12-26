@@ -1788,20 +1788,25 @@ mod tests {
 
     #[tokio::test]
     async fn archive_incident_and_window_routes_enforce_roster_database_match_and_redaction() {
-        use culprit_core::{
-            DerivedCaller, DerivedIncident, DerivedIncidentQuery, DerivedQueryIdentity, WindowSchemaCatalog,
-            WindowTelemetry, WindowWorkload,
-        };
+        use culprit_core::{DerivedIncident, WindowSchemaCatalog, WindowTelemetry, WindowWorkload};
         use culprit_model::{
             catalog::ColumnInfo,
             deadlock::Deadlock,
-            derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
+            derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedParticipantRole},
             error_detail::DeliveryProblem,
+            finding::Confidence,
             identity::DatabaseIdentity,
             plan::{ActivityClient, DefinitionPayload},
         };
         use culprit_protocol::{
             IncidentDatabaseSelector, IncidentReadGap, PublishedResourceWindow, WarehouseWindowView,
+            derived_diagnosis::{
+                CaseVerdict, DerivedCase, DerivedConfidence, DerivedImpact,
+                participants::{
+                    DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants,
+                    DerivedSharedWait, DerivedStatement, DerivedWaitCount, DerivedWhen,
+                },
+            },
             reports::incident_history_report::IncidentHistoryReport,
         };
         use serde_json::json;
@@ -1827,48 +1832,46 @@ mod tests {
         let messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages =
             serde_json::from_str(include_str!("../../../fixtures/incident-history.sample.messages.json")).unwrap();
 
-        let mssql_identity: DerivedQueryIdentity = serde_json::from_value(json!({
-            "kind": "cached-statement",
-            "data": {
-                "identity": {
-                    "plan_handle": "0x06000100aa",
-                    "sql_handle": "0x02000000bb",
-                    "statement_start_bytes": 0,
-                    "statement_end_bytes": -1,
-                    "created_without_offset": "2020-01-01T12:00:00",
-                    "plan_generation": "1"
-                },
-                "database_id": 5,
-                "query_hash": null,
-                "origin": "application",
-                "monitoring_template_id": null,
-                "source_text_bytes": null,
-                "source_text_complete": true
-            }
-        }))
-        .unwrap();
-        let caller = DerivedCaller {
-            client: Some(ActivityClient {
+        let participant = |id: &str, role| {
+            let session = culprit_model::NativeActivityIdentity { id: id.into(), generation: "login".into() };
+            let key = culprit_model::ActivityKey { session, request: None, transaction: None };
+            let client = ActivityClient {
                 application: Some(disclosure_probe::stored_client()),
                 user: Some("canary_user".into()),
                 host: Some("canary_host".into()),
-            }),
-            session_context: None,
-            evidence: original.clone(),
+            };
+            DerivedParticipant::new(
+                Some(DerivedActor::Activity(key)),
+                DerivedWhen::look("2020-01-01T12:00:00Z"),
+                [role],
+            )
+            .reported_by(Some(client), original.clone())
         };
-        let unredacted_query = DerivedIncidentQuery {
-            causal_role: None,
-            identity: Some(mssql_identity),
-            // Include unredacted SQL literal via serde so `/api/archive/incident` must actively run `redact_for_grammar`.
-            sql: DefinitionPayload::Available {
+        // The saved text still has its literal, so `/api/archive/incident` must actively run `redact_for_sharing`.
+        let mut waited = participant("61", DerivedParticipantRole::Affected);
+        waited.statements.push(DerivedParticipantStatement::Suffered {
+            statement: DerivedStatement::new(DefinitionPayload::Available {
                 text: "SELECT name FROM dbo.orders WHERE secret = 'CANARY_INCIDENT_SECRET'".into(),
                 sha256: culprit_model::Digest::parse(&"c".repeat(64)).unwrap(),
                 redaction_version: culprit_model::plan::REDACTION_VERSION,
                 recompile_on_execution: None,
-            },
-            caller: Some(caller.clone()),
+                cut_by_source: false,
+            }),
+        });
+        let mut participants = DerivedParticipants::default();
+        participants.entries.push(waited);
+        participants.entries.push(participant("70", DerivedParticipantRole::LastKnownBlocker));
+        participants.shared_waits.push(DerivedSharedWait {
+            observed_at: "2020-01-01T12:00:00Z".into(),
+            resource: disclosure_probe::locked_row(),
+            object: Some("dbo.orders".into()),
+            object_seen_at: None,
+            object_kind: None,
+            being_changed: None,
+            by_type: vec![DerivedWaitCount { wait_type: "LCK_M_U".into(), waiters: 1 }],
+            longest_ms: None,
             evidence: vec![original.clone()],
-        };
+        });
         let base_report = IncidentReadReport {
             database: expected_db.clone(),
             from: "2020-01-01T11:55:00Z".into(),
@@ -1877,6 +1880,7 @@ mod tests {
             discovery_complete: false,
             incidents: vec![DerivedIncident {
                 analysis_id: digest(b"archive-incident-test"),
+                engine: ids::MSSQL,
                 database: Some(expected_db.clone()),
                 display: DerivedDisplayContext {
                     connection_alias: "saved-route".into(),
@@ -1887,16 +1891,22 @@ mod tests {
                 original_interval: None,
                 revision_reference: original,
                 victim_summary: messages.victim_summary.render(),
-                affected_queries: vec![unredacted_query.clone()],
-                culprit_queries: vec![],
-                candidate_queries: vec![unredacted_query],
-                attribution_status: DerivedAttributionStatus::CandidatesOnly,
-                mechanism: None,
+                earlier: None,
+                case: DerivedCase::new(
+                    CaseVerdict {
+                        status: DerivedAttributionStatus::Unestablished,
+                        headline: None,
+                        confidence: DerivedConfidence { level: Confidence::Low, reasons: Vec::new() },
+                        impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![], over_day: vec![] },
+                    },
+                    Vec::new(),
+                    participants,
+                ),
                 developer_action: messages.developer_action.render(),
                 verification: messages.verification.render(),
-                caller: Some(caller),
                 messages,
             }],
+            interpretations: vec![],
             analyses: vec![],
             history,
             relationships: vec![],
@@ -1960,8 +1970,9 @@ mod tests {
             assert_eq!(err, serde_json::to_value(DeliveryProblem::DestinationChanged.error()).unwrap());
         }
 
-        // 4. Valid rostered `/api/archive/incident` hides SQL literals and names the caller.
+        // 4. Valid rostered `/api/archive/incident` hides SQL literals and names every client, with or without a statement.
         let report_ok = base_report.clone();
+        let originals = disclosure_probe::OriginalDigests::default().withheld_in(&base_report);
         let ok_reader = Arc::new(StubReader {
             incident_reply: Some(Arc::new(move || Ok(report_ok.clone()))),
             ..Default::default()
@@ -1974,16 +1985,22 @@ mod tests {
         let wire = String::from_utf8(ok_resp.body).unwrap();
         assert!(!wire.contains("CANARY_INCIDENT_SECRET"), "/api/archive/incident leaked a literal: {wire}");
         assert_eq!(disclosure_probe::violation(&wire), None, "/api/archive/incident");
+        assert!(wire.contains(disclosure_probe::LOCKED_ROW), "{wire}");
         let ok_json: serde_json::Value = serde_json::from_str(&wire).unwrap();
-        let incident = &ok_json["report"]["incidents"][0];
-        for shown in [incident, &incident["affected_queries"][0], &incident["candidate_queries"][0]] {
-            let client = &shown["caller"]["client"];
+        assert!(!originals.is_empty());
+        assert_eq!(originals.shown_in(&wire), None, "/api/archive/incident");
+        assert_eq!(ok_json["report"]["incidents"][0]["revision_reference"]["payload_sha256"], "withheld");
+        let shown = ok_json["report"]["incidents"][0]["case"]["participants"]["entries"].as_array().unwrap();
+        assert_eq!(shown.len(), 2);
+        for participant in shown {
+            let client = &participant["client"];
             assert_eq!(
                 [&client["application"], &client["user"], &client["host"]],
                 [disclosure_probe::SHOWN_CLIENT, "canary_user", "canary_host"]
             );
         }
-        let published_sql = ok_json["report"]["incidents"][0]["affected_queries"][0]["sql"]["text"].as_str().unwrap();
+        assert_eq!(shown[1]["statements"], json!([]));
+        let published_sql = shown[0]["statements"][0]["statement"]["sql"]["text"].as_str().unwrap();
         assert!(published_sql.contains("'?'"), "expected redacted SQL literal in `{published_sql}`");
 
         // 5. `/api/archive/window` serializes under `AdviceDisclosure::Redacted`, names who took part in a deadlock,
@@ -2045,6 +2062,7 @@ mod tests {
             originals: vec![],
             workload: WindowWorkload::NotRequested,
             next: None,
+            answers: Default::default(),
             incidents: base_report,
             incident_limitations: vec![],
             published: vec![],
@@ -2073,6 +2091,8 @@ mod tests {
                 ..Default::default()
             }),
         };
+        let win_originals = disclosure_probe::OriginalDigests::default().withheld_in(&win_report);
+        assert!(!win_originals.is_empty());
         let win_reader = Arc::new(StubReader {
             window_reply: Some(Arc::new(move |_| Ok(win_report.clone()))),
             ..Default::default()
@@ -2093,8 +2113,9 @@ mod tests {
             assert!(!win_wire.contains(forbidden), "/api/archive/window leaked `{forbidden}`: {win_wire}");
         }
         let win_json: serde_json::Value = serde_json::from_str(&win_wire).unwrap();
+        assert_eq!(win_originals.shown_in(&win_wire), None, "/api/archive/window");
         assert_eq!(
-            win_json["incidents"]["incidents"][0]["caller"]["client"]["application"],
+            win_json["incidents"]["incidents"][0]["case"]["participants"]["entries"][0]["client"]["application"],
             disclosure_probe::SHOWN_CLIENT
         );
         let participant = &win_json["telemetry"]["deadlocks"][0]["processes"][0];

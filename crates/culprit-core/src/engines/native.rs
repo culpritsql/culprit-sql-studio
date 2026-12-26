@@ -36,6 +36,7 @@ pub trait NativeEngineSpec: Send + Sync {
     fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection>;
     fn retained_settings(&self) -> &dyn NativeRetainedSettings;
     fn samples(&self) -> &dyn NativeSamples;
+
     fn scan(&self) -> &dyn NativeScan;
     fn sections(&self) -> &dyn NativeSections;
 
@@ -89,7 +90,7 @@ pub use census::NativeCensus;
 pub use checks::NativeChecks;
 pub use cleanup::NativeCleanup;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
-pub use diagnostic_inputs::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
+pub use diagnostic_inputs::NativeDiagnosticInputs;
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
 pub use evidence::NativeCheckEvidence;
 pub use history::NativeHistory;
@@ -107,7 +108,8 @@ pub use sections::NativeSections;
 pub use settings::NativeSettings;
 pub use snapshot_redaction::{NativeSnapshotRedaction, SharingGap};
 pub use source_scope::NativeSourceScope;
-pub use statements::{NativeStatementCounters, RetainedStatements};
+pub(super) use statements::CountedReport;
+pub use statements::{NativeStatementCounters, RankStatements, RetainedStatements, SavedCounters, StatementReport};
 pub use vocabulary::NativeSourceVocabulary;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {

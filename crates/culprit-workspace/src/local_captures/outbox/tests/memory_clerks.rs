@@ -1,7 +1,6 @@
 use super::*;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
-use culprit_core::source_id;
 use culprit_model::{
     SectionCell, SectionStatus,
     coverage::StateSourceCoverage,
@@ -102,16 +101,20 @@ async fn native_partial_and_denied_sources_do_not_become_healthy_empty_after_a_c
         };
         if denied {
             rows.retain(
-                |row| !matches!(row, TelemetryRecord::Operational(row) if row.source == source_id::MEMORY_CLERKS),
+                |row| !matches!(row, TelemetryRecord::Operational(row) if row.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id),
             );
             header.records = rows.len() as u32;
             header.sources[0] = StateSourceCoverage::unavailable(
-                source_id::MEMORY_CLERKS.into(),
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
                 culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             );
         } else {
-            header.sources[0] = StateSourceCoverage::observed(source_id::MEMORY_CLERKS.into(), 2, false);
+            header.sources[0] = StateSourceCoverage::observed(
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+                2,
+                false,
+            );
         }
         let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let result = clerks(&reader(&fixture), &fixture.manifest.capture.observation_id).await.unwrap();
@@ -148,7 +151,7 @@ async fn analysis_kind_and_declared_shared_source_cannot_be_inferred_from_a_coun
     header.sources[0].source = "different-native-source".into();
     for row in &mut rows {
         if let TelemetryRecord::Operational(row) = row
-            && row.source == source_id::MEMORY_CLERKS
+            && row.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id
         {
             row.source = "different-native-source".into();
         }

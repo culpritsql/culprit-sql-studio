@@ -97,7 +97,7 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
         )
         .is_ok()
     );
-    for mutation in ["cdc", "vendor", "member", "bounds", "reset", "point-clock", "position"] {
+    for mutation in ["cdc", "vendor", "member-vendor", "member", "bounds", "reset", "point-clock", "position"] {
         let mut s = valid.clone();
         let mut p = original.clone();
         match mutation {
@@ -115,6 +115,13 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
                 };
                 member.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 p.context.target = s.target.clone();
+                p.context.partition = s.partition.clone();
+            }
+            "member-vendor" => {
+                let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut s.partition else {
+                    unreachable!()
+                };
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 p.context.partition = s.partition.clone();
             }
             "member" => {
@@ -150,13 +157,16 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
         } else {
             culprit_portable_roster::engine_ids::MSSQL
         };
-        if mutation == "vendor" {
+        let refused_by = match mutation {
+            // PostgreSQL has no such dataset, so SQL Server's rule isn't asked.
+            "vendor" => Some("telemetry.export.operational_dataset_engine_matches"),
+            "member-vendor" => Some("telemetry.export.mssql_operational_row_matches_dataset"),
+            _ => None,
+        };
+        if refused_by.is_some() {
             let owner = roster.require(&s.target.engine()).unwrap();
             let native = bad.clone().into_export(&s, owner.spec()).expect_err(mutation);
-            assert_eq!(
-                native.diagnostic().unwrap().locator(),
-                Some("telemetry.export.mssql_operational_row_matches_dataset")
-            );
+            assert_eq!(native.diagnostic().unwrap().locator(), refused_by, "{mutation}");
         }
         let error = ExportedRecord::new_in(&s, &capture, bad, crate::test_support::engine(&roster, &owner_id))
             .expect_err(mutation);

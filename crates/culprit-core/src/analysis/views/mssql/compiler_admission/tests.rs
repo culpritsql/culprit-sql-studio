@@ -10,7 +10,7 @@ use culprit_protocol::{NativeReadContext, SourcePartition};
 fn gateway(pool: &str, waiting: u64) -> crate::Observation {
     let object = "sys.dm_exec_query_optimizer_memory_gateways";
     crate::Observation::from_counters(
-        crate::source_id::COMPILATION_GATEWAYS,
+        culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
         NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
@@ -41,7 +41,7 @@ fn gateway(pool: &str, waiting: u64) -> crate::Observation {
 
 fn snapshot() -> CompilerAdmissionSnapshot {
     CompilerAdmissionSnapshot {
-        source: crate::source_id::COMPILATION_GATEWAYS.into(),
+        source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
         context: None,
         observations: vec![gateway("2", 9_007_199_254_740_993), gateway("3", 0)],
     }
@@ -59,7 +59,7 @@ fn waiter() -> crate::Observation {
     })).unwrap();
     let waiter = CompilerWaiterObservation { observed_at: "2020-01-01T00:00:00Z".into(), request };
     crate::Observation::sample(
-        crate::source_id::COMPILATION_GATEWAYS,
+        culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
         waiter.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
             Box::new(waiter),
@@ -146,7 +146,7 @@ fn a_compiler_report_cannot_borrow_a_foreign_clock_or_an_unrelated_empty_source(
         reason: None,
     };
     assert!(raw.explain(Some(&coverage)).is_ok());
-    coverage.source = culprit_model::SourceId::parse(crate::source_id::TASK_SPACE).unwrap();
+    coverage.source = culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::TASK_SPACE.id).unwrap();
     assert!(raw.explain(Some(&coverage)).is_err());
 }
 

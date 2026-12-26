@@ -1,7 +1,8 @@
 //! One held authority sequence surrounds the same census frame and any explicitly eligible SQL enrichment.
 use super::database_context::Context;
 use super::{ActivityBaseline, ActivityFrame, ActivityReader, database_context};
-use culprit_model::{ErrorCode, MeasurementScope, Result};
+use crate::rights;
+use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure};
 use culprit_protocol::activity::ActivityPopulation;
 use culprit_protocol::{ActivitySnapshotDescription, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -105,11 +106,8 @@ impl PendingActivityFrame {
         census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
         if let Some(profile) = &profile {
             let context = before.context.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-            if matches!(profile, super::ActivityApproval::Builtin(_))
-                && matches!(projection, MetadataProjection::Census)
-                && !crate::activity::profile::supports_builtin_census(context.activity.edition, context.activity.major)
-            {
-                return Err(CollectionStop::SourceChanged.error());
+            if matches!(projection, MetadataProjection::Census) {
+                profile.check_release(context.activity.edition, context.activity.major)?;
             }
             profile
                 .guard()
@@ -144,23 +142,47 @@ impl PendingActivityFrame {
         self,
         reader: &mut ActivityReader<R>,
     ) -> Result<CompletedActivityFrame> {
-        let Self { mut baseline, before, authority, census_scope, profile } = self;
-        if census_scope != reader.census_scope {
+        let after = self.check_again(reader).await?;
+        self.complete(after, reader.io.connection_generation())
+    }
+
+    /// A live view keeps its sessions if the server doesn't answer this check in time. It only can't end any of them
+    /// then, because nothing proves that they are still those of the same server. The second value says that this happened.
+    pub async fn finish_view<R: crate::session::SqlServerSession>(
+        self,
+        reader: &mut ActivityReader<R>,
+    ) -> Result<(CompletedActivityFrame, bool)> {
+        let (after, is_late) = match self.check_again(reader).await {
+            Err(error) if CollectionStop::from_error(&error) == CollectionStop::TimedOut => {
+                (AuthorityRead { context: None, failure: Some(error.code.into()) }, true)
+            }
+            after => (after?, false),
+        };
+        Ok((self.complete(after, reader.io.connection_generation())?, is_late))
+    }
+
+    async fn check_again<R: crate::session::SqlServerSession>(
+        &self,
+        reader: &mut ActivityReader<R>,
+    ) -> Result<AuthorityRead> {
+        if self.census_scope != reader.census_scope {
             return Err(CollectionStop::SourceChanged.error());
         }
-        census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
-        let after = if authority == ActivityAuthorityPolicy::RetainPartialBaseline || before.context.is_some() {
-            AuthorityRead::admit(
-                match &before.context {
-                    Some(context) => database_context::recheck(reader, context).await,
-                    None => database_context::initial(reader).await,
-                },
-                authority,
-            )?
-        } else {
-            AuthorityRead::unobserved()
+        let before = self.before.context.as_ref();
+        self.census_scope.validate_authority(before, reader.io.connection_generation())?;
+        let read = match before {
+            Some(context) => database_context::recheck(reader, context).await,
+            None if self.authority == ActivityAuthorityPolicy::RetainPartialBaseline => {
+                database_context::initial(reader).await
+            }
+            None => return Ok(AuthorityRead::unobserved()),
         };
-        census_scope.validate_authority(after.context.as_ref(), reader.io.connection_generation())?;
+        AuthorityRead::admit(read, self.authority)
+    }
+
+    fn complete(self, after: AuthorityRead, connection: Option<u64>) -> Result<CompletedActivityFrame> {
+        let Self { mut baseline, before, authority, census_scope, profile } = self;
+        census_scope.validate_authority(after.context.as_ref(), connection)?;
         // Administrative candidates preserve the pre-existing stronger refusal of changed observed authority,
         // including when that authority cannot establish a qualified native member.
         let action_context = if authority == ActivityAuthorityPolicy::AdministrativeCandidates {
@@ -207,11 +229,16 @@ impl PendingActivityFrame {
         if !database_wide || !qualified {
             baseline.coverage.state = culprit_model::SourceState::Partial;
             baseline.coverage.complete_scope = false;
-            baseline.coverage.error_code = before.error_code.or(after.error_code).or(baseline.coverage.error_code);
-            if !database_wide {
-                baseline.coverage.error_code = Some(ErrorCode::PermissionDenied);
-            }
+            let failure = if database_wide {
+                before.failure.or(after.failure).or_else(|| baseline.coverage.failure())
+            } else {
+                Some(SourceFailure::missing(rights::STATE))
+            };
+            baseline.coverage = baseline.coverage.with_failure(failure);
             baseline.coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
+        }
+        if !qualified {
+            baseline.coverage.unplaced = before.context.as_ref().and_then(Context::unplaced);
         }
         let observed_from = before
             .context
@@ -254,6 +281,7 @@ impl PendingActivityFrame {
             scope,
             population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
             native_rows: baseline.native_rows,
+            counted: baseline.counted,
             observations,
             coverage: baseline.coverage,
         };
@@ -271,7 +299,7 @@ impl PendingActivityFrame {
             if !context.is_valid() {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            profile.guard().verify_final(&context, reader.io.connection_generation())?;
+            profile.guard().verify_final(&context, connection)?;
         }
         Ok(CompletedActivityFrame { context, snapshot: activity, frame: baseline.frame, action_context })
     }
@@ -281,14 +309,14 @@ impl PendingActivityFrame {
 /// ownership/budget failures still stop all follow-up work and require the enclosing source to close.
 struct AuthorityRead {
     context: Option<Context>,
-    error_code: Option<ErrorCode>,
+    failure: Option<SourceFailure>,
 }
 impl AuthorityRead {
     fn observed(context: Context) -> Self {
-        Self { error_code: context.qualification_error, context: Some(context) }
+        Self { failure: context.qualification_error.clone(), context: Some(context) }
     }
     fn unobserved() -> Self {
-        Self { context: None, error_code: None }
+        Self { context: None, failure: None }
     }
     fn admit(result: Result<Context>, policy: ActivityAuthorityPolicy) -> Result<Self> {
         match result {
@@ -304,7 +332,7 @@ impl AuthorityRead {
             {
                 Err(error)
             }
-            Err(error) => Ok(Self { context: None, error_code: Some(error.code) }),
+            Err(error) => Ok(Self { context: None, failure: Some(SourceFailure::of(&error, rights::SERVER_STATE)) }),
         }
     }
 }
@@ -320,7 +348,7 @@ mod tests {
         {
             let retained = AuthorityRead::admit(Err(denied.clone()), policy).unwrap();
             assert!(retained.context.is_none());
-            assert_eq!(retained.error_code, Some(ErrorCode::PermissionDenied));
+            assert_eq!(retained.failure, Some(SourceFailure::missing(rights::SERVER_STATE)));
         }
         let malformed = CollectionStop::InvalidPage.error();
         assert!(AuthorityRead::admit(Err(malformed.clone()), ActivityAuthorityPolicy::RetainPartialBaseline).is_ok());

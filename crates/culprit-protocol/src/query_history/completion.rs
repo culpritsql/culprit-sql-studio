@@ -9,8 +9,10 @@ impl QueryHistoryDescription {
         self.is_valid()
             && completed.is_valid()
             && self.interval == completed.interval
+            && self.recording == completed.recording
             && self.accepts_waits(completed)
             && self.native_properties == completed.native_properties
+            && self.query_ids == completed.query_ids
             && match (&self.acquisition_owner, &completed.acquisition_owner) {
                 (None, None) => true,
                 (Some(before), Some(after)) => after.completes_read(before),

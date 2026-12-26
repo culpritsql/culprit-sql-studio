@@ -158,17 +158,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         saved_product: None,
         external_history_hint: None,
         url_schemes: &["mssql:", "sqlserver:"],
-        semicolon_jdbc_schemes: &["jdbc:sqlserver:"],
-        jtds_jdbc_schemes: &["jdbc:jtds:sqlserver://"],
-        supports_libpq_properties: false,
-        supports_ado_server_properties: true,
-        ado_host_keyword_selects_engine: false,
+        address_formats: crate::server_address::FORMATS,
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[".database.windows.net"],
         inferred_host_tokens: &[],
-        passwordless_cloud_host_promotes_to_entra: true,
-        ads_default_provider: true,
-        ads_providers: &["MSSQL"],
+        cloud_sign_in: Some(culprit_model::AuthKind::ENTRA),
+        ads_matches_provider: |provider| provider.is_none_or(|name| name.eq_ignore_ascii_case("MSSQL")),
         dbeaver_matches_driver: |driver| {
             driver.contains("sqlserver") || driver.contains("mssql") || driver.contains("azure")
         },
@@ -390,16 +385,15 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: Some("sqlplan"),
     native_plan_save_label: key!("ui.plans.share.save_sqlplan"),
     native_plan_save_hint: key!("ui.plans.share.save_sqlplan_hint"),
-    at_prefixed_compiled_parameters: true,
+    captured_parameters: Some(crate::captured_parameters::read),
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: false,
     plan_omits_filter_predicates: false,
     supports_plan_trigger_timings: false,
-    deadlock_key_lookup_uses_rcsi: true,
+    deadlock_key_lookup_avoided_by_row_versions: true,
     deadlock_write_lock_hint_sql: "SELECT … FROM … WITH (UPDLOCK, ROWLOCK) WHERE …;",
     has_uncosted_plan_sort_and_temp_steps: false,
-    supports_memory_grant_feedback: true,
     nested_loop_conditions_support_cross_join_inference: false,
     preserve_subplan_references: false,
     redact_parameter_type: Some(crate::plan::redact_parameter_type),
@@ -515,7 +509,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Compiling,
         planning_label: key!("core.engines.planning.compiling"),
         planning_setting: None,
-        compilation_history: true,
+        statement_history: Some(crate::run_end::of_measurement),
         reads: PLAN_POLICY.read_unit,
         reads_label: PLAN_POLICY.read_per_run_key,
         write_rows: Some(WriteRows::Rows),
@@ -579,11 +573,14 @@ static REPORTING: ReportingProfile = ReportingProfile {
         key: catalog_key!("core.blocking.advice.prevent.mssql"),
         args: &[],
     },
-    reader_lock_rcsi_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.readers_rcsi"), args: &[] }),
+    reader_lock_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.readers_rcsi"), args: &[] }),
     session_activity: classify_mssql_session,
     blocking_lock_kind: classify_mssql_lock,
     is_lock_wait_type: |wait_type| wait_type.starts_with("LCK_M_"),
     is_reader_lock_wait: |wait_type| wait_type == "LCK_M_S" || wait_type == "LCK_M_IS",
+    // A datetime holds only every third or fourth millisecond.
+    start_times_round_to_ms: 4,
+    lock_can_belong_to_session: |_, resource| resource.is_some_and(is_application_or_database_lock),
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mssql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mssql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -982,9 +979,29 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
     (fix, sql)
 }
 
+/// sp_getapplock can take a lock for the session, and every session has one on its database. The text is a wait resource
+/// or only its kind.
+fn is_application_or_database_lock(resource: &str) -> bool {
+    let kind = resource.split_once(':').map_or(resource, |(kind, _)| kind);
+    matches!(kind.trim(), "APPLICATION" | "DATABASE")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_application_lock_can_belong_to_the_session_and_a_row_lock_cannot() {
+        let can = |resource| PROFILE.lock_can_belong_to_session(Some("LCK_M_X"), resource);
+        for resource in ["APPLICATION: 5:0:(8dc3a1f2)", "APPLICATION", "DATABASE: 5:0", "DATABASE"] {
+            assert!(can(Some(resource)), "{resource}");
+        }
+        for resource in ["KEY: 5:72057594043432960 (8194443284a0)", "OBJECT: 5:245575913:0", "OBJECT", "PAGE: 5:1:104"]
+        {
+            assert!(!can(Some(resource)), "{resource}");
+        }
+        assert!(!can(None), "nothing says what is locked");
+    }
 
     #[test]
     fn narrow_plan_registration_uses_the_owner_values() {

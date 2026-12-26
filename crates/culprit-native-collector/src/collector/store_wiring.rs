@@ -53,7 +53,7 @@ impl OutboxExtensions for CollectorExtensions {
     ) -> Result<()> {
         if let CollectionSelection::SourceRead { focus, execution } = &request.selection {
             store.verify_source_read_parent(focus, execution)?;
-        } else if !store.authenticate_page_selection(&request.selection)?
+        } else if !store.authenticate_own_selection(&request.selection)?
             && let Some(focus) = request.focus()
         {
             store.verify_focus_parent(focus)?;
@@ -81,7 +81,7 @@ impl OutboxExtensions for CollectorExtensions {
                     Err(failure) => return Err(ValidationError::Unavailable(failure)),
                 }
             }
-            return Err(ValidationError::Unavailable(error));
+            return Err(ValidationError::Unavailable(error.into()));
         }
         Ok(())
     }

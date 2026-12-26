@@ -200,7 +200,7 @@ fn server_checks_report() {
     );
     assert_reports("sequence-capacity:int32-pk:app.events.id", Severity::High, integer_key(500_000_000.0));
     assert_reports(
-        "slow-storage:39590c41a19c94685345002a0efebf8e473e9555c53daf8959a71647daa0c41b",
+        "slow-storage:ad2d20a90a042d7c079333745042113514a9903184b8c0c4d0c7001d2093cb87",
         Severity::Medium,
         reads(30_000.0, 20.0),
     );
@@ -264,7 +264,7 @@ fn server_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(deadlocks(10, 241.0)), Some(Medium));
     assert_eq!(severity(deadlocks(3, 720.0)), Some(Medium));
     assert_eq!(severity(deadlocks(3, 721.0)), Some(Low));
-    // A bare counter needs a known start and ten a day.
+    // A bare counter needs three, one in ten days, and for more than Low a known start and ten a day.
     let counted = |count, since: Option<&str>| {
         severity(deadlock_report(|report| {
             report.counted = Some(count);
@@ -272,7 +272,11 @@ fn server_checks_change_their_mind_at_the_stated_values() {
             report.note = Some(culprit_model::message!("evidence.deadlocks.limited_history").into());
         }))
     };
-    assert_eq!(counted(0.0, Some(ScanFixture::WINDOW_START)), None);
+    assert_eq!(counted(2.0, Some(ScanFixture::WINDOW_START)), None);
+    assert_eq!(counted(3.0, Some(ScanFixture::WINDOW_START)), Some(Low));
+    assert_eq!(counted(10.0, Some("2026-07-03T12:00:00Z")), Some(Low), "in 100 days");
+    assert_eq!(counted(10.0, Some("2026-07-02T12:00:00Z")), None, "in 101 days");
+    assert_eq!((counted(2.0, None), counted(3.0, None)), (None, Some(Low)), "nobody knows since when");
     assert_eq!(counted(99.0, Some(ScanFixture::WINDOW_START)), Some(Low));
     assert_eq!(counted(100.0, Some(ScanFixture::WINDOW_START)), Some(Medium));
     assert_eq!(counted(100.0, None), Some(Low));

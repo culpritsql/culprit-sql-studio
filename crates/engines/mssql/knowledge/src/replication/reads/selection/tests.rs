@@ -85,7 +85,7 @@ async fn managed_instance_retains_the_other_native_family_only_after_a_completed
 }
 
 #[tokio::test]
-async fn terminal_stops_and_malformed_rows_prevent_all_later_replication_queries() {
+async fn a_terminal_stop_prevents_all_later_replication_queries() {
     for stop in [
         CollectionStop::Cancelled,
         CollectionStop::TimedOut,
@@ -100,10 +100,6 @@ async fn terminal_stops_and_malformed_rows_prevent_all_later_replication_queries
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.queries(), 2);
     }
-    let malformed = replace(&availability(), &[("is_primary", Val::Int(2))]);
-    let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![malformed]), Ok(vec![geo()])]);
-    assert!(read_selected(&mut reader, 8, 10).await.is_err());
-    assert_eq!(reader.queries(), 2, "malformed authority cannot authorize a different source query");
     for code in [ErrorCode::PermissionDenied, ErrorCode::Unsupported] {
         let mut reader = FakeRead::new(vec![
             Ok(vec![layout(Val::Null, 1)]),
@@ -155,7 +151,7 @@ async fn source_empty_requires_success_and_unknown_reader_qualification_never_pu
     assert!(coverage[0].complete_scope);
     let mut reader = FakeRead::new(vec![Ok(vec![])]);
     let (records, coverage) =
-        read_selected(&mut reader, 5, 10).await.unwrap().into_records(false, Some(ErrorCode::PermissionDenied));
+        read_selected(&mut reader, 5, 10).await.unwrap().into_records(false, Some(ErrorCode::PermissionDenied.into()));
     assert!(records.is_empty());
     assert_eq!(coverage[0].state, SourceState::Partial);
     assert!(!coverage[0].complete_scope);

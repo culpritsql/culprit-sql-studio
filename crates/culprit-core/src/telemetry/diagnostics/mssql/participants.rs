@@ -1,13 +1,15 @@
 //! The page report determines which authenticated activity frame and earlier page point are needed.
 //! Storage supplies those originals. Local and recovered records go through the same proof.
 use super::super::ReportRows;
-use super::{ActivityFrameEvidence, CollectionDescription, DeliveryProblem, Result};
-use crate::telemetry::{ActivityObservation, TelemetryRecord};
 use crate::{
     Observation, ObservationBody,
     facts::EngineFact,
-    telemetry::{DiagnosticEpisode, DiagnosticSignal, NativeDiagnosticReport, SourceObservation},
+    telemetry::{
+        ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticEpisode, DiagnosticSignal,
+        EngineDiagnosis, EngineSignal, SourceObservation, TelemetryRecord,
+    },
 };
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_mssql::diagnostic_report::{PageEvidence, ReportObservation};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::diagnostic_revision::RevisionEpisode;
@@ -15,11 +17,12 @@ use culprit_protocol::diagnostic_revision::RevisionEpisode;
 impl DiagnosticEpisode {
     pub(in crate::telemetry::diagnostics) fn native_report_rows<'a>(
         &self,
-        report: &'a NativeDiagnosticReport,
+        report: &'a EngineDiagnosis,
         source: &'a CollectionDescription,
         point: &'a Observation,
     ) -> Option<ReportRows<'a>> {
-        let DiagnosticSignal::Mssql(signal) = &self.signal else { return None };
+        let DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) = &self.signal else { return None };
+        let EngineDiagnosis::Mssql(report) = report;
         let SourceObservation::Snapshot { header: None, snapshot, scope: Some(EngineFact::Mssql(scope)) } =
             &source.observation
         else {

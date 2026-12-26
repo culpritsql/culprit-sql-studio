@@ -1,8 +1,8 @@
 //! An idle workspace may still lack room for a whole step. Check both the serial
 //! source deadline and the rest required before the next read on the same resource.
 use super::{
-    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusedJob, NextBatch, RESOURCE_GAP, ResourceAdmission,
-    ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
+    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusStatus, FocusedAdmission, FocusedJob, Moment, NextBatch,
+    RESOURCE_GAP, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation, poll_gaps,
 };
 use std::cmp::Ordering;
 
@@ -14,52 +14,58 @@ const MAX_BATCH_AGING_SECONDS: u64 = 600;
 const HISTORY_HEAD_START: u128 = 2;
 /// A pool that has read no query history for so long owes it a turn, and so it does to everything else but the polls.
 /// Of those reads, the one that has waited longest gets the next opening between the polls.
-const OWED_AFTER: Duration = Duration::from_secs(480);
-/// Without an opening until then, it goes before the next poll. That moves the polls apart, and a pool whose polls still
-/// had an opening would lose it.
+pub(super) const OWED_AFTER: Duration = Duration::from_secs(480);
+/// Without an opening until then, it starts as soon as every poll behind it would still be in time.
 const TAKEN_AFTER: Duration = Duration::from_secs(600);
-/// How long a read waits for an opening after it was due. Then it is late and starts as soon as no poll is due, so a
-/// poll waits for one late read at most. Each read has this for itself: a read with a shorter limit finds an opening
-/// more often, and what it reads is no replacement.
+/// How long a read waits for an opening after it was due. Then it is late and starts as soon as no poll is due and every
+/// poll behind it would still be in time, so a poll waits for one late read at most. Each read has this for itself: a
+/// read with a shorter limit finds an opening more often, and what it reads is no replacement.
 fn longest_wait(every_seconds: u32) -> Duration {
     (Duration::from_secs(u64::from(every_seconds)) / 2).min(TAKEN_AFTER)
 }
 
 /// Which of the reads that could start now goes first. Nothing else decides between them.
 ///
-/// A follow-up looks at a wait that may be over in two seconds, so it is lost if it waits itself. The first question
-/// about a new wait needs only the usual rest of its pool. Any other one comes a minute after the last, which leaves
-/// time for the others. The SQL and plans of the costliest queries can wait that long. They go before the rest because
-/// the counters name queries that nobody can read without them.
+/// A follow-up looks at a wait that may be over in two seconds, so it is lost if it waits itself. Only a due poll goes
+/// before one that can start, so it has no rank here. The first question about a new wait needs only the usual rest of
+/// its pool. Any other one comes a minute after the last, which leaves time for the others. The SQL and plans of the
+/// costliest queries can wait that long. They go before the rest because the counters name queries that nobody can read
+/// without them.
 ///
-/// Query history alone can use every opening between the polls of a pool, and costly polls leave none at all. So a pool
-/// owes a turn to query history and one to the other reads from time to time.
+/// Query history alone can use every opening between the polls of a pool. So a pool owes a turn to query history and one
+/// to the other reads from time to time. Costly polls leave no place at all, so what has looked for one long enough goes
+/// before them.
 ///
-/// Any other read is late after a while. A restart makes nearly all of them late, so they stay behind the costliest
-/// queries. The one that is late by the most of its own periods is the first, so that none waits for ever.
+/// What a server is about to drop is lost if nobody reads it in time. A read of that goes before everything but the polls
+/// and one first question, and the one that loses data first before the others.
+///
+/// Any other read is late after a while, and a restart keeps that. So nearly all of them can be late after one, and they
+/// stay behind the costliest queries. The one that is late by the most of its own periods is the first, so that none
+/// waits for ever.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Rank {
     Rest,
     Late,
     TopQueries,
-    FollowUp,
-    Poll,
     Owed,
+    Expiring,
+    Poll,
+    Overdue,
 }
 
-/// When a pool last read query history, and when anything else but a poll. Before the first one, when this run began.
+/// When a pool last read query history, and when anything else but a poll. Before the first one, when the first run
+/// began. Also when it was last asked about an incident in this run, and when any of these reads had its last turn. A
+/// refused one had its turn too.
 #[derive(Clone, Copy, Default)]
 pub(super) struct LastReads {
-    query_history: Duration,
-    others: Duration,
+    pub(super) query_history: Moment,
+    pub(super) others: Moment,
+    pub(super) question: Option<Duration>,
+    pub(super) read: Option<Duration>,
 }
 
 impl LastReads {
-    pub(super) fn none_since(start: Duration) -> Self {
-        Self { query_history: start, others: start }
-    }
-
-    fn slot<N>(&mut self, schedule: &FleetSchedule<N>) -> Option<&mut Duration> {
+    fn slot<N>(&mut self, schedule: &FleetSchedule<N>) -> Option<&mut Moment> {
         if ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident {
             return None;
         }
@@ -71,19 +77,32 @@ impl LastReads {
 
     pub(super) fn record<N>(&mut self, schedule: &FleetSchedule<N>, at: Duration) {
         if let Some(last) = self.slot(schedule) {
-            *last = at;
+            *last = at.into();
+            self.read = Some(at);
         }
     }
 
-    fn owes_turn<N>(mut self, schedule: &FleetSchedule<N>, now: Duration) -> bool {
-        self.slot(schedule).is_some_and(|last| last.saturating_add(OWED_AFTER) <= now)
+    pub(super) fn asked(&mut self, at: Duration) {
+        self.question = Some(at);
+    }
+
+    /// From when on a question goes before the polls that are due. The rest that the pool needs between two questions
+    /// is no time in which it looked for an opening.
+    fn question_goes_first_at(&self, question: &FocusedAdmission) -> Option<Duration> {
+        let rested = self.question.map_or(Duration::ZERO, |last| last.saturating_add(RESOURCE_GAP));
+        let looks = ScheduleClass::bounded(&question.job.budget);
+        looks.then(|| question.due.max(rested).saturating_add(poll_gaps::QUESTION_LOOKS_FOR))
+    }
+
+    fn owes_turn_at<N>(mut self, schedule: &FleetSchedule<N>) -> Option<Duration> {
+        self.slot(schedule).map(|last| last.plus(OWED_AFTER))
     }
 
     /// From when on a read doesn't wait for an opening. A longer read could cost each poll more than one turn, so it
     /// always waits for one.
     fn goes_before_polls_at<N>(mut self, schedule: &FleetSchedule<N>) -> Option<Duration> {
         let last = self.slot(schedule).filter(|_| ScheduleClass::short_batch(schedule))?;
-        Some(last.saturating_add(TAKEN_AFTER))
+        Some(last.plus(TAKEN_AFTER))
     }
 }
 
@@ -124,6 +143,16 @@ pub(super) struct PeriodicDeadlines<'a> {
     resting_polls: Vec<[Duration; 2]>,
     last_turn: BTreeMap<&'a str, u64>,
     last_reads: BTreeMap<&'a str, LastReads>,
+    /// When the slot has to be free again, so that no poll starts too late.
+    free_by: Option<Duration>,
+    /// Whether a poll that is due hasn't had a turn since the last other read. Two of those would make one long gap.
+    a_poll_is_waiting: bool,
+    /// When the first poll is due that has had no turn since then.
+    next_without_turn: Option<Duration>,
+    /// Whether the last work besides polls was a question.
+    a_question_was_last: bool,
+    /// Whether a question about a live request could start if the polls left it a place, and a read had the last turn.
+    a_question_is_waiting: bool,
 }
 
 impl PeriodicDeadlines<'_> {
@@ -139,8 +168,52 @@ impl PeriodicDeadlines<'_> {
     }
 
     /// All reads share one slot, so a background read that starts just before a follow-up may start would take it.
-    fn leaves_followup(&self, start: Duration, reservation: Duration) -> bool {
-        self.followup.is_none_or(|followup| followup <= start || start.saturating_add(reservation) <= followup)
+    fn leaves_followup(&self, start: Duration, takes: Duration, holds_up: Duration) -> bool {
+        self.followup.is_none_or(|followup| {
+            followup <= start || start.saturating_add(takes) <= followup.saturating_add(holds_up)
+        })
+    }
+
+    pub(super) fn leaves_polls(&self, start: Duration, takes: Duration) -> bool {
+        self.free_by.is_none_or(|by| start.saturating_add(takes) <= by)
+    }
+
+    /// From when on the pool of a read has waited too long for a turn that it owes. Then the read goes before a due poll,
+    /// or it never would beside costly ones.
+    fn pools_turn_is_over_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
+        if self.a_poll_is_waiting || self.a_question_is_waiting {
+            return None;
+        }
+        let last = self.last_reads.get(pending.job.resource.as_str())?;
+        let looked = pending.due.saturating_add(poll_gaps::POOL_LOOKS_FOR);
+        last.goes_before_polls_at(&pending.job.schedule).map(|turn| turn.max(looked))
+    }
+
+    /// The same beside a row of questions. The rest after each of them can leave no time for a longer read, so without this
+    /// their pool would never read its query history. The read and the questions take turns.
+    pub(super) fn goes_before_question_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
+        self.pools_turn_is_over_at(pending).filter(|_| self.a_question_was_last)
+    }
+
+    /// From when on a read starts although a poll behind it could be too late.
+    fn starts_anyway_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
+        if self.a_poll_is_waiting || self.a_question_is_waiting {
+            return None;
+        }
+        let own_turn = pending.late_at().map(|at| at.saturating_add(poll_gaps::looks_for(&pending.job.schedule)));
+        self.pools_turn_is_over_at(pending).into_iter().chain(own_turn).min()
+    }
+
+    /// Whether a read of this length would make a poll late that has already waited for the last question. Without
+    /// questions, `a_poll_is_waiting` is enough.
+    fn holds_up_twice(&self, start: Duration, takes: Duration) -> bool {
+        self.a_question_was_last && self.next_without_turn.is_some_and(|due| due < start.saturating_add(takes))
+    }
+
+    /// The same for a question. Polls on a slow disk can take all the time that there is.
+    pub(super) fn question_goes_first_at(&self, question: &FocusedAdmission) -> Option<Duration> {
+        let last = self.last_reads.get(question.job.resource.as_str()).filter(|_| !self.a_poll_is_waiting)?;
+        last.question_goes_first_at(question)
     }
 
     /// A poll whose pool still rests has already waited for a read, so a late one of another pool may not run into it.
@@ -151,7 +224,11 @@ impl PeriodicDeadlines<'_> {
 
     pub(super) fn rank<N>(&self, pending: &ScheduledJob<N>, now: Duration) -> Rank {
         let last = self.last_reads.get(pending.job.resource.as_str());
-        if last.is_some_and(|last| last.owes_turn(&pending.job.schedule, now)) {
+        if self.pools_turn_is_over_at(pending).is_some_and(|at| at <= now) {
+            Rank::Overdue
+        } else if pending.is_expiring(now) {
+            Rank::Expiring
+        } else if last.and_then(|last| last.owes_turn_at(&pending.job.schedule)).is_some_and(|at| at <= now) {
             Rank::Owed
         } else if pending.late_at().is_some_and(|at| at <= now) {
             pending.rank().max(Rank::Late)
@@ -163,18 +240,21 @@ impl PeriodicDeadlines<'_> {
     /// Poll deadlines have already been protected at admission. Within a rank, age the work
     /// that fits until even a cold catalog outranks a newly due history step.
     /// Within the same priority, give the next database a turn before repeating a busy one.
-    /// Of the reads that are owed a turn, the one that has waited longest gets it.
+    /// Of the reads that are owed a turn, the one that has waited longest gets it. Of the polls that are due, the one
+    /// that would be too late first.
     pub(super) fn urgency<N>(&self, left: &ScheduledJob<N>, right: &ScheduledJob<N>, now: Duration) -> Ordering {
         let last = |pending: &ScheduledJob<N>| self.last_turn.get(pending.job.target.as_str());
         let rank = self.rank(left, now);
         rank.cmp(&self.rank(right, now))
             .then_with(|| match rank {
-                Rank::Owed => right.due.cmp(&left.due),
+                Rank::Poll => right.latest_start(right.due).cmp(&left.latest_start(left.due)),
+                Rank::Expiring => right.loses_at.cmp(&left.loses_at),
+                Rank::Owed | Rank::Overdue => left.in_line_for(now).cmp(&right.in_line_for(now)),
                 Rank::Late => left.periods_late(now).total_cmp(&right.periods_late(now)),
                 _ => left.priority(now).cmp(&right.priority(now)),
             })
             .then_with(|| last(right).cmp(&last(left)))
-            .then_with(|| right.due.cmp(&left.due))
+            .then_with(|| left.in_line_for(now).cmp(&right.in_line_for(now)))
             .then_with(|| right.turn.cmp(&left.turn))
     }
 }
@@ -195,11 +275,24 @@ impl<N> ScheduledJob<N> {
         let schedule = &self.job.schedule;
         let short =
             ScheduleClass::for_schedule(schedule) == ScheduleClass::Background && ScheduleClass::short_batch(schedule);
-        short.then(|| self.due.saturating_add(longest_wait(schedule.every_seconds)))
+        let was_due = Moment::ago(self.late_by, self.due);
+        short.then(|| was_due.plus(longest_wait(schedule.every_seconds)).max(self.due))
+    }
+
+    /// A refused read stays due, but the others that wait for the same load have their turn before its next one. Perhaps
+    /// the source refuses only this one.
+    pub(super) fn in_line_since(&self) -> Duration {
+        self.due.max(self.refused_at)
+    }
+
+    /// With the time that it had waited when this run began, unless it had its turn since then.
+    fn in_line_for(&self, now: Duration) -> Duration {
+        let earlier = if self.refused_at > self.due { Duration::ZERO } else { self.late_by };
+        now.saturating_sub(self.in_line_since()).saturating_add(earlier)
     }
 
     fn periods_late(&self, now: Duration) -> f64 {
-        now.saturating_sub(self.due).as_secs_f64() / f64::from(self.job.schedule.every_seconds)
+        self.in_line_for(now).as_secs_f64() / f64::from(self.job.schedule.every_seconds)
     }
 
     /// Reserve a turn for each source at startup and for the counters that precede plan batches.
@@ -207,7 +300,7 @@ impl<N> ScheduledJob<N> {
     fn priority(&self, now: Duration) -> (Duration, u128) {
         let schedule = &self.job.schedule;
         let regular = u64::from(schedule.every_seconds);
-        let overdue = now.saturating_sub(self.due);
+        let overdue = self.in_line_for(now);
         let history = matches!(schedule.collection, ScheduledCollection::QueryHistory { .. });
         let short = ScheduleClass::short_batch(schedule);
         let waiting = if short && (self.awaiting_first_attempt || (history && !self.is_continuing())) {
@@ -282,20 +375,31 @@ impl<N: Clone + Eq> Scheduler<N> {
             .max()
     }
 
-    /// While a read is about to go before the polls, they don't extend the rest before it. Otherwise costly polls could
-    /// put it off for ever.
+    /// While a read or a question is about to go before the polls, they don't extend the rest before it. Otherwise costly
+    /// polls could put it off for ever. A question that follows its poll doesn't wait for that rest.
     pub(super) fn is_taking_turn(&self, resource: &str, now: Duration) -> bool {
-        let Some(last) = self.resources.get(resource).and_then(ResourceAdmission::owed) else { return false };
-        self.jobs
-            .iter()
-            .filter(|job| job.job.resource == resource && job.due <= now && !self.is_held(&job.job))
-            .any(|job| last.goes_before_polls_at(&job.job.schedule).is_some_and(|at| at <= now))
+        let Some(pool) = self.resources.get(resource) else { return false };
+        let last = pool.last_reads;
+        let mut questions = self.focused.values().filter(|pending| {
+            pending.job.resource == resource
+                && pending.status == FocusStatus::Pending
+                && pool.pressure.rests_until(&pending.job.target) <= now
+                && !self.holds(resource, &pending.job.target)
+        });
+        let goes_first = |pending: &FocusedAdmission| last.question_goes_first_at(pending).is_some_and(|at| at <= now);
+        questions.any(goes_first)
+            || self
+                .jobs
+                .iter()
+                .filter(|job| job.job.resource == resource && job.due <= now && !self.is_held(&job.job))
+                .filter(|job| job.load_allows_at(&pool.pressure) <= now)
+                .any(|job| last.goes_before_polls_at(&job.job.schedule).is_some_and(|at| at <= now))
     }
 
     pub(super) fn periodic_deadlines(&self) -> PeriodicDeadlines<'_> {
-        let mut deadlines = PeriodicDeadlines::default();
+        let mut deadlines = PeriodicDeadlines { free_by: self.free_by(), ..Default::default() };
         for (resource, pool) in &self.resources {
-            deadlines.last_reads.extend(pool.owed().map(|last| (resource.as_str(), *last)));
+            deadlines.last_reads.insert(resource.as_str(), pool.last_reads);
         }
         for pending in self.jobs.iter().filter(|pending| !self.is_held(&pending.job)) {
             let ready = self.periodic_ready_at(pending);
@@ -340,10 +444,14 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// The deadlines of one look at the queue, with the start of the next follow-up that hurries.
     pub(super) fn deadlines(&self, now: Duration, allowed: &impl Fn(&FocusedJob) -> bool) -> PeriodicDeadlines<'_> {
         let mut deadlines = self.periodic_deadlines();
+        deadlines.next_without_turn = self.next_poll_without_turn();
+        deadlines.a_poll_is_waiting = deadlines.next_without_turn.is_some_and(|due| due <= now);
+        deadlines.a_question_was_last = self.last_question() > self.last_other_turn();
+        deadlines.a_question_is_waiting = !deadlines.a_question_was_last && self.a_question_is_waiting(now, allowed);
         deadlines.followup = self
             .focused
             .values()
-            .filter(|pending| pending.hurries())
+            .filter(|pending| self.may_hurry(pending))
             .filter_map(|pending| self.focus_admission_at(pending, now, allowed, &deadlines))
             .min();
         deadlines
@@ -367,17 +475,37 @@ impl<N: Clone + Eq> Scheduler<N> {
             return Some(at);
         }
         let reservation = native_reservation(&job.schedule.budget);
-        // A row of incidents doesn't hold back a read that its pool owes a turn.
-        let leaves_followup = deadlines.rank(pending, at) == Rank::Owed || deadlines.leaves_followup(at, reservation);
-        if leaves_followup && deadlines.incidents.permits(&job.resource, at, reservation) {
+        // A row of incidents doesn't hold back a read that its pool owes a turn or that is about to lose data, if they
+        // wait no longer than a poll may.
+        let is_owed = matches!(deadlines.rank(pending, at), Rank::Owed | Rank::Expiring | Rank::Overdue);
+        let holds_up = if is_owed { poll_gaps::HOLDS_UP } else { Duration::ZERO };
+        if deadlines.leaves_followup(at, reservation, holds_up)
+            && deadlines.incidents.permits(&job.resource, at, reservation)
+        {
             return Some(at);
         }
         let last = deadlines.last_reads.get(job.resource.as_str())?;
-        let pools_turn = last.goes_before_polls_at(&job.schedule).map(|turn| turn.max(at));
-        let own_turn = pending.late_at().map(|turn| turn.max(at));
+        let pools_turn = last.owes_turn_at(&job.schedule).filter(|_| ScheduleClass::short_batch(&job.schedule));
+        let pools_turn = pools_turn.map(|turn| turn.max(at));
+        // The costliest queries of an hour don't have to be late first, and what is about to lose data doesn't either.
+        let looks_from = if pending.rank() == Rank::TopQueries { Some(pending.due) } else { pending.late_at() };
+        let expires_from = pending.expires_from(at).map(|from| from.max(pending.due));
+        let looks_from = looks_from.map(|late| expires_from.map_or(late, |from| from.min(late)));
+        let own_turn = looks_from.map(|turn| turn.max(at));
         let own_turn = own_turn.filter(|at| {
-            deadlines.leaves_followup(*at, reservation) && deadlines.leaves_resting_polls(*at, reservation)
+            deadlines.leaves_followup(*at, reservation, holds_up) && deadlines.leaves_resting_polls(*at, reservation)
         });
-        pools_turn.into_iter().chain(own_turn).min()
+        let turn = pools_turn.into_iter().chain(own_turn).min()?;
+        let takes = pending.expected();
+        let start = if deadlines.leaves_polls(turn, takes) {
+            turn
+        } else {
+            let anyway = turn.max(deadlines.starts_anyway_at(pending)?);
+            Some(anyway).filter(|start| !deadlines.holds_up_twice(*start, takes))?
+        };
+        if deadlines.leaves_followup(start, takes, poll_gaps::HOLDS_UP) {
+            return Some(start);
+        }
+        deadlines.goes_before_question_at(pending).map(|first| first.max(start))
     }
 }

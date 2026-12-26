@@ -40,6 +40,7 @@ impl Authority {
                 return Err(unsupported());
             }
             let context = local_source::Context::read(reader, host, port).await?;
+            context.require_server()?;
             if context.activity.edition != platform.edition
                 || context.activity.major != platform.major
                 || !context.is_qualified()

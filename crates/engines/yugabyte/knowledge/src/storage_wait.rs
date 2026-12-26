@@ -1,7 +1,10 @@
 //! Positive request-level evidence from original local active-session-history samples.
-use culprit_model::{MeasurementScope, NativeIdentity, ObservationBounds, native_counters::NativeCounterSet};
+use culprit_check_kit::incident_limit::Extent;
+use culprit_model::{
+    MeasurementScope, NativeIdentity, ObservationBounds, UtcInstant, native_counters::NativeCounterSet,
+};
 use culprit_model::{i18n::Message, message};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, blocking::SampledWait};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -88,6 +91,8 @@ pub struct YsqlStorageWaitEvidence {
     pub request: YsqlStorageRequest,
     pub samples: [String; 3],
     pub transaction_conflict: bool,
+    /// `None` if the server didn't say it, or if several processes ran the request.
+    pub process: Option<u32>,
 }
 
 impl YsqlStorageWaitEvidence {
@@ -97,6 +102,28 @@ impl YsqlStorageWaitEvidence {
         self.request.is_valid()
             && matches!((first, middle, last), (Some(a), Some(b), Some(c))
             if a < b && b < c && c - a >= chrono::Duration::seconds(MIN_SAMPLE_SPAN_SECONDS))
+    }
+
+    pub fn extent(&self) -> Extent {
+        Extent { sampled: self.sampled_wait(), ..Extent::lasting(self.lasts()) }
+    }
+
+    /// From the first sample that shows the request in this wait to the last one.
+    fn lasts(&self) -> Option<std::time::Duration> {
+        let [first, _, last] = self.samples.each_ref().map(|at| culprit_model::wire_leaves::parse_utc_instant(at).ok());
+        (last? - first?).to_std().ok()
+    }
+
+    /// What a poll can have seen of the same wait. A statement that changes a single row waits without a transaction, and
+    /// the lock view counts it without a name.
+    fn sampled_wait(&self) -> Option<SampledWait> {
+        let [from, _, until] = self.samples.each_ref().map(|at| UtcInstant::parse(at).ok());
+        Some(SampledWait {
+            session: crate::activity::session_id(&self.request.node, self.process?),
+            from: from?,
+            until: until?,
+            can_be_unnamed: self.request.operation == YsqlStorageOperation::Write,
+        })
     }
 
     pub fn counters(&self, from: &str, until: &str) -> Option<NativeCounterSet> {
@@ -111,6 +138,9 @@ impl YsqlStorageWaitEvidence {
             ("middle-sample".into(), self.samples[1].clone()),
             ("last-sample".into(), self.samples[2].clone()),
         ]);
+        if let Some(process) = self.process {
+            properties.insert("process".into(), process.to_string());
+        }
         if self.transaction_conflict {
             properties.insert("coincident-tserver-event".into(), "ConflictResolution_WaitOnConflictingTxns".into());
         }
@@ -161,6 +191,7 @@ impl YsqlStorageWaitEvidence {
                 fields.get("last-sample")?.clone(),
             ],
             transaction_conflict: fields.contains_key("coincident-tserver-event"),
+            process: fields.get("process").map(|process| process.parse()).transpose().ok()?,
         };
         let from = fields.get("requested-start")?;
         let until = fields.get("requested-end")?;
@@ -199,6 +230,7 @@ pub struct RequestWaits {
 struct RequestSamples {
     operations: BTreeMap<YsqlStorageOperation, std::collections::BTreeSet<String>>,
     conflicts: std::collections::BTreeSet<String>,
+    processes: std::collections::BTreeSet<Option<u32>>,
 }
 
 impl RequestWaits {
@@ -218,7 +250,10 @@ impl RequestWaits {
         let at = row.at.as_str();
         let samples = self.requests.entry((query.into(), request.clone())).or_default();
         match operation {
-            Some(operation) => samples.operations.entry(operation).or_default().insert(at.into()),
+            Some(operation) => {
+                samples.processes.insert(row.process);
+                samples.operations.entry(operation).or_default().insert(at.into())
+            }
             None => samples.conflicts.insert(at.into()),
         };
     }
@@ -226,6 +261,8 @@ impl RequestWaits {
     pub fn observations(self, node: &str, database_oid: u32, from: &str, until: &str) -> Vec<NativeCounterSet> {
         let mut records = vec![];
         for ((query_id, request_id), samples) in self.requests {
+            let mut processes = samples.processes.into_iter();
+            let process = processes.next().flatten().filter(|_| processes.next().is_none());
             for (operation, times) in samples.operations {
                 let request = YsqlStorageRequest {
                     node: node.into(),
@@ -237,7 +274,8 @@ impl RequestWaits {
                 // Record exactly which three instants corroborate a conflict. A coincident sample from a
                 // different request, or parallel tasks at one instant, cannot strengthen the explanation.
                 let evidence = |times, transaction_conflict| {
-                    YsqlStorageWaitEvidence { request: request.clone(), samples: times, transaction_conflict }
+                    let request = request.clone();
+                    YsqlStorageWaitEvidence { request, samples: times, transaction_conflict, process }
                         .counters(from, until)
                 };
                 let confirmed = witness(times.intersection(&samples.conflicts)).and_then(|ticks| evidence(ticks, true));
@@ -266,13 +304,13 @@ mod tests {
     const OTHER: &str = "77777777-1111-2222-3333-444444444444";
     const TICKS: [&str; 3] = ["2026-11-28T12:00:01Z", "2026-11-28T12:00:04Z", "2026-11-28T12:00:07Z"];
 
-    fn sample(waits: &mut RequestWaits, root: &str, query: &str, origin: &str, at: &str, conflict: bool) {
+    fn row(root: &str, query: &str, origin: &str, at: &str, conflict: bool) -> ActivityRow {
         let (component, kind, event) = if conflict {
             ("TServer", "Lock", "ConflictResolution_WaitOnConflictingTxns")
         } else {
             ("YSQL", "RPCWait", "TableWrite")
         };
-        let row = ActivityRow {
+        ActivityRow {
             at: culprit_model::UtcInstant::parse(at).unwrap(),
             query: Some(query.parse().unwrap()),
             node: NodeId::parse(NODE).unwrap(),
@@ -282,8 +320,12 @@ mod tests {
             weight: 1.0,
             root_request: Some(root.into()),
             origin_node: Some(NodeId::parse(origin).unwrap()),
-        };
-        waits.observe(query, &row);
+            process: Some(if conflict { 0 } else { 4711 }),
+        }
+    }
+
+    fn sample(waits: &mut RequestWaits, root: &str, query: &str, origin: &str, at: &str, conflict: bool) {
+        waits.observe(query, &row(root, query, origin, at, conflict));
     }
 
     #[test]
@@ -320,6 +362,40 @@ mod tests {
         assert!(replay(&point, &source, TICKS[2]).is_none());
         point.properties.insert("coincident-tserver-event".into(), "unrelated".into());
         assert!(replay(&point, &source, end).is_none());
+    }
+
+    #[test]
+    fn a_poll_can_recognize_the_session_that_the_samples_show() {
+        let read = |operation: &str, processes: [Option<u32>; 3]| {
+            let mut waits = RequestWaits::default();
+            for (at, process) in TICKS.into_iter().zip(processes) {
+                let row = ActivityRow { event: operation.into(), process, ..row(ROOT, "-42", NODE, at, false) };
+                waits.observe("-42", &row);
+                // The storage's own task for the same request has no process of its own.
+                waits.observe("-42", &self::row(ROOT, "-42", NODE, at, true));
+            }
+            let point = waits.observations(NODE, 1, "2026-11-28T12:00:00Z", "2026-11-28T12:01:00Z").pop().unwrap();
+            let target = culprit_model::DatabaseIdentity::server(culprit_yugabyte_portable::ID, "app", "h", 5433, None);
+            let source = crate::evidence::ysql_operational_source(NODE);
+            let clock = ObservationBounds::new("2026-11-28T12:00:00Z", "2026-11-28T12:01:00Z").unwrap();
+            let evidence = YsqlStorageWaitEvidence::from_counters(
+                &target.into(),
+                &SourcePartition::Target,
+                &source,
+                clock,
+                &point,
+            );
+            evidence.unwrap().extent().sampled
+        };
+        let ours = Some(4711);
+        let wait = read("TableWrite", [ours; 3]).unwrap();
+        assert_eq!(wait.session, format!("{NODE}/4711"));
+        assert_eq!((wait.from.as_str(), wait.until.as_str()), (TICKS[0], TICKS[2]));
+        assert!(wait.can_be_unnamed, "a write of a single row has no transaction");
+        assert!(!read("TableRead", [ours; 3]).unwrap().can_be_unnamed);
+        assert_eq!(read("TableWrite", [ours, Some(4712), ours]), None, "two processes ran it");
+        assert_eq!(read("TableWrite", [ours, None, ours]), None, "one sample doesn't say it");
+        assert_eq!(read("TableWrite", [None; 3]), None, "an older server doesn't say it");
     }
 
     #[test]

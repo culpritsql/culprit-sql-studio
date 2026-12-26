@@ -1,10 +1,10 @@
-//! Portable derived-diagnosis leaf types, coverage states, and causal-role wording.
+//! Portable derived-diagnosis leaf types and coverage states.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Capability, CheckStatus, LocalizedText,
+    Capability, CheckId, CheckStatus,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
 };
 
@@ -18,7 +18,7 @@ pub struct CollectedQueryInput {
     pub measurements: Vec<NativeMeasurementKey>,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -54,9 +54,17 @@ pub enum CollectedAnalysisLimit {
     MissingQueryDefinition,
     MissingPlanDefinition,
     QueryTextUnavailable,
+    /// The server keeps only the beginning of a long statement.
+    QueryTextCut,
+    /// The server counted the statement for one user, and its SQL comes from a session of another one. Both have the same
+    /// ID, but the tables can be different ones with the same names.
+    QueryTextOfAnotherUser,
     PlanUnavailable,
     UnknownStatementOrigin,
     CounterPrecision,
+    /// The source removed or restarted counters in the interval, or that can't be ruled out. The work is at least this
+    /// much.
+    CountersLost,
     RuntimeBounds,
     RuntimeDenominatorUnavailable,
     DurationUnavailable,
@@ -95,6 +103,17 @@ pub enum CollectedQueryPopulation {
     Population { identity: crate::NativeIdentity },
 }
 
+impl CollectedQueryPopulation {
+    /// Only then the numbers of two hours belong to the same history.
+    pub fn is_known(&self) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::Unpartitioned => true,
+            Self::Population { identity } => identity.is_valid(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
@@ -131,22 +150,76 @@ impl DerivedOutputGap {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum DerivedOutputCoverage {
     Evaluated,
-    ContextUnavailable { reason: DerivedOutputGap },
+    /// A check reads such captures, but this one lacks what it needs.
+    ContextUnavailable {
+        reason: DerivedOutputGap,
+    },
+    /// No check looks for findings in such a capture, and none has to.
+    EvidenceOnly {
+        used_for: EvidenceUse,
+    },
+    /// Such a capture could give findings, but no check reads it yet.
+    AwaitsCheck {
+        /// The checks that it is meant for. Empty until one is chosen.
+        checks: Vec<CheckId>,
+    },
 }
 
-impl DerivedOutputCoverage {
-    fn accepts_count(self, count: u32) -> bool {
-        matches!(self, Self::Evaluated) || count == 0
+/// What a capture is collected for, when no check looks for findings in it.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum EvidenceUse {
+    /// It explains incidents.
+    Incidents,
+    /// It adds to other captures, for example the text of a statement.
+    OtherCaptures,
+    /// It has a report of its own.
+    Report,
+    /// It describes a server or a pool, and the checks look at one database.
+    SharedResource,
+}
+
+impl EvidenceUse {
+    pub fn explanation(self) -> String {
+        match self {
+            Self::Incidents => crate::t!("view.synthesis.limit.evidence_incidents"),
+            Self::OtherCaptures => crate::t!("view.synthesis.limit.evidence_other_captures"),
+            Self::Report => crate::t!("view.synthesis.limit.evidence_report"),
+            Self::SharedResource => crate::t!("view.synthesis.limit.evidence_shared_resource"),
+        }
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+impl DerivedOutputCoverage {
+    fn accepts_count(&self, count: u32) -> bool {
+        matches!(self, Self::Evaluated) || count == 0
+    }
+
+    fn limitation(&self) -> Option<String> {
+        Some(match self {
+            Self::Evaluated => return None,
+            Self::ContextUnavailable { reason } => reason.explanation(),
+            Self::EvidenceOnly { used_for } => used_for.explanation(),
+            Self::AwaitsCheck { checks } if checks.is_empty() => {
+                crate::t!("view.synthesis.limit.evidence_no_check")
+            }
+            Self::AwaitsCheck { checks } => {
+                let names: Vec<_> = checks.iter().map(ToString::to_string).collect();
+                crate::t!("view.synthesis.limit.evidence_awaits_check", checks = crate::format::list(&names))
+            }
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -157,20 +230,17 @@ pub struct DerivedOutputCoverageSet {
 }
 
 impl DerivedOutputCoverageSet {
-    pub fn matches_counts(self, counts: DerivedDiagnosisCounts) -> bool {
+    pub fn matches_counts(&self, counts: DerivedDiagnosisCounts) -> bool {
         self.incidents.accepts_count(counts.incidents)
             && self.findings.accepts_count(counts.findings)
             && self.changes.accepts_count(counts.changes)
     }
 
     /// Catalog wording is projected once in the same declared language as the derived output.
-    pub fn limitations(self) -> Vec<String> {
-        [self.incidents, self.findings, self.changes]
+    pub fn limitations(&self) -> Vec<String> {
+        [&self.incidents, &self.findings, &self.changes]
             .into_iter()
-            .filter_map(|coverage| match coverage {
-                DerivedOutputCoverage::Evaluated => None,
-                DerivedOutputCoverage::ContextUnavailable { reason } => Some(reason.explanation()),
-            })
+            .filter_map(DerivedOutputCoverage::limitation)
             .collect()
     }
 }
@@ -202,6 +272,7 @@ pub enum DerivedContextIssue {
     UnqualifiedCatalogScope,
     UnknownCatalogClock,
     CatalogNotRetainedAsOf,
+    CatalogDropped,
     PartialCatalog,
     AmbiguousCatalog,
     ChangedCatalogSubject,
@@ -228,6 +299,7 @@ impl DerivedContextIssue {
             Self::UnqualifiedCatalogScope => crate::message!("view.synthesis.context.scope"),
             Self::UnknownCatalogClock => crate::message!("view.synthesis.context.clock"),
             Self::CatalogNotRetainedAsOf => crate::message!("view.synthesis.context.as_of"),
+            Self::CatalogDropped => crate::message!("view.synthesis.context.catalog_dropped"),
             Self::PartialCatalog => crate::message!("view.synthesis.context.partial_catalog"),
             Self::AmbiguousCatalog => crate::message!("view.synthesis.context.ambiguous_catalog"),
             Self::ChangedCatalogSubject => crate::message!("view.synthesis.context.changed_subject"),
@@ -300,60 +372,254 @@ pub enum DerivedGuidance {
     HistoricalRequiresFreshVerification,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+/// How far the cause of a case is known, from the least to the most.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum DerivedAttributionStatus {
-    /// No culprit is established. This is unknown, not proof that no cause exists.
+    /// Nobody is known to be responsible. This is unknown, not proof that there is no cause.
     Unestablished,
-    /// Retained candidates remain unproved and are never relabeled victims or culprits.
+    /// The responsible session, transaction or task is known, its statement isn't.
+    ActorOnly,
+    /// Statements that may be responsible, each with a reason. None of them is confirmed.
     CandidatesOnly,
-    /// Listed culprits have original evidence; this does not claim exclusivity or global coverage.
-    Established,
+    /// By text and plan, only 1 to 16 named statements can have taken the lock. The server doesn't say that one of them did.
+    Narrowed,
+    /// What is responsible is known, and it is no statement: a job, a setting, a change, maintenance or a limit.
+    PartConfirmed,
+    /// Evidence links a statement itself to the cause. It doesn't say that nothing else took part.
+    StatementConfirmed,
 }
 
-/// The established native role is narrower than an exclusive cause or the statement that acquired a resource.
+impl DerivedAttributionStatus {
+    pub fn is_about_a_proven_statement(self) -> bool {
+        match self {
+            Self::StatementConfirmed => true,
+            Self::Unestablished | Self::ActorOnly | Self::CandidatesOnly | Self::Narrowed | Self::PartConfirmed => {
+                false
+            }
+        }
+    }
+}
+
+/// What the statement of an answer is in its case. The first ones say most.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum AnsweredStatementKind {
+    Responsible,
+    /// There is a reason why it may be responsible, and no proof.
+    Supported,
+    /// One of a few statements is responsible, and nothing says which. Or two proofs name different ones.
+    Possible,
+    /// It waited or failed.
+    Suffered,
+    /// The session of a participant ran it at that moment. It isn't blamed for anything.
+    Current,
+    Previous,
+}
+
+impl AnsweredStatementKind {
+    /// A proof is about one wait. Whether it settles the case is what the status of the case says, and nobody may say
+    /// more than that.
+    pub fn in_case(self, status: DerivedAttributionStatus) -> Self {
+        if self == Self::Responsible && !status.is_about_a_proven_statement() { Self::Supported } else { self }
+    }
+}
+
+/// What a sentence about a case may be used for.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedClaimKind {
+    /// The server or its log says so.
+    Observed,
+    /// It speaks for a cause, and something else can still be the reason.
+    Supports,
+    /// It is possible, and nothing that was read speaks for it more than for something else.
+    Hypothesis,
+}
+
+/// What a participant was in a case. One session can be several of these.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedParticipantRole {
+    /// It waited, failed or was slow.
+    Affected,
+    /// Others waited for it while it waited itself.
+    IntermediateBlocker,
+    /// Others waited for it, and a complete reading shows that it waited for nobody.
+    HeadBlocker,
+    /// Others waited for it, and nobody could see whether it waited too. The chain may go on behind it.
+    LastKnownBlocker,
+    /// It held what the affected needed, such as a lock or a latch, without a chain of waits.
+    Holder,
+    /// It used part of what ran short, such as memory, workers or the database's time.
+    Contributor,
+    /// It was there. Nothing says that it had a part in the cause.
+    Context,
+}
+
+/// What can be responsible without being a statement or a session.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub enum DerivedCausalRoleKind {
-    NativeBlockingOwner,
-    NativePendingRelationLockGatekeeper,
-    NativeGrantedRelationLockHolder,
-    NativeReportedTaskHolder,
-    AdmissionReservationContributor,
-    AssignedWorkerContributor,
+pub enum DerivedPartKind {
+    Job,
+    Setting,
+    SchemaChange,
+    /// Work that the server does by itself or on a schedule, such as a vacuum, a merge or a checkpoint.
+    Maintenance,
+    /// What the service or the machine allows at most.
+    ServiceLimit,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+/// What a session did when it was read.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct DerivedCausalRole {
-    pub kind: DerivedCausalRoleKind,
-    pub explanation: LocalizedText,
+pub enum DerivedSessionState {
+    Running,
+    Waiting,
+    /// It was committing. Only a commit counts, not a request that can also begin or roll back a transaction.
+    Committing,
+    /// It was beginning, committing or rolling back a transaction, and the server doesn't say which.
+    TransactionRequest,
+    Idle,
+    IdleInTransaction,
 }
 
-impl DerivedCausalRole {
-    pub fn new(kind: DerivedCausalRoleKind) -> Self {
-        let explanation = match kind {
-            DerivedCausalRoleKind::NativeBlockingOwner => crate::message!("view.synthesis.cause.blocking_owner"),
-            DerivedCausalRoleKind::NativePendingRelationLockGatekeeper => {
-                crate::message!("view.synthesis.cause.pending_relation_gate")
-            }
-            DerivedCausalRoleKind::NativeGrantedRelationLockHolder => {
-                crate::message!("view.synthesis.cause.granted_relation_holder")
-            }
-            DerivedCausalRoleKind::NativeReportedTaskHolder => crate::message!("view.synthesis.cause.task_holder"),
-            DerivedCausalRoleKind::AssignedWorkerContributor => {
-                crate::message!("view.worker_starvation.cause.assignment")
-            }
-            DerivedCausalRoleKind::AdmissionReservationContributor => {
-                crate::message!("view.synthesis.cause.grant_contributor")
-            }
+/// What an object is whose lock somebody waited for.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedObjectKind {
+    Table,
+    View,
+    Procedure,
+    Function,
+    Trigger,
+    Other,
+}
+
+/// Why no reading shows a session that others waited for.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedUnseen {
+    /// The login of the reading finds no such session: it may not see it, or the session has ended since.
+    NotVisible,
+    /// The session was there, and the reading has no row of it.
+    NotListed,
+    /// It is connected to another node of the cluster, and each node lists only its own sessions.
+    OnNode { node: String },
+    /// Only a transaction is known, and no session of this node shows it as its own. A session that holds an advisory
+    /// lock for as long as it is connected has a second transaction for it, and shows only one of the two.
+    NoSessionShowsIt,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedTransactionStart {
+    BeforeRequest,
+    DuringRequest,
+}
+
+/// How it is known that a statement has the lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedLockBasis {
+    /// The server listed the lock with its owner.
+    ServerListed,
+    /// Nobody read the list of locks. What the waiter asked for and the state of the transaction leave nothing else.
+    ConcludedFromTransaction,
+}
+
+/// How it is known that one participant waited for another.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedWaitBasis {
+    /// The server named the blocker of this wait.
+    EngineReported,
+    /// One held the lock that the other asked for, in the same reading of the locks.
+    LockPair,
+    /// The server said on which part of an object it waited, and everybody there whose blocker it named waited for the
+    /// same one.
+    Concluded,
+}
+
+/// Whether a plan from the query history is the one that ran.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedPlanLink {
+    /// The plan that was running has the same hash.
+    Running,
+    /// The query used it at some time. Nothing says that it did then.
+    Historical,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DerivedAttributionStatus::{self, *},
+        DerivedOutputCoverage,
+    };
+    use crate::CheckId;
+
+    #[test]
+    fn a_capture_without_a_check_names_the_checks_that_it_waits_for() {
+        let limitation = |checks: &[&str]| {
+            let checks = checks.iter().map(|name| CheckId::parse(name).unwrap()).collect();
+            let coverage = DerivedOutputCoverage::AwaitsCheck { checks };
+            assert!(coverage.accepts_count(0));
+            assert!(!coverage.accepts_count(1), "nobody looked, so there is nothing to count");
+            coverage.limitation().unwrap()
         };
-        Self { kind, explanation: LocalizedText::new(explanation) }
+        assert_eq!(limitation(&[]), "No check looks for findings in captures like the selected one yet.");
+        assert_eq!(
+            limitation(&["compilation-policy", "compile-queue"]),
+            "These checks could look for findings in captures like the selected one, but don't read them yet: \
+             compilation-policy and compile-queue."
+        );
+        assert_eq!(DerivedOutputCoverage::Evaluated.limitation(), None);
+    }
+
+    /// Saved rows are compared by this order, so a new status needs its place here.
+    fn place(status: DerivedAttributionStatus) -> usize {
+        match status {
+            Unestablished => 0,
+            ActorOnly => 1,
+            CandidatesOnly => 2,
+            Narrowed => 3,
+            PartConfirmed => 4,
+            StatementConfirmed => 5,
+        }
+    }
+
+    #[test]
+    fn each_status_says_more_than_the_one_before() {
+        let all = [StatementConfirmed, Narrowed, Unestablished, PartConfirmed, ActorOnly, CandidatesOnly];
+        for one in all {
+            for other in all {
+                assert_eq!(one.cmp(&other), place(one).cmp(&place(other)), "{one:?} and {other:?}");
+            }
+        }
     }
 }

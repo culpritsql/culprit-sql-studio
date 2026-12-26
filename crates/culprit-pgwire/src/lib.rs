@@ -1,5 +1,6 @@
 //! PostgreSQL wire transport. The provider supplies the route, TLS requirements and statement suffix.
 
+mod login;
 pub mod rows;
 pub mod tls;
 mod transport;

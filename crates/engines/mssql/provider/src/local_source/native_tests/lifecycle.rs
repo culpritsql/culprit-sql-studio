@@ -22,6 +22,7 @@ pub(super) async fn run(fixture: &OwnedSourceFixture, directory: &Path) -> Resul
 async fn expired_before_admission(fixture: &OwnedSourceFixture, directory: &Path) -> Result<()> {
     let budget = CollectionBudget { statement_timeout_ms: 1, total_timeout_ms: 1, ..source_budget() };
     let mut reader = measured(fixture, budget).await?;
+    reader.begin_time();
     tokio::time::sleep(Duration::from_millis(3)).await;
     let result = Context::read(&mut reader, "127.0.0.1", fixture.port).await;
     let shutdown = reader.close().await;

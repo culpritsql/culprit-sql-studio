@@ -35,8 +35,7 @@ async fn already_read_complete_native_definition_supplies_private_compilation_po
     assert_eq!(statement.origin, StatementOrigin::Application);
     let DefinitionPayload::Available { text, recompile_on_execution, .. } = &statement.statement else { panic!() };
     assert_eq!(*recompile_on_execution, Some(true));
-    assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? …");
-    assert!(!text.contains("OPTION"));
+    assert_eq!(text, "SELECT id FROM dbo.orders WHERE id=? OPTION (RECOMPILE)");
     assert!(!text.contains("987654321"));
 }
 

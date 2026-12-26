@@ -75,7 +75,7 @@ async fn manual_capture_wide_synthesis_preserves_unidentified_native_rows_and_re
                         assert_eq!(runtime.executions, culprit_model::Counter::new(9_007_199_254_740_993))
                     }
                     TelemetryRecord::QueryWaits(wait) => {
-                        assert_eq!(wait.total, MeasurementValue::count(9_007_199_254_740_993))
+                        assert_eq!(wait.total, Some(MeasurementValue::count(9_007_199_254_740_993)))
                     }
                     _ => (),
                 }
@@ -103,7 +103,8 @@ async fn automatic_capture_wide_synthesis_keeps_unresolved_reference_coverage_wi
     install(&mut outbox, &automatic).await;
     let manifest = informational_capture(&mut outbox).await;
     let primary = original(&root, &manifest);
-    let SynthesisTurn::Committed { primary: actual, output, queue_retired } = turn(&outbox, &automatic).await else {
+    let SynthesisTurn::Committed { primary: actual, output, queue_retired, .. } = turn(&outbox, &automatic).await
+    else {
         panic!("a completely authenticated informational capture must reach capture-wide synthesis")
     };
     assert_eq!(actual, primary);
@@ -128,12 +129,13 @@ impl Synthesizer for InventedInformationalReference {
     fn rules_version(&self) -> &str {
         self.analysis.rules_version()
     }
-    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        let mut output = self.analysis.synthesize(input)?;
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        let mut output = self.analysis.synthesize(input)?.diagnosis;
         let capture = input.primary();
         let (position, row) = capture.records().iter().enumerate().find(|(_, row)| row.record_id.is_none()).unwrap();
         assert!(capture.reference(position).is_err());
         let invented = DiagnosticEvidenceRef {
+            origin: Default::default(),
             capture: capture.original().capture.clone(),
             manifest_sha256: capture.original().manifest_sha256.clone(),
             source_scope_id: capture.original().source_scope_id.clone(),
@@ -141,7 +143,7 @@ impl Synthesizer for InventedInformationalReference {
             native_key: row.record.native_identity(),
             batch_id: row.batch_id.clone(),
             record_id: digest(b"invented-semantic-row-id"),
-            payload_sha256: row.payload_sha256()?,
+            payload_sha256: row.payload_sha256()?.into(),
             representation_version: row.representation_version,
             row_ordinal: capture.row_ordinals()[position],
         };
@@ -157,7 +159,7 @@ impl Synthesizer for InventedInformationalReference {
         output.description.counts.findings = 1;
         output.description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         output.validate()?;
-        Ok(output)
+        Ok(output.into())
     }
 }
 fn invented_analysis() -> Arc<dyn Synthesizer> {
@@ -190,7 +192,7 @@ async fn automatic_synthesis_records_a_failed_job_instead_of_publishing_an_inven
     install(&mut outbox, &automatic).await;
     let manifest = informational_capture(&mut outbox).await;
     let primary = original(&root, &manifest);
-    let SynthesisTurn::Failed { primary: actual, code } = turn(&outbox, &automatic).await else {
+    let SynthesisTurn::Failed { primary: actual, code, .. } = turn(&outbox, &automatic).await else {
         panic!("an invented emitted reference cannot produce a successful diagnosis")
     };
     assert_eq!(actual, primary);

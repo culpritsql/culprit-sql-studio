@@ -1,10 +1,10 @@
 $ culprit --format json findings x --report fixtures/clickhouse-demo.json
 assessments[].check = "heavy-query"  (first of 9, #b4b90a38)
-assessments[].reason = null  (all 3)
-assessments[].reason.source.arguments = {}  (all 6)
-assessments[].reason.source.key = "evidence.unmeasured"  (first of 6, #677e854a)
-assessments[].reason.source.kind = "catalog"  (all 6)
-assessments[].reason.text = "This scan did not record the measurements this check needs."  (first of 6, #28f75211)
+assessments[].reason = null  (all 2)
+assessments[].reason.source.arguments = {}  (all 7)
+assessments[].reason.source.key = "evidence.unmeasured"  (first of 7, #6b3d726e)
+assessments[].reason.source.kind = "catalog"  (all 7)
+assessments[].reason.text = "This scan did not record the measurements this check needs."  (first of 7, #08120071)
 assessments[].status = "findings"  (first of 9, #f289d9d1)
 assessments[].title = "Queries that dominate database time"  (first of 9, #d1a65616)
 change_capture = {}
@@ -183,9 +183,9 @@ provenance.baselines = []
 provenance.collection = null
 provenance.extensions = []
 provenance.origin = "snapshot"
-provenance.pipeline.checks[] = "missing-index"  (first of 73, #0de75550)
+provenance.pipeline.checks[] = "missing-index"  (first of 74, #b771d5cd)
 provenance.pipeline.prepare[] = "retained observations are worded for this reader"  (first of 10, #c4f5e098)
-provenance.pipeline.refine[] = "a missing-index request absorbs the scan behind it"  (first of 26, #afad7389)
+provenance.pipeline.refine[] = "a missing-index request absorbs the scan behind it"  (first of 27, #10703120)
 provenance.previous_analyzer = null
 refinement[].finding = "heavy-query:18147323739976296011"  (first of 5, #a1598b21)
 refinement[].outcome.aspect = "absolute-cost"  (all 2)

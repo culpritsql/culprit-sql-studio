@@ -59,7 +59,7 @@ pub(crate) const COLUMNS: &str = "@local_process_id AS local_process_id,@local_s
 /// Azure SQL Database returns NULL for SERVERPROPERTY('ProcessID'); startup ticks and start time from
 /// sys.dm_os_sys_info form the local process epoch when readable. Standalone tiers grant sys.dm_os_sys_info
 /// through VIEW DATABASE [PERFORMANCE] STATE to contained users, while elastic pools and S0/S1 require server
-/// state access; permission errors (229/297/300) withhold only this authority, preserving the actor baseline.
+/// state access; a missing right withholds only this authority, preserving the actor baseline.
 /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-sys-info-transact-sql
 /// https://learn.microsoft.com/azure/azure-sql/database/security-server-roles
 macro_rules! azure_epoch_read {
@@ -80,7 +80,9 @@ BEGIN
   SET @local_epoch_visible=1;
  END TRY
  BEGIN CATCH
-  IF ERROR_NUMBER() NOT IN(229,297,300) THROW;
+  IF ERROR_NUMBER() NOT IN("#,
+            crate::activity::reads::visibility::missing_right_errors!(),
+            r#") THROW;
   SET @local_started_ticks=NULL;
   SET @local_now_ticks=NULL;
   SET @local_started_without_offset=NULL;
@@ -111,6 +113,14 @@ const POOL_READ: &str = azure_epoch_read!(
 );
 
 pub(super) const UNAVAILABLE_COLUMNS: &str = "CAST(NULL AS bigint) AS local_process_id,CAST(NULL AS bigint) AS local_started_ticks,CAST(NULL AS bigint) AS local_now_ticks,CAST(NULL AS varchar(40)) AS local_started_without_offset,CAST(0 AS bit) AS local_epoch_visible";
+
+/// The start of the process that serves this database, for a caller that already knows whose process it is.
+pub(crate) fn start_query() -> String {
+    format!("{AZURE_READ} SELECT /* culprit */ {COLUMNS}")
+}
+pub(crate) async fn read_start(reader: &mut impl crate::session::SqlServerSession) -> Result<Option<ProcessEpoch>> {
+    ProcessEpoch::decode(&crate::session::one(reader, &start_query()).await?)
+}
 
 /// The pool checks its effective native permission and reuses the same startup body/decoder. No username grants scope.
 pub struct Observation {

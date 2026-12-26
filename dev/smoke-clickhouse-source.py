@@ -13,7 +13,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
-from telemetry_fixture import test_binary
+from restart_on_request import restarts_on_request
+from telemetry_fixture import run_test, test_binary
 from test_workspace import launcher
 
 SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
@@ -291,6 +292,41 @@ def report_pressure_read_cost(db):
     print(f"Native execution-pressure reads: {json.dumps(samples)}", flush=True)
 
 
+def published_port(container):
+    return subprocess.check_output(["docker", "port", container, "8123/tcp"], text=True).strip().rsplit(":", 1)[1]
+
+
+def begin_restart(container):
+    subprocess.run(["docker", "restart", container], check=True, stdout=subprocess.DEVNULL)
+    return published_port(container)
+
+
+def verify_lost_read_question(question_test, env, password, *tests):
+    logins = {"CULPRIT_SMOKE_LIMITED_USER": "source_reader", "CULPRIT_SMOKE_LIMITED_PASSWORD": password,
+              "CULPRIT_SMOKE_USER": "other_reader", "CULPRIT_SMOKE_PASSWORD": password}
+    for test in tests:
+        run_test(question_test, test, env | logins)
+
+
+def verify_stopped_statement(db):
+    """The provider test left one statement while another one ran. Only the first may have been stopped."""
+    db.run("SYSTEM FLUSH LOGS")
+    rows = db.run("SELECT query_id, exception_code, query FROM system.query_log WHERE type != 'QueryStart' AND is_initial_query "
+                  "AND initial_user='source_reader' AND (query LIKE '%KILL QUERY WHERE%' OR query LIKE '%system.numbers%' "
+                  "OR query LIKE '%sleep(3)%') AND query NOT LIKE '%system.processes%' FORMAT JSONEachRow")
+    ended, asked = {}, set()
+    for row in map(json.loads, rows.stdout.splitlines()):
+        if "KILL QUERY" in row["query"]:
+            assert int(row["exception_code"]) == 0, row
+            asked.add(row["query"].rsplit("'", 2)[1])
+        else:
+            ended[row["query_id"]] = int(row["exception_code"])
+    cancelled = {query_id for query_id, code in ended.items() if code == 394}
+    assert len(ended) == 2 and len(cancelled) == 1 and sum(ended.values()) == 394, rows.stdout
+    assert asked == cancelled, rows.stdout
+    print("Leaving a statement stopped it with KILL QUERY, and the one beside it finished", flush=True)
+
+
 def verify_cpu_slot_contention(db):
     if db.run("EXISTS TABLE system.server_settings").stdout.strip() != "1":
         return
@@ -404,6 +440,39 @@ def verify_memory_overcommit_wait(db):
     print(f"Native overcommit wait in microseconds: {wait['value']}", flush=True)
 
 
+def verify_read_behind_a_table_lock(db, question_test, env, password):
+    """A read of Culprit's own never lets a change of a locked table in too early, whether it gives up or not."""
+    db.run("CREATE TABLE orders.held_probe (n UInt64) ENGINE=Memory")
+    db.run("INSERT INTO orders.held_probe SELECT number FROM numbers(12800000)")
+    query = ("SELECT sum(reinterpretAsUInt64(SHA256(toString(n*96+i)))) FROM orders.held_probe "
+             "ARRAY JOIN range(96) AS i SETTINGS max_threads=1 FORMAT Null")
+    waiting = "SELECT value > 0 FROM system.metrics WHERE metric='RWLockWaitingWriters'"
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        holder = workers.submit(db.run_http, query, database="orders", query_id="held-by", check=False)
+        try:
+            await_fixture_state(db, holder, "SELECT count() FROM system.processes WHERE query_id='held-by' AND elapsed>=0.3",
+                                "the initial reader")
+            writer = workers.submit(db.run_http, "TRUNCATE TABLE orders.held_probe SYNC", database="orders")
+            await_fixture_state(db, writer, waiting, "the queued writer")
+            verify_lost_read_question(question_test, env, password,
+                                      "native_tests::list_of_columns_never_lets_a_change_in_while_a_table_is_locked")
+            assert db.run_http(waiting).stdout.strip() == "1", "the read let the change in while another read still held the table"
+        finally:
+            db.run_http("KILL QUERY WHERE query_id='held-by'")
+        writer.result()
+
+
+def verify_logins_with_a_fixed_lock_limit(db, question_test, env, password):
+    for number, constraint in enumerate(["lock_acquire_timeout=120 CONST", "lock_acquire_timeout=1 MAX 1"]):
+        user = f"constrained_reader_{number}"
+        db.run(f"CREATE USER {user} IDENTIFIED BY '{password}' SETTINGS {constraint}")
+        db.run(f"GRANT SELECT ON system.* TO {user}")
+        refused = db.run_http("SELECT 1", check=False, user=user, password=password, lock_acquire_timeout=15).stdout
+        assert "Code: 452" in refused, f"the profile lets a statement change the limit: {refused}"
+        run_test(question_test, "native_tests::login_whose_profile_fixes_the_lock_limit_still_reads",
+                 env | {"CULPRIT_SMOKE_LIMITED_USER": user, "CULPRIT_SMOKE_LIMITED_PASSWORD": password})
+
+
 def verify_table_lock_contention(db):
     db.run("CREATE TABLE orders.lock_probe (n UInt64) ENGINE=Memory")
     db.run("INSERT INTO orders.lock_probe SELECT number FROM numbers(1600000)")
@@ -461,7 +530,7 @@ def record_investigation_inputs(db):
     return metrics
 
 
-def verify(image, provider_test, cli):
+def verify(image, provider_test, question_test, cli):
     with server(image, bool(provider_test or cli)) as db:
         db.run("CREATE DATABASE orders")
         db.run("CREATE TABLE orders.events(n UInt64) ENGINE=MergeTree ORDER BY n SETTINGS parts_to_delay_insert=2, parts_to_throw_insert=3")
@@ -539,13 +608,20 @@ def verify(image, provider_test, cli):
             db.run("GRANT SELECT ON orders.* TO catalog_reader")
             for system_table in ["databases", "tables", "columns"]:
                 db.run(f"GRANT SELECT ON system.{system_table} TO catalog_reader")
-            port = subprocess.check_output(["docker", "port", db.container, "8123/tcp"], text=True).strip().rsplit(":", 1)[1]
+            port = published_port(db.container)
             env = os.environ | {"CULPRIT_TEST_CLICKHOUSE_PORT": port, "CULPRIT_TEST_CLICKHOUSE_PASSWORD": password,
                                 "CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS": str(int(recorded_plans))}
             if cli:
                 verify_cli(cli,port,password,db)
             if provider_test:
-                subprocess.run([provider_test, "--ignored", "--exact", "registry::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                subprocess.run([provider_test, "--ignored", "--exact", "tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                db.run(f"CREATE USER other_reader IDENTIFIED BY '{password}'")
+                # It's asked whether its own read has ended.
+                db.run("GRANT SELECT ON system.* TO other_reader")
+                verify_lost_read_question(question_test, env, password,
+                                          "native_tests::question_about_a_cut_read_is_answered_for_a_login_without_extra_rights",
+                                          "native_tests::question_about_the_read_of_another_login_stays_open")
+                verify_stopped_statement(db)
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)
@@ -553,13 +629,22 @@ def verify(image, provider_test, cli):
         verify_packed_part_spill(db)
         verify_memory_overcommit_wait(db)
         verify_table_lock_contention(db)
+        if provider_test:
+            verify_read_behind_a_table_lock(db, question_test, env, password)
+            verify_logins_with_a_fixed_lock_limit(db, question_test, env, password)
+            # Last, because Docker gives the restarted container another port.
+            with restarts_on_request(lambda: begin_restart(db.container)) as restarts:
+                verify_lost_read_question(question_test, env | restarts, password,
+                                          "native_tests::restarted_server_has_ended_a_cut_read")
         print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="clickhouse/clickhouse-server:26.8")
-    parser.add_argument("--provider-test", help="The compiled culprit-workspace library tests. Without it, they are built first")
+    parser.add_argument("--provider-test", help="The compiled culprit-clickhouse-host library tests. Without it, they are built first")
+    parser.add_argument("--question-test", help="The compiled culprit-clickhouse-provider library tests")
     parser.add_argument("--cli", help="Verify connection, scan and sealed outbox capture with this CLI binary")
     args = parser.parse_args()
-    verify(args.image, args.provider_test or test_binary("culprit-workspace"), args.cli)
+    verify(args.image, args.provider_test or test_binary("culprit-clickhouse-host"),
+           args.question_test or test_binary("culprit-clickhouse-provider"), args.cli)

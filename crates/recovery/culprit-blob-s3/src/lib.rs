@@ -114,7 +114,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
                     let (etag, bytes) = metadata(&response)?;
                     Ok(Some(bridge::Download { etag, bytes, body: Box::new(response.into_body().into_reader()) }))
                 }
-                _ => Err(locate_error!(transport()).with_class(rejection_class(&response))),
+                _ => Err(locate_error!(SignIn::Archive.refused(rejection_class(&response)))),
             }
         })
         .await
@@ -220,7 +220,7 @@ fn write(
         412 => Ok(ObjectWrite::ConditionNotMet),
         // A racing delete/conditional write has no commit proof. The shared protocol reconciles before another attempt.
         409 => Err(locate_error!(DeliveryProblem::Conflict.error()).with_class(rejection_class(&response))),
-        _ => Err(locate_error!(transport()).with_class(rejection_class(&response))),
+        _ => Err(locate_error!(SignIn::Archive.refused(rejection_class(&response)))),
     }
 }
 fn etag(headers: &ureq::http::HeaderMap) -> Option<String> {

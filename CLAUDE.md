@@ -15,7 +15,8 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
 - Put engine code under `crates/engines/<engine>/`. Use `portable/` for profiles, grammar, products, plan codecs,
   native plan facts and public records. Use `knowledge/` for source declarations, SQL, typed rows, coverage,
   interpretation, checks, sections and wording. Use `provider/` for the driver, sessions, budgets and settlement.
-  Put genuinely shared engine policy in the family crate.
+  Use `host/` for the adapter that binds the provider to the contract Workspace uses. Only this package of an engine
+  may depend on Core. Put genuinely shared engine policy in the family crate.
 - Preserve source IDs already stored in reports. Give new logical sources lowercase names with hyphens.
   Keep native names such as `system.query_log`. Bind the declared read to the provider. Record a failed or
   incomplete read in coverage and keep unavailable counters as `None`. Use statistics and catalog views. Scope observations to the
@@ -24,10 +25,14 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
 - Keep providers on lower contracts (Model, Protocol, Read and their engine's owner crates). PostgreSQL and
   YugabyteDB supply their planning policies to `culprit-pgwire-host`. Keep wire cancellation and settlement in
   `culprit-pgwire`. Workspace binds settled acquisitions to Core's `SnapshotAcquisition`.
-- Implement [`ProviderReads`](crates/culprit-workspace/src/provider.rs) for observations and `Provider` for interactive
-  work in the Workspace adapter. Declare `source_shutdown` explicitly, including for stateless adapters. Use `&dyn ProviderReads` when a caller only needs observations. A successful
+- Implement [`ProviderReads`](crates/culprit-provider-contract/src/provider.rs) for observations and `Provider` for
+  interactive work in the engine's `host` package. Both traits live in `culprit-provider-contract`. A trait there gives
+  no default that hides a missing answer. Declare `source_shutdown` explicitly, including for stateless adapters. Use `&dyn ProviderReads` when a caller only needs observations. A successful
   empty lock read requires an observed empty result. Keep background `TelemetryProvider` optional and list its
   recipes from saved metadata without resolving credentials.
+- A `host` package depends on Core, the contract, and its own engine's Knowledge and provider, never on another engine.
+  Workspace reaches it only through the list that `dev/engine-roster.py` generates from `engines.toml`, switched by the
+  engine's feature.
 - Register shipped portable owners in `crates/culprit-portable-roster/engines.toml`. Resolve a saved `EngineId`
   through the host's roster and pass the admitted `Engine` or plan scope to generic code. Take plan policy from
   each plan's owner, and counter and catalog policy from the snapshot's owner. Keep saved plan admission,

@@ -33,6 +33,7 @@ pub(crate) fn first() -> DiagnosticRevision {
         native_epoch: Some("native-process".into()),
     };
     let reference = DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity {
             observation_id: "native-first".into(),
             revision: Some(CaptureRevision {
@@ -42,7 +43,7 @@ pub(crate) fn first() -> DiagnosticRevision {
             }),
         },
         batch_id: batch_id("native-first", TelemetryStream::ActivityObservations).unwrap(),
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: scope.receipt_scope_id().unwrap(),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(ActivityKey {
@@ -51,7 +52,7 @@ pub(crate) fn first() -> DiagnosticRevision {
             transaction: None,
         }),
         record_id: digest(b"row"),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     };
@@ -259,7 +260,7 @@ fn conflicting_original_receipts_for_the_same_revision_refuse_instead_of_selecti
     first.native_key =
         NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: revision.id.clone() };
     let mut second = first.clone();
-    second.manifest_sha256 = digest(b"different original manifest");
+    second.manifest_sha256 = digest(b"different original manifest").into();
     let rows = [
         HistoryRevision { revision: &revision, original: Some(&first) },
         HistoryRevision { revision: &revision, original: Some(&second) },

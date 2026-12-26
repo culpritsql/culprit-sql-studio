@@ -1,25 +1,41 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use crate::retained_synthesis::{activity, operational_reports::SingleSource};
-use crate::telemetry::{NativeDataset, NativeDiagnosticReport, ProviderIncident};
-use culprit_checks::views::retained_failures::FailurePoint;
+use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
+use crate::telemetry::{ActivityObservation, DiagnosticPopulation, EngineDiagnosis, NativeDataset, ProviderIncident};
+use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
+use culprit_checks::{
+    blocking::SeenAt,
+    case::{CaseExplanation, JudgedExplanation, Originals, of_failed_runs, still_holds},
+    views::retained_failures,
+};
 use culprit_protocol::DeadlockEvent;
-use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub(crate) mod job_history;
 pub mod mssql;
 use super::IncidentReferences;
+use super::incidents::is_refusal;
+use super::queries;
 use super::{
-    DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, Engine,
-    Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
+    DerivedIncident, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
+    EarlierAnswers, Engine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
-use culprit_model::locate_error;
-use culprit_protocol::DiagnosticLifecycle;
+use culprit_model::{
+    TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, locate_error,
+    workload::heavy::HeavyStatement,
+};
+pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryRange,
+    activity::{ChainRead, ChainReads},
+    derived_diagnosis::{participants::DerivedParticipants, responsibility::Responsibility},
+    diagnostic_revision::{Recurrence, RevisionEvidence},
+};
 
-/// The host supplies the query identity union used by the registered engine interpreters.
-pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
+/// What follow-ups brought back about a chain: the answers for this case, the earliest first, and the texts of a read
+/// before it.
+type Texts<'r> = (Vec<ChainRead<'r, ActivityObservation>>, Option<ChainRead<'r, ActivityObservation>>);
 
 pub(super) mod source_answers;
 #[cfg(test)]
@@ -28,6 +44,7 @@ mod tests;
 pub struct IncidentExplanations<'a> {
     pub(super) originals: IncidentReferences<'a>,
     jobs: job_history::JobHistory<'a>,
+    earlier: Option<&'a EarlierAnswers>,
     #[cfg(test)]
     explanation_started: std::sync::OnceLock<()>,
 }
@@ -38,6 +55,8 @@ struct SelectedReport<'a, 'r> {
     position: usize,
     /// The poll whose wait a page follow-up looked at. That can be a later one than the poll that opened the incident.
     poll: Option<&'a NativeProjection<'a>>,
+    /// The capture that has the text of what was measured, if it isn't the same one.
+    definitions: Option<&'a NativeProjection<'a>>,
 }
 
 /// Only a selected input crosses roster admission. Native interpretation cannot
@@ -45,15 +64,17 @@ struct SelectedReport<'a, 'r> {
 enum ReportInput<'a, 'r> {
     Blocking(activity::Activity<'a>),
     CurrentRequest,
-    Native(&'r NativeDiagnosticReport),
+    Native(&'r EngineDiagnosis),
     Provider(&'r ProviderIncident),
     Original(OriginalObservation<'a>),
+    Statement(&'r HeavyStatement),
 }
 
 enum OriginalObservation<'a> {
     Deadlock(&'a DeadlockEvent),
     Cleanup,
-    Failure(FailurePoint<'a>),
+    /// The one that the incident is told by comes first, then the others like it.
+    Failures(Vec<RecordedFailure<'a>>),
     Operational(&'static dyn OperationalProjection),
     Native(NativeDataset),
     Unavailable,
@@ -64,22 +85,73 @@ impl<'a> IncidentExplanations<'a> {
         Self {
             originals: IncidentReferences::new(originals),
             jobs: job_history::JobHistory::new(originals),
+            earlier: None,
             #[cfg(test)]
             explanation_started: std::sync::OnceLock::new(),
         }
     }
 
+    pub(super) fn after(mut self, earlier: Option<&'a EarlierAnswers>) -> Self {
+        self.earlier = earlier;
+        self
+    }
+
+    /// The answer before this one, if today's one can't see everything that it rests on. The incident links to its first and
+    /// its latest capture, so what one between them showed stands only in there. As long as nothing is missing, the
+    /// answer is the same wherever it is made.
+    pub(super) fn earlier_answer(
+        &self,
+        episode: &DiagnosticEpisode,
+    ) -> Result<Option<(&'a DerivedIncident, Originals)>> {
+        let Some(earlier) = self.last_answer(episode) else { return Ok(None) };
+        let mut linked = Vec::new();
+        for link in RevisionEvidence::episode_links(episode)? {
+            let capture = link.target.capture_ref();
+            if self.originals.capture(&capture)?.is_none() {
+                return Ok(Some((earlier, Originals::SomeAreGone)));
+            }
+            linked.push(capture);
+        }
+        let has_more = earlier.case.captures().any(|capture| !linked.contains(&capture));
+        Ok(has_more.then_some((earlier, Originals::AllAreHere)))
+    }
+
+    /// The last answers about other incidents of the same database or server.
+    pub(super) fn other_answers(&self) -> &'a [DerivedIncident] {
+        self.earlier.map_or(&[], |earlier| &earlier.others)
+    }
+
+    fn last_answer(&self, episode: &DiagnosticEpisode) -> Option<&'a DerivedIncident> {
+        let is_before = |answer: &&DerivedIncident| {
+            answer.entry.episode_id == episode.id && answer.entry.revision < episode.revision
+        };
+        let kept = self.earlier.iter().flat_map(|earlier| &earlier.kept);
+        kept.filter(is_before).max_by_key(|answer| answer.entry.revision)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
-    pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
+    pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<JudgedExplanation> {
         for (focus, answer) in episode.source_reads.answers() {
             source_answers::verify_answer(&self.originals, focus, answer)?;
         }
-        let links = culprit_protocol::diagnostic_revision::RevisionEvidence::episode_links(episode)?;
+        let links = RevisionEvidence::episode_links(episode)?;
         self.validate_ancestry(episode, links)?;
         let report = self.select_report(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
         culprit_evidence::original_projection::admit_originals_in(self.originals.all(), roster)?;
-        self.explain(episode, report, roster)
+        self.explain(episode, report, roster, None)
+    }
+
+    /// The same for an incident of a statement, whose hour is ranked again.
+    #[cfg(test)]
+    pub(super) fn for_hour_in(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+        rankings: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    ) -> Result<JudgedExplanation> {
+        let hour = queries::HourSources { rankings, polls: &[] };
+        self.explain(episode, self.select_report(episode)?, roster, Some(hour))
     }
 
     /// The batch has already checked engine ownership for this selection before running any checks.
@@ -87,8 +159,68 @@ impl<'a> IncidentExplanations<'a> {
         &self,
         replay: &super::NativeReplay<'_>,
         episode: &DiagnosticEpisode,
-    ) -> Result<Explanation> {
-        self.explain(episode, self.select_report(episode)?, replay.engine.roster())
+    ) -> Result<JudgedExplanation> {
+        let hour = queries::HourSources { rankings: replay.builder, polls: replay.polls };
+        self.explain(episode, self.select_report(episode)?, replay.engine.roster(), Some(hour))
+    }
+
+    /// What is left of an incident if a part of its evidence belongs to something else: the poll that found it, and the
+    /// last answer if that still holds. Nothing that a follow-up brought is used, because it could be about somebody else.
+    pub(super) fn without_evidence(
+        &self,
+        replay: &super::NativeReplay<'_>,
+        episode: &DiagnosticEpisode,
+    ) -> Result<(JudgedExplanation, Option<&'a DerivedIncident>)> {
+        let (mut case, earlier) = match self.poll_alone(episode, replay.engine.roster()) {
+            Err(error) if is_refusal(&error) => Default::default(),
+            alone => alone?,
+        };
+        case.go_without_evidence();
+        say_if_unobserved(episode, &mut case);
+        Ok((case.judge(episode.signal.responsible()), earlier))
+    }
+
+    fn poll_alone(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+    ) -> Result<(CaseExplanation, Option<&'a DerivedIncident>)> {
+        let polls = [opened_in(episode), &episode.latest];
+        if !polls.into_iter().all(|row| self.is_its_own(episode, row)) {
+            return Ok(Default::default());
+        }
+        let now = self.seen_later(episode, &episode.latest, roster)?;
+        let holds = |last: &&DerivedIncident| still_holds(&last.case.participants, now.as_ref());
+        let earlier = self.last_answer(episode).filter(holds);
+        let mut case = match earlier {
+            Some(last) => {
+                let impact = last.case.impact.clone();
+                CaseExplanation::after(Explanation::said_in(last), impact, Originals::OneIsRefused)?
+            }
+            None => CaseExplanation::default(),
+        };
+        let (opening, hit_most_often) = self.opening(episode, roster, Texts::default())?;
+        case.add(opening)?;
+        hit_most_often.into_iter().for_each(|sentence| case.claim(DerivedClaimKind::Observed, sentence));
+        now.iter().for_each(|now| case.seen_later(now));
+        Ok((case, earlier))
+    }
+
+    /// The interval of a query history that showed the incident last. A search by time also finds it by that. The capture of
+    /// somebody else says nothing about when this incident was seen.
+    pub(super) fn recorded_interval(&self, episode: &DiagnosticEpisode) -> Result<Option<TelemetryInterval>> {
+        if !self.is_its_own(episode, &episode.latest) {
+            return Ok(None);
+        }
+        let Some(capture) = self.originals.capture(&episode.latest.capture_ref())? else { return Ok(None) };
+        let original = capture.projection();
+        if original.source().query_history().is_none() {
+            return Ok(None);
+        }
+        Ok(match original.source().observation.range()?.canonical()? {
+            TelemetryRange::NativeInterval { interval } => Some(interval),
+            _ => None,
+        })
     }
 
     fn select_report<'r>(&self, episode: &'r DiagnosticEpisode) -> Result<Option<SelectedReport<'a, 'r>>> {
@@ -106,19 +238,34 @@ impl<'a> IncidentExplanations<'a> {
             }
             DiagnosticReport::CurrentRequestWork { .. } => ReportInput::CurrentRequest,
             DiagnosticReport::Native(report) => ReportInput::Native(report),
-            DiagnosticReport::OriginalObservation { .. } => match &episode.signal {
+            DiagnosticReport::OriginalObservation { peers, .. } => match &episode.signal {
                 DiagnosticSignal::OriginalObservation {
                     condition: DiagnosticOriginalCondition::Provider { incident },
                     ..
                 } => ReportInput::Provider(incident),
-                _ => ReportInput::Original(OriginalObservation::select(original, position)?),
+                DiagnosticSignal::OriginalObservation {
+                    condition: DiagnosticOriginalCondition::HeavyStatement { opened },
+                    ..
+                } => ReportInput::Statement(opened),
+                _ => {
+                    let peers = peers.iter().map(|peer| self.originals.resolve(peer)).collect::<Result<Vec<_>>>()?;
+                    let same = peers.into_iter().flatten().filter(|(other, _)| std::ptr::eq(*other, original));
+                    let peers: Vec<_> = same.map(|(_, position)| position).collect();
+                    ReportInput::Original(OriginalObservation::select(original, position, &peers)?)
+                }
             },
         };
         let poll = match crate::PageWaitActivityEvidence::declared_parent(original.source()) {
             Some(poll) => self.originals.capture(&poll)?.map(|poll| poll.projection()),
             None => None,
         };
-        Ok(Some(SelectedReport { input, original, position, poll }))
+        // SQL that a session has shown came with the counters. One other read has all the other texts.
+        let is_elsewhere = |text: &&DiagnosticEvidenceRef| text.capture_ref() != report.evidence().capture_ref();
+        let definitions = match report.definitions().iter().find(is_elsewhere) {
+            Some(text) => self.originals.resolve(text)?.map(|(original, _)| original),
+            None => None,
+        };
+        Ok(Some(SelectedReport { input, original, position, poll, definitions }))
     }
 
     fn explain(
@@ -126,30 +273,205 @@ impl<'a> IncidentExplanations<'a> {
         episode: &DiagnosticEpisode,
         report: Option<SelectedReport<'a, '_>>,
         roster: &Roster,
-    ) -> Result<Explanation> {
+        hour: Option<queries::HourSources<'_>>,
+    ) -> Result<JudgedExplanation> {
         #[cfg(test)]
         self.explanation_started.get_or_init(|| ());
         let unexplained = report.is_none();
-        let mut explanation = match report {
-            Some(selected) => from_report(selected, episode, &self.jobs, roster)?,
-            None => Explanation::default(),
+        let mut case = match self.earlier_answer(episode)? {
+            Some((earlier, originals)) => {
+                CaseExplanation::after(Explanation::said_in(earlier), earlier.case.impact.clone(), originals)?
+            }
+            None => CaseExplanation::default(),
         };
-        source_answers::append(&self.originals, episode, roster, &mut explanation)?;
+        if self.earlier.is_some_and(|earlier| earlier.not_kept.contains(&episode.id)) {
+            case.miss_the_earlier_answer();
+        }
+        // Whoever was there when it opened keeps its place. Every later answer adds to it.
+        let texts = (self.answers(episode)?, self.chain_read(episode.earlier_texts.as_ref())?);
+        let (opening, hit_most_often) = self.opening(episode, roster, texts)?;
+        case.add(opening)?;
+        if let Some(selected) = report {
+            case.add(from_report(selected, episode, &self.jobs, roster, hour, self.other_answers())?)?;
+        }
+        if unexplained && let Some(task) = episode.signal.task_point() {
+            case.add(task.unanswered(episode.issue.as_ref()))?;
+        }
+        source_answers::append(&self.originals, episode, roster, &mut case)?;
         if let Some((basis, position)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;
             if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
                 if unexplained {
-                    explanation.merge_followup(Self::recorded_wait(basis, actor, episode)?);
+                    let poll = activity::recorded(basis)?;
+                    let answers = self.answers(episode)?;
+                    let answers = ChainReads::from(answers.as_slice());
+                    let mut recorded = Self::recorded_request(&poll, actor, episode, answers, owner)?;
+                    if case.has_claims() {
+                        // An answer about the whole database gave the cause. It doesn't name the request that waited.
+                        recorded = Explanation { victim_summary: recorded.victim_summary, ..Explanation::default() };
+                    }
+                    case.add(recorded)?;
+                }
+                if let Some(code) = &actor.code {
+                    case.claim(DerivedClaimKind::Observed, culprit_checks::blocking::code_note(code));
                 }
                 if let Some(commit) =
                     crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
                 {
-                    explanation.merge_followup(commit);
+                    case.add(commit)?;
                 }
             }
         }
-        deduplicate(&mut explanation.candidates)?;
-        Ok(explanation)
+        if episode.signal.asks_about_others() {
+            // A report can stand on a read that added nothing, and that one says too what it missed.
+            let of_report = episode.report.as_ref().map(|report| report.evidence().capture_ref());
+            let of_report = of_report.filter(|own| episode.answers.iter().all(|answer| answer.capture != *own));
+            let mut answers = self.answers(episode)?;
+            answers.extend(self.chain_read(of_report.as_ref())?);
+            let (taken, issue) = (case.participants(), episode.issue.as_ref());
+            let gaps = culprit_checks::blocking::about_gaps(taken, episode.analysis, issue, answers.as_slice().into());
+            let earlier = culprit_checks::blocking::about_earlier_texts(taken);
+            earlier.into_iter().chain(gaps).for_each(|sentence| case.add_limitation(sentence));
+        }
+        hit_most_often.into_iter().for_each(|sentence| case.claim(DerivedClaimKind::Observed, sentence));
+        let how_often = match &episode.recurrence {
+            Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),
+            Some(Recurrence::Statement(returned)) => culprit_checks::work_share::incident::came_back(returned),
+            Some(Recurrence::Runs(runs)) => culprit_checks::blocking::how_long(runs),
+            None => Vec::new(),
+        };
+        let whole_hour = culprit_checks::work_share::incident::whole_hour(&episode.whole_hour);
+        let goes_on = episode.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in);
+        for sentence in whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now()).chain(goes_on) {
+            case.claim(DerivedClaimKind::Observed, sentence);
+        }
+        self.add_later_history(episode, roster, &mut case)?;
+        for poll in episode.peak.iter().chain([&episode.latest]).filter(|poll| *poll != opened_in(episode)) {
+            self.seen_later(episode, poll, roster)?.iter().for_each(|seen| case.seen_later(seen));
+        }
+        say_if_unobserved(episode, &mut case);
+        Ok(case.judge(episode.signal.responsible()))
+    }
+
+    /// The history gets an hour only when it's over, so a read of it can say more than everything before.
+    fn add_later_history(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+        case: &mut CaseExplanation,
+    ) -> Result<()> {
+        let Some(read) = &episode.query_history else { return Ok(()) };
+        let Some(original) = self.originals.capture(read)? else { return Ok(()) };
+        let original = original.projection();
+        let engine = roster.require(&original.source().target.engine())?;
+        let history = LaterHistory::of(engine, original)?.ok_or_else(|| locate_error!(invalid()))?;
+        case.improve(|participants| history.improve(participants));
+        Ok(())
+    }
+
+    /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,
+    /// or the statement that was measured. The sentence says whom a wait for the same thing hit most often.
+    fn opening(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+        texts: Texts<'_>,
+    ) -> Result<(Explanation, Option<Message>)> {
+        let mut opening = Explanation::default();
+        let mut hit_most_often = None;
+        if let Some(poll) = self.taking_part(episode, opened_in(episode), roster, texts)? {
+            opening.participants = poll.participants;
+            poll.lacks.into_iter().for_each(|sentence| opening.add_limitation(sentence));
+            hit_most_often = poll.hit_most_often;
+        } else if episode.signal.heavy_statement().is_none()
+            // Its report has the whole hour, and names it with all its queries.
+            && let Some(measured) = queries::of_incident(&self.originals, episode)?
+        {
+            opening.participants.add(measured)?;
+        }
+        Ok((opening, hit_most_often))
+    }
+
+    /// Everybody whom a later poll of the incident saw. `None` if it is gone, or if it is about another request.
+    fn seen_later(
+        &self,
+        episode: &DiagnosticEpisode,
+        poll: &DiagnosticEvidenceRef,
+        roster: &Roster,
+    ) -> Result<Option<DerivedParticipants>> {
+        match self.taking_part(episode, poll, roster, Texts::default()) {
+            Err(error) if is_refusal(&error) => Ok(None),
+            seen => Ok(seen?.map(|poll| poll.participants)),
+        }
+    }
+
+    /// Everybody whom this poll saw. No other request can stand in for the one of the incident.
+    fn taking_part(
+        &self,
+        episode: &DiagnosticEpisode,
+        seen_in: &DiagnosticEvidenceRef,
+        roster: &Roster,
+        (answers, earlier): Texts<'_>,
+    ) -> Result<Option<SeenInPoll>> {
+        let Some((poll, position)) = self.originals.resolve(seen_in)? else { return Ok(None) };
+        let TelemetryRecord::Activity(actor) = &poll.records()[position].row().record else { return Ok(None) };
+        if episode.signal.activity_key() != Some(&actor.key) {
+            return Err(locate_error!(invalid()));
+        }
+        let owner = roster.require(&poll.source().target.engine())?;
+        let recorded = activity::recorded(poll)?;
+        let frame = recorded.frame()?;
+        let contended = episode.signal.contended();
+        let contended = contended.as_ref();
+        let seen = SeenAt::from(&frame).with_answers(&answers).with_earlier(earlier);
+        let participants = culprit_checks::blocking::taking_part(&seen, &actor.key, contended, owner.spec())?;
+        Ok(Some(SeenInPoll {
+            lacks: culprit_checks::blocking::about_transactions(&participants, &frame.native().coverage),
+            hit_most_often: contended.and_then(|contended| culprit_checks::blocking::hit_most_often(&seen, contended)),
+            participants,
+        }))
+    }
+
+    /// What the server said about the chain when it was asked for this incident, the earliest answer first.
+    fn answers<'r>(&'r self, episode: &'r DiagnosticEpisode) -> Result<Vec<ChainRead<'r, ActivityObservation>>> {
+        episode.answers.iter().filter_map(|answer| self.chain_read(Some(&answer.capture)).transpose()).collect()
+    }
+
+    /// What this capture brought back about the sessions that a poll had named.
+    fn chain_read<'r>(
+        &'r self,
+        capture: Option<&'r DiagnosticCaptureRef>,
+    ) -> Result<Option<ChainRead<'r, ActivityObservation>>> {
+        let Some(capture) = capture else { return Ok(None) };
+        let Some(read) = self.originals.capture(capture)? else { return Ok(None) };
+        let read = read.projection();
+        if let Some(said) = read.source().investigation_snapshot().and_then(|fact| fact.asked_texts(capture)) {
+            return Ok(Some(said));
+        }
+        let rows = read.records().iter().filter_map(|record| record.row().record.activity_observation()).collect();
+        let found = read.source().observation.focused_blocking_result();
+        Ok(found.map(|(point, result)| result.read(rows, &point.observed_until, capture)))
+    }
+}
+
+/// What one poll says about an incident.
+struct SeenInPoll {
+    participants: DerivedParticipants,
+    /// What the server didn't show about them.
+    lacks: Option<Message>,
+    /// Whom a wait for the same thing hit most often.
+    hit_most_often: Option<Message>,
+}
+
+/// An incident about one task starts at its page. The request belongs to the poll that the page was read for.
+fn opened_in(episode: &DiagnosticEpisode) -> &DiagnosticEvidenceRef {
+    episode.signal.task_point().map_or(&episode.first, |point| point.parent)
+}
+
+/// The trouble may still be there, so the answer keeps what to do about it. But nobody has looked since.
+fn say_if_unobserved(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
+    if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
+        case.add_limitation(culprit_checks::views::incident_history::no_longer_observed(&episode.last_seen_at));
     }
 }
 
@@ -158,22 +480,37 @@ fn from_report<'a>(
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'a>,
     roster: &Roster,
+    hour: Option<queries::HourSources<'_>>,
+    others: &[DerivedIncident],
 ) -> Result<Explanation> {
-    let SelectedReport { original, position, .. } = selected;
+    let SelectedReport { original, position, definitions, .. } = selected;
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     match selected.input {
         ReportInput::Blocking(activity) => blocking_impl(&activity, engine),
         ReportInput::CurrentRequest => current_work(original, position, engine.owner(), engine.roster()),
         ReportInput::Native(report) => selected.explain_native(report, engine),
-        ReportInput::Original(observation) => observation.explain(original, position, engine),
+        ReportInput::Original(observation) => {
+            observation.explain(original, position, engine, Some((episode.signal.responsible(), others)))
+        }
+        ReportInput::Statement(opened) => match &episode.scope.population {
+            DiagnosticPopulation::QueryHistory { history } => {
+                let recorded = queries::Recorded { original, definitions, history };
+                queries::of_hour(&recorded, opened, engine, episode.signal.responsible(), hour)
+            }
+            _ => Err(locate_error!(invalid())),
+        },
         ReportInput::Provider(incident) => {
             let native = incident.native();
-            let mut explanation =
-                Explanation::from_messages(native.title(), native.next_step(episode.lifecycle), native.verification());
+            let mut explanation = Explanation::from_messages(
+                DerivedClaimKind::Observed,
+                native.title(),
+                native.next_step(episode.lifecycle),
+                native.verification(),
+            );
             if let Some(detail) =
                 incident.describe_original(original.source(), &original.records()[position].row().record)
             {
-                explanation.append_mechanism_message(detail.explanation);
+                explanation.claim(DerivedClaimKind::Observed, detail.explanation);
                 if episode.lifecycle != DiagnosticLifecycle::Resolved
                     && let Some(action) = detail.investigation
                 {
@@ -241,18 +578,18 @@ pub fn original_observation_in(
     roster: &Roster,
 ) -> Result<Explanation> {
     culprit_evidence::original_projection::references::verified_range::<crate::evidence::NativeRange>(original)?;
-    let observation = OriginalObservation::select(original, position)?;
+    let observation = OriginalObservation::select(original, position, &[])?;
     let source = original.source();
     culprit_evidence::original_projection::admit_records_in(
         source,
         original.records().iter().map(|row| row.row()),
         roster,
     )?;
-    observation.explain(original, position, RetainedAccess::resolve(roster, source.target.engine())?)
+    observation.explain(original, position, RetainedAccess::resolve(roster, source.target.engine())?, None)
 }
 
 impl<'a> OriginalObservation<'a> {
-    fn select(original: &'a NativeProjection<'a>, position: usize) -> Result<Self> {
+    fn select(original: &'a NativeProjection<'a>, position: usize, peers: &[usize]) -> Result<Self> {
         let source = original.source();
         let records = original.records();
         let record = &records.get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
@@ -267,7 +604,7 @@ impl<'a> OriginalObservation<'a> {
                         _ => return Err(locate_error!(invalid())),
                     }
                 }
-                Some(SnapshotDataset::NativeFailures) => Self::Failure(failure_point(original, position)?),
+                Some(SnapshotDataset::NativeFailures) => Self::Failures(failures(original, position, peers)?),
                 Some(SnapshotDataset::Operational) => match declared_meaning(source)? {
                     Some(owner) if owner.accepts_original(source, record) => Self::Operational(owner),
                     Some(_) => return Err(locate_error!(invalid())),
@@ -286,24 +623,30 @@ impl<'a> OriginalObservation<'a> {
         Ok(selected)
     }
 
+    /// `incident` has who can be responsible for it, and the last answers about others of the same database or server.
     fn explain(
         self,
         original: &NativeProjection<'_>,
         position: usize,
         engine: RetainedAccess<'_>,
+        incident: Option<(Responsibility, &[DerivedIncident])>,
     ) -> Result<Explanation> {
         match self {
             Self::Deadlock(event) => {
                 let graph = original.source().retained_deadlocks(engine.owner())?.graph(event)?;
-                culprit_checks::deadlocks::incident::retained(graph, engine.owner(), original.reference(position)?)
+                culprit_checks::deadlocks::incident::retained(graph, engine.owner(), &original.reference(position)?)
             }
             Self::Cleanup => {
                 let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
                 culprit_evidence::original_projection::cleanup::incident(original, position, report)
             }
-            Self::Failure(point) => {
+            Self::Failures(failed) => {
                 let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
-                Ok(point.incident(report, original.reference(position)?))
+                let [first, ..] = failed.as_slice() else { return Err(locate_error!(invalid())) };
+                let said = retained_failures::incident(first, report, engine.owner(), &original.reference(position)?)?;
+                let Some((rule, others)) = incident else { return Ok(said) };
+                let (owner, others) = (engine.owner(), others.iter().map(|other| &other.case.participants));
+                of_failed_runs(said, &failed, owner.grammar(), owner.spec(), rule, others)
             }
             Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
             Self::Native(dataset) => {
@@ -314,20 +657,31 @@ impl<'a> OriginalObservation<'a> {
     }
 }
 
-/// A selected failure is meaningful only in an original made entirely of failure points.
-fn failure_point<'a>(original: &'a NativeProjection<'a>, position: usize) -> Result<FailurePoint<'a>> {
+/// The selected failure and then its peers. They are meaningful only in an original made entirely of failures.
+fn failures<'a>(
+    original: &'a NativeProjection<'a>,
+    position: usize,
+    peers: &[usize],
+) -> Result<Vec<RecordedFailure<'a>>> {
+    // The log of one database doesn't have to name it.
+    let database = original.source().target.database().map(|database| database.database.as_str());
     let mut selected = None;
+    let mut others = Vec::new();
     for (index, row) in original.records().iter().enumerate() {
-        let point = row
+        let failed = row
             .row()
             .record
             .operational()
             .and_then(|point| point.body.engine_fact())
-            .and_then(EngineFact::retained_failure_point)
+            .and_then(EngineFact::recorded_failure)
             .ok_or_else(|| locate_error!(invalid()))?;
+        let failed = RecordedFailure { database: failed.database.or(database), ..failed };
         if index == position {
-            selected = Some(point);
+            selected = Some(failed);
+        } else if peers.contains(&index) {
+            others.push(failed);
         }
     }
-    selected.ok_or_else(|| locate_error!(invalid()))
+    let selected = selected.ok_or_else(|| locate_error!(invalid()))?;
+    Ok(std::iter::once(selected).chain(others).collect())
 }

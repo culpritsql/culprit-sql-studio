@@ -154,6 +154,29 @@ async fn ring_loss_does_not_invent_an_empty_interval_or_hide_observed_graphs() {
     assert!(capture(&mut io).await.unwrap().is_empty(), "old losses do not invalidate every later window");
 }
 
+/// The ring keeps the newest events, so what it lost from this window is older than all that is left.
+#[tokio::test]
+async fn a_partly_overwritten_ring_names_the_lost_time_and_still_gives_the_events_that_are_left() {
+    let covered = async |row| {
+        let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![row])]);
+        let mut session = ConfiguredSession::probe(&mut io).await.unwrap().unwrap();
+        let covered = session.events(&mut io, "db", FROM, UNTIL).await.unwrap();
+        (covered.events.len(), covered.retained_from)
+    };
+    let left = Some("2020-01-01T06:00:30.153333300Z".to_owned());
+    let dropped = |counter| replace(&target(&[event(2)]), &[(counter, Val::Int(1))]);
+    let overwritten = ring(&[event(2)], 3, 0);
+    for lost in [overwritten, ring(&[event(2)], 1, 1), dropped("dropped_event_count"), dropped("dropped_buffer_count")]
+    {
+        assert_eq!(covered(lost).await, (1, left.clone()));
+    }
+    // Without a sign of loss, there may simply have been nothing before it.
+    assert_eq!(covered(target(&[event(2)])).await, (1, None));
+    // An event from before the window is left, so what was lost is older still.
+    let older = event(1).replace("06:00:30.1533333Z", "05:59:59Z");
+    assert_eq!(covered(ring(&[older, event(2)], 4, 0)).await, (1, None));
+}
+
 #[tokio::test]
 async fn invalid_ring_accounting_cannot_be_interpreted_as_zero_loss() {
     for row in [

@@ -6,24 +6,50 @@ use super::native::{
 };
 use super::recipes::{Registration, Route};
 use crate::{
+    family::{
+        statement_history::{StatementMemory, StatementRead},
+        statement_texts,
+    },
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
 };
-use culprit_model::{Engine, Error, ErrorCode, Result, t};
-use culprit_protocol::{
-    CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
-    text_query::{ArrayParameter, NoticeRead, Row, check_declaration_limit},
+use culprit_check_kit::statement_changes::{CounterEpoch, MAX_LISTED, StatementRecord, listed_within};
+use culprit_model::{
+    Engine, Error, ErrorCode, MeasurementScope, Result,
+    coverage::{SourcePart, UnreadAnswer},
+    t,
 };
-use std::convert::Infallible;
-fn partition(recipe: Recipe, meta: &Metadata) -> Result<SourcePartition> {
-    if counts_statements(recipe) {
-        return meta
-            .completed_action_context(meta)
-            .map(|context| context.partition)
-            .ok_or_else(|| CollectionStop::SourceUnavailable.error());
+use culprit_protocol::{
+    CatalogDefinitionKind, CollectionBudget, CollectionStop, NativeReadContext, SnapshotRecheck, SnapshotScope,
+    query_definitions::seen::SeenStatements,
+    text_query::{ArrayParameter, NoticeRead, Row, left_out_rows},
+};
+use std::{collections::BTreeSet, convert::Infallible, sync::Arc};
+
+/// What the last complete read of the statement counters leaves for the next one.
+pub struct EarlierStatements {
+    metadata: Metadata,
+    columns: BTreeSet<String>,
+    statements: Arc<StatementMemory>,
+}
+
+/// Every node keeps its own statements, and only the most expensive ones of a full node fit into a capture.
+pub(super) const STATEMENTS_LIMIT: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: MAX_LISTED, ..CollectionBudget::upper_limits() };
+
+/// Each node has its own statements and plans, so such a read says which node it asked and since when that one runs.
+fn execution(recipe: Recipe, before: &Metadata, after: &Metadata) -> Result<Option<NativeReadContext>> {
+    if !counts_statements(recipe) && recipe != Recipe::Plans {
+        return Ok(None);
     }
-    Ok(SourcePartition::Target)
+    before.completed_action_context(after).map(Some).ok_or_else(|| CollectionStop::SourceUnavailable.error())
+}
+
+/// How many rows of the node a read takes. Only statements share a record with others.
+fn row_limit(recipe: Recipe, budget: &CollectionBudget) -> usize {
+    let rows = if recipe == Recipe::Statements { listed_within(budget) } else { budget.max_snapshot_rows };
+    rows as usize
 }
 
 fn counts_statements(recipe: Recipe) -> bool {
@@ -49,7 +75,12 @@ pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<Stri
         None
     };
     let grammar = culprit_yugabyte_portable::PROFILE.grammar();
-    statements.push(query(recipe, server, layout.as_ref(), &read.limit, grammar)?);
+    if let Some(layout) = layout.as_ref().filter(|_| recipe == Recipe::Statements) {
+        statements.push(layout.survey(server, listed_within(&read.limit)));
+        let condition = layout.0.declared_condition()?;
+        statements.push(query(recipe, server, Some(layout), Some(&condition), &read.limit, grammar)?);
+    }
+    statements.push(query(recipe, server, layout.as_ref(), None, &read.limit, grammar)?);
     Ok(statements)
 }
 
@@ -57,14 +88,17 @@ fn query(
     recipe: Recipe,
     probe: &Probe,
     layout: Option<&counters::Layout>,
+    listed: Option<&str>,
     budget: &CollectionBudget,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<String> {
-    let limit = budget.max_snapshot_rows as usize + 1;
+    // Between the survey and the read another statement can exceed it. It mustn't end a read that is full.
+    let limit = row_limit(recipe, budget) + usize::from(listed.is_none());
     match recipe {
         Recipe::Statements | Recipe::Definitions => layout.ok_or_else(native::invalid)?.query(
             probe,
             matches!(recipe, Recipe::Definitions),
+            listed,
             limit,
             budget.max_sql_bytes as usize,
             grammar,
@@ -74,18 +108,13 @@ fn query(
     }
 }
 
-fn decode(
-    recipe: Recipe,
-    row: &Row,
-    meta: &Metadata,
-    layout: Option<&counters::Layout>,
-    budget: &CollectionBudget,
-) -> Result<PageRow> {
+fn decode(recipe: Recipe, row: &Row, meta: &Metadata, budget: &CollectionBudget) -> Result<PageRow> {
     match recipe {
-        Recipe::Schema(kind) => schema::decode(kind, row, meta, budget.max_snapshot_rows as usize + 1),
+        Recipe::Schema(kind) => schema::decode(kind, row, meta),
         Recipe::Plans => native::plans::decode(row, meta, budget.max_plan_bytes as usize).map(PageRow::RetainedPlan),
         Recipe::Statements => {
-            counters::counters(row, layout.ok_or_else(native::invalid)?, meta).map(PageRow::StatementCounters)
+            // These rows share a record, see `PageCapture::decode`.
+            Err(native::invalid())
         }
         Recipe::Definitions => counters::definition(row, meta).map(PageRow::StatementDefinition),
     }
@@ -100,6 +129,8 @@ pub struct PageQuery {
 struct Baseline {
     metadata: Metadata,
     layout: Option<counters::Layout>,
+    /// The condition for a place in the read, if the node has more statements than it lists.
+    listed: Option<String>,
     notices: u64,
 }
 
@@ -111,10 +142,34 @@ pub struct PageCapture {
     budget: CollectionBudget,
     baseline: Option<Baseline>,
     rows_read: usize,
+    /// Only a read of the statement counters looks at it.
+    earlier: Option<Arc<EarlierStatements>>,
+    /// Only for the statement counters.
+    statements: Option<StatementRead>,
+    unread_texts: Option<UnreadAnswer>,
+    /// The read got to its end without leaving out a row, and it was one node with one start all the time.
+    complete: bool,
 }
 impl PageCapture {
     pub fn new(host: String, port: u16, owner: Engine, recipe: Recipe, budget: CollectionBudget) -> Self {
-        Self { host, port, owner, recipe, budget, baseline: None, rows_read: 0 }
+        Self {
+            host,
+            port,
+            owner,
+            recipe,
+            budget,
+            baseline: None,
+            rows_read: 0,
+            earlier: None,
+            statements: None,
+            unread_texts: None,
+            complete: false,
+        }
+    }
+
+    /// Compares the read with an earlier one, if the same node still counts the same way.
+    pub fn after(self, earlier: Option<Arc<EarlierStatements>>) -> Self {
+        Self { earlier, ..self }
     }
 
     async fn visible(&self, reader: &mut impl NoticeRead) -> Result<bool> {
@@ -138,6 +193,12 @@ impl PageCapture {
         } else {
             None
         };
+        let selection = match &layout {
+            Some(layout) if self.recipe == Recipe::Statements => {
+                layout.selection(reader, &meta.probe, listed_within(&self.budget)).await?
+            }
+            _ => None,
+        };
         let notices = reader.notices();
         if notices != 0 {
             return Err(CollectionStop::SourceUnavailable.error());
@@ -145,7 +206,7 @@ impl PageCapture {
         let description = PageHeader {
             read: self.recipe,
             target: meta.database.clone(),
-            partition: partition(self.recipe, &meta)?,
+            execution: execution(self.recipe, &meta, &meta)?,
             node: meta.node.clone(),
             database_oid: meta.probe.oid,
             version: meta.probe.version.clone(),
@@ -154,47 +215,95 @@ impl PageCapture {
             max_sql_bytes: self.budget.max_sql_bytes as usize,
         };
 
-        self.baseline = Some(Baseline { metadata: meta, layout, notices });
+        let (listed, surveyed) = selection.map(|chosen| (chosen.condition, chosen.all)).unzip();
+        self.statements = layout.as_ref().filter(|_| self.recipe == Recipe::Statements).map(|layout| {
+            let earlier = self.earlier.as_ref().filter(|earlier| {
+                earlier.metadata.same_statement_counters(&meta) && earlier.columns == layout.0.columns
+            });
+            let earlier = earlier.map(|earlier| Arc::clone(&earlier.statements));
+            StatementRead::new(layout.0.selected_work(), MeasurementScope::Node, earlier, surveyed)
+        });
+        self.baseline = Some(Baseline { metadata: meta, layout, listed, notices });
         Ok(description)
     }
 
     pub fn request(&self) -> Result<PageQuery> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        let sql =
-            query(self.recipe, &before.metadata.probe, before.layout.as_ref(), &self.budget, self.owner.grammar())?;
+        let sql = query(
+            self.recipe,
+            &before.metadata.probe,
+            before.layout.as_ref(),
+            before.listed.as_deref(),
+            &self.budget,
+            self.owner.grammar(),
+        )?;
         let parameter = matches!(self.recipe, Recipe::Schema(schema::Kind::Settings)).then(|| {
             let names = crate::settings::READ.names();
             ArrayParameter::Text(names.map(str::to_owned).collect())
         });
-        Ok(PageQuery { sql, parameter, limit: self.budget.max_snapshot_rows as usize + 1 })
+        Ok(PageQuery { sql, parameter, limit: row_limit(self.recipe, &self.budget) + 1 })
     }
 
-    pub fn decode(&mut self, rows: &[Row]) -> Result<Vec<PageRow>> {
+    /// The records of these rows. `last` says that no more rows follow.
+    pub fn decode(&mut self, rows: &[Row], last: bool) -> Result<Vec<PageRow>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        if matches!(self.recipe, Recipe::Definitions | Recipe::Schema(schema::Kind::Catalog(_))) {
-            self.rows_read = self.rows_read.checked_add(rows.len()).ok_or_else(native::invalid)?;
-            check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
+        self.rows_read += rows.len();
+        if let Some(read) = &mut self.statements {
+            let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
+            let samples =
+                rows.iter().map(|row| counters::counters(row, layout, &before.metadata)).collect::<Result<_>>()?;
+            // An older node says nothing about them, so its reads are never compared.
+            let epoch = rows.first().map(crate::family::statements::counter_epoch).transpose()?;
+            let records = read.records(epoch.unwrap_or(CounterEpoch::UNKNOWN), samples, last)?;
+            let rows = records.into_iter().map(|record| match record {
+                StatementRecord::Listed(block) => PageRow::StatementCounters(Box::new(block)),
+                StatementRecord::All(all) => PageRow::StatementPopulation(all),
+            });
+            return Ok(rows.collect());
         }
-        rows.iter()
-            .map(|row| decode(self.recipe, row, &before.metadata, before.layout.as_ref(), &self.budget))
-            .collect()
+        rows.iter().map(|row| decode(self.recipe, row, &before.metadata, &self.budget)).collect()
+    }
+
+    /// The SQL that sessions have shown of the statements that lead this read. The caller asks after the last rows.
+    pub async fn known_statements(&mut self, seen: &dyn SeenStatements) -> Option<PageRow> {
+        let database = self.baseline.as_ref()?.metadata.database.clone().into();
+        let read = self.statements.as_ref()?;
+        let known = statement_texts::known_of(read, seen, &database, &mut self.unread_texts).await?;
+        Some(PageRow::ShownStatements(known))
     }
 
     pub async fn recheck(&mut self, reader: &mut impl NoticeRead) -> Result<SnapshotRecheck<Infallible>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         let after = metadata::read(reader, &self.host, self.port).await?;
+        let cut = left_out_rows(self.rows_read, row_limit(self.recipe, &self.budget));
+        let unchanged = before.metadata.same_source(&after) && self.visible(reader).await?;
+        let complete = reader.notices() == before.notices;
+        self.complete = unchanged && complete && !cut;
+        // If something else answers at the end, the host drops the read with all its rows.
+        let execution = if unchanged { execution(self.recipe, &before.metadata, &after)? } else { None };
         Ok(SnapshotRecheck {
-            unchanged: before.metadata.same_source(&after) && self.visible(reader).await?,
+            unchanged,
             observed_until: after.probe.now,
             settings_context: None,
-            execution: None,
+            execution: execution.map(Box::new),
             scopes: vec![SnapshotScope::Available {
                 source: self.recipe.source().into(),
-                complete: reader.notices() == before.notices,
-                error_code: None,
+                complete,
+                failure: None,
                 unread_counts: Vec::new(),
-                part: None,
+                part: cut.then_some(SourcePart::FirstRows),
+                unread_texts: self.unread_texts.clone(),
             }],
         })
+    }
+
+    /// What the next read of the statement counters compares itself with. None if this one isn't complete.
+    pub fn remembered(&mut self) -> Option<Arc<EarlierStatements>> {
+        if !self.complete {
+            return None;
+        }
+        let statements = Arc::new(self.statements.take()?.remembered()?);
+        let Baseline { metadata, layout, .. } = self.baseline.take()?;
+        Some(Arc::new(EarlierStatements { metadata, columns: layout?.0.columns, statements }))
     }
 }

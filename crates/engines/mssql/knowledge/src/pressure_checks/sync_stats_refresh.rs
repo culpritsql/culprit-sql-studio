@@ -1,6 +1,7 @@
 //! Interpret native synchronous statistics waits against their selected database and time window.
 
 use crate::MssqlCheck;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use std::sync::LazyLock;
 
 use culprit_check_kit::first_few;
@@ -21,6 +22,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     super::declaration(
         MssqlCheck::SyncStatsRefresh,
         Category::Configuration,
+        Responsibility::ItsSubject,
         &[Requirement::Observed(
             Observation::SyncStatsWaits,
             &[culprit_model::coverage::sources::WAITS, culprit_model::coverage::sources::QUERY_WAITS],

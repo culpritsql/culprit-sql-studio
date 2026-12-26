@@ -193,8 +193,16 @@ where
             Self::DatabasePerformanceCountersScope { .. } => row.counter_set().is_some_and(|sample| {
                 self.database_counter_read(snapshot, source).is_ok_and(|read| read.accepts(sample))
             }),
-            // Suspect pages are events. Settings and replication also have their own streams.
-            _ => false,
+            // Their rows never stand among the operational samples: suspect pages are events, settings and replication
+            // have streams of their own, a history of resources has points, and a question judges its own answer.
+            Self::SuspectPagesScope { .. }
+            | Self::MssqlPoolSettingsScope { .. }
+            | Self::MssqlReplicationScope { .. }
+            | Self::MssqlReadableResources(_)
+            | Self::MssqlManagedInstanceResourcesScope(_)
+            | Self::ReadableSecondaryRecoveryScope => false,
+            // Anything else isn't a scope, or it is a new one that has no rule yet.
+            _ => return invalid(),
         })
     }
 }

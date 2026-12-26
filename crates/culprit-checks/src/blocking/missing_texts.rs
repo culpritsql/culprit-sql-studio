@@ -1,0 +1,105 @@
+//! What an incident says about the SQL and the names of a chain that nobody has read. The poll records who waits for
+//! whom, and the texts come with a read of their own, so a server that has no room for that one costs only the texts.
+use super::wording::how_to_find_the_name;
+use crate::views::incident_history::issue_message;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    i18n::{Message, MessageValue, ReportText},
+    message,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus,
+    activity::{AnswerPart, ChainReads, MissingPart, MissingReason, RequestCode},
+    collector_fleet::DiagnosticAnalysisIssue,
+    derived_diagnosis::participants::{DerivedParticipants, DerivedStatement, DerivedTransaction},
+};
+
+/// Everything that an incident about a chain doesn't know, with the reason.
+pub fn about_gaps<Row>(
+    taken: &DerivedParticipants,
+    analysis: DiagnosticAnalysisStatus,
+    issue: Option<&DiagnosticAnalysisIssue>,
+    reads: ChainReads<'_, Row>,
+) -> Vec<Message> {
+    let missing = reads.missing();
+    // Its own sentence says why the question about them brought nothing.
+    let asked = missing.iter().any(|one| one.part == AnswerPart::Statements);
+    let texts = (!asked).then(|| about_missing_texts(taken, analysis, issue)).flatten();
+    texts
+        .into_iter()
+        .chain(about_left_out(reads.left_out()))
+        .chain(missing.into_iter().map(about_missing_part))
+        .chain(about_unnamed_object(reads))
+        .collect()
+}
+
+/// `None` if the poll shows the transactions of its sessions, or if nobody in the case has one open.
+pub fn about_transactions(taken: &DerivedParticipants, poll: &StateSourceCoverage) -> Option<Message> {
+    let mut seen = taken.entries.iter().flat_map(|one| &one.sightings);
+    let has_one = |open: &DerivedTransaction| open.open_count.is_some_and(|count| count > 0);
+    let is_open = seen.any(|seen| seen.transaction.as_ref().is_some_and(has_one));
+    is_open.then(|| poll.unread_transactions_message()).flatten()
+}
+
+/// A live view keeps its sessions and says which part of the answer about them didn't come.
+pub fn with_missing_parts(mut notes: Vec<ReportText>, missing: &[MissingPart]) -> Vec<ReportText> {
+    notes.extend(missing.iter().map(|one| about_missing_part(one).into()));
+    notes
+}
+
+/// `None` if every text was asked for. Each one that didn't come then has its own reason.
+fn about_missing_texts(
+    taken: &DerivedParticipants,
+    analysis: DiagnosticAnalysisStatus,
+    issue: Option<&DiagnosticAnalysisIssue>,
+) -> Option<Message> {
+    let mut statements = taken.entries.iter().flat_map(|one| &one.statements);
+    if !statements.any(|statement| nobody_asked(statement.statement())) {
+        return None;
+    }
+    match issue {
+        None | Some(DiagnosticAnalysisIssue::Queued) if analysis.needs_work() => {
+            Some(message!("view.blocking.texts.coming"))
+        }
+        issue => Some(message!("view.blocking.texts.unread", reason = issue_message(issue?))),
+    }
+}
+
+/// One question has a limit, and an incident says so if it cost something.
+fn about_left_out(count: u32) -> Option<Message> {
+    (count > 0).then(|| message!("view.blocking.texts.left_out", count = count))
+}
+
+fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
+    let part = MessageValue::keyword(match part {
+        AnswerPart::Locks => "locks",
+        AnswerPart::Statements => "statements",
+        AnswerPart::LockTaker => "taker",
+        AnswerPart::ObjectName => "object",
+        AnswerPart::Progress => "progress",
+    });
+    match reason {
+        MissingReason::NotInTime => message!("view.blocking.missing.late", part = part),
+        reason if reason.lacks_a_right() => message!("view.blocking.missing.denied", part = part),
+        MissingReason::Refused { .. } => message!("view.blocking.missing.refused", part = part),
+        MissingReason::UnclearLock => message!("view.blocking.missing.unclear"),
+    }
+}
+
+/// `None` if everything that somebody waited for has its name, or if nobody can look it up.
+fn about_unnamed_object<Row>(reads: ChainReads<'_, Row>) -> Option<Message> {
+    let (session, lookup) = reads.unnamed_object()?;
+    let unnamed = message!("view.blocking.texts.unnamed", session = MessageValue::name(&session.id));
+    Some(Message::paragraph(vec![unnamed, how_to_find_the_name(lookup)]))
+}
+
+/// A request that is known only by its batch has the text there. Its statement never gets one.
+fn nobody_asked(statement: &DerivedStatement) -> bool {
+    let batch = statement.code.as_ref().and_then(RequestCode::batch);
+    let text = batch.unwrap_or(&statement.sql);
+    matches!(text, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
+}
+
+#[cfg(test)]
+mod tests;

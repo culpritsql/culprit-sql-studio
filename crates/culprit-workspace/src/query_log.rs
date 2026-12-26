@@ -448,7 +448,10 @@ mod tests {
         attach(provider.as_ref(), &mut snapshot, &root.join("missing.log"), &options, false, engine, &|| Ok(()))
             .await
             .unwrap();
-        let listed = culprit_sqlite_provider::sources::ALL.iter().find(|source| source.name == "query log").unwrap();
+        let listed = crate::registry::sources(culprit_portable_roster::engine_ids::SQLITE)
+            .iter()
+            .find(|source| source.name == "query log")
+            .unwrap();
         let outcome = snapshot.source_outcome(listed.name).unwrap();
         assert_eq!(outcome.state, culprit_model::coverage::SourceState::Unavailable);
         let lock = snapshot.server.missing.iter().find(|lock| lock.capability == Capability::QueryLog).unwrap();

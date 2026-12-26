@@ -1,5 +1,7 @@
 //! Portable inputs and report assembly contracts for selected retained evidence.
-use culprit_model::{CaptureIdentity, Engine, EngineOwners, EngineRefusal, OwnerVisitor, Result, Roster};
+use culprit_model::{
+    CaptureIdentity, Engine, EngineOwners, EngineRefusal, OriginalDigest, OwnerVisitor, Result, Roster,
+};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -9,7 +11,7 @@ use crate::{CollectedEvidenceMetrics, EvidenceGap, TelemetryStream};
 pub struct CollectedAnalysisRecord<Row> {
     pub batch_id: String,
     pub row_ordinal: u32,
-    pub native_payload_sha256: String,
+    pub native_payload_sha256: OriginalDigest,
     pub row: Row,
 }
 
@@ -17,8 +19,8 @@ pub struct CollectedAnalysisRecord<Row> {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedEvidenceContext<Description, Row> {
     pub range_id: String,
-    pub recovery_manifest_sha256: String,
-    pub capture_manifest_sha256: String,
+    pub recovery_manifest_sha256: OriginalDigest,
+    pub capture_manifest_sha256: OriginalDigest,
     pub source: Description,
     pub capture: CaptureIdentity,
     pub collected_from: String,
@@ -106,14 +108,14 @@ pub trait ReplaySource {
     fn replay_origin(&self) -> Option<ReplayOrigin<'_>>;
 }
 
+use crate::AnalyzedHour;
 use crate::derived_diagnosis::{
-    CachedStatementEvidence, DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFinding,
-    DerivedFindingScope, DerivedIncident, RecordedFinding,
+    DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFinding, DerivedFindingScope,
+    DerivedIncident, RecordedFinding,
 };
-use crate::synthesis_output_budget::OutputBudget;
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue, DerivedOutputGap, EvidenceUse};
 use culprit_model::reports::jobs::NativeJobIdentity;
-use culprit_model::{CheckAssessment, finding::LockedCheck};
+use culprit_model::{CheckAssessment, CheckId, finding::LockedCheck};
 
 /// One assessed population, including the unavailability facts behind its locked checks.
 /// The scope and catalog indexes refer to the caller's authenticated original order.
@@ -132,28 +134,51 @@ pub trait EvaluationSink {
     fn record(&mut self, checks: AssessedChecks<'_>) -> Result<()>;
 }
 
+/// What became of the search for findings.
+pub enum ProjectedFindings<Finding> {
+    /// The checks ran, also when they found nothing.
+    Evaluated(Vec<Finding>),
+    /// A check reads such captures, but this one lacks what it needs.
+    Unavailable(DerivedOutputGap),
+    /// No check looks for findings in such a capture, and none has to.
+    EvidenceOnly(EvidenceUse),
+    /// Such a capture could give findings, but these checks don't read it yet.
+    AwaitsCheck(Vec<CheckId>),
+}
+
 /// A family that ran and returned no rows is different from one without a usable source.
 /// Change coverage comes from the ordered change evaluations, even when no events occurred.
 pub struct ProjectedEvidence<P: SynthesisProjection> {
-    pub incidents: Option<Vec<DerivedIncident<P::Session, P::Cached>>>,
-    pub findings: Option<Vec<DerivedFinding<P::Finding>>>,
+    pub incidents: Option<Vec<DerivedIncident>>,
+    pub findings: ProjectedFindings<DerivedFinding<P::Finding>>,
     pub changes: Vec<DerivedChange<P::JobIdentity>>,
+    /// What is known of closed hours, for later ones to be compared with and for the incidents of their statements. It's
+    /// no part of the diagnosis itself.
+    pub hours: Vec<AnalyzedHour>,
+    pub refused: Vec<RefusedEvidence>,
+}
+
+/// An incident that is explained without its evidence, because a part of it doesn't belong to it. The others of the same
+/// original lose nothing.
+#[derive(Clone, Debug)]
+pub struct RefusedEvidence {
+    pub incident: String,
+    /// Where the check is that it didn't pass.
+    pub error: culprit_model::Error,
 }
 
 /// A native interpretation supplies its concrete records. Synthesis owns the header,
 /// coverage, counts and final validation of the assembled reply.
 pub trait SynthesisProjection: Sized {
-    type Session: Serialize;
-    type Cached: CachedStatementEvidence;
     type Finding: RecordedFinding;
     type JobIdentity: NativeJobIdentity;
 
     fn context_issues(&self) -> Vec<DerivedContextIssue>;
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>>;
+    /// Every row that the evidence supports, the most important ones first. Synthesis keeps those that there is room for.
     fn project(
         self,
         description: &DerivedDiagnosisDescription,
-        budget: &mut OutputBudget,
         evaluations: &mut dyn EvaluationSink,
     ) -> Result<ProjectedEvidence<Self>>;
 }

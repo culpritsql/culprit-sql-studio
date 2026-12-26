@@ -20,7 +20,7 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
         basis.source(),
         original.original(),
         &[DiagnosticActivityRow { reference: &reference, observation: actor }],
-        None,
+        Some(&a_second_earlier(basis.source(), original.original())),
         &ActivityPolicy::default(),
         "2020-01-01T12:00:01Z",
     )
@@ -73,40 +73,27 @@ async fn native_relation_and_redo_edges_retain_session_ownership_without_acquiri
         let revisions = history(episode, 950_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert_eq!(incident.culprit_queries.len(), 1);
-        assert!(incident.culprit_queries[0].causal_role.is_some());
-        assert!(!incident.culprit_queries[0].sql.is_available(), "current SQL is not the acquiring statement");
-        let owner = &incident.culprit_queries[0];
-        assert!(owner.is_valid());
-        assert_eq!(
-            owner.evidence,
-            [
-                result.verified_original().unwrap().reference(0).unwrap(),
-                basis.verified_original().unwrap().reference(0).unwrap(),
-            ]
-        );
-        let mut changed = owner.clone();
-        let Some(DerivedQueryIdentity::NativeWaitOwner(culprit_protocol::ActivityWaitOwner::Session {
-            generation: Some(generation),
-            ..
-        })) = &mut changed.identity
-        else {
-            panic!("expected the observed reader generation")
-        };
-        generation.push('1');
-        assert!(!changed.is_valid(), "{case:?} recovery ownership moved to an unrelated generation");
-        let mut reversed = owner.clone();
-        reversed.evidence.reverse();
-        assert!(!reversed.is_valid(), "{case:?} recovery and focus receipts are not interchangeable");
-        assert!(incident.mechanism.is_some());
+        // The original request is slow itself, and it holds up the recovery.
+        let owner = incident.only(Role::Holder);
+        assert!(owner.is(Role::Affected));
+        assert!(incident.blames_no_statement(), "current SQL is not the acquiring statement");
+        let point = result.verified_original().unwrap().reference(0).unwrap();
+        let focus = basis.verified_original().unwrap().reference(0).unwrap();
+        assert!([&point, &focus].iter().all(|cited| owner.receipts().any(|receipt| receipt == *cited)));
+        let mut moved = incident.clone();
+        let reader = moved.case.participants.entries.iter_mut().find(|entry| entry.is(Role::Holder)).unwrap();
+        let Some(DerivedActor::Activity(key)) = &mut reader.actor else { panic!("the observed reader") };
+        key.session.generation.push('1');
+        let moved = serde_json::to_value(moved).unwrap();
+        assert!(serde_json::from_value::<DerivedIncident>(moved).is_err(), "{case:?} moved to an unrelated generation");
+        assert!(!incident.claimed().is_empty());
         assert!(!incident.developer_action.is_empty());
         assert!(!incident.verification.is_empty());
         assert!(output.findings.is_empty(), "a selected recovery context does not establish a general health finding");
     }
 }
 #[tokio::test]
-async fn aggregate_conflicts_snapshot_wait_empty_limited_ended_and_reused_points_never_name_a_reader_as_culprit() {
+async fn aggregate_conflicts_snapshot_wait_empty_limited_ended_and_reused_points_never_name_a_reader_as_holder() {
     for (index, case) in [
         Case::PostgresSnapshotWait,
         Case::PostgresNoStartup,
@@ -128,10 +115,10 @@ async fn aggregate_conflicts_snapshot_wait_empty_limited_ended_and_reused_points
         let revisions = history(episode, 951_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty(), "{case:?}");
-        assert_ne!(incident.attribution_status, DerivedAttributionStatus::Established, "{case:?}");
-        assert_eq!(incident.affected_queries.len(), 1);
-        assert!(incident.mechanism.is_some());
+        assert!(incident.with(Role::Holder).is_empty(), "{case:?}");
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        assert_eq!(incident.with(Role::Affected).len(), 1);
+        assert!(!incident.claimed().is_empty());
     }
 }
 #[test]
@@ -345,6 +332,9 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: episode.scope.target.clone(),
             input: episode.latest.capture_ref(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: vec![episode.clone()],
         };
         let update = observe_diagnostic_activity(
@@ -365,14 +355,14 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
         assert_eq!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Established);
-        assert_eq!(incident.culprit_queries.len(), 1);
-        assert!(!incident.culprit_queries[0].sql.is_available());
+        assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
+        assert_eq!(incident.with(Role::Holder).len(), 1);
+        assert!(incident.blames_no_statement());
     }
 }
 
 #[tokio::test]
-async fn long_running_secondary_load_without_startup_or_redo_wait_keeps_current_sql_candidate_only_without_culprit() {
+async fn long_running_secondary_load_without_startup_or_redo_wait_keeps_the_reader_as_context() {
     for (idx, case) in [Case::PostgresNoStartup, Case::MssqlNoRedo].into_iter().enumerate() {
         let seq = 953_100 + idx as u64 * 10;
         let (basis, result, episode) = scenario(case, seq).await;
@@ -380,9 +370,8 @@ async fn long_running_secondary_load_without_startup_or_redo_wait_keeps_current_
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         output.validate().unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-        assert_eq!(incident.candidate_queries.len(), 1);
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(incident.only(Role::Context).sql().is_some());
         assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.secondary_recovery.limit.owner")));
     }
 }

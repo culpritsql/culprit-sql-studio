@@ -63,7 +63,7 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
             maintenance: (maintenance.maintenance_observations > 0).then(|| Box::new(maintenance)),
             title: message!("view.blocking.title").into(),
             limitations,
-            investigation: ReportText::from(message!("view.blocking.investigation")),
+            investigation: ReportText::from(incident::unproven_action()),
             verify: ReportText::from(message!("view.blocking.verify")),
         })
     }
@@ -73,7 +73,7 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
         let result = self.result;
         let mut limitations = vec![
             ReportText::from(message!("view.blocking.limit.point")),
-            ReportText::from(message!("view.blocking.limit.session")),
+            ReportText::from(incident::session_sql()),
             ReportText::from(message!("view.blocking.limit.population")),
         ];
         if result.binding == FocusedRequestBinding::UnverifiedOriginalScope {
@@ -115,7 +115,7 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
         }
         if has_progress {
             limitations.push(ReportText::from(message!("view.maintenance_progress.limit.point")));
-            limitations.push(ReportText::from(message!("view.maintenance_progress.limit.cause")));
+            limitations.push(ReportText::from(incident::progress_cause()));
         }
 
         limitations

@@ -3,7 +3,7 @@ use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
 use culprit_evidence::delivery::heads::{DiagnosticHeadPage, capture_reference};
 use culprit_evidence::delivery::range::RangeDomain;
-use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_evidence::delivery::{mutations::*, recovery::*, sign_in::SignIn};
 pub use culprit_evidence::delivery::{
     range::RangeManifest,
     recovery::{CommittedRange, PendingPage, RecoveryPage},
@@ -19,9 +19,11 @@ pub trait StreamCheckpointRead: Send + Sync {
     async fn stream_checkpoint(&self, key: &str) -> Result<Option<String>>;
 }
 
-/// The archive didn't answer, or nobody could sign in to it. Whoever needs it tries again later. Its answer, good or bad, is another error.
+/// The store didn't answer, or it let nobody in. Whoever needs it tries again later. Any other answer, good or bad, is
+/// another error.
 pub fn unreachable(error: &culprit_model::Error) -> bool {
-    error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
+    SignIn::of(error).is_some()
+        || error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
 }
 
 /// The archive answered, and the object isn't there (`NotReady`), or it isn't what the collector wrote. That stays so,
@@ -31,9 +33,6 @@ pub fn is_lost(error: &culprit_model::Error) -> bool {
     use DeliveryProblem::{Integrity, InvalidContract, NotReady};
     matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(Integrity | InvalidContract | NotReady)))
 }
-
-/// The rule under which a capture is quarantined whose copy in the archive is lost. The queue has the only one.
-pub const ONLY_COPY: &str = "delivery.archive.only_copy";
 
 /// The object is lost, or it is intact but more than its reader may take at once. A diagnosis has to do without either.
 pub fn is_unusable(error: &culprit_model::Error) -> bool {
@@ -258,8 +257,11 @@ mod tests {
             assert!(is_lost(&problem.error()) && is_unusable(&problem.error()), "{problem:?}");
         }
         assert!(is_unusable(&Capacity.error()) && !is_lost(&Capacity.error()));
-        for problem in [Transport, Storage, Conflict, Fenced, DestinationChanged, UnsupportedSchema] {
-            assert!(!is_unusable(&problem.error()), "{problem:?}");
+        for problem in [Storage, Conflict, Fenced, DestinationChanged, UnsupportedSchema, OtherColumns] {
+            assert!(!is_unusable(&problem.error()) && !unreachable(&problem.error()), "{problem:?}");
+        }
+        for problem in [Transport, ArchiveSignIn, WarehouseSignIn] {
+            assert!(!is_unusable(&problem.error()) && unreachable(&problem.error()), "{problem:?}");
         }
     }
 }

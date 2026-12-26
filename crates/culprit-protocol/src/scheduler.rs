@@ -1,6 +1,9 @@
 //! One scheduler inventory carries the observed rows and original source populations.
 //! The metadata owner verifies what constitutes a valid job, run or event for that inventory.
-use crate::{CollectionTarget, NativeReadContext, SourcePartition};
+use crate::{
+    CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+    source_observation::CollectionSource,
+};
 use culprit_model::StateSourceCoverage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,6 +17,28 @@ pub struct SchedulerOriginal<'a> {
     pub observed_until: &'a str,
     pub records: u32,
     pub coverage: &'a [StateSourceCoverage],
+}
+
+impl<'a> SchedulerOriginal<'a> {
+    /// `None` if the capture isn't a sound list of jobs.
+    pub fn of<D>(
+        source: &'a impl CollectionSource,
+        snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
+    ) -> Option<Self> {
+        if !matches!(snapshot.dataset, DatasetFields::Jobs) || !snapshot.is_valid() {
+            return None;
+        }
+        let (target, partition) = source.target_partition();
+        Some(Self {
+            source: source.source_name(),
+            target,
+            partition,
+            observed_from: &snapshot.observed_from,
+            observed_until: &snapshot.observed_until,
+            records: snapshot.records,
+            coverage: &snapshot.sources,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -76,5 +101,37 @@ impl<Row> SchedulerRows<Row> {
             observations: self.observations,
         };
         snapshot.is_valid_read(read_complete).then(|| Box::new(snapshot))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::own_rows::test_support::SavedRead;
+    use culprit_model::{DatabaseIdentity, EngineId, SourceContinuity};
+    use std::convert::Infallible;
+
+    #[test]
+    fn only_a_valid_read_of_the_jobs_is_an_inventory_of_them() {
+        let database = DatabaseIdentity::server(EngineId::from_static("made-up"), "orders", "db.invalid", 1000, None);
+        let read = |dataset: DatasetFields<Infallible>, until: &str| SavedRead {
+            target: database.clone().into(),
+            partition: SourcePartition::Target,
+            source: "jobs".into(),
+            snapshot: StateSnapshotDescription {
+                dataset,
+                observed_from: "2026-01-02T03:04:00Z".into(),
+                observed_until: until.into(),
+                records: 0,
+                sources: vec![StateSourceCoverage::observed("jobs".into(), 0, true)],
+            },
+            continuity: SourceContinuity::Unverified,
+            bare: true,
+        };
+        let later = "2026-01-02T03:05:00Z";
+        let accepted = |read: SavedRead<Infallible>| SchedulerOriginal::of(&read, &read.snapshot).is_some();
+        assert!(accepted(read(DatasetFields::Jobs, later)));
+        assert!(!accepted(read(DatasetFields::Settings, later)));
+        assert!(!accepted(read(DatasetFields::Jobs, "2026-01-02T03:03:00Z")), "a clock that runs backwards");
     }
 }

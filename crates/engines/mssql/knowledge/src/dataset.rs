@@ -1,12 +1,18 @@
 //! Native dataset identities, source membership and stream contracts.
 use culprit_model::{EngineId, MeasurementScope, Result, SharedResourceKind, locate_error};
 use culprit_protocol::{
-    CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
-    TelemetryStream,
+    CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility,
+    RetainedPointFamily, SourcePartition, TelemetryStream,
+    own_datasets::{OwnDatasets, ReadHeader},
+    own_rows::MemberReads,
+    saved_scan::ScanUse,
+    source_observation::CollectionSource,
 };
 
-use crate::resources::processor_capture::ProcessorRead;
+use crate::{facts::MssqlFact, resources::processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 mod focus;
 mod row;
@@ -26,15 +32,8 @@ pub enum UnscopedRead {
 
 pub trait DatasetRules: Sized {
     fn incident_family(self) -> Option<IncidentFamily>;
-    fn admits_incident_original(self) -> bool {
-        self.incident_family().is_some()
-    }
-    fn database_analysis(self) -> Option<DatabaseAnalysis>;
-    fn streams(self) -> &'static [TelemetryStream];
-    fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()>;
-    fn permits_plain_capture(self) -> bool;
+    fn scan_use(self) -> ScanUse<DatabaseAnalysis>;
     fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead;
-    fn is_commit_point(&self) -> bool;
 }
 
 impl DatasetRules for MssqlDataset {
@@ -42,30 +41,8 @@ impl DatasetRules for MssqlDataset {
         row(self).incident
     }
 
-    fn database_analysis(self) -> Option<DatabaseAnalysis> {
-        row(self).analysis
-    }
-
-    fn streams(self) -> &'static [TelemetryStream] {
-        row(self).streams
-    }
-
-    fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
-        match row(self).plain_subject {
-            PlainSubject::Any => Ok(()),
-            PlainSubject::Database => subject.require_database().map(|_| ()),
-            PlainSubject::Instance
-                if matches!(subject, CollectionSubject::Shared { resource }
-                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance) =>
-            {
-                Ok(())
-            }
-            PlainSubject::Instance | PlainSubject::Nobody => Err(locate_error!(CollectionStop::InvalidPage.error())),
-        }
-    }
-
-    fn permits_plain_capture(self) -> bool {
-        row(self).plain_capture
+    fn scan_use(self) -> ScanUse<DatabaseAnalysis> {
+        row(self).scan
     }
 
     fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead {
@@ -81,9 +58,57 @@ impl DatasetRules for MssqlDataset {
             Unscoped::NeedsInput | Unscoped::RefusedForPool => UnscopedRead::Standard,
         }
     }
+}
 
-    fn is_commit_point(&self) -> bool {
-        row(*self).commit_point
+impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
+    fn streams(dataset: MssqlDataset) -> &'static [TelemetryStream] {
+        row(dataset).streams
+    }
+
+    fn validate_plain_subject(dataset: MssqlDataset, subject: &CollectionSubject) -> Result<()> {
+        match row(dataset).plain_subject {
+            PlainSubject::Any => Ok(()),
+            PlainSubject::Database => subject.require_database().map(|_| ()),
+            PlainSubject::Instance
+                if matches!(subject, CollectionSubject::Shared { resource }
+                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance) =>
+            {
+                Ok(())
+            }
+            PlainSubject::Instance | PlainSubject::Nobody => Err(locate_error!(CollectionStop::InvalidPage.error())),
+        }
+    }
+
+    fn permits_plain_capture(dataset: MssqlDataset) -> bool {
+        row(dataset).plain_capture
+    }
+
+    fn retained_point_family(dataset: MssqlDataset) -> Option<RetainedPointFamily> {
+        row(dataset).commit_point.then_some(RetainedPointFamily::Commit)
+    }
+
+    fn admits_incident_original(dataset: MssqlDataset) -> bool {
+        dataset.incident_family().is_some()
+    }
+
+    fn place_fits<Host: From<MssqlDataset> + PartialEq>(
+        dataset: MssqlDataset,
+        source: &impl CollectionSource,
+        read: ReadHeader<'_, Host>,
+    ) -> Option<bool> {
+        let (target, _) = source.target_partition();
+        match dataset.unscoped_read(target, read.is_bare) {
+            UnscopedRead::Refused => Some(false),
+            UnscopedRead::Processor(processor) => Some(
+                processor.accepts_header(!read.is_bare)
+                    && read.snapshot.is_some_and(|snapshot| processor.matches_snapshot(source, snapshot)),
+            ),
+            UnscopedRead::ChangeCapture(_)
+            | UnscopedRead::RequestMeasurement
+            | UnscopedRead::NativeMeasurement
+            | UnscopedRead::PlanCacheSummary
+            | UnscopedRead::Standard => None,
+        }
     }
 }
 
@@ -106,7 +131,7 @@ impl LocalResourceRead {
             | DatasetFields::CheckConstraints
             | DatasetFields::Objects
             | DatasetFields::Triggers => Some(Self::Catalog),
-            DatasetFields::Cleanup => Some(Self::Measurement),
+            DatasetFields::Operational | DatasetFields::Cleanup => Some(Self::Measurement),
             DatasetFields::Native(native) => row(native).local,
             _ => None,
         }
@@ -120,15 +145,39 @@ impl LocalResourceRead {
     }
 }
 
-/// Native inputs that can independently populate a retained database assessment.
+pub(crate) const MEMBER_READS: MemberReads<MssqlDataset> = MemberReads {
+    of_one_member: |dataset| LocalResourceRead::for_dataset(dataset).is_some(),
+    names_member: |dataset, target, partition| {
+        LocalResourceRead::for_dataset(dataset).is_some_and(|read| read.accepts_partition(target, partition))
+    },
+    needs_authority: crate::resources::pool::is_mssql_pool_shared_target,
+    needs_history_scope: |source| {
+        source == crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
+            || source == crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id
+    },
+    keeps_failures_without_member: crate::native_failures::extended_events::permits_unidentified_member,
+};
+
+/// What the checks read from a capture of a dataset that only SQL Server has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DatabaseAnalysis {
     PlanCache,
     Waits,
     LastFullBackup,
+    SuggestedIndexes,
+    IndexCounters,
+    Tuning,
+    Compilations,
+    MemoryGrants,
+    Spills,
+    DamagedPages,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The captures in which SQL Server's own records show a trouble.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[ts(rename = "MssqlConditionFamily")]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum IncidentFamily {
     WorkerQueues,
     Cleanup,
@@ -160,7 +209,13 @@ impl IncidentFamily {
         if target.engine() != crate::ID {
             return Err(Issue::UnsupportedSource);
         }
+        let in_a_pool = matches!(target, CollectionTarget::Shared(owner) if owner.kind == SharedResourceKind::Pool);
         let measurement = match (self, target) {
+            // SQL Server withheld when the pool's process started. Then two reads can't be told to be of one process.
+            (Self::MemoryFailures | Self::WorkerQueues, _) if in_a_pool && *partition == SourcePartition::Target => {
+                return Err(Issue::NativeEpochUnavailable);
+            }
+            (Self::MemoryFailures | Self::WorkerQueues, _) if in_a_pool => MeasurementScope::Pool,
             (Self::MemoryFailures, CollectionTarget::Shared(_))
             | (Self::WorkerQueues, CollectionTarget::Database(_) | CollectionTarget::Shared(_)) => {
                 MeasurementScope::Server
@@ -171,10 +226,9 @@ impl IncidentFamily {
         };
         partition.diagnostic_member(target, |kind| match kind {
             SharedResourceKind::Instance => true,
+            SharedResourceKind::Pool => matches!(self, Self::MemoryFailures | Self::WorkerQueues),
             SharedResourceKind::Node if self == Self::WorkerQueues => true,
-            SharedResourceKind::Node if self == Self::Cleanup => {
-                crate::replica::hyperscale_id(target, partition).is_some()
-            }
+            SharedResourceKind::Node if self == Self::Cleanup => crate::replica::is_database_copy(target, partition),
             _ => false,
         })?;
         Ok(measurement)
@@ -186,14 +240,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retained_assessment_uses_only_database_analysis_inputs() {
-        assert_eq!(MssqlDataset::PlanCacheSummary.database_analysis(), Some(DatabaseAnalysis::PlanCache));
-        assert_eq!(MssqlDataset::WaitCounters.database_analysis(), Some(DatabaseAnalysis::Waits));
-        assert_eq!(MssqlDataset::BackupHistory.database_analysis(), Some(DatabaseAnalysis::LastFullBackup));
-        assert_eq!(MssqlDataset::TaskSpace.database_analysis(), None);
-        assert_eq!(MssqlDataset::MemoryFailures.database_analysis(), None);
-        assert_eq!(MssqlDataset::CachedDefinitions.database_analysis(), None);
+    fn a_scan_reads_only_the_datasets_that_say_so() {
+        use culprit_model::derived_diagnosis::EvidenceUse;
+
+        assert_eq!(MssqlDataset::PlanCacheSummary.scan_use(), ScanUse::Read(DatabaseAnalysis::PlanCache));
+        assert_eq!(MssqlDataset::WaitCounters.scan_use(), ScanUse::Read(DatabaseAnalysis::Waits));
+        assert_eq!(MssqlDataset::BackupHistory.scan_use(), ScanUse::Read(DatabaseAnalysis::LastFullBackup));
+        assert_eq!(MssqlDataset::Tuning.scan_use(), ScanUse::Read(DatabaseAnalysis::Tuning));
+        assert_eq!(MssqlDataset::IndexOperations.scan_use(), ScanUse::Read(DatabaseAnalysis::IndexCounters));
+        assert_eq!(MssqlDataset::MissingIndexes.scan_use(), ScanUse::Read(DatabaseAnalysis::SuggestedIndexes));
+        assert_eq!(MssqlDataset::TaskSpace.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::Incidents));
+        assert_eq!(MssqlDataset::MemoryFailures.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::Incidents));
+        assert_eq!(MssqlDataset::CachedDefinitions.scan_use(), ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures));
     }
+
+    type Facts = MssqlFact<(), (), ()>;
 
     #[test]
     fn original_incident_datasets_have_one_declared_owner_and_family() {
@@ -206,13 +267,30 @@ mod tests {
             IncidentFamily::for_dataset(DatasetFields::Native(MssqlDataset::MemoryFailures), &crate::ID),
             Some(IncidentFamily::MemoryFailures)
         );
-        assert!(MssqlDataset::TaskSpace.admits_incident_original());
-        assert!(!MssqlDataset::IndexOperations.admits_incident_original());
+        assert!(Facts::admits_incident_original(MssqlDataset::TaskSpace));
+        assert!(!Facts::admits_incident_original(MssqlDataset::IndexOperations));
         assert_eq!(IncidentFamily::for_dataset(DatasetFields::StatementCounters, &crate::ID), None);
         assert_eq!(
             IncidentFamily::for_dataset(DatasetFields::Operational, &EngineId::from_static("test-extension")),
             None
         );
+    }
+
+    #[test]
+    fn of_the_reads_of_the_plan_cache_only_the_counters_say_the_role_of_their_database() {
+        use crate::plan_capture::cache::CacheRead;
+        assert!(CacheRead::Runtime.records_role());
+        let others = [CacheRead::StatementGrants, CacheRead::Definitions, CacheRead::RetainedPlans];
+        assert!(others.iter().all(|read| !read.records_role()));
+    }
+
+    #[test]
+    fn a_question_about_the_plan_cache_accepts_the_name_that_its_capture_has() {
+        use crate::plan_capture::cache::CacheRead;
+        for read in [CacheRead::StatementDefinitions, CacheRead::RetainedPlans] {
+            let policy = crate::source_read::definition(read.question().unwrap()).policy;
+            assert!(policy.source.selector().is_none_or(|expected| expected == read.name()), "{read:?}");
+        }
     }
 
     #[test]
@@ -238,5 +316,41 @@ mod tests {
         for (member, epoch) in [(None, Some("start".into())), (Some(member(instance)), None)] {
             assert!(!measurement.accepts_partition(&database, &SourcePartition::InstanceLocal { member, epoch }));
         }
+    }
+
+    #[test]
+    fn the_counts_of_a_pool_belong_to_the_pool_and_the_start_of_its_process() {
+        use culprit_model::{NativeIdentity, SharedResourceIdentity};
+        let owner = |kind| SharedResourceIdentity {
+            engine: crate::ID,
+            kind,
+            namespace: NativeIdentity::new("fixture-server"),
+            native: NativeIdentity::new("fixture-pool"),
+        };
+        let pool = owner(SharedResourceKind::Pool);
+        let target = CollectionTarget::Shared(pool.clone());
+        let process = |epoch: Option<&str>| SourcePartition::InstanceLocal {
+            member: Some(pool.clone()),
+            epoch: epoch.map(str::to_owned),
+        };
+        let server = owner(SharedResourceKind::Instance);
+        let served = SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: Some("start".into()) };
+        let server = CollectionTarget::Shared(server);
+        for family in [IncidentFamily::MemoryFailures, IncidentFamily::WorkerQueues] {
+            assert_eq!(family.qualify(&target, &process(Some("start"))), Ok(MeasurementScope::Pool), "{family:?}");
+            for hidden in [SourcePartition::Target, process(None)] {
+                let refused = family.qualify(&target, &hidden);
+                assert_eq!(refused, Err(DiagnosticInputIneligibility::NativeEpochUnavailable), "{hidden:?}");
+            }
+            assert_eq!(family.qualify(&server, &served), Ok(MeasurementScope::Server));
+            assert_eq!(
+                family.qualify(&server, &SourcePartition::Target),
+                Err(DiagnosticInputIneligibility::SharedOwnershipUnavailable)
+            );
+        }
+        assert_eq!(
+            IncidentFamily::Cleanup.qualify(&target, &process(Some("start"))),
+            Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
+        );
     }
 }

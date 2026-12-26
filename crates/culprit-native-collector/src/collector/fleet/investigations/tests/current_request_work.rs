@@ -7,7 +7,7 @@ use culprit_mysql_knowledge::request_work::{
 
 use super::{
     runtime::Runtime,
-    support::{Frame, Harness},
+    support::{Frame, Harness, failed_questions},
 };
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::diagnostics::analyze_pending;
@@ -67,7 +67,7 @@ fn activity() -> Frame {
     row.command = Some("SELECT".into());
     row.waiting_on_lock = None;
     row.blocking_status = ActivityBlockingStatus::Known;
-    row.elapsed_ms = Some(Counter::new(120_000));
+    row.elapsed_ms = Some(Counter::new(420_000));
     row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     row.statement_identity =
         row.key.request.as_ref().and_then(|request| {
@@ -141,7 +141,11 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
                 },
             ),
         },
-        records: vec![TelemetryRecord::Operational(bind_mysql_request_work(point, source).unwrap())],
+        records: vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+            source,
+            point.key().unwrap(),
+            culprit_core::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
+        ))],
     }
 }
 
@@ -285,28 +289,63 @@ async fn missing_current_work_retains_debt_history_and_one_completed_stage_acros
     assert_eq!(restarted.backend.calls.captured.load(Ordering::SeqCst), calls[4]);
 }
 
+/// The request goes on, but its question has an answer and isn't asked a second time. So the incident goes on saying what
+/// the answer lacked. "Waiting for its turn" would promise what never comes.
+#[tokio::test]
+async fn an_answer_without_the_request_stays_the_reason_while_the_polls_still_see_it() {
+    use culprit_checks::views::incident_history::{HistoryRevision, explain};
+    use culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::ImportedArtifact;
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    let rows = runtime.fixture.backend.activity.records.clone();
+    assert!(runtime.enroll().await);
+    let intent = selected_intent(&runtime).await;
+    runtime.fixture.backend.current_work = Some(missing_frame(intent.focus.activity_participant().unwrap()));
+    runtime.answer().await;
+    let said = |reason: &'static str| {
+        let reason = culprit_model::i18n::MessageValue::keyword(reason);
+        culprit_model::message!("view.incident_history.issue", reason = reason)
+    };
+    for poll in 1..=3 {
+        runtime.next_baseline(rows.clone()).await;
+        let calls = runtime.native_calls();
+        assert!(!runtime.enroll().await, "poll {poll}");
+        assert_eq!(runtime.native_calls(), calls, "poll {poll}");
+        let revisions = runtime.revisions_of_last_poll().await;
+        let revision = revisions.iter().find(|revision| revision.episode.id == intent.episode_id).unwrap();
+        assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Active, "poll {poll}");
+        assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Partial, "poll {poll}");
+        let history = explain(&[HistoryRevision { revision, original: None }], ImportedArtifact, true).unwrap();
+        let reasons = history.entries[0].reasons.iter().map(|reason| reason.message()).collect::<Vec<_>>();
+        assert!(reasons.contains(&said("gone")) && !reasons.contains(&said("queued")), "poll {poll}: {reasons:?}");
+    }
+}
+
 #[tokio::test]
 async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_source() {
     for unqualified in [true, false] {
         let mut fixture = fixture().await;
         if unqualified {
             fixture.backend.recipe.admission = RecipeAdmission::Unqualified;
-        } else {
-            let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
+        }
+        let mut runtime = Runtime::from_fixture(fixture).await;
+        if !unqualified {
+            // The polls need a catalog that they can use, so it breaks only after them.
+            let recipe = &mut runtime.fixture.backend.recipe;
+            let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
             receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
             ));
-            assert!(!fixture.backend.recipe.is_valid());
+            assert!(!recipe.is_valid());
         }
-        if !unqualified {
-            assert!(fixture.prepare(&CancellationToken::new()).await.is_err());
-            assert_eq!(fixture.backend.calls.opened.load(Ordering::SeqCst), 0);
-        } else {
-            let mut runtime = Runtime::from_fixture(fixture).await;
-            assert!(!runtime.enroll().await);
-            assert_eq!(runtime.native_calls(), [1; 5]);
+        assert!(!runtime.enroll().await);
+        assert_eq!(runtime.native_calls(), [2; 5], "two polls and no question");
+        if unqualified {
             assert_eq!(runtime.fixture.backend.components.load(Ordering::SeqCst), 0);
             assert_eq!(runtime.fixture.backend.verified.load(Ordering::SeqCst), 0);
+        } else {
+            let lost = runtime.fixture.outbox.delivery().newest_refusals();
+            assert!(!lost.is_empty() && lost.keys().all(|(_, lost)| lost.rule() == Some("investigation.catalog")));
+            assert!(failed_questions(&runtime.fixture.outbox) > 0, "it is tried again");
         }
     }
 }

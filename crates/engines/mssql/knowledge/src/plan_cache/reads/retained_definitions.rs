@@ -37,7 +37,6 @@ fn payload_limits(budget: &CollectionBudget) -> Result<(usize, usize)> {
     Ok((maximum_bytes, maximum_statement_bytes))
 }
 
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates(budget: &CollectionBudget) -> Result<[String; 2]> {
     let (maximum_bytes, maximum_statement_bytes) = payload_limits(budget)?;
     let layout = Layout { maximum_bytes, maximum_statement_bytes, database_setting: None };
@@ -62,7 +61,7 @@ pub fn select_projection(
     frame: cached_statements::acquisition_frame::Projection,
     selection: bool,
 ) -> String {
-    let selected = cached_statements::selected_statements_for(selection);
+    let selected = cached_statements::selected_statements(selection);
     let context = frame.context_columns("qs", "qs", "qs.compilation_database_id");
     let projection = retained::projection(context, "qs", "qs.encrypted", &layout.maximum_bytes.to_string());
     let current_types_relation = crate::plan_cache::reads::relational_inputs::type_schema::relation("qs");

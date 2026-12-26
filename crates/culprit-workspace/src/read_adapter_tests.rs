@@ -56,6 +56,9 @@ mod history_completion_tests {
         fn read_metrics(&self) -> Option<ReadWorkMetrics> {
             None
         }
+        fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+            None
+        }
         async fn close(&mut self) -> SourceShutdown {
             SourceShutdown::Quiescent
         }
@@ -96,6 +99,8 @@ mod history_completion_tests {
                     from: "2020-01-01T06:00:00Z".into(),
                     until: "2020-01-01T07:00:00Z".into(),
                 },
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: owner.then_some(Box::new(context)),
                 population_catalog: None,
                 population_binding: QueryHistoryPopulationBinding::Unknown,
@@ -219,7 +224,7 @@ mod snapshot_tests {
         TelemetryStream, invalid_source,
         settings::{SettingDefaultSource, SettingNature, SettingObservation},
     };
-    use culprit_read::{NativePagedCapture, PageBinding, ReadBatch, SnapshotBuffer, SnapshotSource};
+    use culprit_read::{NativePagedCapture, PageBinding, ReadBatch, SettingsBinding, SnapshotBuffer, SnapshotSource};
     use std::{
         collections::{BTreeMap, VecDeque},
         sync::{
@@ -307,6 +312,12 @@ mod snapshot_tests {
         }
     }
 
+    impl SettingsBinding<NativeSettingsContext, NativeSettingsContext> for CounterBinding {
+        fn settings(&self, settings: NativeSettingsContext) -> NativeSettingsContext {
+            settings
+        }
+    }
+
     #[async_trait::async_trait]
     impl NativePagedCapture for Reader {
         type Header = CollectionDescription;
@@ -361,6 +372,9 @@ mod snapshot_tests {
             0
         }
         fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+            None
+        }
+        fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
             None
         }
         async fn close(&mut self) -> SourceShutdown {
@@ -501,14 +515,19 @@ mod snapshot_tests {
     }
 
     #[tokio::test]
-    async fn total_row_limits_are_independent_of_native_page_boundaries() {
+    async fn a_capture_that_reaches_its_row_limit_ends_in_good_order_and_says_that_there_are_more() {
         let mut source = source(Reader::new([batch(&[1], false), batch(&[2], false), batch(&[3], true)]));
         source.describe().await.unwrap();
         source.read_page(STREAM, None).await.unwrap();
         source.read_page(STREAM, Some("1")).await.unwrap();
-        let error = source.read_page(STREAM, Some("2")).await.err().unwrap();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
-        assert!(source.finish().await.is_err());
+        let Ok(CollectionRead::Page { records, next_cursor: None }) = source.read_page(STREAM, Some("2")).await else {
+            panic!("the end of the capture")
+        };
+        assert!(records.is_empty());
+        let SourceCompletion::Snapshot { snapshot, .. } = source.finish().await.unwrap() else { panic!("a snapshot") };
+        assert_eq!((snapshot.records, snapshot.sources[0].records), (2, 2));
+        assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::RowLimit));
+        assert!(!snapshot.sources[0].fully_observed());
     }
 
     #[tokio::test]
@@ -524,7 +543,7 @@ mod snapshot_tests {
     async fn unavailable_sources_are_explicit_and_cannot_hide_observed_rows() {
         let mut reader = Reader::new([batch(&[], true)]);
         reader.scopes =
-            vec![SnapshotScope::Unavailable { source: "fixture".into(), error_code: ErrorCode::PermissionDenied }];
+            vec![SnapshotScope::Unavailable { source: "fixture".into(), failure: ErrorCode::PermissionDenied.into() }];
         let mut empty = source(reader);
         read_empty(&mut empty).await;
         let SourceCompletion::Snapshot { snapshot: completion, header: None } = empty.finish().await.unwrap() else {
@@ -536,7 +555,7 @@ mod snapshot_tests {
 
         let mut reader = Reader::new([batch(&[1], true)]);
         reader.scopes =
-            vec![SnapshotScope::Unavailable { source: "fixture".into(), error_code: ErrorCode::PermissionDenied }];
+            vec![SnapshotScope::Unavailable { source: "fixture".into(), failure: ErrorCode::PermissionDenied.into() }];
         let mut observed = source(reader);
         read_empty(&mut observed).await;
         assert!(observed.finish().await.is_err());
@@ -692,6 +711,12 @@ mod snapshot_tests {
         }
     }
 
+    impl SettingsBinding<NativeSettingsContext, NativeSettingsContext> for SettingBinding {
+        fn settings(&self, settings: NativeSettingsContext) -> NativeSettingsContext {
+            settings
+        }
+    }
+
     #[async_trait::async_trait]
     impl NativePagedCapture for Acquired {
         type Header = CollectionDescription;
@@ -731,6 +756,9 @@ mod snapshot_tests {
         }
         fn read_metrics(&self) -> Option<ReadWorkMetrics> {
             self.inner.read_metrics()
+        }
+        fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+            self.inner.stopped_read()
         }
         async fn close(&mut self) -> SourceShutdown {
             self.inner.close().await

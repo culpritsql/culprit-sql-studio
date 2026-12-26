@@ -8,13 +8,16 @@ use culprit_model::finding::{
 };
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::redact::{redact_message_with, shows_argument};
-use culprit_model::{CheckId, Error, FindingId, Severity};
+use culprit_model::{CheckId, FindingId, Severity};
 
 use super::{
     FixtureScan,
     measurements::{MAY_SHOW_AS_LOW, SETTING},
 };
 use crate::{Check, Findings, ListedCheck, SharedCheck};
+
+#[cfg(test)]
+mod tests;
 
 /// A finding that says nothing yet, for a test to word.
 pub fn unworded_finding() -> Finding {
@@ -52,16 +55,20 @@ pub fn findings(fixture: &FixtureScan, check: &dyn Check) -> Vec<Finding> {
 #[track_caller]
 pub fn findings_prepared(fixture: &FixtureScan, prepare: impl Fn(&FixtureScan) -> Run) -> Vec<Finding> {
     let full = prepare(fixture);
-    assert!(full.refused.is_none(), "{:?}", full.refused);
+    assert_eq!(full.unrun, None, "the check says nothing about the whole scan");
     fixture.roster().admit_value(&full.found).unwrap();
-    let mut problems = Vec::new();
-    let mut ran = false;
-    for (lost, less) in fixture.without_each_measurement() {
-        let less = prepare(&less);
-        ran |= less.refused.is_none();
-        problems.extend(unfounded(&full, &less, &lost).map(|problem| format!("{problem} without {lost}")));
+    let (mut problems, mut unrun) = (Vec::new(), Vec::new());
+    let lesser = fixture.without_each_measurement();
+    for (lost, less) in &lesser {
+        let less = prepare(less);
+        match &less.unrun {
+            Some(why) => unrun.push(format!("without {lost}: {why}")),
+            None => problems.extend(unfounded(&full, &less, lost).map(|problem| format!("{problem} without {lost}"))),
+        }
     }
-    assert!(ran, "a check that is bound to one scan's rows is run by `findings_prepared`");
+    let (ran, all) = (lesser.len() - unrun.len(), lesser.len());
+    let hint = "a check that is bound to one scan's rows is run by `findings_prepared`";
+    assert!(ran > 0, "the check ran on {ran} of {all} scans with less evidence; {hint}\n{}", unrun.join("\n"));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     for finding in &full.found {
         let messages = &finding.facts.messages;
@@ -79,17 +86,27 @@ pub struct Run {
     unlisted: Vec<FindingId>,
     /// Finding nothing would mean that nothing is wrong.
     looked: bool,
-    refused: Option<Error>,
+    /// Why the check said nothing at all.
+    unrun: Option<String>,
+}
+
+impl Run {
+    fn without(why: String) -> Self {
+        Self { found: Vec::new(), unlisted: Vec::new(), looked: false, unrun: Some(why) }
+    }
 }
 
 pub fn run(fixture: &FixtureScan, check: &dyn Check) -> Run {
     let (scan, declaration) = (fixture.scan(), check.declaration());
-    assert!(scan.runs(declaration), "{} is not for this engine", declaration.id);
+    if !scan.runs(declaration) {
+        // Production doesn't run it either.
+        return Run::without(format!("{} is not for this scan", declaration.id));
+    }
     match check.run(&scan) {
-        Ok(Findings { listed: found, unlisted }) => {
-            Run { found, unlisted, looked: declaration.can_assess_absence(&scan), refused: None }
+        Ok(Findings { listed: found, unlisted, .. }) => {
+            Run { found, unlisted, looked: declaration.can_assess_absence(&scan), unrun: None }
         }
-        Err(refused) => Run { found: Vec::new(), unlisted: Vec::new(), looked: false, refused: Some(refused) },
+        Err(refused) => Run::without(format!("{refused:?}")),
     }
 }
 
@@ -210,20 +227,4 @@ fn sources(directory: &Path) -> Vec<String> {
 fn reported(source: &str) -> impl Iterator<Item = &str> {
     let calls = source.split("assert_reports(").skip(1);
     calls.filter_map(|finding| finding.trim_start().strip_prefix('"')?.split(':').next())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{SharedCheck, checks_without_a_scan};
-
-    #[test]
-    fn a_listed_check_that_no_scan_makes_report_is_named() {
-        crate::check_list! {
-            enum Listed {
-                Silent = "silent",
-            }
-        }
-        let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), Listed::ALL, &[SharedCheck::Config]);
-        assert_eq!(silent, ["silent", "config"]);
-    }
 }

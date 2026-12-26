@@ -14,14 +14,19 @@ pub async fn on_catalog<T>(
 ) -> Result<T> {
     open(reader).await?;
     let result = read(reader).await;
-    let rollback = reader.batch_execute("ROLLBACK").await;
-    after_release(result, rollback)
+    after_release(result, clean_up(reader, "ROLLBACK").await)
+}
+
+/// Undo something on the connection it was done on. Nothing is sent once that connection has ended: another one never
+/// had the transaction, the prepared statement or the lock.
+pub async fn clean_up(reader: &mut impl QueryRead, sql: &str) -> Result<()> {
+    if reader.connection_ended() { Ok(()) } else { reader.batch_execute(sql).await }
 }
 
 async fn open(reader: &mut impl QueryRead) -> Result<()> {
     let setup = format!("{}; {}", tagged("BEGIN READ ONLY"), tagged(CATALOG_PATH));
     if let Err(error) = reader.batch_execute(&setup).await {
-        return after_release(Err(error), reader.batch_execute("ROLLBACK").await);
+        return after_release(Err(error), clean_up(reader, "ROLLBACK").await);
     }
     Ok(())
 }
@@ -69,8 +74,8 @@ pub(crate) async fn reset_experiment<T>(client: &mut impl QueryRead, reset: &str
 
 /// Always attempt both operations, even when a failed transaction could not be rolled back.
 pub async fn end(client: &mut impl QueryRead) -> Result<()> {
-    let rollback = client.batch_execute("ROLLBACK").await;
-    let unlock = client.batch_execute("SELECT pg_catalog.pg_advisory_unlock_all()").await;
+    let rollback = clean_up(client, "ROLLBACK").await;
+    let unlock = clean_up(client, "SELECT pg_catalog.pg_advisory_unlock_all()").await;
     after_release(Ok(()), rollback.and(unlock))
 }
 
@@ -90,14 +95,20 @@ mod tests {
     struct Reader {
         calls: Vec<String>,
         fail_at: Option<usize>,
+        /// The statement that fails takes the connection with it.
+        ends: bool,
     }
 
     #[async_trait::async_trait]
     impl crate::read::QueryRead for Reader {
+        fn connection_ended(&self) -> bool {
+            self.ends && self.fail_at.is_some_and(|at| self.calls.len() >= at)
+        }
         async fn query(&mut self, sql: &str, _limit: usize) -> Result<Vec<culprit_pgwire::rows::Row>> {
             self.calls.push(sql.to_owned());
             if self.fail_at == Some(self.calls.len()) {
-                return Err(CollectionStop::SourceUnavailable.error());
+                let stop = if self.ends { CollectionStop::TimedOut } else { CollectionStop::SourceUnavailable };
+                return Err(stop.error());
             }
             Ok(vec![])
         }
@@ -138,6 +149,42 @@ mod tests {
             assert_eq!(error.code, code);
             assert!(reader.calls.is_empty());
         }
+    }
+
+    /// Another connection never had the transaction or the prepared statement. Cleaning up there would cost a login.
+    #[tokio::test]
+    async fn nothing_is_cleaned_up_after_the_connection_has_ended() {
+        let fixture = &crate::policy::fixture(crate::fixture::POSTGRES).plan;
+        let policy = PlanPolicy {
+            prepared: crate::PreparedPlan {
+                parameters: |_| Box::pin(async { Ok(1) }),
+                explain: |_| "EXPLAIN".to_owned(),
+                ..fixture.prepared
+            },
+            ..*fixture
+        };
+        for ends in [true, false] {
+            // Two statements begin the transaction, three prepare the plan, and the sixth explains it.
+            for fail_at in 1..=6 {
+                let mut reader = Reader { fail_at: Some(fail_at), ends, ..Reader::default() };
+                let planned = crate::generic::plan_json(&mut reader, "SELECT $1", 150_000, true, &policy).await;
+                let error = planned.unwrap_err();
+                let stop = if ends { CollectionStop::TimedOut } else { CollectionStop::SourceUnavailable };
+                assert_eq!(CollectionStop::from_error(&error), stop, "{:?}", reader.calls);
+                assert_eq!(reader.calls.len() == fail_at, ends, "{:?}", reader.calls);
+            }
+        }
+        let mut reader = Reader { fail_at: Some(2), ends: true, ..Reader::default() };
+        fn read(reader: &mut dyn QueryRead) -> BoxFuture<'_, Result<()>> {
+            Box::pin(reader.batch_execute("read"))
+        }
+        let error = on_catalog(&mut reader, read).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+        assert_eq!(reader.calls.len(), 2, "{:?}", reader.calls);
+
+        let mut reader = Reader { fail_at: Some(2), ..Reader::default() };
+        assert!(on_catalog(&mut reader, read).await.is_err());
+        assert_eq!(reader.calls.last().unwrap(), "ROLLBACK");
     }
 
     #[tokio::test]

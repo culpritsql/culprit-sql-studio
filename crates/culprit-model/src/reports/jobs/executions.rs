@@ -30,6 +30,18 @@ impl NativeJobIdentity for () {
     }
 }
 
+/// The clock of a scheduler that doesn't record its runs in UTC.
+pub trait OwnRunTime {
+    /// Between which two times Culprit itself saw the run active. A local start time alone is no such window.
+    fn active_window(&self) -> Option<(&str, &str)>;
+}
+
+/// The clock of a scheduler that records in UTC when a run started and, once it's over, when it ended.
+pub struct UtcRun {
+    pub started_at: String,
+    pub reported_until: Option<String>,
+}
+
 /// An engine supplies the verdict and clock while the host owns acquisition coordinates.
 pub struct NativeExecution<Identity, Time, Diagnostics> {
     pub identity: Identity,

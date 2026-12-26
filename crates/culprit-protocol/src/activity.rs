@@ -7,8 +7,14 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Location of the original statement in a captured activity record.
-pub const ACTIVITY_STATEMENT_POINTER: &str = "/record/data/statement";
+/// Where a captured activity record starts. The record itself says where in it the text is.
+pub const ACTIVITY_RECORD_POINTER: &str = "/record/data";
+/// The text of the current statement, of the whole batch if the server named no statement, or of what an idle session ran
+/// last. A row has only one of them.
+pub const ACTIVITY_TEXTS: [&str; 4] = ["statement", "code/content/text", "previous/text", "previous/code/content/text"];
+
+/// The most rows that a server can have for one read of its activity.
+pub const MAX_ACTIVITY_NATIVE_ROWS: u32 = 100_001;
 
 /// Source identifier for a native census of active database sessions.
 pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
@@ -20,8 +26,28 @@ mod blocking;
 mod blocking_focus;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
 pub use blocking_focus::{ActivityBlockingFocusResult, NativeBlockingRead};
+mod chain_answers;
+pub use chain_answers::ChainAnswers;
+mod chain_reads;
+pub use chain_reads::{ChainRead, ChainReads, WorkText};
+mod missing_parts;
+pub use missing_parts::{AnswerPart, MissingPart, MissingReason};
+mod chain;
+pub use chain::{
+    AskedChain, AskedWait, ChainAnswer, ChainMember, EndedRequest, HeldLock, HeldLockMode, LockTaker, LockedObject,
+    MAX_ANSWER_BYTES, MAX_CHAIN_BYTES, MAX_CHAIN_MEMBERS,
+};
+mod work;
+pub use culprit_model::request_code::{CodeContent, CodeIdentity, CodePhase, NameLookup, RequestCode};
+pub use work::{RequestWork, WorkKind, WorkName};
+mod previous;
+pub use previous::PreviousRequest;
+mod counted;
+pub use counted::{CountedSessions, SessionKind};
 mod counters;
 pub use counters::{ActivityCounters, RequestResourceCounters};
+mod counted_waiters;
+pub use counted_waiters::CountedWaiters;
 mod context;
 pub use context::{
     BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,
@@ -31,17 +57,19 @@ mod evidence;
 pub use evidence::ActivityEvidence;
 mod focus;
 pub use focus::{
-    ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, OriginalActivity, RequestPoint, RequestSession,
-    SnapshotSelectionFocus,
+    ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, MAX_QUESTION_TEXT_BYTES, OriginalActivity,
+    RequestPoint, RequestSession, SnapshotSelectionFocus,
 };
 mod frame;
 pub use frame::{ActivityFrameEvidence, ActivityFrameRow, ActivityFrameSource};
 mod index;
 pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};
+mod run;
+pub use run::{RunKey, RunningPart, RunningRequest};
 pub mod selection;
 mod session;
 mod session_progress;
-pub use session::{ActivitySessionContext, NativeSessionDetails};
+pub use session::{ActivitySessionContext, NativeSessionDetails, TransactionLog};
 pub use session_progress::SessionProgressContext;
 mod wait;
 pub use wait::{ActivityLock, ActivityWait};
@@ -122,12 +150,22 @@ pub enum ActivityWaitClass {
     MultiTransactionMetadata,
     /// Native THREADPOOL wait: affected work waiting to acquire a worker.
     WorkerQueue,
+    /// The request waits because its own statement asks for that, such as a job that pauses between two rounds.
+    OwnPause,
 }
 
 impl ActivityWaitClass {
     /// A native classification is required. An absent class or generic lock never selects a metadata read.
     pub const fn is_transaction_metadata(self) -> bool {
         matches!(self, Self::SubtransactionMetadata | Self::MultiTransactionMetadata)
+    }
+
+    /// Whether requests wait for it because there isn't enough for all of them. Those who have it are then worth a question.
+    pub const fn is_shortage(self) -> bool {
+        match self {
+            Self::LogRateGovernance | Self::ExecutionGrant | Self::CompilationAdmission | Self::WorkerQueue => true,
+            Self::SubtransactionMetadata | Self::MultiTransactionMetadata | Self::OwnPause => false,
+        }
     }
 }
 
@@ -139,6 +177,9 @@ impl ActivityWaitClass {
 pub enum ActivityBlockingStatus {
     Known,
     Unknown,
+    /// It waits for a lock on the same part of an object as others, and all of those wait for the one that it is said to
+    /// wait for. The server didn't name the blocker of this request itself.
+    Concluded,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
@@ -237,11 +278,23 @@ pub struct ActivitySnapshotDescription {
     pub at: String,
     pub scope: MeasurementScope,
     pub population: ActivityPopulation,
+    /// How many rows the server had. A read that stops at its limit has fewer of them, and says at least one more than
+    /// it has if the server didn't count them.
     pub native_rows: u32,
     pub observations: u32,
+    /// How many of the server's rows there were of each kind.
+    #[serde(default, skip_serializing_if = "CountedSessions::is_empty")]
+    #[ts(as = "Option<CountedSessions>", optional)]
+    pub counted: CountedSessions,
     pub coverage: StateSourceCoverage,
 }
 impl ActivitySnapshotDescription {
+    /// How many of the server's rows a read has that stopped at its limit, and how many there were.
+    pub fn cut_off(&self) -> Option<(u32, u32)> {
+        let limited = self.coverage.stopped == Some(crate::CollectionStop::RowLimit);
+        (limited && self.observations < self.native_rows).then_some((self.observations, self.native_rows))
+    }
+
     /// A snapshot must carry the declared source, a consistent partition and an ordered native clock.
     /// Receipt authentication belongs to the reader of the original capture.
     pub fn read_context(source: &impl ActivityFocusSource) -> culprit_model::Result<crate::NativeReadContext> {
@@ -273,6 +326,21 @@ impl ActivitySnapshotDescription {
         }
     }
 
+    /// Whether nothing but its limit kept this read from every session.
+    fn lacks_only_the_rest(&self) -> bool {
+        self.cut_off().is_some() && self.coverage.error_code.is_none()
+    }
+
+    /// Whether the read can show that somebody is gone. What it stopped before may be only sessions of another kind.
+    pub fn can_show_absence(&self) -> bool {
+        self.coverage.fully_observed() || self.lacks_only_the_rest() && !self.counted.is_empty()
+    }
+
+    /// Whether a read that stopped at its limit still has every session of `kind`. `listed` counts those that it has.
+    fn has_all_before_its_limit(&self, kind: SessionKind, listed: impl Fn(SessionKind) -> usize) -> bool {
+        self.lacks_only_the_rest() && self.counted.are_all_listed(kind, listed)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.epoch.as_deref().is_none_or(identifier)
             && (self.epoch.is_some() || !self.coverage.complete_scope)
@@ -280,6 +348,7 @@ impl ActivitySnapshotDescription {
                 .is_some_and(|bounds| bounds.contains(&self.at))
             && self.coverage.is_valid()
             && self.coverage.records == self.observations
+            && self.counted.is_valid_for(self.native_rows)
             && (!self.coverage.complete_scope || self.observations == self.native_rows)
             && (!self.coverage.complete_scope
                 || matches!(
@@ -290,7 +359,7 @@ impl ActivitySnapshotDescription {
                         | MeasurementScope::Cluster
                 ))
             && self.observations <= self.native_rows
-            && self.native_rows <= 100_001
+            && self.native_rows <= MAX_ACTIVITY_NATIVE_ROWS
     }
 }
 
@@ -351,6 +420,7 @@ mod tests {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 2,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::observed("activity".into(), 1, false),
         };
@@ -373,6 +443,7 @@ mod tests {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: records,
+            counted: Default::default(),
             observations: records,
             coverage: StateSourceCoverage::observed("activity".into(), records, complete),
         }
@@ -384,6 +455,8 @@ mod tests {
         prefix.native_rows = 3;
         prefix.coverage.stopped = Some(CollectionStop::RowLimit);
         assert!(prefix.is_valid());
+        assert_eq!(prefix.cut_off(), Some((2, 3)));
+        assert_eq!(description(2, true).cut_off(), None);
         assert_eq!(prefix.coverage.state, culprit_model::coverage::SourceState::Partial);
         assert!(!prefix.coverage.complete_scope);
         let encoded = serde_json::to_string(&prefix).unwrap();
@@ -397,6 +470,28 @@ mod tests {
         assert!(unqualified.is_valid(), "positive native actors can remain unowned");
         unqualified.coverage = StateSourceCoverage::collected("activity".into(), 1);
         assert!(!unqualified.is_valid(), "an unknown epoch cannot authorize absence");
+    }
+
+    #[test]
+    fn a_poll_that_was_cut_off_has_all_of_a_kind_if_the_server_counted_no_more() {
+        let mut poll = description(500, false);
+        poll.native_rows = 700;
+        poll.coverage.stopped = Some(CollectionStop::RowLimit);
+        assert!(!poll.can_show_absence(), "a server that counted nobody says nothing");
+        poll.counted.waiting = Some(5);
+        assert!(poll.is_valid() && poll.can_show_absence());
+        let has_all = |poll: &ActivitySnapshotDescription, seen: usize| {
+            poll.has_all_before_its_limit(SessionKind::WaitsForLock, |_| seen)
+        };
+        assert!(has_all(&poll, 5) && !has_all(&poll, 4));
+        let mut refused = poll.clone();
+        refused.coverage.error_code = Some(culprit_model::error::ErrorCode::PermissionDenied);
+        assert!(!refused.can_show_absence() && !has_all(&refused, 5), "it can't see everybody that it counts");
+        let mut stopped = poll.clone();
+        stopped.coverage.stopped = Some(CollectionStop::TimedOut);
+        assert!(!stopped.can_show_absence() && !has_all(&stopped, 5));
+        poll.counted.waiting = Some(701);
+        assert!(!poll.is_valid(), "more than there are");
     }
 
     #[test]

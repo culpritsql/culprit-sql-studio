@@ -163,9 +163,20 @@ fn disabled_or_denied_preserves_native_metadata_without_a_healthy_empty_or_rows(
                 records: 0,
                 complete_scope: false,
                 error_code: None,
+                missing_right: None,
                 stopped: None,
                 unread_counts: Vec::new(),
                 part: None,
+                costliest: None,
+                calls_without_entry: None,
+                refused: None,
+                unread_log: None,
+                unread_lock_waits: None,
+                unplaced: None,
+                unread_blockers: None,
+                unread_transactions: None,
+                unread_texts: None,
+                unknown_rest: false,
             }
         };
         let result = report(&source, &[], true).unwrap();

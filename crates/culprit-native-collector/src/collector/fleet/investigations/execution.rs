@@ -1,36 +1,54 @@
 //! Revalidate one admitted question before delegating to the shared native capture lifecycle.
 
-use super::evidence::{resolve_optional_evidence, resolve_question};
-use super::refusals::LACKS_PERMISSION;
+use super::evidence::{
+    Authority, ExecutionAdmissionStatus, resolve_optional_evidence, resolve_question, verify_execution_admission,
+};
+use super::queue::{check_record, held_back, lose_try};
+use super::refusals::without_answer;
+use super::routes::RouteBinding;
 use super::*;
 use crate::collector::diagnostics::record_investigation;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
-use crate::collector::fleet::admission::AdmittedBackend;
+use crate::collector::fleet::admission::{AdmittedBackend, PlannedQuestion};
 use crate::collector::fleet::admission_state::FocusedJob;
 use crate::collector::fleet::scheduler::FocusRetry;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::fleet::storage::CaptureStorage;
-use crate::collector::fleet::work;
+use crate::collector::fleet::work::{self, Doubt};
+use crate::collector::outbox::{Outbox, is_missing};
+use crate::collector::quarantine::code_rule;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
 };
-use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{
-    CollectionStatus, DiagnosticCaptureRef, FleetWork, SourceWorkState,
+    CollectionBudget, CollectionStatus, DiagnosticCaptureRef, FleetCollectionEvent, FleetWork, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
 };
+use std::sync::OnceLock;
 use tokio_util::sync::CancellationToken;
 
-struct ReadyInvestigation {
-    intent: DiagnosticInvestigationIntent,
-    route_revision: String,
+/// A question that may be asked, as long as nothing of this changes until the read starts.
+struct ReadyInvestigation<'a> {
+    target: &'a FleetTarget,
+    binding: &'a RouteBinding,
+    budget: CollectionBudget,
+    authority: Box<Authority<'a>>,
+}
+impl ReadyInvestigation<'_> {
+    /// Checks once more what may have changed while the evidence was read. It reads nothing itself.
+    fn refusal(&self, backend: &dyn FleetBackend<BuiltinCaptureFiles>) -> Result<Option<DiagnosticAnalysisIssue>> {
+        if self.binding.budget(backend, self.target)?.as_ref() != Some(&self.budget) {
+            return Ok(Some(DiagnosticAnalysisIssue::PolicyChanged));
+        }
+        self.authority.refusal(backend, &self.target.connection)
+    }
 }
 
-enum Revalidation {
-    Ready(Box<ReadyInvestigation>),
+enum Revalidation<'a> {
+    Ready(ReadyInvestigation<'a>),
     Withheld(DiagnosticAnalysisIssue),
     Cancelled,
 }
@@ -76,9 +94,9 @@ impl Investigations {
                             &intent,
                             None,
                             SourceWorkState::NotStarted,
-                            DiagnosticInvestigationOutcome::Stopped { issue: issue.clone() },
+                            without_answer(issue.clone()),
                         )
-                        .await?
+                        .await?;
                     }
                     None if cancellation.is_cancelled() => {
                         return failed(
@@ -112,8 +130,17 @@ impl Investigations {
         .await?;
         let request = CollectionRequest {
             subject: job.subject.clone(),
-            selection: ready.intent.selection()?,
-            budget: ready.intent.qualification.budget().clone(),
+            selection: intent.selection()?,
+            budget: intent.qualification.budget().clone(),
+        };
+        let refusal = OnceLock::new();
+        let is_permitted = || {
+            let refused = ready.refusal(backend)?;
+            let is_permitted = refused.is_none();
+            if let Some(issue) = refused {
+                refusal.get_or_init(|| issue);
+            }
+            Ok(is_permitted)
         };
         let capture = match admitted
             .capture_routed(
@@ -121,8 +148,7 @@ impl Investigations {
                 request.clone(),
                 storage.outbox,
                 cancellation,
-                &ready.route_revision,
-                &ready.intent,
+                PlannedQuestion { route: &ready.binding.revision, intent: &intent, is_permitted: &is_permitted },
             )
             .await
         {
@@ -130,93 +156,61 @@ impl Investigations {
             Err(error) => {
                 let source_work = admitted.source_work();
                 let attempt = admitted.attempt()?;
-                let issue = capture_failure_issue(&error, attempt.as_ref(), source_work);
+                let refused = refusal.get().cloned();
+                let issue =
+                    refused.clone().unwrap_or_else(|| capture_failure_issue(&error, attempt.as_ref(), source_work));
                 // Persist the owner receipt before failure classification can stop the fleet for uncertain closure.
-                record_attempt(
+                let doubt = record_attempt(
                     storage,
                     cancellation,
                     &intent,
                     attempt.clone(),
                     source_work,
-                    DiagnosticInvestigationOutcome::Stopped { issue: issue.clone() },
+                    without_answer(issue.clone()),
                 )
                 .await?;
-                if issue == DiagnosticAnalysisIssue::EvidenceUnavailable {
-                    return withheld(job, &issue);
+                if refused.is_some() || issue == DiagnosticAnalysisIssue::EvidenceUnavailable {
+                    return Ok(WorkResult { doubt, ..withheld(job, &issue)? });
                 }
                 let failure = failed(job, error, attempt.map(|attempt| attempt.capture), source_work)?;
-                return Ok(WorkResult { cost: admitted.cost(), ..failure });
+                return Ok(WorkResult { cost: admitted.cost(), doubt, ..failure });
             }
         };
-        let manifest = &capture.manifest;
-        if manifest.request != request {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        if let Some(source) = &manifest.description {
-            source.matches_request(&request)?;
-        }
-        let attempt = admitted.attempt()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        let result = if manifest.status == CollectionStatus::Complete
-            && matches!(
-                ready.intent.focus,
-                DiagnosticFocus::SourceRead { .. } | DiagnosticFocus::RecordedExecution { .. }
-            ) {
-            let source =
-                manifest.description.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-            if !super::queue::result_matches_intent(source, manifest.investigation.as_ref(), &ready.intent)? {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            }
-            Some(DiagnosticCaptureRef {
-                capture: manifest.capture.clone(),
-                manifest_sha256: attempt
-                    .manifest_sha256
-                    .clone()
-                    .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
-                source_scope_id: source.captured_range()?.scope_id,
-            })
-        } else if manifest.status == CollectionStatus::Complete {
-            let input = storage
-                .outbox
-                .diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-                .await?;
-            if input.parent.capture != manifest.capture
-                || manifest.description.as_ref() != Some(&input.source)
-                || !super::queue::result_matches_intent(&input.source, manifest.investigation.as_ref(), &ready.intent)?
-            {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            }
-            Some(input.parent)
-        } else {
-            None
-        };
+        let (manifest, attempt) = (&capture.manifest, admitted.attempt()?);
+        let Answer { attempt, result, found, is_damaged } =
+            match read_answer(storage.outbox, manifest, attempt.as_ref(), &request, &intent).await? {
+                Ok(answer) => answer,
+                Err(broken) => {
+                    let lost = distrust(storage, cancellation, job, &intent, attempt, broken).await?;
+                    return Ok(WorkResult { cost: admitted.cost(), ..lost });
+                }
+            };
         let mut completed = work::completed_for(job.into(), capture, admitted.source_work(), None, Outcome::Complete)?;
         completed.outcome = match result {
             Some(result) => {
-                if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
+                if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) && !is_damaged {
                     record_attempt(
                         storage,
                         cancellation,
                         &intent,
                         Some(attempt),
                         admitted.source_work(),
-                        DiagnosticInvestigationOutcome::Captured { capture: result.clone() },
+                        DiagnosticInvestigationOutcome::Captured { capture: result.clone(), found },
                     )
                     .await?;
                 }
                 Outcome::FocusedComplete { result }
             }
             None => {
-                let CollectionStatus::Incomplete(stopped) = completed.event.status else {
-                    return Err(locate_error!(CollectionStop::InvalidPage.error()));
-                };
-                let issue = stopped_issue(stopped, completed.event.error_code);
-                record_attempt(
+                let issue =
+                    event_issue(&completed.event).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+                completed.doubt = record_attempt(
                     storage,
                     cancellation,
                     &intent,
                     Some(attempt.clone()),
                     admitted.source_work(),
-                    DiagnosticInvestigationOutcome::Stopped { issue },
+                    without_answer(issue),
                 )
                 .await?;
                 retry(completed.outcome, Some(attempt.capture), admitted.source_work())?
@@ -225,14 +219,14 @@ impl Investigations {
         Ok(completed)
     }
 
-    async fn revalidate(
-        &self,
+    async fn revalidate<'a>(
+        &'a self,
         backend: &dyn FleetBackend<BuiltinCaptureFiles>,
         storage: &mut CaptureStorage<'_, NativeRange>,
         job: &FocusedJob,
-        intent: &DiagnosticInvestigationIntent,
+        intent: &'a DiagnosticInvestigationIntent,
         cancellation: &CancellationToken,
-    ) -> Result<Revalidation> {
+    ) -> Result<Revalidation<'a>> {
         let Some(target) = self.targets.iter().find(|target| target.id == job.target) else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::PolicyChanged));
         };
@@ -254,15 +248,18 @@ impl Investigations {
         if revision != binding.revision {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::SourceChanged));
         }
+        if let Some(issue) = held_back(storage.outbox, intent, job)? {
+            return Ok(Revalidation::Withheld(issue));
+        }
         // Incidents of the same moment are queued together, so the first one's refusal answers the others too.
-        if self.bindings.refusals.covers(&job.family, &revision) {
-            return Ok(Revalidation::Withheld(LACKS_PERMISSION));
+        if let Some(issue) = self.bindings.refusal(job) {
+            return Ok(Revalidation::Withheld(issue.clone()));
         }
         let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::Unsupported));
         };
-        if !recipe_catalog_is_valid(&catalog) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        if let Err(broken) = planning::check_catalog(&catalog) {
+            return Ok(Revalidation::Withheld(lose_try(storage.outbox, intent, job, &broken).await?));
         }
         let Some(recipe) = catalog.iter().find(|recipe| {
             recipe.id == intent.qualification.recipe_id() && recipe.version == intent.qualification.recipe_version()
@@ -283,8 +280,8 @@ impl Investigations {
         else {
             return Ok(missing_evidence(cancellation));
         };
-        if !intent.matches_parent_record(&source, &original) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        if let Err(broken) = check_record(intent, &source, &original) {
+            return Ok(Revalidation::Withheld(lose_try(storage.outbox, intent, job, &broken).await?));
         }
         if let Some(owner) = &intent.shared_owner {
             let Some((owner_source, owner_row)) =
@@ -294,14 +291,18 @@ impl Investigations {
                 return Ok(missing_evidence(cancellation));
             };
             if !intent.matches_shared_owner(&owner_source, &owner_row) {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+                let broken = locate_error!(DeliveryProblem::Integrity.error(), "investigation.question.other_owner");
+                return Ok(Revalidation::Withheld(lose_try(storage.outbox, intent, job, &broken).await?));
             }
         }
-        storage.outbox.pin_investigation_parent(intent).await?;
-        let current = storage
-            .outbox
-            .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-            .await?;
+        if let Err(broken) = storage.outbox.pin_investigation_parent(intent).await? {
+            return Ok(Revalidation::Withheld(lose_try(storage.outbox, intent, job, &broken).await?));
+        }
+        let asked_about = &intent.focus.parent().capture.observation_id;
+        let current = match storage.outbox.diagnostic_input(asked_about, DIAGNOSTIC_CONTROLLER_VERSION).await {
+            Err(error) if is_missing(&error) => return Ok(missing_evidence(cancellation)),
+            current => current?,
+        };
         let episode = current
             .checkpoint
             .as_ref()
@@ -312,34 +313,29 @@ impl Investigations {
         if !binding.observed_after(episode.last_seen_at.as_str()) {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::SourceChanged));
         }
-        let caller_budget = binding.budget(backend, target)?;
-        if caller_budget.as_ref().is_none_or(|budget| !intent.matches_admission(episode, recipe, &component, budget)) {
-            return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::PolicyChanged));
-        }
-        let authority = super::evidence::verify_execution_admission(
+        let budget = match binding.usable_budget(backend, target)? {
+            Some(budget) if intent.matches_admission(episode, recipe, &component, &budget) => budget,
+            _ => return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::PolicyChanged)),
+        };
+        let authority = verify_execution_admission(
             backend,
             storage.outbox,
             &job.connection,
             &intent.qualification,
             storage.recovery,
             cancellation,
-        )
-        .await?;
-        match authority {
-            super::evidence::ExecutionAdmissionStatus::Verified => {}
-            super::evidence::ExecutionAdmissionStatus::EvidenceUnavailable => {
-                return Ok(missing_evidence(cancellation));
+        );
+        match authority.await? {
+            ExecutionAdmissionStatus::Verified(authority) => {
+                Ok(Revalidation::Ready(ReadyInvestigation { target, binding, budget, authority }))
             }
-            super::evidence::ExecutionAdmissionStatus::Refused(issue) => return Ok(Revalidation::Withheld(issue)),
+            ExecutionAdmissionStatus::EvidenceUnavailable => Ok(missing_evidence(cancellation)),
+            ExecutionAdmissionStatus::Refused(issue) => Ok(Revalidation::Withheld(issue)),
         }
-        Ok(Revalidation::Ready(Box::new(ReadyInvestigation {
-            intent: intent.clone(),
-            route_revision: binding.revision.clone(),
-        })))
     }
 }
 
-fn missing_evidence(cancellation: &CancellationToken) -> Revalidation {
+fn missing_evidence(cancellation: &CancellationToken) -> Revalidation<'static> {
     if cancellation.is_cancelled() {
         Revalidation::Cancelled
     } else {
@@ -347,8 +343,112 @@ fn missing_evidence(cancellation: &CancellationToken) -> Revalidation {
     }
 }
 
+/// What came back for a question, once it is known to be its own.
+struct Answer {
+    attempt: DiagnosticAttemptReceipt,
+    /// Only of a complete read.
+    result: Option<DiagnosticCaptureRef>,
+    found: Option<u32>,
+    /// No incident can take it as its answer any more.
+    is_damaged: bool,
+}
+
+/// The inner error is a mistake of the provider: what it returned belongs to another request, attempt or question.
+async fn read_answer(
+    outbox: &mut Outbox,
+    manifest: &CollectionManifest,
+    attempt: Option<&DiagnosticAttemptReceipt>,
+    request: &CollectionRequest,
+    intent: &DiagnosticInvestigationIntent,
+) -> Result<Result<Answer>> {
+    let answer = match belongs(manifest, attempt, request, intent) {
+        Ok(answer) => answer,
+        broken => return Ok(broken),
+    };
+    if answer.result.is_none()
+        || matches!(intent.focus, DiagnosticFocus::SourceRead { .. } | DiagnosticFocus::RecordedExecution { .. })
+    {
+        return Ok(Ok(answer));
+    }
+    let input = match outbox.diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await {
+        // Its diagnosis is lost next, and whoever settles the question counts the try.
+        Err(error) if is_missing(&error) => return Ok(Ok(Answer { is_damaged: true, ..answer })),
+        input => input?,
+    };
+    if answer.result.as_ref() != Some(&input.parent) || manifest.description.as_ref() != Some(&input.source) {
+        return Ok(Err(other_question()));
+    }
+    let found = intent.focus.found(&input.source, input.rows.iter().map(|row| &row.row.record));
+    Ok(found.map(|found| Answer { found, ..answer }))
+}
+
+fn belongs(
+    manifest: &CollectionManifest,
+    attempt: Option<&DiagnosticAttemptReceipt>,
+    request: &CollectionRequest,
+    intent: &DiagnosticInvestigationIntent,
+) -> Result<Answer> {
+    let broken = || CollectionStop::InvalidPage.error();
+    if manifest.request != *request
+        || manifest.description.as_ref().is_some_and(|source| source.matches_request(request).is_err())
+    {
+        return Err(locate_error!(broken(), "investigation.answer.other_request"));
+    }
+    let attempt = attempt
+        .filter(|attempt| attempt.capture == manifest.capture)
+        .ok_or_else(|| locate_error!(broken(), "investigation.answer.other_attempt"))?
+        .clone();
+    let lineage = manifest.investigation.as_ref();
+    if !lineage.is_some_and(|lineage| intent.key().is_ok_and(|key| lineage.intent_key == key)) {
+        return Err(other_question());
+    }
+    if manifest.status != CollectionStatus::Complete {
+        return Ok(Answer { attempt, result: None, found: None, is_damaged: false });
+    }
+    let (Some(source), Some(manifest_sha256)) = (&manifest.description, attempt.manifest_sha256.clone()) else {
+        return Err(other_question());
+    };
+    if !matches!(super::queue::result_matches_intent(source, lineage, intent), Ok(true)) {
+        return Err(other_question());
+    }
+    let source_scope_id = source.captured_range().map_err(|_| other_question())?.scope_id;
+    let result = DiagnosticCaptureRef { capture: manifest.capture.clone(), manifest_sha256, source_scope_id };
+    Ok(Answer { attempt, result: Some(result), found: None, is_damaged: false })
+}
+
+fn other_question() -> culprit_model::Error {
+    locate_error!(CollectionStop::InvalidPage.error(), "investigation.answer.other_question")
+}
+
+/// Nothing else that a provider says about a read counts once it has returned something that belongs elsewhere. This try
+/// has no answer, and its server waits until the record of the read shows that it has ended.
+async fn distrust(
+    storage: &mut CaptureStorage<'_, NativeRange>,
+    cancellation: &CancellationToken,
+    job: &FocusedJob,
+    intent: &DiagnosticInvestigationIntent,
+    attempt: Option<DiagnosticAttemptReceipt>,
+    broken: culprit_model::Error,
+) -> Result<WorkResult> {
+    let issue = lose_try(storage.outbox, intent, job, &broken).await?;
+    let capture = match attempt.map(|attempt| attempt.capture) {
+        Some(capture) => {
+            let is_ours = storage.outbox.distrust_attempt(&job.connection, &capture, code_rule(&broken)).await?;
+            is_ours.then_some(capture)
+        }
+        None => None,
+    };
+    record_attempt(storage, cancellation, intent, None, SourceWorkState::Unconfirmed, without_answer(issue)).await?;
+    // The hold is in the journal. The question itself has nothing left to wait for.
+    let failure = failed(job, broken, capture, SourceWorkState::Quiescent)?;
+    Ok(WorkResult { doubt: Some(Doubt::OtherAnswer), ..failure })
+}
+
 /// A question that never reached its capture gives its turn back when the queue is full. The receipt of a
 /// capture has to be kept, so it waits for the archive beside this fleet to make room.
+///
+/// Only what is written down is released. If the incident can't take the receipt of a read that failed, the read counts
+/// as unconfirmed work of its source until the source's own record shows that it has ended.
 async fn record_attempt(
     storage: &mut CaptureStorage<'_, NativeRange>,
     cancellation: &CancellationToken,
@@ -356,7 +456,7 @@ async fn record_attempt(
     attempt: Option<DiagnosticAttemptReceipt>,
     source_work: SourceWorkState,
     outcome: DiagnosticInvestigationOutcome,
-) -> Result<()> {
+) -> Result<Option<Doubt>> {
     let waits = attempt.is_some() && storage.recovery.is_some();
     let event = intent.record_attempt(attempt, source_work, outcome)?;
     let mut freed = storage.outbox.room_freed();
@@ -367,11 +467,13 @@ async fn record_attempt(
                 tokio::select! { biased; _ = cancellation.cancelled() => {}, _ = freed.changed() => {} }
             }
             result => {
-                result?;
-                return match captured {
-                    Some(capture) => storage.outbox.release_attempt(&capture).await,
-                    None => Ok(()),
-                };
+                let recorded = result?;
+                let Some(capture) = &captured else { return Ok(None) };
+                if recorded {
+                    storage.outbox.release_attempt(capture).await?;
+                    return Ok(None);
+                }
+                return Ok(storage.outbox.doubt_attempt(capture).await?.then_some(Doubt::NoReceipt));
             }
         }
     }
@@ -392,7 +494,18 @@ fn capture_failure_issue(
     {
         return DiagnosticAnalysisIssue::Capacity;
     }
-    stopped_issue(CollectionStop::from_error(error), Some(error.code))
+    refused_issue(error.diagnostic())
+        .unwrap_or_else(|| stopped_issue(CollectionStop::from_error(error), Some(error.code)))
+}
+
+/// Why an unfinished read has no answer.
+pub(super) fn event_issue(event: &FleetCollectionEvent) -> Option<DiagnosticAnalysisIssue> {
+    let CollectionStatus::Incomplete(stopped) = event.status else { return None };
+    Some(refused_issue(event.diagnostic.as_ref()).unwrap_or_else(|| stopped_issue(stopped, event.error_code)))
+}
+
+fn refused_issue(diagnostic: Option<&culprit_model::error::ErrorDiagnostic>) -> Option<DiagnosticAnalysisIssue> {
+    diagnostic?.refusal.clone().map(|refusal| DiagnosticAnalysisIssue::Refused { refusal })
 }
 
 fn stopped_issue(stopped: CollectionStop, code: Option<culprit_model::ErrorCode>) -> DiagnosticAnalysisIssue {
@@ -438,6 +551,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
         Outcome::More | Outcome::NotReady => FocusRetry::More,
         Outcome::Pressure => FocusRetry::Pressure,
         Outcome::NotStarted => FocusRetry::NotStarted,
+        Outcome::AdmissionExpired => FocusRetry::AdmissionExpired,
         Outcome::NoRoom => FocusRetry::NoRoom,
         Outcome::ReadUnavailable | Outcome::ReadFailed => FocusRetry::LocalFailure,
         Outcome::ReadStopped => FocusRetry::Stopped,

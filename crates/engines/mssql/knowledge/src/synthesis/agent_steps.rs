@@ -4,7 +4,7 @@ use crate::agent_jobs::{
     AgentObservation, MssqlAgentMetadataRecheck, MssqlAgentObject,
     incidents::{AgentOriginal, FailedAgentStep, failed_agent_run_steps},
 };
-use culprit_model::{Result, i18n::MessageValue, message};
+use culprit_model::{Result, derived_diagnosis::DerivedClaimKind, i18n::MessageValue, message};
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 use std::collections::BTreeMap;
 
@@ -28,10 +28,10 @@ impl AgentOriginal<'_> {
 }
 
 impl FailedSteps<'_> {
-    pub fn annotate<Q>(
+    pub fn annotate(
         &self,
         position: usize,
-        answer: &mut IncidentExplanation<Q>,
+        answer: &mut IncidentExplanation,
         reference: impl FnOnce(usize) -> Result<DiagnosticEvidenceRef>,
     ) -> Result<()> {
         let Some(step) = self.0.get(&position) else { return Ok(()) };
@@ -45,7 +45,7 @@ impl FailedSteps<'_> {
                 message!("incident.agent.step.unnamed", id = MessageValue::Digits(history.step_id.clone()))
             }
         };
-        answer.append_mechanism_message(detail_message);
+        answer.claim(DerivedClaimKind::Observed, detail_message);
         answer.cite(receipt, message!("incident.agent.step.evidence"), message!("incident.agent.step.provenance"));
         Ok(())
     }

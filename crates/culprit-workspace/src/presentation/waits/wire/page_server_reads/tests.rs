@@ -65,7 +65,7 @@ fn data(count: usize) -> Box<Report> {
         })
         .collect();
     data.snapshot.sources = vec![SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_core::source_id::QUERY_STORE)
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_STORE.id)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::engine("private-native-error-canary")),
@@ -265,8 +265,8 @@ fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_with
     let mut report = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     let read = CapturedReadRef {
         capture: CaptureIdentity { observation_id: "original-bounded-capture".into(), revision: None },
-        manifest_sha256: digest(b"original-manifest"),
-        source_sha256: digest(b"original-source"),
+        manifest_sha256: digest(b"original-manifest").into(),
+        source_sha256: digest(b"original-source").into(),
         streams: vec![CapturedStreamRows { stream: TelemetryStream::QueryRuntime, rows: 1 }],
     };
     report.definition_read = Some(Box::new(QueryStoreDefinitionRead {

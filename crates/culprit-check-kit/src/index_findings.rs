@@ -151,6 +151,11 @@ pub fn justified_by_reads(index: &IndexStat) -> bool {
         || index.partition_of.is_some())
 }
 
+/// Whether an index that only reads justify had none since its counters started. A small one costs too little to matter.
+pub fn unread_so_far(index: &IndexStat) -> bool {
+    justified_by_reads(index) && index.reads == Some(0.0) && index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
+}
+
 /// The most days the index can have been there, as far as the scans can tell.
 pub fn age_days(index: &IndexStat, taken_at: &str) -> Option<f64> {
     let created = epoch_seconds(index.created_at_latest.as_deref()?)?;
@@ -351,11 +356,6 @@ fn table_write_total<'a>(table: Option<&TableStat>, mut indexes: impl Iterator<I
         .find(|index| index.is_clustered || index.is_primary_key)
         .and_then(|index| index.writes)
         .or_else(|| table.and_then(table_row_writes))
-}
-
-/// Inserts, updates and deletes a day on a table, over at least 20 hours of counters.
-pub fn table_writes_per_day(total: f64, days: f64) -> Option<f64> {
-    crate::settings::per_day_is_measured(days).then(|| total / days)
 }
 
 /// Preserve catalog order. A key that still checks new writes is enforced even

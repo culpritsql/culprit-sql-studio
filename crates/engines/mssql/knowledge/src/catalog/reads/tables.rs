@@ -3,8 +3,7 @@ use crate::catalog::projection::ProjectedTable;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
 use crate::row::{
-    NativeRow, RowError, decode_rows, invalid_data, optional_boolean, optional_integer, optional_text,
-    optional_text_count, text,
+    NativeRow, RowError, decode_rows, invalid_data, optional_boolean, optional_text, optional_text_count, text,
 };
 use crate::session::SqlServerSession;
 use culprit_model::{Result, coverage::UnreadCount};
@@ -103,7 +102,7 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_partition_sta
 pub fn storage_configuration(row: &NativeRow) -> Result<MssqlTableStorageConfiguration> {
     let value = MssqlTableStorageConfiguration {
         memory_optimized: optional_boolean(row, "is_memory_optimized")?,
-        durability: optional_integer(row, "durability")?.map(crate::row::narrow::<u8>).transpose()?,
+        durability: crate::row::optional_code::<u8>(row, "durability")?,
         durability_desc: optional_text(row, "durability_desc")?,
     };
     value.is_valid().then_some(value).ok_or_else(invalid_data)

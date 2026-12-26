@@ -134,7 +134,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Memory utilization",
         recipe_id: "mssql.operational",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::MEMORY_CLERKS,
+        source_name: culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -143,7 +143,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Missing indexes",
         recipe_id: "mssql.missing-indexes",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::MISSING_INDEXES,
+        source_name: culprit_mssql::read_sources::catalog::MISSING_INDEXES.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -152,7 +152,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Out-of-memory events",
         recipe_id: "mssql.database-native-failures",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::MEMORY_FAILURES,
+        source_name: culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -161,7 +161,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Performance counters, common",
         recipe_id: "mssql.database-performance-counters",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::PERFORMANCE_COUNTERS,
+        source_name: culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -170,7 +170,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Performance counters, detailed",
         recipe_id: "mssql.database-performance-counters",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::PERFORMANCE_COUNTERS,
+        source_name: culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -188,7 +188,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Query runtime statistics",
         recipe_id: "mssql.query-history",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::QUERY_STORE,
+        source_name: culprit_mssql::read_sources::query_store::QUERY_STORE.id,
         stream: TelemetryStream::QueryRuntime,
     },
     WatcherDatasetSpec {
@@ -224,7 +224,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Session statistics",
         recipe_id: "mssql.activity",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::LOGINS,
+        source_name: culprit_mssql::read_sources::resources::LOGINS.id,
         stream: TelemetryStream::ActivityObservations,
     },
     WatcherDatasetSpec {
@@ -233,7 +233,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "SOS schedulers",
         recipe_id: "mssql.operational",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::SCHEDULERS,
+        source_name: culprit_mssql::read_sources::resources::SCHEDULERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -279,7 +279,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Memory utilization",
         recipe_id: "mssql.pool-operational",
         subject: RecipeSubject::Shared(SharedResourceKind::Pool),
-        source_name: culprit_core::source_id::MEMORY_CLERKS,
+        source_name: culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -288,7 +288,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Out-of-memory events",
         recipe_id: "mssql.memory-failures",
         subject: RecipeSubject::Shared(SharedResourceKind::Pool),
-        source_name: culprit_core::source_id::MEMORY_FAILURES,
+        source_name: culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -297,7 +297,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Performance counters, common",
         recipe_id: "mssql.pool-operational",
         subject: RecipeSubject::Shared(SharedResourceKind::Pool),
-        source_name: culprit_core::source_id::PERFORMANCE_COUNTERS,
+        source_name: culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -306,7 +306,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Performance counters, detailed",
         recipe_id: "mssql.pool-operational",
         subject: RecipeSubject::Shared(SharedResourceKind::Pool),
-        source_name: culprit_core::source_id::PERFORMANCE_COUNTERS,
+        source_name: culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -324,7 +324,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Resource utilization",
         recipe_id: "mssql.pool-resource-history",
         subject: RecipeSubject::Shared(SharedResourceKind::Pool),
-        source_name: culprit_core::source_id::POOL_RESOURCES,
+        source_name: culprit_mssql::read_sources::resources::POOL_RESOURCES.id,
         stream: TelemetryStream::ResourceSamples,
     },
     WatcherDatasetSpec {
@@ -333,7 +333,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "SOS schedulers",
         recipe_id: "mssql.pool-operational",
         subject: RecipeSubject::Shared(SharedResourceKind::Pool),
-        source_name: culprit_core::source_id::SCHEDULERS,
+        source_name: culprit_mssql::read_sources::resources::SCHEDULERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -469,7 +469,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Memory utilization",
         recipe_id: "mssql.shared-operational",
         subject: RecipeSubject::Shared(SharedResourceKind::Instance),
-        source_name: culprit_core::source_id::MEMORY_CLERKS,
+        source_name: culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -478,7 +478,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Missing indexes",
         recipe_id: "mssql.missing-indexes",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::MISSING_INDEXES,
+        source_name: culprit_mssql::read_sources::catalog::MISSING_INDEXES.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -487,7 +487,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Out-of-memory events",
         recipe_id: "mssql.memory-failures",
         subject: RecipeSubject::Shared(SharedResourceKind::Instance),
-        source_name: culprit_core::source_id::MEMORY_FAILURES,
+        source_name: culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -496,7 +496,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Performance counters, common",
         recipe_id: "mssql.shared-operational",
         subject: RecipeSubject::Shared(SharedResourceKind::Instance),
-        source_name: culprit_core::source_id::PERFORMANCE_COUNTERS,
+        source_name: culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -505,7 +505,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Performance counters, detailed",
         recipe_id: "mssql.shared-operational",
         subject: RecipeSubject::Shared(SharedResourceKind::Instance),
-        source_name: culprit_core::source_id::PERFORMANCE_COUNTERS,
+        source_name: culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -514,7 +514,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Query runtime statistics",
         recipe_id: "mssql.query-history",
         subject: RecipeSubject::Database,
-        source_name: culprit_core::source_id::QUERY_STORE,
+        source_name: culprit_mssql::read_sources::query_store::QUERY_STORE.id,
         stream: TelemetryStream::QueryRuntime,
     },
     WatcherDatasetSpec {
@@ -541,7 +541,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Session statistics",
         recipe_id: "mssql.instance-activity",
         subject: RecipeSubject::Shared(SharedResourceKind::Instance),
-        source_name: culprit_core::source_id::LOGINS,
+        source_name: culprit_mssql::read_sources::resources::LOGINS.id,
         stream: TelemetryStream::ActivityObservations,
     },
     WatcherDatasetSpec {
@@ -550,7 +550,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "SOS schedulers",
         recipe_id: "mssql.shared-operational",
         subject: RecipeSubject::Shared(SharedResourceKind::Instance),
-        source_name: culprit_core::source_id::SCHEDULERS,
+        source_name: culprit_mssql::read_sources::resources::SCHEDULERS.id,
         stream: TelemetryStream::OperationalSamples,
     },
     WatcherDatasetSpec {
@@ -1095,12 +1095,12 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         let pg_sources: BTreeSet<&str> = culprit_postgres_provider::sources::ALL.iter().map(|s| s.name).collect();
         for required_native in [
             culprit_core::source_id::SESSIONS,
-            culprit_core::source_id::DATABASE_STATS,
+            culprit_postgres_knowledge::scan_sources::DATABASE_STATS.name,
             culprit_core::source_id::FILE_LATENCY,
-            culprit_core::source_id::SHARED_MEMORY_ALLOCATIONS,
+            culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS,
             culprit_core::source_id::REPLICATION,
-            culprit_core::source_id::STANDBY_CONFLICTS,
-            culprit_core::source_id::MULTIXACTS,
+            culprit_postgres_knowledge::scan_sources::STANDBY_CONFLICTS.name,
+            culprit_postgres_knowledge::scan_sources::MULTIXACTS.name,
             culprit_model::coverage::sources::WORKLOAD,
         ] {
             assert!(pg_sources.contains(required_native), "missing native PG source {required_native}");
@@ -1169,7 +1169,9 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             work: FleetWork::Capture,
             status: CollectionStatus::Complete,
             native_coverage: Some(culprit_model::coverage::SourceState::Collected),
+            unavailable_sources: vec![],
             untracked_sessions: None,
+            resting_definitions: None,
             capture: None,
             error_code: None,
             diagnostic: None,
@@ -1177,6 +1179,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         })
         .unwrap();
     health
@@ -1204,6 +1207,9 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             outbox_id: "a".repeat(32),
             limits: OutboxLimits::default(),
             charged_bytes: 512,
+            dropped_context: Default::default(),
+            failed_work: Vec::new(),
+            unread: Vec::new(),
             captures: 1,
             ready: 1,
             unarchived: 0,
@@ -1241,6 +1247,9 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             outbox_id: "a".repeat(32),
             limits: OutboxLimits::default(),
             charged_bytes: 512,
+            dropped_context: Default::default(),
+            failed_work: Vec::new(),
+            unread: Vec::new(),
             captures: 1,
             ready: 1,
             unarchived: 0,
@@ -1259,6 +1268,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             connection: "fixture".into(),
             reason: WaitReason::MayStillRun { observation_id: "a".repeat(32), answer: None, unreadable: None },
             waited: std::time::Duration::ZERO,
+            resumes: None,
             next: Some(std::time::Duration::from_secs(60)),
         })
         .unwrap();

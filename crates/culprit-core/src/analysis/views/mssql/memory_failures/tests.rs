@@ -134,7 +134,8 @@ fn empty_partial_and_unavailable_reads_never_establish_failure_absence_or_curren
         assert!(report.entries.is_empty());
         assert_eq!(report.source_state, Some(state));
         assert_eq!(report.source_reason.as_deref(), source.reason_text());
-        assert!(report.summary.contains("does not establish"));
+        let words = if state == SourceState::Empty { "doesn't record every one" } else { "does not establish" };
+        assert!(report.summary.contains(words), "{state:?}: {}", report.summary);
     }
     let retained = evidence(vec![observation(0, 11)]);
     let report = explain(&retained, Some(&source(&retained, SourceState::Partial))).expect("partial positive evidence");
@@ -193,7 +194,8 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
     let canonical = SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::MEMORY_FAILURES).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::MEMORY_FAILURES.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };

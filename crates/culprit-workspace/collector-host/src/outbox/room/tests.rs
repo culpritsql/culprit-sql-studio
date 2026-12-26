@@ -11,6 +11,7 @@ fn queue(limits: Space) -> QueueRoom {
         undiagnosed: 3,
         analyses: true,
         poll: READ.and(RECORD),
+        returning: Space::default(),
     }
 }
 
@@ -147,6 +148,20 @@ fn a_restored_sample_leaves_the_room_of_a_diagnosis_even_if_no_other_waits() {
     assert!(!queue.could_admit(Entrant::Restored, READ), "it would wait for ever");
 }
 
+/// The newer samples of its database can't leave before it. The work that lets anything leave doesn't wait for it.
+#[test]
+fn every_read_leaves_the_room_of_a_sample_that_the_archive_still_has() {
+    let returning = Space { captures: 0, bytes: 4_000_000 };
+    for (entrant, exact) in needs() {
+        let needs_more = [Entrant::Manual, Entrant::Poll, Entrant::Background].contains(&entrant);
+        let limits = if needs_more { exact.and(returning) } else { exact };
+        assert_eq!(refusal(&QueueRoom { returning, ..queue(limits) }, entrant), None, "{entrant:?}");
+        let short = QueueRoom { returning, ..queue(limits.without(Space { captures: 0, bytes: 1 })) };
+        assert_eq!(refusal(&short, entrant), Some(OutboxProblem::BytesFull), "{entrant:?}");
+        assert!(short.could_admit(entrant, READ), "the sample is back after a while");
+    }
+}
+
 #[test]
 fn a_queue_is_ample_while_as_much_again_fits_beside_everything_that_it_owes() {
     let held = queue(Space::default()).used;
@@ -157,4 +172,9 @@ fn a_queue_is_ample_while_as_much_again_fits_beside_everything_that_it_owes() {
     assert!(queue(exact).is_ample());
     assert!(!queue(Space { captures: exact.captures - 1, ..exact }).is_ample());
     assert!(!queue(Space { bytes: exact.bytes - 1, ..exact }).is_ample());
+
+    let short = queue(Space { captures: exact.captures - 1, bytes: exact.bytes - 1 });
+    assert!(!short.is_ample_without(Space { captures: 1, bytes: 0 }), "the bytes are still missing");
+    assert!(!short.is_ample_without(Space { captures: 0, bytes: 1 }), "the slot is still missing");
+    assert!(short.is_ample_without(Space { captures: 1, bytes: 1 }));
 }

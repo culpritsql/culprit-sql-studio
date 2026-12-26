@@ -1,9 +1,6 @@
 //! Match wait counters to their original pool authority or the current scan namespace.
 use crate::{SnapshotDraft as Snapshot, telemetry::WaitCounterSnapshot};
-use culprit_model::{
-    EngineId, Error, Result, locate_error, t,
-    time::{Comparison, ComparisonReason},
-};
+use culprit_model::{EngineId, Error, Result, locate_error, t};
 use culprit_protocol::{ObservationReadContext, reports::wait_counter_report::WaitCounterReport};
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>> {
@@ -19,11 +16,8 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
         .as_ref()
         .and_then(ObservationReadContext::native)
         .map(|context| snapshot.compare_target_namespace(&context.target));
-    let unknown = match comparison {
-        None | Some(Comparison::Compatible) => false,
-        Some(Comparison::Incompatible(ComparisonReason::UnknownIdentity)) => true,
-        _ => return Err(locate_error!(invalid())),
-    };
+    let unknown = comparison.map_or(Some(false), |comparison| comparison.unknown_unless_refused());
+    let unknown = unknown.ok_or_else(|| locate_error!(invalid()))?;
     let mut report = explain(read, snapshot.server.engine.clone())?;
     if unknown {
         report.limitations.push(t!("view.observations.limit.namespace"));

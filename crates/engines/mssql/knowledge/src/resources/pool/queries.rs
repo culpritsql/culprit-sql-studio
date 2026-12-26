@@ -1,4 +1,5 @@
 //! SQL Server's closed pool membership and configuration projections.
+use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
 
 const MEMBERSHIP_FROM: &str =
     "FROM sys.database_service_objectives s JOIN sys.databases d ON s.database_id=d.database_id WHERE d.name=DB_NAME()";
@@ -59,8 +60,8 @@ BEGIN TRY
  END;
 END TRY
 BEGIN CATCH
- IF ERROR_NUMBER() NOT IN(208,229,297,300) THROW;
- SET @culprit_membership_visibility=CASE WHEN ERROR_NUMBER() IN(229,297,300) THEN 2 ELSE 1 END;
+ IF ERROR_NUMBER() NOT IN(208,{MISSING_RIGHT_ERRORS}) THROW;
+ SET @culprit_membership_visibility=CASE WHEN ERROR_NUMBER() IN({MISSING_RIGHT_ERRORS}) THEN 2 ELSE 1 END;
 END CATCH;
 IF @culprit_membership_visibility<>0 SET @culprit_pool_name=NULL;
 {projection}"#

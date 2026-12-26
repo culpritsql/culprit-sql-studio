@@ -3,12 +3,14 @@
 mod connection_outcomes;
 mod file_identity;
 mod file_io;
+mod unlisted_files;
 pub use connection_outcomes::{
     ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec,
     ConnectionOutcomeObservation, ConnectionOutcomeProfile, ConnectionOutcomeProperties, native_connection_rate,
 };
 pub use file_identity::StorageIdentities;
 pub use file_io::FileIoCounters;
+pub use unlisted_files::UnlistedFiles;
 
 use crate::ClientName;
 use std::collections::BTreeMap;
@@ -16,7 +18,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Counter, FileKind, MeasurementContext, format, identity::ScanReference, t, waits::SignalScope};
+use crate::{
+    Counter, FileKind, MeasurementContext, cause::CauseSubject, format, identity::ScanReference, t, waits::SignalScope,
+};
 
 pub use crate::plan::deadlock::DeadlockReport;
 
@@ -364,6 +368,7 @@ pub mod signal_id {
         ROW_LOCK_AVG = "row-lock-avg";
         ROW_LOCK_WAITS = "row-lock-waits";
         ROW_LOCK_TIME = "row-lock-time";
+        METADATA_LOCK_TIME = "metadata-lock-time";
         CHECKPOINTS = "checkpoints";
         CHECKPOINTS_REQUESTED = "checkpoints-requested";
         COMPILES_PER_BATCH = "compiles-per-batch";
@@ -607,14 +612,37 @@ pub struct Pressure {
     pub uptime_hours: Option<f64>,
     pub signals: Vec<Signal>,
     pub oldest_transaction: Option<OpenTransaction>,
-    /// Read and write latency per database file (or kind of I/O), since startup.
+    /// Read and write latency per database file (or kind of I/O), since startup. Of many files, those that took longest.
     pub files: Vec<FileIo>,
+    /// The other files that were read, added up. An average over all files needs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnlistedFiles>>", optional)]
+    pub unlisted_files: Vec<UnlistedFiles>,
     /// Replicas and replication slots, and how far behind they are.
     pub replicas: Vec<Replica>,
     /// Logical processors the server schedules work on (SQL Server `cpu_count`), when the engine says.
     pub cpus: Option<f64>,
     /// NUMA nodes those processors are split into (SQL Server), when the engine says.
     pub numa_nodes: Option<f64>,
+    /// How long each limit was reached lately, from every capture that measured it. `None` if nobody added them up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limits: Option<Vec<TimeAtLimit>>,
+}
+
+/// How long something was near its limit, of the seconds that somebody measured.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct TimeAtLimit {
+    pub limit: CauseSubject,
+    /// From the first measured second to the last one, with the gaps between them.
+    pub span_seconds: f64,
+    pub measured_seconds: f64,
+    /// Close to the limit, with the seconds that reached it.
+    pub near_seconds: f64,
+    pub reached_seconds: f64,
+    /// The highest share of the limit that one sample had, in percent.
+    pub highest_percent: f64,
 }
 
 impl Pressure {
@@ -1444,6 +1472,8 @@ pub enum CleanupHorizon {
     SharedCatalog,
 }
 
+/// So much log that a replica hasn't applied is worth attention.
+pub const REPLICA_BEHIND_BYTES: u64 = 1_024 * 1_024 * 1_024;
 /// Transaction distance warranting investigation of an observed cleanup retainer.
 pub const CLEANUP_SLOT_ATTENTION_XIDS: u64 = 1_000_000;
 /// Age warranting investigation of an observed cleanup retainer.
@@ -1647,6 +1677,7 @@ mod signal_tests {
             properties: BTreeMap::from([("name".into(), "public.orders_id".into())]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         let key = catalog.key().unwrap();
         let mut point = NativeCatalogCounters {

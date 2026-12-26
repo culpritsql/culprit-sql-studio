@@ -3,10 +3,11 @@ use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, writers::MssqlPageWritePlanProof,
 };
@@ -105,6 +106,7 @@ impl WriterInvestigation {
                     source: FocusSourceState::Matched,
                     request: PageWaitRequestState::SameStatement,
                     wait: PageWaitRelation::OriginalObserved,
+                    waiters: None,
                 }),
             }),
         );
@@ -134,7 +136,14 @@ impl WriterInvestigation {
         for (candidate, row) in focus.candidates.iter_mut().zip(&input.rows[1..]) {
             candidate.parent = row.reference.clone();
         }
-        let contexts = files.page_writer_contexts(&focus).unwrap();
+        let selected = culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWaitWritersSelection(Box::new(focus.clone())),
+        );
+        let poll = files.verify_built_from(&selected).unwrap().unwrap();
+        let contexts = page_input
+            .source
+            .writer_blocking_contexts(&focus, &page_input.rows[0].row.record, &poll.activity_frame().unwrap())
+            .unwrap();
         assert_eq!(contexts.len(), 2, "all original MARS contexts are retained, including candidate overlap");
         let page_rows = page_input.original_rows();
         let mut explained = analyze_diagnostic_page_wait(
@@ -148,8 +157,10 @@ impl WriterInvestigation {
         )
         .unwrap();
         for revision in &mut explained.revisions {
-            let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. })) =
-                &mut revision.episode.report
+            let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
+                blocking_contexts,
+                ..
+            }))) = &mut revision.episode.report
             else {
                 continue;
             };
@@ -195,7 +206,7 @@ impl WriterInvestigation {
         let intent = DiagnosticInvestigationIntent::new(
             episode,
             &recipe,
-            DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
+            DiagnosticFocus::own(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitWriters {
                 focus: Box::new(focus.clone()),
             }),
             &component,
@@ -320,8 +331,8 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
     for field in ["page", "candidate", "statement", "generation", "scope", "role"] {
         let mut focus = fixture.focus.clone();
         match field {
-            "page" => focus.page.payload_sha256 = digest(b"substituted original mapped page"),
-            "candidate" => focus.candidates[0].parent.payload_sha256 = digest(b"substituted original candidate"),
+            "page" => focus.page.payload_sha256 = digest(b"substituted original mapped page").into(),
+            "candidate" => focus.candidates[0].parent.payload_sha256 = digest(b"substituted original candidate").into(),
             "statement" => focus.candidates[0].statement_identity.id = "another-original-statement".into(),
             "generation" => {
                 focus.candidates[0].key.request.as_mut().unwrap().generation = "recycled-native-request".into();
@@ -370,9 +381,12 @@ fn durable_writer_reports_keep_page_candidates_and_all_historical_contexts_witho
     let update = fixture.proposal(&input);
     let revision = &update.revisions[0];
     let report = revision.episode.report.as_ref().unwrap();
-    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
-        page, candidates, blocking_contexts, ..
-    }) = report
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+        page,
+        candidates,
+        blocking_contexts,
+        ..
+    })) = report
     else {
         unreachable!()
     };
@@ -416,19 +430,19 @@ fn omitted_or_substituted_writer_roles_cannot_commit_or_lose_original_contexts()
         let input = fixture.files.diagnostic_input(&native.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         let mut update = fixture.proposal(&input);
         let revision = &mut update.revisions[0];
-        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+        let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
             page,
             candidates,
             blocking_contexts,
             ..
-        })) = &mut revision.episode.report
+        }))) = &mut revision.episode.report
         else {
             unreachable!()
         };
         match field {
             "page" => {
                 let input = revision.inputs.iter_mut().find(|input| **input == **page).unwrap();
-                page.payload_sha256 = digest(b"a different mapped native page");
+                page.payload_sha256 = digest(b"a different mapped native page").into();
                 // Keep one consistent substituted receipt so that only the authenticated original exposes the change.
                 *input = page.as_ref().clone();
             }
@@ -614,8 +628,11 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     let analyzed = cold.diagnostic_input(&writer.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     let report =
         analyzed.checkpoint.as_ref().unwrap().episodes.iter().find_map(|episode| episode.report.as_ref()).unwrap();
-    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { candidates, blocking_contexts, .. }) =
-        report
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+        candidates,
+        blocking_contexts,
+        ..
+    })) = report
     else {
         panic!("writer stage must remain attached to its original database episode")
     };

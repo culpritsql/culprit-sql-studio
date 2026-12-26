@@ -3,6 +3,7 @@ import type { CaptureIdentity } from "./CaptureIdentity";
 import type { CollectedFile } from "./CollectedFile";
 import type { CollectionStatus } from "./CollectionStatus";
 import type { ReferenceCoverage } from "./ReferenceCoverage";
+import type { StoppedRead } from "./StoppedRead";
 
 export type CollectionManifest<Request, Investigation, Description, ReadMetrics> = { format_version: number, capture: CaptureIdentity, started_at: string, finished_at: string | null, request: Request, 
 /**
@@ -13,4 +14,8 @@ investigation?: Investigation, description: Description | null,
  * Complete means the declared native streams finished. Reads are reconcilable observations, not an atomic
  * snapshot; unavailable definition payloads and unverified continuity still limit analytical use.
  */
-status: CollectionStatus, source_queries: number, read_metrics: ReadMetrics | null, directory_synced: boolean, files: Array<CollectedFile>, references: ReferenceCoverage, };
+status: CollectionStatus, source_queries: number, read_metrics: ReadMetrics | null, 
+/**
+ * Where a read that ended early was. None in a complete capture.
+ */
+stopped_read?: StoppedRead, directory_synced: boolean, files: Array<CollectedFile>, references: ReferenceCoverage, };

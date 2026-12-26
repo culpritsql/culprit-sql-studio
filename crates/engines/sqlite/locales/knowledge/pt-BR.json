@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.config.sqlite_foreign_keys.title": "b4d020535d18f3b70dcffd17ce400c11493414fb37f2d3baf6d2ea6252840964",
+      "check.config.sqlite_foreign_keys.title": "511f24b9372f609b4d5daee167d26aab8b09e857f3c70b0839115619887cda6a",
       "check.config.sqlite_free_pages.title": "d4c1dccc6c32528b332f30d9770f355ab4643fe7a346129253e7989ecacd47c0",
       "check.config.sqlite_index_statistics.title": "22a08504fc798eedfc5e41e74e8170978fde6e89410912662b5188525429d101",
       "check.config.sqlite_statistics.title": "4aec5aa59d16c7cad1b6d6e5e2fe3ab764fbd09af20d776670befa2615c7cfb3",
@@ -11,13 +11,14 @@
       "check.sqlite_wal.info.title": "53d47cace3f4ea6ed2acd70845c378d0ef258886caec31a2754d4569805e83b4",
       "check.sqlite_wal.title": "3cac3231cedfc9ff701031795133fa907d28f09368217cd36a01eb0fefa9beba",
       "common.bring_back.sqlite": "f1c9e930043b37b84dda7f1644024798b21fd9ffcbfe51dd4384a6c49f025327",
+      "provider.sqlite.catalog_section.entry": "5e291d7bcb2dd847587ba2740ddd82717d198a9dca7b016fe26ab84acf58d856",
       "ui.schema_model.virtual_missing": "5c327710ef8740d0c2b55020fddf41fd19fb1b13b9ade58d1079a036ad7806dd",
       "view.dashboard.replication.none_sqlite": "5b718db3693abe72657d3f433c79c3cc59284e71f653600ec6836f4a7c68a676",
       "view.dashboard.waits.sqlite": "61bec10b3847e52680a985efcd98052c06a70f95cf5e48f210d022c5b6592fac",
       "view.waits.source.sqlite": "cafa80b397636cf3b9b8bb5ffe5cc63840ea2a1eefcfc80a9ebc9e214a85fa41"
     }
   },
-  "check.config.sqlite_foreign_keys.title": "Restrições de chave estrangeira foram declaradas, mas PRAGMA foreign_keys está OFF",
+  "check.config.sqlite_foreign_keys.title": "{count} {n, plural, one {chave estrangeira tem} other {chaves estrangeiras têm}} linhas sem linha pai",
   "check.config.sqlite_free_pages.title": "{size} do arquivo são páginas livres ({share} dele)",
   "check.config.sqlite_index_statistics.title": "{n, plural, one {{table} tem {count} índice sem estatísticas do planejador} other {{table} tem {count} índices sem estatísticas do planejador}}",
   "check.config.sqlite_statistics.title": "O SQLite não tem estatísticas para escolher entre os índices deste arquivo",
@@ -27,6 +28,7 @@
   "check.sqlite_wal.info.title": "Tamanho e crescimento do arquivo WAL do SQLite",
   "check.sqlite_wal.title": "O arquivo WAL do SQLite ocupa {size}",
   "common.bring_back.sqlite": "{index} possui essas chaves, mas reconstruí-lo é tudo o que o SQLite oferece; se ele foi deixado de lado porque nada o lia, as consultas abaixo agora o leriam.",
+  "provider.sqlite.catalog_section.entry": "{name}",
   "ui.schema_model.virtual_missing": "A definição original da tabela virtual não foi coletada. Leia-a do banco de dados antes de recriá-la.",
   "view.dashboard.replication.none_sqlite": "Um arquivo SQLite não tem réplicas: nada pode ficar atrasado.",
   "view.dashboard.waits.sqlite": "O SQLite não mantém registro de esperas: ele não tem servidor, e uma gravação que precisa aguardar recebe SQLITE_BUSY na aplicação.",

@@ -47,7 +47,7 @@ async fn sealed_source_read(runtime: &mut Runtime) -> (String, String, String) {
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else { panic!() };
     let basis = focus.basis.capture.observation_id.clone();
     let prerequisite = focus.prerequisite.observation().unwrap().capture.observation_id.clone();
-    let result = frame(focus, execution.logical().unwrap());
+    let result = frame(focus, execution.local().unwrap());
     let mut lease = runtime
         .fixture
         .outbox
@@ -193,6 +193,15 @@ pub(in crate::collector::fleet::investigations::tests) async fn restart(
     runtime: Runtime,
     expected_source_debts: u32,
 ) -> Runtime {
+    restart_during(runtime, 0, expected_source_debts).await
+}
+
+/// The process ended during so many reads.
+pub(in crate::collector::fleet::investigations::tests) async fn restart_during(
+    runtime: Runtime,
+    reads: u32,
+    expected_source_debts: u32,
+) -> Runtime {
     let crowded = runtime.crowded;
     let Harness { _directory, inventory, outbox, journal, bindings, backend } = runtime.fixture;
     drop(outbox);
@@ -200,7 +209,10 @@ pub(in crate::collector::fleet::investigations::tests) async fn restart(
     let mut outbox =
         Outbox::open(crate::collector::capture::test_capture_admission(), &_directory.path().join("outbox")).unwrap();
     let recovered = outbox.recover().await.unwrap();
-    assert_eq!((recovered.interrupted, recovered.quarantined, recovered.source_debts), (0, 0, expected_source_debts));
+    assert_eq!(
+        (recovered.interrupted, recovered.quarantined, recovered.source_debts),
+        (reads, 0, expected_source_debts)
+    );
     let journal = FleetJournal::open(&_directory.path().join("fleet"), &inventory, "one").await.unwrap();
     let started = Instant::now();
     let mut scheduler = Scheduler::new(&inventory, "one").unwrap();
@@ -224,7 +236,7 @@ async fn ready_before_completion_survives_restart_and_settles_only_after_exact_o
         let mut runtime = Runtime::from_fixture(fixture().await).await;
         let original = gateway_answer(&mut runtime).await;
         if quiet {
-            runtime.complete_empty_baseline().await;
+            runtime.fifteen_quiet_minutes().await;
         }
         assert!(runtime.enroll().await);
         let job = runtime.take_focus().await;
@@ -310,7 +322,7 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let policies = runtime.policies();
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
     let input = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
-    assert!(input.rows.is_empty());
+    assert_eq!(input.rows.len(), 1, "the answer quotes the compilation that was read");
     let answer = input.checkpoint.as_ref().unwrap().episodes.iter().find(|episode| episode.id == original.id).unwrap();
     assert_eq!(answer.first, original.first);
     assert_eq!(answer.report, original.report);
@@ -388,7 +400,7 @@ async fn an_answer_whose_admission_was_lost_with_the_queue_ends_the_question() {
     );
     assert_eq!(ended.report, original.report);
     let refused = (("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1);
-    assert_eq!(cold.delivery().refused_diagnoses(), [refused].into());
+    assert_eq!(cold.delivery().newest_refusals(), [refused].into());
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 0);
 }
 
@@ -445,7 +457,7 @@ async fn archived_quiet_result_releases_its_one_capture_pin_and_charge_after_his
     let owner = store.acquire().await.unwrap();
     let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     gateway_answer(&mut runtime).await;
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;

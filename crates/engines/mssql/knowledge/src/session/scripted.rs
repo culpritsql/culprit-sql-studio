@@ -1,12 +1,12 @@
 //! A session that answers with the rows a test wrote, so a declared read is tested beside its declaration, without a
 //! driver or a server.
 use super::{ReadError, ReadResult, SqlServerSession, stops_remaining_reads};
-use crate::{row::NativeRow, sql_parameter::SqlParameter};
+use crate::{read_use::ReadUse, row::NativeRow, sql_parameter::SqlParameter};
 use culprit_model::{
     Error, ErrorCode,
     error::{DatabaseCode, DatabaseFailure},
 };
-use culprit_protocol::{CollectionStop, SourceShutdown, text_query::ReadBinding};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown, text_query::ReadBinding};
 use std::collections::VecDeque;
 
 #[cfg(test)]
@@ -39,16 +39,29 @@ pub fn refused_only_this_statement(error: &ReadError) -> bool {
 pub struct Held {
     generation: Option<u64>,
     lost: bool,
+    /// How many statements ran into a time limit on a session that a question holds until its end.
+    late: u32,
+    /// The driver asked for the state of the session after the first of them.
+    checked: bool,
 }
 impl Held {
     pub fn new(generation: u64) -> Self {
-        Self { generation: Some(generation), lost: false }
+        Self { generation: Some(generation), ..Self::default() }
     }
     pub fn generation(&self) -> Option<u64> {
         self.generation.filter(|_| !self.lost)
     }
-    /// A read without a binding connects again. One with a binding stays with the connection it started on.
+    /// What the driver sent on its own.
+    pub fn checks(&self) -> u32 {
+        self.checked.into()
+    }
+    /// A read without a binding connects again. One with a binding stays with the connection it started on, and asks
+    /// nothing more after the second statement that was too slow.
     pub fn before_query(&mut self, binding: Option<&dyn ReadBinding>) -> ReadResult<()> {
+        if self.late > 1 {
+            return Err(ReadError::Stopped(CollectionStop::TimedOut));
+        }
+        self.checked |= self.late == 1;
         if self.lost {
             if let Some(binding) = binding {
                 binding.check_connection(None)?;
@@ -58,8 +71,31 @@ impl Held {
         }
         Ok(())
     }
-    pub fn after_query<T>(&mut self, reply: &ReadResult<T>) {
-        self.lost = reply.as_ref().is_err_and(|error| !refused_only_this_statement(error));
+    pub fn after_query<T>(&mut self, reply: &ReadResult<T>, binding: Option<&dyn ReadBinding>) {
+        let Err(error) = reply else { return };
+        if binding.is_some() && matches!(error, ReadError::Stopped(CollectionStop::TimedOut)) {
+            self.late += 1;
+        } else {
+            self.lost = !refused_only_this_statement(error);
+        }
+    }
+}
+
+/// Refuses every connection but the first, as an admitted profile does. A question with one holds its session until its
+/// end.
+pub struct Pinned;
+impl ReadBinding for Pinned {
+    fn ensure_active(&self) -> culprit_model::Result<()> {
+        Ok(())
+    }
+    fn check_connection(&self, generation: Option<u64>) -> culprit_model::Result<()> {
+        if generation == Some(1) { Ok(()) } else { Err(CollectionStop::SourceChanged.error()) }
+    }
+    fn bind_native(&self, _: &NativeReadContext, _: Option<u64>) -> culprit_model::Result<()> {
+        Ok(())
+    }
+    fn verify_final(&self, _: &NativeReadContext, _: Option<u64>) -> culprit_model::Result<()> {
+        Ok(())
     }
 }
 
@@ -67,6 +103,9 @@ impl Held {
 pub struct FakeRead {
     replies: VecDeque<ReadResult<Vec<NativeRow>>>,
     pub calls: Vec<Call>,
+    /// What the load checks of this read told its session.
+    pub passed_loads: Vec<culprit_model::MeasurementScope>,
+    uses: ReadUse,
     pub closed: u32,
     pub shutdown: SourceShutdown,
     pub pause_at: Option<usize>,
@@ -77,7 +116,7 @@ pub struct FakeRead {
 }
 impl FakeRead {
     pub fn admit_dispatch(&self) -> ReadResult<()> {
-        if self.query_limit.is_some_and(|limit| self.calls.len() >= limit as usize) {
+        if self.query_limit.is_some_and(|limit| self.queries() >= limit) {
             return Err(ReadError::Stopped(CollectionStop::QueryLimit));
         }
         Ok(())
@@ -90,6 +129,8 @@ impl FakeRead {
         Self {
             replies: replies.into(),
             calls: Vec::new(),
+            passed_loads: Vec::new(),
+            uses: ReadUse::UNDECLARED,
             closed: 0,
             shutdown: SourceShutdown::Quiescent,
             pause_at: None,
@@ -98,6 +139,11 @@ impl FakeRead {
             generation_change_at: None,
             binding: None,
         }
+    }
+    /// The session of a read whose row says this.
+    pub fn declaring(mut self, uses: ReadUse) -> Self {
+        self.uses = uses;
+        self
     }
     pub fn pause_on_query(mut self, position: usize) -> Self {
         assert!(position > 0);
@@ -131,6 +177,12 @@ impl SqlServerSession for FakeRead {
     fn read_binding(&self) -> Option<&dyn ReadBinding> {
         self.binding.as_deref()
     }
+    fn declared_use(&self) -> ReadUse {
+        self.uses
+    }
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+        self.passed_loads.extend(loads);
+    }
 
     fn engine(&self) -> culprit_model::Engine {
         let roster = culprit_model::Roster::new([&culprit_mssql_portable::PROFILE], &[]).unwrap();
@@ -142,18 +194,18 @@ impl SqlServerSession for FakeRead {
         parameters: Vec<SqlParameter>,
         row_limit: usize,
     ) -> ReadResult<Vec<NativeRow>> {
-        self.admit_dispatch()?;
         self.held.before_query(self.binding.as_deref())?;
+        self.admit_dispatch()?;
         self.record_call(sql, parameters, row_limit);
         if self.pause_at == Some(self.calls.len()) {
             std::future::pending::<()>().await;
         }
         let reply = self.replies.pop_front().expect("unexpected native resource read");
-        self.held.after_query(&reply);
+        self.held.after_query(&reply, self.binding.as_deref());
         reply
     }
     fn queries(&self) -> u32 {
-        self.calls.len() as u32
+        self.calls.len() as u32 + self.held.checks()
     }
     fn connection_generation(&self) -> Option<u64> {
         let changed = self.generation_change_at.is_some_and(|at| self.queries() >= at);
@@ -170,6 +222,12 @@ impl SqlServerSession for FakeRead {
 impl SqlServerSession for &mut FakeRead {
     fn read_binding(&self) -> Option<&dyn ReadBinding> {
         <FakeRead as SqlServerSession>::read_binding(self)
+    }
+    fn declared_use(&self) -> ReadUse {
+        <FakeRead as SqlServerSession>::declared_use(self)
+    }
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+        <FakeRead as SqlServerSession>::passed_loads(self, loads);
     }
     fn engine(&self) -> culprit_model::Engine {
         <FakeRead as SqlServerSession>::engine(self)

@@ -1,5 +1,8 @@
 use super::*;
-use culprit_model::error_detail::CollectionStop;
+use culprit_model::{
+    error::{ReadStep, StepTime, StoppedRead, TimeLimit},
+    error_detail::CollectionStop,
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, SourceWorkState,
     TelemetryStream,
@@ -31,7 +34,7 @@ enum Close {
 }
 #[derive(Clone)]
 struct AdmittedFactory {
-    window: CollectionAdmissionWindow,
+    start: Arc<ReadAdmission<'static>>,
     authentication_delay: Duration,
     close: Close,
     probe: Arc<Probe>,
@@ -39,6 +42,15 @@ struct AdmittedFactory {
 struct PendingSource {
     close: Close,
     probe: Arc<Probe>,
+}
+/// The account of a reader whose own statement was cancelled after the controller had stopped it.
+fn stopped_at_a_page() -> StoppedRead {
+    StoppedRead {
+        step: Some(ReadStep::Page),
+        page: Some(3),
+        steps: vec![StepTime { step: ReadStep::Page, elapsed_ms: 250.0 }],
+        ..StoppedRead::ended()
+    }
 }
 struct ActiveRead(Arc<Probe>);
 impl Drop for ActiveRead {
@@ -55,8 +67,8 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AdmittedFac
         crate::collector::capture::test_capture_admission()
     }
 
-    fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
-        Some(self.window)
+    fn admission(&self) -> Option<&ReadAdmission<'_>> {
+        Some(&self.start)
     }
     async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.probe.open_calls.fetch_add(1, Ordering::SeqCst);
@@ -79,6 +91,9 @@ impl CaptureSource<BuiltinCaptureFiles> for PendingSource {
     }
     fn query_count(&self) -> u32 {
         self.probe.native_reads.load(Ordering::SeqCst)
+    }
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        Some(stopped_at_a_page())
     }
     async fn read_page(&mut self, _: TelemetryStream, _: Option<&str>) -> Result<CollectionRead> {
         panic!("the pending description cannot admit a page read")
@@ -115,8 +130,9 @@ fn request() -> CollectionRequest {
     }
 }
 fn factory(request: &CollectionRequest, authentication_delay: Duration, close: Close) -> AdmittedFactory {
+    let window = CollectionAdmissionWindow::new(Instant::now(), &request.budget).unwrap();
     AdmittedFactory {
-        window: CollectionAdmissionWindow::new(Instant::now(), &request.budget).unwrap(),
+        start: Arc::new(ReadAdmission::granted(window)),
         authentication_delay,
         close,
         probe: Arc::new(Probe::default()),
@@ -141,10 +157,7 @@ fn start_prepared(
     files: ObservationWriter<BuiltinCaptureFiles>,
     cancellation: CancellationToken,
 ) -> tokio::task::JoinHandle<Result<CaptureResult>> {
-    tokio::spawn(async move {
-        let window = factory.admission_window();
-        collect_prepared(&gate, &factory, request, files, &cancellation, None, window).await
-    })
+    tokio::spawn(async move { collect_prepared(&gate, &factory, request, files, &cancellation, None).await })
 }
 fn assert_no_native(probe: &Probe) {
     assert_eq!(probe.native_reads.load(Ordering::SeqCst), 0);
@@ -207,7 +220,7 @@ fn artifact_creation_cannot_refresh_an_expired_native_start_reservation() {
         tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
         storage.finish().await;
         let manifest = capture.await.unwrap().unwrap();
-        assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+        assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
         assert_eq!(manifest.source_queries, 0);
         assert_eq!(probe.open_calls.load(Ordering::SeqCst), 0);
         assert_no_native(&probe);
@@ -244,15 +257,7 @@ fn late_source_lease_write_withholds_observe_and_closes_the_created_source_once(
         let cancellation = CancellationToken::new();
         let storage = BlockedStorage::hold().await;
         let manifest = {
-            let capture = collect_prepared(
-                &gate,
-                &factory,
-                request,
-                files,
-                &cancellation,
-                Some(&mut lease),
-                factory.admission_window(),
-            );
+            let capture = collect_prepared(&gate, &factory, request, files, &cancellation, Some(&mut lease));
             tokio::pin!(capture);
             tokio::select! {
                 biased;
@@ -264,7 +269,8 @@ fn late_source_lease_write_withholds_observe_and_closes_the_created_source_once(
             storage.finish().await;
             capture.await.unwrap().manifest
         };
-        assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+        assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
+        assert_eq!(manifest.stopped_read, None, "nothing was asked, so nothing stopped, whatever the source says");
         assert_eq!(probe.close_calls.load(Ordering::SeqCst), 1);
         assert!(probe.close_finished.load(Ordering::SeqCst));
         assert_no_native(&probe);
@@ -288,8 +294,9 @@ async fn a_busy_native_permit_cannot_admit_factory_or_observe_after_start_expiry
     let capture = start_prepared(gate.clone(), factory, request, files, CancellationToken::new());
     tokio::task::yield_now().await;
     tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
-    let manifest = capture.await.unwrap().unwrap().manifest;
-    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
+    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
+    assert_eq!(diagnostic.unwrap().locator(), Some("capture.admission.deadline"), "it names the step");
     assert_eq!(probe.open_calls.load(Ordering::SeqCst), 0);
     assert_no_native(&probe);
     drop(prior);
@@ -308,8 +315,9 @@ async fn slow_authentication_is_canceled_at_the_original_start_deadline_without_
     let capture = start_prepared(gate.clone(), factory, request, files, CancellationToken::new());
     probe.opened.notified().await;
     tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
-    let manifest = capture.await.unwrap().unwrap().manifest;
-    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
+    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
+    assert_eq!(diagnostic.unwrap().locator(), Some("capture.open.deadline"), "it names the step");
     tokio::time::advance(Duration::from_secs(30)).await;
     assert_eq!(probe.open_calls.load(Ordering::SeqCst), 1);
     assert_eq!(probe.created_sources.load(Ordering::SeqCst), 0);
@@ -329,7 +337,7 @@ async fn authentication_and_a_wider_later_request_never_extend_the_saved_absolut
     let window = CollectionAdmissionWindow::new(admitted_at, &saved_budget).unwrap();
     assert_eq!(window.finish_before(), admitted_at + SOURCE_ADMISSION_START_WINDOW + Duration::from_secs(2));
     let mut factory = factory(&request, Duration::from_secs(4), Close::QuietAfter(Duration::ZERO));
-    factory.window = window;
+    factory.start = Arc::new(ReadAdmission::granted(window));
     let probe = factory.probe.clone();
     let gate = Arc::new(SourceGate::default());
     let capture = start_prepared(gate.clone(), factory, request, files, CancellationToken::new());
@@ -338,8 +346,11 @@ async fn authentication_and_a_wider_later_request_never_extend_the_saved_absolut
     probe.observed.notified().await;
     assert!(probe.active_read.load(Ordering::SeqCst));
     tokio::time::advance(Duration::from_secs(3)).await;
-    let manifest = capture.await.unwrap().unwrap().manifest;
+    let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    let stopped = StoppedRead { limit: Some(TimeLimit::Capture), ..stopped_at_a_page() };
+    assert_eq!(manifest.stopped_read, Some(stopped));
+    assert_eq!(diagnostic.unwrap().stopped_read, manifest.stopped_read, "the event says what the receipt says");
     assert_eq!(*probe.close_started_at.lock().unwrap(), Some(window.finish_before()));
     assert!(probe.close_finished.load(Ordering::SeqCst));
     assert_eq!(probe.native_reads.load(Ordering::SeqCst), 1);
@@ -415,7 +426,10 @@ async fn unconfirmed_close_fences_following_native_work_after_the_bounded_shutdo
     let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     // What ended the read stays on record, not only that nobody confirmed the stop.
-    assert_eq!(diagnostic.unwrap().locator(), Some("capture.observe.cancelled"));
+    let diagnostic = diagnostic.unwrap();
+    assert_eq!(diagnostic.locator(), Some("capture.observe.cancelled"));
+    let stopped = StoppedRead { stop_confirmed: false, ..stopped_at_a_page() };
+    assert_eq!((&diagnostic.stopped_read, &manifest.stopped_read), (&Some(stopped.clone()), &Some(stopped)));
     assert_eq!(probe.close_calls.load(Ordering::SeqCst), 1);
     assert!(!probe.close_finished.load(Ordering::SeqCst));
     assert!(!probe.active_read.load(Ordering::SeqCst));

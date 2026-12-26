@@ -42,20 +42,35 @@ pub(super) fn resource_history_budget() -> CollectionBudget {
 
 const LIVE_ACTIVITY_ROWS: u32 = 10_000;
 const LIVE_ACTIVITY_PAGE_BYTES: u32 = 8 * 1024 * 1024;
-const LIVE_STATEMENT_TIMEOUT_MS: u32 = 10_000;
-const LIVE_ACTION_QUERIES: u32 = 9;
+/// Nobody waits longer than `OBSERVE_TIMEOUT` for a view, and then all of it is lost. So its own reads end before that,
+/// and a late answer about the SQL or the locks costs only itself.
+const LIVE_STATEMENT_TIMEOUT_MS: u32 = 7_000;
+const LIVE_LOCKS_TIMEOUT_MS: u32 = 2_000;
+/// One sets up the session, three check the server before and three after the sessions, and SQL that somebody is changing
+/// is asked for twice.
+const LIVE_ACTION_QUERIES: u32 = 10;
 
 pub(super) fn activity_options(qualify_actions: bool) -> ReadOptions {
     let mut budget = CollectionBudget {
         max_snapshot_rows: LIVE_ACTIVITY_ROWS,
         page_bytes: LIVE_ACTIVITY_PAGE_BYTES,
         statement_timeout_ms: LIVE_STATEMENT_TIMEOUT_MS,
+        total_timeout_ms: LIVE_STATEMENT_TIMEOUT_MS,
         ..CollectionBudget::default()
     };
     if qualify_actions {
         budget.max_queries = LIVE_ACTION_QUERIES;
     }
     ReadOptions { budget, identity: IdentityDetail::Endpoint }
+}
+
+/// For the names of the locks that the sessions of a view wait for.
+pub(super) fn live_locks_budget() -> CollectionBudget {
+    CollectionBudget {
+        statement_timeout_ms: LIVE_LOCKS_TIMEOUT_MS,
+        total_timeout_ms: LIVE_LOCKS_TIMEOUT_MS,
+        ..culprit_mssql_knowledge::scan::application_budget()
+    }
 }
 
 const ACTION_QUERIES: u32 = 8;
@@ -90,8 +105,21 @@ mod tests {
         plain.budget.validate().unwrap();
         qualified.budget.validate().unwrap();
         assert_eq!(plain.budget.max_queries, CollectionBudget::default().max_queries);
-        assert_eq!(qualified.budget, CollectionBudget { max_queries: 9, ..plain.budget });
-        assert_eq!(qualified.budget.statement_timeout_ms, 10_000);
+        assert_eq!(qualified.budget, CollectionBudget { max_queries: 10, ..plain.budget });
+    }
+
+    #[test]
+    fn a_view_ends_while_somebody_still_waits_for_it() {
+        let (sessions, locks) = (activity_options(true).budget, live_locks_budget());
+        locks.validate().unwrap();
+        for budget in [&sessions, &locks] {
+            assert_eq!(budget.statement_timeout_ms, budget.total_timeout_ms);
+        }
+        let asked = std::time::Duration::from_millis((sessions.total_timeout_ms + locks.total_timeout_ms).into());
+        assert!(
+            asked < culprit_model::limits::OBSERVE_TIMEOUT,
+            "some time is left for a stop, and for the new session"
+        );
     }
 
     #[test]

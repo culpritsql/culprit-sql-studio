@@ -1,10 +1,12 @@
 use super::*;
+#[cfg(test)]
+use culprit_model::error::PressureReading;
 use culprit_protocol::FleetHealthSchedule;
 #[cfg(test)]
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 #[cfg(test)]
 use culprit_protocol::{
-    OutboxLimits,
+    OutboxLimits, PoolRest, RestReason, WorkTimes,
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 
@@ -40,7 +42,7 @@ pub fn health() -> CollectorHealth {
 
 #[cfg(test)]
 pub(super) fn outage(sign_in: Option<&str>) -> ArchiveOutage {
-    ArchiveOutage { lasted: Duration::from_secs(90), collecting: true, sign_in: sign_in.map(str::to_owned) }
+    ArchiveOutage { lasted: Duration::from_secs(90), awaited: None, sign_in: sign_in.map(str::to_owned) }
 }
 #[cfg(test)]
 pub(super) fn status(debts: u32) -> culprit_protocol::OutboxStatus<()> {
@@ -57,9 +59,32 @@ pub(super) fn status(debts: u32) -> culprit_protocol::OutboxStatus<()> {
         unfinished: 0,
         connection_controls_pending: 0,
         charged_bytes: 0,
+        dropped_context: Default::default(),
+        failed_work: Vec::new(),
+        unread: Vec::new(),
         entries: vec![],
         next_cursor: None,
     }
+}
+
+#[test]
+fn each_connection_whose_saved_captures_had_to_go_for_room_has_a_line_until_none_is_missing() {
+    let health = health();
+    let lines = |dropped: &[(&str, u32)]| {
+        let mut status = status(0);
+        status.dropped_context = dropped.iter().map(|(connection, kinds)| ((*connection).to_owned(), *kinds)).collect();
+        health.outbox(&status).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        metrics.lines().filter(|line| line.contains("dropped_context")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines(&[("orders", 1), ("shop", 3)]),
+        [
+            "culprit_collector_outbox_dropped_context{connection=\"orders\"} 1",
+            "culprit_collector_outbox_dropped_context{connection=\"shop\"} 3"
+        ]
+    );
+    assert!(lines(&[]).is_empty());
 }
 
 #[test]
@@ -93,13 +118,24 @@ fn a_refused_diagnosis_names_its_database_and_the_reason() {
     let content = DiagnosisRefusal::Content { rule: Some("diagnostic.history.groups".into()) };
     health.refused_diagnosis("a \"quoted\"\none", &content, 1).unwrap();
     health.refused_diagnosis("a \"quoted\"\none", &content, 3).unwrap();
+    for (rule, samples) in [(Some("first.rs:7"), 2), (Some("second.rs:9"), 3), (None, 1)] {
+        let question = DiagnosisRefusal::Question { question: "a-question".into(), rule: rule.map(str::to_owned) };
+        health.refused_diagnosis("orders", &question, samples).unwrap();
+    }
+    for samples in 1..=1_000 {
+        let rule = Some("third.rs:4".into());
+        let incident = DiagnosisRefusal::Incident { incident: format!("incident-{samples}"), rule };
+        health.refused_diagnosis("orders", &incident, samples).unwrap();
+    }
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let lines = metrics.lines().filter(|line| line.contains("diagnosis_refused")).collect::<Vec<_>>();
     assert_eq!(
         lines,
         [
             r#"culprit_collector_diagnosis_refused_total{connection="a \"quoted\"\none",reason="diagnostic.history.groups"} 3"#,
+            r#"culprit_collector_diagnosis_refused_total{connection="orders",reason="a-question"} 6"#,
             r#"culprit_collector_diagnosis_refused_total{connection="orders",reason="clock-went-back"} 1"#,
+            r#"culprit_collector_diagnosis_refused_total{connection="orders",reason="incident-not-planned"} 1000"#,
         ]
     );
 }
@@ -174,7 +210,9 @@ pub(super) fn event(status: CollectionStatus) -> FleetCollectionEvent {
         work: FleetWork::Capture,
         status,
         native_coverage: None,
+        unavailable_sources: vec![],
         untracked_sessions: None,
+        resting_definitions: None,
         capture: None,
         error_code: None,
         diagnostic: None,
@@ -182,6 +220,7 @@ pub(super) fn event(status: CollectionStatus) -> FleetCollectionEvent {
         gap: None,
         refused_followup: None,
         followup_delay_ms: None,
+        times: Default::default(),
     }
 }
 
@@ -226,11 +265,14 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
             template.last_native_observation = Some(observed);
             template.native_coverage = Some(SourceState::NotApplicable);
             template.untracked_sessions = Some(MissingIdentity::Member);
+            // Longer than the longest list of rights that a read declares.
+            template.refused = Some(SourceRefusal::SwitchedOff { setting: "x".repeat(512) });
             template.stopped = Some(CollectionStop::CancellationUnconfirmed);
             template.attempts = u64::MAX;
             template.complete = u64::MAX;
             template.incomplete = u64::MAX;
-            state.busy.insert(template.group.clone(), CollectionStop::PressureUnavailable);
+            let since = observed + Duration::from_secs(1);
+            state.busy.insert(template.group.clone(), Busy { stopped: CollectionStop::PressureUnavailable, since });
             state.schedules.clear();
             for ordinal in 0..schedules {
                 let mut schedule = template.clone();
@@ -244,7 +286,7 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
     assert!(reply.metrics.len() < MAX_METRICS_BYTES);
     let metrics = String::from_utf8(reply.metrics).unwrap();
     assert_eq!(metrics.matches("culprit_collector_schedule_native_coverage{").count(), schedules);
-    assert_eq!(metrics.matches("culprit_collector_schedule_").count(), 13 * schedules);
+    assert_eq!(metrics.matches("culprit_collector_schedule_").count(), 14 * schedules);
 }
 
 #[tokio::test(start_paused = true)]
@@ -345,6 +387,54 @@ async fn a_missed_poll_a_source_that_refuses_a_busy_pool_and_a_hold_look_differe
     health.source_notice(&SourceNotice::Changed(super::readiness::tests::changed("busy"))).unwrap();
     let [.., busy, waits] = shown();
     assert_eq!((busy, waits), (is(true, "source-changed"), is(true, "invalid-page")));
+}
+
+/// A good activity poll says nothing about the load, and the load of one database says nothing about its neighbours.
+#[tokio::test(start_paused = true)]
+async fn a_load_that_was_too_high_is_shown_wherever_it_counts_until_a_refused_read_is_complete() {
+    const WEST: Inventory = Inventory(&[("refused", "west"), ("answers", "west"), ("waits", "west")]);
+    for (scope, reason) in [(MeasurementScope::Server, Some("pressure")), (MeasurementScope::Database, None)] {
+        let health = CollectorHealth::new(&WEST, "alpha").unwrap();
+        let (metric, value) = (Some("avg_cpu_percent".to_owned()), Some(90.0));
+        let load = PressureReading { scope, metric, value, limit: Some(70.0), sample_age_seconds: Some(12) };
+        let diagnostic = load.refusal().diagnostic().cloned();
+        let report = |database: &str, status| {
+            let (target, connection) = (database.into(), database.into());
+            let diagnostic = diagnostic.clone().filter(|_| status != CollectionStatus::Complete);
+            let next_allowed_seconds = Some(900);
+            let event = FleetCollectionEvent { target, connection, diagnostic, next_allowed_seconds, ..event(status) };
+            health.collection(&event).unwrap();
+        };
+        let shown = || {
+            let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+            ["refused", "answers", "waits"].map(|database| {
+                let start = format!("culprit_collector_schedule_stopped{{connection=\"{database}\"");
+                let line = metrics.lines().find(|line| line.starts_with(&start))?;
+                Some(line.rsplit('"').nth(1).unwrap().to_owned())
+            })
+        };
+        let is = |reasons: [Option<&str>; 3]| reasons.map(|reason| reason.map(str::to_owned));
+        for database in ["refused", "answers", "waits"] {
+            report(database, CollectionStatus::Complete);
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+        // Longer than any complete read of before has announced.
+        let before = Instant::now() + Duration::from_secs(840);
+        report("refused", CollectionStatus::Incomplete(CollectionStop::Pressure));
+        assert_eq!(shown(), is([Some("pressure"), reason, reason]), "{scope:?}");
+        let mut resting = 0;
+        health
+            .with(|state| resting = state.schedules.values().filter(|one| one.rests_until > Some(before)).count())
+            .unwrap();
+        assert_eq!(resting, if reason.is_some() { 3 } else { 1 }, "{scope:?}");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        report("answers", CollectionStatus::Complete);
+        report("refused", CollectionStatus::Incomplete(CollectionStop::PressureUnavailable));
+        let unavailable = reason.map(|_| "pressure-unavailable");
+        assert_eq!(shown(), is([Some("pressure-unavailable"), None, unavailable]), "{scope:?}");
+        report("refused", CollectionStatus::Complete);
+        assert_eq!(shown(), is([None, None, None]), "{scope:?}");
+    }
 }
 
 #[test]
@@ -590,6 +680,7 @@ pub(super) fn wait(group: &str, minutes: u64, answer: Option<ReadEnd>) -> GroupW
         connection: "private-connection-canary".into(),
         reason: WaitReason::MayStillRun { observation_id: group.into(), answer, unreadable: None },
         waited: Duration::from_secs(60 * minutes),
+        resumes: None,
         next: Some(Duration::from_secs(60)),
     }
 }
@@ -605,7 +696,8 @@ fn a_group_that_waits_is_shown_with_its_age_and_next_check_until_it_goes_on() {
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let (ready, lines) = health.readiness().unwrap();
     assert!(!ready && metrics.contains("culprit_collector_source_fenced 1\n"));
-    assert!(metrics.contains("culprit_collector_source_held_seconds{group=\"private-group-canary\"} 12"));
+    let held = "culprit_collector_source_held_seconds{group=\"private-group-canary\",ends=\"when-confirmed\"} 12";
+    assert!(metrics.contains(held) && !metrics.contains("culprit_collector_source_resumes_seconds"));
     assert!(metrics.contains("culprit_collector_source_next_check_seconds{group=\"private-group-canary\"} "));
     let [line] = &lines[..] else { panic!("one line for the group: {lines:?}") };
     assert!(
@@ -621,6 +713,65 @@ fn a_group_that_waits_is_shown_with_its_age_and_next_check_until_it_goes_on() {
     health.group_wait(&GroupWait { next: None, ..second }).unwrap();
     assert!(!health.ready().unwrap());
     health.group_wait(&GroupWait { next: None, ..first }).unwrap();
+    assert_eq!(health.readiness().unwrap(), (true, vec![]));
+}
+
+#[test]
+fn a_wait_that_ends_by_itself_says_when_and_needs_nobody() {
+    let inventory = Inventory(&[("first", "pool"), ("second", "server")]);
+    let health = CollectorHealth::new(&inventory, "alpha").unwrap();
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    let seen = || {
+        let (ready, lines) = health.readiness().unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let metric = |name: &str| {
+            let line = metrics.lines().find_map(|line| line.strip_prefix(&format!("culprit_collector_source_{name}")));
+            line.map(str::to_owned)
+        };
+        (ready, lines, metric("held_seconds"), metric("resumes_seconds"))
+    };
+    // Nobody could ever ask about this one, and it has waited for longer than an hour.
+    let timed = GroupWait {
+        resumes: Some(Duration::from_secs(300)),
+        ..wait("pool", 90, Some(ReadEnd::Unknown(EndUnknown::Unnamed)))
+    };
+    health.group_wait(&timed).unwrap();
+    let (ready, lines, held, resumes) = seen();
+    assert!(ready && lines.len() == 1 && lines[0].starts_with("group-held: "), "{lines:?}");
+    assert!(
+        lines[0].trim_end().ends_with(&timed.resumption().unwrap()) && !lines[0].contains("acknowledge"),
+        "{lines:?}"
+    );
+    assert!(timed.resumption().unwrap().contains("5 min"), "{:?}", timed.resumption());
+    assert!(held.unwrap().starts_with("{group=\"pool\",ends=\"by-itself\"} 540"));
+    assert!(["{group=\"pool\"} 300", "{group=\"pool\"} 299"].contains(&&*resumes.unwrap()));
+
+    // A second lost read of the same group has no such limit, so somebody has to confirm its end.
+    let reason = WaitReason::MayStillRun { observation_id: "second".into(), answer: None, unreadable: None };
+    let untimed = GroupWait { reason, resumes: None, ..timed.clone() };
+    health.group_wait(&untimed).unwrap();
+    let (_, _, held, resumes) = seen();
+    assert!(held.unwrap().starts_with("{group=\"pool\",ends=\"when-confirmed\"} ") && resumes.is_none());
+    health.group_wait(&GroupWait { next: None, ..untimed }).unwrap();
+    health.group_wait(&GroupWait { next: None, resumes: Some(Duration::ZERO), ..timed }).unwrap();
+    assert_eq!(health.readiness().unwrap(), (true, vec![]));
+
+    // Since then no read came back complete.
+    let paused = GroupWait {
+        reason: WaitReason::IncompleteReads,
+        resumes: Some(Duration::from_secs(600)),
+        next: Some(Duration::from_secs(600)),
+        ..wait("pool", 0, None)
+    };
+    health.group_wait(&paused).unwrap();
+    let (ready, lines, held, _) = seen();
+    assert!(
+        ready && lines[0].starts_with("group-held: ") && lines[0].trim_end().ends_with(&paused.reason()),
+        "{lines:?}"
+    );
+    assert!(held.unwrap().contains("by-itself"));
+    health.group_wait(&GroupWait { next: None, ..paused }).unwrap();
     assert_eq!(health.readiness().unwrap(), (true, vec![]));
 }
 
@@ -658,7 +809,7 @@ fn only_a_wait_that_needs_somebody_or_leaves_nothing_to_read_makes_the_collector
 
         // Without a readable record no command helps, so the line sends to the log, which names the file.
         let mut unreadable = wait("pool", 1, unknown(EndUnknown::Unrecorded));
-        let WaitReason::MayStillRun { unreadable: file, .. } = &mut unreadable.reason;
+        let WaitReason::MayStillRun { unreadable: file, .. } = &mut unreadable.reason else { unreachable!() };
         *file = Some("private-file-canary".into());
         health.group_wait(&unreadable).unwrap();
         let (is_ready, lines) = health.readiness().unwrap();
@@ -720,6 +871,26 @@ fn metadata_operations_cannot_refresh_or_replace_native_population_qualification
 }
 
 #[test]
+fn a_query_history_says_how_many_definitions_rest_until_none_does() {
+    let health = health();
+    let resting = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let line = metrics.lines().find(|line| line.starts_with("culprit_collector_schedule_resting_definitions{"));
+        line.map(str::to_owned)
+    };
+    let mut history = event(CollectionStatus::Complete);
+    health.collection(&history).unwrap();
+    assert_eq!(resting(), None, "other schedules have no such number");
+    for (count, said) in [(Some(4), 4), (None, 4), (Some(0), 0)] {
+        history.resting_definitions = count;
+        health.collection(&history).unwrap();
+        let line = resting().unwrap();
+        assert!(line.ends_with(&format!("}} {said}")), "{line}");
+        assert!(line.contains("connection=\"private-connection-canary\""), "{line}");
+    }
+}
+
+#[test]
 fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_not_read() {
     let health = health();
     let untracked = || {
@@ -730,7 +901,8 @@ fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_n
     let mut poll = event(CollectionStatus::Complete);
     health.collection(&poll).unwrap();
     assert_eq!(untracked(), None);
-    poll.untracked_sessions = Some(MissingIdentity::Epoch);
+    poll.untracked_sessions =
+        Some(culprit_protocol::UntrackedSessions { missing: MissingIdentity::Epoch, answer: None });
     health.collection(&poll).unwrap();
     let line = untracked().unwrap();
     assert!(line.ends_with(",missing=\"epoch\"} 1"), "{line}");
@@ -745,6 +917,61 @@ fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_n
     poll.untracked_sessions = None;
     health.collection(&poll).unwrap();
     assert_eq!(untracked(), None);
+}
+
+#[test]
+fn connections_of_which_nothing_is_read_have_a_count_of_their_own() {
+    let health = health();
+    let unusable = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(!metrics.contains("private-unusable-canary"));
+        metrics.lines().find(|line| line.starts_with("culprit_collector_unusable_connections")).unwrap().to_owned()
+    };
+    assert_eq!(unusable(), "culprit_collector_unusable_connections 0");
+    let notice = SourceNotice::Unusable { connection: "private-unusable-canary".into(), cause: "It is gone.".into() };
+    for _ in 0..2 {
+        health.source_notice(&notice).unwrap();
+        assert_eq!(unusable(), "culprit_collector_unusable_connections 1");
+    }
+}
+
+#[test]
+fn a_refused_read_is_a_monitoring_gap_that_is_told_once_until_the_server_answers() {
+    let health = health();
+    let gaps = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let count = metrics.lines().find_map(|line| line.strip_prefix("culprit_collector_monitoring_gaps "));
+        count.unwrap().to_owned()
+    };
+    let needs = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        metrics
+            .lines()
+            .filter(|line| line.starts_with("culprit_collector_schedule_refused{"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let on = |release: &str| {
+        let mut refused = event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+        let error = SourceRefusal::unapproved_release(release, &["MySQL 8.4"]).into_error();
+        refused.diagnostic = error.diagnostic().cloned();
+        refused
+    };
+    let timeout = event(CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    assert_eq!((health.collection(&timeout).unwrap(), gaps()), (None, "0".into()));
+    let gap = health.collection(&on("MySQL 8.0")).unwrap().unwrap();
+    assert_eq!((gap.reason, gap.recipe_id.as_deref()), (MonitoringGapReason::Refused, Some("private-schedule-canary")));
+    assert!(gap.cause.unwrap().contains("MySQL 8.0"));
+    for silent in [on("MySQL 8.0"), timeout] {
+        assert_eq!((health.collection(&silent).unwrap(), gaps()), (None, "1".into()));
+        let [refused] = needs().try_into().unwrap();
+        assert!(refused.ends_with(",reason=\"unapproved-release\",needs=\"MySQL 8.4\"} 1"), "{refused}");
+    }
+    let another = health.collection(&on("MySQL 9.0")).unwrap().unwrap();
+    assert!(another.cause.unwrap().contains("MySQL 9.0"));
+    assert_eq!((health.collection(&event(CollectionStatus::Complete)).unwrap(), gaps()), (None, "0".into()));
+    assert!(needs().is_empty());
+    assert!(health.collection(&on("MySQL 9.0")).unwrap().is_some());
 }
 
 #[test]
@@ -768,6 +995,90 @@ fn the_latest_delay_of_a_first_follow_up_is_shown_for_its_recipe_until_the_next_
     followup.target = "unknown".into();
     health.collection(&followup).unwrap();
     assert_eq!(delays().len(), 1);
+}
+
+#[test]
+fn the_time_of_all_work_is_added_up_by_its_parts() {
+    let health = health();
+    let reached = WorkTimes {
+        rested: Some(PoolRest { ms: 13_000, postponed_ms: 7, reason: RestReason::Cpu }),
+        waited_ms: 100,
+        analysis_ms: 20,
+        prepared_ms: 3,
+        started_ms: Some(4),
+        source_ms: Some(1_000),
+        stored_ms: Some(0),
+    };
+    let refused = WorkTimes { rested: None, started_ms: None, source_ms: None, stored_ms: None, ..reached };
+    for times in [reached, refused] {
+        health.collection(&FleetCollectionEvent { times, ..event(CollectionStatus::Complete) }).unwrap();
+    }
+    health
+        .collection(&FleetCollectionEvent {
+            target: "unknown".into(),
+            times: reached,
+            ..event(CollectionStatus::Complete)
+        })
+        .unwrap();
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    let lines = metrics.lines().filter_map(|line| line.strip_prefix("culprit_collector_work_milliseconds_total"));
+    let line = |(part, sum)| format!("{{connection=\"private-connection-canary\",part=\"{part}\"}} {sum}");
+    let parts = [
+        ("analysis", 40),
+        ("prepared", 6),
+        ("rested", 13_000),
+        ("source", 1_000),
+        ("started", 4),
+        ("stored", 0),
+        ("waited", 200),
+    ];
+    assert_eq!(lines.collect::<Vec<_>>(), parts.map(line));
+}
+
+#[test]
+fn work_that_ended_early_is_counted_by_its_reason() {
+    let health = health();
+    let stops = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let lines = metrics.lines().filter_map(|line| line.strip_prefix("culprit_collector_stopped_operations_total"));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    health.collection(&event(CollectionStatus::Complete)).unwrap();
+    assert!(stops().is_empty());
+    let late = event(CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
+    let mut followup = late.clone();
+    followup.schedule = "private-recipe-canary".into();
+    let mut unknown = late.clone();
+    unknown.target = "unknown".into();
+    for stopped in [late, followup, unknown, event(CollectionStatus::Incomplete(CollectionStop::TimedOut))] {
+        health.collection(&stopped).unwrap();
+    }
+    let line = |reason, count| format!("{{connection=\"private-connection-canary\",reason=\"{reason}\"}} {count}");
+    assert_eq!(stops(), [line("admission-expired", 2), line("timed-out", 1)]);
+}
+
+#[test]
+fn every_refused_follow_up_is_counted_also_when_the_log_has_nothing_new_to_say() {
+    use culprit_protocol::RefusedFollowup;
+    let health = health();
+    let mut refused = event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+    refused.schedule = "private-recipe-canary".into();
+    for (attempts, repeated) in [(1, false), (2, true), (3, true)] {
+        refused.refused_followup = Some(RefusedFollowup { rest_hours: 1, missing_right: None, repeated });
+        health.collection(&refused).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let mut lines = metrics.lines().filter(|line| line.starts_with("culprit_collector_followup_"));
+        let line = lines.next().unwrap();
+        assert!(line.starts_with("culprit_collector_followup_refused_total{"), "{line}");
+        assert!(
+            line.contains("schedule=\"private-recipe-canary\"") && line.ends_with(&format!(" {attempts}")),
+            "{line}"
+        );
+        assert_eq!(lines.next(), None, "no poll led to it, so it has no delay");
+        let stopped = "culprit_collector_stopped_operations_total{connection=\"private-connection-canary\",";
+        let stopped = format!("{stopped}reason=\"source-unavailable\"}} {attempts}\n");
+        assert!(metrics.contains(&stopped), "the docs say that both count it: {metrics}");
+    }
 }
 
 #[test]

@@ -105,6 +105,7 @@ fn report(request: &WarehouseWindowQuery, section: CollectedWindowSection) -> Wa
             }),
         },
         next: None,
+        answers: Default::default(),
         incidents: IncidentReadReport {
             database: request.resource.database.clone(),
             from: request.window.from.clone(),
@@ -112,6 +113,7 @@ fn report(request: &WarehouseWindowQuery, section: CollectedWindowSection) -> Wa
             recorded_before: request.as_of.clone(),
             discovery_complete: true,
             incidents: vec![],
+            interpretations: vec![],
             analyses: vec![],
             history,
             relationships: vec![],

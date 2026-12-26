@@ -11,6 +11,8 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+#[cfg(test)]
+mod native_tests;
 mod safety;
 pub use safety::{DeclaredRecipe, RecipeKind, SAFETY_POLICY_VERSION, declared_recipes};
 pub mod sources;
@@ -34,7 +36,7 @@ pub use execution::EstimatedPlan;
 use std::sync::Arc;
 pub type CaptureReader = reads::CaptureReader<client::Client>;
 pub use culprit_clickhouse_knowledge::reads::{
-    ActivityFocus, Capture, CaptureSelection, LiveProcessesRead, OperationalCapture,
+    ActivityFocus, Capture, CaptureSelection, DECLARED_READS, LiveProcessesRead, OperationalCapture,
 };
 
 pub fn component_version() -> ComponentVersion {
@@ -99,6 +101,17 @@ impl ClickHouseProvider {
         self.client.shutdown()
     }
 
+    pub fn journal_sessions(&self, journal: Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.client.journal_sessions(journal);
+    }
+
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        self.client.check_lost_read(sessions).await
+    }
+
     pub async fn probe(&self) -> Result<ServerInfo> {
         Ok(Identity::read(&self.client).await?.server())
     }
@@ -125,10 +138,10 @@ impl ClickHouseProvider {
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        execution::run(&self.client, sql, limit).await
+        execution::run(&self.client, sql, limit, limits::QUERY_TIMEOUT).await
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        execution::run(&self.client.with_timeout(limits::PREVIEW_TIMEOUT), sql, limit).await
+        execution::run(&self.client, sql, limit, limits::PREVIEW_TIMEOUT).await
     }
 }

@@ -25,6 +25,7 @@ fn policy() -> QueryHelperPolicy {
         analyzer: ComponentVersion::package("culprit-checks", "1", None),
         rules_version: "rules-2".into(),
         history_from: "2019-01-01T00:00:00Z".into(),
+        regression_checks: culprit_core::analysis::regression_checks(),
     }
 }
 #[tokio::test]

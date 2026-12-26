@@ -2,7 +2,11 @@
 use super::{
     AdmittedBackend, Checkpoint, FleetJournal, Job, NextBatch, Outcome, Policy, Stage, WorkResult, advance,
     definitions::{Pending, Queue},
-    give_up, metadata_result, parse_time, state_failed, work,
+    give_up, metadata_result, parse_time,
+    reconciliations::{Again, RETRY_DELAY},
+    state_failed,
+    turn::Turn,
+    work,
 };
 use crate::collector::fleet::storage::CaptureStorage;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -116,11 +120,19 @@ impl Interval {
         checkpoint: &mut Checkpoint,
     ) -> Result<WorkResult> {
         let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
+        if let Stage::Definitions(pending) = &scan.stage
+            && let Some((captured, again)) = pending.without_news()?
+        {
+            checkpoint.recent.record(&self.range, &self.interval, captured, self.cutoff, again)?;
+            let more = advance(checkpoint, job.lane, self.now)?;
+            journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
+            return Ok(metadata_result(job, FleetWork::SkipCommitted, more));
+        }
         // One that was set aside may have its counters in the archive already. What failed is its last capture.
         if matches!(scan.stage, Stage::Ready)
             && !checkpoint.failing.is_set_aside(&self.interval)
             && (parse_time(&self.interval.until)? < self.cutoff
-                || checkpoint.recent.is_settled(&self.range, self.discovered_at)?)
+                || checkpoint.recent.is_settled(&self.range, self.discovered_at, &checkpoint.slow)?)
         {
             match storage.captured(&self.range).await {
                 // The archive didn't answer, and the database wasn't asked. So its pool has nothing to rest for.
@@ -140,8 +152,9 @@ impl Interval {
             }
         }
         let request = self.request(job);
+        let reasons = checkpoint.slow.reasons();
         let (capture, missing) =
-            match backend.capture_history(job, request.clone(), storage.outbox, cancellation, journal).await {
+            match backend.capture_history(job, request.clone(), storage.outbox, cancellation, journal, reasons).await {
                 Ok(capture) => capture,
                 Err(error) => return work::capture_failure(job, error, None, backend),
             };
@@ -183,22 +196,32 @@ impl Interval {
             .as_ref()
             .and_then(|description| description.query_history())
             .ok_or_else(|| locate_error!(state_failed()))?;
+        // What rests is missing in this capture, and comes back later.
+        let waits_for_server = !missing.is_empty() && checkpoint.slow.server_rests(self.now);
+        if waits_for_server {
+            missing.clear();
+        }
+        let rest = checkpoint.slow.leave_out(&mut missing, self.now);
+        let alone = checkpoint.slow.put_last(&mut missing);
         let older = self.older.iter().map(|range| checkpoint.recent.knows(range)).collect::<Result<Vec<_>>>()?;
         let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
         let previous = match &scan.stage {
             Stage::Definitions(pending) => Some(pending.as_ref()),
             _ => None,
         };
-        let all_resolved = missing.is_empty();
-        let queue = match previous {
-            _ if all_resolved => None,
-            Some(pending) => pending.requeue(self.now, &mut missing),
-            None => {
-                let turn = super::turn::Turn::first(&self.interval, self.now, &missing)?;
-                Some(Queue { turn, alone: 0 })
-            }
+        let turn = match previous {
+            _ if missing.is_empty() => None,
+            Some(pending) => pending.following(self.now),
+            None => Some(Turn::first(&self.interval, self.now, &missing)?),
         };
-        let queue = queue.filter(|queue| queue.turn.within_deadline(self.now));
+        let rests_until = rest.map(|rest| self.now + rest);
+        let queue = turn.filter(|turn| turn.within_deadline(self.now)).map(|turn| Queue { turn, alone, rests_until });
+        let again = match rest {
+            _ if waits_for_server => Again::WhenTheServerAnswers,
+            _ if !missing.is_empty() => Again::In(RETRY_DELAY),
+            Some(rest) => Again::In(rest),
+            None => Again::Never,
+        };
         let unfinished = previous.is_some_and(|pending| !pending.complete());
         let next = queue.as_ref().map(|queue| queue.turn.next_batch());
         let owner = history.acquisition_owner.as_deref().filter(|_| history.uses_versioned_definitions());
@@ -208,7 +231,7 @@ impl Interval {
             // Discovery can precede this verified counter read by many batches.
             // Use the source clock at the start of the actual acquisition.
             let acquired_at = parse_time(&owner.observed_from)?;
-            checkpoint.recent.record(&self.range, &self.interval, acquired_at, self.cutoff, all_resolved)?;
+            checkpoint.recent.record(&self.range, &self.interval, acquired_at, self.cutoff, again)?;
         }
         // The counters and top queries of every interval in reach come before the rest of any. Otherwise a long rest
         // would keep an older interval waiting until nobody looks for it any more.
@@ -286,6 +309,8 @@ mod tests {
             (CollectionStop::Cancelled, Quiescent),
             (CollectionStop::Cancelled, NotStarted),
             (CollectionStop::TimedOut, NotStarted),
+            (CollectionStop::AdmissionExpired, NotStarted),
+            (CollectionStop::AdmissionExpired, Quiescent),
         ] {
             assert!(!tried(stop.error(), source_work), "{stop:?} {source_work:?}");
         }

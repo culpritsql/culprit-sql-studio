@@ -1,6 +1,6 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql::request_work::task_space::TaskRequestState;
 use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 
@@ -8,18 +8,14 @@ use super::*;
 use crate::capture_fixtures::worker_starvation::{worker_starvation_basis, worker_starvation_result};
 use culprit_core::telemetry::{ExportedRecord, SourceReadFocus};
 use culprit_model::{
-    ActivityScopeBasis,
-    coverage::StateSourceCoverage,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
-    error::ErrorCode,
-    error_detail::CollectionStop,
-    t,
+    ActivityScopeBasis, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::ErrorCode,
+    error_detail::CollectionStop, t,
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticLifecycle,
+    DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
-    derived_diagnosis::MAX_DERIVED_QUERIES,
+    derived_diagnosis::participants::MAX_PARTICIPANTS,
 };
 
 async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpisode) {
@@ -49,10 +45,11 @@ async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpiso
         let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!() };
         DiagnosticEpisode::start(
             original.source().diagnostic_scope().unwrap(),
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
+            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
-            }),
+                code: None,
+            })),
             culprit_model::UtcInstant::parse(&original.source().observation.activity().unwrap().at).unwrap(),
             reference,
         )
@@ -204,24 +201,21 @@ async fn worker_question_uses_canonical_originals_and_keeps_victim_blocker_paral
     let diagnosis = project(&[&history, &original, &result], vec![]).unwrap();
     let incident = &diagnosis.incidents[0];
     diagnosis.validate().unwrap();
-    assert!(!incident.affected_queries.is_empty());
-    assert!(incident.affected_queries.iter().all(|query| query.causal_role.is_none()));
-    assert!(incident.culprit_queries.iter().any(|query| matches!(&query.identity,
-        Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session{id,..})) if id=="63")));
-    let contributor=incident.culprit_queries.iter().find(|query|matches!(&query.identity,
-        Some(DerivedQueryIdentity::SharedActivity{actor,database:Some(database),..}) if actor.session.id=="63"&&database=="foreign-observed-db")).unwrap();
-    assert_eq!(contributor.causal_role.as_ref().unwrap().kind, DerivedCausalRoleKind::AssignedWorkerContributor);
-    assert!(!contributor.sql.is_available());
-    assert_eq!(
-        contributor.caller.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(),
-        Some("db-client-63")
-    );
-    assert!(incident.candidate_queries.iter().any(|query| query.sql.is_available()
-        && matches!(&query.identity,
-        Some(DerivedQueryIdentity::SharedActivity{actor,..}) if actor.session.id=="63")));
-    assert!(!incident.culprit_queries.iter().any(|query| matches!(&query.identity,
-        Some(DerivedQueryIdentity::SharedActivity{actor,..}) if matches!(actor.session.id.as_str(),"61"|"62"|"64"))));
-    assert!(incident.mechanism.as_ref().unwrap().contains(&t!(
+    assert_eq!(incident.only(Role::Affected).session_id().as_deref(), Some("61"));
+    // It has the lock that another request waits for, and workers of its own, in another database.
+    let contributor = incident.only(Role::Contributor);
+    assert_eq!(contributor.session_id().as_deref(), Some("63"));
+    assert!(contributor.is(Role::Holder) && contributor.is_supported() && !contributor.is_responsible());
+    assert!(contributor.sql().is_some());
+    assert!(contributor.sightings.iter().any(|seen| seen.database.as_deref() == Some("foreign-observed-db")));
+    assert_eq!(contributor.client.as_ref().unwrap().application.as_deref(), Some("db-client-63"));
+    for id in ["62", "64"] {
+        assert_eq!(incident.session(id).all_roles(), [Role::Context].into(), "{id}");
+    }
+    let [wait] = &incident.case.participants.edges[..] else { panic!("{:?}", incident.case.participants.edges) };
+    assert_eq!(wait.blocker_id(), Some(contributor.id()));
+    assert_eq!(wait.waiter, incident.session("62").id());
+    assert!(incident.claimed().contains(&t!(
         "view.worker_starvation.summary",
         tasks = "5",
         workers = "4",
@@ -255,7 +249,7 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
         })
         .expect("the immutable terminal revision survives canonical reopening");
     assert!(
-        active_checkpoint(retained_revision).episodes.is_empty(),
+        active_checkpoint(std::slice::from_ref(retained_revision)).episodes.is_empty(),
         "an answered shared capture-point is retired only from working state"
     );
     assert!(
@@ -272,15 +266,14 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
     assert_eq!(incident.entry.episode_id, retained_revision.episode.id);
     assert!(incident.entry.original.as_ref().is_some_and(|reference| reference.capture == *history.capture()));
     assert!(incident.database.is_none());
-    assert!(incident.affected_queries.is_empty());
-    assert!(incident.culprit_queries.is_empty());
+    assert!(incident.case.participants.is_empty());
     assert!(
         incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.unassigned", count = "1"))
     );
     assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.scheduler_unknown")));
 }
 #[tokio::test]
-async fn changed_actors_withhold_sql_callers_and_culprits_while_same_point_counts_and_unresolved_context_survive() {
+async fn changed_actors_withhold_who_had_workers_while_same_point_counts_and_unresolved_context_survive() {
     let (original, result, history) = answered(false, 870_021, |point| {
         for row in &mut point.requests {
             row.after_check.as_mut().unwrap().state = TaskRequestState::Changed;
@@ -289,11 +282,11 @@ async fn changed_actors_withhold_sql_callers_and_culprits_while_same_point_count
     .await;
     let diagnosis = project(&[&history, &original, &result], vec![]).unwrap();
     let incident = &diagnosis.incidents[0];
-    assert!(incident.candidate_queries.is_empty() && incident.culprit_queries.is_empty());
+    assert!(incident.others().is_empty());
     assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.request_unverified")));
     let without_context = project(&[&history, &original], vec![]).unwrap();
     assert!(
-        without_context.incidents[0].culprit_queries.is_empty(),
+        without_context.incidents[0].others().is_empty(),
         "a serialized answer cannot replace unavailable original bodies"
     );
 }
@@ -365,10 +358,7 @@ async fn query_detail_cap_is_explicit_while_the_full_bounded_worker_point_remain
     let diagnosis = project(&[&history, &original, &result], vec![]).unwrap();
     diagnosis.validate().unwrap();
     let incident = &diagnosis.incidents[0];
-    assert!(
-        incident.affected_queries.len() + incident.culprit_queries.len() + incident.candidate_queries.len()
-            <= MAX_DERIVED_QUERIES
-    );
+    assert!(incident.case.participants.entries.len() <= MAX_PARTICIPANTS);
     assert!(incident.entry.reasons.iter().any(|text| text.as_str()
         == t!(
             "view.worker_starvation.presentation_limited",
@@ -399,12 +389,8 @@ async fn a_parallel_tasks_foreign_blocker_cannot_be_rebound_to_the_request_coord
     .await;
     let diagnosis = project(&[&history, &original, &result], vec![]).unwrap();
     diagnosis.validate().unwrap();
-    assert!(!diagnosis.incidents[0].culprit_queries.iter().any(|query| {
-        query.causal_role.as_ref().is_some_and(|role| role.kind == DerivedCausalRoleKind::NativeBlockingOwner)
-    }));
-    assert!(diagnosis.incidents[0].culprit_queries.iter().any(|query| {
-        query.causal_role.as_ref().is_some_and(|role| role.kind == DerivedCausalRoleKind::AssignedWorkerContributor)
-    }));
+    assert!(diagnosis.incidents[0].with(Role::Holder).is_empty());
+    assert!(!diagnosis.incidents[0].with(Role::Contributor).is_empty());
 }
 
 #[tokio::test]
@@ -417,7 +403,7 @@ async fn unavailable_diagnostic_worker_preserves_starvation_episode_without_fals
                 code: Some(ErrorCode::Timeout),
                 stopped: Some(CollectionStop::TimedOut),
             },
-            "source",
+            "late",
         ),
         (true, DiagnosticAnalysisIssue::EvidenceUnavailable, "evidence"),
     ]
@@ -443,9 +429,9 @@ async fn unavailable_diagnostic_worker_preserves_starvation_episode_without_fals
             incident.entry.lifecycle,
             if shared { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active }
         );
-        assert_eq!(incident.affected_queries.len(), usize::from(!shared));
-        assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+        assert_eq!(incident.with(Role::Affected).len(), usize::from(!shared));
+        assert!(incident.others().is_empty());
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         assert!(
             incident
                 .entry
@@ -466,7 +452,7 @@ async fn unavailable_diagnostic_worker_preserves_starvation_episode_without_fals
 
 #[tokio::test]
 async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_recovery_hold_in_gold() {
-    // 1. Pure lock-waiting worker occupation: NativeBlockingOwner only, no AssignedWorkerContributor.
+    // 1. Pure lock-waiting worker occupation: whoever has the lock, and nobody with workers of their own.
     let (b_orig, b_res, b_hist) = answered(false, 870_200, |point| {
         point.tasks.retain(|t| matches!(t.session_id, Some(61 | 62)));
         let db = point.requests[0].observation.database.clone();
@@ -481,20 +467,11 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
     let b_gold = project(&[&b_hist, &b_orig, &b_res], vec![]).unwrap();
     b_gold.validate().unwrap();
     let b_inc = &b_gold.incidents[0];
-    assert!(
-        b_inc
-            .culprit_queries
-            .iter()
-            .all(|q| { q.causal_role.as_ref().is_some_and(|r| r.kind == DerivedCausalRoleKind::NativeBlockingOwner) })
-    );
-    assert!(!b_inc.culprit_queries.is_empty());
-    assert!(b_inc.mechanism.as_ref().unwrap().contains(&t!(
-        "view.worker_starvation.mechanism",
-        kind = "blocked",
-        count = "1"
-    )));
+    assert_eq!(b_inc.only(Role::Holder).session_id().as_deref(), Some("63"));
+    assert!(b_inc.with(Role::Contributor).is_empty());
+    assert!(b_inc.claimed().contains(&t!("view.worker_starvation.mechanism", kind = "blocked", count = "1")));
 
-    // 2. Pure parallel worker occupation: AssignedWorkerContributor only, task-vs-DOP disclaimer explicit.
+    // 2. Pure parallel worker occupation: only whoever has the workers, task-vs-DOP disclaimer explicit.
     let (p_orig, p_res, p_hist) = answered(false, 870_210, |point| {
         point.tasks.retain(|t| t.session_id != Some(62));
         point.requests.retain(|r| r.observation.key.session.id != "62");
@@ -508,18 +485,12 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
     let p_gold = project(&[&p_hist, &p_orig, &p_res], vec![]).unwrap();
     p_gold.validate().unwrap();
     let p_inc = &p_gold.incidents[0];
-    assert!(p_inc.culprit_queries.iter().all(|q| {
-        q.causal_role.as_ref().is_some_and(|r| r.kind == DerivedCausalRoleKind::AssignedWorkerContributor)
-    }));
-    assert!(!p_inc.culprit_queries.is_empty());
-    assert!(p_inc.mechanism.as_ref().unwrap().contains(&t!(
-        "view.worker_starvation.mechanism",
-        kind = "parallel",
-        count = "2"
-    )));
+    assert!(p_inc.with(Role::Holder).is_empty());
+    assert!(p_inc.only(Role::Contributor).is_supported());
+    assert!(p_inc.claimed().contains(&t!("view.worker_starvation.mechanism", kind = "parallel", count = "2")));
     assert!(p_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.units")));
 
-    // 3. Pure preemptive external wait occupation: AssignedWorkerContributor with "preemptive" mechanism.
+    // 3. Pure preemptive external wait occupation: whoever has the workers, with the "preemptive" mechanism.
     let (e_orig, e_res, e_hist) = answered(false, 870_220, |point| {
         point.tasks.retain(|t| t.session_id != Some(62));
         point.requests.retain(|r| r.observation.key.session.id != "62");
@@ -550,16 +521,10 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
     let e_gold = project(&[&e_hist, &e_orig, &e_res], vec![]).unwrap();
     e_gold.validate().unwrap();
     let e_inc = &e_gold.incidents[0];
-    assert!(e_inc.mechanism.as_ref().unwrap().contains(&t!(
-        "view.worker_starvation.mechanism",
-        kind = "preemptive",
-        count = "1"
-    )));
-    assert!(e_inc.culprit_queries.iter().any(|q| {
-        q.causal_role.as_ref().is_some_and(|r| r.kind == DerivedCausalRoleKind::AssignedWorkerContributor)
-    }));
+    assert!(e_inc.claimed().contains(&t!("view.worker_starvation.mechanism", kind = "preemptive", count = "1")));
+    assert!(!e_inc.with(Role::Contributor).is_empty());
 
-    // 4. Resolved lifecycle retains the answered worker starvation culprits, mechanism, and caller.
+    // 4. Resolved lifecycle retains who had the workers, with their client, and the mechanism.
     let raw_hist = p_hist.verified_original().unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {
         body: culprit_core::ObservationBody::DiagnosticRevision(active_rev),
@@ -584,6 +549,9 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: active_rev.episode.scope.target.clone(),
         input: active_rev.episode.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![active_rev.episode.clone()],
     };
     let resolved_rev = observe_diagnostic_activity(
@@ -606,6 +574,6 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
     res_gold.validate().unwrap();
     let [res_inc] = res_gold.incidents.as_slice() else { panic!() };
     assert_eq!(res_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(res_inc.culprit_queries, p_inc.culprit_queries);
-    assert_eq!(res_inc.mechanism, p_inc.mechanism);
+    assert_eq!(res_inc.with(Role::Contributor), p_inc.with(Role::Contributor));
+    assert_eq!(res_inc.claimed(), p_inc.claimed());
 }

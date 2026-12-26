@@ -1,15 +1,19 @@
+use std::collections::BTreeMap;
+
 use culprit_check_kit::{
     counter_period::CounterWindow,
     engine_policy::AnalysisPolicies,
+    index_findings::write_cost::IndexWriteCost,
     index_remedy::{IndexCatalog, IndexFix, IndexShape},
+    statement_handle::admitted_plans,
     test_support::{
         FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, plan_of, run, severity, step,
     },
 };
 use culprit_model::Counter;
 use culprit_model::{
-    DatabaseIdentity, Fix, MeasurementScope, NativeQueryIdentity, ResetMarker, ResolvedServer, Severity, SnapshotBase,
-    SqlIdent, WorkloadKind,
+    DatabaseIdentity, Fix, MeasurementScope, NativePlanIdentity, NativeQueryIdentity, ResetMarker, ResolvedServer,
+    Severity, SnapshotBase, SqlIdent, WorkloadKind,
     catalog::{IndexStat, MissingIndex},
     finding::{Finding, FixActionKind},
     format,
@@ -69,6 +73,10 @@ impl CompilationSample for Compiled {
     fn compilation(&self) -> Option<&MssqlQueryCompilation> {
         Some(&self.native)
     }
+
+    fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation> {
+        Some(&mut self.native)
+    }
 }
 
 /// A statement that asks to be recompiled at every run was compiled this often, for `average_ms` each.
@@ -125,7 +133,7 @@ fn database() -> DatabaseIdentity {
 }
 
 /// A catalog of at most one index that a filter on its columns can use, and none that duplicates another.
-struct OneIndex<'a>(&'a FixtureScan);
+pub(super) struct OneIndex<'a>(pub(super) &'a FixtureScan);
 
 impl<'a> IndexCatalog<'a> for OneIndex<'a> {
     fn base(&self) -> &'a SnapshotBase {
@@ -162,8 +170,21 @@ impl<'a> IndexCatalog<'a> for OneIndex<'a> {
         IndexFix { fix, widens: None, rebuilt_row: None }
     }
 
-    fn new_index_cost(&self, _: &str, _: &str) -> Option<String> {
-        None
+    fn remedy_costing(
+        &self,
+        shape: IndexShape<'_>,
+        linked: &[&QueryStat],
+        policies: &AnalysisPolicies,
+        _: Option<IndexWriteCost>,
+    ) -> IndexFix {
+        self.remedy(shape, linked, policies)
+    }
+
+    /// This catalog counted the writes of a table for one day only.
+    fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
+        let row = self.0.base().table(schema, table).filter(|row| row.inserts > Some(0.0))?;
+        let window = CounterWindow { days: Some(1.0), ..self.reading() };
+        IndexWriteCost::measure(schema, table, window, false, Some(row), std::iter::empty())
     }
 }
 
@@ -182,8 +203,9 @@ fn tuned(
     };
     findings_prepared(fixture, |fixture| {
         let queries = fixture.native_queries::<MssqlPlanFacts>();
-        let (catalog, origin) = (OneIndex(fixture), fixture.origin());
-        let inputs = OptimizerInputs::bind(catalog, origin, None, Some(&advice), &queries, fixture.plans());
+        let (catalog, origin) = (Box::new(OneIndex(fixture)), fixture.origin());
+        let plans = || admitted_plans(fixture.base(), &queries, fixture.plans());
+        let inputs = OptimizerInputs::bind(catalog, origin, None, Some(&advice), plans);
         run(fixture, &TuningCheck::bind(inputs.unwrap()))
     })
 }
@@ -304,7 +326,8 @@ fn requested_beside(fixture: ScanFixture, rows: f64, seeks: f64, percent: f64) -
         .admit();
     findings_prepared(&fixture, |fixture| {
         let queries = fixture.native_queries::<MssqlPlanFacts>();
-        let inputs = OptimizerInputs::bind(OneIndex(fixture), fixture.origin(), None, None, &queries, fixture.plans());
+        let plans = || admitted_plans(fixture.base(), &queries, fixture.plans());
+        let inputs = OptimizerInputs::bind(Box::new(OneIndex(fixture)), fixture.origin(), None, None, plans);
         let server = ResolvedServer::open(&fixture.base().fields().server, fixture.engine()).unwrap();
         run(fixture, &OptimizerIndexes::bind(inputs.unwrap(), server, fixture.policies()))
     })
@@ -329,6 +352,29 @@ fn replaced_plan(slower: f64, total_ms: f64) -> Vec<Finding> {
     findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base())))
 }
 
+/// For most of the day, the same statement ran with a faster plan. The scan is about an hour in which it ran this often
+/// with the plan that replaced it, for ten seconds each, and that took this part of the time.
+fn replaced_before(runs: f64, share: f64) -> Vec<Finding> {
+    let numbered = |plan: PlanVariant, number: &str| {
+        let query = NativeQueryIdentity { query_id: "42".into(), qualifiers: BTreeMap::new() };
+        let identity = NativePlanIdentity { plan_id: number.into(), query, qualifiers: BTreeMap::new() };
+        PlanVariant { native_identity: Some(identity), ..plan }
+    };
+    let fast = PlanVariant { last_seen: Some("2026-10-11T09:00:00Z".into()), ..variant("fast", 1_000.0, 1_000.0) };
+    let slow =
+        |runs| PlanVariant { first_seen: Some("2026-10-11T09:30:00Z".into()), ..variant("slow", runs, 10_000.0) };
+    let fixture = healthy()
+        .query("orders", "SELECT total FROM app.orders WHERE customer_id = @p0", |query| {
+            query.executions = runs;
+            query.total_time_ms = runs * 10_000.0;
+            query.plans = if runs > 0.0 { vec![numbered(slow(runs), "47")] } else { vec![] };
+        })
+        .workload(|workload| workload.total_time_ms = runs.max(100.0) * 10_000.0 / share)
+        .admit()
+        .with_plans_of_day("orders", vec![numbered(fast, "8"), numbered(slow(runs + 100.0), "47")]);
+    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base())))
+}
+
 fn setting_off(queries: bool) -> Vec<Finding> {
     let fixture = healthy().setting("LAST_QUERY_PLAN_STATS", "0");
     let fixture = if queries { fixture.query("orders", "SELECT 1", |_| {}) } else { fixture };
@@ -338,8 +384,8 @@ fn setting_off(queries: bool) -> Vec<Finding> {
 /// SQL Server's own cost threshold lets small queries run in parallel, where any may.
 fn parallel_from(cost: &str, maxdop: &str) -> Vec<Finding> {
     let fixture =
-        healthy().setting("cost threshold for parallelism", cost).setting("max degree of parallelism", maxdop).admit();
-    findings(&fixture, &MssqlConfigDiagnosis)
+        healthy().setting("cost threshold for parallelism", cost).setting("max degree of parallelism", maxdop);
+    findings(&fixture.setting("MAXDOP", "0").admit(), &MssqlConfigDiagnosis)
 }
 
 #[test]
@@ -393,6 +439,23 @@ fn query_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(replaced_plan(3.0, 200_000_000.0)), Some(High), "15% of the time");
 
     assert_eq!(severity(setting_off(false)), None, "without statements there is nothing to show");
+}
+
+#[test]
+fn the_plans_of_a_day_are_compared_and_a_share_is_one_of_the_hour() {
+    let found = replaced_before(100.0, 0.5);
+    let [finding] = found.as_slice() else { panic!("{found:?}") };
+    assert_eq!(finding.id, "plan-regression:orders");
+    let said = "run with plan 8 at 1.0 s on average until";
+    assert!(finding.summary.contains(said) && finding.summary.contains("(200 runs)"), "{}", finding.summary);
+    let change = finding.facts.plan_change.as_ref().unwrap();
+    assert_eq!((change.from.as_str(), change.to.as_str()), ("fast", "slow"));
+    let live = "Scan the primary replica now";
+    assert!(finding.fix.as_ref().unwrap().sql.is_none() && finding.caveats.iter().any(|said| said.contains(live)));
+    // It cost under 1% of this hour.
+    assert_eq!(severity(replaced_before(100.0, 0.011)), None);
+    assert!(severity(replaced_before(100.0, 0.012)).is_some());
+    assert_eq!(severity(replaced_before(0.0, 0.5)), None, "the slower plan didn't run in this hour");
 }
 
 #[test]

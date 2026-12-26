@@ -1,16 +1,17 @@
 //! Decide which native cleanup horizons a complete capture can attribute.
 //! A replayed row can confirm an existing pin. Only a complete roster can nominate it.
 use super::{
-    CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, every_distance_known,
-    oldest_retention_holders, read,
+    CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, RetentionSnapshot,
+    RetentionSourceCoverage, every_distance_known, oldest_retention_holders, read,
 };
 use culprit_model::{
-    ObservationBounds, StateSourceCoverage,
+    ObservationBounds, Result, StateSourceCoverage,
+    coverage::read_outcome,
     i18n::Message,
-    message,
+    locate_error, message,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
 };
-use culprit_protocol::{CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription};
+use culprit_protocol::{CollectionStop, CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -223,6 +224,44 @@ impl<'a> CleanupCapture<'a> {
             }
         }
         Some(selected)
+    }
+}
+
+/// A host's row, as the cleanup reads take it.
+pub trait RetentionRow {
+    fn retention_row(&self) -> Option<CleanupRow<'_>>;
+}
+
+impl RetentionSnapshot {
+    /// The holders of a saved capture, with what each of its reads could see. `None` without the row that says which
+    /// horizons the reads cover: the holders alone don't say which one is the oldest.
+    pub fn from_rows<'a>(
+        sources: &[StateSourceCoverage],
+        rows: impl IntoIterator<Item = Option<CleanupRow<'a>>>,
+        complete: bool,
+    ) -> Result<Option<Self>> {
+        let invalid = || locate_error!(CollectionStop::InvalidPage.error());
+        let mut coverage = None;
+        let mut holders = Vec::new();
+        for row in rows {
+            match row.ok_or_else(invalid)? {
+                CleanupRow::Coverage { coverage: observed, .. } if coverage.is_none() => coverage = Some(observed),
+                CleanupRow::Holder { holder, .. } => holders.push(holder.clone()),
+                CleanupRow::Coverage { .. } => return Err(invalid()),
+            }
+        }
+        let Some(coverage) = coverage.cloned() else { return Ok(None) };
+        let sources = coverage
+            .native_sources
+            .iter()
+            .map(|name| {
+                let read = sources.iter().find(|read| read.source == *name).ok_or_else(invalid)?;
+                let rows = holders.iter().filter(|holder| holder.source == *name).count();
+                Ok(RetentionSourceCoverage { source: name.clone(), state: read_outcome(read, rows, complete)?.state })
+            })
+            .collect::<Result<_>>()?;
+        let snapshot = Self { holders, sources, coverage };
+        snapshot.is_valid().then_some(snapshot).ok_or_else(invalid).map(Some)
     }
 }
 

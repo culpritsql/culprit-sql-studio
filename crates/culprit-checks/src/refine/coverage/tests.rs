@@ -4,10 +4,12 @@ use crate::refine::{RefinePolicy::Coverage as Rule, lifecycle};
 use culprit_model::{
     Fix, Severity,
     finding::{
-        CatalogObjectRef, Category, ElapsedTimeExplanation, Finding, FindingCause, FindingRole, QueryRef, SubjectKind,
+        CatalogObjectRef, Category, ElapsedTimeExplanation, Finding, FindingCause, FindingRole, FindingStatement,
+        QueryRef, SubjectKind,
     },
     plan::{NodeKind, PlanKind, PlanWarning},
     refinement::RefinementOutcome,
+    workload::family::RecordedWork,
 };
 
 fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
@@ -435,4 +437,50 @@ fn a_covered_finding_names_its_table_in_the_trace() {
     let id = &queries(&s)[0].id;
     let mut findings = vec![about("plan-regression", id, id), about("regression", id, id)];
     assert_eq!(refine(Rule(Policy::Regression), &s, &mut findings)[0].tables, [""; 0]);
+}
+
+#[test]
+fn a_statement_has_one_finding_about_how_much_of_the_recorded_work_it_did() {
+    let s = snapshot();
+    let id = &queries(&s)[0].id;
+    let recorded = |hash: &str| {
+        let work = RecordedWork { calls: 1.0, elapsed_ms: Some(1.0), ..RecordedWork::nothing() };
+        let fixture = culprit_check_kit::test_support::ScanFixture::healthy();
+        let fixture = fixture.recorded_statement(hash, &[("1", work)]).admit();
+        let ranked = fixture.base().fields().workload.as_ref().unwrap().contributors.as_ref().unwrap();
+        let statement = ranked.statements[0].clone();
+        Some(Box::new(FindingStatement {
+            statement,
+            shares: vec![],
+            over_day: vec![],
+            call_pattern: None,
+            omitted_plans: 0,
+        }))
+    };
+    let says = |check: &str, severity, hash: Option<&str>| {
+        let mut finding = about(check, id, id);
+        finding.severity = severity;
+        finding.facts.recorded_statement = hash.and_then(recorded);
+        finding
+    };
+    let left = |findings: Vec<Finding>| {
+        let mut findings = findings;
+        refine(Rule(Policy::Statement), &s, &mut findings);
+        findings.iter().map(|finding| finding.check.to_string()).collect::<Vec<_>>()
+    };
+    use Severity::{Low, Medium};
+    let all = |lock| {
+        vec![
+            says("work-share", Low, Some("0A")),
+            says("lock-time", lock, Some("0A")),
+            says("heavy-query", Medium, Some("0A")),
+        ]
+    };
+    assert_eq!(left(all(Low)), ["heavy-query"]);
+    assert_eq!(left(all(Medium)), ["heavy-query"], "the time comes before the locks");
+    assert_eq!(left(all(Severity::High)), ["lock-time"], "the most severe one stays");
+    assert_eq!(left(vec![says("work-share", Low, Some("0A")), says("lock-time", Low, Some("0A"))]), ["lock-time"]);
+    let others =
+        vec![says("work-share", Low, Some("0A")), says("lock-time", Low, Some("0B")), says("heavy-query", Low, None)];
+    assert_eq!(left(others).len(), 3, "another statement and one without a proof");
 }

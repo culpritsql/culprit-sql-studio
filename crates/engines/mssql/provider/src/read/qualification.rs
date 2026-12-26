@@ -11,13 +11,13 @@ use culprit_mssql_knowledge::resources::session_read::{
 use culprit_mssql_knowledge::row::require_primary;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{NativeSourceReadScope, SourceShutdown};
+use culprit_protocol::{LocalResourceReadScope, SourceShutdown};
 use std::sync::Mutex;
 
 /// Shared by both native connections, including their actual session-setup batches.
 pub(crate) struct Admission {
     budget: CollectionBudget,
-    deadline: Instant,
+    time: culprit_read::ReadTime,
     state: Mutex<Consumption>,
 }
 #[derive(Default)]
@@ -27,10 +27,10 @@ struct Consumption {
     stopped: Option<CollectionStop>,
 }
 impl Admission {
-    fn new(budget: CollectionBudget) -> Result<Self> {
+    fn new(budget: CollectionBudget, record: culprit_read::SessionRecord) -> Result<Self> {
         budget.validate()?;
         Ok(Self {
-            deadline: Instant::now() + Duration::from_millis(budget.total_timeout_ms.into()),
+            time: culprit_read::ReadTime::new(&budget, record),
             budget,
             state: Mutex::new(Consumption::default()),
         })
@@ -40,7 +40,7 @@ impl Admission {
         if let Some(stop) = state.stopped {
             return Err(stop);
         }
-        let stop = if Instant::now() >= self.deadline {
+        let stop = if self.time.remaining().is_zero() {
             Some(CollectionStop::TimedOut)
         } else if state.queries >= self.budget.max_queries {
             Some(CollectionStop::QueryLimit)
@@ -80,7 +80,7 @@ impl Admission {
         if let Some(stop) = state.stopped {
             return Err(stop.error());
         }
-        if Instant::now() >= self.deadline {
+        if self.time.remaining().is_zero() {
             return Err(CollectionStop::TimedOut.error());
         }
         Ok(())
@@ -184,7 +184,7 @@ impl ReadSession {
     fn qualification(pool: Arc<Pool>, admission: Arc<Admission>) -> Self {
         let mut owner = Self::new(pool, admission.budget.clone());
         owner.connection_work = Some(Default::default());
-        owner.deadline = admission.deadline;
+        owner.time = admission.time.clone();
         owner.session_setup = Some(SetupWork::new(admission.clone()));
         owner.admission = Some(admission);
         owner
@@ -198,7 +198,7 @@ impl QualificationSession for ReadSession {
             session: self.native_work.snapshot(),
             session_setup: match &self.session_setup {
                 Some(setup) => setup.metrics.snapshot()?,
-                None => empty_client_metrics(),
+                None => ClientReadMetrics::default(),
             },
         })
     }
@@ -260,7 +260,7 @@ pub(crate) struct QualificationRead<R: QualificationSession = ReadSession> {
 }
 impl QualificationRead {
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget, host: String, port: u16) -> Result<Self> {
-        let admission = Arc::new(Admission::new(budget)?);
+        let admission = Arc::new(Admission::new(budget, pool.sessions.clone())?);
         let source = ReadSession::qualification(pool.clone(), admission.clone());
         let observer = ReadSession::qualification(pool, admission.clone());
         Ok(Self::with_sessions(source, observer, admission, host, port))
@@ -306,7 +306,7 @@ impl<R: QualificationSession> QualificationRead<R> {
             return Err(invalid_data());
         }
         require_primary(prepared.context.database_writable)?;
-        NativeSourceReadScope::from_context(&prepared.context)?;
+        LocalResourceReadScope::from_context(&prepared.context)?;
         source.confirmed_phase()?;
         observed_session::observer_scope(&mut self.observer, &prepared.context, &self.host, self.port).await?;
         let before =
@@ -371,9 +371,6 @@ impl<R: QualificationSession> QualificationRead<R> {
         self.boundary(&after, self.queries())
     }
 }
-fn empty_client_metrics() -> ClientReadMetrics {
-    ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
-}
 #[async_trait::async_trait]
 impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
     fn observe_session_work(&mut self, observation: session_work::Observation) {
@@ -381,6 +378,12 @@ impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
             && let Some(owner) = &mut self.owner
         {
             owner.observe_session_work(observation);
+        }
+    }
+
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+        if let Some(owner) = &mut self.owner {
+            owner.passed_loads(loads);
         }
     }
 
@@ -435,7 +438,7 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
         let mut metrics = if self.preparation.is_some() {
             self.owner.as_ref()?.source_metrics()?
         } else {
-            crate::SourceReadMetrics::unqualified(empty_client_metrics(), None)
+            crate::SourceReadMetrics::unqualified(ClientReadMetrics::default(), None)
         };
         let work = metrics.session.get_or_insert(MssqlSessionReadWork {
             qualification_work: None,
@@ -452,6 +455,9 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
             observer: self.observer.accounting().and_then(Phase::admit)?,
         }));
         Some(metrics)
+    }
+    fn session_end(&self) -> crate::read::SessionEnd {
+        self.owner.as_ref().map(NativeRead::session_end).unwrap_or_default()
     }
     async fn finish_measurement(&mut self) -> ReadResult<()> {
         if self.stage != Stage::Measuring {

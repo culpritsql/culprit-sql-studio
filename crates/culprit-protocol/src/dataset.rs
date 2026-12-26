@@ -118,6 +118,11 @@ impl<D> DatasetFields<D> {
             Self::Native(native) => DatasetFields::Native(project(native)?),
         })
     }
+
+    /// Place an engine's own dataset in its host's union, where every one of them has a place.
+    pub fn map_native<N>(self, place: impl FnOnce(D) -> N) -> DatasetFields<N> {
+        self.try_map_native(|native| Some(place(native))).expect("this projection always answers")
+    }
 }
 
 impl<D> DatasetFields<DeclaredDataset<D>> {

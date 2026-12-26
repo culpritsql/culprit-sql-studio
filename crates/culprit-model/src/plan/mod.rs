@@ -41,7 +41,7 @@ pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockProcess,
     DeadlockReport, DeadlockResource, LockHolder,
 };
-pub use definition::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest};
+pub use definition::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest, shown_text};
 pub use export::*;
 pub use expressions::{ConversionCall, ConversionUse, PlanExpressions};
 pub use facts as plan_facts;

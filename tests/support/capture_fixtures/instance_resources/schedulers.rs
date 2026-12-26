@@ -29,17 +29,22 @@ pub fn instance_resource_scheduler_evidence(case: SchedulerCase) -> (CollectionD
     for id in 0..count {
         let sample = scheduler(id, case);
         rows.push(TelemetryRecord::Operational(
-            culprit_core::Observation::from_counters(culprit_core::source_id::SCHEDULERS, sample).unwrap(),
+            culprit_core::Observation::from_counters(culprit_mssql::read_sources::resources::SCHEDULERS.id, sample)
+                .unwrap(),
         ));
     }
     let header = source.observation.snapshot().unwrap();
     let mut header = header.clone();
     header.records = rows.len() as u32;
     header.sources.push(if case == SchedulerCase::Denied {
-        StateSourceCoverage::unavailable(culprit_core::source_id::SCHEDULERS.into(), ErrorCode::PermissionDenied, None)
+        StateSourceCoverage::unavailable(
+            culprit_mssql::read_sources::resources::SCHEDULERS.id.into(),
+            ErrorCode::PermissionDenied,
+            None,
+        )
     } else {
         StateSourceCoverage::observed(
-            culprit_core::source_id::SCHEDULERS.into(),
+            culprit_mssql::read_sources::resources::SCHEDULERS.id.into(),
             count,
             !matches!(case, SchedulerCase::NativePartial | SchedulerCase::UnqualifiedOwner),
         )

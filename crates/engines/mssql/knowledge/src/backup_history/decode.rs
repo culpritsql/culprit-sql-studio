@@ -1,8 +1,5 @@
 use super::*;
-use crate::row::{
-    NativeRow, boolean, database_writable, integer, invalid_data, optional_boolean, optional_integer,
-    optional_signed_integer, optional_text, text,
-};
+use crate::row::{NativeRow, boolean, database_writable, invalid_data, optional_boolean, optional_text, text};
 use culprit_model::{DatabaseIdentity, time::canonical_time};
 
 impl BackupRow {
@@ -13,7 +10,7 @@ impl BackupRow {
         writable: bool,
         verified_azure_identity: Option<AzureDatabaseAuthority>,
     ) -> Result<Self> {
-        let database_id = crate::row::narrow::<u32>(integer(row, "selected_database_id")?)?;
+        let database_id = crate::row::code::<u32>(row, "selected_database_id")?;
         let database_name = text(row, "selected_database_name")?;
         if database.engine != ID
             || database_id != scope.database_id
@@ -81,7 +78,7 @@ fn decode_azure(row: &NativeRow) -> Result<MssqlBackupRecord> {
 
 fn decode_msdb(row: &NativeRow) -> Result<MssqlBackupRecord> {
     Ok(MssqlBackupRecord::Msdb(Box::new(MssqlMsdbBackup {
-        backup_set_id: crate::row::narrow(integer(row, "backup_set_id")?)?,
+        backup_set_id: crate::row::code(row, "backup_set_id")?,
         backup_set_uuid: uuid(row, "backup_set_uuid")?,
         database_guid: uuid(row, "database_guid")?,
         database_name: text(row, "database_name")?,
@@ -90,9 +87,7 @@ fn decode_msdb(row: &NativeRow) -> Result<MssqlBackupRecord> {
         last_recovery_fork_guid: optional_uuid(row, "last_recovery_fork_guid")?,
         started_without_offset: local_time(row, "started_without_offset")?,
         finished_without_offset: local_time(row, "finished_without_offset")?,
-        time_zone_quarter_hours: optional_signed_integer(row, "time_zone")?
-            .map(crate::row::narrow::<i16>)
-            .transpose()?,
+        time_zone_quarter_hours: crate::row::optional_code::<i16>(row, "time_zone")?,
         backup_type: optional_text(row, "backup_type")?.map(|value| backup_type(&value)).transpose()?,
         size_bytes: optional_text(row, "size_bytes")?,
         compressed_size_bytes: optional_text(row, "compressed_size_bytes")?,
@@ -100,14 +95,10 @@ fn decode_msdb(row: &NativeRow) -> Result<MssqlBackupRecord> {
         server_name: optional_text(row, "server_name")?,
         machine_name: optional_text(row, "machine_name")?,
         software: MssqlBackupSoftware {
-            vendor_id: optional_signed_integer(row, "software_vendor_id")?
-                .map(crate::row::narrow::<i32>)
-                .transpose()?,
-            major: optional_integer(row, "software_major_version")?.map(crate::row::narrow::<u8>).transpose()?,
-            minor: optional_integer(row, "software_minor_version")?.map(crate::row::narrow::<u8>).transpose()?,
-            build: optional_signed_integer(row, "software_build_version")?
-                .map(crate::row::narrow::<i16>)
-                .transpose()?,
+            vendor_id: crate::row::optional_code::<i32>(row, "software_vendor_id")?,
+            major: crate::row::optional_code::<u8>(row, "software_major_version")?,
+            minor: crate::row::optional_code::<u8>(row, "software_minor_version")?,
+            build: crate::row::optional_code::<i16>(row, "software_build_version")?,
         },
         lsns: MssqlBackupLsns {
             first: optional_text(row, "first_lsn")?,

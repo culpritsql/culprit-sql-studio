@@ -2,9 +2,15 @@
   "_meta": {
     "source_hashes": {
       "provider.postgres.change.indexes_unread": "58c2d38f4c76bf53d9f9067359013b054831b6dbcc91e772965a1262cd9ea7ac",
+      "provider.postgres.sessions.actions_need_connection": "d998621b3e76fed25d1c8d5c447de1d0362bd2bd7ba85966324def822b87ac1b",
+      "provider.postgres.sessions.blockers_missing": "ad6f55df82aeec480010cc1970de7d05c40b796adfb19e187bdd0147f8a9294d",
+      "provider.postgres.sessions.waits_not_followed": "dfdc19b89a6b1c9288f63d1ba96fbf55e3346860dab38be69835f5994c2ec24f",
       "provider.postgres.source.query_families": "985333287c3c025c47b2994261c83582431a0e715d3d86da1595b18aa2c06b85"
     }
   },
   "provider.postgres.change.indexes_unread": "Não foi possível ler quando os índices foram criados ou reconstruídos",
+  "provider.postgres.sessions.actions_need_connection": "O Culprit perdeu a conexão que leu estas sessões, por isso não pode confirmar que ainda são as mesmas e não oferece cancelá-las nem encerrá-las. Atualize a visualização para tentar novamente.",
+  "provider.postgres.sessions.blockers_missing": "Uma sessão espera por mais sessões do que esta visualização pode mostrar. Ela cita {limit} delas.",
+  "provider.postgres.sessions.waits_not_followed": "Foi consultado por quem esperam {asked} das {waiting} sessões em espera. A espera mais longa de cada bloqueio veio primeiro, e as demais costumam estar atrás dela.",
   "provider.postgres.source.query_families": "famílias de consultas"
 }

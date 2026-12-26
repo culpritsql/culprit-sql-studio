@@ -1,14 +1,14 @@
 use super::{
     CaptureIdentity, CollectionBudget, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
-    MssqlPrerequisite, Original, RecipeAdmission, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TelemetryRecord, description, digest, original,
-    recipe, result_capture,
+    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticSignal,
+    ExportedRecord, MssqlPrerequisite, Original, RecipeAdmission, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TelemetryRecord, description,
+    digest, original, recipe, result_capture,
 };
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{DiagnosticActivityRow, observe_diagnostic_activity};
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::ActivityWaitClass;
@@ -35,10 +35,11 @@ pub(super) fn original_log_wait() -> Original {
     let TelemetryRecord::Activity(actor) = &value.row.record else { panic!() };
     value.episode = DiagnosticEpisode::start(
         value.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),
-        }),
+            code: None,
+        })),
         culprit_model::UtcInstant::parse(&value.source.observation.activity().unwrap().at).unwrap(),
         reference,
     )
@@ -171,15 +172,16 @@ fn log_followup_cannot_borrow_a_current_row_epoch_updateability_or_compiler_cost
 }
 
 #[test]
-fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_question() {
+fn actual_wait_survives_resolution_and_completion_retires_only_its_own_question() {
     let value = original_log_wait();
+    let about_the_components = DiagnosticFocus::SourceRead { focus: Box::new(value.focus.clone()) };
     let mut enrolled = value.episode.enroll_source_read(value.focus.clone()).unwrap();
     enrolled.lifecycle = DiagnosticLifecycle::Resolved;
     enrolled.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
         capture: crate::test_support::captures::empty_inventory_after(&value.episode.first),
     });
     assert!(enrolled.is_valid());
-    assert!(enrolled.has_owed_question(), "recovery does not erase the original incident");
+    assert!(enrolled.needs_question(&about_the_components), "recovery does not erase the original incident");
     let collecting = enrolled.transition_source_read(&value.focus, SourceReadStageState::Collecting).unwrap();
     let mut source = description(&value, "2020-01-01T12:00:03Z");
     let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(_)), scope, .. } =
@@ -205,11 +207,9 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
     )
     .unwrap();
     assert!(intent.matches_result_source(&source));
-    let answered = collecting.complete_source_read(&intent, &source, &capture).unwrap();
-    let from_originals = collecting
+    let answered = collecting
         .complete_source_read_from_originals(&intent, &value.source, &value.row, &source, &capture, &[])
         .unwrap();
-    assert_eq!(from_originals, answered);
     assert!(
         collecting
             .complete_source_read_from_originals(
@@ -222,11 +222,43 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
             )
             .is_err()
     );
-    assert!(answered.complete_source_read(&intent, &source, &capture).is_err());
+    assert!(
+        answered
+            .complete_source_read_from_originals(&intent, &value.source, &value.row, &source, &capture, &[])
+            .is_err()
+    );
     assert_eq!(answered.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(answered.first, enrolled.first);
     assert_eq!(answered.source_read_captures().collect::<Vec<_>>(), vec![&capture]);
-    assert!(!answered.has_owed_question());
+    assert!(!answered.needs_question(&about_the_components));
+    assert!(answered.owes_primary_analysis(), "nobody has asked yet who wrote the log");
+}
+
+/// The server would refuse it again, and its incident doesn't stay open for that. A broken rule says nothing about the
+/// server.
+#[test]
+fn only_a_question_that_is_tried_again_may_start_after_its_incident() {
+    let value = original_log_wait();
+    let refusal = culprit_model::error::SourceRefusal::missing_right(&[]);
+    for (issue, may_start) in [
+        (DiagnosticAnalysisIssue::NotPlanned { rule: Some("fixture".into()) }, true),
+        (DiagnosticAnalysisIssue::Refused { refusal }, false),
+    ] {
+        let enrolled = value.episode.enroll_source_read(value.focus.clone()).unwrap();
+        let asked = enrolled.transition_source_read(&value.focus, SourceReadStageState::Collecting).unwrap();
+        let active = asked.transition_source_read(&value.focus, SourceReadStageState::Refused { issue }).unwrap();
+        assert!(active.transition_source_read(&value.focus, SourceReadStageState::Collecting).is_ok());
+        let mut resolved = active;
+        resolved.lifecycle = DiagnosticLifecycle::Resolved;
+        resolved.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+            capture: crate::test_support::captures::empty_inventory_after(&value.episode.first),
+        });
+        assert!(resolved.is_valid());
+        let asked_again = DiagnosticFocus::SourceRead { focus: Box::new(value.focus.clone()) };
+        assert_eq!(resolved.needs_question(&asked_again), may_start);
+        let started = resolved.transition_source_read(&value.focus, SourceReadStageState::Collecting);
+        assert_eq!(started.is_ok(), may_start);
+    }
 }
 
 #[test]
@@ -236,8 +268,11 @@ fn only_source_classified_request_waits_create_log_incidents_not_matching_displa
         let value = original_log_wait();
         let mut row = value.row;
         let TelemetryRecord::Activity(actor) = &mut row.record else { panic!() };
+        let wait = actor.wait.as_mut().unwrap();
+        // One session alone is worth an incident from a second on.
+        wait.elapsed_ms = Some(culprit_model::Counter::new(1_000));
         if !classified {
-            actor.wait.as_mut().unwrap().class = None;
+            wait.class = None;
         }
         let exported = ExportedRecord::new_in(
             &value.source,
@@ -265,7 +300,7 @@ fn only_source_classified_request_waits_create_log_incidents_not_matching_displa
                 .iter()
                 .filter(|episode| matches!(
                     episode.signal,
-                    DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. })
+                    DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }))
                 ))
                 .count(),
             usize::from(classified)

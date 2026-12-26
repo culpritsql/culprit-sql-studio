@@ -33,6 +33,7 @@ pub const NAMES: &[&str] = &[
     "connection",
     "data_type",
     "destination",
+    "disk",
     "engine",
     "equality",
     "event",
@@ -429,10 +430,33 @@ mod tests {
         }
     }
 
+    struct OnlyId;
+
+    impl crate::dialect::OwnSyntax for OnlyId {
+        fn declares_parameters(&self, text: &str) -> bool {
+            text == "@id int"
+        }
+
+        fn procedure_call<'a>(
+            &self,
+            _tokens: &mut dyn Iterator<Item = crate::dialect::SyntaxToken<'a>>,
+            _first_in_batch: bool,
+        ) -> Option<crate::dialect::ReadSyntax> {
+            None
+        }
+
+        fn clause<'a>(
+            &self,
+            _tokens: &mut dyn Iterator<Item = crate::dialect::SyntaxToken<'a>>,
+        ) -> Option<crate::dialect::ReadSyntax> {
+            None
+        }
+    }
+
     #[test]
     fn declared_parameters_are_shown_whole_or_not_at_all() {
         let mut grammar = test_grammar();
-        grammar.declares_parameters = Some(|text| text == "@id int");
+        grammar.own_syntax = Some(&OnlyId);
         for role in PARAMETERS {
             for declared in ["@id int", "`@id int`"] {
                 assert_eq!(shown_argument(role, declared, &TEST_GRAMMAR), None, "this engine declares none");

@@ -12,7 +12,7 @@ use crate::{EngineId, Platform};
 use crate::{
     CleanupEvidence, Connect, ConstraintValidation, CounterResetBasis, EvidencePresentation, IndexWriteAccounting,
     LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor, QueryFamilyGrouping, ReadUnit,
-    Refusal, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatementMetrics,
+    Refusal, ReplicaLagKind, RunEnd, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatementMetrics,
     StatisticsFreshness, StorageFileGrouping, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
     WriteRows,
 };
@@ -53,6 +53,10 @@ pub fn no_driver_match(_: &str) -> bool {
     false
 }
 
+pub fn no_provider_match(_: Option<&str>) -> bool {
+    false
+}
+
 pub fn no_public_progress_text(_: &str) -> bool {
     false
 }
@@ -66,28 +70,19 @@ pub struct ConnectionDisplay {
     pub external_history_hint: Option<&'static str>,
     /// Standard `scheme://authority/db?query` prefixes recognized for this engine (lowercase, ending in `:`).
     pub url_schemes: &'static [&'static str],
-    /// Semicolon-delimited JDBC URL prefixes (`jdbc:sqlserver:` followed by `//host:port;k=v;...`).
-    pub semicolon_jdbc_schemes: &'static [&'static str],
-    /// jTDS JDBC URL prefixes (`jdbc:jtds:sqlserver://`).
-    pub jtds_jdbc_schemes: &'static [&'static str],
-    /// Whether this engine owns libpq key/value connection property syntax (`host=... dbname=...`).
-    pub supports_libpq_properties: bool,
-    /// Whether this engine owns ADO.NET / ODBC semicolon property syntax (`Server=...;Database=...`).
-    pub supports_ado_server_properties: bool,
-    /// Whether an ADO `Host=...` property reclassifies a semicolon property string to this engine.
-    pub ado_host_keyword_selects_engine: bool,
+    /// The other ways in which this engine's drivers write an address. Two engines never read the same text.
+    pub address_formats: &'static [crate::server_address::AddressFormat],
     /// Wire-compatible engine tags whose URLs or driver hints this engine upgrades when selected (e.g. Yugabyte over `"postgres"`).
     pub compatible_wire_engines: &'static [&'static str],
     /// Cloud hostname suffixes that identify this engine when no URL scheme or port was given.
     pub inferred_host_suffixes: &'static [&'static str],
     /// Hostname substrings that identify this engine when no URL scheme or cloud suffix matched.
     pub inferred_host_tokens: &'static [&'static str],
-    /// Whether passwordless connections to `inferred_host_suffixes` default TLS on and promote `password` to `entra`.
-    pub passwordless_cloud_host_promotes_to_entra: bool,
-    /// Whether this engine is the default provider for ADS entries without `providerName` and VS Code `mssql.connections`.
-    pub ads_default_provider: bool,
-    /// Uppercase `providerName` tokens recognized in Azure Data Studio / VS Code connection profiles.
-    pub ads_providers: &'static [&'static str],
+    /// How a connection to `inferred_host_suffixes` signs in if it names neither a user nor a password.
+    pub cloud_sign_in: Option<crate::AuthKind>,
+    /// Whether this engine's extension saved a connection of Azure Data Studio or VS Code. `None` is a connection
+    /// without a `providerName`.
+    pub ads_matches_provider: fn(Option<&str>) -> bool,
     /// Whether a DBeaver `provider` + `driver` lowercase string identifies this engine.
     pub dbeaver_matches_driver: fn(&str) -> bool,
     /// Whether a DataGrip `driver-ref` lowercase string identifies this engine.
@@ -103,17 +98,12 @@ impl ConnectionDisplay {
         saved_product: None,
         external_history_hint: None,
         url_schemes: &[],
-        semicolon_jdbc_schemes: &[],
-        jtds_jdbc_schemes: &[],
-        supports_libpq_properties: false,
-        supports_ado_server_properties: false,
-        ado_host_keyword_selects_engine: false,
+        address_formats: &[],
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &[],
-        passwordless_cloud_host_promotes_to_entra: false,
-        ads_default_provider: false,
-        ads_providers: &[],
+        cloud_sign_in: None,
+        ads_matches_provider: no_provider_match,
         dbeaver_matches_driver: no_driver_match,
         datagrip_matches_driver: no_driver_match,
         parse_server_endpoint: None,
@@ -148,6 +138,17 @@ pub struct FlexibleServerDiscovery {
     pub entra: FlexibleEntraSource,
     pub hidden_databases: &'static [&'static str],
     pub skip_default: bool,
+    pub io_metric: FlexibleIoMetric,
+}
+
+/// What Azure Monitor measures for the disk of a flexible server. It isn't the same for every engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlexibleIoMetric {
+    /// `disk_iops_consumed_percentage`
+    OperationsUsed,
+    /// `io_consumption_percent`
+    ConsumptionUsed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -269,16 +270,17 @@ pub struct PlanProfile {
     pub native_plan_extension: Option<&'static str>,
     pub native_plan_save_label: &'static str,
     pub native_plan_save_hint: &'static str,
-    pub at_prefixed_compiled_parameters: bool,
+    /// Reads the parameters that a captured statement carries in this engine's own notation. `None` if its statements
+    /// carry none.
+    pub captured_parameters: Option<crate::sql::ReadStatementParameters>,
     pub primary_key_size_note: Option<&'static str>,
     pub distributed_query_workers: bool,
     pub plans_may_be_generic: bool,
     pub plan_omits_filter_predicates: bool,
     pub supports_plan_trigger_timings: bool,
-    pub deadlock_key_lookup_uses_rcsi: bool,
+    pub deadlock_key_lookup_avoided_by_row_versions: bool,
     pub deadlock_write_lock_hint_sql: &'static str,
     pub has_uncosted_plan_sort_and_temp_steps: bool,
-    pub supports_memory_grant_feedback: bool,
     pub nested_loop_conditions_support_cross_join_inference: bool,
     pub preserve_subplan_references: bool,
     /// Native parameter syntax with owner-specific qualifier and size rules.
@@ -658,12 +660,16 @@ pub struct ReportingProfile {
     pub connection_slot_uses_processes: Option<bool>,
     pub session_wait_reports_lock_type: bool,
     pub idle_in_transaction_prevention_advice: TextSpec,
-    pub reader_lock_rcsi_advice: Option<TextSpec>,
+    pub reader_lock_advice: Option<TextSpec>,
     /// Interpret native session status once for Live, blocking and the dashboard.
     pub session_activity: fn(&str, bool) -> SessionActivity,
     pub blocking_lock_kind: BlockingLockKind,
     pub is_lock_wait_type: fn(&str) -> bool,
     pub is_reader_lock_wait: fn(&str) -> bool,
+    /// How far apart two start times can lie and still be the same moment, because the server rounds them.
+    pub start_times_round_to_ms: u64,
+    /// Whether a session can hold this lock without a transaction. The arguments are the wait type and the resource.
+    pub lock_can_belong_to_session: fn(Option<&str>, Option<&str>) -> bool,
     pub wait_log_category_meaning: TextSpec,
     pub wait_log_category_gist: TextSpec,
     pub explain_aggregate_run_variation: bool,
@@ -877,7 +883,9 @@ pub struct StatementMetricValues {
     pub planning: PlanningStep,
     pub planning_label: &'static str,
     pub planning_setting: Option<&'static str>,
-    pub compilation_history: bool,
+    /// Reads from the name and the value of a measurement's qualifier how its runs ended. Only an engine whose server keeps
+    /// a history of every statement, with its compilations and with failed runs apart from the others, has it.
+    pub statement_history: Option<fn(&str, &str) -> Option<RunEnd>>,
     pub reads: ReadUnit,
     pub reads_label: &'static str,
     pub write_rows: Option<WriteRows>,
@@ -899,7 +907,7 @@ impl StatementMetricValues {
             planning: self.planning,
             planning_label: Cow::Borrowed(self.planning_label),
             planning_setting: self.planning_setting.map(Cow::Borrowed),
-            compilation_history: self.compilation_history,
+            compilation_history: self.statement_history.is_some(),
             reads: self.reads,
             reads_label: Cow::Borrowed(self.reads_label),
             write_rows: self.write_rows,
@@ -1204,8 +1212,8 @@ impl Profile {
         self.plan.supports_plan_trigger_timings
     }
 
-    pub fn deadlock_key_lookup_uses_rcsi(&self) -> bool {
-        self.plan.deadlock_key_lookup_uses_rcsi
+    pub fn deadlock_key_lookup_avoided_by_row_versions(&self) -> bool {
+        self.plan.deadlock_key_lookup_avoided_by_row_versions
     }
 
     pub fn deadlock_write_lock_hint_sql(&self) -> &'static str {
@@ -1214,10 +1222,6 @@ impl Profile {
 
     pub fn has_uncosted_plan_sort_and_temp_steps(&self) -> bool {
         self.plan.has_uncosted_plan_sort_and_temp_steps
-    }
-
-    pub fn supports_memory_grant_feedback(&self) -> bool {
-        self.plan.supports_memory_grant_feedback
     }
 
     pub fn grammar(&self) -> &'static GrammarProfile {
@@ -1592,8 +1596,8 @@ impl Profile {
         self.reporting.idle_in_transaction_prevention_advice.render()
     }
 
-    pub fn reader_lock_rcsi_advice(&self) -> Option<String> {
-        self.reporting.reader_lock_rcsi_advice.as_ref().map(TextSpec::render)
+    pub fn reader_lock_advice(&self) -> Option<String> {
+        self.reporting.reader_lock_advice.as_ref().map(TextSpec::render)
     }
 
     pub fn session_activity(&self, state: &str, has_transaction_ms: bool) -> SessionActivity {
@@ -1615,6 +1619,14 @@ impl Profile {
 
     pub fn is_reader_lock_wait(&self, wait_type: &str) -> bool {
         (self.reporting.is_reader_lock_wait)(wait_type)
+    }
+
+    pub fn start_times_round_to_ms(&self) -> u64 {
+        self.reporting.start_times_round_to_ms
+    }
+
+    pub fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
+        (self.reporting.lock_can_belong_to_session)(wait_type, resource)
     }
 
     pub fn wait_log_category_meaning(&self) -> String {
@@ -1687,10 +1699,6 @@ impl Profile {
     pub fn matches_inferred_cloud_host(&self, host: &str) -> bool {
         let lower = host.to_ascii_lowercase();
         self.connection.display.inferred_host_suffixes.iter().any(|suffix| lower.ends_with(suffix))
-    }
-
-    pub fn humanize_generated_constraints(&self, text: &str, primary_key_label: &str) -> String {
-        crate::dialect::humanize_generated_constraints_with_dialect(self.plan.dialect, text, primary_key_label)
     }
 
     pub fn monitoring(&self) -> MonitoringProfile {
@@ -1868,5 +1876,9 @@ pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option
 }
 
 pub fn no_wait_match(_: &str) -> bool {
+    false
+}
+
+pub fn no_session_lock(_: Option<&str>, _: Option<&str>) -> bool {
     false
 }

@@ -173,6 +173,9 @@ impl CaptureSource<BuiltinCaptureFiles> for PagedStateSource {
             sources: vec![StateSourceCoverage::collected("log".into(), records)],
         }))
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         assert!(!self.state.active.load(Ordering::SeqCst));
         self.state.closed.store(true, Ordering::SeqCst);
@@ -193,6 +196,8 @@ fn description() -> CollectionDescription {
         source: "fixture-statistics".into(),
         observation: culprit_core::telemetry::SourceObservation::QueryHistory(
             culprit_protocol::QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,
@@ -309,6 +314,7 @@ fn measurement(id: usize) -> TelemetryRecord {
             ),
         ],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: Some("2020-01-01T06:01:00Z".into()),
         last_execution_at: Some("2020-01-01T06:59:00Z".into()),
     })
@@ -322,6 +328,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
                 native_session_work: None,
                 active_tasks: 0,
                 untracked_tasks: 0,
+                passed_loads: vec![],
                 templates: vec![culprit_protocol::ReadQueryMetrics {
                     template_id: "invalid-template-id".into(),
                     statement: DefinitionPayload::Unavailable {
@@ -345,6 +352,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
             native_session_work: None,
             active_tasks: 1,
             untracked_tasks: 0,
+            passed_loads: vec![],
             templates: vec![],
         })
     }
@@ -364,7 +372,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
                 | Scenario::ActivityRestricted
                 | Scenario::ActivityLockPoint
         ) {
-            if self.0.scenario.is_activity_sequence() && self.1 == 1 {
+            if self.0.scenario.is_activity_sequence() && self.1 == 2 {
                 return Err(CollectionStop::SourceUnavailable.error());
             }
             return Ok(activity_description(self.0.scenario, self.1));
@@ -453,6 +461,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
                     sha256: culprit_model::Digest::sha256(raw.as_bytes()),
                     redaction_version: culprit_model::plan::REDACTION_VERSION,
                     recompile_on_execution: None,
+                    cut_by_source: false,
                 };
                 match &mut record {
                     TelemetryRecord::QueryDefinition(row) => row.sql = payload,
@@ -528,6 +537,9 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
             self.0.scenario,
             Scenario::ChangedIdentity
         )))
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         assert!(!self.0.active.load(Ordering::SeqCst), "a read must relinquish ownership before closing its source");
@@ -813,7 +825,7 @@ async fn dropping_resource_discovery_preserves_admission_debt_and_blocks_a_repla
 #[tokio::test]
 async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off_collection() {
     use culprit_native_collector::collector::{
-        capture::CollectionAdmissionWindow,
+        capture::{CollectionAdmissionWindow, ReadAdmission},
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
@@ -825,11 +837,14 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
         outbox.recover().await.unwrap();
         let collection = request();
         let admission = FleetSourceAdmission {
-            window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+            start: ReadAdmission::granted(
+                CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+            ),
             route_revision: FleetBackend::route_revision(&ws, "pilot").unwrap(),
             investigation: None,
             profile: None,
             definitions: None,
+            statements: None,
         };
         let outcome =
             FleetBackend::capture(&ws, "pilot", collection, &mut outbox, &CancellationToken::new(), admission).await;
@@ -1489,7 +1504,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some(Counter::new(100_000)),
+        elapsed_ms: Some(Counter::new(400_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters { cpu_ms: Some(Counter::new(0)), ..ActivityCounters::default() }),
@@ -1497,13 +1512,16 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         waiting_on_lock: None,
         query_hash: Some("query-hash".into()),
         statement_identity: None,
+        code: None,
         client: None,
         statement: DefinitionPayload::Available {
             text: "SELECT N'activity-canary-secret'".into(),
             sha256: culprit_model::Digest::sha256(b"SELECT N'activity-canary-secret'"),
             redaction_version: culprit_model::plan::REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         },
+        previous: None,
         statement_maintenance: None,
     }
 }
@@ -1511,18 +1529,18 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
     use culprit_core::telemetry::*;
     use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
     use culprit_protocol::ActivityBlockingStatus;
-    if scenario.is_activity_sequence() && step >= 4 || matches!(scenario, Scenario::ActivityRestricted) && step > 0 {
+    if scenario.is_activity_sequence() && step >= 5 || matches!(scenario, Scenario::ActivityRestricted) && step > 1 {
         return vec![];
     }
     let mut row = activity_row();
     if matches!(scenario, Scenario::ActivityQualifiedSequence) {
         row.key.session.generation = "2020-01-01T05:00:00.000000Z".into();
-        let request_start = "2020-01-01T05:58:20Z";
+        let request_start = "2020-01-01T05:53:20Z";
         row.key.request = Some(NativeActivityIdentity { id: "statement".into(), generation: request_start.into() });
         row.scope = ActivityScopeBasis::SessionDatabase;
         row.state = "active".into();
         row.command = None;
-        row.elapsed_ms = Some(Counter::new(100_000 + step as u64 * 60_000));
+        row.elapsed_ms = Some(Counter::new(400_000 + step as u64 * 60_000));
         row.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(
             &row.key.session.id,
             &row.key.session.generation,
@@ -1572,6 +1590,7 @@ fn activity_description(scenario: Scenario, step: usize) -> CollectionDescriptio
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: count,
+            counted: Default::default(),
             observations: count,
             coverage: StateSourceCoverage::observed(
                 "activity-fixture".into(),
@@ -1671,17 +1690,20 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("activity-outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let first =
+    let unknown =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
-    assert_eq!(first.status, CollectionStatus::Complete);
+    assert_eq!(unknown.status, CollectionStatus::Complete);
     assert_eq!(
-        first.files.iter().map(|file| file.stream).collect::<Vec<_>>(),
+        unknown.files.iter().map(|file| file.stream).collect::<Vec<_>>(),
         vec![TelemetryStream::ActivityObservations]
     );
     assert!(
         outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 128).await.unwrap().checkpoints.is_empty()
     );
     assert_eq!(outbox.status(10, None).await.unwrap().ready, 1, "the baseline is durable before analysis");
+    assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
+    let first =
+        ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let first_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(first_checkpoint.input.capture, first.capture);
     assert_eq!(first_checkpoint.episodes.len(), 1);
@@ -1704,7 +1726,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let failed =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert!(matches!(failed.status, CollectionStatus::Incomplete(_)));
-    assert_eq!(outbox.status(10, None).await.unwrap().ready, 2, "raw evidence and diagnostics are separate captures");
+    assert_eq!(outbox.status(10, None).await.unwrap().ready, 4, "raw evidence and diagnostics are separate captures");
     assert_eq!(analyze_activity_checkpoint(&mut outbox).await, first_checkpoint);
     let next =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
@@ -1714,7 +1736,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(checkpoint.episodes[0].id, original.id);
     assert_eq!(checkpoint.episodes[0].first, original.first);
     assert_eq!(checkpoint.episodes[0].latest.capture, next.capture);
-    assert_eq!(checkpoint.episodes[0].last_seen_at.as_str(), "2020-01-01T06:02:00Z");
+    assert_eq!(checkpoint.episodes[0].last_seen_at.as_str(), "2020-01-01T06:03:00Z");
     let unchanged =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let unchanged_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
@@ -1762,6 +1784,8 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
     let root = dir.0.path().join("activity-outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
+    ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
     let first =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
@@ -1783,11 +1807,11 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     drop(outbox);
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
     let mut cleared = None;
-    for step in 1..=4 {
+    for step in 2..=5 {
         let capture =
             ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
         let next = analyze_activity_checkpoint(&mut outbox).await;
-        if step == 4 {
+        if step == 5 {
             assert_eq!(capture.status, CollectionStatus::Complete);
             assert!(next.episodes.is_empty(), "terminal analysis belongs to immutable history");
             cleared = Some(capture.capture);
@@ -1845,7 +1869,7 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
     let ws = dir.workspace(state);
     let root = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
-    let options = ActivityMonitorOptions { max_polls: Some(3), ..ActivityMonitorOptions::default() };
+    let options = ActivityMonitorOptions { max_polls: Some(4), ..ActivityMonitorOptions::default() };
     let mut reports = Vec::new();
     let summary = ws
         .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
@@ -1854,12 +1878,14 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
         })
         .await
         .unwrap();
-    assert_eq!((summary.attempts, summary.complete, summary.unknown), (3, 2, 1));
+    assert_eq!((summary.attempts, summary.complete, summary.unknown), (4, 3, 1));
     assert!(reports.windows(2).all(|pair| pair[1].0.duration_since(pair[0].0) >= std::time::Duration::from_secs(60)));
-    assert_eq!((reports[0].1.active_episodes, reports[0].1.uncertain_episodes), (Some(1), Some(0)));
-    assert!(reports[1].1.active_episodes.is_none() && reports[1].1.uncertain_episodes.is_none());
-    assert_eq!((reports[2].1.active_episodes, reports[2].1.uncertain_episodes), (Some(1), Some(0)));
-    assert!(matches!(reports[1].1.status, CollectionStatus::Incomplete(_)));
+    // One poll can't tell a long request.
+    assert_eq!((reports[0].1.active_episodes, reports[0].1.uncertain_episodes), (Some(0), Some(0)));
+    assert_eq!((reports[1].1.active_episodes, reports[1].1.uncertain_episodes), (Some(1), Some(0)));
+    assert!(reports[2].1.active_episodes.is_none() && reports[2].1.uncertain_episodes.is_none());
+    assert_eq!((reports[3].1.active_episodes, reports[3].1.uncertain_episodes), (Some(1), Some(0)));
+    assert!(matches!(reports[2].1.status, CollectionStatus::Incomplete(_)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1923,6 +1949,8 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
+    ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
+    assert!(analyze_activity_checkpoint(&mut outbox).await.episodes.is_empty(), "one poll can't tell a long request");
     let manifest =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -1930,7 +1958,6 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
     let native = manifest.description.as_ref().unwrap().observation.activity().unwrap();
     assert_eq!(native.coverage.state, culprit_model::coverage::SourceState::Partial);
     assert!(!native.coverage.complete_scope);
-    assert_eq!(outbox.status(10, None).await.unwrap().ready, 1);
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(checkpoint.episodes[0].first.capture, manifest.capture);
@@ -1943,6 +1970,37 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let options = ActivityMonitorOptions { max_polls: Some(3), ..Default::default() };
+    let mut events = Vec::new();
+    let summary = ws
+        .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
+            events.push(event.clone());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!((summary.attempts, summary.complete, summary.unknown), (3, 3, 0));
+    assert_eq!((events[0].active_episodes, events[0].uncertain_episodes), (Some(0), Some(0)));
+    assert_eq!((events[1].active_episodes, events[1].uncertain_episodes), (Some(1), Some(0)));
+    assert_eq!((events[2].active_episodes, events[2].uncertain_episodes), (Some(0), Some(1)));
+    assert!(
+        events.iter().all(|event| { event.native_coverage.as_ref().is_some_and(|coverage| !coverage.complete_scope) })
+    );
+    let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
+    assert_eq!(checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain);
+    assert!(checkpoint.episodes[0].recovery.is_none());
+}
+
+/// The server doesn't say how long the request has waited. Its age of 40 seconds doesn't either, so only the second poll
+/// that sees it wait shows that this lasts.
+#[tokio::test(start_paused = true)]
+async fn activity_monitor_retains_a_native_lock_point_without_turning_request_age_into_blocking_duration() {
+    use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::outbox::Outbox;
+    use culprit_protocol::{DiagnosticLifecycle, OutboxLimits, monitor::ActivityMonitorOptions};
+    let dir = TestDirectory::new();
+    let ws = dir.workspace(State::new(Scenario::ActivityLockPoint));
+    let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
     let options = ActivityMonitorOptions { max_polls: Some(2), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
@@ -1953,35 +2011,8 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
         .await
         .unwrap();
     assert_eq!((summary.attempts, summary.complete, summary.unknown), (2, 2, 0));
-    assert_eq!((events[0].active_episodes, events[0].uncertain_episodes), (Some(1), Some(0)));
-    assert_eq!((events[1].active_episodes, events[1].uncertain_episodes), (Some(0), Some(1)));
-    assert!(
-        events.iter().all(|event| { event.native_coverage.as_ref().is_some_and(|coverage| !coverage.complete_scope) })
-    );
-    let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
-    assert_eq!(checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain);
-    assert!(checkpoint.episodes[0].recovery.is_none());
-}
-
-#[tokio::test]
-async fn activity_monitor_retains_a_native_lock_point_without_turning_request_age_into_blocking_duration() {
-    use culprit_core::telemetry::*;
-    use culprit_native_collector::collector::outbox::Outbox;
-    use culprit_protocol::{DiagnosticLifecycle, OutboxLimits, monitor::ActivityMonitorOptions};
-    let dir = TestDirectory::new();
-    let ws = dir.workspace(State::new(Scenario::ActivityLockPoint));
-    let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
-    let options = ActivityMonitorOptions { max_polls: Some(1), ..Default::default() };
-    let mut events = Vec::new();
-    let summary = ws
-        .monitor_activity("pilot", &options, &mut outbox, &CancellationToken::new(), |event| {
-            events.push(event.clone());
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert_eq!((summary.attempts, summary.complete, summary.unknown), (1, 1, 0));
-    assert_eq!((events[0].active_episodes, events[0].uncertain_episodes), (Some(1), Some(0)));
+    assert_eq!((events[0].active_episodes, events[0].uncertain_episodes), (Some(0), Some(0)), "its age isn't its wait");
+    assert_eq!((events[1].active_episodes, events[1].uncertain_episodes), (Some(1), Some(0)));
     let checkpoint = analyze_activity_checkpoint(&mut outbox).await;
     assert_eq!(
         checkpoint.episodes.len(),
@@ -1990,8 +2021,8 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
     );
     let episode = &checkpoint.episodes[0];
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
-    assert!(matches!(&episode.signal, DiagnosticSignal::LockWait { key } if key == &activity_row().key));
-    assert_eq!(episode.first.capture, events[0].capture.clone().unwrap());
+    assert!(matches!(&episode.signal, DiagnosticSignal::LockWait { key, .. } if key == &activity_row().key));
+    assert_eq!(episode.first.capture, events[1].capture.clone().unwrap());
     let (_, original) = outbox.diagnostic_evidence(&episode.first).await.unwrap();
     let TelemetryRecord::Activity(row) = original.record else {
         panic!("the incident must reference its original native activity")
@@ -2289,7 +2320,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
 #[tokio::test]
 async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_debt_quiet() {
     use culprit_native_collector::collector::{
-        capture::CollectionAdmissionWindow,
+        capture::{CollectionAdmissionWindow, ReadAdmission},
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
@@ -2302,11 +2333,14 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
     outbox.recover().await.unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        ),
         route_revision: FleetBackend::route_revision(&workspace, "pilot").unwrap(),
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     };
     let original =
         FleetBackend::capture(&workspace, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;
@@ -2346,11 +2380,14 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
     let mut outbox = Outbox::open(restarted.shared_roster(), &outbox_path).unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        ),
         route_revision: FleetBackend::route_revision(&restarted, "pilot").unwrap(),
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     };
     let outcome =
         FleetBackend::capture(&restarted, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;
@@ -2383,7 +2420,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
 async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence_when_capture_fails() {
     use culprit_core::telemetry::{CollectionManifest, ExportedRecord};
     use culprit_native_collector::collector::{
-        capture::CollectionAdmissionWindow,
+        capture::{CollectionAdmissionWindow, ReadAdmission},
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
@@ -2396,11 +2433,14 @@ async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence
     outbox.recover().await.unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
+        ),
         route_revision: FleetBackend::route_revision(&workspace, "pilot").unwrap(),
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     };
     let outcome =
         FleetBackend::capture(&workspace, "pilot", collection, &mut outbox, &CancellationToken::new(), admitted).await;
@@ -2419,7 +2459,7 @@ async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence
     assert_eq!(entry.state, OutboxCaptureState::Incomplete);
     let capture_directory = outbox_path.join("captures").join(&entry.capture.observation_id);
     let bytes = std::fs::read(capture_directory.join("manifest.json")).unwrap();
-    assert_eq!(receipt.manifest_sha256, Some(culprit_model::plan::digest(&bytes)));
+    assert_eq!(receipt.manifest_sha256, Some(culprit_model::plan::digest(&bytes).into()));
     let manifest: CollectionManifest = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(manifest.capture, entry.capture);
     assert!(matches!(manifest.status, CollectionStatus::Incomplete(_)));

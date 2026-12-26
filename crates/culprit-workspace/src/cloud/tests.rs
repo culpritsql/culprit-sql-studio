@@ -3,6 +3,8 @@ use culprit_cloud::{Cloud, DiscoveryProvider, DiscoveryRequest, DiscoveryResult}
 use culprit_model::error::{ErrorCode, Result};
 use std::sync::{Arc, Mutex};
 
+const UNJUDGED: &str = "The cloud answered nothing for log writes, so Culprit couldn't judge this part.";
+
 #[derive(Default)]
 struct Measurements(Mutex<Vec<(f64, f64)>>);
 
@@ -51,7 +53,7 @@ impl culprit_cloud::MetricsProvider for Measurements {
                 vec![]
             },
             summary: String::new(),
-            notes: vec![],
+            notes: if hot { vec![UNJUDGED.into()] } else { vec![] },
             fetched_at: iso(end),
         })
     }
@@ -81,7 +83,8 @@ async fn timeline_refresh_and_exact_range_selection_reach_the_metrics_reader() {
             ..Default::default()
         };
         let result = ws.timeline().events(&ws.connections().select("orders").unwrap(), &request).await.unwrap();
-        assert!(result.notes.is_empty());
+        let notes: Vec<_> = result.notes.iter().map(|note| note.to_string()).collect();
+        assert_eq!(notes, vec![UNJUDGED; event_count], "what the cloud couldn't answer is said beside its events");
         assert_eq!(result.events.len(), event_count);
         assert_eq!(measurements.0.lock().unwrap().len(), reads);
     }

@@ -19,7 +19,7 @@ impl<R: NativeRead> NativeRead for Reader<R> {
 }
 
 #[cfg(test)]
-use crate::read::{Parameter, SqlServerSession, invalid_data};
+use crate::read::{SqlServerSession, invalid_data};
 #[cfg(test)]
 use culprit_model::Result;
 #[cfg(test)]

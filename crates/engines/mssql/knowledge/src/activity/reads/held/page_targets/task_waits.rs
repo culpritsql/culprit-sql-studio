@@ -3,7 +3,7 @@
 use super::*;
 use crate::activity::reads::held::{ActivityRecord, NativeStatement};
 use crate::row::{NativeRow, Val};
-use crate::row::{optional_count, optional_signed_integer, optional_text};
+use crate::row::{RowError, optional_count, optional_text};
 use culprit_model::ActivityKey;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -43,7 +43,10 @@ pub struct Population {
     pub frame: ActivityFrame,
     pub tasks: Vec<Option<MssqlPageTaskWait>>,
     pub limited: bool,
+    /// Whether these are all tasks that waited for a page. None if nobody asked for tasks.
     pub task_visibility: Option<bool>,
+    /// What SQL Server said when it didn't show any task.
+    pub refusal: Option<Error>,
 }
 
 impl Population {
@@ -60,7 +63,7 @@ impl Population {
                     record.facts.statement_identity.as_ref() != Some(*identity)
                         || record.current_locator.as_ref().is_none_or(|locator| {
                             u32::try_from(locator.database).ok() != Some(database_id)
-                                || locator.identity() != **identity
+                                || locator.statement().as_ref() != Some(*identity)
                         })
                 })
             {
@@ -72,18 +75,18 @@ impl Population {
     }
 }
 
-pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>> {
+pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>, RowError> {
     let Some(task_address) = optional_text(row, "task_address")? else {
         if FIELDS.iter().any(|(name, _, _)| !matches!(super::super::rows::value(row, name), Ok(Val::Null))) {
-            return Err(invalid_data());
+            return Err(invalid_data().into());
         }
         return Ok(None);
     };
     let wait_type = crate::row::text(row, "task_wait_type")?;
     let native_resource = crate::row::text(row, "task_resource_description")?;
     let resource = resource(&wait_type, &native_resource).ok_or_else(invalid_data)?;
-    let number = |name| -> Result<u32> { crate::row::narrow(crate::row::integer(row, name)?) };
-    let signed = |name| optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose();
+    let number = |name| crate::row::code::<u32>(row, name);
+    let signed = |name| crate::row::optional_number_id::<i32>(row, name);
     let task = MssqlPageTaskWait {
         observed_at: at.into(),
         task_address,
@@ -98,7 +101,7 @@ pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>> {
         blocking_session_id: signed("task_blocking_session_id")?,
         blocking_execution_context_id: signed("task_blocking_execution_context_id")?,
     };
-    if task.is_valid() { Ok(Some(task)) } else { Err(invalid_data()) }
+    if task.is_valid() { Ok(Some(task)) } else { Err(invalid_data().into()) }
 }
 
 pub fn resource(wait_type: &str, description: &str) -> Option<ObservedWaitResource> {
@@ -116,43 +119,51 @@ pub fn resource(wait_type: &str, description: &str) -> Option<ObservedWaitResour
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    pub async fn page_population(&mut self) -> Result<Population> {
+    async fn page_rows(&mut self, wanted: TaskRows, limit: usize) -> Result<Vec<NativeRow>> {
+        let sql = sql::observation(self.options.identity, self.request_page_server_read_capability, wanted);
+        self.io
+            .query(&sql, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
+            .await
+            .map_err(ReadError::into_error)
+    }
+
+    pub async fn page_population(&mut self, wanted: TaskRows) -> Result<Population> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
         let limit = self.options.budget.max_snapshot_rows.min(MAX_PAGE_WAIT_OBSERVATIONS as u32) as usize;
-        let rows = self
-            .io
-            .query(
-                &sql::observation(self.options.identity, self.request_page_server_read_capability),
-                vec![SqlParameter::Integer(limit as i64 + 1)],
-                limit + 1,
-            )
-            .await
-            .map_err(ReadError::into_error)?;
+        let connection = self.connection_generation();
+        let (rows, refusal) = match self.page_rows(wanted, limit).await {
+            Err(error) if wanted == TaskRows::Asked && self.only_refused(connection, &error) => {
+                (self.page_rows(TaskRows::Refused, limit).await?, Some(error))
+            }
+            rows => (rows?, None),
+        };
         if rows.len() > limit + 1 {
             return Err(invalid_data());
         }
         let first = rows.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
-        let task_visibility = crate::row::boolean(first, "task_visibility")?;
+        let documented = crate::row::boolean(first, "task_visibility")?;
+        let shows_tasks = refusal.is_none() && (documented || wanted == TaskRows::Asked);
         let mut records = Vec::new();
         let mut tasks = Vec::new();
         let mut limited = false;
         let mut identities = BTreeSet::new();
+        let engine = self.io.engine();
         for row in &rows {
             let checked = ActivityContext::decode(row, &self.host, self.port, self.options.identity)?;
-            if context != checked || crate::row::boolean(row, "task_visibility")? != task_visibility {
+            if context != checked || crate::row::boolean(row, "task_visibility")? != documented {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            let Some(record) = super::super::rows::record(row)? else { continue };
+            let read = super::super::rows::request_with(row, engine, |row| decode(row, &context.at))?;
+            let Some((record, task)) = read else { continue };
             if records.len() == limit {
                 limited = true;
                 continue;
             }
-            let task = decode(row, &context.at)?;
-            if task.is_some() && !task_visibility {
+            if task.is_some() && !shows_tasks {
                 return Err(invalid_data());
             }
             if task.as_ref().is_some_and(|task| {
@@ -177,7 +188,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             frame: ActivityFrame { context, records },
             tasks,
             limited,
-            task_visibility: Some(task_visibility),
+            task_visibility: Some(documented && shows_tasks),
+            refusal,
         })
     }
 
@@ -191,17 +203,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             unique.entry(record.facts.key.clone()).or_insert_with(|| record.clone());
         }
         let mut selected = ActivityFrame { context: frame.context.clone(), records: unique.into_values().collect() };
-        self.enrich_using_policy(
-            &mut selected,
-            keys,
-            false,
-            MAX_SQL_BYTES,
-            super::super::sql::QueryPolicy::SerialMetadata,
-        )
-        .await?;
+        self.enrich(&mut selected, keys, false, MAX_SQL_BYTES).await?;
         for record in &mut frame.records {
             if let Some(enriched) = selected.records.iter().find(|selected| selected.facts.key == record.facts.key) {
                 record.current_sql = enriched.current_sql.clone();
+                record.facts.code = enriched.facts.code.clone();
             }
         }
         Ok(())
@@ -212,7 +218,7 @@ pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
     let mut locators = BTreeMap::new();
     let mut conflicting = BTreeSet::new();
     for record in records.iter() {
-        let locator = record.current_locator.as_ref().map(|locator| locator.identity());
+        let locator = record.current_locator.as_ref().map(|locator| (locator.statement(), locator.code()));
         if let Some(previous) = locators.insert(record.facts.key.clone(), locator.clone())
             && previous != locator
         {
@@ -223,6 +229,7 @@ pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
         if conflicting.contains(&record.facts.key) {
             record.current_locator = None;
             record.facts.statement_identity = None;
+            record.facts.code = None;
             record.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
         }
     }

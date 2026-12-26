@@ -2,7 +2,9 @@
 mod headers;
 mod priority;
 mod versions;
-use crate::query_store::definitions::{ReferencedPlan, StoredDefinition, StoredPlan, StoredQuery};
+use crate::query_store::definitions::{
+    BATCH_HANDLE, OBJECT_NAME, ReferencedPlan, STATEMENT_HANDLE, StoredDefinition, StoredPlan, StoredQuery,
+};
 use crate::query_store::fragment::QueryStoreFragment;
 use crate::query_store::history::{HistoryPage, HistoryRow};
 use crate::query_store::identity::{plan_identity, query_identity};
@@ -264,20 +266,6 @@ impl Definitions {
                 if self.queries.get(&id) != Some(&identity) {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let context = [
-                    "set_options",
-                    "language_id",
-                    "date_format",
-                    "date_first",
-                    "status",
-                    "required_cursor_options",
-                    "acceptable_cursor_options",
-                    "merge_action_type",
-                    "default_schema_id",
-                ]
-                .into_iter()
-                .filter_map(|name| row.str(name).map(|value| (name.into(), value)))
-                .collect();
                 let native = native_payload(row, bytes, limit);
                 let provenance = crate::statement_origin::read_in(row, native.text(), grammar);
                 let variant_family =
@@ -287,7 +275,7 @@ impl Definitions {
                     origin: provenance.origin,
                     monitoring_template_id: provenance.template_id,
                     identity,
-                    context,
+                    context: compilation_context(row),
                     context_available: row.str("observed_context_settings_id").is_some(),
                     source_text_bytes: bytes,
                     sql: payload(native, stream, grammar),
@@ -310,6 +298,28 @@ impl Definitions {
             _ => Err(malformed()),
         }
     }
+}
+
+/// What Query Store recorded with the compiled statement. A column without a value is left out: a statement without a
+/// batch handle uses no temporary table and no table variable.
+fn compilation_context(row: &NativeRow) -> BTreeMap<String, String> {
+    [
+        STATEMENT_HANDLE,
+        BATCH_HANDLE,
+        OBJECT_NAME,
+        "set_options",
+        "language_id",
+        "date_format",
+        "date_first",
+        "status",
+        "required_cursor_options",
+        "acceptable_cursor_options",
+        "merge_action_type",
+        "default_schema_id",
+    ]
+    .into_iter()
+    .filter_map(|name| row.str(name).map(|value| (name.into(), value)))
+    .collect()
 }
 
 fn kind(stream: TelemetryStream) -> Result<Kind> {
@@ -419,6 +429,25 @@ mod tests {
     }
     fn export_row(row: &NativeRow, stream: TelemetryStream, bytes: Option<usize>, limit: usize) -> DefinitionPayload {
         payload(native_payload(row, bytes, limit), stream, culprit_mssql_portable::PROFILE.grammar())
+    }
+
+    #[test]
+    fn a_definition_names_its_procedure_and_the_handles_that_a_running_statement_is_matched_by() {
+        let row = NativeRow::of(&[
+            (STATEMENT_HANDLE, Val::Text("0900AB".into())),
+            (BATCH_HANDLE, Val::Text("0200CD".into())),
+            (OBJECT_NAME, Val::Text("sales.add_order".into())),
+            ("language_id", Val::Int(0)),
+        ]);
+        let expected = |fields: &[(&str, &str)]| {
+            fields.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect::<BTreeMap<_, _>>()
+        };
+        let (batch, object) = (("batch_sql_handle", "0200CD"), ("object_name", "sales.add_order"));
+        let shared = [("statement_sql_handle", "0900AB"), ("language_id", "0")];
+        let without = |name| compilation_context(&replace(&row, &[(name, Val::Null)]));
+        assert_eq!(compilation_context(&row), expected(&[shared[0], batch, object, shared[1]]));
+        assert_eq!(without(BATCH_HANDLE), expected(&[shared[0], object, shared[1]]));
+        assert_eq!(without(OBJECT_NAME), expected(&[shared[0], batch, shared[1]]));
     }
 
     #[test]

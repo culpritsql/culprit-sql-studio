@@ -32,10 +32,21 @@ pub(super) async fn read(
     } else {
         ""
     };
+    let named = if let Some(name) = &request.name {
+        parameters.insert("name".into(), name.clone());
+        " AND IsAnalysis AND (ConnectionAlias={name:String} OR DatabaseName={name:String})"
+    } else {
+        ""
+    };
+    let columns = schema.column_names();
+    let published = format!(
+        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{after}",
+        quote(schema.table())
+    );
+    // The newest one is chosen by small columns, and only its own source is parsed for the name.
     let text = format!(
-        "SELECT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{after} ORDER BY ResourceId ASC, (JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis') DESC, CollectedUntil DESC, SourceId DESC, RangeId DESC LIMIT 1 BY ResourceId LIMIT {}",
+        "SELECT {} FROM (SELECT DISTINCT {columns},JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis' AS IsAnalysis,JSONExtractString(SourceDescription,'observation','data','display','database_name') AS DatabaseName,JSONExtractString(SourceDescription,'observation','data','display','connection_alias') AS ConnectionAlias FROM {published} AND RangeId IN (SELECT argMax(RangeId,(position(SourceDescription,'\"kind\":\"derived-diagnosis\"')>0,CollectedUntil,SourceId,RangeId)) FROM {published} GROUP BY ResourceId)) WHERE 1{named} ORDER BY ResourceId ASC LIMIT {}",
         schema.verification_projection(),
-        quote(schema.table()),
         request.selection.page_rows + 1,
     );
     let table = store

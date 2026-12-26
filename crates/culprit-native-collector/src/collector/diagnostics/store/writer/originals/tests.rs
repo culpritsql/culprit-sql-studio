@@ -61,7 +61,7 @@ fn observation(input: &DiagnosticInput) -> DiagnosticUpdate {
 
 #[test]
 fn every_original_report_reuses_one_fresh_canonical_input_and_preserves_the_published_revisions() {
-    for (case, reports) in [(DiagnosticOriginalCase::Memory, 2), (DiagnosticOriginalCase::MysqlError, 4)] {
+    for (case, reports) in [(DiagnosticOriginalCase::Memory, 2), (DiagnosticOriginalCase::MysqlError, 3)] {
         let root = tempfile::tempdir().unwrap();
         let mut files = Files::create(
             crate::collector::capture::test_capture_admission(),
@@ -137,8 +137,8 @@ fn other_report_references_and_their_input_share_one_canonical_body_with_exact_r
         let mut wrong = other.rows[0].reference.clone();
         match change {
             "ordinal" => wrong.row_ordinal += 20,
-            "payload" => wrong.payload_sha256 = digest(b"different immutable payload"),
-            "manifest" => wrong.manifest_sha256 = digest(b"different manifest"),
+            "payload" => wrong.payload_sha256 = digest(b"different immutable payload").into(),
+            "manifest" => wrong.manifest_sha256 = digest(b"different manifest").into(),
             "scope" => wrong.source_scope_id = digest(b"different scope"),
             "capture-owner-epoch" => wrong.capture.revision.as_mut().unwrap().owner_epoch = "2".into(),
             _ => unreachable!(),
@@ -167,7 +167,7 @@ fn a_verified_view_preserves_original_bytes_but_a_new_commit_rejects_same_length
     let path = files.directory(&capture.observation_id).unwrap().join("activity.ndjson");
     let mut originals = CommitOriginals::new(current).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    let changed = text.replace("90000", "90001");
+    let changed = text.replace("390000", "390001");
     assert_ne!(text, changed);
     assert_eq!(text.len(), changed.len());
     std::fs::write(&path, changed).unwrap();
@@ -334,7 +334,7 @@ fn restored_foreign_rows_reuse_their_verified_checksum_and_a_new_scope_refuses_t
             |row| row.get(0),
         )
         .unwrap();
-    let changed = stored.replace("90000", "90001");
+    let changed = stored.replace("390000", "390001");
     assert_ne!(stored, changed);
     assert_eq!(stored.len(), changed.len());
     cold.journal

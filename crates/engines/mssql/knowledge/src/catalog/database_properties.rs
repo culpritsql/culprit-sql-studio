@@ -38,7 +38,7 @@ impl DatabasePosture {
         let mut posture =
             culprit_model::PostureSnapshot { unencrypted_sessions: self.unencrypted_sessions, ..Default::default() };
         if let Some(check) = self.integrity_check {
-            check.record(&mut posture);
+            posture.record(check.reading());
         }
         posture
     }

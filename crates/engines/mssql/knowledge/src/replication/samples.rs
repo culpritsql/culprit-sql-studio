@@ -3,6 +3,7 @@ use super::hyperscale::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica
 use super::reads::Selection;
 use culprit_model::{
     Counter,
+    error::{ExpectedValue, FoundValue, RefusedAnswer},
     identity::native_guid,
     time::{ObservationBounds, canonical_time},
 };
@@ -112,99 +113,126 @@ pub struct GeoReplicationSample {
     pub last_commit_at: Option<String>,
 }
 
+/// A value of the right type that can't stand in its column.
+pub(super) fn misplaced(column: &str, expected: ExpectedValue) -> RefusedAnswer {
+    RefusedAnswer::column(column, expected, FoundValue::OtherValue)
+}
+
+/// The first of these texts that hasn't the form of its column. The names are those of the statement.
+pub(super) fn misplaced_text<'a>(
+    texts: impl IntoIterator<Item = (&'static str, &'a Option<String>)>,
+    expected: ExpectedValue,
+    fits: impl Fn(&str) -> bool,
+) -> Option<RefusedAnswer> {
+    let mut texts = texts.into_iter();
+    let (column, _) = texts.find(|(_, text)| text.as_deref().is_some_and(|text| !fits(text)))?;
+    Some(misplaced(column, expected))
+}
+
+/// A row of a view that wasn't found can't have values. Its ID says whether it was found.
+fn unfound(id: &str, found: bool, absent: bool) -> Option<RefusedAnswer> {
+    (!found && !absent).then(|| RefusedAnswer::column(id, ExpectedValue::Id, FoundValue::Null))
+}
+
 impl AvailabilityGroupContext {
     pub fn is_valid(&self) -> bool {
-        (self.catalog_observed || self.state_observed)
-            && [
-                &self.name,
-                &self.primary_replica,
-                &self.native_primary_recovery_health,
-                &self.native_secondary_recovery_health,
-                &self.native_synchronization_health,
-                &self.native_automated_backup_preference,
-                &self.native_cluster_type,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| native_name(value))
-            && (self.state_observed
-                || (self.primary_replica.is_none()
-                    && self.primary_recovery_health.is_none()
-                    && self.native_primary_recovery_health.is_none()
-                    && self.secondary_recovery_health.is_none()
-                    && self.native_secondary_recovery_health.is_none()
-                    && self.synchronization_health.is_none()
-                    && self.native_synchronization_health.is_none()))
-            && (self.catalog_observed
-                || (self.name.is_none()
-                    && self.failure_condition_level.is_none()
-                    && self.health_check_timeout_ms.is_none()
-                    && self.automated_backup_preference.is_none()
-                    && self.native_automated_backup_preference.is_none()
-                    && self.is_distributed.is_none()
-                    && self.is_basic.is_none()
-                    && self.dtc_support.is_none()
-                    && self.database_failover.is_none()
-                    && self.cluster_type.is_none()
-                    && self.native_cluster_type.is_none()
-                    && self.required_synchronized_secondaries_to_commit.is_none()
-                    && self.configuration_sequence.is_none()))
+        self.refused().is_none()
+    }
+
+    fn refused(&self) -> Option<RefusedAnswer> {
+        let names = [
+            ("group_name", &self.name),
+            ("group_primary_replica", &self.primary_replica),
+            ("group_native_primary_recovery_health", &self.native_primary_recovery_health),
+            ("group_native_secondary_recovery_health", &self.native_secondary_recovery_health),
+            ("group_native_synchronization_health", &self.native_synchronization_health),
+            ("group_native_automated_backup_preference", &self.native_automated_backup_preference),
+            ("group_native_cluster_type", &self.native_cluster_type),
+        ];
+        let without_state = self.primary_replica.is_none()
+            && self.primary_recovery_health.is_none()
+            && self.native_primary_recovery_health.is_none()
+            && self.secondary_recovery_health.is_none()
+            && self.native_secondary_recovery_health.is_none()
+            && self.synchronization_health.is_none()
+            && self.native_synchronization_health.is_none();
+        let without_catalog = self.name.is_none()
+            && self.failure_condition_level.is_none()
+            && self.health_check_timeout_ms.is_none()
+            && self.automated_backup_preference.is_none()
+            && self.native_automated_backup_preference.is_none()
+            && self.is_distributed.is_none()
+            && self.is_basic.is_none()
+            && self.dtc_support.is_none()
+            && self.database_failover.is_none()
+            && self.cluster_type.is_none()
+            && self.native_cluster_type.is_none()
+            && self.required_synchronized_secondaries_to_commit.is_none()
+            && self.configuration_sequence.is_none();
+        unfound("group_catalog_id", self.catalog_observed || self.state_observed, false)
+            .or_else(|| misplaced_text(names, ExpectedValue::Text, native_name))
+            .or_else(|| unfound("group_state_id", self.state_observed, without_state))
+            .or_else(|| unfound("group_catalog_id", self.catalog_observed, without_catalog))
     }
 }
 
 impl AvailabilityReplicaContext {
     pub fn is_valid(&self) -> bool {
-        (self.catalog_observed || self.state_observed)
-            && [
-                &self.native_role,
-                &self.native_operational_state,
-                &self.native_connected_state,
-                &self.native_recovery_health,
-                &self.native_synchronization_health,
-                &self.native_failover_mode,
-                &self.native_primary_role_allow_connections,
-                &self.native_secondary_role_allow_connections,
-                &self.native_seeding_mode,
-                &self.endpoint_url,
-                &self.read_only_routing_url,
-                &self.read_write_routing_url,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| native_name(value))
-            && [&self.last_connect_error_without_offset, &self.created_without_offset, &self.modified_without_offset]
-                .into_iter()
-                .flatten()
-                .all(|value| local_time(value))
-            && (self.state_observed
-                || (self.role.is_none()
-                    && self.native_role.is_none()
-                    && self.operational_state.is_none()
-                    && self.native_operational_state.is_none()
-                    && self.connected_state.is_none()
-                    && self.native_connected_state.is_none()
-                    && self.recovery_health.is_none()
-                    && self.native_recovery_health.is_none()
-                    && self.synchronization_health.is_none()
-                    && self.native_synchronization_health.is_none()
-                    && self.last_connect_error_number.is_none()
-                    && self.last_connect_error_without_offset.is_none()))
-            && (self.catalog_observed
-                || (self.failover_mode.is_none()
-                    && self.native_failover_mode.is_none()
-                    && self.session_timeout_seconds.is_none()
-                    && self.primary_role_allow_connections.is_none()
-                    && self.native_primary_role_allow_connections.is_none()
-                    && self.secondary_role_allow_connections.is_none()
-                    && self.native_secondary_role_allow_connections.is_none()
-                    && self.seeding_mode.is_none()
-                    && self.native_seeding_mode.is_none()
-                    && self.endpoint_url.is_none()
-                    && self.read_only_routing_url.is_none()
-                    && self.read_write_routing_url.is_none()
-                    && self.backup_priority.is_none()
-                    && self.created_without_offset.is_none()
-                    && self.modified_without_offset.is_none()))
+        self.refused().is_none()
+    }
+
+    fn refused(&self) -> Option<RefusedAnswer> {
+        let names = [
+            ("replica_native_role", &self.native_role),
+            ("replica_native_operational_state", &self.native_operational_state),
+            ("replica_native_connected_state", &self.native_connected_state),
+            ("replica_native_recovery_health", &self.native_recovery_health),
+            ("replica_native_synchronization_health", &self.native_synchronization_health),
+            ("replica_native_failover_mode", &self.native_failover_mode),
+            ("replica_native_primary_role_allow_connections", &self.native_primary_role_allow_connections),
+            ("replica_native_secondary_role_allow_connections", &self.native_secondary_role_allow_connections),
+            ("replica_native_seeding_mode", &self.native_seeding_mode),
+            ("replica_endpoint_url", &self.endpoint_url),
+            ("replica_read_only_routing_url", &self.read_only_routing_url),
+            ("replica_read_write_routing_url", &self.read_write_routing_url),
+        ];
+        let times = [
+            ("replica_last_connect_error_without_offset", &self.last_connect_error_without_offset),
+            ("replica_created_without_offset", &self.created_without_offset),
+            ("replica_modified_without_offset", &self.modified_without_offset),
+        ];
+        let without_state = self.role.is_none()
+            && self.native_role.is_none()
+            && self.operational_state.is_none()
+            && self.native_operational_state.is_none()
+            && self.connected_state.is_none()
+            && self.native_connected_state.is_none()
+            && self.recovery_health.is_none()
+            && self.native_recovery_health.is_none()
+            && self.synchronization_health.is_none()
+            && self.native_synchronization_health.is_none()
+            && self.last_connect_error_number.is_none()
+            && self.last_connect_error_without_offset.is_none();
+        let without_catalog = self.failover_mode.is_none()
+            && self.native_failover_mode.is_none()
+            && self.session_timeout_seconds.is_none()
+            && self.primary_role_allow_connections.is_none()
+            && self.native_primary_role_allow_connections.is_none()
+            && self.secondary_role_allow_connections.is_none()
+            && self.native_secondary_role_allow_connections.is_none()
+            && self.seeding_mode.is_none()
+            && self.native_seeding_mode.is_none()
+            && self.endpoint_url.is_none()
+            && self.read_only_routing_url.is_none()
+            && self.read_write_routing_url.is_none()
+            && self.backup_priority.is_none()
+            && self.created_without_offset.is_none()
+            && self.modified_without_offset.is_none();
+        unfound("replica_catalog_id", self.catalog_observed || self.state_observed, false)
+            .or_else(|| misplaced_text(names, ExpectedValue::Text, native_name))
+            .or_else(|| misplaced_text(times, ExpectedValue::Time, local_time))
+            .or_else(|| unfound("replica_state_id", self.state_observed, without_state))
+            .or_else(|| unfound("replica_catalog_id", self.catalog_observed, without_catalog))
     }
 }
 
@@ -283,39 +311,37 @@ pub struct MssqlReplicaDatabaseProgress {
 }
 impl MssqlReplicaDatabaseProgress {
     pub fn is_valid(&self) -> bool {
-        [
-            &self.native_state,
-            &self.native_mode,
-            &self.native_database_state,
-            &self.native_synchronization_health,
-            &self.native_suspend_reason,
-        ]
-        .into_iter()
-        .flatten()
-        .all(|value| native_name(value))
-            && [
-                &self.recovery_lsn,
-                &self.truncation_lsn,
-                &self.last_sent_lsn,
-                &self.last_received_lsn,
-                &self.last_hardened_lsn,
-                &self.last_redone_lsn,
-                &self.end_of_log_lsn,
-                &self.last_commit_lsn,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| log_position(value))
-            && [
-                &self.last_sent_without_offset,
-                &self.last_received_without_offset,
-                &self.last_hardened_without_offset,
-                &self.last_redone_without_offset,
-                &self.last_commit_without_offset,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| local_time(value))
+        self.refused().is_none()
+    }
+
+    fn refused(&self) -> Option<RefusedAnswer> {
+        let names = [
+            ("native_state", &self.native_state),
+            ("native_mode", &self.native_mode),
+            ("native_database_state", &self.native_database_state),
+            ("native_synchronization_health", &self.native_synchronization_health),
+            ("native_suspend_reason", &self.native_suspend_reason),
+        ];
+        let positions = [
+            ("recovery_lsn", &self.recovery_lsn),
+            ("truncation_lsn", &self.truncation_lsn),
+            ("last_sent_lsn", &self.last_sent_lsn),
+            ("last_received_lsn", &self.last_received_lsn),
+            ("last_hardened_lsn", &self.last_hardened_lsn),
+            ("last_redone_lsn", &self.last_redone_lsn),
+            ("end_of_log_lsn", &self.end_of_log_lsn),
+            ("last_commit_lsn", &self.last_commit_lsn),
+        ];
+        let times = [
+            ("last_sent_without_offset", &self.last_sent_without_offset),
+            ("last_received_without_offset", &self.last_received_without_offset),
+            ("last_hardened_without_offset", &self.last_hardened_without_offset),
+            ("last_redone_without_offset", &self.last_redone_without_offset),
+            ("last_commit_without_offset", &self.last_commit_without_offset),
+        ];
+        misplaced_text(names, ExpectedValue::Text, native_name)
+            .or_else(|| misplaced_text(positions, ExpectedValue::LogPosition, log_position))
+            .or_else(|| misplaced_text(times, ExpectedValue::Time, local_time))
     }
 }
 
@@ -338,27 +364,45 @@ pub struct MssqlAzureReplicaState {
 }
 impl MssqlAzureReplicaState {
     pub fn is_valid(&self) -> bool {
-        self.database_id > 0
-            && self.database_id <= i32::MAX as u32
-            && native_guid(&self.replica_id)
-            && self.replica_id.bytes().any(|byte| byte != b'0' && byte != b'-')
-            && self.is_local
-            && self.observed_at.len() <= 64
-            && canonical_time(&self.observed_at).is_ok()
-            && [&self.group_id, &self.group_database_id].into_iter().flatten().all(|id| native_guid(id))
-            && self.progress.mode.is_none()
-            && self.progress.native_mode.is_none()
-            && self.progress.is_valid()
+        self.refused().is_none()
+    }
+    /// The first column whose value can't stand in the local state of one replica.
+    pub(super) fn refused(&self) -> Option<RefusedAnswer> {
+        let progress = &self.progress;
+        if !crate::authority::native_id(self.database_id) {
+            Some(RefusedAnswer::column("database_id", ExpectedValue::WholeNumber, FoundValue::OutOfRange))
+        } else if !crate::authority::native_guid(&self.replica_id) {
+            Some(misplaced("replica_id", ExpectedValue::Id))
+        } else if !self.is_local {
+            Some(misplaced("is_local", ExpectedValue::Flag))
+        } else if !utc_time(&self.observed_at) {
+            Some(misplaced("observed_at", ExpectedValue::Time))
+        } else if progress.mode.is_some() {
+            Some(misplaced("mode", ExpectedValue::Nothing))
+        } else if progress.native_mode.is_some() {
+            Some(misplaced("native_mode", ExpectedValue::Nothing))
+        } else {
+            let groups = [("group_id", &self.group_id), ("group_database_id", &self.group_database_id)];
+            misplaced_text(groups, ExpectedValue::Id, native_guid).or_else(|| progress.refused())
+        }
     }
     pub fn fits_read(&self, scope: &MssqlReplicationScope, context: &NativeReadContext) -> bool {
-        self.is_valid()
-            && scope.is_valid_for(context)
+        self.is_valid() && self.belongs_to(scope, context)
+    }
+    /// Whether this is the state of the observed replica. Another one means that the owner changed, not that the
+    /// row is malformed.
+    pub(super) fn belongs_to(&self, scope: &MssqlReplicationScope, context: &NativeReadContext) -> bool {
+        scope.is_valid_for(context)
+            && self.is_local
             && self.database_id == scope.database_id
             && self.replica_id.eq_ignore_ascii_case(&scope.replica_id)
             && Some(self.database_writable) == context.database_writable
             && ObservationBounds::new(&context.observed_from, &context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
     }
+}
+fn utc_time(value: &str) -> bool {
+    value.len() <= 64 && canonical_time(value).is_ok()
 }
 fn native_name(value: &str) -> bool {
     value.len() <= 2048 && !value.chars().any(char::is_control)
@@ -391,31 +435,51 @@ impl AvailabilityReplicaSample {
     }
 
     pub(crate) fn is_valid(&self) -> bool {
-        Self::valid_replica(&self.group_id, &self.group_database_id, &self.replica_id)
-            && self.database_id != Some(0)
-            && self.group.as_deref().is_none_or(AvailabilityGroupContext::is_valid)
-            && self.replica.as_deref().is_none_or(AvailabilityReplicaContext::is_valid)
-            && [&self.native_name, &self.database_name].into_iter().flatten().all(|value| native_name(value))
-            && self.progress.is_valid()
+        self.refused().is_none()
+    }
+
+    fn refused(&self) -> Option<RefusedAnswer> {
+        let ids = [
+            ("group_id", &self.group_id),
+            ("group_database_id", &self.group_database_id),
+            ("replica_id", &self.replica_id),
+        ];
+        if let Some((column, _)) = ids.into_iter().find(|(_, id)| !native_guid(id)) {
+            return Some(misplaced(column, ExpectedValue::Id));
+        }
+        if self.database_id == Some(0) {
+            return Some(RefusedAnswer::column("database_id", ExpectedValue::WholeNumber, FoundValue::OutOfRange));
+        }
+        let names = [("native_name", &self.native_name), ("database_name", &self.database_name)];
+        misplaced_text(names, ExpectedValue::Text, native_name)
+            .or_else(|| self.group.as_deref().and_then(AvailabilityGroupContext::refused))
+            .or_else(|| self.replica.as_deref().and_then(AvailabilityReplicaContext::refused))
+            .or_else(|| self.progress.refused())
     }
 }
 
 impl GeoReplicationSample {
-    fn is_valid(&self) -> bool {
-        native_guid(&self.link_id)
-            && [
-                &self.partner_server,
-                &self.partner_database,
-                &self.native_state,
-                &self.native_role,
-                &self.native_secondary_allow_connections,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| native_name(value))
-            && self.last_replication_at.as_deref().is_none_or(|at| at.len() <= 64 && canonical_time(at).is_ok())
-            && self.last_commit_at.as_deref().is_none_or(|at| at.len() <= 64 && canonical_time(at).is_ok())
-            && (self.role == Some(0) || (self.lag_seconds.is_none() && self.last_replication_at.is_none()))
+    fn refused(&self) -> Option<RefusedAnswer> {
+        if !native_guid(&self.link_id) {
+            return Some(misplaced("link_id", ExpectedValue::Id));
+        }
+        // Only the primary measures these two.
+        if self.role != Some(0) && self.lag_seconds.is_some() {
+            return Some(misplaced("lag_seconds", ExpectedValue::Nothing));
+        }
+        if self.role != Some(0) && self.last_replication_at.is_some() {
+            return Some(misplaced("last_replication_at", ExpectedValue::Nothing));
+        }
+        let names = [
+            ("partner_server", &self.partner_server),
+            ("partner_database", &self.partner_database),
+            ("native_state", &self.native_state),
+            ("native_role", &self.native_role),
+            ("native_secondary_allow_connections", &self.native_secondary_allow_connections),
+        ];
+        let times = [("last_replication_at", &self.last_replication_at), ("last_commit_at", &self.last_commit_at)];
+        misplaced_text(names, ExpectedValue::Text, native_name)
+            .or_else(|| misplaced_text(times, ExpectedValue::Time, utc_time))
     }
 }
 
@@ -470,11 +534,24 @@ impl Sample<'_> {
     }
 
     pub fn is_valid(self) -> bool {
+        self.refused().is_none()
+    }
+
+    /// The first column whose value can't stand in this row.
+    pub(super) fn refused(self) -> Option<RefusedAnswer> {
         match self {
-            Self::Availability(row) => row.is_valid(),
-            Self::Geo(row) => row.is_valid(),
-            Self::Hyperscale(row) => row.is_valid(),
-            Self::AzureLocal(row) => row.is_valid(),
+            Self::Availability(row) => row.refused(),
+            Self::Geo(row) => row.refused(),
+            Self::Hyperscale(row) => row.refused(),
+            Self::AzureLocal(row) => row.refused(),
+        }
+    }
+
+    /// The column in which two rows of one answer have to differ.
+    pub(super) fn key_column(self) -> &'static str {
+        match self {
+            Self::Geo(_) => "link_id",
+            Self::Availability(_) | Self::Hyperscale(_) | Self::AzureLocal(_) => "replica_id",
         }
     }
 

@@ -1,7 +1,9 @@
-//! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, and DeadlockHistory captures feed pure checks without a connection.
+//! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, Activity, and DeadlockHistory captures feed pure checks without a connection.
 
 use super::{
-    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
+    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, RetainedCoverage, Roster, catalogs, crowds,
+    finish_retained_report, invalid,
+    own::{Beside, write_limits},
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
@@ -10,27 +12,28 @@ use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
-use culprit_model::locate_error;
-use culprit_protocol::derived_diagnosis::DerivedFindingScope;
+use culprit_model::{SourceId, SourceState, ledger::HourPage, locate_error};
+use culprit_protocol::{derived_diagnosis::DerivedFindingScope, saved_scan::ScanUse};
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
     pub limitations: Vec<CollectedAnalysisLimitation>,
     /// Original positions retain the evidence selected while deriving the measured inputs.
     pub(crate) measured: OperationalEvidence,
+    /// For later captures of the same source.
+    pub(crate) hours: Vec<HourPage>,
 }
 
 pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
     let source = original.source();
-    source.target.database().is_some()
-        && (source.observation.events().is_some()
-            || source.observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
-                SnapshotDataset::Operational | SnapshotDataset::Cleanup => true,
-                SnapshotDataset::Native(dataset) => {
-                    crate::engines::native_spec_for_id(&source.target.engine()).operational().supports_dataset(dataset)
-                }
-                _ => false,
-            }))
+    match super::own::use_in_scan(source) {
+        Some(ScanUse::Read(())) => {
+            let read = &source.observation;
+            read.snapshot().is_some() || read.samples().is_some() || read.activity().is_some()
+        }
+        Some(ScanUse::Shared) => source.observation.events().is_some(),
+        _ => false,
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -43,6 +46,7 @@ pub fn analyze_operational_original_in(
 ) -> Result<RetainedOperationalAnalysis> {
     analyze_operational_original_registered(
         original,
+        Beside::default(),
         catalogs,
         pipeline,
         roster,
@@ -53,6 +57,7 @@ pub fn analyze_operational_original_in(
 
 pub(crate) fn analyze_operational_original_registered(
     original: &NativeProjection<'_>,
+    beside: Beside<'_>,
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -60,7 +65,6 @@ pub(crate) fn analyze_operational_original_registered(
     meaning: Option<&dyn super::native_operations::OperationalProjection>,
 ) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();
-    let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     if (meaning.is_none() && !supports_operational(original))
         || !source.partition_is_consistent()
         || !original.original().is_valid()
@@ -74,6 +78,13 @@ pub(crate) fn analyze_operational_original_registered(
         header.observed_until.clone()
     } else if let Some(events) = source.observation.events() {
         events.observed_at.clone()
+    } else if let Some(samples) = source.observation.samples() {
+        if !samples.is_valid() {
+            return Err(locate_error!(invalid()));
+        }
+        samples.observed_at().to_owned()
+    } else if let Some(poll) = source.observation.activity() {
+        poll.observed_until.clone()
     } else {
         return Err(locate_error!(invalid()));
     };
@@ -89,14 +100,19 @@ pub(crate) fn analyze_operational_original_registered(
         pipeline,
         origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs,
+        earlier: None,
     };
-    let mut snapshot = super::snapshot(original, database, None, !original.is_read_complete(), &policy, engine)?;
+    let mut snapshot = super::snapshot(original, &source.target, None, None, &policy, engine)?;
     snapshot.taken_at = taken_at;
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::Operational, catalogs.settings_complete());
 
-    let mut contributions = culprit_check_kit::Contributions::default();
+    let whole_server = source.target.shared().cloned();
+    let mut contributions = culprit_check_kit::Contributions { whole_server, ..Default::default() };
     let mut measured = OperationalEvidence::bind(original);
+    let mut hours = Vec::new();
+    let levels = super::own::earlier_levels(original, beside.earlier)?;
+    let captures = super::own::captures_of(&engine.owner().id());
     if let Some(projection) = meaning {
         let verified = CapturedRows::<crate::Observation>::reconstruct(original)?;
         let read = verified.as_read();
@@ -116,29 +132,33 @@ pub(crate) fn analyze_operational_original_registered(
         }
         contributions = projection.contributions(read)?;
     } else if let Some(header) = source.observation.snapshot() {
-        let operational = crate::native_spec(engine.owner()).operational();
-        match header.dataset {
-            SnapshotDataset::Operational | SnapshotDataset::Cleanup => {
-                CapturedRows::<crate::Observation>::verified_points(original)?;
-                operational.populate_snapshot(original, header, &mut snapshot, &mut measured)?;
-            }
-            SnapshotDataset::Native(dataset) => {
-                operational.populate_dataset(dataset, original, &mut snapshot, &mut measured)?;
-            }
-            _ => return Err(locate_error!(invalid())),
+        if let Some(seen) = captures.write(header.dataset, original, beside, &mut snapshot, &mut measured)? {
+            hours = seen.pages;
+            contributions.sampled_hours = Some(seen.unusual);
         }
+    } else if source.observation.samples().is_some() {
+        hours = write_limits(original, captures, beside, &mut snapshot, &mut measured)?;
+    } else if source.observation.activity().is_some() {
+        let seen = crowds::read(original, beside, &mut measured)?;
+        hours = seen.pages;
+        contributions.repeated_waits = Some(seen.new_hours);
+        let complete = original.is_read_complete();
+        let outcome = SourceState::Collected.recorded_outcome(SourceId::parse(&source.source)?, complete);
+        RetainedCoverage::record(&mut snapshot.sources, outcome);
     } else if source.observation.events().is_some() {
         populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
     } else {
         return Err(locate_error!(invalid()));
     }
 
+    contributions.captured = Some(super::captured(source, &snapshot, catalogs, None));
+    contributions.earlier_levels = levels;
     let report = finish_retained_report(
         engine.run_with_contributions(pipeline, snapshot, &contributions)?,
         AnalysisOrigin::RetainedInput,
         &mut limitations,
     );
-    Ok(RetainedOperationalAnalysis { report, limitations, measured })
+    Ok(RetainedOperationalAnalysis { report, limitations, measured, hours })
 }
 
 fn populate_deadlocks(
@@ -158,6 +178,6 @@ fn populate_deadlocks(
         snapshot.deadlocks.as_ref(),
         complete,
     )?;
-    super::RetainedCoverage::record(&mut snapshot.sources, outcome);
+    RetainedCoverage::record(&mut snapshot.sources, outcome);
     Ok(())
 }

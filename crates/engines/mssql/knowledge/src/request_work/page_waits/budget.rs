@@ -26,8 +26,12 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
+/// One question about a page also asks what everybody ran who waited for it. That is one query, and a second one if
+/// somebody begins to change a procedure in between.
 pub fn focused_budget(requested: &CollectionBudget) -> CollectionBudget {
+    const MAX_TEXT_QUERIES: u32 = 2;
     let mut budget = bounded_budget(requested);
+    budget.max_queries = requested.max_queries.min(MAX_QUERIES + MAX_TEXT_QUERIES);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(1);
     budget.page_rows = budget.page_rows.min(1);
     budget

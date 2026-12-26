@@ -52,6 +52,23 @@ async fn recommendation_time_cpu_and_aborted_counts_drive_the_same_app_projectio
     }
 }
 #[tokio::test]
+async fn recommendations_are_ordered_here_and_not_on_a_server_that_lacks_memory() {
+    let named = |name: &str| replace(&recommendation_row(), &[("name", Val::Text(name.into()))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![named("PR_3"), named("PR_1"), named("PR_2")])]);
+    let facts = read_kind(&mut reader, Kind::Recommendations, &layout(), 3).await.unwrap().unwrap().rows;
+    let names: Vec<_> = facts
+        .iter()
+        .map(|fact| match fact {
+            TuningRow::Recommendation(value) => value.name.as_str(),
+            _ => panic!("recommendation"),
+        })
+        .collect();
+    assert_eq!(names, ["PR_1", "PR_2", "PR_3"]);
+    let sent = &reader.calls[0].sql;
+    // Without the hint or with an order SQL Server reserves up to 28 MB, and in a memory incident the read never gets them.
+    assert!(sent.contains("OPTION(MAXDOP 1,LOOP JOIN,NO_PERFORMANCE_SPOOL)") && !sent.contains("ORDER BY"), "{sent}");
+}
+#[tokio::test]
 async fn absent_features_do_not_execute_queries_and_failed_or_oversized_sources_do_not_report_empty_success() {
     let missing = partial_layout(false, &["hints"]);
     let mut reader = FakeRead::new(vec![]);

@@ -44,62 +44,20 @@ impl LocalResourceReadScope {
         crate::capture_digest(&("local-resource-read-scope-v1", tag, &self.partition, self.database_writable))
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
-        self.matches_original_context(context) && context.database_writable == Some(self.database_writable)
+        self.matches_original_context(context) && context.database_writable.is_some()
     }
-    /// Historical updateability stays independently recorded/unknown. Only the new source execution requires
-    /// its own known current role; an earlier role never grants or denies that new execution by itself.
+    /// Whether a question about this earlier reading can be answered here. After a failover the same server can still
+    /// be there, but its answer would be about another role. Not every reading records the role. Then nothing is known
+    /// against the answer.
     pub fn matches_original_context(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
             && context.has_qualified_local_owner()
-            && context.target.database() == Some(&self.target)
+            && context.target.same_resource(&CollectionTarget::Database(self.target.clone()))
             && context.partition == self.partition
+            && context.database_writable.is_none_or(|writable| writable == self.database_writable)
     }
 }
 
-/// Native updateability qualifies this exact execution expectation. It names neither a replica role nor a
-/// query/execution population, and cannot supply a member or process identity that the source did not report.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model)]
-pub struct NativeSourceReadScope {
-    pub target: culprit_model::DatabaseIdentity,
-    pub partition: SourcePartition,
-    pub database_writable: bool,
-}
-impl NativeSourceReadScope {
-    pub fn from_context(context: &NativeReadContext) -> Result<Self> {
-        let local = LocalResourceReadScope::from_context(context)?;
-        let value =
-            Self { target: local.target, partition: local.partition, database_writable: local.database_writable };
-        if !value.has_incarnation() {
-            return Err(culprit_model::locate_error!(crate::invalid_page()));
-        }
-        Ok(value)
-    }
-    fn has_incarnation(&self) -> bool {
-        self.target.incarnation.as_ref().is_some_and(|identity| !identity.is_empty())
-    }
-    pub fn is_valid(&self) -> bool {
-        self.has_incarnation() && qualified_database_partition(&self.target, &self.partition)
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(crate::invalid_page()));
-        }
-        let target = crate::database_resource_id(&self.target)?;
-        crate::capture_digest(&("native-source-read-scope-v1", target, &self.partition, self.database_writable))
-    }
-    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
-        Self::from_context(context).is_ok_and(|actual| {
-            self.matches_target(&context.target)
-                && self.partition == actual.partition
-                && self.database_writable == actual.database_writable
-        })
-    }
-    pub fn matches_target(&self, target: &CollectionTarget) -> bool {
-        self.is_valid() && target.same_resource(&CollectionTarget::Database(self.target.clone()))
-    }
-}
 fn qualified_database_partition(database: &culprit_model::DatabaseIdentity, partition: &SourcePartition) -> bool {
     let target = CollectionTarget::Database(database.clone());
     target.is_valid()

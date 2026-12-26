@@ -1,20 +1,23 @@
 use super::*;
+use crate::collector::seen_waits;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
     error_detail::{DeliveryProblem, OutboxProblem},
     serialization::json_size,
-    time::SourceContinuity,
     valid_digest,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle,
-    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState,
-    collector_diagnostics::{CheckedTransition, forget_oldest_uncertain},
+    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState, RecordedHour,
+    blocking::ShortWait,
+    collector_diagnostics::{CheckedTransition, forget_oldest},
     diagnostic_revision::RevisionEvidence,
+    own_focus::BuildsOn,
 };
 mod originals;
-use crate::collector::diagnostics::{broken_rule, refuse};
+use crate::collector::{diagnostics::with_less, ledger};
+use culprit_checks::blocking::ended_runs;
 use culprit_core::collector_diagnostics::Diagnosis;
 use culprit_protocol::{DiagnosisRefusal, DiagnosticEvidenceRef};
 use originals::CommitOriginals;
@@ -124,43 +127,49 @@ impl Files {
         update: DiagnosticUpdate,
     ) -> Result<HistoryStep<CaptureIdentity>> {
         match self.commit(&input, &update.into())? {
-            Commit::Refused(error) => Err(error),
+            Commit::Refused(error) | Commit::Broken(error) => Err(error),
             Commit::Step(step) => Ok(step),
         }
     }
 
-    /// A diagnosis over a fixed limit would be over it at every try, so its input ends without findings instead.
+    /// A diagnosis that breaks a rule or is over a fixed limit fails at every try, so its input ends without findings
+    /// instead. Damage to what is saved still ends the run.
     pub(crate) fn commit_or_refuse(
         &mut self,
         input: &DiagnosticInput,
         mut diagnosis: Diagnosis,
-    ) -> Result<HistoryStep<Option<DiagnosisRefusal>>> {
+    ) -> Result<HistoryStep<BTreeSet<DiagnosisRefusal>>> {
         let mut tried = self.commit_with_room(input, &mut diagnosis)?;
-        if let Commit::Refused(error) = &tried {
-            let at = diagnosis.update.analyzed_at;
-            diagnosis = refuse(input, broken_rule(error), at.as_str())?;
+        loop {
+            let error = match tried {
+                Commit::Step(HistoryStep::Saved(_)) => {
+                    self.keep_short_waits(input, &diagnosis.short_waits)?;
+                    return Ok(HistoryStep::Saved(diagnosis.refusals));
+                }
+                Commit::Step(HistoryStep::Stale(moved)) => return Ok(HistoryStep::Stale(moved)),
+                Commit::Refused(error) | Commit::Broken(error) => error,
+            };
+            let Some(less) = with_less(input, diagnosis, &error)? else { return Err(error) };
+            diagnosis = less;
             tried = self.commit(input, &diagnosis)?;
         }
-        let step = match tried {
-            Commit::Step(step) => step,
-            Commit::Refused(error) => return Err(error),
-        };
-        Ok(match step {
-            HistoryStep::Saved(_) => HistoryStep::Saved(diagnosis.refusal),
-            HistoryStep::Stale(moved) => HistoryStep::Stale(moved),
-        })
     }
 
-    /// What a question changes in one incident. Over a fixed limit nothing is saved: the incident stays as it was, and
-    /// the refusal says so.
-    pub(crate) fn commit_change(
-        &mut self,
-        input: &DiagnosticInput,
-        update: DiagnosticUpdate,
-    ) -> Result<Option<DiagnosisRefusal>> {
+    /// They explain the hour when it's over. If the collector stops right before this, they are only missing in there.
+    fn keep_short_waits(&mut self, input: &DiagnosticInput, short: &[ShortWait]) -> Result<()> {
+        if short.is_empty() {
+            return Ok(());
+        }
+        let target = input.controller_target()?;
+        self.journal.with_accounted_tx(|tx| seen_waits::keep(tx, target, input.controller_version, short))
+    }
+
+    /// What a question changes in one incident. If the change breaks a rule or a fixed limit, nothing is saved and the
+    /// incident stays as it was.
+    pub(crate) fn commit_change(&mut self, input: &DiagnosticInput, update: DiagnosticUpdate) -> Judged<()> {
         match self.commit_with_room(input, &mut update.into())? {
-            Commit::Step(step) => step.saved().map(|_| None),
-            Commit::Refused(error) => Ok(Some(broken_rule(&error))),
+            Commit::Step(step) => Ok(step.saved().map(drop)?),
+            Commit::Refused(error) | Commit::Broken(error) => Err(Rejected::Rule(error)),
         }
     }
 
@@ -179,7 +188,10 @@ impl Files {
         let existing = self
             .journal
             .with_conn(|conn| stored::existing_step(conn, &input.parent.capture.observation_id, &update.step_id))?;
-        let replay_digest = replay_digest(update)?;
+        let replay_digest = match replay_digest(update) {
+            Err(error) => return Ok(Commit::Broken(error)),
+            Ok(digest) => digest,
+        };
         let retry = if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != replay_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.replay_digest"));
@@ -204,15 +216,28 @@ impl Files {
         } else {
             None
         };
-        let current = self.diagnostic_input(&input.parent.capture.observation_id, input.controller_version)?;
+        let mut current = self.diagnostic_input(&input.parent.capture.observation_id, input.controller_version)?;
+        self.add_closed_cases(&mut current, update)?;
         if let Some(moved) = moved_history(&current, input)? {
             return Ok(Commit::Step(HistoryStep::Stale(moved)));
+        }
+        #[cfg(test)]
+        if let Some(refused) = self.planted.as_ref().and_then(|plant| update.revisions.iter().find_map(plant)) {
+            let error = locate_error!(integrity(), "diagnostic.commit.planted");
+            return Ok(match refused {
+                Planted::BrokenRule => Commit::Broken(error),
+                Planted::TooLarge => Commit::Refused(error),
+            });
         }
         let (request, parts) = match sized(input, update) {
             Err(error) => return Ok(Commit::Refused(error)),
             Ok(sized) => sized,
         };
-        let originals = self.validate_diagnostic_update(current, input, diagnosis)?;
+        let originals = match self.validate_diagnostic_update(current, input, diagnosis) {
+            Ok(originals) => originals,
+            Err(Rejected::Rule(error)) => return Ok(Commit::Broken(error)),
+            Err(Rejected::Failed(error)) => return Err(error),
+        };
         let controller_target = input.controller_target()?.clone();
         let binding = self
             .inherited_binding(originals)?
@@ -224,12 +249,11 @@ impl Files {
                     .filter_map(|revision| revision.investigation.as_ref()?.attempt.as_ref())
                     .all(|attempt| attempt.manifest_sha256.is_some())
             });
-        let source = CollectionDescription {
-            partition: culprit_protocol::SourcePartition::Target,
-            target: controller_target,
-            source: DIAGNOSTICS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+        let source = CollectionDescription::of_read(
+            controller_target,
+            culprit_protocol::SourcePartition::Target,
+            DIAGNOSTICS_SOURCE,
+            SourceObservation::Diagnostics(DiagnosticCaptureDescription {
                 parent: input.parent.clone(),
                 controller_version: input.controller_version,
                 step_id: update.step_id.clone(),
@@ -244,10 +268,13 @@ impl Files {
                     .chain(update.revisions.iter().map(|revision| &revision.episode.scope))
                     .map(|scope| Ok((scope.key()?, scope.clone())))
                     .collect::<Result<_>>()?,
-                refusal: diagnosis.refusal.clone(),
+                refusals: diagnosis.refusals.clone(),
             }),
-        };
+        );
         let encoded_update = encode(update)?;
+        let before = input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.as_ref());
+        let ended: Vec<_> = update.checkpoint.watch.iter().flat_map(|after| ended_runs(before, after)).collect();
+        let (database, limits) = (input.source.target.telemetry_id()?, self.journal.limits().clone());
         let reservation = self.reserve_local_bound(&input.connection, &request, binding.as_ref(), |tx, identity| {
             stored::enroll_step(
                 tx,
@@ -261,7 +288,8 @@ impl Files {
                     encoded_update: &encoded_update,
                     replay_digest: &replay_digest,
                 },
-            )
+            )?;
+            ledger::save_runs(tx, &database, ended.into_iter(), &limits)
         })?;
         let identity = reservation.entry.identity.clone();
         let mut files = crate::collector::record_verification::create_bound(
@@ -295,12 +323,25 @@ impl Files {
         Ok(Commit::Step(HistoryStep::Saved(identity)))
     }
 
+    /// An incident that is over isn't in the checkpoint. Its last state is kept beside it, and only that one can go on.
+    pub(crate) fn add_closed_cases(&self, input: &mut DiagnosticInput, update: &DiagnosticUpdate) -> Result<()> {
+        for episode in &update.historical_episodes {
+            if input.previous_episode(&episode.id).is_none()
+                && let Some(closed) =
+                    self.journal.with_conn(|conn| stored::closed_case::<DiagnosticEpisode>(conn, &episode.id))?
+            {
+                input.historical_episodes.push(closed);
+            }
+        }
+        Ok(())
+    }
+
     fn validate_diagnostic_update(
         &mut self,
         current: DiagnosticInput,
         input: &DiagnosticInput,
         diagnosis: &Diagnosis,
-    ) -> Result<BTreeSet<String>> {
+    ) -> Judged<BTreeSet<String>> {
         let update = &diagnosis.update;
         let mut originals = CommitOriginals::new(current)?;
         let current = originals.current();
@@ -312,14 +353,16 @@ impl Files {
         let revised = update.revisions.iter().map(|revision| revision.episode.id.as_str()).collect::<BTreeSet<_>>();
         let expected_history = input.historical_episodes.iter().filter(|prior| revised.contains(prior.id.as_str()));
         if !update.historical_episodes.iter().eq(expected_history) {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+            return Err(rule_broken!(DeliveryProblem::Conflict.error()));
         }
         if acknowledged
             && (update.revisions.is_empty()
-                || update.revisions.iter().any(|revision| revision.previous_revision.is_none()))
+                || update.revisions.iter().any(|revision| {
+                    revision.previous_revision.is_none() && revision.episode.signal.heavy_statement().is_none()
+                }))
         {
             // Retained evidence can support a later CAS transition, but cannot replay baseline admission.
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+            return Err(rule_broken!(DeliveryProblem::Conflict.error()));
         }
         if !valid_digest(&update.step_id)
             || update.checkpoint.input != input.parent
@@ -327,49 +370,76 @@ impl Files {
             || update.checkpoint.controller_version != input.controller_version
             || json_size(update, stored::MAX_UPDATE_BYTES).is_err()
         {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
-        let transition = super::journal::validate_transition(current.checkpoint.as_ref(), update)?;
-        // Without the evidence behind the question there is nothing to verify it against. It only ends.
-        let history_missing = diagnosis.refusal == Some(DiagnosisRefusal::HistoryMissing);
-        let intent = current.investigation_intent()?.filter(|_| !history_missing);
+        let transition =
+            super::journal::validate_transition(current.checkpoint.as_ref(), update).map_err(Rejected::Rule)?;
+        // Nobody observed anything, so no sample has to show it. The last state of each incident says all that it needs.
+        let only_ends_observing = |revision: &DiagnosticRevision| {
+            transition.previous(&revision.episode.id).is_some_and(|prior| prior.ends_unobserved_with(revision))
+        };
+        if acknowledged && !update.revisions.is_empty() && update.revisions.iter().all(only_ends_observing) {
+            return diagnostic_originals(update, &transition).map_err(Rejected::Rule);
+        }
+        // Without fitting evidence behind the question there is nothing to verify it against. It only ends. An input that
+        // changes no incident because it was refused uses nothing of its question or of the poll before it.
+        let unproven = diagnosis.refusals.iter().any(DiagnosisRefusal::leaves_question_unproven);
+        let only_ends =
+            unproven || update.revisions.is_empty() && diagnosis.refusals.iter().any(DiagnosisRefusal::loses_sample);
+        let intent = current.investigation_intent()?.filter(|_| !only_ends);
         if let Some(intent) = intent {
+            #[cfg(test)]
+            self.planted_answer()?;
             self.verify_investigation_intent(intent)?;
         }
         let current_rows = current.rows.iter().map(|row| &row.reference).collect::<HashSet<_>>();
-        let paired_original =
-            if let Some(activity) = current.source.page_wait_targets().and_then(|capture| capture.original_activity) {
-                Some(self.verified_page_task_activity(activity)?.0)
-            } else {
-                None
-            };
+        // An answer about one request is checked below, with the report that it gives. An answer about every request of a
+        // poll can also open incidents, and their first evidence is in that poll.
+        let whole_poll = current.source.own_scope().filter(|_| !only_ends && current.source.focus().is_none());
+        let paired_original = match whole_poll {
+            Some(scope) => self.verify_built_from(scope)?,
+            None => None,
+        };
         let original_frame = paired_original.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
         let mut recovery_frame = None;
-        let original_source =
-            if !update.revisions.is_empty() && diagnostic_original_source_kind(&current.source).is_some() {
-                Some(
-                    DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
-                        .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
-                        .with_counter_predecessors(&current.counter_predecessors)?,
-                )
-            } else {
-                None
-            };
+        let recorded = self.recorded_hour(update, &transition, &current, acknowledged)?;
+        let original_source: Option<Box<dyn OriginalEvidence + '_>> = if let Some(recorded) = &recorded {
+            let rows = current.original_rows();
+            Some(Box::new(HeavyStatementEvidence::new(&current.source, &current.parent, &rows, recorded)?))
+        } else if !update.revisions.is_empty() && diagnostic_original_source_kind(&current.source).is_some() {
+            Some(Box::new(
+                DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
+                    .with_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
+                    .with_counter_predecessors(&current.counter_predecessors)?,
+            ))
+        } else {
+            None
+        };
         for revision in &update.revisions {
             let source_read_result = revision
                 .investigation
                 .as_deref()
-                .map(|event| self.validate_investigation_event(event, &current, history_missing))
+                .map(|event| self.validate_investigation_event(event, &current, unproven))
                 .transpose()?
                 .flatten();
             if revision.previous_revision.is_none() {
-                validate_new_episode(&current, &revision.episode, original_frame.as_ref(), original_source.as_ref())?;
-            }
-            if intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode)) {
-                return Err(locate_error!(integrity()));
+                validate_new_episode(&current, &revision.episode, original_frame.as_ref(), original_source.as_deref())?;
             }
             let prior = transition.previous(&revision.episode.id);
+            let took_over = prior.is_some_and(|prior| revision.episode.only_took_over_answers(prior));
+            if intent.is_some_and(|intent| !intent.permits_result_episode(&revision.episode)) && !took_over {
+                return Err(rule_broken!());
+            }
             self.validate_revision_inputs(&mut originals, &current_rows, prior, revision, intent)?;
+            if revision.episode.query_history != prior.and_then(|prior| prior.query_history.clone()) {
+                // Nothing else changes in such a step, so the rest is as true as it was.
+                let is_this_read = revision.episode.query_history.as_ref() == Some(&current.parent)
+                    && current.source.query_history().is_some();
+                if !is_this_read || !prior.is_some_and(|prior| prior.adds_only_query_history(&revision.episode)) {
+                    return Err(rule_broken!());
+                }
+                continue;
+            }
             if let Some(report) = &revision.episode.report {
                 let previous_report = prior
                     .filter(|episode| episode.retained_in_checkpoint())
@@ -380,11 +450,11 @@ impl Files {
                     let source = &report_input.source;
                     let focus = source.focus();
                     if !matches!(report, DiagnosticReport::OriginalObservation { .. }) && focus.is_none() {
-                        return Err(locate_error!(integrity()));
+                        return Err(rule_broken!());
                     }
-                    if let Some(holders) = source.page_task_holder_focus() {
-                        self.verify_page_task_holder_focus(holders)?;
-                    } else if source.page_wait_writer_focus().is_none()
+                    // A report that goes back to a later row is checked with that row and the whole poll below.
+                    let from = source.own_scope().and_then(BuildsOn::built_from);
+                    if from.is_none_or(|from| from.row.is_none())
                         && let Some(focus) = focus
                     {
                         self.verify_focus_parent(focus)?;
@@ -396,35 +466,38 @@ impl Files {
                         || report_intent.is_some_and(|intent| !intent.matches_episode(&revision.episode))
                         || focus.is_some_and(|focus| !revision.inputs.contains(&focus.parent))
                     {
-                        return Err(locate_error!(integrity()));
+                        return Err(rule_broken!());
                     }
-                    self.validate_report_participants(&revision.episode, &report_input, original_source.as_ref())?;
+                    self.validate_report_participants(&revision.episode, &report_input, original_source.as_deref())?;
                     if let Some(intent) = report_intent {
                         self.verify_investigation_intent(intent)?;
                         if let Some(owner) = &intent.shared_owner
                             && !revision.inputs.contains(owner)
                         {
-                            return Err(locate_error!(integrity()));
+                            return Err(rule_broken!());
                         }
                     }
                 }
             }
-            self.validate_source_read_revision(
-                prior,
-                revision,
-                source_read_result.as_ref(),
-                &current,
-                history_missing,
-            )?;
+            let known_hours = prior.map_or(&[][..], |episode| &episode.whole_hour);
+            if revision.episode.whole_hour != known_hours
+                && !original_source.as_ref().is_some_and(|original| original.confirms_whole_hour(&revision.episode))
+            {
+                return Err(rule_broken!());
+            }
+            // Each revision of this update is checked here, and the incidents of the last one were.
+            let known = current.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
+            let known = known.chain(update.revisions.iter().map(|revision| &revision.episode));
+            source_read::validate_shared_answers(prior, &revision.episode, known)?;
+            self.validate_source_read_revision(prior, revision, source_read_result.as_ref(), &current, unproven)?;
             if revision.episode.lifecycle == DiagnosticLifecycle::Resolved
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)
             {
-                let proof = revision.episode.recovery.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+                let proof = revision.episode.recovery.as_ref().ok_or_else(|| rule_broken!())?;
                 let episode = &revision.episode;
                 let verified = if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
                     intent.is_none_or(|intent| intent.shared_owner.is_none())
-                        && original_source.as_ref().and_then(|original| original.recovery_proof(episode)).as_ref()
-                            == Some(proof)
+                        && original_source.as_ref().is_some_and(|original| original.confirms_recovery(episode, proof))
                 } else if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) {
                     if recovery_frame.is_none() {
                         recovery_frame = Some(current.activity_frame()?);
@@ -436,20 +509,40 @@ impl Files {
                     episode.matches_recovery_header(proof, &current.source, &current.parent, intent)
                 };
                 if !verified {
-                    return Err(locate_error!(integrity()));
-                }
-                if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                    let Some(participant) = current.source.focused_wait_participant() else {
-                        return Err(locate_error!(integrity()));
-                    };
-                    self.verify_focus_parent(participant)?;
-                    if !revision.inputs.contains(parent) {
-                        return Err(locate_error!(integrity()));
-                    }
+                    return Err(rule_broken!());
                 }
             }
         }
-        diagnostic_originals(update, &transition)
+        diagnostic_originals(update, &transition).map_err(Rejected::Rule)
+    }
+
+    /// What the analysis of the input said about its hour, if this update is about the incidents of statements. Without
+    /// that, nothing confirms such an update. The input's own diagnosis comes first. What only asks or answers a question
+    /// of such an incident says nothing about an hour.
+    fn recorded_hour(
+        &mut self,
+        update: &DiagnosticUpdate,
+        transition: &CheckedTransition<'_, DiagnosticEpisode>,
+        input: &DiagnosticInput,
+        acknowledged: bool,
+    ) -> Judged<Option<RecordedHour>> {
+        let of_statements = |revision: &&DiagnosticRevision| {
+            let prior = transition.previous(&revision.episode.id);
+            revision.episode.signal.heavy_statement().is_some()
+                && !prior.is_some_and(|prior| revision.episode.only_changed_questions(prior))
+        };
+        let Some(revision) = update.revisions.iter().find(of_statements) else { return Ok(None) };
+        let conflict =
+            || Rejected::Rule(locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.analyzed_hour"));
+        if !acknowledged {
+            return Err(conflict());
+        }
+        let hours = self.journal.with_conn(|conn| stored::hours_of(conn, &input.parent.capture.observation_id))?;
+        let is_same = |hour: &RecordedHour| {
+            matches!(&revision.episode.scope.population, DiagnosticPopulation::QueryHistory { history }
+                if *history == hour.history)
+        };
+        hours.into_iter().find(is_same).map(Some).ok_or_else(conflict)
     }
 
     /// Reuse a receipt only for the episode whose predecessor authenticated it. A sibling
@@ -461,12 +554,12 @@ impl Files {
         prior: Option<&DiagnosticEpisode>,
         revision: &DiagnosticRevision,
         intent: Option<&DiagnosticInvestigationIntent>,
-    ) -> Result<()> {
+    ) -> Judged<()> {
         if let Some(intent) = intent
             && let Some(owner) = &intent.shared_owner
             && (!revision.inputs.contains(intent.focus.parent()) || !revision.inputs.contains(owner))
         {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
         let mut known = HashSet::new();
         if let Some(previous) = prior {
@@ -484,14 +577,14 @@ impl Files {
                     && intent.matches_shared_owner(source, row)
             });
             if source.target.telemetry_id()? != revision.episode.scope.target.telemetry_id()? && !shared_owner {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
             known.insert(reference);
         }
         let episode = &revision.episode;
         for reference in [&episode.first, &episode.latest].into_iter().chain(episode.peak.iter()) {
             if !current.contains(reference) && !known.contains(reference) {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
         }
         Ok(())
@@ -501,35 +594,32 @@ impl Files {
         &mut self,
         episode: &DiagnosticEpisode,
         input: &DiagnosticInput,
-        original: Option<&DiagnosticOriginalEvidence>,
-    ) -> Result<()> {
+        original: Option<&dyn OriginalEvidence>,
+    ) -> Judged<()> {
         let source = &input.source;
         if let Some(DiagnosticReport::OriginalObservation { observation, .. }) = &episode.report {
-            let primary = input
-                .rows
-                .iter()
-                .find(|entry| entry.reference == *observation)
-                .ok_or_else(|| locate_error!(integrity()))?;
-            if !original.ok_or_else(|| locate_error!(integrity()))?.matches_episode(episode)
+            let primary =
+                input.rows.iter().find(|entry| entry.reference == *observation).ok_or_else(|| rule_broken!())?;
+            if !original.ok_or_else(|| rule_broken!())?.matches_episode(episode)
                 || !episode.report_matches_observation(source, &primary.row)
             {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
             return Ok(());
         }
         if let Some(required) =
-            episode.verify_focused_rows(source, &input.original_rows()).map_err(|_| locate_error!(integrity()))?
+            episode.verify_focused_rows(source, &input.original_rows()).map_err(|_| rule_broken!())?
         {
             let parent =
                 self.diagnostic_input(&required.activity().capture.observation_id, input.controller_version)?;
             if parent.parent != required.activity().capture_ref() {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
             let frame = parent.activity_frame()?;
             let related = required.related_page().map(|reference| self.diagnostic_reference(reference)).transpose()?;
             required
                 .verify(&frame, related.as_ref().map(|(source, row)| (source, &row.record)))
-                .map_err(|_| locate_error!(integrity()))?;
+                .map_err(|_| rule_broken!())?;
         }
         Ok(())
     }
@@ -538,12 +628,12 @@ impl Files {
         &mut self,
         event: &DiagnosticInvestigationEvent,
         input: &DiagnosticInput,
-        history_missing: bool,
-    ) -> Result<Option<CollectionDescription>> {
+        unproven: bool,
+    ) -> Judged<Option<CollectionDescription>> {
         if !event.is_valid() {
-            return Err(locate_error!(integrity()));
+            return Err(rule_broken!());
         }
-        if !history_missing {
+        if !unproven {
             self.verify_investigation_intent(&event.intent)?;
         }
         if matches!(event.intent.focus, DiagnosticFocus::SourceRead { .. })
@@ -554,18 +644,19 @@ impl Files {
         if let Some(attempt) = &event.attempt {
             let owner = DiagnosticInvestigationLineage::from_intent(&event.intent)?;
             if attempt.manifest_sha256.is_some() {
+                // The file is no longer the one that the read left, so this is damage.
                 if self.attempt_receipt(&attempt.capture, Some(&owner))? != *attempt {
-                    return Err(locate_error!(integrity()));
+                    return Err(locate_error!(integrity()).into());
                 }
             } else {
                 // An allocation-only receipt preserves storage failure history without attesting damaged bytes.
                 let capture = self.journal.capture(&attempt.capture.observation_id)?;
                 if capture.identity != attempt.capture || !owner.matches_request(&capture.request) {
-                    return Err(locate_error!(integrity()));
+                    return Err(locate_error!(integrity()).into());
                 }
             }
         }
-        if let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome {
+        if let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome {
             let input = self.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
             if input.parent != *capture
                 || !event.intent.matches_result_source(&input.source)
@@ -574,7 +665,7 @@ impl Files {
                     .as_ref()
                     .is_none_or(|owner| !owner.matches_intent(&event.intent.focus, &event.intent))
             {
-                return Err(locate_error!(integrity()));
+                return Err(rule_broken!());
             }
         }
         Ok(None)
@@ -585,11 +676,12 @@ enum Commit {
     Step(HistoryStep<CaptureIdentity>),
     /// The diagnosis is over a fixed limit, and nothing was reserved for it.
     Refused(Error),
+    /// The diagnosis breaks a rule of the history, and nothing was reserved for it.
+    Broken(Error),
 }
 
 fn make_room(update: &mut DiagnosticUpdate) -> bool {
-    json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err()
-        && forget_oldest_uncertain(&mut update.checkpoint.episodes)
+    json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() && forget_oldest(&mut update.checkpoint.episodes)
 }
 
 /// Room for what the file adds to each row. The encoder still admits every final row.
@@ -626,6 +718,9 @@ pub(super) fn checkpoint_parts(
         input: checkpoint.input.clone(),
         part: 0,
         parts: MAX_DIAGNOSTIC_EPISODES as u32,
+        watch: checkpoint.watch.clone(),
+        ended: checkpoint.ended.clone(),
+        recorded: checkpoint.recorded.clone(),
         episodes: vec![],
     };
     let limit =
@@ -645,6 +740,9 @@ pub(super) fn checkpoint_parts(
                 input: checkpoint.input.clone(),
                 part: output.len() as u32,
                 parts: MAX_DIAGNOSTIC_EPISODES as u32,
+                watch: checkpoint.watch.clone(),
+                ended: checkpoint.ended.clone(),
+                recorded: checkpoint.recorded.clone(),
                 episodes: vec![last],
             };
             if serde_json::to_vec(&part).map_err(|_| locate_error!(integrity()))?.len() > limit {
@@ -665,14 +763,14 @@ fn validate_new_episode(
     input: &DiagnosticInput,
     episode: &DiagnosticEpisode,
     original: Option<&ActivityFrameEvidence<'_>>,
-    source_original: Option<&DiagnosticOriginalEvidence>,
-) -> Result<()> {
-    let row = input.rows.iter().find(|row| row.reference == episode.first).ok_or_else(|| locate_error!(integrity()))?;
+    source_original: Option<&dyn OriginalEvidence>,
+) -> Judged<()> {
+    let row = input.rows.iter().find(|row| row.reference == episode.first).ok_or_else(|| rule_broken!())?;
     if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
-        && (!source_original.ok_or_else(|| locate_error!(integrity()))?.starts_episode(episode)?
+        && (!source_original.ok_or_else(|| rule_broken!())?.starts_episode(episode)?
             || !episode.original_observation_matches(&input.source, &row.row.record))
     {
-        return Err(locate_error!(integrity()));
+        return Err(rule_broken!());
     }
     episode.verify_new_episode_scope(&input.source, &row.row.record, &row.reference, original)?;
     Ok(())

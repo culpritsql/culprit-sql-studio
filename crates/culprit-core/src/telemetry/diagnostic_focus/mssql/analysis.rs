@@ -16,10 +16,10 @@ pub(crate) trait MssqlFocusFact {
 impl MssqlFocusFact for crate::facts::MssqlFact {
     fn focused_analysis(&self) -> Option<FocusedAnalysis<'_>> {
         match self {
-            Self::FocusedPageWaitScope { result } => Some(
+            Self::FocusedPageWaitScope { .. } => Some(
                 FocusedAnalysis::database(page, PriorEpisode::Required)
                     .with_shared_owner()
-                    .with_retained(RetainedRoute::AttachContext(&result.focus.participant().parent)),
+                    .with_retained(RetainedRoute::AttachContext),
             ),
             Self::FocusedCompilationAdmissionScope { .. } => Some(
                 FocusedAnalysis::database(compilation, PriorEpisode::Required)
@@ -30,12 +30,8 @@ impl MssqlFocusFact for crate::facts::MssqlFact {
                 FocusedAnalysis::database(tasks, PriorEpisode::Optional)
                     .with_retained(RetainedRoute::PairedActivity(activity)),
             ),
-            Self::PageWaitWritersScope { .. } => Some(
-                FocusedAnalysis::database(writers, PriorEpisode::Required).with_retained(RetainedRoute::VerifyParents),
-            ),
-            Self::PageTaskHoldersScope { .. } => Some(
-                FocusedAnalysis::database(holders, PriorEpisode::Optional).with_retained(RetainedRoute::VerifyParents),
-            ),
+            Self::PageWaitWritersScope { .. } => Some(FocusedAnalysis::database(writers, PriorEpisode::Required)),
+            Self::PageTaskHoldersScope { .. } => Some(FocusedAnalysis::database(holders, PriorEpisode::Optional)),
             Self::FocusedRequestMemoryScope { .. } => Some(FocusedAnalysis::database(memory, PriorEpisode::Required)),
             _ => None,
         }

@@ -16,7 +16,7 @@ fn xml(at: &str) -> String {
     )
 }
 fn analyze(xml: &str) -> NativeLogAnalysis {
-    analyze_bytes(xml.as_bytes(), NativeLogFormat::MssqlExtendedEventsXml, Default::default()).unwrap()
+    analyze_bytes(xml.as_bytes(), named("mssql-extended-events-xml"), Default::default()).unwrap()
 }
 #[test]
 fn log_presentation_needs_the_registered_importer_and_matching_evidence_owner() {
@@ -29,10 +29,10 @@ fn log_presentation_needs_the_registered_importer_and_matching_evidence_owner() 
         assert_eq!(published.report, analysis.report);
         let wire = serde_json::to_string(&published).unwrap();
         assert!(wire.contains("native-driver-label") && wire.contains("native-db-label"));
-        assert_eq!(target.engine, Some(formats::EVENT_XML.engine));
+        assert_eq!(target.engine, Some(named("mssql-extended-events-xml").engine()));
         assert!(prepare_presentation(analysis.clone(), &excluded, level).is_err());
     }
-    analysis.input.format = NativeLogFormat::PostgresJson;
+    analysis.input.format = named("postgres-json");
     assert!(prepare_presentation(analysis, &roster, culprit_model::AdviceDisclosure::Granted).is_err());
 }
 
@@ -73,7 +73,7 @@ fn selected_regular_xml_file_has_the_same_artifact_and_report_and_unknown_prefix
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(input.as_bytes()).unwrap();
     file.flush().unwrap();
-    let actual = analyze_file(file.path(), NativeLogFormat::MssqlExtendedEventsXml, Default::default()).unwrap();
+    let actual = analyze_file(file.path(), named("mssql-extended-events-xml"), Default::default()).unwrap();
     let expected = analyze(&input);
     assert_eq!(actual.input, expected.input);
     assert_eq!(actual.report, expected.report);
@@ -83,7 +83,7 @@ fn selected_regular_xml_file_has_the_same_artifact_and_report_and_unknown_prefix
         assert_eq!(actual.source.state, SourceState::Partial);
         assert!(!actual.is_read_complete());
         assert_eq!(actual.evidence.native_failures_count(), Some(0));
-        assert_eq!(&actual.evidence.engine(), formats::EVENT_XML.engine);
+        assert_eq!(&actual.evidence.engine(), named("mssql-extended-events-xml").engine());
         prepare_presentation(
             actual,
             &culprit_portable_roster::builtin_roster(),
@@ -93,7 +93,7 @@ fn selected_regular_xml_file_has_the_same_artifact_and_report_and_unknown_prefix
     }
     let partial = analyze_bytes(
         input.as_bytes(),
-        NativeLogFormat::MssqlExtendedEventsXml,
+        named("mssql-extended-events-xml"),
         NativeLogLimits {
             input_bytes: input.len() - 1,
             record_bytes: input.len() - 1,
@@ -114,7 +114,7 @@ fn caller_drop_expiry_and_mid_read_cancellation_stop_the_existing_bounded_owner_
     drop(guard);
     let result = analyze_file_with(
         Path::new("not-opened-private-path"),
-        NativeLogFormat::MssqlExtendedEventsXml,
+        named("mssql-extended-events-xml"),
         Default::default(),
         &handle,
     )
@@ -147,7 +147,7 @@ fn supplied_xml_uses_the_original_callers_cancel_deadline_and_input_bounds() {
     let guard = OperationGuard::new(LOG_IMPORT_TIMEOUT).unwrap();
     let operation = guard.handle();
     let actual =
-        analyze_bytes_with(input.as_bytes(), NativeLogFormat::MssqlExtendedEventsXml, Default::default(), &operation)
+        analyze_bytes_with(input.as_bytes(), named("mssql-extended-events-xml"), Default::default(), &operation)
             .unwrap();
     let expected = analyze(&input);
     assert_eq!(actual.input, expected.input);
@@ -155,17 +155,13 @@ fn supplied_xml_uses_the_original_callers_cancel_deadline_and_input_bounds() {
     assert_eq!(actual.native_events, expected.native_events);
     drop(guard);
     let error =
-        analyze_bytes_with(input.as_bytes(), NativeLogFormat::MssqlExtendedEventsXml, Default::default(), &operation)
+        analyze_bytes_with(input.as_bytes(), named("mssql-extended-events-xml"), Default::default(), &operation)
             .unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
     let expired = OperationGuard::new(std::time::Duration::ZERO).unwrap();
-    let error = analyze_bytes_with(
-        input.as_bytes(),
-        NativeLogFormat::MssqlExtendedEventsXml,
-        Default::default(),
-        &expired.handle(),
-    )
-    .unwrap_err();
+    let error =
+        analyze_bytes_with(input.as_bytes(), named("mssql-extended-events-xml"), Default::default(), &expired.handle())
+            .unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
 }
 
@@ -178,8 +174,8 @@ fn binary_xel_intake_preserves_buffer_locations_unassigned_resource_and_rejects_
     file.write_all(SAMPLE_XEL).unwrap();
     file.flush().unwrap();
 
-    let result = analyze_file(file.path(), NativeLogFormat::MssqlExtendedEventsXel, Default::default()).unwrap();
-    assert_eq!(result.input.format, NativeLogFormat::MssqlExtendedEventsXel);
+    let result = analyze_file(file.path(), named("mssql-extended-events-xel"), Default::default()).unwrap();
+    assert_eq!(result.input.format, named("mssql-extended-events-xel"));
     assert!(result.input.complete);
     assert_eq!(result.input.sha256, digest(SAMPLE_XEL));
     let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExtendedEvents(evidence)) =
@@ -203,9 +199,9 @@ fn binary_xel_intake_preserves_buffer_locations_unassigned_resource_and_rejects_
     assert!(!serde_json::to_string(&result).unwrap().contains("private-xel-error-canary"));
 
     // XML is never accepted on the binary .xel route, and binary .xel is never accepted on the XML route.
-    let xml_as_xel = analyze_bytes(b"<events/>", NativeLogFormat::MssqlExtendedEventsXel, Default::default()).unwrap();
+    let xml_as_xel = analyze_bytes(b"<events/>", named("mssql-extended-events-xel"), Default::default()).unwrap();
     assert_eq!(xml_as_xel.stopped, Some(NativeLogProblem::NativeShape));
-    let xel_as_xml = analyze_bytes(SAMPLE_XEL, NativeLogFormat::MssqlExtendedEventsXml, Default::default()).unwrap();
+    let xel_as_xml = analyze_bytes(SAMPLE_XEL, named("mssql-extended-events-xml"), Default::default()).unwrap();
     assert!(!xel_as_xml.is_read_complete());
     assert_eq!(xel_as_xml.evidence.native_failures_count(), Some(0));
 }

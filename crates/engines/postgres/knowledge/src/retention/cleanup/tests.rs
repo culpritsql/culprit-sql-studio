@@ -1,5 +1,5 @@
 use super::{CleanupCapture, CleanupHorizon, CleanupRow, read};
-use crate::retention::{RetentionCoverage, RetentionObservation};
+use crate::retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot};
 use culprit_model::Counter;
 use culprit_model::{StateSourceCoverage, resources::CLEANUP_SLOT_ATTENTION_XIDS};
 use culprit_protocol::{StateSnapshotDescription, text_query::Row};
@@ -61,6 +61,30 @@ fn authenticated_native_rows_preserve_ties_and_unknown_distances_veto_the_horizo
         assert!(capture().matches_pin(first_row(), &pin));
         assert!(!capture().matches_pin(second_row(), &pin));
     }
+}
+
+#[test]
+fn saved_holders_need_the_one_row_that_says_what_the_reads_cover() {
+    let header = snapshot();
+    let coverage = read::coverage(false);
+    let coverage_key = coverage.key().unwrap();
+    let (first, second) = (slot("first", Some(5)), slot("second", None));
+    let keys = [first.key().unwrap(), second.key().unwrap()];
+    let covered =
+        || Some(CleanupRow::Coverage { source: RetentionCoverage::SOURCE, key: &coverage_key, coverage: &coverage });
+    let held = || {
+        [(&first, &keys[0]), (&second, &keys[1])]
+            .map(|(holder, key)| Some(CleanupRow::Holder { source: &holder.source, key, holder }))
+    };
+    let read = |rows: Vec<Option<CleanupRow<'_>>>| RetentionSnapshot::from_rows(&header.sources, rows, true);
+
+    let saved = read([covered()].into_iter().chain(held()).collect()).unwrap().unwrap();
+    assert_eq!(saved.holders, [first.clone(), second.clone()]);
+    assert_eq!(saved.sources.len(), coverage.native_sources.len());
+    assert!(read(held().into()).unwrap().is_none(), "the holders alone don't say which one is the oldest");
+    assert!(read(vec![covered(), covered()]).is_err());
+    assert!(read(vec![covered(), None]).is_err(), "a row of another kind");
+    assert!(RetentionSnapshot::from_rows(&[], [covered()], true).is_err(), "a covered source without its outcome");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection,
     CurrentRequestWorkProfile, ExportedRecord, FocusedRequestResult, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, bind_mysql_request_work,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation, assert_operational_capture};
 use culprit_clickhouse_knowledge::evidence::{
@@ -145,7 +145,11 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 stage,
             }),
         };
-        vec![TelemetryRecord::Operational(bind_mysql_request_work(point, SOURCE).unwrap())]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+            SOURCE,
+            point.key().unwrap(),
+            culprit_core::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
+        ))]
     } else {
         vec![]
     };
@@ -261,16 +265,14 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
             written_bytes: culprit_model::Counter::new(0),
             memory_bytes: Some(culprit_model::Counter::new(0)),
             cpu_us: None,
+            slept_us: None,
         },
         interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
     };
-    let rows = vec![TelemetryRecord::Operational(
-        culprit_core::facts::clickhouse::capture_observation(
-            source.source.as_str(),
-            ClickhouseFact::CurrentRequestWork(Box::new(point)),
-        )
-        .unwrap(),
-    )];
+    let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
+    let key = fact.capture_key(&source.source).unwrap();
+    let row = culprit_core::Observation::engine_sample(source.source.as_str(), key, fact.into());
+    let rows = vec![TelemetryRecord::Operational(row)];
     source.observation = SourceObservation::current_request_work(
         CurrentRequestWorkProfile::ClickHouseProcess,
         StateSnapshotDescription {
@@ -309,19 +311,7 @@ fn focus_from_original(parent_source: CollectionDescription, original: ActivityO
     let reference =
         DiagnosticEvidenceRef::from_export(&parent_source, &recovery.manifest.capture_manifest_sha256, &exported, 0)
             .unwrap();
-    let focus = ActivityRequestFocus {
-        parent: reference,
-        target: parent_source.target.clone(),
-        partition: parent_source.partition.clone(),
-        database_writable: parent_source.observation.activity().unwrap().database_writable,
-        source: parent_source.source.clone(),
-        epoch: EPOCH.into(),
-        original_observed_at: PARENT_AT.into(),
-        statement_identity: original.statement_identity.clone(),
-        original,
-    };
-    assert!(focus.matches_parent(&parent_source, &focus.original, &focus.parent));
-    focus
+    ActivityRequestFocus::from_original(&parent_source, &original, &reference).unwrap().unwrap()
 }
 
 fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservation) {
@@ -378,6 +368,7 @@ fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservatio
             scope: MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected("mysql-current-activity".into(), 1),
         }),

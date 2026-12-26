@@ -94,7 +94,7 @@ impl ServiceReporter for Progress {
         Ok(())
     }
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
-        self.archive.lock().unwrap().push(outage.as_ref().map(|outage| outage.collecting));
+        self.archive.lock().unwrap().push(outage.as_ref().map(|outage| outage.awaited.is_none()));
         if let Some(reason) = outage.and_then(|outage| outage.sign_in) {
             *self.sign_in.lock().unwrap() = Some(reason);
         }

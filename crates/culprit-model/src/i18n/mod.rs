@@ -17,6 +17,7 @@ mod plural;
 mod recorded;
 mod recording;
 mod report_text;
+mod restated;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

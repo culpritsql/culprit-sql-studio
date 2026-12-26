@@ -1,12 +1,14 @@
 //! Side effects have a durable intent committed before any external write.
 use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
+use crate::failing::{Failed, Failing, Fate, SharedFailing, Stage};
 use crate::failure::{io_failure, io_failure_at, journal_failure};
-use crate::{blocking_state::BlockingState, durable_fs, quarantine};
+use crate::{blocking_state::BlockingState, durable_fs, journal_open::other_version, quarantine};
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::range::{RangeDomain, RangeManifest};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
+use culprit_model::advice_sql::for_the_store;
 use culprit_model::error::NamedRule;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -20,7 +22,7 @@ use std::{
     sync::Arc,
 };
 
-const JOURNAL_VERSION: i64 = 6;
+const JOURNAL_VERSION: i64 = 7;
 const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
@@ -74,7 +76,8 @@ fn unreadable(cause: &rusqlite::Error) -> culprit_model::Error {
     }
 }
 fn encode(value: &impl Serialize) -> Result<String> {
-    serde_json::to_string(value).map_err(|_| locate_error!(integrity(), "delivery.journal.record_encodes"))
+    for_the_store(|| serde_json::to_string(value))
+        .map_err(|_| locate_error!(integrity(), "delivery.journal.record_encodes"))
 }
 fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
     serde_json::from_str(value).map_err(|_| locate_error!(integrity()))
@@ -187,6 +190,7 @@ impl Journal {
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute_batch("CREATE TABLE identity(contract TEXT NOT NULL,store_id TEXT);
+          CREATE TABLE failing(state TEXT NOT NULL);
           CREATE TABLE delivery_manifests(id TEXT PRIMARY KEY,manifest TEXT NOT NULL,sha TEXT NOT NULL,bytes INTEGER NOT NULL);
           CREATE INDEX immutable_manifest_bytes ON delivery_manifests(bytes);
           CREATE TABLE deliveries(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL REFERENCES delivery_manifests(id) ON DELETE CASCADE,directory TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,captured_at INTEGER NOT NULL,phase TEXT NOT NULL CHECK(phase=json_extract(state,'$.phase')),manifest_bytes INTEGER NOT NULL);
@@ -194,6 +198,8 @@ impl Journal {
           CREATE INDEX delivery_backlog ON deliveries(phase,captured_at);
           CREATE INDEX due_delivery ON deliveries(json_extract(state,'$.retry_at_ms'),ordinal) WHERE phase NOT IN ('retired','quarantined');").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute("INSERT INTO identity VALUES(?1,NULL)", [encode(&contract)?])
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        tx.execute("INSERT INTO failing VALUES('{}')", [])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.pragma_update(None, "user_version", JOURNAL_VERSION)
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
@@ -211,7 +217,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if version != JOURNAL_VERSION {
             let problem = DeliveryProblem::UnsupportedSchema;
-            let error = problem.error().with_message(culprit_model::t!("delivery.journal.unsupported_format"));
+            let error = problem.error().with_message(other_version(&path, version, JOURNAL_VERSION));
             return Err(locate_error!(error, "delivery.journal.format_supported"));
         }
         drop(preflight);
@@ -392,6 +398,21 @@ impl Journal {
                 "UPDATE deliveries SET state=?1,phase=json_extract(?1,'$.phase'),version=version+1 WHERE id=?2",
                 params![encode(&state)?, id],
             )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        Ok(())
+    }
+    fn failing(&self) -> Result<SharedFailing> {
+        let saved: Option<String> = self
+            .connection
+            .query_row("SELECT CASE WHEN typeof(state)='text' THEN state END FROM failing", [], |row| row.get(0))
+            .optional()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            .flatten();
+        Ok(SharedFailing::from_json(saved.as_deref().unwrap_or_default()))
+    }
+    fn save_failing(&self, failing: &SharedFailing) -> Result<()> {
+        self.connection
+            .execute("UPDATE failing SET state=?1", [failing.to_json()])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
@@ -642,35 +663,62 @@ impl Journal {
 /// file lock or let another state transition pass a transaction whose outcome is still unknown.
 pub struct DeliveryJournal {
     state: BlockingState<Journal>,
+    failing: SharedFailing,
 }
 #[derive(Clone)]
 pub struct DeliveryHealthReader {
     state: BlockingState<Journal>,
+    failing: SharedFailing,
 }
 impl DeliveryHealthReader {
+    /// What this journal rests or has given up.
+    pub fn failing(&self) -> Failing {
+        self.failing.lock().clone()
+    }
     pub async fn backlog(&self) -> Result<DeliveryBacklog> {
         self.state.run(|| |journal| journal.backlog()).await
     }
 }
 impl DeliveryJournal {
     pub fn health_reader(&self) -> DeliveryHealthReader {
-        DeliveryHealthReader { state: self.state.clone() }
+        DeliveryHealthReader { state: self.state.clone(), failing: self.failing.clone() }
     }
-    fn from_journal(journal: Journal) -> Self {
-        Self { state: BlockingState::new(journal, || locate_error!(DeliveryProblem::Storage.error())) }
+    fn from_journal(journal: Journal) -> Result<Self> {
+        let failing = journal.failing()?;
+        let state = BlockingState::new(journal, || locate_error!(DeliveryProblem::Storage.error()));
+        Ok(Self { state, failing })
     }
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
-        Journal::create(root, contract).map(Self::from_journal)
+        Journal::create(root, contract).and_then(Self::from_journal)
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
-        Journal::open(root, contract).map(Self::from_journal)
+        Journal::open(root, contract).and_then(Self::from_journal)
+    }
+    pub(super) async fn failed(&self, failed: Failed<'_>, error: &culprit_model::Error, now: i64) -> Result<Fate> {
+        let fate = self.failing.lock().failed(failed, error, now);
+        self.save_failing().await?;
+        Ok(fate)
+    }
+    pub(super) async fn went_well(&self, stage: Stage, piece: &str) -> Result<()> {
+        let is_news = self.failing.lock().went_well(stage, piece);
+        if is_news { self.save_failing().await } else { Ok(()) }
+    }
+    pub(super) fn waits(&self, stage: Stage, piece: &str, now: i64) -> bool {
+        self.failing.lock().waits(stage, piece, now)
+    }
+    pub(super) fn stage_waits(&self, stage: Stage, now: i64) -> bool {
+        self.failing.lock().stage_waits(stage, now)
+    }
+    async fn save_failing(&self) -> Result<()> {
+        let failing = self.failing.clone();
+        self.state.run(|| move |journal| journal.save_failing(&failing)).await
     }
     /// Check the saved namespace while holding the journal lock. Leave an unbound journal
     /// unbound until the host has checked all surviving state for this collection.
     pub fn open_for_store(root: &Path, contract: Contract, store_id: &str) -> Result<Self> {
         let journal = Journal::open(root, contract)?;
         journal.check_store(store_id)?;
-        Ok(Self::from_journal(journal))
+        Self::from_journal(journal)
     }
     /// The first of these ranges that this journal doesn't hold, whatever became of the others.
     pub(super) async fn first_unknown(&self, range_ids: Vec<String>) -> Result<Option<String>> {
@@ -765,7 +813,7 @@ impl DeliveryJournal {
                 move |journal| {
                     let loaded = journal.load::<D>(&id);
                     if let Err(error) = &loaded
-                        && !super::worker::fatal(error)
+                        && error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity))
                     {
                         journal.set_aside(&id, error)?;
                     }
@@ -847,6 +895,28 @@ fn configure(connection: &Connection) -> Result<()> {
         storage,
         integrity,
     )
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::encode;
+    use culprit_model::advice_sql::for_any_reader;
+    use culprit_protocol::{DiagnosticCaptureRef, capture_digest};
+
+    #[test]
+    fn the_journal_keeps_digests_that_a_reader_does_not_get() {
+        let capture = DiagnosticCaptureRef {
+            capture: culprit_model::CaptureIdentity { observation_id: "reading-1".into(), revision: None },
+            manifest_sha256: culprit_model::plan::digest(b"manifest").into(),
+            source_scope_id: "scope".into(),
+        };
+        let stored = serde_json::to_string(&capture).unwrap();
+        for_any_reader(|| {
+            assert!(!serde_json::to_string(&capture).unwrap().contains(capture.manifest_sha256.as_str()));
+            assert_eq!(encode(&capture).unwrap(), stored);
+            assert_eq!(capture_digest(&capture).unwrap(), culprit_model::plan::digest(stored.as_bytes()));
+        });
+    }
 }
 
 #[cfg(test)]
@@ -972,7 +1042,7 @@ mod quarantine_tests {
         let error = Journal::open(root.path(), contract()).err().unwrap();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
         assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.journal.format_supported"));
-        assert_eq!(error.message, "This delivery journal uses an unsupported format.");
+        assert_eq!(error.message, other_version(&path, 0, JOURNAL_VERSION).render());
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(!root.path().join("delivery.sqlite3-wal").exists());
     }

@@ -2,7 +2,10 @@
 use super::*;
 use crate::collector::{
     capture::{SourceFactory, collect_diagnosed, test_capture_admission},
-    fleet::{schedule::Work, scheduler::Outcome},
+    fleet::{
+        scheduler::Outcome,
+        test_support::simulation::{Simulated, at, fleet, simulate},
+    },
     outbox::{Outbox, UnsettledCapture},
 };
 use chrono::{DateTime, TimeDelta, Utc};
@@ -16,8 +19,8 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids::MSSQL;
 use culprit_protocol::{
-    CollectionBudget, NativeReadContext, QueryHistoryDescription, SourcePartition, SourceShutdown, TelemetryStream,
-    collector_fleet::{ActivityPolicy, IntervalDiscoveryPage, IntervalDiscoveryRequest},
+    NativeReadContext, QueryHistoryDescription, SourcePartition, SourceShutdown, TelemetryStream,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
     lost_read::ReadEnd,
     query_definitions::hydration::{
         BodyBatch, BodyKind, BodyRead, BodyRequest, BodyVersion, DefinitionBody, MissingBody, ObservedBody,
@@ -26,9 +29,12 @@ use culprit_protocol::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Range,
     path::Path,
     sync::Mutex,
 };
+
+mod retries;
 
 /// Two of them fit into one statement, and three statements into one batch.
 const PLAN_BYTES: u32 = 384 * 1024;
@@ -40,10 +46,6 @@ const USUAL_BATCHES: usize = 17;
 /// The pools of the first installation's five databases.
 const POOLS: [&str; 5] = ["west", "west", "north", "east", "east"];
 
-pub(super) fn at(time: &str) -> DateTime<Utc> {
-    work::parse_time(&format!("2026-12-01T{time}Z")).unwrap()
-}
-
 #[derive(Clone, Debug)]
 struct Captured {
     at: DateTime<Utc>,
@@ -53,13 +55,43 @@ struct Captured {
     missing: BTreeSet<String>,
 }
 
+/// What the next read of a slow plan learns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum News {
+    /// It is too large, and not only slow.
+    Reason,
+    /// The database compiled it again. The new one is fast.
+    Version,
+}
+
+/// Why nothing of the first database may be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// Its server refuses each read before its real work.
+    Busy,
+    /// An earlier read of its pool may still run.
+    Unconfirmed,
+}
+
 /// Databases that have new plans every hour.
 struct Shard {
     now: Mutex<DateTime<Utc>>,
     plans: usize,
+    /// How large each plan is.
+    plan_bytes: u32,
     /// The first hour with any query history.
     first_hour: i64,
+    /// `every-13` is a plan that each hour has.
     slow: BTreeSet<String>,
+    news: Option<News>,
+    recompiled: Mutex<bool>,
+    stopped: Option<(Stop, Range<DateTime<Utc>>)>,
+    /// When a busy server refused a read.
+    refused: Mutex<Vec<DateTime<Utc>>>,
+    /// When a plan was asked for alone: the database, the hour and the plan.
+    alone: Mutex<Vec<(DateTime<Utc>, [String; 3])>>,
+    /// Until then the server delivers no plan at all.
+    slow_until: DateTime<Utc>,
     /// The captures of these hours fail after so many good ones.
     broken: BTreeMap<&'static str, usize>,
     /// When a capture failed.
@@ -78,6 +110,10 @@ struct Shard {
     polls: Mutex<BTreeMap<String, Vec<DateTime<Utc>>>>,
     /// How far back the schedule looks, and what it reconciles, in seconds.
     history: (u32, u32),
+    /// The hours for which the source has no interval.
+    unrecorded: BTreeSet<&'static str>,
+    /// When it says that it doesn't record.
+    stops: Option<std::ops::Range<DateTime<Utc>>>,
     captures: Mutex<Vec<Captured>>,
     /// The plans each read asked for, and whether it got them.
     reads: Mutex<Vec<(Vec<String>, bool)>>,
@@ -89,8 +125,15 @@ impl Shard {
         Self {
             now: Mutex::new(at("00:00:00")),
             plans,
+            plan_bytes: PLAN_BYTES,
             first_hour: 0,
             slow: BTreeSet::new(),
+            news: None,
+            recompiled: Mutex::default(),
+            stopped: None,
+            refused: Mutex::default(),
+            alone: Mutex::default(),
+            slow_until: at("00:00:00"),
             broken: BTreeMap::new(),
             failed: Mutex::default(),
             moves_in: Mutex::default(),
@@ -100,6 +143,8 @@ impl Shard {
             lists: Mutex::default(),
             polls: Mutex::default(),
             history: (7_200, 7_200),
+            unrecorded: BTreeSet::new(),
+            stops: None,
             captures: Mutex::default(),
             reads: Mutex::default(),
             gate: SourceGate::default(),
@@ -109,18 +154,40 @@ impl Shard {
     fn versions(&self, connection: &str, hour: &str) -> Vec<MissingBody> {
         (0..self.plans)
             .map(|index| {
-                let native_id = format!("{hour}-{index}");
+                let every = format!("every-{index}");
+                let native_id = if self.slow.contains(&every) { every } else { format!("{hour}-{index}") };
                 let identity = digest(format!("{connection} {native_id}").as_bytes());
+                let was_recompiled = self.slow.contains(&native_id) && *self.recompiled.lock().unwrap();
                 let version = BodyVersion {
                     kind: BodyKind::Plan,
                     native_id,
-                    digest: identity.clone(),
+                    digest: if was_recompiled { digest(identity.as_bytes()) } else { identity.clone() },
                     identity,
-                    source_bytes: PLAN_BYTES,
+                    source_bytes: self.plan_bytes,
                 };
                 MissingBody { version, priority: index < TOP_PLANS }
             })
             .collect()
+    }
+
+    fn is_stopped(&self, stop: Stop, now: DateTime<Utc>) -> bool {
+        self.stopped.as_ref().is_some_and(|(by, times)| *by == stop && times.contains(&now))
+    }
+
+    /// Whether the server refuses this read because it is busy.
+    fn refuses(&self, connection: &str) -> bool {
+        let now = *self.now.lock().unwrap();
+        let refuses = connection == "db0" && self.is_stopped(Stop::Busy, now);
+        if refuses {
+            self.refused.lock().unwrap().push(now);
+        }
+        refuses
+    }
+
+    /// When this plan of an hour of the first database was asked for alone.
+    fn tries(&self, hour: &str, plan: &str) -> Vec<DateTime<Utc>> {
+        let alone = self.alone.lock().unwrap();
+        alone.iter().filter(|(_, of)| *of == ["db0", hour, plan]).map(|(at, _)| *at).collect()
     }
 
     /// The captures of every database and hour, in the order they were taken.
@@ -164,6 +231,9 @@ impl CaptureSource<BuiltinCaptureFiles> for History {
     async fn finish(&mut self) -> Result<SourceCompletion> {
         Ok(SourceCompletion::QueryHistory(Box::new(self.0.query_history().unwrap().clone())))
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         SourceShutdown::Quiescent
     }
@@ -171,6 +241,9 @@ impl CaptureSource<BuiltinCaptureFiles> for History {
 
 #[async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Shard {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }
@@ -183,19 +256,23 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
     async fn check_lost_read(&self, _: &str) -> ReadEnd {
         unreachable!("every read of this shard ends")
     }
+    async fn end_lost_read(&self, _: &str, _: &culprit_protocol::lost_read::RecordedSessions) -> bool {
+        unreachable!("every read of this shard ends")
+    }
     async fn discover(
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         let (from, until) = request.bounds()?;
         let mut epoch = self.epoch.lock().unwrap();
         *epoch += u32::from(request.cursor.is_some() && std::mem::take(&mut *self.moves_in_list.lock().unwrap()));
-        let now = self.now.lock().unwrap().to_rfc3339();
+        let now = *self.now.lock().unwrap();
+        let records = Some(self.stops.as_ref().is_none_or(|stops| !stops.contains(&now)));
         // A cursor belongs to the server that wrote it.
         let (observed_at, after) = match &request.cursor {
-            None => (now, 0),
+            None => (now.to_rfc3339(), 0),
             Some(cursor) => {
                 let (owner, observed_at, after): (u32, String, usize) = serde_json::from_str(cursor).unwrap();
                 if owner != *epoch {
@@ -212,6 +289,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
                 from: start.to_rfc3339(),
                 until: (start + TimeDelta::hours(1)).to_rfc3339(),
             })
+            .filter(|interval| !self.unrecorded.contains(interval.native_id.as_str()))
             .skip(after)
             .collect::<Vec<_>>();
         if self.wrong_lists == Some(connection) {
@@ -230,24 +308,42 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
             next_cursor: more.then(|| serde_json::to_string(&(*epoch, &observed_at, after + limit)).unwrap()),
             observed_at,
             metadata_from: None,
+            records,
             intervals,
         })
     }
     async fn definitions(
         &self,
-        _: &str,
+        connection: &str,
         request: &BodyRequest,
-        _: FleetSourceAdmission,
+        _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<BodyBatch> {
+        if self.refuses(connection) {
+            return Err(FleetMetadataFailure::quiescent(CollectionStop::Pressure.error()));
+        }
         let ids = request.versions.iter().map(|version| version.native_id.clone()).collect::<Vec<_>>();
         let hour = &request.interval.native_id;
         if self.moves_in.lock().unwrap().take_if(|moving| *moving == hour.as_str()).is_some() {
             return Err(FleetMetadataFailure::quiescent(CollectionStop::SourceChanged.error()));
         }
-        let too_slow = ids.iter().any(|id| self.slow.contains(id));
+        let now = *self.now.lock().unwrap();
+        if let [id] = ids.as_slice() {
+            self.alone.lock().unwrap().push((now, [connection.to_owned(), hour.clone(), id.clone()]));
+        }
+        let is_slow = !*self.recompiled.lock().unwrap() && ids.iter().any(|id| self.slow.contains(id));
+        let too_slow = is_slow || now < self.slow_until;
         self.reads.lock().unwrap().push((ids, !too_slow));
+        if too_slow && self.news == Some(News::Version) {
+            *self.recompiled.lock().unwrap() = true;
+            // The one that was asked for is gone.
+            let gone = |version: &BodyVersion| BodyRead { requested: version.clone(), observed: None };
+            let reads = request.versions.iter().map(gone).collect();
+            return Ok(BodyBatch { reads, cost: ReadCost::default() });
+        }
         if too_slow {
-            return Err(FleetMetadataFailure::quiescent(CollectionStop::TimedOut.error()));
+            let too_large = self.news == Some(News::Reason);
+            let stop = if too_large { CollectionStop::ByteLimit } else { CollectionStop::TimedOut };
+            return Err(FleetMetadataFailure::quiescent(stop.error()));
         }
         let read = |version: &BodyVersion| BodyRead {
             requested: version.clone(),
@@ -265,7 +361,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: FleetSourceAdmission,
+        admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         let now = *self.now.lock().unwrap();
         let CollectionSelection::QueryHistory { from, until } = &request.selection else {
@@ -275,6 +371,14 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         assert_eq!(work::parse_time(until).unwrap() - start, TimeDelta::hours(1), "every capture reads a whole hour");
         let hour =
             TelemetryInterval { native_id: start.format("%H").to_string(), from: from.clone(), until: until.clone() };
+        if self.refuses(connection) {
+            return FleetCaptureOutcome {
+                result: Err(CollectionStop::Pressure.error()),
+                diagnostic: None,
+                source_work: SourceWorkState::Quiescent,
+                attempt: None,
+            };
+        }
         let good = self.captures.lock().unwrap().iter().filter(|capture| capture.hour == hour).count();
         if self.broken.get(hour.native_id.as_str()).is_some_and(|limit| good >= *limit) {
             self.failed.lock().unwrap().push(now);
@@ -318,6 +422,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::QueryHistory(QueryHistoryDescription {
                 interval: hour,
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: Some(Box::new(owner)),
                 population_catalog: None,
                 population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
@@ -346,39 +452,15 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
     }
 }
 
-/// Every database is polled each minute. `pools` names the pool of each one.
-pub(super) fn fleet(pools: &[&str], (lookback_seconds, reconcile_seconds): (u32, u32)) -> FleetInventory {
-    let mut fleet = inventory(ScheduledCollection::QueryHistory { lookback_seconds, reconcile_seconds });
-    let mut target = fleet.targets.remove(0);
-    let history = &mut target.schedules[0];
-    history.every_seconds = 120;
-    history.budget = CollectionBudget { total_timeout_ms: 15_000, statement_timeout_ms: 1_500, ..Default::default() };
-    let mut poll = history.clone();
-    (poll.id, poll.every_seconds) = ("poll".into(), 60);
-    poll.collection = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
-    poll.budget.statement_timeout_ms = 1_000;
-    poll.budget.max_queries = 12;
-    target.schedules.push(poll);
-    for (index, pool) in pools.iter().enumerate() {
-        let name = format!("db{index}");
-        let admission_group = (*pool).to_owned();
-        fleet.targets.push(FleetTarget { id: name.clone(), connection: name, admission_group, ..target.clone() });
-    }
-    fleet
-}
-
-/// What a simulated fleet reads. Its clock follows the scheduler.
-pub(super) trait Simulated: FleetBackend<BuiltinCaptureFiles> {
-    fn set_clock(&self, now: DateTime<Utc>);
-    fn polled(&self, _connection: &str, _at: DateTime<Utc>) {}
-}
-
 impl Simulated for Shard {
     fn set_clock(&self, now: DateTime<Utc>) {
         *self.now.lock().unwrap() = now;
     }
     fn polled(&self, connection: &str, at: DateTime<Utc>) {
         self.polls.lock().unwrap().entry(connection.to_owned()).or_default().push(at);
+    }
+    fn held(&self, now: DateTime<Utc>) -> BTreeSet<String> {
+        self.is_stopped(Stop::Unconfirmed, now).then(|| "west".to_owned()).into_iter().collect()
     }
 }
 
@@ -388,56 +470,6 @@ async fn run(shard: &Shard, pools: &[&str], start: DateTime<Utc>, end: DateTime<
 
 async fn run_in(root: &Path, shard: &Shard, pools: &[&str], start: DateTime<Utc>, end: DateTime<Utc>) {
     simulate(root, &fleet(pools, shard.history), shard, start, end).await;
-}
-
-/// Run the fleet from `start` to `end`, as fast as this machine can. The reads take as long as measured ones.
-/// Another run with the same `root` is the collector after a restart.
-pub(super) async fn simulate(
-    root: &Path,
-    fleet: &FleetInventory,
-    backend: &impl Simulated,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-) {
-    let journal = FleetJournal::open(&root.join("state"), fleet, "one").await.unwrap();
-    let queue = root.join("outbox");
-    let mut outbox = if queue.exists() {
-        let mut outbox = Outbox::open(test_capture_admission(), &queue).unwrap();
-        outbox.recover().await.unwrap();
-        outbox
-    } else {
-        outbox(&queue).await
-    };
-    let mut storage = CaptureStorage::local(&mut outbox);
-    let mut scheduler = Scheduler::new(fleet, "one").unwrap();
-    let mut now = Duration::ZERO;
-    let clock = |now: Duration| start + TimeDelta::from_std(now).unwrap();
-    loop {
-        now += scheduler.wait(now);
-        if clock(now) >= end {
-            return;
-        }
-        let Work::Scheduled(job) = scheduler.take(now).unwrap().expect("a read is due") else {
-            panic!("nothing was enqueued")
-        };
-        if !matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. }) {
-            backend.polled(&job.connection, clock(now));
-            now += Duration::from_secs(2);
-            scheduler.finish(now, Outcome::Complete).unwrap();
-            continue;
-        }
-        backend.set_clock(clock(now));
-        let cancellation = CancellationToken::new();
-        let result =
-            work::execute(&admitted(backend), &journal, &mut storage, &job, &cancellation, clock(now)).await.unwrap();
-        let (seconds, cost) = match result.event.work {
-            FleetWork::Capture => (10, ReadCost { statements: 12, cpu_ms: Some(1_900), ..Default::default() }),
-            FleetWork::ReadDefinitions => (3, result.cost),
-            _ => (1, result.cost),
-        };
-        now += Duration::from_secs(seconds);
-        scheduler.finish_with_cost(now, result.outcome, cost).unwrap();
-    }
 }
 
 #[tokio::test]
@@ -476,12 +508,120 @@ async fn one_slow_plan_holds_back_neither_the_other_top_queries_nor_the_rest() {
     run(&shard, &["pool"], at("10:01:00"), at("10:30:00")).await;
     let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
     let missing = captures.iter().map(|capture| (capture.missing_top, capture.missing.len())).collect::<Vec<_>>();
-    // The counters alone, then the top queries, then everything but the slow plan.
-    assert_eq!(missing[..3], [(TOP_PLANS, TOP_PLANS + 12), (1, 13), (1, 1)]);
+    // The counters alone, then the top queries, then everything but the slow plan. Once more for late counters, and once
+    // for another try of the slow plan. That brings nothing, so no capture follows it.
+    assert_eq!(missing, [(TOP_PLANS, TOP_PLANS + 12), (1, 13), (1, 1), (1, 1), (1, 1)]);
     assert_eq!(captures[2].missing, shard.slow);
     let reads = shard.reads.lock().unwrap();
     let slow = reads.iter().filter(|(_, read)| !read).map(|(ids, _)| ids.len()).collect::<Vec<_>>();
-    assert_eq!(slow[..3], [6, 1, 1], "a batch, the first of its plans, and once more after everything else");
+    assert_eq!(slow, [6, 1, 1], "with others, and then alone");
+}
+
+#[tokio::test]
+async fn plans_that_never_come_rest_across_a_restart_and_stay_named() {
+    let slow = ["09-13", "09-14", "09-15", "09-30"].map(str::to_owned);
+    let shard = Shard { slow: slow.clone().into(), first_hour: 9, ..Shard::new(TOP_PLANS + 12) };
+    let root = tempfile::tempdir().unwrap();
+    run_in(root.path(), &shard, &["pool"], at("10:01:00"), at("10:30:00")).await;
+    run_in(root.path(), &shard, &["pool"], at("10:30:00"), at("11:00:00")).await;
+    let captures = || shard.by_hour().remove(&("db0".to_owned(), "09".to_owned())).unwrap();
+    let asked_for = |id: &String| {
+        let reads = shard.reads.lock().unwrap();
+        reads.iter().filter(|(ids, _)| ids.contains(id)).map(|(ids, _)| ids.len()).collect::<Vec<_>>()
+    };
+    // One read with others, and one alone. The top plans get another try after a quarter of an hour.
+    let (top, other) = slow.split_at(3);
+    let tries = [&top[0], &top[1], &top[2], &other[0]].map(asked_for);
+    assert_eq!(tries, [vec![6, 1, 1], vec![6, 1, 1], vec![6, 1, 1], vec![6, 1]]);
+    let first_hour = captures();
+    let last = first_hour.last().unwrap();
+    assert_eq!(last.missing, shard.slow, "all the others are there, and these four are named");
+    // The counters are read again before another try, but not to say that it brought nothing.
+    assert_eq!(first_hour.iter().filter(|capture| capture.missing == shard.slow).count(), 1, "{first_hour:?}");
+
+    // After each try in vain they rest twice as long.
+    run_in(root.path(), &shard, &["pool"], at("11:00:00"), at("12:00:00")).await;
+    let tries = [&top[0], &top[1], &top[2], &other[0]].map(asked_for);
+    assert_eq!(tries, [vec![6, 1, 1, 1], vec![6, 1, 1, 1], vec![6, 1, 1, 1], vec![6, 1, 1]]);
+    assert_eq!(captures().last().unwrap().missing, shard.slow);
+}
+
+#[tokio::test]
+async fn a_plan_that_comes_after_its_rest_completes_its_hour() {
+    let slow = "09-13".to_owned();
+    let mut shard = Shard { slow: [slow.clone()].into(), first_hour: 9, ..Shard::new(TOP_PLANS + 12) };
+    let root = tempfile::tempdir().unwrap();
+    run_in(root.path(), &shard, &["pool"], at("10:01:00"), at("10:40:00")).await;
+    shard.slow.clear();
+    run_in(root.path(), &shard, &["pool"], at("10:40:00"), at("12:00:00")).await;
+    let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
+    let complete = captures.iter().find(|capture| capture.missing.is_empty()).unwrap();
+    assert!((at("11:00:00")..at("11:30:00")).contains(&complete.at), "{}", complete.at);
+}
+
+/// Many texts fit into one read, and a smaller second read still has several of them.
+#[tokio::test]
+async fn two_slow_texts_in_one_large_read_hold_back_none_of_the_others() {
+    for slow in [["09-3", "09-20"], ["09-3", "09-4"]] {
+        let shard = Shard {
+            slow: slow.map(str::to_owned).into(),
+            first_hour: 9,
+            plan_bytes: 4_096,
+            ..Shard::new(TOP_PLANS + 12)
+        };
+        run(&shard, &["pool"], at("10:01:00"), at("10:30:00")).await;
+        let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
+        assert_eq!(captures.last().unwrap().missing, shard.slow);
+        let reads = shard.reads.lock().unwrap();
+        let in_vain = reads.iter().filter(|(_, read)| !read).map(|(ids, _)| ids.len()).collect::<Vec<_>>();
+        // The whole list, one or two smaller parts, and then each slow one alone. A quarter of an hour later once more.
+        assert!(in_vain.len() <= 7 && in_vain.ends_with(&[1, 1]), "{in_vain:?}");
+    }
+}
+
+/// Before slow plans rested, the same six hours took 39 reads and 12 captures. The two short rests of the server cost six
+/// reads and three captures more than an hour each time.
+#[tokio::test]
+async fn a_server_that_delivers_no_plan_is_asked_less_often() {
+    let plans = TOP_PLANS + 12;
+    let slow = (9..16).flat_map(|hour| (0..plans).map(move |index| format!("{hour:02}-{index}"))).collect();
+    let shard = Shard { slow, first_hour: 9, ..Shard::new(plans) };
+    run(&shard, &["pool"], at("10:01:00"), at("16:00:00")).await;
+    let reads = shard.reads.lock().unwrap().len();
+    let captures = shard.captures.lock().unwrap().len();
+    assert!(reads <= 24 && captures <= 15, "{reads} reads and {captures} captures");
+    // Every hour has its counters nevertheless, and the plans are still asked for.
+    let hours = shard.by_hour().into_keys().map(|(_, hour)| hour).collect::<Vec<_>>();
+    assert_eq!(hours, ["09", "10", "11", "12", "13", "14"]);
+    assert!(reads >= 6, "{reads} reads");
+}
+
+/// Somebody who looks into an incident needs the plans of the costliest queries first.
+#[tokio::test]
+async fn a_server_that_was_slow_for_ten_minutes_delivers_the_top_plans_soon_after() {
+    let shard = Shard { slow_until: at("10:12:00"), first_hour: 9, ..Shard::new(TOP_PLANS + 12) };
+    run(&shard, &["pool"], at("10:01:00"), at("13:00:00")).await;
+    let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
+    let top = captures.iter().find(|capture| capture.missing_top == 0).unwrap();
+    assert!(top.at <= at("10:30:00"), "the top plans came at {}", top.at);
+    assert!(captures.last().unwrap().missing.is_empty(), "and all the others");
+}
+
+#[tokio::test]
+async fn hours_that_waited_for_a_slow_server_become_complete_once_it_answers() {
+    let plans = TOP_PLANS + 12;
+    let slow = (9..12).flat_map(|hour| (0..plans).map(move |index| format!("{hour:02}-{index}"))).collect();
+    let mut shard = Shard { slow, first_hour: 9, ..Shard::new(plans) };
+    let root = tempfile::tempdir().unwrap();
+    run_in(root.path(), &shard, &["pool"], at("10:01:00"), at("11:30:00")).await;
+    shard.slow.clear();
+    run_in(root.path(), &shard, &["pool"], at("11:30:00"), at("13:00:00")).await;
+    let hours = shard.by_hour();
+    // The hour from 10 to 11 was never asked for before.
+    for hour in ["10", "11"] {
+        let last = hours[&("db0".to_owned(), hour.to_owned())].last().unwrap();
+        assert!(last.missing.is_empty(), "{hour}: {last:?}");
+    }
 }
 
 #[tokio::test]
@@ -598,6 +738,23 @@ async fn an_hour_that_failed_until_its_database_deleted_it_is_a_gap() {
     let [gap] = gaps.as_slice() else { panic!("{gaps:?}") };
     assert_eq!(gap.reason, FleetGapReason::NativeRetention);
     assert!(matches!(&gap.range, TelemetryRange::NativeInterval { interval } if interval.native_id == "09"), "{gap:?}");
+}
+
+#[tokio::test]
+async fn an_hour_that_the_database_didnt_record_is_a_gap_with_the_reason_that_is_known() {
+    for (stops, reason) in
+        [(Some(at("11:05:00")..at("12:10:00")), FleetGapReason::NotRecorded), (None, FleetGapReason::NoInterval)]
+    {
+        let shard = Shard { first_hour: 8, unrecorded: ["11"].into(), stops, ..Shard::new(1) };
+        let root = tempfile::tempdir().unwrap();
+        run_in(root.path(), &shard, &["pool"], at("10:05:00"), at("14:30:00")).await;
+        let gaps = saved_gaps(root.path(), &shard).await;
+        let [gap] = gaps.as_slice() else { panic!("{gaps:?}") };
+        let TelemetryRange::TimeWindow { from, until } = &gap.range else { panic!("{gap:?}") };
+        let hour = [from, until].map(|time| work::parse_time(time).unwrap());
+        assert_eq!((hour, gap.reason), ([at("11:00:00"), at("12:00:00")], reason));
+        assert!(shard.by_hour().contains_key(&("db0".to_owned(), "12".to_owned())), "the next hour is read as usual");
+    }
 }
 
 #[tokio::test]

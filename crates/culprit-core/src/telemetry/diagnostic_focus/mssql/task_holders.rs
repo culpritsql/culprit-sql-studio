@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
     DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
+use crate::telemetry::EngineDiagnosis;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 
 pub fn analyze_diagnostic_page_task_holders(
@@ -25,6 +26,6 @@ pub fn analyze_diagnostic_page_task_holders(
     checkpoint.apply(
         [],
         |before| before.analysis.needs_work() && before.matches_page_task_holder_focus(focus),
-        |_| Ok(focus.holder_analysis(row.reference, point)),
+        |_| Ok(focus.holder_analysis(row.reference, point).map(EngineDiagnosis::from)),
     )
 }

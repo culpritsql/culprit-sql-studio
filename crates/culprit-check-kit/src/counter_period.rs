@@ -39,6 +39,12 @@ impl CounterWindow {
         self.period.how_many(total, days, noun, self.say_per_day)
     }
 
+    /// The daily number of a total, only where [`Self::how_many`] says "a day" too. Counters that may have started over
+    /// have counted for an unknown time, so the server's uptime is no measure of them.
+    pub fn per_day(self, total: f64) -> Option<f64> {
+        self.days.filter(|_| self.say_per_day).map(|days| total / days)
+    }
+
     pub fn observed<P, C, V, W>(
         server: &culprit_model::ServerInfo,
         workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
@@ -115,6 +121,17 @@ mod tests {
             let period = window.of_index_usage(watched).period;
             assert_eq!((period.start, period.days), expected);
         }
+    }
+
+    #[test]
+    fn a_total_has_a_daily_number_only_where_its_sentence_says_a_day() {
+        let period = CounterPeriod { start: key!("support.since.restart"), days: Some(10.0) };
+        let daily = |days, say_per_day| {
+            CounterWindow { period, days, say_per_day, may_have_reset: !say_per_day }.per_day(1_200.0)
+        };
+        assert_eq!(daily(Some(10.0), true), Some(120.0));
+        assert_eq!(daily(Some(10.0), false), None, "the counters may have started over within these ten days");
+        assert_eq!(daily(None, false), None);
     }
 
     #[test]

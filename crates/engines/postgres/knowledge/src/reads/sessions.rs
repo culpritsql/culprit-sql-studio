@@ -1,10 +1,21 @@
 //! Live PostgreSQL sessions and guarded actions over one borrowed reader.
 //! Native PID signalling still has a check-to-signal race.
 use super::native::{self, local_context::Context};
-use crate::{backend_activity::LiveSessions, family::session::actions};
-use culprit_model::{Engine, Environment, Error, Result, SessionAction, session_number, t};
+use crate::{
+    backend_activity::LiveSessions,
+    family::{
+        activity::left_out,
+        session::{actions, parts::Parts},
+    },
+};
+use culprit_model::{
+    Engine, Environment, Error, Result, SessionAction,
+    i18n::{MessageValue, ReportText},
+    message, session_number, t,
+};
 use culprit_protocol::{
-    CollectionBudget, Session, SessionActionOutcome, SessionActionTarget,
+    CollectionBudget, MAX_BLOCKING_LOOKUPS, Session, SessionActionOutcome, SessionActionTarget,
+    activity::AnswerPart,
     text_query::{ArrayParameter, QueryRead},
 };
 
@@ -22,27 +33,40 @@ pub async fn live(
     let meta = native::metadata::read(reader, host, port).await?;
     let action_context = if environment.is_production() { None } else { Context::observe(reader, &meta).await? };
     let mut frame = native::activity::observe(reader, &meta, budget).await?;
-    native::activity::blockers(
+    let mut notes: Vec<_> = left_out(frame.records.len(), frame.native_rows).into_iter().collect();
+    let has_every_wait = frame.has_every_wait();
+    // The sessions are there. Everything after them only adds a part.
+    let mut parts = Parts::default();
+    let walk = native::activity::observe_blocking(
         reader,
         &mut frame,
         native::activity::BlockingReadOptions {
             minimum_request_age_ms: 0,
             version: meta.version,
             database_oid: &meta.database_oid,
-            max_snapshot_rows: budget.max_snapshot_rows as usize,
-            lock_projection: native::activity::LockProjection::Labels,
+            // The blockers get places of their own. They can be in another database, or among those left out.
+            max_snapshot_rows: (budget.max_snapshot_rows + MAX_BLOCKING_LOOKUPS) as usize,
         },
-    )
-    .await?;
+    );
+    let walk = parts.ask(AnswerPart::Locks, walk).await?;
+    // Only the connection that read the sessions can say that they are still of the same server.
+    let session_actions_note = (action_context.is_some() && parts.has_lost_its_session())
+        .then(|| t!("provider.postgres.sessions.actions_need_connection"));
+    let action_context = match action_context {
+        Some(context) if !parts.has_lost_its_session() => context.recheck(reader, host, port).await?,
+        _ => None,
+    };
+    if let Some(walk) = &walk {
+        let names = native::activity::name_locks(reader, &mut frame, meta.version, &walk.asked);
+        parts.ask(AnswerPart::ObjectName, names).await?;
+        notes.extend(walk.status.is_limited().then(|| limited_walk(walk)));
+    }
     let keys = frame.observations().into_iter().map(|row| row.key).collect();
     let cap = (budget.page_bytes as usize / frame.records.len().max(1))
         .saturating_sub(SESSION_OVERHEAD_BYTES)
         .min(budget.max_sql_bytes as usize);
-    native::activity::enrich(reader, &mut frame, &keys, cap, true, owner.grammar()).await?;
-    let action_context = match action_context {
-        Some(context) => context.recheck(reader, host, port).await?,
-        None => None,
-    };
+    let texts = native::activity::enrich(reader, &mut frame, &keys, cap, owner.grammar());
+    parts.ask(AnswerPart::Statements, texts).await?;
 
     let sessions: Vec<Session> = frame
         .records
@@ -57,7 +81,29 @@ pub async fn live(
         .collect();
     let unresolved_owners = native::activity::unresolved_owners(&frame);
     let session_actions = actions::offered(&sessions, environment, owner.spec());
-    Ok(LiveSessions { taken_at: frame.at, sessions, unresolved_owners, locks: frame.locks, session_actions })
+    Ok(LiveSessions {
+        taken_at: frame.at,
+        notes,
+        missing: parts.into_missing(),
+        blocking_is_complete: has_every_wait && walk.is_some_and(|walk| !walk.status.is_limited()),
+        sessions,
+        unresolved_owners,
+        locks: frame.locks,
+        session_actions,
+        session_actions_note,
+    })
+}
+
+/// What a view can't say about the waiting sessions, because they wait for too many others.
+fn limited_walk(walk: &native::activity::BlockingWalk) -> ReportText {
+    let count = |sessions: usize| MessageValue::Digits(sessions.to_string());
+    if walk.not_asked > 0 {
+        let asked = walk.asked.len();
+        let waiting = count(asked + walk.not_asked);
+        message!("provider.postgres.sessions.waits_not_followed", asked = count(asked), waiting = waiting).into()
+    } else {
+        message!("provider.postgres.sessions.blockers_missing", limit = count(MAX_BLOCKING_LOOKUPS as usize)).into()
+    }
 }
 
 pub async fn interrupt_from<R: QueryRead>(
@@ -81,7 +127,12 @@ pub async fn interrupt_from<R: QueryRead>(
     let before = Context::observe(reader, &metadata).await?.ok_or_else(SessionActionTarget::unavailable)?;
     let frame = native::activity::observe_rows(
         reader,
-        &native::activity::target_query(metadata.version >= 140_000, pid, "'client backend'", ""),
+        &native::activity::target_query(
+            crate::backend_activity::view_columns(metadata.version),
+            pid,
+            "'client backend'",
+            "",
+        ),
         &metadata.database_oid_string(),
         budget,
     )

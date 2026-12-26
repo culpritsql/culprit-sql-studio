@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, DiagnosticOriginalCondition, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord, validation::point_fits,
+    CollectionDescription, DiagnosticOriginalCondition, EngineCondition, EngineConditionSource, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use chrono::{DateTime, Utc};
 use culprit_clickhouse_knowledge::evidence::{
@@ -10,20 +10,26 @@ use culprit_clickhouse_knowledge::evidence::{
 };
 use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_WORKER_POOL_SOURCE};
 use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
+use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
 use culprit_model::{
+    MeasurementScope,
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     time::SourceContinuity,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
+fn capture_holds(point: ClickHouseObservation, source: &CollectionDescription) -> bool {
+    crate::telemetry::capture_holds(ClickhouseFact::Observation(Box::new(point)).into(), source)
+}
+
 #[test]
 fn original_condition_keeps_the_canonical_diagnostic_wire_and_owner() {
     let subject = "a".repeat(64);
-    let condition = DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
-        incident: ClickHouseIncident::PartsLimit,
-        subject: Some(subject.clone()),
-    });
+    let condition = DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+        ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some(subject.clone()) },
+    )));
     let expected = format!(r#"{{"kind":"click-house","incident":"parts-limit","subject":"{subject}"}}"#);
     assert_eq!(serde_json::to_string(&condition).unwrap(), expected);
     assert_eq!(serde_json::from_str::<DiagnosticOriginalCondition>(&expected).unwrap(), condition);
@@ -94,7 +100,7 @@ fn investigation(failure: &ClickHouseFailure) -> (ClickHouseInvestigation, Colle
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: super::operational_observation(window, Some(&scope)),
+        observation: super::SourceObservation::engine_snapshot(window, super::investigation_scope(scope.clone())),
     };
     (scope, source)
 }
@@ -105,10 +111,6 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     let (scope, mut source) = investigation(&failure);
     let window = source.observation.snapshot().unwrap().clone();
     let focus_key = scope.key().unwrap();
-    let selected = super::investigation_selection(scope.clone());
-    assert_eq!(super::investigation_focus(&selected), Some(&scope));
-    let unrestricted = super::CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert_eq!(super::investigation_focus(&unrestricted), None);
     assert_eq!(
         crate::telemetry::publication::observation(&source).unwrap(),
         serde_json::json!({
@@ -138,10 +140,7 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         size_in_bytes: 100,
         error: 0,
     };
-    let fits = |row, source: &CollectionDescription| {
-        let point = ClickhouseFact::Observation(Box::new(ClickHouseObservation::PartEvent(row)));
-        crate::facts::EngineFact::from(point).fits_unscoped_operational_source(source)
-    };
+    let fits = |row, source: &CollectionDescription| capture_holds(ClickHouseObservation::PartEvent(row), source);
     assert!(fits(event.clone(), &source));
     assert!(!fits(ClickHousePartEvent { table: "other".into(), ..event.clone() }, &source));
     assert!(!fits(ClickHousePartEvent { occurred_us: event.occurred_us + 1, ..event.clone() }, &source));
@@ -158,16 +157,43 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     };
     let captured = |p, source: &CollectionDescription| {
         let row = ClickHouseObservation::PartRetention(p);
-        row.is_valid() && point_fits(&row, source)
+        row.is_valid() && capture_holds(row, source)
     };
     assert!(captured(part.clone(), &source));
     assert!(!captured(ClickHousePartRetention { table: "other".into(), ..part.clone() }, &source));
     assert!(!captured(ClickHousePartRetention { observed_us: captured_us + 1, ..part.clone() }, &source));
     assert!(!captured(ClickHousePartRetention { attempted_s: 0, ..part.clone() }, &source));
-    assert!(!point_fits(&ClickHouseObservation::Failure(failure), &source));
+    assert!(!capture_holds(ClickHouseObservation::Failure(failure), &source));
     source.observation = SourceObservation::plain_snapshot(window);
     assert!(!fits(event, &source));
     assert!(!captured(part, &source));
+}
+
+#[test]
+fn an_investigation_holds_no_counters_beside_its_own_rows() {
+    let (_, mut source) = investigation(&failed_insert());
+    let counters = || {
+        let set = NativeCounterSet {
+            identity: NativeIdentity::new("system.events"),
+            scope: MeasurementScope::Database,
+            counters: vec![NativeCounterSample::gauge(
+                "Query",
+                4,
+                CounterUnit::Count,
+                MeasurementScope::Database,
+                "system.events",
+                "Query",
+            )],
+            ratios: Vec::new(),
+            ratio_gaps: Vec::new(),
+            properties: Default::default(),
+        };
+        crate::ObservationBody::CounterSet(Box::new(set))
+    };
+    assert!(!crate::telemetry::capture_holds_body(counters(), &source));
+    // The set itself is fine: a read without a scope may hold it.
+    source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
+    assert!(crate::telemetry::capture_holds_body(counters(), &source));
 }
 
 #[test]
@@ -238,7 +264,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
     header.sources.push(StateSourceCoverage::collected(CLICKHOUSE_WORKER_POOL_SOURCE.into(), 1));
     header.records += 1;
     for point in warnings.iter().chain([&pool]) {
-        assert!(point.is_valid() && point_fits(point, &source));
+        assert!(point.is_valid() && capture_holds(point.clone(), &source));
         let record = TelemetryRecord::Operational(crate::Observation::sample(
             point.source_name(),
             point.identity().key().unwrap(),
@@ -247,12 +273,12 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             )),
         ));
         assert!(
-            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {incident,subject:Some(_)})) if incident.is_shared_node())
+            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(ClickHouseOriginalCondition {incident,subject:Some(_)})))) if incident.is_shared_node())
         );
     }
     assert_eq!(source.diagnostic_scope().unwrap().measurement_scope, culprit_model::MeasurementScope::Node);
     source.partition = SourcePartition::Target;
-    assert!(warnings.iter().all(|point| !point_fits(point, &source)));
+    assert!(warnings.iter().all(|point| !capture_holds(point.clone(), &source)));
 }
 
 #[test]
@@ -284,7 +310,9 @@ fn an_investigation_keeps_its_own_request_from_the_selection_to_the_retained_ran
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         population: DiagnosticPopulation::Source {
-            source: DiagnosticSourceKind::ClickHouseOperational,
+            source: DiagnosticSourceKind::Engine(EngineConditionSource::Clickhouse(
+                ClickhouseConditionFamily::Operational,
+            )),
             range: TelemetryRange::Current,
         },
         measurement_scope: culprit_model::MeasurementScope::Database,

@@ -89,6 +89,8 @@ pub(crate) enum ValidationError {
     /// The owner or storage was unavailable. Preserve the capture for another verification.
     Unavailable(Error),
     Artifact(Error),
+    /// One file is damaged, and the error names it.
+    File(Error),
 }
 
 impl From<Error> for ValidationError {
@@ -109,7 +111,9 @@ impl From<Error> for ValidationError {
 impl From<ValidationError> for Error {
     fn from(error: ValidationError) -> Self {
         match error {
-            ValidationError::Unavailable(error) | ValidationError::Artifact(error) => error,
+            ValidationError::Unavailable(error) | ValidationError::Artifact(error) | ValidationError::File(error) => {
+                error
+            }
         }
     }
 }
@@ -281,7 +285,12 @@ pub(super) fn validate_authenticated_payload(
             observer,
             RECORD_FILE_ERRORS,
         )
-        .map_err(|error| damaged(error, &capture.identity.observation_id, Some(&file.file)))?;
+        .map_err(|error| match ValidationError::from(error) {
+            ValidationError::Artifact(error) => {
+                ValidationError::File(damaged(error, &capture.identity.observation_id, Some(&file.file)))
+            }
+            named => named,
+        })?;
     }
     let references = verification.into_references();
     if references.coverage(true, Some(source)) != manifest.references {
@@ -299,9 +308,10 @@ pub(super) fn validate_authenticated_payload(
     })
 }
 
-/// Says which file of the capture is damaged, unless the check of one file has said it already.
+/// Says which file of the capture is damaged, or that something in its folder is. An error of another kind says by
+/// itself what is wrong.
 pub(super) fn damaged(error: Error, capture: &str, file: Option<&str>) -> Error {
-    if error.message_source() != integrity().message_source() {
+    if error.detail != integrity().detail {
         return error;
     }
     let file = file.map_or_else(|| format!("captures/{capture}"), |file| format!("captures/{capture}/{file}"));

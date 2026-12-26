@@ -3,7 +3,7 @@ use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
     DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
-use crate::telemetry::{ActivityCompilationAdmissionFocusResult, StateSnapshotDescription};
+use crate::telemetry::{ActivityCompilationAdmissionFocusResult, EngineDiagnosis, StateSnapshotDescription};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 
 struct CompilerCapture<'a> {
@@ -36,13 +36,13 @@ impl CollectionDescription {
         Ok(CompilerCapture { snapshot, result, report })
     }
 
-    pub(in crate::telemetry) fn matches_compiler_report(
+    /// What the expected capture says about the request that waited.
+    pub(in crate::telemetry) fn compiler_report(
         &self,
-        expected: &CompilationAdmissionReport,
+        expected: &DiagnosticCaptureRef,
         rows: &[DiagnosticOriginalRow<'_>],
-    ) -> bool {
-        self.compiler_capture(&expected.observation.capture_ref(), rows)
-            .is_ok_and(|input| input.report.is_some_and(|report| report.same_inputs(expected)))
+    ) -> Option<CompilationAdmissionReport> {
+        self.compiler_capture(expected, rows).ok()?.report
     }
 }
 
@@ -59,9 +59,10 @@ pub fn analyze_diagnostic_compilation_admission(
     if previous.target != result.focus.target {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    checkpoint.apply(
+    let update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.owes_primary_analysis() && before.matches_compilation_admission_focus(&result.focus),
-        |_| Ok(result.compiler_analysis(snapshot, report.as_ref())),
-    )
+        |_| Ok(result.compiler_analysis(snapshot, input, report.as_ref()).map(EngineDiagnosis::from)),
+    )?;
+    super::super::blocking::with_texts_remembered(update, result.read(input).as_ref())
 }

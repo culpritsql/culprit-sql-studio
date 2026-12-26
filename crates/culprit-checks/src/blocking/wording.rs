@@ -1,8 +1,14 @@
 //! The words for a lock, for the session that holds it and for what to do about it.
-use culprit_model::{format, i18n::MessageValue, message, profile::ClassifiedLockKind, t};
+use culprit_model::{
+    format,
+    i18n::{Message, MessageValue},
+    message,
+    profile::ClassifiedLockKind,
+    t,
+};
 use culprit_protocol::{
-    Session,
-    activity::{LockWait, TransactionWaitOwner},
+    Session, SessionStatementContext,
+    activity::{CodeContent, CodePhase, LockWait, NameLookup, RequestCode, TransactionWaitOwner},
     blocking::{BlockingClassifier, HeadKind},
 };
 
@@ -52,14 +58,57 @@ pub(super) fn lock_phrase<Native, C: BlockingClassifier + ?Sized>(
     }
 }
 
-/// What a transaction without a session is called. Only an active one has an ID that says which it is.
-pub(super) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> String {
-    match owner {
-        TransactionWaitOwner::Active => t!("core.blocking.transaction.active", id = native_id),
-        TransactionWaitOwner::Prepared => t!("core.blocking.transaction.prepared"),
-        TransactionWaitOwner::Orphaned => t!("core.blocking.transaction.orphaned"),
-        TransactionWaitOwner::Recovery => t!("core.blocking.transaction.recovery"),
+/// What the SQL beside a session is. An idle session's last SQL is context: its locks can be older.
+pub fn statement_label(context: SessionStatementContext) -> Message {
+    match context {
+        SessionStatementContext::CurrentRequest => message!("view.session_census.sql.current"),
+        SessionStatementContext::PriorSessionBatch => message!("view.session_census.sql.previous"),
+        SessionStatementContext::PreviousStatement => message!("view.session_census.sql.previous_statement"),
     }
+}
+
+/// What a transaction without a session is called. Only an active one has an ID that says which it is.
+pub(crate) fn transaction_name(owner: TransactionWaitOwner, native_id: &str) -> Message {
+    match owner {
+        TransactionWaitOwner::Active => {
+            message!("core.blocking.transaction.active", id = MessageValue::name(native_id))
+        }
+        TransactionWaitOwner::Prepared => message!("core.blocking.transaction.prepared"),
+        TransactionWaitOwner::Orphaned => message!("core.blocking.transaction.orphaned"),
+        TransactionWaitOwner::Recovery => message!("core.blocking.transaction.recovery"),
+    }
+}
+
+/// Which code a request ran, and if it has no current statement, why. The text of a batch isn't part of the words.
+pub fn code_note(code: &RequestCode) -> Message {
+    let why = match code.phase {
+        CodePhase::Running => None,
+        CodePhase::Compiling => Some(message!("view.request_code.compiling")),
+        CodePhase::Ended => Some(message!("view.request_code.ended")),
+        CodePhase::Unknown => Some(message!("view.request_code.unknown")),
+    };
+    let mut words = Vec::from_iter(why);
+    match &code.content {
+        CodeContent::Batch { text } if text.is_available() => words.push(message!("view.request_code.batch")),
+        CodeContent::Batch { .. } | CodeContent::Unknown => {}
+        CodeContent::Module { name: Some(name), .. } => {
+            words.push(message!("view.request_code.module", module = MessageValue::name(name)));
+        }
+        CodeContent::Module { object, name: None, lookup } => {
+            words.push(message!("view.request_code.unnamed_module", object = MessageValue::name(&object.id)));
+            words.extend(lookup.as_ref().map(how_to_find_the_name));
+        }
+    }
+    Message::paragraph(words)
+}
+
+/// Follows a sentence that says whose name is missing.
+pub(super) fn how_to_find_the_name(lookup: &NameLookup) -> Message {
+    message!(
+        "view.request_code.lookup",
+        command = MessageValue::name(&lookup.command),
+        permission = MessageValue::name(&lookup.permission)
+    )
 }
 
 /// The SQL verb a session is executing ("SELECT", "UPDATE"), read from the command label or leading SQL keyword.
@@ -112,6 +161,7 @@ pub(super) fn session_headline(kind: HeadKind, head: &str, session: Option<&Sess
                 None => t!("core.blocking.headline.running", head = head, statement = statement, behind = behind),
             }
         }
+        HeadKind::Waiting => t!("core.blocking.headline.waiting", head = head, behind = behind),
         HeadKind::Idle => t!("core.blocking.headline.idle", head = head, behind = behind),
         HeadKind::Unknown => t!("core.blocking.headline.unknown", head = head, behind = behind),
     }
@@ -136,6 +186,7 @@ pub(super) fn advice<C: BlockingClassifier + ?Sized>(
             }
             sentences.join(" ")
         }
+        HeadKind::Waiting => t!("core.blocking.advice.waiting", head = head),
         HeadKind::Idle => t!("core.blocking.advice.idle", head = head),
         HeadKind::Unknown => t!("core.blocking.advice.unknown"),
     }
@@ -143,10 +194,17 @@ pub(super) fn advice<C: BlockingClassifier + ?Sized>(
 
 #[cfg(test)]
 mod tests {
-    use super::{advice, lock_kind, lock_phrase, render_lock_kind, session_headline};
+    use super::{advice, code_note, lock_kind, lock_phrase, render_lock_kind, session_headline};
     use crate::blocking::made_up_engine::ENGINE;
-    use culprit_model::profile::{ClassifiedLockKind as Kind, LockScope as Scope};
-    use culprit_protocol::{activity::LockWait, blocking::HeadKind};
+    use culprit_model::{
+        NativeIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+        profile::{ClassifiedLockKind as Kind, LockScope as Scope},
+    };
+    use culprit_protocol::{
+        activity::{CodeContent, CodeIdentity, CodePhase, LockWait, NameLookup, RequestCode},
+        blocking::HeadKind,
+    };
 
     #[test]
     fn every_lock_an_engine_can_name_reads_as_words() {
@@ -206,6 +264,7 @@ mod tests {
         for (kind, headline) in [
             (HeadKind::IdleInTransaction, "Session 1 is idle in an open transaction; 2 wait."),
             (HeadKind::Running, "Session 1 is running a statement while holding locks; 2 wait."),
+            (HeadKind::Waiting, "Session 1 waits for a lock itself and may only be ahead in the queue; 2 wait."),
             (HeadKind::Idle, "Session 1 holds locks without running anything; 2 wait."),
             (HeadKind::Unknown, "Session 1 is reported as a blocker; 2 wait."),
         ] {
@@ -224,6 +283,7 @@ mod tests {
                 Some("snapshot readers"),
             ),
             (HeadKind::Running, Some("CUSTOM_WRITE_LOCK"), "A long statement is holding locks", None),
+            (HeadKind::Waiting, None, "Whom session 1 waits for wasn't read", None),
             (HeadKind::Idle, None, "Session 1 isn't running anything", None),
             (HeadKind::Unknown, None, "Culprit could not safely match this blocker", None),
         ] {
@@ -231,6 +291,45 @@ mod tests {
             assert!(advice.starts_with(start), "{advice}");
             assert_eq!(engine_part.is_some_and(|part| advice.contains(part)), engine_part.is_some(), "{advice}");
             assert_eq!(advice.contains("custom engine"), wait == Some("CUSTOM_READ_LOCK"), "{advice}");
+        }
+    }
+
+    #[test]
+    fn a_request_names_its_code_and_says_why_it_has_no_statement() {
+        let note = |phase, content| {
+            let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+            code_note(&RequestCode { identity, content, phase }).render()
+        };
+        let how = || NameLookup { command: "NAME OF 7".into(), permission: "SEE NAMES".into() };
+        let module =
+            |name: Option<&str>, lookup| CodeContent::module(NativeIdentity::new("7"), name.map(String::from), lookup);
+        let batch = |text| CodeContent::Batch { text };
+        let text = || batch(DefinitionPayload::from_redacted_text("SELECT 1".into()));
+        let unread = || batch(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
+        let compiling = "The server was still compiling the code of this request, so it named no statement of it.";
+        let ended = "The last statement of this request had ended, but the request itself hadn't.";
+        let unknown = "The current statement isn't known.";
+        let whole = "Any SQL shown for the request is its whole batch.";
+        let unnamed = "The request was in a procedure or another module with the object ID 7. Its name wasn't read.";
+        for (phase, content, expected) in [
+            (CodePhase::Compiling, text(), format!("{compiling} {whole}")),
+            (CodePhase::Compiling, unread(), compiling.into()),
+            (CodePhase::Unknown, text(), format!("{unknown} {whole}")),
+            (CodePhase::Unknown, CodeContent::Unknown, unknown.into()),
+            (
+                CodePhase::Ended,
+                module(Some("dbo.close_day"), None),
+                format!("{ended} The request was in dbo.close_day."),
+            ),
+            (CodePhase::Ended, module(None, None), format!("{ended} {unnamed}")),
+            (CodePhase::Running, module(Some("dbo.close_day"), None), "The request was in dbo.close_day.".into()),
+            (
+                CodePhase::Ended,
+                module(None, Some(how())),
+                format!("{ended} {unnamed} NAME OF 7 shows it to a login with the right SEE NAMES."),
+            ),
+        ] {
+            assert_eq!(note(phase, content), expected);
         }
     }
 }

@@ -1,0 +1,325 @@
+//! What a reader sees of a case first: who is responsible, how sure that is, and how much it cost. None of it depends on
+//! a hypothesis.
+use super::{
+    Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, still_waiting::StillWaiting, words,
+};
+use culprit_check_kit::{severity_score, share_score};
+use culprit_model::{
+    Counter, Severity,
+    derived_diagnosis::DerivedWaitBasis,
+    finding::Confidence,
+    i18n::{Message, MessageValue},
+    message,
+    workload::share::RecordedShare,
+};
+use culprit_protocol::{
+    EvidenceOrigin,
+    derived_diagnosis::{
+        CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting, participants::DerivedParticipants,
+        responsibility::Responsibility,
+    },
+};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
+
+/// All waiting of one moment added up. So much of it counts as much as a statement that did all the work of its hour.
+const WAITED_LIKE_ALL_WORK_MS: f64 = 5.0 * 60_000.0;
+/// More of them would repeat what stands with each participant.
+const MOST_REASONS: usize = 6;
+/// So many are named in the headline.
+const MOST_NAMES: usize = 3;
+
+#[derive(Default)]
+pub(super) struct Moment {
+    requests: u32,
+    pub(super) waited_ms: u64,
+    pub(super) longest_ms: Option<Counter>,
+    /// The server counted them. It can leave some out, and then nobody knows how many.
+    is_counted: bool,
+}
+
+/// Who waited at each time, and what all of it amounts to.
+pub(super) struct Waits {
+    moments: BTreeMap<String, Moment>,
+    /// The longest wait that anything read shows, as long as the same ones held the others up.
+    longest_ms: Option<Counter>,
+    impact: DerivedImpact,
+}
+
+/// `case` is as it is saved, so nothing is said that it no longer holds.
+pub(super) fn verdict(case: &Case, waits: Waits, rule: Responsibility) -> CaseVerdict {
+    let status = case.attribution();
+    CaseVerdict {
+        status,
+        headline: headline(case, status, &waits),
+        confidence: DerivedConfidence { level: level(status), reasons: reasons(case, status, rule) },
+        impact: waits.impact,
+    }
+}
+
+/// How sure the reader can be of who or what is responsible.
+fn level(status: Status) -> Confidence {
+    match status {
+        Status::StatementConfirmed | Status::PartConfirmed => Confidence::High,
+        Status::Narrowed | Status::CandidatesOnly | Status::ActorOnly => Confidence::Medium,
+        Status::Unestablished => Confidence::Low,
+    }
+}
+
+/// Whoever only had a part in it, such as a session that wrote much of a log, isn't known to be the reason. The answer says
+/// so, instead of calling it responsible.
+fn contributed(ends: &[End<'_>], status: Status) -> Option<Message> {
+    let known = || ends.iter().filter(|end| end.status() == status);
+    if status != Status::ActorOnly || known().any(|end| end.role != Role::Contributor) {
+        return None;
+    }
+    let sessions: BTreeSet<_> = known().map(|end| end.entry.id()).collect();
+    Some(words::contributed(sessions.len()))
+}
+
+/// Only what counts for the time at which somebody was the end of a wait. The strongest come first.
+fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_model::LocalizedText> {
+    let mut ends = case.ends();
+    ends.sort_by_key(|end| Reverse(end.status()));
+    let mut reasons = match (status, rule) {
+        (Status::Unestablished, Responsibility::OneOf { unknown, .. }) => vec![words::status(status), unknown()],
+        (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
+        // Its title names what has to change.
+        (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
+        _ => vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))],
+    };
+    for End { entry, when, known, .. } in &ends {
+        if case.edges_to(entry, when).any(|edge| edge.basis == DerivedWaitBasis::Concluded) {
+            let reason = words::concluded(words::who(entry));
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        let statements = known.proven.iter().chain(&known.disputed).chain(&known.supported);
+        let statements = statements.flat_map(|known| words::why(known, entry));
+        let narrowed = known.narrowed.iter().map(|few| words::narrowed(few));
+        let gaps = entry.unproven.iter().filter(|gap| gap.when.contains(when));
+        for reason in statements.chain(narrowed).chain(gaps.map(|gap| words::unproven(&gap.reason))) {
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+    }
+    let limits = limits_of_the_look(&case.participants);
+    reasons.truncate(MOST_REASONS - limits.len());
+    reasons.into_iter().chain(limits).map(Into::into).collect()
+}
+
+/// What nobody can know from evidence that isn't in a capture: the collector looks again and again, a scan or a live view
+/// only once.
+fn limits_of_the_look(case: &DerivedParticipants) -> Vec<Message> {
+    let origins = || case.evidence().map(|receipt| receipt.origin).filter(|origin| *origin != EvidenceOrigin::Capture);
+    if origins().next().is_none() {
+        return Vec::new();
+    }
+    let seen_at_a_moment = case.entries.iter().any(|entry| !entry.sightings.is_empty())
+        || !case.edges.is_empty()
+        || !case.shared_waits.is_empty();
+    let mut limits = vec![if seen_at_a_moment {
+        message!("view.case.limit.one_look")
+    } else {
+        message!("view.case.limit.one_scan")
+    }];
+    if origins().any(|origin| origin == EvidenceOrigin::LiveView) {
+        limits.push(message!("view.case.limit.only_in_this_view"));
+    }
+    limits
+}
+
+/// Everybody who was seen waiting, by the time of the look.
+pub(super) fn moments(case: &DerivedParticipants) -> BTreeMap<String, Moment> {
+    let mut moments: BTreeMap<String, Moment> = BTreeMap::new();
+    let waits = |entry: &&DerivedParticipant| entry.is(Role::Affected) || entry.is(Role::IntermediateBlocker);
+    for entry in case.entries.iter().filter(waits) {
+        // One request can stand in a sighting and in several edges of the same moment.
+        let mut at: BTreeMap<&str, Option<Counter>> = BTreeMap::new();
+        for seen in &entry.sightings {
+            if let Some(wait) = &seen.wait {
+                let waited = at.entry(&seen.observed_at).or_default();
+                *waited = (*waited).max(wait.elapsed_ms);
+            } else if seen.waited == Some(true) {
+                at.entry(&seen.observed_at).or_default();
+            }
+        }
+        for edge in case.edges.iter().filter(|edge| edge.waiter == entry.id()) {
+            let waited = at.entry(&edge.observed_at).or_default();
+            *waited = (*waited).max(edge.elapsed_ms);
+        }
+        for (at, waited) in at {
+            let moment = moments.entry(at.to_owned()).or_default();
+            moment.requests += 1;
+            moment.waited_ms = moment.waited_ms.saturating_add(waited.map_or(0, Counter::get));
+            moment.longest_ms = moment.longest_ms.max(waited);
+        }
+    }
+    for wait in &case.shared_waits {
+        let requests = wait.by_type.iter().map(|kind| kind.waiters).fold(0, u32::saturating_add);
+        let moment = moments.entry(wait.observed_at.clone()).or_default();
+        // Some of them are participants as well.
+        moment.requests = moment.requests.max(requests);
+        moment.waited_ms = moment.waited_ms.max(wait.longest_ms.map_or(0, Counter::get));
+        moment.longest_ms = moment.longest_ms.max(wait.longest_ms);
+    }
+    for seen in case.entries.iter().flat_map(|entry| &entry.sightings) {
+        let Some(waiters) = seen.waiters else { continue };
+        let moment = moments.entry(seen.observed_at.clone()).or_default();
+        // Those who are named are in the count too.
+        moment.is_counted |= waiters.at_least > 0;
+        moment.requests = moment.requests.max(waiters.at_least);
+        moment.waited_ms = moment.waited_ms.max(waiters.longest_ms.map_or(0, Counter::get));
+        moment.longest_ms = moment.longest_ms.max(waiters.longest_ms);
+    }
+    moments.retain(|_, moment| moment.requests > 0);
+    moments
+}
+
+impl Waits {
+    /// `earlier` is what an answer about the same case said before. What was seen then still happened. `later` is how long
+    /// the same requests had waited at the polls after it.
+    pub(super) fn of(
+        case: &DerivedParticipants,
+        [mut shares, mut over_day]: [Vec<RecordedShare>; 2],
+        earlier: Option<&DerivedImpact>,
+        later: &[StillWaiting],
+    ) -> Self {
+        let moments = moments(case);
+        let in_the_case = moments.values().filter_map(|moment| moment.longest_ms).max();
+        let longest = in_the_case.max(later.iter().map(|later| later.longest_ms).max());
+        let most = moments.iter().max_by_key(|(_, moment)| moment.requests);
+        let mut waiting = most.map(|(at, moment)| DerivedWaiting {
+            observed_at: at.clone(),
+            requests: moment.requests,
+            at_least: case.omitted_entries > 0 || moment.is_counted,
+            longest_ms: longest,
+        });
+        let waited = moments.values().map(|moment| moment.waited_ms).chain(later.iter().map(|later| later.waited_ms));
+        let waited = waited.max().unwrap_or_default();
+        // If no hour of the statement can be read any more, the earlier answer still has its shares.
+        if let (true, true, Some(earlier)) = (shares.is_empty(), over_day.is_empty(), earlier) {
+            (shares, over_day) = (earlier.shares.clone(), earlier.over_day.clone());
+        }
+        let mut score = score(longest.map(|_| waited), shares.iter().chain(&over_day));
+        if let Some(DerivedImpact { score: before, waiting: seen, shares: had, over_day: had_over_day }) = earlier {
+            // An answer that had measured nothing had only guessed how bad it is.
+            if !had.is_empty()
+                || !had_over_day.is_empty()
+                || seen.as_ref().is_some_and(|seen| seen.longest_ms.is_some())
+            {
+                score = score.max(*before);
+            }
+            let longest = seen.iter().chain(&waiting).filter_map(|waiting| waiting.longest_ms).max();
+            waiting = seen.iter().chain(&waiting).rev().max_by_key(|waiting| waiting.requests).cloned();
+            waiting.iter_mut().for_each(|waiting| waiting.longest_ms = longest);
+        }
+        let before = earlier.and_then(|earlier| earlier.waiting.as_ref()?.longest_ms);
+        let for_the_same = later.iter().filter(|later| later.for_the_same).map(|later| later.longest_ms).max();
+        let longest_ms = in_the_case.max(before).max(for_the_same);
+        Self { moments, longest_ms, impact: DerivedImpact { score, waiting, shares, over_day } }
+    }
+
+    /// `None` if nobody was seen waiting at that time.
+    fn at(&self, when: &DerivedWhen) -> Option<&Moment> {
+        self.moments.iter().find(|(at, _)| when.is_look_at(at)).map(|(_, moment)| moment)
+    }
+}
+
+/// Incidents and findings are ranked together, so both keep to the same scale.
+pub(super) fn within_scale(score: f64) -> f64 {
+    if score.is_finite() { score.clamp(0.0, 100.0) } else { 0.0 }
+}
+
+/// The worst of what was measured: `None` if nobody measured how long it took, and no share if nobody measured the work.
+fn score<'s>(waited_ms: Option<u64>, shares: impl Iterator<Item = &'s RecordedShare>) -> f64 {
+    let waited = waited_ms.map(|waited| waited as f64 / WAITED_LIKE_ALL_WORK_MS);
+    let parts = waited.into_iter().chain(shares.map(RecordedShare::ratio));
+    parts.map(share_score).reduce(f64::max).unwrap_or_else(|| severity_score(Severity::Medium))
+}
+
+/// Who was the end of the wait at one time, with those who waited then. It is the time for which most is known. Somebody
+/// else can have been the end at another time, and what is known of one of them says nothing about the other.
+fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
+    let case = &judged.participants;
+    if status == Status::PartConfirmed
+        && let Some(part) = case.parts.first()
+    {
+        return words::responsible_part(part, case).into_iter().next();
+    }
+    let ends = judged.ends();
+    let place = |role: Role| match role {
+        Role::HeadBlocker => 3,
+        Role::LastKnownBlocker => 2,
+        Role::Holder => 1,
+        Role::IntermediateBlocker | Role::Contributor | Role::Affected | Role::Context => 0,
+    };
+    let waited = |end: &End| waits.at(end.when).map_or(0, |moment| moment.requests);
+    let rank = |end: &End| (end.status(), place(end.role), waited(end));
+    let first = ends
+        .iter()
+        .filter(|end| end.role != Role::Contributor)
+        .max_by(|one, other| rank(one).cmp(&rank(other)).then_with(|| one.when.in_order(other.when)))?;
+    let mut named: Vec<_> = ends.iter().filter(|end| end.role == first.role && end.when == first.when).collect();
+    named.sort_by_key(|end| Reverse(end.status()));
+    let named: Vec<_> = named.iter().map(|end| end.entry).collect();
+    let is_named = |end: &&End| named.iter().any(|entry| entry.id() == end.entry.id());
+    let who = names(&named);
+    if first.role == Role::IntermediateBlocker {
+        return Some(message!("view.case.headline.ring", who = who));
+    }
+    // The ones who waited can have been read at another moment than who held them up. That is no doubt if nobody else did.
+    let is_only_end = ends.iter().all(|end| is_named(&end));
+    let overall = waits.impact.waiting.as_ref().filter(|_| is_only_end);
+    let waiting = waits.at(first.when).map(|moment| (moment.requests, moment.is_counted));
+    let overall = overall.map(|waiting| {
+        let is_counted = waits.moments.get(&waiting.observed_at).is_some_and(|moment| moment.is_counted);
+        (waiting.requests, is_counted)
+    });
+    // How many waited was counted at one moment. How long they waited is only known from the last one at which they did.
+    let longest = if is_only_end {
+        waits.longest_ms
+    } else {
+        ends.iter().filter(is_named).filter_map(|end| waits.at(end.when)?.longest_ms).max()
+    };
+    let kept_waiting = match waiting.or(overall) {
+        None => message!("view.case.headline.waited_for", who = who),
+        Some((requests, is_counted)) => {
+            let count = MessageValue::Count(f64::from(requests));
+            let least = words::at_least(is_counted);
+            match longest {
+                None => {
+                    message!("view.case.headline.kept_waiting", who = who, least = least, n = requests, count = count)
+                }
+                Some(longest) => message!(
+                    "view.case.headline.kept_waiting_for",
+                    who = who,
+                    least = least,
+                    n = requests,
+                    count = count,
+                    longest = MessageValue::Duration(longest.get() as f64)
+                ),
+            }
+        }
+    };
+    Some(match first.role {
+        Role::LastKnownBlocker => Message::paragraph(vec![kept_waiting, message!("view.case.headline.may_go_on")]),
+        _ => kept_waiting,
+    })
+}
+
+fn names(entries: &[&DerivedParticipant]) -> Message {
+    let mut names: Vec<_> = entries.iter().take(MOST_NAMES).map(|entry| words::who(entry)).collect();
+    if entries.len() > MOST_NAMES {
+        let more = entries.len() - MOST_NAMES;
+        names.push(message!("view.case.headline.more", n = more, count = MessageValue::Count(more as f64)));
+    }
+    Message::list(names)
+}
+
+#[cfg(test)]
+mod tests;

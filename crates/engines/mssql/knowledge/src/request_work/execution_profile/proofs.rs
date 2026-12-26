@@ -14,7 +14,7 @@ pub fn bind_execution_relational_inputs<Focus: ExecutionFocus>(
     bindings.sort_by_key(|binding| binding.node_id);
     let source_scope = execution_scope(point)?;
     let value = MssqlRelationalInputProof {
-        input_sha256: execution_input(&source_scope, point, inputs, &bindings)?,
+        input_sha256: execution_input(&source_scope, point, inputs, &bindings)?.into(),
         source_scope,
         bindings,
     };

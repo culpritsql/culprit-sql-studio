@@ -1,23 +1,32 @@
 //! Exercise native declarations with bounded evidence before any transport or Core union conversion.
 use super::{
-    fixture::{BACKEND, NODE, OTHER_NODE, Reader, context, row},
+    ScanDriver, Target, capture_plans,
+    fixture::{BACKEND, NODE, OTHER_NODE, Reader, context, row, survey},
     fixture_owner,
     history::StoredPlan,
     operational::OperationalCapture,
-    paged::PageCapture,
+    paged::{EarlierStatements, PageCapture},
     probe,
     progress::Request,
     trust,
     waits::WaitWindow,
 };
-use crate::paged_capture::{PageRead, SchemaRead};
-use culprit_model::{Result, waits::WaitClass};
+use crate::{
+    paged_capture::{PageRead, PageRow, SchemaRead, tests::Capture},
+    statements::known_columns,
+};
+use culprit_model::{Result, coverage::UnreadAnswer, time::canonical_time, waits::WaitClass};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, SnapshotScope,
+    CollectionBudget, CollectionStop, CollectionTarget, SnapshotScope,
+    query_definitions::seen::{SeenStatement, SeenStatements},
     text_query::{ArrayParameter, Row},
 };
 use std::{
     cell::Cell,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -44,7 +53,7 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     replies.extend(context(OTHER_NODE, STARTED));
     let mut reader = scripted(replies);
     assert!(capture.request().is_err());
-    assert!(capture.decode(&[]).is_err());
+    assert!(capture.decode(&[], true).is_err());
     assert!(capture.recheck(&mut reader).await.is_err());
     assert!(reader.calls.is_empty());
     let header = capture.describe(&mut reader).await.unwrap();
@@ -57,12 +66,279 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     assert!(query.sql.contains("$1"));
     let Some(ArrayParameter::Text(names)) = query.parameter else { panic!("expected a separate settings name array") };
     assert_eq!(names, crate::settings::READ.names().collect::<Vec<_>>());
-    assert!(capture.decode(&[]).unwrap().is_empty());
+    assert!(capture.decode(&[], true).unwrap().is_empty());
     reader.notices += 1;
     let check = capture.recheck(&mut reader).await.unwrap();
     assert!(!check.unchanged);
     assert!(matches!(check.scopes.as_slice(), [SnapshotScope::Available { complete: false, .. }]));
     assert!(reader.replies.is_empty());
+}
+
+fn statement(id: &str, at: &str, calls: &str, more: &[(&str, Option<&str>)]) -> Row {
+    let mut fields = vec![
+        ("queryid", Some(id)),
+        ("dbid", Some("42")),
+        ("userid", Some("10")),
+        ("toplevel", Some("true")),
+        ("observed_at", Some(at)),
+        ("calls", Some(calls)),
+        ("rows", Some("3")),
+        ("total_exec_time", Some("0.5")),
+        ("docdb_rows_scanned", Some("9")),
+        ("docdb_rows_returned", Some("3")),
+        ("total_retries", Some("0")),
+        ("conflict_retries", Some("0")),
+        ("read_restart_retries", Some("0")),
+        ("temp_blks_read", Some("0")),
+        ("temp_blks_written", Some("0")),
+        ("temp_blk_read_time", Some("0")),
+        ("temp_blk_write_time", Some("0")),
+        ("temp_block_bytes", Some("8192")),
+    ];
+    fields.extend(more);
+    row(&fields)
+}
+
+/// What a node says to a read of its two statements. Only the second one runs.
+#[derive(Clone, Copy)]
+struct Told<'a> {
+    node: &'a str,
+    started: &'a str,
+    /// The process that answers the first question, and the one that answers the last.
+    backends: [&'a str; 2],
+    /// When it last set its counters to zero. An older node doesn't say it.
+    reset: Option<&'a str>,
+    without: &'a str,
+    at: &'a str,
+    calls: &'a str,
+    notices: u64,
+    /// The read has room for one statement, and the second one came after the node was asked how many it has.
+    full: bool,
+}
+
+const TOLD: Told<'static> = Told {
+    node: NODE,
+    started: STARTED,
+    backends: ["777"; 2],
+    reset: Some("2020-01-01T05:10:00Z"),
+    without: "",
+    at: "2020-01-01T06:00:00Z",
+    calls: "7",
+    notices: 0,
+    full: false,
+};
+
+/// How many statements the read lists, the earlier read that it names, and what it leaves for the next one.
+async fn counted(
+    told: Told<'_>,
+    earlier: Option<&Arc<EarlierStatements>>,
+) -> (usize, Option<String>, Option<Arc<EarlierStatements>>) {
+    let context = |backend| {
+        let info = Some(if told.reset.is_some() { "t" } else { "f" });
+        let started = Some(told.started);
+        let mut replies = context(told.node, told.started);
+        replies[0] = Ok(vec![super::fixture::probe(&[
+            ("started", started),
+            ("statement_schema", Some("public")),
+            ("statement_info", info),
+        ])]);
+        replies[2] = Ok(vec![row(&[("backend", Some(backend))])]);
+        replies
+    };
+    let mut replies = context(told.backends[0]);
+    replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+    let columns = known_columns();
+    let columns = columns.iter().filter(|name| *name != told.without);
+    replies.push(Ok(columns.map(|name| row(&[("attname", Some(name))])).collect()));
+    replies.push(Ok(vec![survey(if told.full { "1" } else { "2" })]));
+    replies.extend(context(told.backends[1]));
+    let mut reader = scripted(replies);
+    let budget = match told.full {
+        true => CollectionBudget { page_rows: 1, max_snapshot_rows: 3, ..Default::default() },
+        false => CollectionBudget::default(),
+    };
+    let mut capture =
+        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget).after(earlier.cloned());
+    let header = capture.describe(&mut reader).await.unwrap();
+    assert!(header.execution().unwrap().names_its_server(false), "a node, and every node writes");
+    assert_eq!(capture.request().unwrap().sql.contains("pg_stat_statements_info"), told.reset.is_some());
+    let epoch = [("all_reset", told.reset), ("removals", Some("3"))];
+    let epoch = if told.reset.is_some() { &epoch[..] } else { &[] };
+    let rows = [statement("7", told.at, "41", epoch), statement("8", told.at, told.calls, epoch)];
+    let (mut listed, mut since) = (0, None);
+    for record in capture.decode(&rows, true).unwrap() {
+        match record {
+            PageRow::StatementCounters(block) => listed += block.samples.len(),
+            PageRow::StatementPopulation(all) => {
+                since = all.since.map(|since| canonical_time(since.observed_at.as_str()).unwrap())
+            }
+            _ => panic!("only counters"),
+        }
+    }
+    assert!(capture.remembered().is_none(), "the read hasn't checked its node again");
+    reader.notices = told.notices;
+    let check = capture.recheck(&mut reader).await.unwrap();
+    assert!(reader.replies.is_empty());
+    let answered = check.execution.map(|execution| execution.partition);
+    assert_eq!(answered.as_ref(), check.unchanged.then_some(header.partition()), "the same node at the end");
+    (listed, since, capture.remembered())
+}
+
+#[tokio::test]
+async fn a_read_of_a_node_lists_what_has_run_since_the_last_complete_one_of_the_same_node() {
+    let (listed, since, first) = counted(TOLD, None).await;
+    assert_eq!((listed, since), (2, None));
+    let first = first.unwrap();
+    let later = Told { at: "2020-01-01T06:05:00Z", calls: "9", ..TOLD };
+    let next = async |told| {
+        let (listed, since, left) = counted(told, Some(&first)).await;
+        (listed, since.is_some(), left.is_some())
+    };
+    let (listed, since, _) = counted(later, Some(&first)).await;
+    assert_eq!((listed, since), (1, Some(canonical_time(TOLD.at).unwrap())));
+    let pooled = Told { backends: ["778"; 2], ..later };
+    assert_eq!(next(pooled).await, (1, true, true), "another session of the same node");
+
+    for (other, why) in [
+        (Told { node: OTHER_NODE, ..later }, "the address led to another node, which counts for itself"),
+        (Told { started: "2020-01-01T06:03:00Z", ..later }, "the node has restarted"),
+        (Told { reset: Some("2020-01-01T06:03:00Z"), ..later }, "somebody set the counters to zero"),
+        (Told { without: "docdb_rows_scanned", ..later }, "the extension counts something else now"),
+        (Told { reset: None, ..later }, "nobody knows whether they were set to zero"),
+    ] {
+        assert_eq!(next(other).await, (2, false, true), "{why}");
+    }
+
+    let moved = Told { backends: ["777", "778"], ..later };
+    assert_eq!(next(moved).await, (1, true, false), "another session at the end isn't one read");
+    assert_eq!(next(Told { notices: 1, ..later }).await, (1, true, false), "the node warned that something is missing");
+    assert_eq!(next(Told { full: true, ..later }).await, (1, true, false), "a statement was left out");
+}
+
+#[tokio::test]
+async fn a_node_that_doesnt_say_since_when_it_counts_is_never_compared() {
+    let old = Told { reset: None, ..TOLD };
+    let (_, _, first) = counted(old, None).await;
+    let later = Told { at: "2020-01-01T06:05:00Z", calls: "9", ..old };
+    let (listed, since, _) = counted(later, first.as_ref()).await;
+    assert_eq!((listed, since), (2, None));
+}
+
+#[tokio::test]
+async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_ones_and_the_sums_of_all() {
+    use culprit_model::{MeasurementScope, runtime_measurement::MeasurementValue};
+    let statement = statement("7", super::fixture::NOW, "41", &[]);
+    for (statements, chosen) in [("20048", true), ("5001", true), ("5000", false)] {
+        let budget = CollectionBudget::default();
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget);
+        let mut replies = context(NODE, STARTED);
+        replies[0] =
+            Ok(vec![super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))])]);
+        replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+        replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
+        replies.push(Ok(vec![survey(statements)]));
+        let mut reader = scripted(replies);
+        let header = capture.describe(&mut reader).await.unwrap();
+        assert!(reader.replies.is_empty());
+        let request = capture.request().unwrap();
+        assert_eq!(request.sql.contains("(s.total_exec_time)::float8>0.25::float8 OR (s.calls)::float8>40"), chosen);
+        assert_eq!(request.sql.ends_with("LIMIT 5000"), chosen, "{}", request.sql);
+        let listed = capture.decode(std::slice::from_ref(&statement), false).unwrap();
+        assert!(matches!(listed.as_slice(), [PageRow::StatementCounters(_)]));
+        let mut rows = capture.decode(&[], true).unwrap();
+        let Some(PageRow::StatementPopulation(all)) = rows.pop() else { panic!("the sums come last") };
+        assert!(rows.is_empty());
+        let all = header.population(all).unwrap();
+        assert_eq!((all.scope, &all.since), (MeasurementScope::Node, &None));
+        let totals: Vec<_> = all.totals.iter().map(|total| total.total.clone()).collect();
+        if chosen {
+            assert_eq!(all.statements, statements.parse::<u32>().unwrap());
+            let [calls, returned] = [9_007_199_254_740_993, 12].map(MeasurementValue::count);
+            assert_eq!(totals, [calls, returned, MeasurementValue::Real(250.5)], "the node's own sums");
+        } else {
+            assert_eq!(all.statements, 1);
+            assert_eq!(totals[..2], [41, 3].map(MeasurementValue::count));
+        }
+    }
+}
+
+/// What the polls have learned from sessions of any node.
+struct Sessions {
+    is_broken: bool,
+}
+
+#[async_trait::async_trait]
+impl SeenStatements for Sessions {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        if self.is_broken {
+            return Err(CollectionStop::StorageFailed.error());
+        }
+        let seen = |id: &String| SeenStatement {
+            query_id: id.clone(),
+            user_id: "10".into(),
+            seen_at: culprit_model::UtcInstant::parse(super::fixture::NOW).unwrap(),
+            origin: culprit_model::workload::StatementOrigin::Application,
+            monitoring_template_id: None,
+            source_text_bytes: None,
+            sql: culprit_model::plan::DefinitionPayload::from_redacted_text(format!("SELECT {id}")),
+        };
+        Ok(ids.iter().map(|id| Some(seen(id))).collect())
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        panic!("a read of the counters only asks what the polls have learned")
+    }
+}
+
+#[tokio::test]
+async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_statements() {
+    let meta = || {
+        let probe = super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))]);
+        let mut replies = context(NODE, STARTED);
+        replies[0] = Ok(vec![probe]);
+        replies
+    };
+    for is_broken in [false, true] {
+        let mut capture =
+            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, CollectionBudget::default());
+        let mut replies = meta();
+        replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+        replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
+        replies.push(Ok(vec![survey("2")]));
+        replies.extend(meta());
+        let mut reader = scripted(replies);
+        let mut header = capture.describe(&mut reader).await.unwrap();
+        let rows = ["7", "8"].map(|id| statement(id, super::fixture::NOW, "41", &[]));
+        capture.decode(&rows, true).unwrap();
+        let sessions = Sessions { is_broken };
+        let mut known = async || match capture.known_statements(&sessions).await {
+            Some(PageRow::ShownStatements(known)) => known,
+            Some(_) => panic!("only texts"),
+            None => vec![],
+        };
+        if !is_broken {
+            let shown = header.shown(known().await, &Capture).unwrap();
+            assert!(shown.is_valid() && shown.scope == culprit_model::MeasurementScope::Node);
+            let mut texts: Vec<_> = shown.definitions.iter().map(|one| one.sql.whole_text().unwrap()).collect();
+            texts.sort_unstable();
+            assert_eq!(texts, ["SELECT 7", "SELECT 8"]);
+            assert!(shown.definitions.iter().all(|one| one.matches_source(&Capture).unwrap()));
+        }
+        let known = [known().await, known().await];
+        assert!(known.iter().all(|known| known.is_empty() == is_broken));
+        if !is_broken {
+            let [first, second] = known;
+            header.read = PageRead::Definitions;
+            assert!(header.shown(first, &Capture).is_err());
+            (header.read, header.node) = (PageRead::Statements, OTHER_NODE.into());
+            assert!(header.shown(second, &Capture).is_err(), "each node counts for itself");
+        }
+        let scopes = capture.recheck(&mut reader).await.unwrap().scopes;
+        let [SnapshotScope::Available { complete: true, unread_texts, .. }] = scopes.as_slice() else {
+            panic!("the counters are worth the same without their SQL")
+        };
+        let not_stored = UnreadAnswer::Stopped(CollectionStop::StorageFailed);
+        assert_eq!(*unread_texts, is_broken.then_some(not_stored));
+    }
 }
 
 #[tokio::test]
@@ -175,6 +451,7 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
             identity: NativeIdentity::new("23").qualified("database_oid", db),
             relation: kind,
             properties: [("name".into(), "orders".into())].into(),
+            digests: Default::default(),
             estimate,
         })
     };
@@ -192,4 +469,102 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
     assert!(unknown.counters.counters.is_empty());
     assert!(header.catalog(relation(OriginalRelation::Table, "99", None)).is_err());
     assert!(header.catalog(relation(OriginalRelation::Index, "42", None)).is_err());
+}
+
+/// A capture that reaches its row limit keeps the rows that it has and says that there are more.
+#[tokio::test]
+async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
+    let table = |oid: &str| {
+        row(&[
+            ("native_id", Some(oid)),
+            ("row_estimate", None),
+            ("schema_name", Some("shop")),
+            ("name", Some("orders")),
+            ("kind", Some("r")),
+            ("persistence", Some("p")),
+            ("partition_of", None),
+            ("has_pk", Some("t")),
+            ("owner_oid", Some("10")),
+        ])
+    };
+    for (rows, complete) in [(2, true), (3, false)] {
+        let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
+        let recipe = PageRead::Schema(SchemaRead::Tables);
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), recipe, budget);
+        let mut replies = context(NODE, STARTED);
+        replies.extend(context(NODE, STARTED));
+        let mut reader = scripted(replies);
+        capture.describe(&mut reader).await.unwrap();
+        let request = capture.request().unwrap();
+        assert!(request.sql.ends_with("ORDER BY c.oid LIMIT 3") && request.limit == 3, "{}", request.sql);
+        let tables = (1..=rows).map(|oid| table(&oid.to_string())).collect::<Vec<_>>();
+        assert_eq!(capture.decode(&tables, true).unwrap().len(), rows);
+        let scopes = capture.recheck(&mut reader).await.unwrap().scopes;
+        let [SnapshotScope::Available { part, .. }] = scopes.as_slice() else { panic!("one source") };
+        assert_eq!(part.is_none(), complete, "{rows}");
+    }
+}
+
+/// Its time for all plans is over at the given step: 0 is the history, 1 are its plans, and 2 asks who the login is.
+struct Planner {
+    steps: AtomicUsize,
+    over_at: usize,
+}
+
+impl ScanDriver for Planner {
+    type Elapsed = ();
+    fn target(&self) -> Target<'_> {
+        Target { owner: fixture_owner(), host: HOST, port: PORT, environment: Default::default() }
+    }
+    fn plan_deadline(&self) -> Instant {
+        Instant::now()
+    }
+    async fn estimate(&self, _: &str) -> Result<crate::plan_capture::YugabytePlan> {
+        Err(culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, "fixture"))
+    }
+    async fn until<T: Send>(
+        &self,
+        _: Instant,
+        work: impl Future<Output = T> + Send,
+    ) -> std::result::Result<T, Self::Elapsed> {
+        if self.steps.fetch_add(1, Ordering::Relaxed) == self.over_at { Err(()) } else { Ok(work.await) }
+    }
+    async fn observe_substep<T: Send>(&self, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
+        work.await
+    }
+}
+
+/// Who the login is stays open for one of two reasons, and neither says anything about its rights.
+#[tokio::test]
+async fn plans_that_ran_out_of_time_are_not_missing_for_a_right() {
+    let note = |id: culprit_model::i18n::Message| id.render();
+    let over = note(culprit_model::message!("provider.yugabyte.coverage.plans_deadline"));
+    let unknown = note(culprit_model::message!("provider.yugabyte.coverage.plan_permissions"));
+    let failed = note(culprit_model::message!("provider.yugabyte.coverage.plans_failed"));
+    let stopped = || CollectionStop::TimedOut.error();
+    let ordinary = || Ok(vec![row(&[("elevated", Some("f"))])]);
+    for (over_at, reply, expected) in [
+        (2, None, vec![over.clone()]),
+        (9, Some(Err(stopped())), vec![unknown, note(stopped().message_source())]),
+        // An ordinary login plans its statements. The time can also end there, or the statement can fail.
+        (3, Some(ordinary()), vec![over]),
+        (9, Some(ordinary()), vec![failed]),
+    ] {
+        let probe = probe::read_from(&mut scripted(local_probe())).await.unwrap();
+        let mut workload = serde_json::from_value(serde_json::json!({
+            "source": "fixture", "windowed": false, "total_time_ms": 1.0, "total_executions": 1.0, "query_count": 1.0,
+            "queries": [{
+                "id": "orders", "text": "SELECT 1", "executions": 1.0, "total_time_ms": 1.0, "mean_time_ms": 1.0,
+                "plans": [], "waits": [],
+            }],
+        }))
+        .unwrap();
+        let mut reader = scripted(reply.into_iter().collect());
+        let mut coverage = culprit_model::Coverage::default();
+        let driver = Planner { steps: AtomicUsize::new(0), over_at };
+        capture_plans(&driver, &mut reader, &probe, &mut workload, 1, &mut coverage).await;
+        assert!(reader.replies.is_empty());
+        let notes = coverage.finish().2.into_iter().filter(|note| note.collector == "YSQL plans");
+        assert_eq!(notes.map(|note| note.message.to_string()).collect::<Vec<_>>(), expected, "step {over_at}");
+    }
 }

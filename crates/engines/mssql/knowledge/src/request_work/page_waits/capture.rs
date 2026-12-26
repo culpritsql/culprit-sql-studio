@@ -1,17 +1,28 @@
 //! Only the originally admitted activity population can select paired task reads.
-use super::{NativePageWaitSnapshot, PageWaitRelation, PageWaitRequestState, RequestPageEvidence};
+use super::{
+    NativePageWaitSnapshot, PageReadOnce, PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation,
+    PageWaitRequestState, PageWaitResolution, RequestPageEvidence,
+};
+use crate::activity::reads::held::blocking::RecordedWork;
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
-use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{ActivityKey, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, locate_error};
 use culprit_protocol::activity::{
-    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession,
+    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession,
 };
 use culprit_protocol::{CollectionSubject, NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
 
-pub use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+use crate::request_work::{
+    asked_texts::{self, AskedTexts},
+    participant::waits_for_its_workers,
+};
+pub use culprit_mssql_portable::reports::page_holders::{ActivityRequestSelector, AskedRequests};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+/// How many requests one question names. It stands twice in the file of its capture, and that file has a limit.
+pub const MAX_ASKED_REQUESTS: usize = 30;
 
 pub trait ActivityPageRoster: Sized {
     fn is_valid(&self) -> bool;
@@ -29,6 +40,60 @@ impl ActivityPageRoster for ActivityRequestSelector {
             && requests.len() <= culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS
             && requests.iter().all(Self::is_valid)
             && requests.windows(2).all(|pair| pair[0].key < pair[1].key)
+    }
+}
+
+/// A list that a question can carry. Only a full one leaves anybody out.
+pub fn can_be_asked(requests: &AskedRequests) -> bool {
+    let named = requests.named.len();
+    ActivityRequestSelector::is_canonical(&requests.named)
+        && named <= MAX_ASKED_REQUESTS
+        && (requests.left_out == 0 || named == MAX_ASKED_REQUESTS)
+}
+
+/// The requests of a poll that a question about waiting tasks can name, the one that has waited longest first.
+pub struct RequestsOfPoll {
+    ranked: Vec<ActivityRequestSelector>,
+}
+
+impl RequestsOfPoll {
+    /// A request that waits for its own tasks goes before every other one, because only its tasks say what it waits for.
+    pub fn of<N, L>(mut requests: Vec<(&RequestPoint<N, L>, ActivityRequestSelector)>) -> Self {
+        let waited = |request: &RequestPoint<N, L>| request.wait.as_ref().and_then(|wait| wait.elapsed_ms);
+        requests.sort_by(|(left, named), (right, other)| {
+            waits_for_its_workers(right)
+                .cmp(&waits_for_its_workers(left))
+                .then_with(|| waited(right).cmp(&waited(left)))
+                .then_with(|| named.key.cmp(&other.key))
+        });
+        Self { ranked: requests.into_iter().map(|(_, named)| named).collect() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ranked.is_empty()
+    }
+
+    /// What a question about this request names: itself, and then as many others as there's room for.
+    pub fn asked_about(&self, request: &ActivityKey) -> AskedRequests {
+        self.asked(Some(request))
+    }
+
+    /// What a question about no request in particular names.
+    pub fn longest_waits(&self) -> AskedRequests {
+        self.asked(None)
+    }
+
+    fn asked(&self, about: Option<&ActivityKey>) -> AskedRequests {
+        let (own, others): (Vec<_>, Vec<_>) = self.ranked.iter().partition(|named| Some(&named.key) == about);
+        let mut named = own.into_iter().chain(others).take(MAX_ASKED_REQUESTS).cloned().collect::<Vec<_>>();
+        named.sort_by(|left, right| left.key.cmp(&right.key));
+        let left_out = u32::try_from(self.ranked.len() - named.len()).unwrap_or(u32::MAX);
+        AskedRequests { named, left_out }
+    }
+
+    /// Whether the list is the one that a question about one of its requests names. A selection doesn't say about which.
+    pub fn admits(&self, asked: &AskedRequests) -> bool {
+        asked.named.iter().any(|request| self.asked_about(&request.key) == *asked)
     }
 }
 
@@ -71,8 +136,13 @@ impl PagePopulation {
         subject: &CollectionSubject,
         partition: Option<&SourcePartition>,
         focus: &ActivityWaitFocus<RequestPoint<N, L>>,
+        waiters: Option<&AskedChain>,
     ) -> Result<Self> {
-        Self::focused_with(subject, partition, focus.is_valid_for(subject), || PageWaitLookup::for_wait(focus))
+        let lookup = || {
+            let ran = waiters.map(|others| asked_texts::recorded(focus.participant(), others));
+            Ok(PageWaitLookup { ran, ..PageWaitLookup::for_wait(focus)? })
+        };
+        Self::focused_with(subject, partition, focus.is_valid_for(subject), lookup)
     }
 
     fn focused_with(
@@ -101,6 +171,7 @@ pub struct PagePopulationRead {
     pub context: NativeReadContext,
     pub snapshot: NativePageWaitSnapshot,
     pub limited: bool,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub task_visibility_unavailable: bool,
     pub focus: Option<PageWaitFocusCheck>,
 }
@@ -108,6 +179,28 @@ pub struct PagePopulationRead {
 /// Page reads establish only a point or a selected roster, never the entire population.
 pub(super) fn page_coverage(count: u32) -> StateSourceCoverage {
     StateSourceCoverage::observed(PAGE_WAIT_TARGETS.id.into(), count, false)
+}
+
+/// A page read never covers a whole server, but it sees every waiting task of the requests that it asks about, unless
+/// it says why it stopped before that.
+fn saw_every_task(sources: &[StateSourceCoverage]) -> bool {
+    matches!(sources, [read] if read.source == PAGE_WAIT_TARGETS.id && read.stopped.is_none() && read.error_code.is_none())
+}
+
+/// How many tasks of this request waited for a page. The read covers every request of its poll. The number is unknown if
+/// the read didn't see all tasks, also when it saw some.
+pub fn waiting_tasks<'a, N: RequestSession + 'a, L: ActivityLock + 'a>(
+    request: &ActivityKey,
+    sources: &[StateSourceCoverage],
+    pages: impl IntoIterator<Item = &'a PageWaitObservation<RequestPoint<N, L>>>,
+) -> Result<Option<u32>> {
+    if !saw_every_task(sources) {
+        return Ok(None);
+    }
+    let own =
+        |page: &&PageWaitObservation<RequestPoint<N, L>>| page.request.key == *request && page.task_wait.is_some();
+    let tasks = pages.into_iter().filter(own).count();
+    u32::try_from(tasks).map(Some).map_err(|_| locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()))
 }
 
 impl PagePopulationRead {
@@ -120,8 +213,10 @@ impl PagePopulationRead {
         {
             return Err(invalid_data());
         }
-        let count = u32::try_from(snapshot.observations.len()).map_err(|_| invalid_data())?;
-        let mut coverage = page_coverage(count);
+        let alone = usize::from(self.focus.as_ref().is_some_and(|check| check.page.is_some()));
+        let count = u32::try_from(snapshot.observations.len() + alone).map_err(|_| invalid_data())?;
+        let hidden = self.task_visibility_unavailable.then(|| SourceFailure::missing(crate::rights::SERVER_STATE));
+        let mut coverage = page_coverage(count).with_failure(hidden).with_unread_counts(self.unread_counts.clone());
         coverage.stopped = self.stopped();
         Ok(coverage)
     }
@@ -143,6 +238,8 @@ pub struct PageWaitLookup {
     pub query_hash: Option<String>,
     pub wait_type: String,
     pub resource: culprit_model::wait_resources::ObservedWaitResource,
+    /// What the poll had recorded of everybody who waited. `None` if nobody asks for their texts.
+    pub ran: Option<Vec<RecordedWork>>,
 }
 
 impl PageWaitLookup {
@@ -162,6 +259,7 @@ impl PageWaitLookup {
             query_hash: participant.original.query_hash.clone(),
             wait_type,
             resource: focus.resource.clone(),
+            ran: None,
         })
     }
 }
@@ -171,7 +269,22 @@ pub struct PageWaitFocusCheck {
     pub observed_until: String,
     pub request: PageWaitRequestState,
     pub wait: PageWaitRelation,
+    /// The page on its own, if the check couldn't follow the request to it.
+    pub page: Option<PageAlone>,
+    /// What those who waited had run. `None` if nobody asked.
+    pub texts: Option<AskedTexts>,
 }
+
+/// What a page is without the request that waited for it.
+pub struct PageAlone {
+    /// When the request was looked for.
+    pub checked_at: String,
+    pub address: PageWaitAddress,
+    /// `ReadOnce`, or why the page couldn't be read.
+    pub resolution: PageWaitResolution,
+    pub read: Option<PageReadOnce>,
+}
+
 /// A focused recheck is bounded to one coordinator. A later check can
 /// supersede that point, so absence at the end does not require an empty read.
 pub fn matches_focused_snapshot<D>(
@@ -189,10 +302,12 @@ impl PageWaitFocusCheck {
     pub fn bind<N: RequestSession + Clone, L: ActivityLock + Clone>(
         self,
         focus: &ActivityWaitFocus<RequestPoint<N, L>>,
+        waiters: Option<&AskedChain>,
     ) -> Result<super::focus::ActivityWaitFocusResult<RequestPoint<N, L>>> {
         use super::focus::ActivityWaitFocusResult;
         use culprit_mssql_portable::reports::focus::FocusSourceState;
         let result = ActivityWaitFocusResult {
+            waiters: AskedTexts::said(self.texts, focus.participant(), waiters),
             focus: focus.clone(),
             observed_from: self.observed_from,
             observed_until: self.observed_until,
@@ -200,7 +315,36 @@ impl PageWaitFocusCheck {
             request: self.request,
             wait: self.wait,
         };
-        if result.is_valid() { Ok(result) } else { Err(invalid_data()) }
+        if result.is_valid() && result.answers(waiters) { Ok(result) } else { Err(invalid_data()) }
+    }
+
+    /// The request as the poll saw it, with what its page belongs to.
+    pub fn page_alone<N: RequestSession + Clone, L: ActivityLock + Clone>(
+        &mut self,
+        focus: &ActivityWaitFocus<RequestPoint<N, L>>,
+    ) -> Option<PageWaitObservation<RequestPoint<N, L>>> {
+        let page = self.page.take()?;
+        Some(PageWaitObservation {
+            source: PAGE_WAIT_TARGETS.id.into(),
+            observed_from: self.observed_from.clone(),
+            observed_until: self.observed_until.clone(),
+            request: focus.participant().original.clone(),
+            task_wait: None,
+            before_check: Some(PageWaitRecheck {
+                observed_at: page.checked_at,
+                request: self.request,
+                wait: self.wait,
+            }),
+            after_check: None,
+            statement_identity: None,
+            plan_identity: None,
+            resource: focus.resource.clone(),
+            observed_address: Some(page.address),
+            resolution: page.resolution,
+            target: None,
+            index_operations: None,
+            read_once: page.read,
+        })
     }
 
     pub fn is_valid_after(&self, original_at: &str) -> bool {
@@ -217,9 +361,12 @@ impl PageWaitFocusCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::MssqlActivityPoint;
+    use crate::test_support::page_waits::{holder, request, waiting};
     use culprit_model::DatabaseIdentity;
-    use culprit_model::{ActivityKey, NativeIdentity};
-    use culprit_protocol::CollectionStop;
+    use culprit_model::wait_resources::WaitResourceKind;
+    use culprit_model::{Counter, ErrorCode, NativeIdentity};
+    use culprit_protocol::{CollectionStop, activity::ActivityWait};
 
     #[test]
     fn an_empty_page_population_keeps_its_own_clock_source_and_stop_reason() {
@@ -234,6 +381,91 @@ mod tests {
         read.snapshot.observed_until = read.context.observed_until.clone();
         read.snapshot.source = ACTIVITY_SESSIONS_SOURCE.into();
         assert!(read.coverage().is_err());
+    }
+
+    #[test]
+    fn a_read_saw_every_task_unless_a_limit_or_a_missing_right_stopped_it() {
+        for (limited, hidden) in [(false, false), (true, false), (false, true), (true, true)] {
+            let coverage = population_read(limited, hidden).coverage().unwrap();
+            assert_eq!(saw_every_task(std::slice::from_ref(&coverage)), !limited && !hidden, "{limited} {hidden}");
+        }
+        let unread = StateSourceCoverage::unavailable(PAGE_WAIT_TARGETS.id.into(), ErrorCode::PermissionDenied, None);
+        let another = StateSourceCoverage::observed(ACTIVITY_SESSIONS_SOURCE.into(), 0, true);
+        for sources in [&[][..], &[unread], &[another]] {
+            assert!(!saw_every_task(sources), "{sources:?}");
+        }
+    }
+
+    #[test]
+    fn a_question_names_its_own_request_and_then_the_ones_that_wait_for_their_tasks_and_that_waited_longest() {
+        let row = |session: usize, wait: &str, ms: Option<u64>| {
+            let mut row = request(&session.to_string());
+            row.wait = Some(ActivityWait {
+                class: None,
+                native_type: Some(wait.into()),
+                elapsed_ms: ms.map(Counter::new),
+                owners: vec![],
+                resources: None,
+                identified_resources: vec![],
+            });
+            row
+        };
+        let mut rows = vec![row(60, "CXPACKET", Some(1)), row(61, "CXPACKET", None), row(62, "WRITELOG", Some(9_000))];
+        rows.extend((100..100 + MAX_ASKED_REQUESTS).map(|session| row(session, "LCK_M_S", Some(session as u64))));
+        let poll = |rows: &[MssqlActivityPoint]| {
+            let named = |row: &MssqlActivityPoint| ActivityRequestSelector {
+                key: row.key.clone(),
+                statement_identity: NativeIdentity::new("statement"),
+            };
+            RequestsOfPoll::of(rows.iter().map(|row| (row, named(row))).collect())
+        };
+        let sessions = |asked: &AskedRequests| {
+            asked.named.iter().map(|named| named.key.session.id.parse::<usize>().unwrap()).collect::<Vec<_>>()
+        };
+        let all = poll(&rows);
+        // Session 101 waited shorter than almost everybody, but the incident is about it.
+        let asked = all.asked_about(&rows[4].key);
+        assert!(can_be_asked(&asked));
+        assert_eq!(asked.left_out, 3);
+        assert!([60, 61, 62, 101].iter().all(|session| sessions(&asked).contains(session)), "{:?}", sessions(&asked));
+        assert!([100, 102, 103].iter().all(|session| !sessions(&asked).contains(session)), "{:?}", sessions(&asked));
+        assert!(all.admits(&asked));
+        assert!(all.admits(&all.longest_waits()));
+        assert!(!all.admits(&AskedRequests { left_out: 2, ..asked.clone() }));
+
+        let mut another = asked.clone();
+        let place = another.named.iter().position(|named| named.key.session.id == "104").unwrap();
+        another.named[place] = ActivityRequestSelector { key: rows[5].key.clone(), ..another.named[place].clone() };
+        another.named.sort_by(|left, right| left.key.cmp(&right.key));
+        assert!(can_be_asked(&another));
+        assert!(!all.admits(&another), "a request that waited shorter takes no place");
+
+        let few = poll(&rows[..3]);
+        assert_eq!(few.asked_about(&rows[0].key), few.asked_about(&rows[2].key));
+        assert_eq!((few.longest_waits().named.len(), few.longest_waits().left_out), (3, 0));
+    }
+
+    #[test]
+    fn only_a_complete_read_counts_the_waiting_tasks_and_only_those_of_the_request() {
+        let page = |session, task: Option<_>| {
+            let mut page = waiting::<MssqlActivityPoint>(session, WaitResourceKind::MemoryPage);
+            page.task_wait = task;
+            page
+        };
+        let task = || Some(holder().0.task);
+        // The request itself waits for a page too, and that is no task of it.
+        let pages = [page("61", task()), page("61", None), page("62", task())];
+        let of = |pages: &[PageWaitObservation<MssqlActivityPoint>], (limited, hidden)| {
+            let coverage = population_read(limited, hidden).coverage().unwrap();
+            waiting_tasks(&page("61", None).request.key, &[coverage], pages).unwrap()
+        };
+        assert_eq!(of(&pages, (false, false)), Some(1));
+        assert_eq!(of(&pages[1..], (false, false)), Some(0));
+        assert_eq!(of(&[], (false, false)), Some(0));
+        for incomplete in [(true, false), (false, true)] {
+            assert_eq!(of(&pages, incomplete), None);
+            assert_eq!(of(&[], incomplete), None);
+        }
     }
 
     fn population_read(limited: bool, task_visibility_unavailable: bool) -> PagePopulationRead {
@@ -254,6 +486,7 @@ mod tests {
             limited,
             task_visibility_unavailable,
             focus: None,
+            unread_counts: Vec::new(),
         }
     }
 
@@ -295,12 +528,14 @@ mod tests {
                 observed_at: "2026-01-01T00:00:00Z",
                 actor: &selector.key,
                 statement_identity: Some(&selector.statement_identity),
+                code: None,
             }
             .into_owned(),
             epoch: "2026-01-01T00:00:00Z".into(),
             query_hash: Some("0x01".into()),
             wait_type: "PAGELATCH_EX".into(),
             resource: ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("2:1:1") },
+            ran: None,
         };
         let never_lookup = || -> culprit_model::Result<PageWaitLookup> {
             panic!("lookup must not run when subject/selection/partition validation rejects the request")

@@ -18,17 +18,20 @@ use culprit_model::workload::{
 };
 use culprit_model::{
     Capability, Counter, Coverage, Environment, FileKind, LocalizedText, MeasurementScope, MissingCapability,
-    NativeIdentity, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, SourceId, SourceOutcome, SourceState,
-    UtcInstant, message, t,
+    NativeIdentity, ServerInfo, SharedResourceIdentity, SharedResourceKind, SignalScope, SnapshotBase,
+    SnapshotBaseFields, Source, SourceId, SourceOutcome, SourceState, UtcInstant, message, t,
 };
 
 use super::{
-    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, PostureMeasure, QueryMeasure,
-    Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
+    Beside, EvidenceContribution, EvidencePolicy, NeededBy, NoEvidenceContribution, Observation, PostureMeasure,
+    QueryMeasure, Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
     index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
     variance_is_measured,
 };
-use crate::test_support::{ScanFixture, profile};
+use crate::{
+    PlansOfDay,
+    test_support::{ScanFixture, profile},
+};
 
 fn fields() -> SnapshotBaseFields {
     SnapshotBaseFields {
@@ -128,8 +131,10 @@ fn portable_plan() -> PortablePlan {
 fn query(id: &str) -> QueryStat {
     QueryStat {
         recompile_on_execution: None,
+        text_is_cut: false,
         native_identity: None,
         native_plan_identity: None,
+        statement: None,
         requests: None,
         resolved_write_target: None,
         id: id.into(),
@@ -176,6 +181,8 @@ fn workload(queries: Vec<QueryStat>) -> Workload {
         window_hours: Some(240.0),
         total_time_ms: 1000.0,
         total_cpu_ms: None,
+        recorded_totals: None,
+        contributors: None,
         total_executions: 100.0,
         query_count: queries.len() as f64,
         queries,
@@ -366,7 +373,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
         }
     }
     assert!(matches!(
-        assess_with(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access, &RetryContribution, None),
+        assess_with(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access, &RetryContribution, Beside::default()),
         CheckEvidence::Queries { ref assessed, reason: None } if assessed == &["q1"]
     ));
 
@@ -396,6 +403,53 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
 }
 
 #[test]
+fn a_query_with_one_plan_in_its_hour_is_judged_by_the_plans_of_the_day() {
+    let requirement = [Requirement::Query(QueryMeasure::PlanVariants)];
+    let access = EngineAccess::admitted(profile::engine());
+    let mut f = fields();
+    f.workload = Some(workload(vec![query("q1"), query("q2")]));
+    let base = assemble(f);
+    let plan = |id: &str, is_forced| PlanVariant {
+        native_identity: None,
+        id: id.into(),
+        executions: 20.0,
+        total_time_ms: 200.0,
+        mean_time_ms: 10.0,
+        first_seen: Some("2026-10-11T08:00:00Z".into()),
+        last_seen: Some("2026-10-11T09:00:00Z".into()),
+        is_forced,
+        min_time_ms: None,
+        max_time_ms: None,
+        stddev_time_ms: None,
+        compiled: None,
+        cpu_time_ms: None,
+        logical_reads: None,
+        page_server_reads: None,
+    };
+    let assess = |first, second| {
+        let day = PlansOfDay::from([("q1".to_owned(), first), ("q2".to_owned(), second)]);
+        let beside = Beside { plans_of_day: Some(&day), ..Beside::default() };
+        assess_with(&requirement, &base, access, &NoEvidenceContribution, beside)
+    };
+    let two = |is_forced| vec![plan("fast", Some(false)), plan("slow", is_forced)];
+    let known = || two(Some(false));
+    let one = || vec![plan("slow", Some(false))];
+    let none = "No statement has sufficiently sampled earlier and later plan variants to compare in this window.";
+    let forced = "Some statements ran with several plans, but it isn't known whether one of those is forced, so nobody \
+                  can say that their plan changed by itself.";
+    let judged = |evidence| match evidence {
+        CheckEvidence::Queries { assessed, reason } => (assessed, reason.map(|reason| reason.text().to_owned())),
+        CheckEvidence::Insufficient(reason) => (vec![], Some(reason.text().to_owned())),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(judged(assess(known(), known())), (vec!["q1".into(), "q2".into()], None));
+    assert_eq!(judged(assess(known(), two(None))), (vec!["q1".into()], Some(forced.into())));
+    assert_eq!(judged(assess(two(None), one())), (vec![], Some(forced.into())));
+    assert_eq!(judged(assess(one(), one())), (vec![], Some(none.into())));
+    assert!(matches!(assess_in(&requirement, &base, access), CheckEvidence::Insufficient(_)));
+}
+
+#[test]
 fn workload_completeness_and_its_explanation_agree_for_partial_missing_and_empty_sources() {
     for (recorded, reason) in [
         (None, None),
@@ -415,6 +469,27 @@ fn workload_completeness_and_its_explanation_agree_for_partial_missing_and_empty
         assert_eq!(crate::evidence::complete_workload(measured, source.sources()), reason.is_none());
         assert_eq!(super::workload_absence_problem(&source).as_deref(), reason);
     }
+}
+
+#[test]
+fn copies_are_never_called_fine_and_the_reason_is_the_gap_of_their_read_when_it_has_one() {
+    let judged = |pressure: Option<Pressure>, read: Option<SourceOutcome>| {
+        let mut scan = fields();
+        scan.pressure = pressure;
+        scan.sources.extend(read);
+        assess_in(&[Requirement::Replicas], &assemble(scan), EngineAccess::admitted(profile::engine()))
+    };
+    let generic = t!("evidence.incomplete_coverage");
+    for (read, expected) in [
+        (None, generic.as_str()),
+        (Some(outcome(sources::REPLICATION, SourceState::Collected, None)), generic.as_str()),
+        (Some(outcome(sources::REPLICATION, SourceState::Partial, Some("late once"))), "late once"),
+        (Some(outcome(sources::REPLICATION, SourceState::Unavailable, Some("refused"))), "refused"),
+    ] {
+        let CheckEvidence::Insufficient(reason) = judged(Some(Pressure::default()), read) else { panic!("{expected}") };
+        assert_eq!(reason.text(), expected);
+    }
+    assert!(matches!(judged(None, None), CheckEvidence::Unavailable(_)));
 }
 
 #[test]
@@ -612,6 +687,24 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     ));
     assert!(matches!(assess_in(&[Requirement::Settings], &base, access), CheckEvidence::Available));
     assert!(matches!(assess_in(&[Requirement::Deadlocks], &base, access), CheckEvidence::Available));
+    // The deadlocks of one database say nothing about the others of its server.
+    let server = SharedResourceIdentity {
+        engine: access.id(),
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let of_server = Beside { whole_server: Some(&server), ..Beside::default() };
+    let judge = |base: &SnapshotBase, beside| {
+        assess_with(&[Requirement::Deadlocks], base, access, &NoEvidenceContribution, beside)
+    };
+    assert!(matches!(judge(&base, of_server), CheckEvidence::Insufficient(_)));
+    let mut recorded = fields();
+    recorded.deadlocks = Some(DeadlockReport { scope: Some(MeasurementScope::Server), ..Default::default() });
+    recorded.sources = vec![outcome(sources::DEADLOCKS, SourceState::Collected, None)];
+    let recorded = assemble(recorded);
+    assert!(matches!(judge(&recorded, of_server), CheckEvidence::Available));
+    assert!(matches!(judge(&recorded, Beside::default()), CheckEvidence::Insufficient(_)));
     assert!(matches!(assess_in(&[Requirement::Source("custom-source")], &base, access), CheckEvidence::Available));
     assert!(matches!(
         assess_in(&[Requirement::Observed(Observation::RequestCounts, &[])], &base, access),
@@ -623,11 +716,23 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     ));
     let observation = [Requirement::Additional(&[])];
     assert!(matches!(
-        assess_with(&observation, &base, access, &NoEvidenceContribution, Some(base.has_settings())),
+        assess_with(
+            &observation,
+            &base,
+            access,
+            &NoEvidenceContribution,
+            Beside { observed: Some(base.has_settings()), ..Beside::default() }
+        ),
         CheckEvidence::Available
     ));
     assert!(matches!(
-        assess_with(&observation, &base, access, &NoEvidenceContribution, Some(false)),
+        assess_with(
+            &observation,
+            &base,
+            access,
+            &NoEvidenceContribution,
+            Beside { observed: Some(false), ..Beside::default() }
+        ),
         CheckEvidence::Insufficient(_)
     ));
     assert!(matches!(assess_in(&observation, &base, access), CheckEvidence::Unavailable(_)));
@@ -796,7 +901,7 @@ fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
         f.sources.extend(state.map(|state| outcome("cache totals", state, None)));
         let requirement = [Requirement::Query(QueryMeasure::FamiliesOrPlanCache)];
         let access = EngineAccess::admitted(profile::engine());
-        match assess_with(&requirement, &assemble(f), access, &Engine(source), None) {
+        match assess_with(&requirement, &assemble(f), access, &Engine(source), Beside::default()) {
             CheckEvidence::Queries { reason: None, .. } => true,
             CheckEvidence::AllBut { findings, .. } => {
                 assert_eq!(findings, ["query-family:plan-cache"]);
@@ -936,7 +1041,7 @@ fn a_run_that_failed_and_one_that_was_cancelled_are_known_apart() {
         let requirement = [Requirement::Query(QueryMeasure::Failures)];
         let access = EngineAccess::admitted(profile::engine());
         matches!(
-            assess_with(&requirement, &assemble(f), access, &Engine { counts_cancelled_runs }, None),
+            assess_with(&requirement, &assemble(f), access, &Engine { counts_cancelled_runs }, Beside::default()),
             CheckEvidence::Queries { reason: None, .. }
         )
     };
@@ -1048,6 +1153,39 @@ fn indexes_that_may_all_be_new_leave_no_history_to_judge() {
     assert!(judged(&[]), "there is nothing to judge");
 }
 
+/// A collector adds up the days over the restarts of a server. An index that somebody read needs none.
+#[test]
+fn an_index_without_a_counted_week_leaves_only_its_own_table_open() {
+    let judged = |indexes: &[(&str, Option<f64>, Option<f64>)]| {
+        let scan = indexes.iter().fold(ScanFixture::healthy(), |scan, &(table, reads, days)| {
+            scan.index(table, "ix_day", &["day"], |index| {
+                (index.reads, index.unread_days, index.size_bytes) = (reads, days, Some(1.0e6));
+                index.created_at_latest = Some(ScanFixture::TAKEN_AT.into());
+            })
+        });
+        let scan = scan.admit();
+        let source = ScopedSource(scan.base().clone(), None);
+        assess_in(&[Requirement::UnreadIndexes], &source, EngineAccess::admitted(scan.engine()))
+    };
+    let (week, short, read) = (Some(7.0), Some(6.9), Some(5.0));
+    let nobody = Some(0.0);
+    let waits_for_a_week = |assessed: CheckEvidence| match assessed {
+        CheckEvidence::Insufficient(reason) => assert_eq!(reason.text(), t!("evidence.index_usage_week")),
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(judged(&[("orders", nobody, week), ("items", read, None)]), CheckEvidence::Available));
+    assert!(matches!(judged(&[("orders", read, None)]), CheckEvidence::Available), "nothing is unread");
+    waits_for_a_week(judged(&[("orders", nobody, short), ("items", read, None)]));
+    let CheckEvidence::AllBut { findings, reason } = judged(&[("orders", nobody, week), ("items", nobody, short)])
+    else {
+        panic!("one of them is known")
+    };
+    assert_eq!(reason.text(), t!("evidence.index_usage_week"));
+    assert_eq!(findings.iter().map(ToString::to_string).collect::<Vec<_>>(), ["unused-index:app.items"]);
+    // Without a collector, the counters and the age of the index decide as before.
+    assert!(matches!(judged(&[("orders", nobody, None)]), CheckEvidence::Insufficient(_)), "it may be new");
+}
+
 fn posture_answers(measure: PostureMeasure, posture: PostureSnapshot) -> bool {
     let scan = ScopedSource(assemble(fields()), Some(posture));
     let access = EngineAccess::admitted(profile::engine());
@@ -1127,18 +1265,22 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     f.sources.push(outcome("engine-extra-settings", SourceState::Unavailable, Some("extra settings denied")));
     let settings_base = assemble(f);
 
-    struct SettingsContribution;
+    struct SettingsContribution {
+        sources: &'static [(&'static str, NeededBy)],
+        applicable: bool,
+    }
     impl EvidenceContribution<SnapshotBase> for SettingsContribution {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { settings_sources: &["engine-extra-settings"], ..Default::default() }
+            EvidencePolicy { settings_sources: self.sources, ..Default::default() }
         }
         fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<LocalizedText> {
-            Some(LocalizedText::engine("role qualification missing"))
+            (!self.applicable).then(|| LocalizedText::engine("role qualification missing"))
         }
     }
+    let every = SettingsContribution { sources: &[("engine-extra-settings", NeededBy::Every)], applicable: false };
     assert!(matches!(assess_in(&[Requirement::Settings], &settings_base, access), CheckEvidence::Available));
     assert!(matches!(
-        assess_with(&[Requirement::Settings], &settings_base, access, &SettingsContribution, None),
+        assess_with(&[Requirement::Settings], &settings_base, access, &every, Beside::default()),
         CheckEvidence::Insufficient(reason) if reason.text() == "extra settings denied"
     ));
     assert!(matches!(
@@ -1146,9 +1288,61 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         CheckEvidence::Available
     ));
     assert!(matches!(
-        assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &SettingsContribution, None),
+        assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &every, Beside::default()),
         CheckEvidence::Insufficient(reason) if reason.text() == "role qualification missing"
     ));
+
+    // A source that one setting needs leaves the others judged.
+    let configuration = [Requirement::Settings, Requirement::ConfigurationApplicability];
+    let judged = |sources| {
+        let contribution = SettingsContribution { sources, applicable: true };
+        assess_with(&configuration, &settings_base, access, &contribution, Beside::default())
+    };
+    let CheckEvidence::AllBut { findings, reason } =
+        judged(&[("engine-extra-settings", NeededBy::Only(&["x"])), ("others", NeededBy::Only(&["y"]))])
+    else {
+        panic!("only x is in doubt")
+    };
+    assert_eq!(findings.iter().map(|finding| finding.as_str()).collect::<Vec<_>>(), ["config:x"]);
+    assert_eq!(reason.text(), "extra settings denied");
+    assert!(matches!(judged(&[("others", NeededBy::Only(&["y"]))]), CheckEvidence::Available));
+    assert!(matches!(judged(&[("engine-extra-settings", NeededBy::Every)]), CheckEvidence::Insufficient(_)));
+
+    // A source that the engine has must say what became of it. Another engine's name says nothing.
+    struct Declared(&'static [Source]);
+    impl EvidenceContribution<SnapshotBase> for Declared {
+        fn policy(&self) -> EvidencePolicy {
+            EvidencePolicy { declared: self.0, ..Default::default() }
+        }
+    }
+    const TABLES: Source =
+        Source { name: "Tables", reads: culprit_model::catalog_key!("evidence.no_settings"), delivers: &[] };
+    const OTHER: Source = Source { name: "other", ..TABLES };
+    let silent = |declared, recorded: bool| {
+        let mut f = settings_base.clone().into_fields();
+        f.sources.clear();
+        if recorded {
+            f.sources.push(outcome(sources::TABLES, SourceState::Empty, None));
+        }
+        assess_with(&[Requirement::Settings], &assemble(f), access, &Declared(declared), Beside::default())
+    };
+    assert!(matches!(
+        silent(&[OTHER, TABLES], false),
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.source_outcome_missing")
+    ));
+    assert!(matches!(silent(&[OTHER, TABLES], true), CheckEvidence::Available));
+    assert!(matches!(silent(&[OTHER], false), CheckEvidence::Available));
+    // Data without a word about its source still counts as seen. A read that failed saw nothing.
+    let catalog = |state: Option<SourceState>| {
+        let mut f = settings_base.clone().into_fields();
+        f.sources = state.into_iter().map(|state| outcome(sources::TABLES, state, Some("denied"))).collect();
+        let base = assemble(f);
+        let claim = index_catalog_with(&base, access, &Declared(&[TABLES])).is_none();
+        (assess_with(&[Requirement::IndexCatalog], &base, access, &Declared(&[TABLES]), Beside::default()), claim)
+    };
+    assert!(matches!(catalog(None), (CheckEvidence::Insufficient(_), false)));
+    assert!(matches!(catalog(Some(SourceState::Unavailable)), (CheckEvidence::Unavailable(_), false)));
+    assert!(matches!(catalog(Some(SourceState::Collected)), (CheckEvidence::Available, true)));
 
     // IndexHistory fails closed on plain SnapshotBase (nobody says whose reads were counted) and respects per-node reset source.
     assert!(matches!(
@@ -1185,6 +1379,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         last_read: None,
         definition: None,
         created_at_latest: None,
+        unread_days: None,
         partition_of: None,
         opclasses: None,
         filter_facts: None,
@@ -1204,7 +1399,97 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         }
     }
     assert!(matches!(
-        assess_with(&[Requirement::IndexHistory], &scoped, per_node_access, &PerNodeContribution, None),
+        assess_with(&[Requirement::IndexHistory], &scoped, per_node_access, &PerNodeContribution, Beside::default()),
         CheckEvidence::Available
     ));
+}
+
+/// One question without evidence says so, and the others are still judged.
+#[test]
+fn a_gap_in_one_question_leaves_the_others_judged() {
+    use CheckEvidence::{Available, Insufficient, NotApplicable, Unavailable};
+    let because = LocalizedText::engine;
+    let of = |questions: Vec<CheckEvidence>| match super::separate(questions.into_iter()) {
+        Available => "available".to_owned(),
+        Unavailable(reason) => format!("unavailable: {}", reason.text()),
+        Insufficient(reason) => format!("partly: {}", reason.text()),
+        NotApplicable(reason) => format!("not here: {}", reason.text()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of(vec![Available, Available]), "available");
+    assert_eq!(of(vec![Unavailable(because("a")), Available]), "partly: a");
+    assert_eq!(of(vec![Available, Insufficient(because("b"))]), "partly: b");
+    assert_eq!(of(vec![Insufficient(because("b"))]), "partly: b");
+    assert_eq!(of(vec![Unavailable(because("a")), Unavailable(because("b"))]), "unavailable: a");
+    assert_eq!(of(vec![NotApplicable(because("n")), Available]), "available");
+    assert_eq!(of(vec![NotApplicable(because("n")), Unavailable(because("a"))]), "unavailable: a");
+    assert_eq!(of(vec![NotApplicable(because("n")), NotApplicable(because("m"))]), "not here: n");
+    let queries = |reason| CheckEvidence::Queries { assessed: Vec::new(), reason };
+    assert_eq!(of(vec![queries(None), Available]), "available");
+    assert_eq!(of(vec![queries(Some(because("q"))), Unavailable(because("a"))]), "partly: q");
+    let all_but = CheckEvidence::AllBut { findings: Vec::new(), reason: because("f") };
+    assert_eq!(of(vec![Unavailable(because("a")), all_but]), "partly: a");
+}
+
+#[test]
+fn a_limit_is_judged_only_after_half_an_hour_with_few_gaps() {
+    use culprit_model::{cause::CauseSubject, resources::TimeAtLimit};
+    let assess = |limits: Option<&[(f64, f64)]>| {
+        let limits = limits.map(|limits| {
+            let time = |&(measured_seconds, span_seconds)| TimeAtLimit {
+                limit: CauseSubject::Limit { limit: "fixture".into(), of: None },
+                span_seconds,
+                measured_seconds,
+                near_seconds: 0.0,
+                reached_seconds: 0.0,
+                highest_percent: 10.0,
+            };
+            limits.iter().map(time).collect()
+        });
+        let mut scan = fields();
+        scan.pressure = Some(Pressure { limits, ..Pressure::default() });
+        assess_in(&[Requirement::TimeAtLimits], &assemble(scan), EngineAccess::admitted(profile::engine()))
+    };
+    for enough in [(1_800.0, 1_800.0), (1_800.0, 2_250.0)] {
+        assert!(matches!(assess(Some(&[enough])), CheckEvidence::Available), "{enough:?}");
+    }
+    for missing in [None, Some(&[][..]), Some(&[(1_799.0, 1_799.0)][..]), Some(&[(1_800.0, 2_251.0)][..])] {
+        assert!(matches!(assess(missing), CheckEvidence::Insufficient(_)), "{missing:?}");
+    }
+    let one_too_short = [(1_800.0, 1_800.0), (600.0, 600.0)];
+    assert!(matches!(assess(Some(&one_too_short)), CheckEvidence::Insufficient(_)));
+}
+
+#[test]
+fn growing_work_is_judged_only_with_a_query_of_each_statement_that_grew() {
+    use culprit_model::workload::{
+        family::{RecordedWork, StatementId},
+        share::{GrowingWork, GrownDay},
+    };
+    let day = GrownDay {
+        until: UtcInstant::parse(ScanFixture::TAKEN_AT).unwrap(),
+        read: 24,
+        elapsed_ms: 60_000.0,
+        week_before_ms: 30_000.0,
+    };
+    let recorded = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let assess = |growing: Option<Vec<Option<StatementId>>>| {
+        let scan = ScanFixture::healthy()
+            .query("orders", "SELECT 1", |_| {})
+            .recorded_hash("0A", &[("orders", RecordedWork::nothing())])
+            .recorded_hash("0B", &[("left-out", RecordedWork::nothing())]);
+        let grown = |statement| GrowingWork { statement, days: vec![day.clone(); 3], calls: None };
+        let scan = match growing {
+            Some(growing) => scan.growing(growing.into_iter().map(grown).collect()),
+            None => scan,
+        };
+        let requires = [Requirement::Query(QueryMeasure::GrowingWork)];
+        assess_in(&requires, scan.admit().base(), EngineAccess::admitted(profile::engine()))
+    };
+    for judged in [vec![], vec![None], vec![Some(recorded("0A")), None]] {
+        assert!(matches!(assess(Some(judged.clone())), CheckEvidence::Available), "{judged:?}");
+    }
+    for open in [None, Some(vec![Some(recorded("0B"))]), Some(vec![Some(recorded("0A")), Some(recorded("0B"))])] {
+        assert!(matches!(assess(open.clone()), CheckEvidence::Insufficient(_)), "{open:?}");
+    }
 }

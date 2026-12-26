@@ -11,7 +11,8 @@ edited.
 
 The first two fail when no test notices a change, unless `rule_mutation.toml` lists it with a reason. Rules that changed
 before that file was added aren't asked for. What there was no time for is named. `--state` keeps it in the file, so the
-next run tries it, and only a run that has nothing left moves the starting point. The random sample only reports.
+next run tries it, and only a run that has nothing left moves the starting point. With `--since` as well, the starting
+point stays, and the file only keeps what is done. The random sample only reports.
 
 `--answers` fails when a test is missing. An engine that stops answering one of Core's questions looks the same as an
 engine that never could, so nothing breaks. This silences each answer in turn, and one of Core's tests has to notice.
@@ -34,10 +35,10 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 SURVIVORS = "dev/rule_mutation.toml"
-# The packages that decide what Culprit says about a database, or what it hides.
+# The packages that decide what Culprit says about a database, what it hides, or which reads go on after a failure.
 OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/culprit-plans", "crates/engines/*/knowledge",
           "crates/engines/*/portable", "crates/culprit-model", "crates/culprit-protocol", "crates/culprit-evidence",
-          "crates/culprit-synthesis", "crates/culprit-core")
+          "crates/culprit-synthesis", "crates/culprit-core", "crates/culprit-pgwire-host")
 # One change in Core takes about two minutes, because it joins every engine. So the check that fails only asks for this
 # many of its changed rules, always the same ones, and names the others. The weekly sample is picked from all of them.
 SAMPLED = {"culprit-core": 5}
@@ -48,12 +49,14 @@ LEFT_OUT = {
     "It describes or decodes data, and decides nothing about it.": (
         "crates/culprit-portable-roster", "crates/culprit-querylog", "crates/culprit-model/engine-owners-derive"),
     "It decides how to talk to a server or a file, not what the answer means.": (
-        "crates/engines/*/provider", "crates/authentication/*", "crates/culprit-admission", "crates/culprit-cloud",
-        "crates/culprit-driver-stream", "crates/culprit-http", "crates/culprit-pgwire", "crates/culprit-pgwire-host",
-        "crates/culprit-process", "crates/culprit-read", "crates/culprit-warehouse", "crates/notify/*",
-        "crates/recovery/*", "crates/telemetry/*"),
+        "crates/engines/*/provider", "crates/engines/*/host", "crates/culprit-provider-contract",
+        "crates/authentication/*", "crates/culprit-admission", "crates/culprit-cloud", "crates/culprit-driver-stream",
+        "crates/culprit-http", "crates/culprit-pgwire", "crates/culprit-process", "crates/culprit-read",
+        "crates/culprit-warehouse", "crates/notify/*", "crates/recovery/*", "crates/telemetry/*"),
     "It decides when to collect and what to run, not what a finding says.": (
         "crates/culprit-collector", "crates/culprit-native-collector", "crates/culprit-workspace/*"),
+    "It is generated and only joins what the engines say. `--answers` silences each of these answers.": (
+        "crates/culprit-knowledge-roster",),
     "It shows what the others decided.": (
         "crates/culprit-archive-web", "crates/culprit-cli", "crates/culprit-mcp", "crates/culprit-wasm"),
 }
@@ -66,19 +69,22 @@ TEST_MODULE = re.compile(r"^(?:pub(?:\([a-z]+\))? )?mod \w+ \{$")
 ITEM_ENDS = re.compile(r"^(?:\}|[^\s#/].*[;}]$)")
 
 CORE = "culprit-core"
+# Says which engines each group of questions is asked of.
+ROSTER = "crates/culprit-knowledge-roster/src/lib.rs"
 ENGINE_FACT = re.compile(r"^impl(?:<.*?>)? (?:[^{\n]* for )?(?:crate::facts::)?EngineFact \{\n(.*?)^\}\n", re.M | re.S)
 METHOD = re.compile(r"^    (?:pub(?:\([a-z]+\))? )?fn (\w+)([^{]*?\bself\b[^{]*?) \{\n(.*?)^    \}\n", re.M | re.S)
 ENGINE = re.compile(r"\b(?:Self|EngineFact)::([A-Z]\w+)\((?!_\))")
-# Core asks a fact through `ask!`, which names the engines of each group once. What `RequiredAnswers` lists is asked of
-# every engine.
-ASKED = re.compile(r"\bask!\(\s*(\w+),\s*self,\s*\|fact\|\s*(?:RequiredAnswers::(\w+))?")
-GROUP = re.compile(r"\((\w+), \$\(\$ask:tt\)\+\) => \{ ask!\(@ \[([\w ]+)\]")
-REQUIRED = re.compile(r"^impl RequiredAnswers for ([A-Z][a-z]+)Fact\b[^{]*\{\n(.*?)^\}\n", re.M | re.S)
-SAYS_NOTHING = ("", "None", "Ok(())", "FactShareDisposition::Keep")
+# Core asks a fact through `ask!`, and the roster names the engines of each group. `RequiredAnswers` is asked of every one.
+ASKED = re.compile(r"\bask!\(\s*(\w+),\s*self,\s*\|(?:fact|own)\|\s*(?:RequiredAnswers::(?:<\w+>::)?(\w+))?")
+GROUP = re.compile(r"^    \((\w+), \[\$\(\$union:tt\)\+\], [^{]*\) => \{\n(.*?)^    \};\n", re.M | re.S)
+GROUPED = re.compile(r"\$\(\$union\)\+::(\w+)\(\$fact\) => \$answer")
+TRAIT = re.compile(r"^impl(?:<[^{]*?>)? (\w+)(?:<[^{]*?>)?\s+for ([A-Z][a-z]+)Fact\b[^{]*\{\n(.*?)^\}\n", re.M | re.S)
+SAYS_NOTHING = ("", "None", "false", "Ok(())", "Ok(None)", "Ok(vec![])", "FactShareDisposition::Keep")
 # Every answer whose nothing isn't clear from its type alone.
 NOTHING = {
+    "Extent": "Extent::default()",
     "FactShareDisposition": "FactShareDisposition::Keep",
-    "crate::telemetry::TelemetryCollection": "crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset)",
+    "TelemetryCollection": "TelemetryCollection::Snapshot(snapshot.dataset)",
 }
 # Added to the copy of Core. The first run notes which test asks which engine what. Later runs silence one answer.
 SWITCH = """
@@ -222,7 +228,7 @@ def run_tests(tree, package, seconds, only=(), variables=None):
                               errors="replace", timeout=seconds)
     except subprocess.TimeoutExpired:
         return "noticed", "the tests never finished"  # A flipped loop condition.
-    output = done.stdout + done.stderr
+    output = done.stderr + done.stdout  # The end counts: Cargo names a failed test on the standard output.
     if done.returncode == 0:
         return "passed", output
     return ("didn't compile" if "could not compile" in output else "noticed"), output
@@ -244,9 +250,8 @@ def try_change(tree, package, change, seconds):
 
 def nothing(answer):
     """What an answer of this type looks like when the engine has none, or None if its absence is an error."""
-    fallible = re.fullmatch(r"(?:culprit_model::(?:error::)?)?Result<(.*)>", answer, re.S)
-    if fallible:
-        plain = fallible.group(1) == "()" or fallible.group(1).startswith("Option<")
+    if fallible := re.fullmatch(r"(?:culprit_model::(?:error::)?)?Result<(.*)>", answer, re.S):
+        plain = fallible.group(1) == "()" or fallible.group(1).startswith(("Option<", "Vec<"))
         return f"Ok({nothing(fallible.group(1))})" if plain else None
     if answer.startswith(("Option<", "Vec<")):
         return "None" if answer.startswith("O") else "Vec::new()"
@@ -262,15 +267,21 @@ def says_nothing(body):
 
 
 def answered_by(sources):
-    """The engines in each group of questions, and the engines that have something to say to each required one."""
+    """The engines in each group, those that answer a question of a trait, and those with nothing to say to it."""
     named = {}
     for source in sources:
-        named.update((group, engines.split()) for group, engines in GROUP.findall(source))
-        for engine, answers in REQUIRED.findall(source):
+        named.update((group, GROUPED.findall(arms)) for group, arms in GROUP.findall(source))
+        for trait, engine, answers in TRAIT.findall(source):
             for question, _, body in METHOD.findall(answers):
-                if not says_nothing(body):
-                    named.setdefault(f"required {question}", []).append(engine)
+                kind = "nothing" if says_nothing(body) else trait
+                named.setdefault(f"{kind} {question}", []).append(engine)
     return named
+
+
+def owners_sources(tree):
+    """Where the engines answer what Core passes on, and the roster."""
+    return [path.read_text(encoding="utf-8") for path in [*tree.glob("crates/engines/*/knowledge/src/**/*.rs"), tree / ROSTER]
+            if not is_test(path.relative_to(tree).as_posix())]
 
 
 def silence(source, named):
@@ -281,7 +292,8 @@ def silence(source, named):
         for question, signature, body in METHOD.findall(block):
             engines = set(ENGINE.findall(body))
             for group, required in ASKED.findall(body):
-                engines.update(named[f"required {required}" if required else group])
+                asked_of = named[f"RequiredAnswers {required}" if required else group]
+                engines.update(set(asked_of) - set(named.get(f"nothing {question}", ())))
             answer = "()" if signature.endswith(")") else signature.rsplit(") -> ", 1)[1]
             if engines and (empty := nothing(answer)):
                 pairs += [(engine.lower(), question) for engine in sorted(engines)]
@@ -298,7 +310,7 @@ def silent_answers(tree):
     pairs = []
     core = {path: path.read_text(encoding="utf-8") for path in sorted(tree.glob(f"crates/{CORE}/src/**/*.rs"))
             if not is_test(path.relative_to(tree).as_posix())}
-    named = answered_by(core.values())
+    named = answered_by([*core.values(), *owners_sources(tree)])
     for path, source in core.items():
         edited, found = silence(source, named)
         path.write_text(edited, encoding="utf-8")
@@ -392,7 +404,7 @@ def starting_point(since):
 def check_changed(since, packages, state, minutes):
     """Whether a changed rule has no test and no reason. The state file keeps what is left for the next run."""
     earlier = json.loads(state.read_text(encoding="utf-8")) if state and state.is_file() else {}
-    done = set(earlier.get("done", ()))
+    done, stays = set(earlier.get("done", ())), since is not None
     since = starting_point(since or earlier.get("since"))
     listed = {entry["rule"]: entry["reason"]
               for entry in tomllib.loads((ROOT / SURVIVORS).read_text(encoding="utf-8")).get("survivor", ())}
@@ -438,7 +450,8 @@ def check_changed(since, packages, state, minutes):
     if needless:
         publish(bullets(f"A test notices these now. Take them out of {SURVIVORS}:", needless))
     if not missed and not needless and not waiting:
-        keep(since=git("rev-parse", "HEAD").strip(), done=[])
+        if not stays:
+            keep(since=git("rev-parse", "HEAD").strip(), done=[])
         publish([f"Every rule that changed since {since[:10]} has a test that notices, or a reason."])
     return bool(missed or needless)
 

@@ -2,6 +2,8 @@
 use culprit_model::{
     Error,
     error::{ErrorDiagnostic, NamedRule},
+    error_detail::DeliveryProblem,
+    locate_error,
 };
 use culprit_protocol::QuarantineCounts;
 use rusqlite::types::ValueRef;
@@ -12,6 +14,19 @@ pub const MAX_REPORTED_ENTRIES: usize = 128;
 
 pub fn code_rule(error: &Error) -> Option<NamedRule> {
     error.diagnostic().and_then(ErrorDiagnostic::code_rule)
+}
+
+/// The rule under which a capture is quarantined whose copy in the archive is lost. The queue has the only one.
+pub const ONLY_COPY: &str = "delivery.archive.only_copy";
+
+pub fn only_copy() -> Option<NamedRule> {
+    code_rule(&locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.only_copy"))
+}
+
+/// Whether deleting the capture would delete the last copy. Of the reason only its rule is saved, so this is the one
+/// place that decides by it.
+pub fn is_only_copy(rule: Option<&NamedRule>) -> bool {
+    rule.is_some_and(|rule| rule.as_str() == ONLY_COPY)
 }
 
 pub fn read_rule(value: ValueRef<'_>) -> Option<NamedRule> {
@@ -33,4 +48,16 @@ pub fn count_rule(counts: &mut QuarantineCounts, rule: Option<NamedRule>) {
         None => &mut counts.unknown,
     };
     *count += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_only_copy_is_recognized_by_the_rule_that_it_was_saved_under() {
+        assert!(is_only_copy(only_copy().as_ref()));
+        let other = code_rule(&locate_error!(DeliveryProblem::Integrity.error(), "delivery.fixture.other"));
+        assert!(!is_only_copy(other.as_ref()) && !is_only_copy(None));
+    }
 }

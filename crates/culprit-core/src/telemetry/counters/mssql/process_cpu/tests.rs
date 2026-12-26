@@ -16,12 +16,21 @@ fn process_cpu_totals_cannot_become_portable_by_changing_their_kind() {
     let (_, mut sample) = original();
     sample.identity.qualifiers.insert("kind".into(), "generic-counter".into());
     assert!(MssqlProcessCpuPoint::from_sample(&sample).is_err());
-    assert!(crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample.clone()).is_err());
+    assert!(
+        crate::Observation::from_counters(
+            culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,
+            sample.clone()
+        )
+        .is_err()
+    );
     let mut renamed = sample.clone();
     renamed.identity.qualifiers.remove("native_object");
     assert!(crate::Observation::from_counters("independent", renamed.clone()).is_err());
     renamed.counters.clear();
-    assert!(crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, renamed).is_err());
+    assert!(
+        crate::Observation::from_counters(culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE, renamed)
+            .is_err()
+    );
     sample.counters.clear();
     assert!(crate::Observation::from_counters("independent", sample).is_err());
 }
@@ -29,7 +38,8 @@ fn process_cpu_totals_cannot_become_portable_by_changing_their_kind() {
 #[test]
 fn a_process_read_cannot_ignore_an_additional_unverified_acquisition_identity() {
     let (context, sample) = original();
-    let row = crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample).unwrap();
+    let row = crate::Observation::from_counters(culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE, sample)
+        .unwrap();
     assert!(row.cpu_profile_row().unwrap().fits(&context));
     let unrelated = row.with_identity(NativeIdentity::new("other-process"));
     assert!(unrelated.cpu_profile_row().is_err());
@@ -73,7 +83,11 @@ fn wrong_units_gauge_reset_duplicate_negative_and_inverted_ticks_never_become_cp
             _ => unreachable!(),
         }
         assert!(MssqlProcessCpuPoint::from_sample(&bad).is_err(), "case {case}");
-        assert!(crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, bad).is_err(), "case {case}");
+        assert!(
+            crate::Observation::from_counters(culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE, bad)
+                .is_err(),
+            "case {case}"
+        );
     }
 }
 
@@ -81,7 +95,8 @@ fn wrong_units_gauge_reset_duplicate_negative_and_inverted_ticks_never_become_cp
 fn original_raw_export_refuses_another_source_even_with_matching_coverage_and_a_changed_process_epoch() {
     let roster = culprit_portable_roster::builtin_roster();
     let (context, sample) = original();
-    let row = crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample).unwrap();
+    let row = crate::Observation::from_counters(culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE, sample)
+        .unwrap();
     let source = operational_source(context, 1);
     let capture = CaptureIdentity { observation_id: "original-cpu-export".into(), revision: None };
     assert!(
@@ -136,7 +151,10 @@ fn operational_source(context: NativeReadContext, records: u32) -> CollectionDes
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records,
-            sources: vec![StateSourceCoverage::collected(crate::source_id::PROCESSOR_TOPOLOGY.into(), records)],
+            sources: vec![StateSourceCoverage::collected(
+                culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE.into(),
+                records,
+            )],
         }),
     }
 }
@@ -152,7 +170,14 @@ fn topology_report(rows: &[crate::Observation]) -> culprit_model::Result<()> {
 
 fn topology_rows() -> Vec<crate::Observation> {
     let topology = culprit_mssql::resources::processor::Topology::new(8, 4, 2, Some(original().1)).unwrap();
-    let rows = crate::facts::mssql::bind_processor_topology(&topology).unwrap();
+    let sample = |key, body| {
+        crate::Observation::sample(culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE, key, body)
+    };
+    let gauges = topology.gauges().into_iter();
+    let gauges = gauges.map(|gauge| sample(gauge.key.clone(), crate::ObservationBody::CounterSample(gauge)));
+    let cpu = topology.cpu_counters().unwrap().clone();
+    let cpu = sample(cpu.key().unwrap(), crate::ObservationBody::CounterSet(Box::new(cpu)));
+    let rows: Vec<_> = gauges.chain([cpu]).collect();
     topology_report(&rows).unwrap();
     rows
 }

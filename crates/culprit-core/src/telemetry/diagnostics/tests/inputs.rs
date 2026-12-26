@@ -52,13 +52,13 @@ fn revision_roles_can_repeat_an_original_but_cannot_disagree_on_its_payload_or_m
     assert!(saved.referenced_evidence().is_ok());
 
     let mut replaced = saved.clone();
-    replaced.episode.peak.as_mut().unwrap().payload_sha256 = digest(b"a different row at the same position");
+    replaced.episode.peak.as_mut().unwrap().payload_sha256 = digest(b"a different row at the same position").into();
     let restored = replay(replaced);
     assert!(!restored.is_valid());
     assert!(restored.referenced_evidence().is_err());
 
     let mut supplemental = saved;
-    supplemental.inputs[1].manifest_sha256 = digest(b"a conflicting capture manifest");
+    supplemental.inputs[1].manifest_sha256 = digest(b"a conflicting capture manifest").into();
     assert!(supplemental.inputs[1].is_valid());
     let restored = replay(supplemental);
     assert!(!restored.is_valid());
@@ -75,6 +75,9 @@ fn checkpoints_and_parts_reconcile_original_roles_before_restoring_an_episode() 
         controller_version: 1,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![episode],
     };
     let part = |checkpoint: &DiagnosticCheckpoint| {
@@ -85,6 +88,9 @@ fn checkpoints_and_parts_reconcile_original_roles_before_restoring_an_episode() 
             input: checkpoint.input.clone(),
             part: 0,
             parts: 1,
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: checkpoint.episodes.clone(),
         };
         part.id = part.expected_id().unwrap();
@@ -100,8 +106,8 @@ fn checkpoints_and_parts_reconcile_original_roles_before_restoring_an_episode() 
     for conflict in ["row", "manifest", "scope"] {
         let mut changed = saved.clone();
         match conflict {
-            "row" => changed.episodes[0].peak.as_mut().unwrap().payload_sha256 = digest(b"other body"),
-            "manifest" => changed.input.manifest_sha256 = digest(b"other manifest"),
+            "row" => changed.episodes[0].peak.as_mut().unwrap().payload_sha256 = digest(b"other body").into(),
+            "manifest" => changed.input.manifest_sha256 = digest(b"other manifest").into(),
             _ => changed.input.source_scope_id = digest(b"other source scope"),
         }
         let restored: DiagnosticCheckpoint = serde_json::from_slice(&serde_json::to_vec(&changed).unwrap()).unwrap();
@@ -146,7 +152,7 @@ fn report_and_revision_inputs_cannot_reassign_a_capture_position_or_record() {
     actor.session.id = "43".into();
     participant.row_ordinal += 1;
     participant.record_id = digest(b"other member");
-    participant.payload_sha256 = digest(b"other payload");
+    participant.payload_sha256 = digest(b"other payload").into();
 
     let admitted = |peer, expected| {
         let report = DiagnosticReport::Blocking { observation: observation.clone(), participants: vec![peer] };
@@ -164,7 +170,7 @@ fn report_and_revision_inputs_cannot_reassign_a_capture_position_or_record() {
     admitted(shifted, false);
 
     let mut different_manifest = participant.clone();
-    different_manifest.manifest_sha256 = digest(b"another manifest");
+    different_manifest.manifest_sha256 = digest(b"another manifest").into();
     admitted(different_manifest, false);
 
     let mut reassigned = participant;

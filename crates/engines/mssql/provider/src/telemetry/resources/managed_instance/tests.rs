@@ -100,7 +100,7 @@ fn native_reader(
     budget: &CollectionBudget,
 ) -> Result<Reader<ObservedRead>> {
     let selection = ManagedInstanceSelection::new(&subject(), window, budget)?;
-    Ok(Reader { io, capture: Capture::new(selection) })
+    Ok(Reader { io, capture: Capture::new(selection), steps: Steps::default() })
 }
 
 /// What a history over every column sends.
@@ -354,4 +354,24 @@ async fn failed_history_retry_cannot_verify_the_previous_observation() {
     assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_history_that_stops_says_whether_it_had_begun_to_read_its_rows() {
+    for (failing, step, page) in [
+        (0, ReadStep::Describe, None),
+        (2, ReadStep::Describe, None),
+        (3, ReadStep::Page, Some(1)),
+        (4, ReadStep::Recheck, None),
+    ] {
+        let mut replies = replies(vec![first()]);
+        replies[failing] = Err(ReadError::Stopped(CollectionStop::TimedOut));
+        let mut source =
+            native_reader(ObservedRead::new(replies), default_bounds(), &CollectionBudget::default()).unwrap();
+        assert_eq!(source.observe().await.is_ok(), failing > 3);
+        assert!(failing <= 3 || source.verify().await.is_err());
+        let _ = source.close().await;
+        let read = source.stopped_read().unwrap();
+        assert_eq!((read.step, read.page), (Some(step), page), "{failing}");
+    }
 }

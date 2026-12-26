@@ -54,6 +54,14 @@ impl ServerInfo {
         self.capabilities.contains(&capability)
     }
 
+    /// What was read supplies this, so nothing may say any more that it is missing.
+    pub fn deliver(&mut self, capability: Capability) {
+        if !self.has(capability) {
+            self.capabilities.push(capability);
+        }
+        self.missing.retain(|missing| missing.capability != capability);
+    }
+
     /// The managed service it runs on, as the provider detected it.
     pub fn platform(&self) -> Option<Platform> {
         self.platform

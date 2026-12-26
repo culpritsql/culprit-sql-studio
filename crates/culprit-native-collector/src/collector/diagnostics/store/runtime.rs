@@ -1,21 +1,23 @@
 //! Async Outbox entry points for offline diagnostic queue, recovery restoration and investigation pins.
 
-use super::{HistoryStep, RestoredInput, retirement};
+use super::{HistoryStep, Rejected, RestoredInput, retirement};
 use crate::collector::{
     delivery,
+    diagnostics::Inputs,
     outbox::{
-        DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
-        OriginalHistoryWitness, Outbox,
+        ChosenInput, DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
+        OriginalHistoryWitness, Outbox, PassedOver, UnusableAnswer, records::diagnostics as stored,
     },
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
+use culprit_evidence::delivery::heads::DiagnosticHead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
-use culprit_model::{Result, locate_error};
+use culprit_model::{Error, Result, locate_error};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl Outbox {
     pub async fn restore_diagnostic_input(
-        &mut self,
+        &self,
         connection: &str,
         recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
         recovery: &dyn delivery::recovery::RecoveryStore<NativeRange>,
@@ -55,6 +57,16 @@ impl Outbox {
             .run(|| {
                 let reference = reference.clone();
                 move |files| files.holds_diagnostic_input(&reference)
+            })
+            .await
+    }
+
+    /// Whether the last diagnosis of this database is here, or a later one.
+    pub(crate) async fn holds_diagnosis(&self, head: &DiagnosticHead) -> Result<bool> {
+        self.files
+            .run(|| {
+                let head = head.clone();
+                move |files| files.holds_diagnosis(&head)
             })
             .await
     }
@@ -168,7 +180,7 @@ impl Outbox {
     }
 
     pub async fn restore_diagnostics(
-        &mut self,
+        &self,
         recovered: delivery::diagnostic_recovery::RecoveredDiagnosticCheckpoint,
     ) -> Result<()> {
         self.files.run(|| move |files| files.restore_diagnostic_checkpoint(recovered)).await
@@ -183,6 +195,20 @@ impl Outbox {
             .run(|| {
                 let target = target.clone();
                 move |files| files.diagnostic_checkpoint(&target, controller_version)
+            })
+            .await
+    }
+
+    /// Which databases have saved incidents, by `diagnostic_checkpoint_key`. This reads none of the incidents.
+    pub(crate) async fn checkpoint_keys(&self) -> Result<Vec<String>> {
+        self.files.run(|| |files| files.checkpoint_keys(DIAGNOSTIC_CONTROLLER_VERSION)).await
+    }
+
+    pub(crate) async fn checkpoint_at(&self, key: &str) -> Result<Option<DiagnosticCheckpoint>> {
+        self.files
+            .run(|| {
+                let key = key.to_owned();
+                move |files| files.checkpoint_at(&key)
             })
             .await
     }
@@ -231,6 +257,17 @@ impl Outbox {
             .await
     }
 
+    /// Whether a read of this saved connection may ask about the originals of the request. See
+    /// [`crate::collector::outbox::CaptureStore::recorded_by`].
+    pub(crate) async fn recorded_by(&self, request: &CollectionRequest, saved_id: &str) -> Result<bool> {
+        self.files
+            .run(|| {
+                let (request, saved_id) = (request.clone(), saved_id.to_owned());
+                move |files| files.recorded_by(&request, &saved_id)
+            })
+            .await
+    }
+
     /// Select an authenticated positive native row; an empty shared baseline cannot establish owner evidence.
     pub async fn diagnostic_owner(
         &self,
@@ -273,11 +310,18 @@ impl Outbox {
     }
 
     /// Authenticate and retain the exact original before storing a queued investigation. This grants no native rights.
-    pub async fn pin_investigation_parent(&mut self, intent: &DiagnosticInvestigationIntent) -> Result<()> {
+    /// The inner error is a rule that the question itself breaks. Nothing is retained for it.
+    pub async fn pin_investigation_parent(
+        &mut self,
+        intent: &DiagnosticInvestigationIntent,
+    ) -> Result<std::result::Result<(), Error>> {
         self.files
             .run(|| {
                 let intent = intent.clone();
-                move |files| files.pin_investigation_parent(&intent)
+                move |files| match files.pin_investigation_parent(&intent) {
+                    Err(Rejected::Rule(error)) => Ok(Err(error)),
+                    pinned => Ok(Ok(pinned?)),
+                }
             })
             .await
     }
@@ -301,17 +345,37 @@ impl Outbox {
     pub(crate) async fn next_diagnostic_input_beside(
         &self,
         controller_version: u32,
-        waiting: Vec<String>,
+        inputs: Inputs,
+        waiting: PassedOver,
         passed: i64,
-    ) -> Result<Option<(i64, Box<DiagnosticInput>)>> {
-        self.files
+    ) -> Result<Option<(i64, ChosenInput)>> {
+        let (next, losses) = self
+            .files
             .run(|| {
                 move |files| {
-                    let next = files.next_diagnostic_input_beside(controller_version, &waiting, passed)?;
-                    Ok(next.map(|(passed, input)| (passed, Box::new(input))))
+                    let next = files.next_diagnostic_input_beside(controller_version, inputs, &waiting, passed);
+                    Ok((next, std::mem::take(&mut files.losses)))
                 }
             })
-            .await
+            .await?;
+        self.tell(losses);
+        next
+    }
+
+    pub(crate) async fn unusable_answer(&self, observation_id: &str) -> Result<Option<UnusableAnswer>> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.unusable_answer(&id)).await
+    }
+
+    /// Finishes an input that was tried too often. If not even that works, its sample stays without a diagnosis.
+    pub(crate) async fn discard_input(&mut self, observation_id: &str) -> Result<()> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.journal.with_tx(|tx| stored::discard(tx, &id))).await
+    }
+
+    pub(crate) async fn load_input(&self, observation_id: &str) -> Result<Box<DiagnosticInput>> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.diagnostic_input(&id, DIAGNOSTIC_CONTROLLER_VERSION).map(Box::new)).await
     }
 
     /// Consume only sealed native evidence; this path never creates a native source session.
@@ -360,10 +424,8 @@ impl Outbox {
     ) -> Result<HistoryStep<()>> {
         let (connection, target) = (input.connection.clone(), input.source.target.clone());
         Ok(match self.files.run(|| move |files| files.commit_or_refuse(&input, diagnosis)).await? {
-            HistoryStep::Saved(refusal) => {
-                if let Some(refusal) = refusal {
-                    self.refused_diagnosis(&connection, &target, refusal);
-                }
+            HistoryStep::Saved(refusals) => {
+                self.refused_sample(&connection, &target, refusals);
                 HistoryStep::Saved(())
             }
             HistoryStep::Stale(moved) => HistoryStep::Stale(moved),

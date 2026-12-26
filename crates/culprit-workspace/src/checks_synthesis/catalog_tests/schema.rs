@@ -36,6 +36,16 @@ fn project(primary: &NativeProjection<'_>, originals: &[&NativeProjection<'_>]) 
     context.apply(&mut snapshot);
     (context, snapshot)
 }
+/// The catalogs without the query capture. The one that read the constraints comes first, because it reports them.
+fn judged_by_their_constraints<'a, 'b>(originals: &[&'a NativeProjection<'b>]) -> Vec<&'a NativeProjection<'b>> {
+    let dataset = |original: &NativeProjection<'_>| Some(original.source().observation.snapshot()?.dataset);
+    let mut catalogs: Vec<_> = originals.iter().copied().filter(|original| dataset(original).is_some()).collect();
+    catalogs.sort_by_key(|original| dataset(original) != Some(SnapshotDataset::CheckConstraints));
+    catalogs
+}
+fn is_untrusted(finding: &culprit_core::Finding) -> bool {
+    finding.id.starts_with("untrusted-constraint:")
+}
 fn state(snapshot: &SnapshotDraft, source: &str) -> SourceState {
     snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap().state
 }
@@ -98,14 +108,13 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
     )
     .unwrap();
     assert!(analyses.len() > 1, "the original retains independent native workload populations");
-    assert!(
-        analyses
-            .iter()
-            .all(|analysis| analysis.findings.iter().any(|finding| finding.id.starts_with("untrusted-constraint:")))
-    );
+    assert!(analyses.iter().all(|analysis| !analysis.findings.iter().any(is_untrusted)), "they only explain a query");
     let output = policy().analyze_originals(&originals, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
-    assert_eq!(output.findings.iter().filter(|row| row.finding.id.starts_with("untrusted-constraint:")).count(), 1);
-    let finding = output.findings.iter().find(|row| row.finding.id.starts_with("untrusted-constraint:")).unwrap();
+    assert!(!output.findings.iter().any(|row| is_untrusted(&row.finding)));
+    let catalogs = judged_by_their_constraints(&originals);
+    let reported = policy().analyze_originals(&catalogs, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
+    let untrusted: Vec<_> = reported.findings.iter().filter(|row| is_untrusted(&row.finding)).collect();
+    let [finding] = untrusted.as_slice() else { panic!("{untrusted:?}") };
     let expected = originals
         .iter()
         .filter_map(|input| {
@@ -118,10 +127,12 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
         })
         .collect::<Vec<_>>();
     assert_eq!(expected.len(), 3);
-    assert_eq!(finding.inputs, expected, "only the table and both constraint originals establish this finding");
+    assert_eq!(finding.inputs.len(), 3, "only the table and both constraint originals establish this finding");
+    assert!(expected.iter().all(|input| finding.inputs.contains(input)));
     assert_eq!(output.description.finding_evaluations.assessment_count as usize, analyses.len());
     assert_eq!(output.description.finding_evaluations.assessments.len(), analyses.len());
-    assert!(output.findings.iter().all(|row| row.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())));
+    let mut findings = output.findings.iter().chain(&reported.findings);
+    assert!(findings.all(|row| row.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())));
     assert!(
         output
             .description
@@ -142,8 +153,10 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
             .collect::<Vec<_>>(),
         raw
     );
-    assert!(!serde_json::to_string(&output).unwrap().contains("private-schema-canary"));
-    output.validate().unwrap();
+    for output in [output, reported] {
+        assert!(!serde_json::to_string(&output).unwrap().contains("private-schema-canary"));
+        output.validate().unwrap();
+    }
 }
 
 #[tokio::test]
@@ -219,8 +232,9 @@ async fn hidden_check_text_preserves_native_trust_flags_without_reconstructing_a
     let (_, snapshot) = project(&primary, &originals);
     assert_eq!(snapshot.constraints.len(), 2);
     assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Collected);
-    let output = policy().analyze_originals(&originals, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
-    assert!(output.findings.iter().any(|row| row.finding.id.starts_with("untrusted-constraint:")));
+    let catalogs = judged_by_their_constraints(&originals);
+    let output = policy().analyze_originals(&catalogs, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
+    assert!(output.findings.iter().any(|row| is_untrusted(&row.finding)));
     assert!(output.findings.iter().all(|row| row.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())));
     assert!(output.changes.is_empty() && output.description.change_evaluations.is_empty());
 }

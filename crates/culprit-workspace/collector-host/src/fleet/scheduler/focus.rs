@@ -8,7 +8,7 @@ pub fn focused_job<D>(
     intent: IntentIdentity<'_>,
     target: &collector_fleet::FleetTarget<D>,
     cooldown_seconds: u32,
-    first_seen_at: Option<DateTime<Utc>>,
+    live: Option<LiveRequest>,
 ) -> Result<FocusedJob> {
     if target.subject != intent.subject {
         return Err(locate_error!(state_failed()));
@@ -26,7 +26,8 @@ pub fn focused_job<D>(
         family: focus_family_key(&target.id, intent.recipe_id)?,
         budget: intent.budget.clone(),
         cooldown_seconds,
-        first_seen_at,
+        live,
+        refused_before: false,
     };
     if !job.is_valid() {
         return Err(locate_error!(state_failed()));
@@ -72,19 +73,33 @@ pub(super) struct FocusedAdmission {
     pub asked: bool,
     pub last_attempt: Option<CaptureIdentity>,
     pub source_work: SourceWorkState,
+    /// Its last admission expired before it could be asked. Not saved.
+    pub has_expired: bool,
 }
 impl FocusedAdmission {
-    /// The first question about a request that can be gone at any moment. A retry has had its chance.
-    pub fn hurries(&self) -> bool {
-        self.first_seen_at().is_some()
+    /// The request that this is the first question of its kind about. A retry has had its chance.
+    pub fn live(&self) -> Option<&LiveRequest> {
+        self.job.live.as_ref().filter(|_| !self.asked)
     }
-    pub fn first_seen_at(&self) -> Option<DateTime<Utc>> {
-        self.job.first_seen_at.filter(|_| !self.asked)
-    }
-    /// The newest incident goes first, then every other question in turn.
-    pub fn precedence(&self) -> (Option<DateTime<Utc>>, Reverse<u64>) {
-        (self.first_seen_at(), Reverse(self.turn))
-    }
+}
+
+/// Which question about a live request goes first. The last one here does.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum LiveTurn {
+    /// The same question has been asked about another request that runs the same statement.
+    Known(Reverse<DateTime<Utc>>),
+    /// The request that has run longest. It is the most likely to be there still when its turn comes.
+    Runs(Reverse<DateTime<Utc>>),
+    /// The newest wait, because it can be over in seconds.
+    Waits(DateTime<Utc>),
+}
+
+/// The questions about live requests go first, then every other one in turn, and last what the server refused before.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Precedence {
+    live: Option<LiveTurn>,
+    refused_before: Reverse<bool>,
+    turn: Reverse<u64>,
 }
 
 #[derive(Clone)]
@@ -116,6 +131,31 @@ pub(super) struct FocusCompletion {
 }
 
 impl<N: Clone + Eq> Scheduler<N> {
+    pub(super) fn precedence(&self, pending: &FocusedAdmission, now: Duration) -> Precedence {
+        let live = pending.live().map(|live| match live.runs_since {
+            None => LiveTurn::Waits(live.first_seen_at),
+            Some(since) if self.is_known(pending, live, now) => LiveTurn::Known(Reverse(since)),
+            Some(since) => LiveTurn::Runs(Reverse(since)),
+        });
+        Precedence { live, refused_before: Reverse(pending.job.refused_before), turn: Reverse(pending.turn) }
+    }
+    /// The next question of this kind goes to a statement that nobody has looked at.
+    pub(super) fn answered_about(&mut self, key: &str, outcome: &Outcome, now: Duration) {
+        let Some(job) = self.focused.get(key).map(|pending| &pending.job) else { return };
+        let statement = job.live.as_ref().and_then(|live| live.statement.clone());
+        if let (Outcome::FocusedComplete { .. }, Some(statement)) = (outcome, statement) {
+            let about = (job.family.clone(), statement);
+            self.statements.retain(|_, at| now < at.saturating_add(cadence::STATEMENT_KNOWN_FOR));
+            self.statements.insert(about, now);
+        }
+    }
+    fn is_known(&self, pending: &FocusedAdmission, live: &LiveRequest, now: Duration) -> bool {
+        let answered = live
+            .statement
+            .as_ref()
+            .and_then(|statement| self.statements.get(&(pending.job.family.clone(), statement.clone())));
+        answered.is_some_and(|at| now < at.saturating_add(cadence::STATEMENT_KNOWN_FOR))
+    }
     pub fn focused_state(&self, key: &str) -> Option<FocusedRuntimeState> {
         self.focused.get(key).map(|pending| FocusedRuntimeState {
             job: pending.job.clone(),
@@ -147,8 +187,10 @@ impl<N: Clone + Eq> Scheduler<N> {
                 Err(locate_error!(state_failed()))
             };
         }
+        // An incident has one question in work at a time. One that has its result only waits for the archive.
         if let Some(existing) = self.focused.values().find(|pending| {
-            pending.job.episode_id == job.episode_id || pending.job.episode_stage_key == job.episode_stage_key
+            pending.job.episode_stage_key == job.episode_stage_key
+                || pending.job.episode_id == job.episode_id && !pending.status.is_completed()
         }) {
             return Ok(FocusEnrollment::Existing { key: existing.job.key.clone() });
         }
@@ -176,6 +218,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             asked: false,
             last_attempt: None,
             source_work: SourceWorkState::NotStarted,
+            has_expired: false,
         };
         // Build before mutating; an invalid wall clock or overflowing revision cannot leave half an enrollment.
         let mut update = self.focus_update(&pending, &family, self.resource_for(&pending.job.resource)?, now, wall)?;
@@ -294,23 +337,40 @@ impl<N: Clone + Eq> Scheduler<N> {
             route.connection == job.connection && route.subject == job.subject && route.resource == job.resource
         })
     }
+    /// While a load is too high, a question about a live request waits like every other one.
+    pub(super) fn may_hurry(&self, pending: &FocusedAdmission) -> bool {
+        let pool = self.resources.get(&pending.job.resource);
+        pending.live().is_some() && pool.is_none_or(|pool| !pool.pressure.is_high(&pending.job.target))
+    }
     pub(super) fn focus_ready_at(&self, pending: &FocusedAdmission) -> Duration {
-        let first = pending.hurries();
+        self.question_held_until(pending).max(self.pool_ready_for_question(pending))
+    }
+    /// Without the rest of its pool.
+    fn question_held_until(&self, pending: &FocusedAdmission) -> Duration {
+        let first = self.may_hurry(pending);
+        let pool = self.resources.get(&pending.job.resource);
+        let family = self.focused_families.get(&pending.job.family);
         pending
             .due
-            .max(self.resources.get(&pending.job.resource).map_or(
-                Duration::ZERO,
-                |state| match ScheduleClass::bounded(&pending.job.budget) {
-                    true if first => state.batch_due,
-                    true => state.focus_due,
-                    false => state.due,
-                },
-            ))
-            .max(
-                self.focused_families
-                    .get(&pending.job.family)
-                    .map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }),
-            )
+            .max(pool.map_or(Duration::ZERO, |state| state.pressure.rests_until(&pending.job.target)))
+            .max(family.map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }))
+    }
+    /// What a poll has just found can be over in seconds, and a poll without cached plans asks for a rest of ten and more.
+    /// So the first question about it only waits as long as another poll would, and the pool rests for the rest of the
+    /// time after it.
+    fn pool_ready_for_question(&self, pending: &FocusedAdmission) -> Duration {
+        self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
+            match ScheduleClass::bounded(&pending.job.budget) {
+                true if self.follows_its_poll(pending) => state.poll_due.max(state.question_rests_until),
+                true if self.may_hurry(pending) => state.batch_due,
+                true => state.focus_due,
+                false => state.due,
+            }
+        })
+    }
+    pub(super) fn rest_before_question(&self, pending: &FocusedAdmission, postponed: Duration) -> Option<PoolRest> {
+        let pool = self.resources.get(&pending.job.resource)?;
+        pool.rest_between(self.question_held_until(pending), self.pool_ready_for_question(pending), postponed)
     }
     pub(super) fn focus_completion(
         &self,
@@ -318,6 +378,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         now: Duration,
         outcome: &Outcome,
         cost: ReadCost,
+        load: &LoadCheck,
     ) -> Result<FocusCompletion> {
         let mut pending = self.focused.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         match outcome {
@@ -358,18 +419,17 @@ impl<N: Clone + Eq> Scheduler<N> {
             self.focused_families.get(&pending.job.family).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         family.cooldown_seconds = family.cooldown_seconds.max(pending.job.cooldown_seconds);
         let after = |rest| now.checked_add(rest).ok_or_else(|| locate_error!(state_failed()));
-        let live = pending.job.first_seen_at.is_some();
-        let reached = !matches!(
-            kind,
-            OutcomeKind::NoRoom | OutcomeKind::NotStarted | OutcomeKind::Withheld | OutcomeKind::Pressure
-        );
+        let live = pending.job.live.is_some();
+        let reached = !kind.sent_nothing() && !matches!(kind, OutcomeKind::Pressure);
+        let expires_again = pending.has_expired;
+        pending.has_expired = matches!(kind, OutcomeKind::AdmissionExpired);
         pending.asked |= reached;
         match kind {
-            OutcomeKind::NoRoom => {}
-            // The whole pool waits, so the database owes no rest of its own and the question stays a first one.
-            OutcomeKind::Pressure if live => pending.due = now,
+            // It waits for room or for the load, so its database owes no rest of its own and it stays a first question.
+            OutcomeKind::NoRoom | OutcomeKind::Pressure => {}
+            OutcomeKind::AdmissionExpired if !expires_again => pending.due = now,
             // The request may still be there in a minute, but hardly in fifteen.
-            _ if live || matches!(kind, OutcomeKind::Withheld) => {
+            _ if live || matches!(kind, OutcomeKind::Withheld | OutcomeKind::AdmissionExpired) => {
                 pending.due = after(Duration::from_secs(u64::from(family.cooldown_seconds)))?
             }
             _ => {
@@ -381,18 +441,36 @@ impl<N: Clone + Eq> Scheduler<N> {
             family.due = family.due.max(pending.due);
             family.first_due = after(cadence::FIRST_FOLLOWUP_REST)?;
         }
-        let resource = self.resource_completion(
+        let postponed = self.active.as_ref().map_or(Duration::ZERO, |work| work.postponed);
+        let mut resource = self.resource_completion(
             &pending.job.resource,
             now,
             kind,
-            cadence::Spacing::focused(&pending.job.budget, self.elapsed(now)?, cost),
+            cadence::Spacing::focused(&pending.job.budget, self.elapsed(now)?, cost, postponed),
             native_reservation(&pending.job.budget),
             false,
         )?;
+        // A refused question has had its turn as well, or it would go before every poll that waited for the same load.
+        if !kind.sent_nothing() {
+            resource.last_reads.asked(now.saturating_sub(self.elapsed(now)?));
+            resource.question_rests_until = resource.batch_due;
+        }
+        if reached || matches!(kind, OutcomeKind::Pressure) {
+            resource.refused_question = !reached;
+        }
+        let read = AskedRead { target: &pending.job.target, is_poll: false, has_check: true };
+        resource.learn(kind, load, read, now);
         Ok(FocusCompletion { pending, resource, family })
     }
-    pub(super) fn finish_focus(&mut self, key: &str, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<()> {
-        let completion = self.focus_completion(key, now, outcome, cost)?;
+    pub(super) fn finish_focus(
+        &mut self,
+        key: &str,
+        now: Duration,
+        outcome: &Outcome,
+        cost: ReadCost,
+        load: &LoadCheck,
+    ) -> Result<()> {
+        let completion = self.focus_completion(key, now, outcome, cost, load)?;
         self.resources.insert(completion.pending.job.resource.clone(), completion.resource);
         self.focused_families.insert(completion.pending.job.family.clone(), completion.family);
         self.focused.insert(key.into(), completion.pending);

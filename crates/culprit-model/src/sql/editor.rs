@@ -4,7 +4,7 @@ use crate::sql::scanner::{RawSpan, ScanOptions, scan_spanned};
 use std::borrow::Cow;
 
 mod captured;
-pub use captured::{CapturedEditorQuery, prepare_captured_query};
+pub use captured::{CapturedEditorQuery, ReadStatementParameters, StatementParameters, prepare_captured_query};
 
 #[derive(serde::Serialize, ts_rs::TS, Debug)]
 pub struct PreparedEditorSql {

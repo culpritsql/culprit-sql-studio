@@ -4,10 +4,12 @@ import type { CollectionStatus } from "./CollectionStatus";
 import type { ErrorCode } from "./ErrorCode";
 import type { ErrorDiagnostic } from "./ErrorDiagnostic";
 import type { FleetWork } from "./FleetWork";
-import type { MissingIdentity } from "./MissingIdentity";
 import type { RefusedFollowup } from "./RefusedFollowup";
 import type { SourceState } from "./SourceState";
+import type { StateSourceCoverage } from "./StateSourceCoverage";
 import type { TelemetryRange } from "./TelemetryRange";
+import type { UntrackedSessions } from "./UntrackedSessions";
+import type { WorkTimes } from "./WorkTimes";
 
 export type FleetCollectionEvent = { target: string, connection: string, schedule: string, work: FleetWork, status: CollectionStatus, 
 /**
@@ -15,10 +17,19 @@ export type FleetCollectionEvent = { target: string, connection: string, schedul
  */
 native_coverage?: SourceState, 
 /**
+ * The sources of a complete capture that couldn't be read, each with its reason. The others have their rows.
+ */
+unavailable_sources?: Array<StateSourceCoverage>, 
+/**
  * What this activity poll couldn't read about the server. Without it no session can be followed to the next
  * poll, so the poll keeps its rows but opens no session incident.
  */
-untracked_sessions?: MissingIdentity, capture: CaptureIdentity | null, error_code: ErrorCode | null, 
+untracked_sessions?: UntrackedSessions, 
+/**
+ * How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
+ * the next try. Only a query history knows it.
+ */
+resting_definitions?: number, capture: CaptureIdentity | null, error_code: ErrorCode | null, 
 /**
  * Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
  */
@@ -32,10 +43,10 @@ next_allowed_seconds?: number,
  */
 gap: TelemetryRange | null, 
 /**
- * Only on the attempt that was refused. The incidents that follow record the reason without another attempt.
+ * Only on an attempt that was refused. Until the next one, the incidents record the reason without an attempt.
  */
 refused_followup?: RefusedFollowup, 
 /**
- * From the poll that first saw the live request to the start of the first read about it.
+ * From the poll that first saw the live request to the first statement of the first read about it.
  */
-followup_delay_ms?: number, };
+followup_delay_ms?: number, times: WorkTimes, };

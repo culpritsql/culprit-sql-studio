@@ -10,11 +10,14 @@ use crate::collector::{
 };
 use culprit_collector_host::fleet::enrollment::{self, SchedulingScope};
 use culprit_model::{
+    Error,
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
+    locate_error,
     plan::digest,
 };
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
     MonitoringScheduleSummary, SourcePartition, SourceWorkState,
@@ -41,6 +44,22 @@ pub struct Enrollment {
     pub summary: MonitoringEnrollmentSummary,
     pub profiles: BTreeMap<CollectionKey, SourceProfileAdmission>,
     followup_budgets: BTreeMap<CollectionKey, CollectionBudget>,
+    /// By connection. Nothing of it is read until the next start.
+    unusable: BTreeMap<String, Error>,
+}
+
+/// What a start knows before it plans.
+#[derive(Default)]
+pub struct Known {
+    /// By connection.
+    pub unusable: BTreeMap<String, Error>,
+    /// What this collector read before it was stopped.
+    pub saved: Option<FleetInventory>,
+}
+impl Known {
+    fn saved_target(&self, target: &str) -> Option<&FleetTarget> {
+        self.saved.as_ref()?.targets.iter().find(|saved| saved.id == target)
+    }
 }
 struct Candidate {
     target: String,
@@ -58,21 +77,27 @@ enum PlanningStage {
 
 impl Enrollment {
     pub fn preview(host: &impl SourceHost, config: &CollectorConfig) -> Result<MonitoringEnrollmentSummary> {
-        Ok(Self::plan(host, config, PlanningStage::Declaration)?.summary)
+        Ok(Self::plan(host, config, PlanningStage::Declaration, Known::default())?.summary)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn resolve(host: &impl SourceHost, config: &CollectorConfig) -> Result<Self> {
-        Self::plan(host, config, PlanningStage::Recovered)
+        Self::resolve_knowing(host, config, Known::default())
     }
 
-    fn plan(host: &impl SourceHost, config: &CollectorConfig, stage: PlanningStage) -> Result<Self> {
+    pub fn resolve_knowing(host: &impl SourceHost, config: &CollectorConfig, known: Known) -> Result<Self> {
+        Self::plan(host, config, PlanningStage::Recovered, known)
+    }
+
+    fn plan(host: &impl SourceHost, config: &CollectorConfig, stage: PlanningStage, mut known: Known) -> Result<Self> {
         config.validate()?;
         let assigned = config.inventory.targets.iter().filter(|target| target.shard == config.shard);
+        let file_feeds = match stage {
+            PlanningStage::Declaration => Default::default(),
+            PlanningStage::Recovered => super::file_feeds::Assignments::resolve(config, host, &mut known.unusable)?,
+        };
         let mut result = Self {
-            file_feeds: match stage {
-                PlanningStage::Declaration => Default::default(),
-                PlanningStage::Recovered => super::file_feeds::Assignments::resolve(config, host)?,
-            },
+            file_feeds,
             inventory: None,
             summary: MonitoringEnrollmentSummary {
                 assigned_targets: assigned.clone().count() as u32,
@@ -83,10 +108,12 @@ impl Enrollment {
             },
             profiles: BTreeMap::new(),
             followup_budgets: BTreeMap::new(),
+            unusable: std::mem::take(&mut known.unusable),
         };
         let budget = match &config.monitoring {
             MonitoringPolicy::Explicit => {
                 result.inventory = Some(config.inventory.clone());
+                result.name_unusable(config)?;
                 return Ok(result);
             }
             MonitoringPolicy::Standard { budget } => budget,
@@ -96,8 +123,14 @@ impl Enrollment {
         targets.sort_by(|a, b| a.id.cmp(&b.id));
         let mut candidates = Vec::new();
         for target in &targets {
-            result.select(host, target, budget, stage, &mut candidates)?;
+            if !result.unusable.contains_key(&target.connection)
+                && let Err(error) = result.select(host, target, budget, stage, &mut candidates)
+            {
+                result.unusable.insert(target.connection.clone(), error);
+            }
         }
+        result.name_unusable(config)?;
+        result.keep_saved(&targets, budget, &known, &mut candidates);
         result.schedule(&mut targets, candidates)?;
         targets.retain(|target| !target.schedules.is_empty());
         if !targets.is_empty() {
@@ -109,15 +142,62 @@ impl Enrollment {
     }
 
     fn gap(&mut self, target: &str, recipe: Option<&str>, reason: MonitoringGapReason) {
+        let recipe_id = recipe.map(str::to_owned);
+        self.record(MonitoringGap { target: target.into(), recipe_id, reason, cause: None });
+    }
+
+    fn record(&mut self, gap: MonitoringGap) {
         if self.summary.gaps.len() < MAX_VISIBLE_GAPS {
-            self.summary.gaps.push(MonitoringGap {
-                target: target.into(),
-                recipe_id: recipe.map(str::to_owned),
-                reason,
-            });
+            self.summary.gaps.push(gap);
         } else {
             self.summary.omitted_gaps += 1;
         }
+    }
+
+    /// One gap says why nothing of such a target is read. Without any other target there is nothing to start.
+    fn name_unusable(&mut self, config: &CollectorConfig) -> Result<()> {
+        let mut usable = false;
+        for target in config.inventory.targets.iter().filter(|target| target.shard == config.shard) {
+            let Some(error) = self.unusable.get(&target.connection) else {
+                usable = true;
+                continue;
+            };
+            let cause = Some(error.message.clone());
+            self.summary.gaps.retain(|gap| gap.target != target.id);
+            let reason = MonitoringGapReason::ConnectionUnusable;
+            self.record(MonitoringGap { target: target.id.clone(), recipe_id: None, reason, cause });
+        }
+        match self.unusable.first_key_value() {
+            Some((_, error)) if !usable => Err(error.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The reads of an unusable connection keep their place among the others. So neither the others nor their periods
+    /// change while it is set aside, and none of its progress is lost. Of several routes to the same data, the one that
+    /// has read it so far goes on.
+    fn keep_saved(
+        &self,
+        targets: &[FleetTarget],
+        budget: &CollectionBudget,
+        known: &Known,
+        candidates: &mut Vec<Candidate>,
+    ) {
+        for target in targets.iter().filter(|target| self.unusable.contains_key(&target.connection)) {
+            candidates.retain(|candidate| candidate.target != target.id);
+            for saved in known.saved_target(&target.id).into_iter().flat_map(|saved| &saved.schedules) {
+                if target.schedules.iter().any(|explicit| explicit.id == saved.id) {
+                    continue;
+                }
+                let every_seconds = enrollment::preferred_period(&saved.collection, &saved.budget);
+                let schedule = FleetSchedule { every_seconds, ..saved.clone() };
+                let target = target.id.clone();
+                candidates.push(Candidate { target, schedule, profile: None, followup_budget: budget.clone() });
+            }
+        }
+        candidates.sort_by_key(|Candidate { target, schedule, .. }| {
+            !known.saved_target(target).is_some_and(|saved| saved.schedules.iter().any(|read| read.id == schedule.id))
+        });
     }
 
     fn select(
@@ -241,9 +321,10 @@ impl Enrollment {
             RecipeSelector::Collection(TelemetryCollection::ResourceHistory) => {
                 ScheduledCollection::ResourceHistory { window_seconds: RESOURCE_WINDOW_SECONDS, overlap_seconds: 0 }
             }
-            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-                ScheduledCollection::DeadlockHistory { window_seconds: HISTORY_WINDOW_SECONDS, overlap_seconds: 0 }
-            }
+            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => ScheduledCollection::DeadlockHistory {
+                window_seconds: HISTORY_WINDOW_SECONDS,
+                overlap_seconds: recipe.late_by_seconds,
+            },
             RecipeSelector::Collection(TelemetryCollection::QueryHistory) => {
                 // A single lane reads recently closed intervals, and after an outage those of the last day.
                 ScheduledCollection::QueryHistory {
@@ -360,6 +441,7 @@ impl Enrollment {
             file_feeds: &self.file_feeds,
             profiles: &self.profiles,
             followup_budgets: &self.followup_budgets,
+            unusable: &self.unusable,
         }
     }
 }
@@ -395,9 +477,19 @@ pub struct EnrolledBackend<'a, H> {
     host: &'a H,
     profiles: &'a BTreeMap<CollectionKey, SourceProfileAdmission>,
     followup_budgets: &'a BTreeMap<CollectionKey, CollectionBudget>,
+    unusable: &'a BTreeMap<String, Error>,
 }
 impl<H> EnrolledBackend<'_, H> {
-    fn admit_history(&self, connection: &str, admission: &mut FleetSourceAdmission) -> Result<()> {
+    /// Why nothing of this connection is read. No server is asked for it.
+    fn require_usable(&self, connection: &str) -> Result<()> {
+        match self.unusable.get(connection) {
+            Some(error) => {
+                Err(locate_error!(Error::invalid(error.message.clone()), "service.source.connection_usable"))
+            }
+            None => Ok(()),
+        }
+    }
+    fn admit_history(&self, connection: &str, admission: &mut FleetSourceAdmission<'_>) -> Result<()> {
         if self.file_feeds.file_only(connection) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
@@ -416,19 +508,35 @@ impl<H> EnrolledBackend<'_, H> {
 #[async_trait::async_trait]
 impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H> {
     fn validate_target(&self, connection: &str) -> Result<()> {
+        // The enrollment has already said what is wrong with it.
+        if self.unusable.contains_key(connection) {
+            return Ok(());
+        }
         if self.file_feeds.file_only(connection) {
             return self.host.require_saved(connection);
         }
         self.host.validate_target(connection)
     }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
-        if self.file_feeds.file_only(connection) {
+        if self.file_feeds.file_only(connection) || self.unusable.contains_key(connection) {
             return Ok(Vec::new());
         }
         self.host.telemetry_recipes(connection)
     }
+    fn asks(&self, connection: &str, trigger: Trigger, recipe: &str) -> Result<bool> {
+        self.host.asks(connection, trigger, recipe)
+    }
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
+        if self.unusable.contains_key(connection) {
+            return Ok(None);
+        }
         self.host.route_revision(connection)
+    }
+    fn saved_connection(&self, connection: &str) -> Result<Option<String>> {
+        if self.unusable.contains_key(connection) {
+            return Ok(None);
+        }
+        self.host.saved_connection(connection)
     }
     fn investigation_budget(
         &self,
@@ -441,6 +549,9 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
         Ok(self.followup_budgets.get(&key).cloned())
     }
     fn qualification_component(&self, connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
+        if self.unusable.contains_key(connection) {
+            return Ok(None);
+        }
         self.host.qualification_component(connection)
     }
     fn verify_builtin_safety(&self, connection: &str, policy: &BuiltinRecipeSafety) -> Result<bool> {
@@ -459,8 +570,9 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        mut admission: FleetSourceAdmission,
+        mut admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<IntervalDiscoveryPage> {
+        self.require_usable(connection).map_err(FleetMetadataFailure::not_started)?;
         self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
         self.host.discover(connection, request, admission).await
     }
@@ -468,8 +580,9 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
         &self,
         connection: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
-        mut admission: FleetSourceAdmission,
+        mut admission: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        self.require_usable(connection).map_err(FleetMetadataFailure::not_started)?;
         self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
         self.host.definitions(connection, request, admission).await
     }
@@ -479,14 +592,29 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
     async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
         self.host.check_lost_read(observation_id).await
     }
+    async fn end_lost_read(
+        &self,
+        observation_id: &str,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> bool {
+        self.host.end_lost_read(observation_id, sessions).await
+    }
     async fn capture(
         &self,
         connection: &str,
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        mut admission: FleetSourceAdmission,
+        mut admission: FleetSourceAdmission<'_>,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
+        if let Err(error) = self.require_usable(connection) {
+            return FleetCaptureOutcome {
+                result: Err(error),
+                diagnostic: None,
+                source_work: SourceWorkState::NotStarted,
+                attempt: None,
+            };
+        }
         if let Some(outcome) =
             self.file_feeds.capture(self.host, connection, &request, outbox, cancellation, &admission).await
         {

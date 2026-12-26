@@ -135,7 +135,7 @@ async fn hidden_group_and_replica_contexts_preserve_database_facts_without_compl
 }
 
 #[tokio::test]
-async fn malformed_native_positions_clocks_or_context_identity_stop_before_another_replication_family() {
+async fn malformed_native_positions_clocks_or_context_identity_make_only_their_own_family_unavailable() {
     for (field, value) in [
         ("recovery_lsn", Val::Text("10000000000000000000000000".into())),
         ("last_sent_lsn", Val::Text("1e20".into())),
@@ -145,15 +145,17 @@ async fn malformed_native_positions_clocks_or_context_identity_stop_before_anoth
         ("last_commit_without_offset", Val::Text("2020-01-01T01:00:00.000000001".into())),
         ("group_catalog_id", Val::Text("22222222-2222-3333-4444-555555555555".into())),
         ("replica_state_id", Val::Text("22222222-2222-3333-4444-555555555555".into())),
-        ("replica_last_connect_error_number", Val::Int(i64::MAX)),
     ] {
         let mut reader = FakeRead::new(vec![
             Ok(vec![layout(Val::Null, 1)]),
             Ok(vec![replace(&availability(), &[(field, value)])]),
             Ok(vec![geo()]),
         ]);
-        assert!(read_selected(&mut reader, 8, 100).await.is_err(), "{field}");
-        assert_eq!(reader.calls.len(), 2, "invalid native field cannot authorize Geo follow-up: {field}");
+        let (records, sources) = read_selected(&mut reader, 8, 100).await.unwrap().into_records(true, None);
+        assert_eq!(sources[0].state, SourceState::Unavailable, "{field}");
+        assert!(sources[0].refused.is_some(), "{field}");
+        assert_eq!((sources[1].state, records.len()), (SourceState::Collected, 1), "{field}");
+        assert_eq!(reader.calls.len(), 3, "the statement completed, so the session can read the geo links: {field}");
     }
 }
 

@@ -1,7 +1,28 @@
 //! Only confirmed catalogue reads can contribute forwarded fetches or contention.
-use crate::catalog::projection::{ProjectedIndex, ProjectedTable};
+use crate::catalog::index_operations::summary::CounterSource;
+use crate::catalog::projection::{MssqlIndexExt, ProjectedIndex, ProjectedTable};
 use crate::catalog::reads::index_operations::application;
-use culprit_model::Coverage;
+use culprit_model::{
+    Coverage,
+    catalog::{IndexStat, TableStat},
+};
+use culprit_protocol::saved_scan::ScanCatalog;
+
+/// The tables and indexes of a live scan, before the host has them.
+struct Acquired<'a> {
+    tables: &'a mut [ProjectedTable],
+    indexes: &'a mut [ProjectedIndex],
+}
+
+impl ScanCatalog<MssqlIndexExt> for Acquired<'_> {
+    fn each_table(&mut self, edit: &mut dyn FnMut(&mut TableStat)) {
+        self.tables.iter_mut().for_each(|table| edit(&mut table.row));
+    }
+
+    fn each_index(&mut self, edit: &mut dyn FnMut(&IndexStat, &mut Option<MssqlIndexExt>)) {
+        self.indexes.iter_mut().for_each(|index| edit(&index.row, &mut index.native));
+    }
+}
 
 pub async fn collect(
     sessions: &impl crate::scan::ScanSessions,
@@ -20,24 +41,13 @@ pub async fn collect(
                 coverage.source_failed(source, &error);
             }
         }
-        Ok(summary) => {
-            for table in tables {
-                table.row.forwarded_fetches =
-                    summary.forwarded.get(&(table.row.schema.clone(), table.row.name.clone())).copied();
-            }
-            for index in indexes {
-                let key = (index.row.schema.clone(), index.row.table.clone(), index.row.name.clone());
-                if let Some(contention) = summary.contention.get(&key) {
-                    index.native.get_or_insert_default().contention = Some(contention.clone());
-                }
-            }
-            for (source, complete, rows) in [
-                (&crate::sources::FORWARDED_FETCHES, summary.forwarded_complete, summary.forwarded.len()),
-                (&crate::sources::INDEX_CONTENTION, summary.contention_complete, summary.contention.len()),
-            ] {
+        Ok(read) => {
+            read.summary.record(&mut Acquired { tables, indexes });
+            for CounterSource { source, rows, gap } in read.summary.sources() {
                 coverage.completed(source, rows);
-                if !complete {
-                    coverage.partial(source, culprit_model::message!("provider.mssql.index_operations.partial"));
+                coverage.unread_counts(source, &read.unread_counts(source));
+                if let Some(gap) = gap {
+                    coverage.partial(source, gap);
                 }
             }
         }

@@ -10,7 +10,7 @@ fn report() -> culprit_core::Report {
 }
 fn cached() -> HistoricalSourceOverhead {
     HistoricalSourceOverhead::Available {
-        manifest_sha256: digest(b"foreign-cached-body"),
+        manifest_sha256: digest(b"foreign-cached-body").into(),
         report: Box::new(
             crate::source_overhead::explain(&SourceOverheadEvidence {
                 capture: CaptureIdentity { observation_id: "cached-opaque".into(), revision: None },

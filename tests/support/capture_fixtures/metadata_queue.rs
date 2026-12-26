@@ -28,7 +28,6 @@ pub fn metadata_queue_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         UnknownMode,
         MixedMode,
         ParallelGroup,
-        LockPrefix,
         OwnerPrefix,
         ReusedOwner,
         RequestChanged,
@@ -110,10 +109,6 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
             affected.blockers[0].granted_modes.push(PostgresRelationLockMode::AccessExclusive)
         }
         MetadataQueueCase::ParallelGroup => affected.blockers[0].single_backend = false,
-        MetadataQueueCase::LockPrefix => {
-            affected.snapshot_rows = 513;
-            affected.snapshot_complete = false;
-        }
         MetadataQueueCase::OwnerPrefix => affected.blockers_complete = false,
         MetadataQueueCase::ReusedOwner => {
             pending.blockers[0].actor.as_mut().unwrap().session.generation = "2020-01-01T11:01:44.000000Z".into()
@@ -176,8 +171,6 @@ fn point(
         resource: Some(PostgresRelationLockTag { database_oid: "42".into(), relation_oid: "12345".into() }),
         requested_mode: Some(mode),
         snapshot_rows: 6,
-        snapshot_limit: 512,
-        snapshot_complete: true,
         blockers_complete: true,
         blockers: vec![PostgresLockBlocker {
             native_pid: blocker.session.id.clone(),

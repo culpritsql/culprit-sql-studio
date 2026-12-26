@@ -1,9 +1,8 @@
-use super::fixture::{bound, lookup_of, native_lookup, owner, reader, replies, waiter};
+use super::fixture::{bound, from_server, lookup_from, lookup_of, native_lookup, owner, reader, replies, waiter};
 use super::*;
 use crate::activity::reads::held::database_context::fixture::row as authority;
-use crate::activity::reads::held::fixture::{awaiting_command, details, metadata};
+use crate::activity::reads::held::fixture::{awaiting_command, details, metadata, without_statement};
 use crate::activity::reads::held::page_targets::fixture::participant;
-use crate::instance::fixture::metadata as platform;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::{ReadError, ReadResult};
 use culprit_model::DatabaseIdentity;
@@ -22,14 +21,14 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
     assert!(!read.frame.snapshot.coverage.complete_scope);
     assert_eq!(read.frame.snapshot.observations, 2);
     assert_eq!(current.query_count(), 9, "nine reader dispatches plus the real session SET make the declared ten");
-    let [crate::sql_parameter::SqlParameter::Text(selectors), ..] = current.session().calls[4].parameters.as_slice()
+    let [crate::sql_parameter::SqlParameter::Text(selectors), ..] = current.session().calls[8].parameters.as_slice()
     else {
         panic!()
     };
-    assert!(selectors.contains("session=\"42\""));
-    assert!(!selectors.contains("session=\"55\""), "idle-owner previous batches are uncollected");
+    assert!(selectors.contains(&format!("handle=\"{}\"", "AB".repeat(64))));
+    assert_eq!(selectors.matches("<text ").count(), 1, "idle-owner previous batches are uncollected");
     assert_eq!(current.session().calls[4].limit, 1);
-    assert_eq!(current.session().calls[5].limit, 1);
+    assert_eq!(current.session().calls[8].limit, 1);
     assert_eq!(read.frame.rows.len(), 2);
     let waiter_row = read.frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
     let owner_row = read.frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
@@ -95,32 +94,49 @@ async fn an_incomplete_census_cannot_become_original_absence_or_an_owner_context
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
+const REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7288";
+
+/// The primary of an availability group has a replica ID, and it is as writable as a server without one.
 #[tokio::test]
-async fn unknown_original_role_foreign_scope_and_unverified_native_profiles_are_not_promoted() {
+async fn every_edition_whose_sessions_are_polled_names_the_blocker() {
+    for server in [
+        (3, 16, None),
+        (2, 16, None),
+        (4, 16, None),
+        (2, 17, None),
+        (3, 17, None),
+        (8, 16, Some(REPLICA)),
+        (3, 16, Some(REPLICA)),
+    ] {
+        let values = from_server(server, replies(vec![waiter(), owner()], true, true));
+        let mut current = reader(values, CollectionBudget::default());
+        let lookup = lookup_from(server, waiter()).await;
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched, "{server:?}");
+        assert_eq!(read.closure.status, BlockingClosureStatus::Observed, "{server:?}");
+        assert!(read.frame.rows.iter().any(|row| row.key.session.id == "55"), "{server:?}");
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn a_release_that_nobody_checked_is_refused_by_its_name() {
+    let values = from_server((2, 15, None), replies(vec![waiter()], false, false));
+    let mut current = reader(values, CollectionBudget::default());
+    let error = current.capture_focused_blocking_with_profile(&native_lookup().await, None).await.err().unwrap();
+    let refusal = error.diagnostic().and_then(|cause| cause.refusal.clone());
+    let releases = ["SQL Server 2022", "SQL Server 2025", "Azure SQL Database", "Azure SQL Managed Instance"];
+    assert_eq!(refusal, Some(SourceRefusal::unapproved_release("SQL Server 2019", &releases)));
+}
+
+#[tokio::test]
+async fn unknown_original_role_and_foreign_scope_are_not_promoted() {
     let lookup = native_lookup().await;
-    for fault in ["major", "edition", "role", "replica", "epoch"] {
+    for (fault, change) in
+        [("role", ("updateability", Val::Text("READ_ONLY".into()))), ("epoch", ("database_guid", Val::Null))]
+    {
         let mut values = replies(vec![waiter()], false, false);
-        let change = match fault {
-            "major" => vec![("major", Val::Int(17))],
-            "edition" => vec![("edition", Val::Int(2))],
-            "role" => vec![("updateability", Val::Text("READ_ONLY".into()))],
-            "replica" => vec![("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))],
-            _ => vec![("database_guid", Val::Null)],
-        };
-        let point = replace(&authority(3), &change);
-        values[2] = Ok(vec![replace(
-            &point,
-            &[(
-                "replica_id",
-                if fault == "replica" { Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()) } else { Val::Null },
-            )],
-        )]);
-        if fault == "major" {
-            values[0] = Ok(vec![replace(&platform(), &[("major", Val::Text("17".into()))])]);
-        }
-        if fault == "edition" {
-            values[0] = Ok(vec![replace(&platform(), &[("edition", Val::Int(2))])]);
-        }
+        values[2] = Ok(vec![replace(&authority(3), &[change, ("replica_id", Val::Null)])]);
         let mut current = reader(values, CollectionBudget::default());
         assert!(current.capture_focused_blocking_with_profile(&lookup, None).await.is_err(), "{fault}");
         assert!(current.query_count() <= 4, "{fault}");
@@ -140,14 +156,13 @@ async fn unknown_original_role_foreign_scope_and_unverified_native_profiles_are_
 async fn changed_final_source_or_unconfirmed_work_is_not_repaired_by_equal_cached_context_or_close() {
     let lookup = native_lookup().await;
     let mut values = replies(vec![waiter(), owner()], true, true);
-    let last = values.last_mut().unwrap();
-    *last = Ok(vec![replace(
+    values[7] = Ok(vec![replace(
         &authority(3),
         &[("replica_id", Val::Null), ("recovery_fork_guid", Val::Text("another-fork".into()))],
     )]);
     let mut current = reader(values, CollectionBudget::default());
     assert!(current.capture_focused_blocking_with_profile(&lookup, None).await.is_err());
-    assert_eq!(current.query_count(), 9);
+    assert_eq!(current.query_count(), 8);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     for position in 0..9 {
         let mut values = replies(vec![waiter(), owner()], true, true);
@@ -166,14 +181,14 @@ async fn a_final_participant_clock_must_follow_the_frame_and_precede_the_final_n
     let lookup = native_lookup().await;
     for at in ["2020-01-01T05:59:59Z", "2020-01-01T06:00:01Z"] {
         let mut values = replies(vec![waiter(), owner()], true, true);
-        values[5] = Ok(vec![replace(
+        values[4] = Ok(vec![replace(
             &crate::activity::reads::held::page_targets::fixture::participant(0, &waiter()),
             &[("observed_at", Val::Text(at.into()))],
         )]);
         let mut current = reader(values, CollectionBudget::default());
         let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-        assert_eq!(current.query_count(), 9);
+        assert_eq!(current.query_count(), 8);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -202,7 +217,7 @@ async fn the_final_request_guard_preserves_changed_missing_and_unknown_as_distin
         (("checked_sql_handle", Val::Null), None),
     ] {
         let mut values = replies(vec![waiter(), owner()], true, true);
-        values[5] = Ok(vec![replace(
+        values[4] = Ok(vec![replace(
             &crate::activity::reads::held::page_targets::fixture::participant(0, &waiter()),
             &[change],
         )]);
@@ -255,9 +270,9 @@ fn with_next_command(row: &NativeRow) -> NativeRow {
 fn awaiting_replies(checked: &NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut values = bound();
     values.push(Ok(vec![awaiting_waiter(), working_owner()]));
-    values.push(Ok(vec![details(55, "UPDATE dbo.orders SET value=1 WHERE id=42")]));
     values.push(Ok(vec![participant(0, checked)]));
     values.extend(bound());
+    values.push(Ok(vec![details(0, "UPDATE dbo.orders SET value=1 WHERE id=42")]));
     values
 }
 
@@ -298,4 +313,26 @@ async fn a_blocked_request_between_commands_is_the_same_only_while_nothing_about
     let read = native.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(read.request_end, BlockingRequestState::Changed, "the command started after the lock was read");
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+/// The batch waits for a table that another session is altering, so SQL Server hasn't compiled it yet.
+fn compiling() -> NativeRow {
+    without_statement(&replace(&waiter(), &[("wait_type", Val::Text("LCK_M_SCH_S".into()))]))
+}
+
+#[tokio::test]
+async fn another_text_or_a_later_request_of_the_session_is_not_the_one_that_waited_before_its_first_statement() {
+    let lookup = lookup_of(compiling()).await;
+    for changed in [
+        ("sql_handle", Val::Text("CD".repeat(64))),
+        ("request_generation", Val::Text("2020-01-01T07:58:01".into())),
+        ("session_generation", Val::Text("2020-01-01T07:00:01".into())),
+    ] {
+        let now = replace(&compiling(), std::slice::from_ref(&changed));
+        let mut current = reader(replies(vec![now], false, false), CollectionBudget::default());
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantChanged, "{}", changed.0);
+        assert!(read.frame.rows.is_empty());
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
 }

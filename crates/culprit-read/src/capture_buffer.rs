@@ -18,6 +18,11 @@ impl RecordEnvelope {
         Self(bytes)
     }
 
+    /// What a record of this size takes in the file.
+    pub(crate) const fn around(self, bytes: usize) -> usize {
+        bytes.saturating_add(self.0)
+    }
+
     /// Select a prefix before moving any records. A malformed record cannot consume an earlier good row.
     fn page_len(
         self,
@@ -48,9 +53,21 @@ impl Default for RecordEnvelope {
     }
 }
 
-struct Measured<R> {
-    value: R,
-    bytes: usize,
+/// A record with the size of its payload. Each one is serialized only once for that.
+pub(crate) struct Measured<R> {
+    pub(crate) value: R,
+    pub(crate) bytes: usize,
+}
+
+impl<R: Serialize> Measured<SnapshotRecord<R>> {
+    /// `None` for a row that alone is larger than `most`.
+    pub(crate) fn new(value: SnapshotRecord<R>, most: usize) -> Result<Option<Self>> {
+        match json_size(&value.record, most) {
+            Ok(bytes) => Ok(Some(Self { value, bytes })),
+            Err(JsonSizeError::LimitExceeded) => Ok(None),
+            Err(JsonSizeError::Serialization) => Err(invalid_source()),
+        }
+    }
 }
 
 pub struct SnapshotBuffer<R> {
@@ -62,33 +79,27 @@ pub struct SnapshotBuffer<R> {
 impl<R: Serialize> SnapshotBuffer<R> {
     pub fn new(rows: Vec<SnapshotRecord<R>>, budget: &CollectionBudget) -> Result<Self> {
         budget.validate()?;
-        Self::measure(rows.into_iter().map(Ok), budget, budget.total_bytes as usize)
-    }
-
-    pub(super) fn measure(
-        rows: impl ExactSizeIterator<Item = Result<SnapshotRecord<R>>>,
-        budget: &CollectionBudget,
-        remaining: usize,
-    ) -> Result<Self> {
         if rows.len() > budget.max_snapshot_rows as usize {
             return Err(CollectionStop::RowLimit.error());
         }
+        let mut remaining = budget.total_bytes as usize;
         let mut measured = VecDeque::with_capacity(rows.len());
-        let mut payload_bytes = 0;
         for row in rows {
-            let row = row?;
-            let bytes = json_size(&row.record, remaining - payload_bytes).map_err(|error| match error {
-                JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-                JsonSizeError::Serialization => invalid_source(),
-            })?;
-            payload_bytes += bytes;
-            measured.push_back(Measured { value: row, bytes });
+            let row = Measured::new(row, remaining)?.ok_or_else(|| CollectionStop::ByteLimit.error())?;
+            remaining -= row.bytes;
+            measured.push_back(row);
         }
-        Ok(Self { rows: measured, budget: budget.clone(), payload_bytes })
+        Ok(Self::of(measured, budget))
     }
 }
 
 impl<R> SnapshotBuffer<R> {
+    /// The caller has made sure that these rows fit into the snapshot.
+    pub(crate) fn of(rows: VecDeque<Measured<SnapshotRecord<R>>>, budget: &CollectionBudget) -> Self {
+        let payload_bytes = rows.iter().map(|row| row.bytes).sum();
+        Self { rows, budget: budget.clone(), payload_bytes }
+    }
+
     /// Sum of native payloads at admission, before reserving each exported record's envelope.
     pub fn payload_bytes(&self) -> usize {
         self.payload_bytes

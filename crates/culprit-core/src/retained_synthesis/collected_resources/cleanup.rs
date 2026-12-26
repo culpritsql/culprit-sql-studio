@@ -3,7 +3,7 @@ mod mssql;
 
 use super::{
     CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, invalid,
+    SourceObservation,
 };
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::evidence::NativeProjection;
@@ -117,8 +117,8 @@ mod tests {
             let cleanup = crate::engines::native_spec_for_id(&engine).cleanup();
             for mssql_cleanup_source in [
                 crate::source_id::OPEN_TRANSACTIONS,
-                crate::source_id::VERSION_STORE,
-                crate::source_id::PERSISTENT_VERSION_STORE,
+                culprit_mssql::read_sources::resources::VERSION_STORE.id,
+                culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id,
             ] {
                 assert!(
                     !cleanup.explains_source(&source, &native, mssql_cleanup_source),

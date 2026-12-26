@@ -8,11 +8,15 @@ pub const HISTORY_WORDING: HistoryWording = HistoryWording {
     incomplete: || t!("core.changes.reason.query_store"),
     plan_switch: Some(|from, to, what| match what {
         None => t!("core.changes.switch.query_store", from = from, to = to),
-        Some(what) => t!("core.changes.switch.query_store_what", from = from, to = to, what = what),
+        Some(what) => {
+            t!("core.changes.switch.query_store_what", from = from, to = to, what = what.message().render())
+        }
     }),
 };
 
-const MAX_QUERIES: usize = 400;
+/// Queries that a comparison keeps, by their time in both periods. The read asks for one more, to know whether there are
+/// others.
+pub const MAX_QUERIES: usize = 400;
 /// Period boundaries snap to the start of the Query Store interval they fall in.
 fn snapped(b0: &str, r0: &str) -> String {
     format!(
@@ -60,11 +64,12 @@ agg AS (
          MIN(min_us) / 1000.0 AS min_ms, MAX(max_us) / 1000.0 AS max_ms, MIN(start_time) AS first_start
   FROM s GROUP BY replica_group_id, query_id, plan_id, recent
 ),
-top_q AS (SELECT TOP ({MAX_QUERIES}) query_id FROM agg GROUP BY query_id ORDER BY SUM(total_ms) DESC)
+top_q AS (SELECT TOP ({limit}) query_id FROM agg GROUP BY query_id ORDER BY SUM(total_ms) DESC)
 SELECT a.replica_group_id, a.query_id, a.plan_id, a.recent, a.executions, a.total_ms, a.min_ms, a.max_ms, {first} AS first_start
 FROM agg a JOIN top_q t ON t.query_id = a.query_id
 "#,
         cte = intervals_cte(b0, r0, r1, population, workload),
+        limit = MAX_QUERIES + 1,
     )
 }
 

@@ -38,7 +38,11 @@ fn the_scan_reports_the_existing_coverage_names() {
             "live_locks",
             "metadata_locks",
             "workload",
+            "sample-statements",
             "tables",
+            "table-writes",
+            "full-scans",
+            "innodb-statistics",
             "columns",
             "indexes",
             "foreign_keys",
@@ -47,16 +51,23 @@ fn the_scan_reports_the_existing_coverage_names() {
             "global status",
             "running-statements",
             "connection-limit",
+            "own-sessions",
+            "connection-peak",
             "undo-history",
             "open transactions",
             "signals",
             "query errors",
+            "error-codes",
             "histograms",
             "triggers",
             "partitions",
             "file latency",
             "connections",
             "server variables",
+            "server-start",
+            "platform",
+            "server-role",
+            "userstat",
             "replication",
         ]
     );
@@ -246,6 +257,7 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
         primary_component: Some(true),
         local_state: Some("Synced".into()),
         flow_control_paused: Some(0.0),
+        ..Default::default()
     };
     assert!(checks::cluster_check_words(&quiet).is_none());
     let mut busy = quiet.clone();
@@ -372,4 +384,55 @@ fn group_rows_bind_the_native_observer_source_and_clock() {
     assert_eq!(row.point.source(), operations::GROUP_MEMBERS_SOURCE);
     assert!(row.validate_for(group, remote).is_err());
     assert!(row.validate_for(remote, observer).is_err());
+}
+
+/// Without an order the server picks which rows a limit keeps, and the next capture can have other ones. Counters start
+/// with the most expensive ones.
+#[test]
+fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
+    use crate::reads::native::operational;
+    use catalog::Kind::*;
+    for (flavor, version) in [(Flavor::Mysql, "8.4.0"), (Flavor::Mariadb, "11.8.0-MariaDB")] {
+        for kind in [
+            Tables,
+            Indexes,
+            Columns,
+            ForeignKeys,
+            Checks,
+            Objects,
+            Triggers,
+            Partitions,
+            Statistics,
+            Histograms,
+            Sequences,
+        ] {
+            let sql = kind.query(flavor, version, 7);
+            assert!(sql.ends_with(" LIMIT 7") && sql.matches("ORDER BY ").count() == 1, "{sql}");
+        }
+        for kind in [operational::Kind::Waits, operational::Kind::Files, operational::Kind::Tables] {
+            let sql = kind.query(flavor, version, 7);
+            assert!(sql.contains("SUM_TIMER_WAIT DESC") && sql.ends_with("_NAME LIMIT 7"), "{sql}");
+        }
+        let transactions = operational::Kind::Transactions.query(flavor, version, 7);
+        assert!(transactions.ends_with("ORDER BY trx_started, trx_id LIMIT 7"), "the oldest ones: {transactions}");
+    }
+}
+
+/// The second of two captures left out counters or digests. Without all rows it's no end of an interval: a digest that it
+/// doesn't have can still be there, and hasn't started again when the next capture has it.
+#[test]
+fn a_capture_that_was_cut_is_not_compared_with_the_one_before() {
+    use crate::digest_history::{MYSQL_DIGEST_SOURCE, reads_digests};
+    use culprit_model::coverage::{CostliestPart, SourcePart};
+    let whole = |source: &str| StateSourceCoverage::collected(source.into(), 5);
+    let cut = |source: &str| whole(source).with_part(Some(SourcePart::FirstRows));
+    for source in [operations::GLOBAL_STATUS, operations::INNODB_METRICS] {
+        assert!(operations::complete_counter_source(&[whole(source)], source));
+        assert!(!operations::complete_counter_source(&[cut(source)], source));
+    }
+    assert!(reads_digests(&[whole(MYSQL_DIGEST_SOURCE)]));
+    assert!(!reads_digests(&[cut(MYSQL_DIGEST_SOURCE)]));
+    // A read that chose the costliest digests ended in good order, and has exact numbers for each of them.
+    let costliest = SourcePart::Costliest(CostliestPart { read: 5, of: 9 });
+    assert!(reads_digests(&[whole(MYSQL_DIGEST_SOURCE).with_part(Some(costliest))]));
 }

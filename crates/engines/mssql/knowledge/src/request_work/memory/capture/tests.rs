@@ -1,12 +1,17 @@
 use super::fixture::{native_row, replies};
 use super::*;
-use crate::activity::reads::held::IdentityDetail;
+use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::memory::fixture::{context, reader_with_identity};
+use crate::activity::reads::held::{IdentityDetail, rows};
 use crate::request_work::memory::GrantStatementRelationship;
 use crate::row::{Val, replace};
+use crate::session::{
+    ReadError,
+    scripted::{Pinned, refusal},
+};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::Counter;
-use culprit_protocol::activity::ActivityWaitClass;
+use culprit_model::{Counter, ErrorCode, plan::DefinitionPayload};
+use culprit_protocol::activity::{ActivityWaitClass, AnswerPart, ChainMember};
 use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -26,10 +31,12 @@ pub(crate) fn native_lookup() -> GrantLookup {
             observed_at: &context.at,
             actor: &original.key,
             statement_identity,
+            code: None,
         }
         .into_owned(),
         epoch: context.epoch.unwrap(),
         execution: None,
+        ran: None,
     }
 }
 
@@ -54,21 +61,23 @@ fn only_the_native_execution_grant_wait_class_authorizes_the_memory_question() {
 #[tokio::test]
 async fn the_original_generation_and_statement_are_filtered_before_sql_enrichment_without_an_extra_read() {
     let lookup = native_lookup();
-    let other = replace(&native_row(), &[("session_id", Val::Int(43)), ("grant_session_id", Val::Int(43))]);
+    let statement = || Val::Text("EF".repeat(64));
+    let changes = [("sql_handle", statement()), ("grant_sql_handle", statement()), ("grant_session_id", Val::Int(43))];
+    let other = replace(&replace(&native_row(), &changes), &[("session_id", Val::Int(43))]);
     let mut reader = reader_with_identity(replies(vec![native_row(), other], true), IdentityDetail::AzureDatabase);
-    let (capture, participants) = reader.capture_grant_participants(&lookup).await.unwrap();
+    let (capture, participants, _) = reader.capture_grant_participants(&lookup).await.unwrap();
     assert_eq!(capture.observations.len(), 2);
     assert_eq!(capture.observations[0].requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     let GrantParticipants::Observed { subject, resource, peers } = participants else { panic!() };
     assert_eq!(subject, capture.observations[0].identity);
     assert_eq!(resource, capture.observations[0].resource);
-    assert_eq!(peers, vec![capture.observations[1].identity.clone()]);
+    assert_eq!(peers, 1);
     assert!(!capture.observations[1].request.as_ref().unwrap().statement.is_available());
     assert_eq!(capture.observations[1].statement_relationship, GrantStatementRelationship::Unresolved);
     assert_eq!(reader.query_count(), 5);
     let [SqlParameter::Text(selectors), ..] = reader.session().calls[4].parameters.as_slice() else { panic!() };
-    assert!(selectors.contains("42"));
-    assert!(!selectors.contains("43"));
+    assert!(selectors.contains(&"AB".repeat(64)));
+    assert!(!selectors.contains(&"EF".repeat(64)));
     assert!(reader.verify_memory_context(&capture.owner).await.unwrap().has_qualified_local_owner());
     assert_eq!(reader.query_count(), 6, "same query count as the original snapshot reader");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -83,7 +92,7 @@ async fn a_recycled_request_changed_statement_or_unverified_handle_never_gets_re
     ] {
         let mut reader =
             reader_with_identity(replies(vec![replace(&native_row(), &changes)], false), IdentityDetail::AzureDatabase);
-        let (capture, participants) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
+        let (capture, participants, _) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
         assert!(matches!(participants, GrantParticipants::Unverified));
         assert!(capture.observations.is_empty());
         assert_eq!(reader.query_count(), 4, "no SQL detail read for an unqualified replacement");
@@ -96,7 +105,7 @@ async fn a_recycled_request_changed_statement_or_unverified_handle_never_gets_re
 async fn an_absent_grant_is_not_a_missing_request_or_permission_to_enrich_another_participant() {
     let other = replace(&native_row(), &[("session_id", Val::Int(43)), ("grant_session_id", Val::Int(43))]);
     let mut reader = reader_with_identity(replies(vec![other], false), IdentityDetail::AzureDatabase);
-    let (capture, participants) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
+    let (capture, participants, _) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
     assert!(matches!(participants, GrantParticipants::NotObserved));
     assert!(capture.observations.is_empty());
     assert_eq!(reader.query_count(), 4);
@@ -150,11 +159,11 @@ async fn only_verified_same_resource_peers_survive_and_masked_resources_never_ga
             replies(vec![original, peer, other_resource, changed, foreign], true),
             IdentityDetail::AzureDatabase,
         );
-        let (capture, participants) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
+        let (capture, participants, _) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
         assert!(!capture.complete_scope, "unverified grants still count against population coverage");
         assert_eq!(capture.observations.len(), if masked { 1 } else { 2 });
         let GrantParticipants::Observed { resource, peers, .. } = participants else { panic!() };
-        assert_eq!(peers.len(), usize::from(!masked));
+        assert_eq!(peers, u32::from(!masked));
         assert_eq!(resource.is_none(), masked);
         assert_eq!(reader.query_count(), 5, "peer metadata uses the existing native frame");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -175,4 +184,54 @@ async fn one_row_cost_approval_cannot_read_or_publish_a_larger_native_set_by_fil
     assert_eq!(reader.query_count(), 4, "the limit applies before selection and SQL enrichment");
     assert_eq!(reader.session().calls[3].limit, 2, "one native allowance plus its overflow sentinel");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// Session 43 had or awaited memory with another statement, and session 44 with the same one as the request itself.
+fn with_two_others() -> GrantLookup {
+    let seen = [(42, 0), (43, 2), (44, 0)].map(|(id, start)| {
+        let row = replace(&native_row(), &[("session_id", Val::Int(id)), ("statement_start", Val::Int(start))]);
+        ChainMember::of(&rows::record(&row).unwrap().unwrap().facts)
+    });
+    GrantLookup { ran: Some(seen.iter().filter_map(RecordedWork::of).collect()), ..native_lookup() }
+}
+
+#[tokio::test]
+async fn what_everybody_ran_who_had_or_awaited_memory_comes_with_one_query_whether_they_are_still_there_or_not() {
+    let another = replace(&native_row(), &[("session_id", Val::Int(45)), ("grant_session_id", Val::Int(45))]);
+    for (what, now, observed) in [("it still waits", native_row(), true), ("it has ended", another, false)] {
+        let mut replies = replies(vec![now], true);
+        replies[4] = Ok(vec![details(0, "SELECT * FROM dbo.orders"), details(1, "DELETE dbo.lines")]);
+        let mut reader = reader_with_identity(replies, IdentityDetail::AzureDatabase);
+        let (capture, participants, texts) = reader.capture_grant_participants(&with_two_others()).await.unwrap();
+        assert_eq!(matches!(participants, GrantParticipants::Observed { .. }), observed, "{what}");
+        assert_eq!(capture.observations.len(), usize::from(observed), "{what}");
+        assert_eq!(reader.query_count(), 5, "{what}");
+        let texts = texts.unwrap();
+        assert!(texts.missing.is_empty(), "{what}");
+        let said = texts.answers.iter().map(|one| match &one.statement {
+            DefinitionPayload::Available { text, .. } => (one.key.session.id.as_str(), text.as_str()),
+            missing => panic!("{what}: {missing:?}"),
+        });
+        let orders = "SELECT * FROM dbo.orders";
+        assert_eq!(said.collect::<Vec<_>>(), [("42", orders), ("43", "DELETE dbo.lines"), ("44", orders)], "{what}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn a_late_or_refused_text_costs_only_the_texts_and_never_the_grants() {
+    for failure in [ReadError::Stopped(CollectionStop::TimedOut), refusal(ErrorCode::PermissionDenied, 300)] {
+        let mut replies = replies(vec![native_row()], true);
+        replies[4] = Err(failure);
+        // A question of the collector is approved, and only such a read keeps its session after a statement that was late.
+        let mut reader = reader_with_identity(replies, IdentityDetail::AzureDatabase)
+            .map_fixture_session(|session| session.with_binding(Pinned));
+        let (capture, participants, texts) = reader.capture_grant_participants(&with_two_others()).await.unwrap();
+        assert!(matches!(participants, GrantParticipants::Observed { .. }));
+        assert_eq!(capture.observations.len(), 1);
+        let texts = texts.unwrap();
+        assert_eq!(texts.missing.iter().map(|one| one.part).collect::<Vec<_>>(), [AnswerPart::Statements]);
+        assert!(texts.answers.iter().all(|answer| !answer.is_known()));
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
 }

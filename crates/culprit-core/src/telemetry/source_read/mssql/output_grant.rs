@@ -4,87 +4,45 @@ use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, ExecutionGrantObservation, ExportedRecord,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadFocus, SourceReadPrerequisite,
 };
-use culprit_model::{error::Result, waits::WaitMechanism};
+use culprit_model::error::Result;
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
-use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_protocol::source_read::ReadQuestion;
-
-impl DiagnosticEpisode {
-    /// A shared result-output wait is evidence of delivery, not permission to inspect
-    /// another engine's memory grants. Check the question owner before nomination.
-    pub(in crate::telemetry::source_read) fn output_grant_question(&self) -> Option<SourceReadQuestion> {
-        let output = WaitMechanism::ClientResultOutput;
-        culprit_mssql::source_read::from_observed_wait(output.class(), Some(output))
-            .map(SourceReadQuestion::Mssql)
-            .filter(|question| question.admission_owner() == Some(self.scope.target.engine()))
-    }
-}
+use culprit_protocol::{DiagnosticEvidenceRef, own_followups::Nomination};
 
 impl SourceReadFocus {
     pub fn output_request(&self) -> Option<&ActivityRequestFocus> {
-        if self.question != SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention) || !self.is_valid() {
-            return None;
-        }
-        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) = &self.prerequisite
-        else {
-            return None;
-        };
-        (request.parent == *self.basis && request.target == self.target).then_some(request)
-    }
-    /// The existing episode/request envelope owner validates the original native generations and row receipt.
-    pub(in crate::telemetry::source_read) fn from_output_activity(
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<Self>> {
-        let Some(request) = episode.request_from_activity_export(source, reference, row)? else { return Ok(None) };
-        if !request.is_output_memory_focus() {
-            return Ok(None);
-        }
-        let prerequisite = MssqlPrerequisite::ObservedClientOutputWait { request: Box::new(request) };
-        if !episode.matches_mssql_prerequisite(&prerequisite) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let focus = Self {
-            basis: Box::new(reference.clone()),
-            target: source.target.clone(),
-            question: SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-            prerequisite: SourceReadPrerequisite::Mssql(prerequisite),
-        };
-        Ok(Some(focus))
+        let SourceReadPrerequisite::Mssql(proof) = &self.prerequisite else { return None };
+        proof.output_wait_request().filter(|_| self.is_valid())
     }
 }
+
+impl DiagnosticEpisode {
+    /// The row in which a poll saw a request wait for its client, if that request can still be named.
+    pub(super) fn output_wait_proof(
+        &self,
+        source: &CollectionDescription,
+        (reference, row): (&DiagnosticEvidenceRef, &ExportedRecord),
+    ) -> Result<Option<Nomination<MssqlPrerequisite>>> {
+        let request = self.request_from_activity_export(source, reference, row)?;
+        let Some(request) = request.filter(RequestFocusPolicy::is_output_memory_focus) else { return Ok(None) };
+        let found = Nomination::of_request(request, |request| MssqlPrerequisite::ObservedClientOutputWait { request });
+        let justified = self.mssql_read_trigger().is_some_and(|trigger| trigger.accepts(&found.proof));
+        justified.then_some(Some(found)).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+}
+
 impl SourceReadResponse<'_> {
-    pub(super) fn output_grant(self, focus: &SourceReadFocus) -> Result<OutputGrantRetentionAnswer> {
-        let request = focus.output_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    pub(super) fn output_grant(self, proof: &MssqlPrerequisite) -> Result<OutputGrantRetentionAnswer> {
+        let request = proof.output_wait_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let grants = self.grant_rows()?;
         OutputGrantRetentionAnswer::from_grants(self.receipts, request, &grants)
     }
 }
 
-impl SourceReadFocus {
-    pub fn matches_output_grant_answer(&self, answer: &OutputGrantRetentionAnswer) -> bool {
-        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request })
-            if answer.matches_request(request))
-    }
-}
-
 impl<'a> SourceReadResponse<'a> {
     pub(super) fn grant_rows(&self) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>> {
-        if self.rows.declared() as usize > MAX_REQUEST_MEMORY_OBSERVATIONS {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.points()
-            .map(|row| {
-                let (receipt, point) = row?;
-                let grant = point.body.execution_grant().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-                Ok((receipt, grant))
-            })
-            .collect()
+        self.facts_up_to(MAX_REQUEST_MEMORY_OBSERVATIONS, crate::ObservationBody::execution_grant)
     }
 }

@@ -110,8 +110,11 @@ fn a_restored_sample_charges_what_it_adds_and_is_refused_after_the_first_read() 
     const ROWS: &str = r#"[[1,"row"]]"#;
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal(root.path(), 1 << 30);
+    let ids = ["lost", "local", "later", "too late", "evidence"];
+    let revisions = ids.into_iter().zip((1..).map(|number| numbered(1, number))).collect::<BTreeMap<_, _>>();
     let input = |id: &'static str| diagnostics::NewInput {
         observation_id: id,
+        revision: revisions.get(id),
         version: 1,
         parent_json: "parent",
         source_json: "source",
@@ -143,6 +146,53 @@ fn a_restored_sample_charges_what_it_adds_and_is_refused_after_the_first_read() 
     let refused = restore(lifecycle, "too late", false).unwrap_err();
     assert_eq!(refused.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     assert_eq!(restore(lifecycle, "evidence", true).unwrap(), whole);
+}
+
+/// The analysis goes on where the last one ended, so the order of the reads counts and not that of their arrival.
+#[test]
+fn an_input_that_comes_back_late_goes_before_the_reads_that_came_after_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let mut lifecycle = StoreLifecycle::initial();
+    lifecycle.restores(true);
+    let arrived =
+        [("other owner", 3, 1, false), ("third", 2, 9, false), ("first", 1, u32::MAX, true), ("second", 2, 8, true)];
+    for (id, epoch, sequence, restored) in arrived {
+        let revision = numbered(epoch, sequence);
+        let input = diagnostics::NewInput {
+            observation_id: id,
+            revision: Some(&revision),
+            version: 1,
+            parent_json: "parent",
+            source_json: "source",
+            connection: "fixture",
+            investigation: None,
+        };
+        let added = journal.with_tx(|tx| {
+            if !restored {
+                return diagnostics::enroll_input(tx, input, None);
+            }
+            let body =
+                diagnostics::RestoredBody { metadata: input, encoded: "[]", checksum: "sum", evidence_only: false };
+            diagnostics::restore_input(tx, lifecycle, body, |_, _| Ok(())).map(drop)
+        });
+        added.unwrap();
+    }
+    let (mut order, mut after) = (vec![], 0);
+    while let Some((place, id)) = journal.with_conn(|conn| diagnostics::next_input(conn, 1, after)).unwrap() {
+        order.push(id);
+        after = place;
+    }
+    assert_eq!(order, ["first", "second", "third", "other owner"]);
+    let unnumbered = [None, Some(CaptureRevision { sequence: "4294967296".into(), ..numbered(1, 1) })];
+    for revision in unnumbered {
+        let refused = diagnostics::place(revision.as_ref()).unwrap_err();
+        assert_eq!(refused.detail, Some(ErrorDetail::Outbox(OutboxProblem::Integrity)));
+    }
+}
+
+fn numbered(epoch: u64, sequence: u32) -> CaptureRevision {
+    CaptureRevision { outbox_id: "outbox".into(), owner_epoch: epoch.to_string(), sequence: sequence.to_string() }
 }
 
 #[test]
@@ -219,6 +269,31 @@ fn the_oldest_capture_the_archive_lacks_is_counted_from_its_end_and_read_from_th
 }
 
 #[test]
+fn what_waits_for_an_operator_is_counted_for_each_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    journal.set_limits(&OutboxLimits { max_bytes: 1 << 30, max_captures: 5 }).unwrap();
+    assert!(journal.held().unwrap().is_empty());
+    let (failed, stopped) = (OutboxCaptureState::Quarantined, OutboxCaptureState::Interrupted);
+    for (connection, state, work) in [
+        ("orders", failed, SourceWorkState::Quiescent),
+        ("orders", failed, SourceWorkState::Unconfirmed),
+        ("stock", stopped, SourceWorkState::Unconfirmed),
+        ("done", stopped, SourceWorkState::Quiescent),
+        ("busy", OutboxCaptureState::Capturing, SourceWorkState::Active),
+    ] {
+        let reserved = journal.commit_reservation(connection, &REQUEST, None, None, |_, _, _| Ok(()), |_, _| Ok(()));
+        let id = reserved.unwrap().0.identity.observation_id;
+        let change = "UPDATE captures SET state=?2,source_work=?3 WHERE observation_id=?1";
+        journal.conn.execute(change, params![id, encode(&state).unwrap(), encode(&work).unwrap()]).unwrap();
+    }
+    let held = |unconfirmed, quarantined| HeldCaptures { unconfirmed, quarantined };
+    let expected = [("orders".to_owned(), held(1, 2)), ("stock".to_owned(), held(1, 0))];
+    assert_eq!(journal.held().unwrap(), expected.into());
+    assert_eq!(journal.status(1, None).unwrap().unconfirmed_sources, 2);
+}
+
+#[test]
 fn an_existing_queue_takes_new_limits_as_long_as_they_hold_what_is_in_it() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("journal.sqlite3");
@@ -248,4 +323,25 @@ fn an_existing_queue_takes_new_limits_as_long_as_they_hold_what_is_in_it() {
     assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.limits.hold_the_queue"));
     drop(journal);
     reopened(held, 1);
+}
+
+#[test]
+fn only_a_file_of_this_version_is_opened_and_another_one_says_what_to_do() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("journal.sqlite3");
+    let id = "a".repeat(32);
+    let set = |name: &str, value: i64| Connection::open(&path).unwrap().pragma_update(None, name, value).unwrap();
+    let refused = || CaptureJournal::<FixtureCaptures>::open(&path, &id, true).err();
+    drop(journal(root.path(), 1 << 20));
+    assert!(refused().is_none());
+    for version in [JOURNAL_VERSION - 1, JOURNAL_VERSION + 1] {
+        set("user_version", version);
+        let error = refused().unwrap();
+        assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
+        assert_eq!(error.message, crate::journal_open::other_version(&path, version, JOURNAL_VERSION).render());
+    }
+    set("user_version", JOURNAL_VERSION);
+    set("application_id", APPLICATION_ID + 1);
+    let error = refused().unwrap();
+    assert_eq!(error.message, OutboxProblem::UnsupportedFormat.error().message, "no version of Culprit wrote it");
 }

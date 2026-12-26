@@ -94,12 +94,13 @@ fn focused_source() -> CollectionDescription {
         source: FocusSourceState::Matched,
         request: PageWaitRequestState::Missing,
         wait: PageWaitRelation::Unqualified,
+        waiters: None,
     };
     assert!(result.is_valid());
     CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         target: baseline.target,
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -108,7 +109,7 @@ fn focused_source() -> CollectionDescription {
                 observed_until: result.observed_until.clone(),
                 records: 0,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+                    culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
                     0,
                     false,
                 )],
@@ -212,11 +213,11 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
     let (mut manifest, _) = crate::capture_fixtures::fixture();
     let parent = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
-        manifest_sha256: digest(b"native manifest"),
+        manifest_sha256: digest(b"native manifest").into(),
         source_scope_id: manifest.source.captured_range().unwrap().scope_id,
     };
     let description = DiagnosticCaptureDescription {
-        refusal: None,
+        refusals: Default::default(),
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent,
         step_id: digest(b"step"),

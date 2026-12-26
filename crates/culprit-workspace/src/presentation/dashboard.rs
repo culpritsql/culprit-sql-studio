@@ -1,6 +1,6 @@
 //! One dashboard projection for CLI and agent readers.
 use super::mask::{is_timestamp, is_timestamp_scan_id};
-use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey, TileMetric, TileStatus};
+use culprit_model::reports::dashboard::{Dashboard, Tile, TileMetric, TileStatus};
 use culprit_model::{Engine, disclosure::SqlDisclosure, hide_secrets};
 use culprit_model::{error::Result, t};
 
@@ -57,12 +57,9 @@ pub fn project(dashboard: &mut Dashboard, engine: Engine, policy: SqlDisclosure)
         if !share_tile(tile, engine) {
             measured.push(tile.key);
         }
-        // The statistics tile copies SQL from a finding or a capability action. Neither carries grammar proof.
-        tile.fix_sql = if tile.key == TileKey::Statistics {
-            None
-        } else {
-            tile.fix_sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?
-        };
+        // A plug-in's statement can quote another engine's SQL, and the tile doesn't say whose. Its finding does.
+        let own = tile.fix_sql.as_ref().filter(|sql| sql.as_advice().is_some());
+        tile.fix_sql = own.map(|sql| policy.redact_suggested(sql)).transpose()?;
         for item in &mut tile.items {
             let [label, value] = item.shared_words(engine.grammar(), &known_error(engine));
             item.label = label.unwrap_or_else(|| policy.opaque(&item.label).into());
@@ -81,7 +78,7 @@ pub fn project(dashboard: &mut Dashboard, engine: Engine, policy: SqlDisclosure)
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::reports::dashboard::{ItemKind, TileItem};
+    use culprit_model::reports::dashboard::{ItemKind, TileItem, TileKey};
     use culprit_model::{i18n::ReportText, t};
 
     use super::*;
@@ -132,6 +129,35 @@ mod tests {
             let tiles = serde_json::to_string(&dashboard.tiles).unwrap();
             assert!(tiles.contains(&expected), "{tiles}");
             assert!(!tiles.contains("alice"));
+        }
+    }
+
+    /// Culprit's own SQL is shown, without a value in it. Only the finding knows how to mask a plug-in's statement.
+    #[test]
+    fn a_shared_tile_shows_the_sql_that_culprit_wrote_without_its_values() {
+        use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
+        let report =
+            analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap());
+        let admitted = admit_report(&report);
+        let owner = fixture_engine(&report.snapshot.server.engine);
+        let policy = SqlDisclosure::redacted(owner);
+        let mut advice = AdviceSql::builder();
+        advice.identifier("orders", AdviceIdentifierQuote::Engine);
+        advice.expression(" = 'lost'");
+        for (sql, shown) in [
+            (SuggestedSql::advice(advice.build()), Some("[orders] = '?'")),
+            (SuggestedSql::user_statement("SELECT total FROM orders"), None),
+        ] {
+            let mut dashboard = crate::dashboard_report_in(&admitted);
+            for tile in &mut dashboard.tiles {
+                tile.fix_sql = Some(sql.clone());
+            }
+            project(&mut dashboard, owner, policy).unwrap();
+            assert!(dashboard.tile(TileKey::Statistics).is_some());
+            for tile in &dashboard.tiles {
+                let shared = tile.fix_sql.as_ref().map(|sql| policy.present_suggested(sql).unwrap());
+                assert_eq!(shared.as_deref(), shown, "{:?}", tile.key);
+            }
         }
     }
 

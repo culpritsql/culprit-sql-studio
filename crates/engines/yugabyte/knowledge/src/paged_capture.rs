@@ -4,13 +4,16 @@ use crate::{
     family::{
         catalog::{CatalogRow, DefinitionIdentity},
         settings::SettingRow,
+        statement_texts::KnownStatement,
         statements::CapturedStatement,
     },
 };
 use culprit_model::{
     DatabaseIdentity, Engine, NativePlanIdentity, native_counters::NativeCounterSample, plan::PayloadUnavailable,
 };
-use culprit_protocol::{CatalogDefinitionKind, DatasetFields, SourcePartition, StatementCounterSample};
+use culprit_protocol::{
+    CatalogDefinitionKind, DatasetFields, NativeReadContext, StatementCounterBlock, StatementPopulation,
+};
 
 mod evidence;
 #[cfg(test)]
@@ -68,7 +71,8 @@ impl PageRead {
 pub struct PageHeader {
     pub(crate) read: PageRead,
     pub(crate) target: DatabaseIdentity,
-    pub(crate) partition: SourcePartition,
+    /// The node, if every node has its own rows of this kind. The others are the same on each of them.
+    pub(crate) execution: Option<NativeReadContext>,
     pub(crate) node: String,
     pub(crate) database_oid: u32,
     pub(crate) version: String,
@@ -93,7 +97,11 @@ pub enum PageRow {
     Setting(SettingRow),
     Catalog(CatalogDefinitionKind, CatalogRow),
     Relation(OriginalCatalogRow),
-    StatementCounters(StatementCounterSample),
+    StatementCounters(Box<StatementCounterBlock>),
+    /// All statements of a node, if the read lists only some of them.
+    StatementPopulation(Box<StatementPopulation>),
+    /// The SQL of the statements that lead the read, as far as sessions have shown it.
+    ShownStatements(Vec<KnownStatement>),
     StatementDefinition(CapturedStatement),
     RetainedPlan(RetainedPlanRow),
 }

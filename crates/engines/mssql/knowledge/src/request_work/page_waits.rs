@@ -1,6 +1,7 @@
 //! Mapping an observed wait target identifies current metadata and affected participants. It does not establish
 //! continuous page identity, an allocation's origin or the request that owns a transient latch.
 pub mod budget;
+pub mod busy_page;
 use super::participant::RequestObservation;
 use crate::catalog::index_operations::MssqlIndexOperations;
 use culprit_model::{
@@ -12,7 +13,7 @@ use culprit_model::{
     time::{ObservationBounds, canonical_time, valid_local_time},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, activity::RequestWork};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -20,11 +21,15 @@ use ts_rs::TS;
 pub mod capture;
 pub mod focus;
 pub mod holders;
+mod read_once;
 pub mod report;
 mod resource;
+mod shared;
 mod tasks;
 pub mod writers;
-pub use resource::same_sql_server_page;
+pub use read_once::PageReadOnce;
+pub use resource::{same_sql_server_page, space_page};
+pub use shared::shared_thing;
 pub use tasks::MssqlPageTaskWait;
 
 pub trait PageWaitRequest: RequestObservation {
@@ -51,7 +56,7 @@ impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::a
         self.wait.as_ref().map_or(&[], |wait| wait.identified_resources.as_slice())
     }
     fn was_between_statements(&self) -> bool {
-        self.key.request.is_some() && self.statement_identity.is_none() && !self.statement.is_available()
+        self.key.request.is_some() && self.work() == RequestWork::Unnamed && !self.statement.is_available()
     }
 }
 
@@ -95,6 +100,9 @@ pub enum PageWaitResolution {
     UnverifiedSource,
     UnrecognizedAddress,
     Limit,
+    /// Nobody waited for the page any more when it was looked up, or the request belongs to another database than the
+    /// page. `read_once` says what the page belonged to at that moment.
+    ReadOnce,
 }
 
 pub use culprit_mssql_portable::reports::page_holders::{PageWaitRelation, PageWaitRequestState};
@@ -102,12 +110,8 @@ pub use culprit_mssql_portable::reports::page_holders::{PageWaitRelation, PageWa
 pub trait RequestPageEvidence: Sized {
     fn admits_wait_relation(self, wait: PageWaitRelation) -> bool;
     fn permits_page_lookup(self, wait: PageWaitRelation) -> bool;
-    fn confirms_disappearance(
-        self,
-        wait: PageWaitRelation,
-        last_positive_at: &str,
-        matched_source_until: Option<&str>,
-    ) -> bool;
+    /// The request didn't wait for the page any more. Without a certain answer it isn't over.
+    fn ends_wait(self, wait: PageWaitRelation) -> bool;
 }
 
 impl RequestPageEvidence for PageWaitRequestState {
@@ -119,16 +123,12 @@ impl RequestPageEvidence for PageWaitRequestState {
         self == Self::SameStatement && wait == PageWaitRelation::OriginalObserved
     }
 
-    /// Only a newer point from the same source can prove that the original participant disappeared.
-    fn confirms_disappearance(
-        self,
-        wait: PageWaitRelation,
-        last_positive_at: &str,
-        matched_source_until: Option<&str>,
-    ) -> bool {
-        self == Self::Missing
-            && wait == PageWaitRelation::Unqualified
-            && matched_source_until.is_some_and(|until| ObservationBounds::new(last_positive_at, until).is_some())
+    fn ends_wait(self, wait: PageWaitRelation) -> bool {
+        match self {
+            Self::Missing | Self::Changed => true,
+            Self::SameStatement => matches!(wait, PageWaitRelation::NoLongerObserved | PageWaitRelation::Different),
+            Self::Unverified => false,
+        }
     }
 }
 
@@ -369,12 +369,7 @@ impl MappedPageIdentity for MappedPageTarget {
             && valid_header(&self.header)
             && (self.kind == PageWaitTargetKind::Unclassified
                 || self.kind == classify_sql_server_page_header(&self.header))
-            && self.object.as_ref().is_none_or(|object| {
-                object.native.is_valid()
-                    && identifier(&object.schema)
-                    && identifier(&object.name)
-                    && object.index_name.as_deref().is_none_or(identifier)
-            })
+            && self.object.as_ref().is_none_or(names_a_table)
     }
     fn writer_target_key(&self) -> Result<String> {
         let Some(object) = &self.object else { return Err(culprit_model::locate_error!(invalid())) };
@@ -422,6 +417,13 @@ impl MappedPageIdentity for MappedPageTarget {
             object,
         ))
     }
+}
+
+fn names_a_table(object: &PageWaitObject) -> bool {
+    object.native.is_valid()
+        && identifier(&object.schema)
+        && identifier(&object.name)
+        && object.index_name.as_deref().is_none_or(identifier)
 }
 
 fn has_tempdb_primary_allocation_identity(target: &MappedPageTarget) -> bool {
@@ -487,6 +489,10 @@ pub struct PageWaitObservation<Request> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub index_operations: Option<PageIndexOperations>,
+    /// What the page belonged to at one moment. Only `target` was checked before and after a wait that went on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_once: Option<PageReadOnce>,
 }
 
 /// Borrowed native inputs for explanation and validation, without replacing the original coordinator context.
@@ -513,6 +519,7 @@ impl<Request> PageWaitObservation<Request> {
             resolution: self.resolution,
             target: self.target,
             index_operations: self.index_operations,
+            read_once: self.read_once,
         }
     }
 }
@@ -544,11 +551,12 @@ fn page_key(
 }
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
-    /// Without a statement in the original row, the page point must have none either. A point that only failed to
-    /// confirm its statement still names one in its request.
-    pub fn matches_statement(&self, original: Option<&NativeIdentity>) -> bool {
-        self.statement_identity.as_ref() == original
-            && (original.is_some() || self.request.statement_identity().is_none())
+    /// The page point shows the work of the original row, or what that has become since. A point that only failed to
+    /// confirm its statement still names one in its request, and proves nothing.
+    pub fn continues(&self, original: RequestWork<'_>) -> bool {
+        let confirmed = self.statement_identity.as_ref().map(RequestWork::Statement);
+        let now = confirmed.unwrap_or_else(|| self.request.work());
+        original.goes_on_as(now) && (confirmed.is_some() || self.request.statement_identity().is_none())
     }
 
     pub fn observed_wait(&self) -> PageWaitObservedWait<'_> {
@@ -638,6 +646,7 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
                     }
             })
             && self.index_operations.as_ref().is_none_or(|point| point.fits_observation(self, &bounds))
+            && self.fits_read_once(&bounds)
     }
 
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
@@ -684,7 +693,9 @@ impl<Request: PageWaitRequest> PageWaitSnapshot<Request> {
 }
 
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
+    culprit_model::Digest::json(value)
+        .map(culprit_model::Digest::into_string)
+        .map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 fn invalid() -> culprit_model::Error {

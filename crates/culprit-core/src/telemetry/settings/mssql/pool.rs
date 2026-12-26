@@ -3,8 +3,8 @@
 use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_model::error::Result;
 use culprit_mssql::resources::pool::settings::{MssqlPoolSettingsMembership, setting_fits_membership};
+use culprit_protocol::CollectionStop;
 use culprit_protocol::settings::SettingObservation;
-use culprit_protocol::{CollectionStop, SourcePartition};
 
 pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<Option<&MssqlPoolSettingsMembership>> {
     let SourceObservation::Snapshot {
@@ -15,10 +15,7 @@ pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<
     else {
         return Ok(None);
     };
-    if source.partition != SourcePartition::Target
-        || !membership.matches_target(&source.target)
-        || !membership.matches_snapshot(snapshot)
-    {
+    if !membership.fits_capture(source, snapshot) {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(Some(membership))

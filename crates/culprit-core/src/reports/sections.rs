@@ -3,7 +3,9 @@
 #[cfg(test)]
 export_bindings!(SectionSet, ReportSection,);
 
+use super::own::EngineReport;
 use crate::SnapshotDraft;
+use culprit_check_kit::own_reports::OwnReport;
 use culprit_check_kit::sections::DetailSection;
 use culprit_checks::views::sections as checks;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
@@ -25,8 +27,19 @@ pub struct SectionSet(Vec<ReportSection>);
 pub enum ReportSection {
     Generic(Box<GenericSection>),
     Jobs(Box<JobsSection<JobEntryRow>>),
-    Shared { header: Box<SectionHeader>, detail: SharedDetail },
-    Native { header: Box<SectionHeader>, detail: NativeDetail },
+    Shared {
+        header: Box<SectionHeader>,
+        detail: SharedDetail,
+    },
+    Native {
+        header: Box<SectionHeader>,
+        detail: NativeDetail,
+    },
+    /// A report that only its own engine has.
+    Engine {
+        header: Box<SectionHeader>,
+        detail: EngineReport,
+    },
 }
 
 impl ReportSection {
@@ -34,7 +47,7 @@ impl ReportSection {
         match self {
             Self::Generic(section) => &section.header,
             Self::Jobs(section) => &section.header,
-            Self::Shared { header, .. } | Self::Native { header, .. } => header,
+            Self::Shared { header, .. } | Self::Native { header, .. } | Self::Engine { header, .. } => header,
         }
     }
 
@@ -48,7 +61,8 @@ impl ReportSection {
             Self::Generic(_) => {
                 return id != culprit_check_kit::sections::JOBS_SECTION_ID
                     && !SharedDetail::declares(id)
-                    && !NativeDetail::declares(id);
+                    && !NativeDetail::declares(id)
+                    && !EngineReport::ids().any(|own| own == id);
             }
             Self::Jobs(section) => {
                 if !header.limitations.iter().all(culprit_model::LocalizedText::source_matches_text)
@@ -72,6 +86,9 @@ impl ReportSection {
             }
             Self::Shared { detail, .. } => detail.header(header.provenance.clone(), Some(header)),
             Self::Native { detail, .. } => detail.header(header.provenance.clone(), Some(header)),
+            Self::Engine { detail, .. } => {
+                detail.header(DetailSection::new(detail.id(), header.provenance.clone(), Some(header)))
+            }
         };
         reconstructed.is_ok_and(|expected| expected == *header)
     }
@@ -82,7 +99,15 @@ impl ReportSection {
             Self::Jobs(_) => culprit_check_kit::sections::JOBS_SECTION_ID,
             Self::Shared { detail, .. } => detail.id(),
             Self::Native { detail, .. } => detail.id(),
+            Self::Engine { detail, .. } => detail.id(),
         }
+    }
+}
+
+impl EngineReport {
+    pub fn bind(self, origin: SectionProvenance) -> Result<ReportSection> {
+        let header = self.header(DetailSection::new(self.id(), origin, None))?;
+        Ok(ReportSection::Engine { header: Box::new(header), detail: self })
     }
 }
 
@@ -133,6 +158,14 @@ impl SectionSet {
     pub fn jobs(&self) -> Option<&JobsSection<JobEntryRow>> {
         self.iter().find_map(|section| match section {
             ReportSection::Jobs(value) => Some(value.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// The reports that only the scan's own engine has, in the order of the report.
+    pub fn engine_reports(&self) -> impl Iterator<Item = &EngineReport> {
+        self.iter().filter_map(|section| match section {
+            ReportSection::Engine { detail, .. } => Some(detail),
             _ => None,
         })
     }
@@ -289,7 +322,6 @@ details! {
         request_memory => RequestMemory(Box<MemoryParticipantsReport>) via sql_server,
         session_memory => SessionMemory(Box<MemoryParticipantsReport>) via mysql,
         page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>) via sql_server,
-        task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>) via sql_server,
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>) via sql_server,
         compiler_admission => CompilerAdmission(Box<culprit_mssql_portable::reports::admission::CompilerAdmissionReport>) via sql_server,
         cdc => Cdc(Vec<culprit_mssql::operations::cdc::CdcReport>) via sql_server,

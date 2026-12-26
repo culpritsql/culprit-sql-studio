@@ -1,6 +1,8 @@
 //! Plain bounded archive presentation reuses the existing incident, workload and native comparison text owners.
+use culprit_checks::case::words;
 use culprit_core::{WarehouseWindowReport, WindowWorkload};
 use culprit_model::{error::Result, error_detail::DeliveryProblem, format, t};
+use culprit_protocol::derived_diagnosis::{RankedAnswers, RankedStatement};
 const TEXT_CHARS: usize = 2048;
 fn text(value: &str) -> String {
     format::escaped_preview(value, TEXT_CHARS).text
@@ -17,6 +19,7 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
         as_of = text(&report.request.as_of)
     )];
     paragraphs.extend(report.qualifications.iter().map(|reason| text(reason)));
+    paragraphs.extend(answers(&report.answers));
     if !report.incidents.incidents.is_empty() || !report.incidents.history.entries.is_empty() {
         paragraphs.push(super::incidents(&report.incidents));
     }
@@ -42,6 +45,8 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
             for verify in &finding.verify {
                 paragraphs.push(t!("window.cli.verify", verify = text(verify)));
             }
+            paragraphs.push(super::cases::case(row.engine(), &row.finding.case));
+            paragraphs.extend(row.finding.unlinked_note());
             paragraphs.push(t!("window.reader.historical_guidance"));
         }
         for row in &analysis.changes {
@@ -99,6 +104,25 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
     Ok(paragraphs.join("\n\n") + "\n")
 }
 
+/// The list comes ready from the archive's reader. Everything about each case follows further down.
+fn answers(listed: &RankedAnswers) -> Vec<String> {
+    let mut paragraphs = Vec::new();
+    if !listed.worst.is_empty() {
+        let (cases, shown) = (listed.cases, listed.worst.len());
+        let count = |n: f64| format::count(n);
+        paragraphs.push(t!("window.cli.answers", n = cases, count = count(cases.into()), shown = count(shown as f64)));
+    }
+    for (index, answer) in listed.worst.iter().enumerate() {
+        let rank = format::digits((index + 1).to_string());
+        paragraphs.push(t!("window.cli.answer", rank = rank, title = text(&answer.title)));
+        paragraphs.extend(answer.headline.as_deref().map(text));
+        if let Some(RankedStatement { kind, sql: Some(sql) }) = &answer.statement {
+            paragraphs.extend([words::answered(*kind).render(), statement(sql)]);
+        }
+    }
+    paragraphs
+}
+
 pub fn artifacts(report: &culprit_core::WarehouseArtifactReport) -> String {
     use culprit_model::plan::DefinitionPayload;
     use culprit_protocol::WarehouseArtifactText;
@@ -134,6 +158,50 @@ pub fn window_artifact_choices(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        UtcInstant,
+        derived_diagnosis::{AnsweredStatementKind as Kind, DerivedAttributionStatus},
+        finding::Confidence,
+        t,
+    };
+    use culprit_protocol::derived_diagnosis::{DerivedAnswerKind, RankedAnswer, RankedAnswers, RankedStatement};
+
+    /// Somebody who reads only this list must not take a statement that waited for the one that is responsible.
+    #[test]
+    fn a_statement_in_the_list_says_first_what_it_is_in_its_case() {
+        let at = UtcInstant::parse("2020-01-01T12:00:00Z").unwrap();
+        for (kind, role) in [
+            (Kind::Responsible, t!("view.case.statement.responsible")),
+            (Kind::Supported, t!("view.case.statement.supported")),
+            (Kind::Possible, t!("view.case.statement.possible")),
+            (Kind::Suffered, t!("view.case.statement.suffered")),
+            (Kind::Current, t!("view.case.statement.current")),
+            (Kind::Previous, t!("view.case.statement.previous")),
+        ] {
+            let listed = |sql: Option<&str>| {
+                let answer = RankedAnswer {
+                    kind: DerivedAnswerKind::Incident,
+                    case_id: "case".into(),
+                    analysis_id: "analysis".into(),
+                    title: "Requests wait for a lock".into(),
+                    headline: None,
+                    statement: Some(RankedStatement { kind, sql: sql.map(str::to_owned) }),
+                    status: DerivedAttributionStatus::CandidatesOnly,
+                    confidence: Confidence::Low,
+                    score: 40.0,
+                    action: None,
+                    is_open: true,
+                    seen_from: at.clone(),
+                    seen_until: at.clone(),
+                    readings: 1,
+                };
+                super::answers(&RankedAnswers { cases: 1, worst: vec![answer] })
+            };
+            assert_eq!(listed(Some("SELECT 1"))[2..], [role.clone(), "SELECT 1".into()], "{kind:?}");
+            assert_eq!(listed(None).len(), 2, "a role without a text says nothing here");
+        }
+    }
+
     #[test]
     fn sql_keeps_its_lines_and_a_name_its_quotes() {
         assert_eq!(

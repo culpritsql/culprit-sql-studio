@@ -1,8 +1,11 @@
-use culprit_model::{Error, ErrorCode, StateSourceCoverage};
+use culprit_model::{Error, ErrorCode, SourceFailure, StateSourceCoverage, error::DeclaredRight};
+use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 use super::{Activity, DeclaredRead, READS, Read, Use};
+
+pub(super) mod rights;
 
 pub const HISTORY_MINUTES: u32 = 15;
 pub const MAX_ROWS_PER_SOURCE: u32 = 128;
@@ -31,10 +34,12 @@ pub struct Recipe {
     pub id: &'static str,
     pub version: u32,
     pub budget: CollectionBudget,
+    /// What the login needs. A refusal names it.
+    pub rights: &'static [DeclaredRight],
 }
 
 impl Recipe {
-    pub fn reads(&self) -> impl ExactSizeIterator<Item = &'static Read> {
+    pub fn reads(&self) -> impl ExactSizeIterator<Item = &'static Read> + use<> {
         if matches!(self.kind, RecipeKind::Activity | RecipeKind::CurrentRequestWork) {
             return vec![&Activity::READ].into_iter();
         }
@@ -77,16 +82,18 @@ pub fn scan_health_reads() -> impl ExactSizeIterator<Item = &'static Read> {
 pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
     RECIPES.iter().map(|&kind| {
         let mut budget = CollectionBudget::default();
-        let (id, version) = match kind {
+        let (id, version, rights) = match kind {
             RecipeKind::Operational => {
                 let health_reads = READS.iter().filter(|read| health_order(read).is_some()).count();
                 budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE * health_reads as u32;
-                ("clickhouse.operational", 4)
+                ("clickhouse.operational", 4, rights::HEALTH)
             }
             RecipeKind::RecordedExecution => {
+                // With the default of a minute, no collector would find room for this between two polls.
+                budget.total_timeout_ms = 15_000;
                 budget.max_queries = IDENTITY_READS + 4;
                 budget.max_snapshot_rows = 1 + 2 * MAX_ROWS_PER_SOURCE + super::MAX_RETENTION_PARTS;
-                ("clickhouse.recorded-execution", 5)
+                ("clickhouse.recorded-execution", 5, rights::RECORDED_EXECUTION)
             }
             RecipeKind::Activity => {
                 // Within the limits of a poll that looks for incidents each minute.
@@ -94,24 +101,27 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 1;
                 budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE;
-                ("clickhouse.activity", 1)
+                ("clickhouse.activity", 1, rights::PROCESSES)
             }
             RecipeKind::CurrentRequestWork => {
+                // The same read as the poll, for one request.
+                budget.statement_timeout_ms = 1_000;
+                budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 1;
                 budget.max_snapshot_rows = 1;
-                ("clickhouse.current-request-work", 1)
+                ("clickhouse.current-request-work", 1, rights::PROCESSES)
             }
             RecipeKind::NodeHealth => {
                 budget.max_queries = IDENTITY_READS + 2;
                 budget.max_snapshot_rows = HISTORY_MINUTES + 4;
-                ("clickhouse.node-health", 2)
+                ("clickhouse.node-health", 2, rights::NODE_HEALTH)
             }
         };
-        Recipe { kind, id, version, budget }
+        Recipe { kind, id, version, budget, rights }
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Availability {
     Observed {
         records: u32,
@@ -119,27 +129,27 @@ pub enum Availability {
     },
     Skipped(CollectionStop),
     /// The transport has already confirmed that no native operation is still running.
-    Refused(ErrorCode),
+    Refused(SourceFailure),
 }
 
 impl Availability {
-    pub fn settled_failure(shutdown: SourceShutdown, error: &Error) -> Option<Self> {
+    pub fn settled_failure(shutdown: SourceShutdown, error: &Error, read: &Read) -> Option<Self> {
         (shutdown == SourceShutdown::Quiescent
             && error.detail.is_none()
             && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported))
-        .then_some(Self::Refused(error.code))
+        .then(|| Self::Refused(SourceFailure::of(error, &[rights::to_read(read.statements)])))
     }
 
-    pub fn coverage(self, read: &Read) -> StateSourceCoverage {
+    pub fn coverage(&self, read: &Read) -> StateSourceCoverage {
         let source = read.source.name.into();
         match self {
-            Self::Observed { records, complete } => StateSourceCoverage::observed(source, records, complete),
-            Self::Skipped(stop) => StateSourceCoverage::unavailable(source, stop.error().code, Some(stop)),
-            Self::Refused(code) => StateSourceCoverage::unavailable(source, code, None),
+            Self::Observed { records, complete } => StateSourceCoverage::observed(source, *records, *complete),
+            Self::Skipped(stop) => StateSourceCoverage::unavailable(source, stop.error().code, Some(*stop)),
+            Self::Refused(failure) => StateSourceCoverage::unavailable(source, failure.clone(), None),
         }
     }
 
-    pub fn is_complete(self) -> bool {
+    pub fn is_complete(&self) -> bool {
         matches!(self, Self::Observed { complete: true, .. })
     }
 }
@@ -157,5 +167,14 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
     others: &[],
     retained_plans: None,
+    query_history: None,
     optional: OptionalSources::NONE,
+    in_app: &[],
+};
+
+/// What a host registers for ClickHouse.
+pub const DECLARED_READS: DeclaredReads = DeclaredReads {
+    sources: super::SOURCES,
+    rights: |recipe| rights_among(recipes().map(|read| (read.id, read.rights)), recipe),
+    questions: crate::questions::QUESTIONS,
 };

@@ -5,13 +5,7 @@ use crate::common::waits;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
-use culprit_model::{
-    Roster,
-    error::ErrorDetail,
-    error_detail::DeliveryProblem,
-    identity::{DatabaseIdentity, SessionLifecycle},
-};
-use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_model::{Roster, error::ErrorDetail, error_detail::DeliveryProblem, identity::DatabaseIdentity};
 use culprit_protocol::{
     CollectionTarget, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetRequest,
     WarehouseFleetRowFacts,
@@ -95,26 +89,10 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
             _ => None,
         })
         .unwrap();
-    incident.caller = Some(DerivedCaller {
-        client: None,
-        evidence: incident.affected_queries[0].evidence[0].clone(),
-        session_context: Some(Box::new(ActivitySessionContext {
-            lifecycle: SessionLifecycle::Running,
-            login_age_ms: None,
-            last_request_end_age_ms: None,
-            client_library: None,
-            client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
-                default_database: Some("orders".into()),
-                request_schema: None,
-                thread_type: None,
-                thread_name: None,
-            }))),
-        })),
-    });
+    incident.engine = culprit_portable_roster::engine_ids::MYSQL;
     let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     narrow.admit_value(&source).unwrap();
-    // In isolation the typed caller still requires the excluded owner.
+    // On its own, the incident still requires the excluded engine that it names.
     let expected = narrow.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap_err();
     let error = culprit_model::Error::from(narrow.admit_value(&*incident).unwrap_err());
     assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());

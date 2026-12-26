@@ -1,0 +1,490 @@
+use super::{has_room_for, of_finding, of_recorded_work};
+use crate::{
+    blocking::made_up_engine::{self, ANYBODY},
+    case::{CaseExplanation, JudgedExplanation, Originals, Role, Status, words},
+    work_share::{WorkShareDiagnosis, room::make_room},
+};
+use culprit_check_kit::{
+    share_score,
+    test_support::{ScanFixture, findings, unworded_finding},
+};
+use culprit_model::{
+    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, WaitClass,
+    derived_diagnosis::DerivedClaimKind,
+    finding::{Confidence, Finding, FindingLockWait, Subject, SubjectKind},
+    i18n::Message,
+    plan::{DefinitionPayload, digest},
+    workload::{
+        RecordedTotals, RecordedWaits,
+        family::{RecordedWork, StatementFamily},
+        share::{RecordedShare, WorkMeasure},
+    },
+};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream, batch_id,
+    derived_diagnosis::{
+        DefinedQuery, DerivedCase, MAX_DERIVED_SQL_BYTES,
+        explanation::IncidentExplanation,
+        participants::{
+            DerivedHistoryMatch, DerivedPartProof, DerivedParticipantStatement as Statement, DerivedStatementIdentity,
+            DerivedStatementProof, DerivedStatementSupport, DerivedWhen,
+        },
+        responsibility::Responsibility,
+    },
+};
+
+const INSERT: &str = "INSERT INTO @parts SELECT part_id FROM app.part_tree";
+
+fn work(calls: f64, elapsed_ms: f64, waits: &[(WaitClass, f64)]) -> RecordedWork {
+    let waits = RecordedWaits { known_ms: waits.iter().copied().collect(), unassigned_ms: 0.0 };
+    let totals = RecordedTotals { waits: Some(waits), ..RecordedTotals::nothing() };
+    RecordedWork { calls, elapsed_ms: Some(elapsed_ms), cpu_ms: None, totals, ..RecordedWork::nothing() }
+}
+
+fn row(stream: TelemetryStream, native_key: NativeRecordIdentity, record_id: String) -> DiagnosticEvidenceRef {
+    let batch_id = batch_id("made-up", stream).unwrap();
+    DiagnosticEvidenceRef { stream, native_key, record_id, batch_id, ..made_up_engine::event_receipt() }
+}
+
+fn measured() -> DiagnosticEvidenceRef {
+    let key = NativeIdentity::new("41-7");
+    row(TelemetryStream::QueryRuntime, NativeRecordIdentity::Runtime(key), digest(b"runtime"))
+}
+
+fn definition(query: &str) -> DefinedQuery {
+    let id = digest(query.as_bytes());
+    DefinedQuery {
+        identity: NativeQueryIdentity { query_id: query.into(), qualifiers: Default::default() },
+        reference: row(TelemetryStream::QueryDefinitions, NativeRecordIdentity::QueryDefinition(id.clone()), id),
+        sql: DefinitionPayload::from_redacted_text(INSERT.into()),
+    }
+}
+
+fn counted(query: &str) -> DefinedQuery {
+    let key = NativeRecordIdentity::Operational { source: "statements".into(), key: query.into() };
+    DefinedQuery {
+        reference: row(TelemetryStream::OperationalSamples, key, digest(query.as_bytes())),
+        ..definition(query)
+    }
+}
+
+/// The hour of the first example: an insert with more than half of all run time, under two IDs.
+fn insert(change: impl FnOnce(&mut StatementFamily)) -> Finding {
+    let half = work(42_092.0, 1_368_334.5, &[]);
+    let scan = ScanFixture::healthy()
+        .query("41", INSERT, |_| {})
+        .query("42", INSERT, |_| {})
+        .recorded_family("0A", &[("41", half.clone()), ("42", half)], change)
+        .recorded_elsewhere(&work(500_000.0, 2_233_398.0, &[]));
+    share_of(scan)
+}
+
+fn share_of(scan: ScanFixture) -> Finding {
+    let mut found = findings(&scan.admit(), &WorkShareDiagnosis);
+    assert_eq!(found.len(), 1);
+    found.remove(0)
+}
+
+/// An update that had the most of these waits, and hardly any of the run time.
+fn held_up(class: WaitClass, waited_ms: f64, elapsed_ms: f64) -> Finding {
+    share_of(
+        ScanFixture::healthy()
+            .query("51", "UPDATE app.day_totals SET state = 1", |_| {})
+            .recorded_statement("0B", &[("51", work(7_684.0, elapsed_ms, &[(class, waited_ms)]))])
+            .recorded_elsewhere(&work(900_000.0, 9_000_000.0, &[(class, 1_132.0)])),
+    )
+}
+
+/// The hour that the check looked at.
+fn hour() -> DerivedWhen {
+    DerivedWhen::measured("2026-11-13T10:00:00Z", "2026-11-13T11:00:00Z").unwrap()
+}
+
+fn judged(finding: &Finding, text: Option<DefinedQuery>) -> DerivedCase {
+    of_finding(finding, &finding.facts, text, Some(measured()), &hour(), ANYBODY, &[]).unwrap()
+}
+
+fn only(case: &DerivedCase) -> (Vec<Role>, &Statement) {
+    assert!(case.is_valid(), "{case:#?}");
+    let [participant] = case.participants.entries.as_slice() else { panic!("{case:#?}") };
+    let [statement] = participant.statements.as_slice() else { panic!("{case:#?}") };
+    assert!(participant.actor.is_none(), "a measurement of many runs names no session");
+    (participant.all_roles().into_iter().collect(), statement)
+}
+
+fn said(messages: &[Message]) -> String {
+    messages.iter().map(Message::render).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn a_text_that_its_server_has_cut_is_shown_and_never_compared_with_another() {
+    let finding = insert(|_| {});
+    let whole = definition("41");
+    let case = judged(&finding, Some(DefinedQuery { sql: whole.sql.clone().with_cut(true), ..whole.clone() }));
+    assert!(only(&case).1.statement().sql.is_cut_by_source());
+    assert_eq!((case.first_sql().as_deref(), case.first_whole_sql()), (Some(&*format!("{INSERT}…")), None));
+    let case = judged(&finding, Some(whole));
+    assert_eq!((case.first_sql().as_deref(), case.first_whole_sql()), (Some(INSERT), Some(INSERT)));
+}
+
+#[test]
+fn a_statement_with_most_of_the_run_time_is_named_with_its_sql_its_queries_and_both_amounts() {
+    let plan = |query: &str, plan: &str| NativePlanIdentity {
+        plan_id: plan.into(),
+        query: NativeQueryIdentity { query_id: query.into(), qualifiers: Default::default() },
+        qualifiers: Default::default(),
+    };
+    let finding = insert(|family| {
+        family.members[0].plans = vec![plan("41", "7"), plan("41", "8")];
+        family.members[1].plans = vec![plan("42", "9")];
+    });
+    let case = judged(&finding, Some(definition("41")));
+    assert_eq!((case.status, case.confidence.level), (Status::StatementConfirmed, finding.confidence));
+    let (roles, known) = only(&case);
+    assert_eq!(roles, [Role::Contributor]);
+    let Statement::Responsible { statement } = known else { panic!("{known:?}") };
+    assert_eq!(statement.proof(), &DerivedStatementProof::MeasuredWork);
+    assert_eq!(statement.evidence(), [measured(), definition("41").reference]);
+    assert_eq!(case.first_whole_sql(), Some(INSERT));
+    let [share] = case.impact.shares.as_slice() else { panic!("{:?}", case.impact) };
+    assert_eq!((share.own, share.whole, share.calls), (2_736_669.0, 4_970_067.0, Some(84_184.0)));
+    let words = said(&words::impact(&case.impact));
+    for shown in ["55% of all recorded run time", "84K", "46 min of 1 h 23 min", "33 ms"] {
+        assert!(words.contains(shown), "{shown}: {words}");
+    }
+    let history = known.statement().history.as_ref().unwrap();
+    let words = said(&words::in_history(history));
+    for shown in ["2 queries", "41 and 42", "7, 8 and 9"] {
+        assert!(words.contains(shown), "{shown}: {words}");
+    }
+}
+
+#[test]
+fn equal_hashes_name_a_likely_statement_and_confirm_none() {
+    let finding = insert(|family| {
+        family.id = culprit_model::workload::family::StatementId::HashOnly { hash: "0A".into(), schema: None };
+        family.basis = culprit_model::workload::family::FamilyBasis::QueryHashOnly;
+        family.text_digest = None;
+    });
+    let case = judged(&finding, Some(definition("41")));
+    assert_eq!(case.status, Status::CandidatesOnly);
+    let (roles, known) = only(&case);
+    assert_eq!(roles, [Role::Contributor]);
+    let Statement::Supported { support, .. } = known else { panic!("{known:?}") };
+    assert!(matches!(&support[..], [reason] if reason.why == DerivedStatementSupport::MeasuredWork), "{support:?}");
+}
+
+#[test]
+fn a_statement_that_waited_for_locks_is_the_one_that_was_held_up() {
+    let case = judged(&held_up(WaitClass::Lock, 38_518.0, 46_000.0), Some(definition("51")));
+    assert_eq!(case.status, Status::Unestablished);
+    let (roles, known) = only(&case);
+    assert_eq!(roles, [Role::Affected]);
+    assert!(matches!(known, Statement::Suffered { .. }), "{known:?}");
+    let words = said(&words::impact(&case.impact));
+    for shown in ["97% of all recorded lock waits", "38.5 s of 39.", "7.7K"] {
+        assert!(words.contains(shown), "{shown}: {words}");
+    }
+}
+
+#[test]
+fn only_a_wait_for_something_that_others_had_makes_it_a_victim() {
+    use WaitClass::*;
+    let role = |class| {
+        let case = judged(&held_up(class, 38_518.0, 400_000.0), Some(definition("51")));
+        only(&case).0
+    };
+    for class in [Lock, Latch, Memory, Workers, Network] {
+        assert_eq!(role(class), [Role::Affected], "{class:?}");
+    }
+    for class in [Storage, Io, Log, LogGovernance, Parallelism, Compilation, Rpc, Rows] {
+        assert_eq!(role(class), [Role::Contributor], "{class:?}");
+    }
+}
+
+#[test]
+fn more_than_half_of_its_time_in_locks_makes_a_long_time_no_work_of_its_own() {
+    let role = |waited_ms: f64| {
+        let share = share_of(
+            ScanFixture::healthy()
+                .query("51", INSERT, |_| {})
+                .recorded_statement("0B", &[("51", work(9.0, 60_000.0, &[(WaitClass::Lock, waited_ms)]))])
+                // Others waited longer for locks, so its only main share is the one of the run time.
+                .recorded_elsewhere(&work(9.0, 40_000.0, &[(WaitClass::Lock, 90_000.0)])),
+        );
+        let recorded = share.facts.recorded_statement.as_ref().unwrap();
+        assert_eq!(recorded.shares.iter().map(|share| share.measure).collect::<Vec<_>>(), [WorkMeasure::Elapsed]);
+        only(&judged(&share, Some(definition("51")))).0
+    };
+    assert_eq!(role(30_000.0), [Role::Contributor]);
+    assert_eq!(role(30_001.0), [Role::Affected]);
+}
+
+#[test]
+fn a_statement_that_waited_for_others_still_did_the_work_that_it_is_named_for() {
+    for measure in WorkMeasure::WITHOUT_WAITS {
+        let mut finding = held_up(WaitClass::Lock, 38_518.0, 46_000.0);
+        finding.facts.recorded_statement.as_mut().unwrap().shares[0].measure = measure;
+        let role = if measure == WorkMeasure::Elapsed { Role::Affected } else { Role::Contributor };
+        assert_eq!(only(&judged(&finding, Some(definition("51")))).0, [role], "{measure:?}");
+    }
+}
+
+#[test]
+fn waits_that_nobody_recorded_make_nobody_a_victim() {
+    let mut finding = insert(|_| {});
+    let recorded = finding.facts.recorded_statement.as_mut().unwrap();
+    recorded.statement.members[0].periods[0].work.totals.waits = None;
+    recorded.shares.clear();
+    let case = judged(&finding, None);
+    assert_eq!(only(&case).0, [Role::Contributor], "a check that looked at its run time, with no main share");
+    let mut waited = held_up(WaitClass::Lock, 38_518.0, 46_000.0);
+    waited.facts.recorded_statement.as_mut().unwrap().shares.clear();
+    assert_eq!(only(&judged(&waited, None)).0, [Role::Affected]);
+}
+
+#[test]
+fn a_statement_has_56_kib_of_its_case_for_its_queries_and_hours() {
+    let has_room = |more: usize| {
+        let mut finding = insert(|_| {});
+        let family = &mut finding.facts.recorded_statement.as_mut().unwrap().statement;
+        family.members[0].object = Some(String::new());
+        let size = serde_json::to_vec(&*family).unwrap().len();
+        family.members[0].object = Some("x".repeat(56 * 1024 - size + more));
+        has_room_for(finding.facts.recorded_statement.as_ref().unwrap())
+    };
+    assert_eq!((has_room(0), has_room(1)), (true, false));
+}
+
+#[test]
+fn a_statement_with_many_plans_lists_fewer_of_them_and_keeps_its_text() {
+    let mut finding = insert(|family| {
+        for member in &mut family.members {
+            let plan = |at: usize| NativePlanIdentity {
+                plan_id: format!("{at}{}", "7".repeat(400)),
+                query: member.query.clone(),
+                qualifiers: Default::default(),
+            };
+            member.plans = (0..200).map(plan).collect();
+        }
+    });
+    let longest = "x".repeat(MAX_DERIVED_SQL_BYTES);
+    let text = || DefinedQuery { sql: DefinitionPayload::from_redacted_text(longest.clone()), ..definition("41") };
+    assert!(!judged(&finding, Some(text())).is_valid(), "there is no room for all of them");
+    let incident = incident_of(&finding);
+    make_room(&mut finding, &has_room_for);
+    let case = judged(&finding, Some(text()));
+    let (_, known) = only(&case);
+    let Some(DerivedHistoryMatch::Recorded { family, .. }) = &known.statement().history else { panic!("{known:?}") };
+    assert_eq!(family.members.iter().map(|member| member.plans.len()).collect::<Vec<_>>(), [50, 50]);
+    assert_eq!(case.first_whole_sql(), Some(longest.as_str()));
+    let missing = "300 plans of the listed IDs aren't named here.";
+    assert!(finding.summary.ends_with(missing), "{}", finding.summary);
+    assert_eq!(said(&incident.explanation.limitations), missing);
+    assert_eq!(incident.explanation.participants, judged(&finding, Some(definition("41"))).participants);
+}
+
+/// The lock-time check looks at the waits, whatever part of the time they are.
+#[test]
+fn a_finding_about_lock_waits_never_blames_the_statement_that_waited() {
+    let lock_wait = Some(FindingLockWait { ms: 5_000.0, versioning_candidate: false });
+    let mut finding = insert(|_| {});
+    finding.facts.lock_wait = lock_wait.clone();
+    assert_eq!(only(&judged(&finding, Some(definition("41")))).0, [Role::Affected]);
+    let mut alone = about(SubjectKind::Query, "41");
+    alone.facts.lock_wait = lock_wait;
+    assert_eq!(only(&judged(&alone, Some(counted("41")))).0, [Role::Affected]);
+}
+
+#[test]
+fn a_query_that_failed_or_had_to_wait_is_not_blamed_for_it() {
+    let mut finding = about(SubjectKind::Query, "41");
+    finding.facts.query_had_the_trouble = true;
+    let case = judged(&finding, Some(counted("41")));
+    assert_eq!(case.status, Status::Unestablished);
+    let (roles, known) = only(&case);
+    assert_eq!(roles, [Role::Affected]);
+    assert!(matches!(known, Statement::Suffered { .. }), "{known:?}");
+}
+
+fn about(kind: SubjectKind, name: &str) -> Finding {
+    Finding { subject: Subject { kind, name: name.into() }, ..unworded_finding() }
+}
+
+#[test]
+fn the_query_of_a_source_without_whole_statements_is_what_the_check_found() {
+    let finding = about(SubjectKind::Query, "41");
+    let case = judged(&finding, Some(counted("41")));
+    assert_eq!(case.status, Status::CandidatesOnly);
+    let (roles, known) = only(&case);
+    assert_eq!(roles, [Role::Contributor]);
+    let Statement::Supported { statement, support } = known else { panic!("{known:?}") };
+    let [reason] = &support[..] else { panic!("{support:?}") };
+    assert_eq!(reason.why, DerivedStatementSupport::FoundByCheck);
+    assert_eq!(reason.relations[0].when, hour(), "nothing else tells when it was");
+    assert!(matches!(statement.identity, Some(DerivedStatementIdentity::StatementCounters(_))));
+    let of_history = judged(&finding, Some(definition("41")));
+    let identity = &only(&of_history).1.statement().identity;
+    assert!(matches!(identity, Some(DerivedStatementIdentity::QueryHistory(_))));
+}
+
+#[test]
+fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed() {
+    for kind in [SubjectKind::Table, SubjectKind::Index, SubjectKind::Database, SubjectKind::Setting] {
+        let finding = Finding { confidence: Confidence::High, ..about(kind, "app.orders") };
+        let case =
+            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), ANYBODY, &[]).unwrap();
+        let (roles, known) = only(&case);
+        assert_eq!((case.status, roles), (Status::Unestablished, vec![Role::Affected]), "{kind:?}");
+        let Statement::Suffered { statement } = known else { panic!("{known:?}") };
+        assert_eq!(statement.sql, counted("41").sql);
+        assert_eq!(case.participants.entries[0].evidence, [counted("41").reference], "only the row that has its text");
+        let of_its_subject = Responsibility::ItsSubject;
+        let case =
+            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), of_its_subject, &[])
+                .unwrap();
+        assert!(case.confidence.reasons.is_empty(), "nobody asked who is responsible");
+    }
+}
+
+#[test]
+fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
+    let setting = |confidence, read: DiagnosticEvidenceRef| {
+        let finding = Finding { confidence, ..about(SubjectKind::Setting, "work_memory") };
+        of_finding(&finding, &finding.facts, None, Some(read), &hour(), ANYBODY, &[]).unwrap()
+    };
+    let own = || {
+        let key = NativeRecordIdentity::Setting {
+            source: "settings".into(),
+            namespace: "a".into(),
+            name: "work_memory".into(),
+        };
+        row(TelemetryStream::SettingObservations, key, digest(b"setting"))
+    };
+    let case = setting(Confidence::High, own());
+    assert_eq!(case.status, Status::PartConfirmed);
+    let [part] = case.participants.parts.as_slice() else { panic!("{case:?}") };
+    assert_eq!((part.name(), part.proof()), ("work_memory", &DerivedPartProof::FoundByCheck));
+    assert!(setting(Confidence::Medium, own()).participants.is_empty());
+    assert!(setting(Confidence::High, measured()).participants.is_empty());
+    let finding = Finding { confidence: Confidence::High, ..about(SubjectKind::Setting, "work_memory") };
+    let slowed = of_finding(&finding, &finding.facts, Some(counted("41")), Some(own()), &hour(), ANYBODY, &[]).unwrap();
+    assert_eq!(slowed.status, Status::PartConfirmed, "also if it says which statement had the trouble");
+    assert!(matches!(only(&slowed), (_, Statement::Suffered { .. })));
+}
+
+#[test]
+fn a_statement_without_its_text_is_still_named_by_its_hash_and_its_queries() {
+    let case = judged(&insert(|_| {}), None);
+    assert_eq!((case.status, case.first_whole_sql()), (Status::StatementConfirmed, None));
+    let (_, known) = only(&case);
+    assert!(!known.statement().sql.is_available());
+    assert!(matches!(&known.statement().history, Some(DerivedHistoryMatch::Recorded { family, .. })
+        if family.members.len() == 2 && family.id.label() == "0A"));
+    // Without any row that measured it, nothing can be shown as evidence.
+    let finding = insert(|_| {});
+    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None, &hour(), ANYBODY, &[]).unwrap();
+    assert!(unlinked.participants.is_empty() && unlinked.impact.shares.len() == 1);
+}
+
+#[test]
+fn equal_run_counts_are_told_as_a_guess() {
+    let half = work(42_092.0, 1_368_334.5, &[]);
+    let finding = share_of(
+        ScanFixture::healthy()
+            .query("41", INSERT, |_| {})
+            .query("42", INSERT, |_| {})
+            .recorded_statement("0A", &[("41", half.clone()), ("42", half)])
+            .equal_calls("41", 3, 42_092.0),
+    );
+    let case = judged(&finding, Some(definition("41")));
+    let [claim] = case.claims.as_slice() else { panic!("{:?}", case.claims) };
+    assert_eq!(claim.kind, DerivedClaimKind::Hypothesis);
+    assert!(claim.text.contains("query 41") && claim.text.contains("each of the 3 hours"), "{}", &*claim.text);
+}
+
+#[test]
+fn the_score_of_a_finding_keeps_to_the_scale_of_all_answers() {
+    let score = |score: f64| {
+        let mut finding = about(SubjectKind::Table, "app.orders");
+        finding.impact.score = score;
+        judged(&finding, None).impact.score
+    };
+    assert_eq!([score(-1.0), score(0.0), score(41.5), score(100.0), score(140.0)], [0.0, 0.0, 41.5, 100.0, 100.0]);
+    assert_eq!(score(f64::NAN), 0.0);
+}
+
+fn incident_of(finding: &Finding) -> JudgedExplanation {
+    let recorded = finding.facts.recorded_statement.as_deref().unwrap().clone();
+    let said = IncidentExplanation::default();
+    let mut incident = CaseExplanation::default();
+    incident
+        .add(of_recorded_work(said, recorded, Some(definition("41")), measured(), &hour(), ANYBODY, &[]).unwrap())
+        .unwrap();
+    incident.judge(ANYBODY)
+}
+
+#[test]
+fn an_incident_and_the_finding_of_its_hour_say_the_same_about_the_statement() {
+    let did_it = (insert(|_| {}), Role::Contributor, Status::StatementConfirmed);
+    let waited = (held_up(WaitClass::Lock, 38_518.0, 40_000.0), Role::Affected, Status::Unestablished);
+    for (finding, role, status) in [did_it, waited] {
+        let (case, incident) = (judged(&finding, Some(definition("41"))), incident_of(&finding));
+        assert_eq!(incident.explanation.participants, case.participants);
+        assert_eq!(only(&case).0, [role]);
+        assert_eq!((incident.verdict.status, case.status), (status, status));
+        let impact = incident.verdict.impact;
+        assert!(!impact.shares.is_empty());
+        assert_eq!(impact.shares, case.impact.shares);
+        let largest = impact.shares.iter().map(|share| share.ratio()).fold(0.0, f64::max);
+        assert_eq!(impact.score, share_score(largest));
+    }
+}
+
+/// The day's part of its work, which is what somebody asks for who wants to know what costs most here.
+#[test]
+fn an_answer_has_the_shares_of_the_hour_and_of_the_day() {
+    let mut finding = insert(|_| {});
+    let recorded = finding.facts.recorded_statement.as_mut().unwrap();
+    let day = RecordedShare {
+        own: 2_736_669.0,
+        whole: 4_970_067.0,
+        calls: Some(84_184.0),
+        periods: 7,
+        expected_periods: 24,
+        from: "2026-11-12T11:00:00Z".into(),
+        ..recorded.shares[0].clone()
+    };
+    recorded.over_day = vec![day.clone()];
+    let (case, incident) = (judged(&finding, Some(definition("41"))), incident_of(&finding));
+    for impact in [&case.impact, &incident.verdict.impact] {
+        assert_eq!((impact.shares.len(), &impact.over_day), (1, &vec![day.clone()]));
+        let said = said(&words::impact(impact));
+        assert!(said.contains("55% of all recorded run time") && said.contains("7 of the 24"), "{said}");
+    }
+    // In no single hour it had to do most of the work.
+    finding.facts.recorded_statement.as_mut().unwrap().shares.clear();
+    let impact = incident_of(&finding).verdict.impact;
+    assert_eq!((impact.shares.len(), impact.score), (0, share_score(day.ratio())));
+}
+
+#[test]
+fn an_incident_keeps_its_shares_until_another_hour_is_measured() {
+    let first = incident_of(&insert(|_| {}));
+    let after = |answer: JudgedExplanation| {
+        CaseExplanation::after(answer.explanation, answer.verdict.impact, Originals::SomeAreGone).unwrap()
+    };
+    let unread = after(first.clone()).judge(ANYBODY);
+    assert_eq!(unread.verdict.impact, first.verdict.impact);
+    let newer = incident_of(&held_up(WaitClass::Lock, 38_518.0, 40_000.0)).verdict.impact.shares;
+    let mut next = after(unread);
+    next.add(IncidentExplanation { shares: newer.clone(), ..IncidentExplanation::default() }).unwrap();
+    let impact = next.judge(ANYBODY).verdict.impact;
+    assert_ne!(newer, first.verdict.impact.shares);
+    assert_eq!(impact.shares, newer);
+    // An answer that had measured nothing says nothing about how bad it was.
+    let mut unmeasured = after(CaseExplanation::default().judge(ANYBODY));
+    let small: Vec<_> = newer.into_iter().map(|share| RecordedShare { own: share.whole / 100.0, ..share }).collect();
+    unmeasured.add(IncidentExplanation { shares: small, ..IncidentExplanation::default() }).unwrap();
+    assert_eq!(unmeasured.judge(ANYBODY).verdict.impact.score.round(), 10.0);
+}

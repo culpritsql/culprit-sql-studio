@@ -277,8 +277,12 @@ pub struct NativeQueryIdentity {
 
 impl NativeQueryIdentity {
     pub fn statement_counter_key(&self) -> crate::Result<String> {
+        self.digest().map(crate::Digest::into_string)
+    }
+
+    /// A short name for the same query in the same database.
+    pub fn digest(&self) -> crate::Result<crate::Digest> {
         crate::Digest::json(self)
-            .map(crate::Digest::into_string)
             .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))
     }
 
@@ -458,6 +462,14 @@ impl CaptureIdentity {
                     && Counter::parse(&revision.owner_epoch).is_ok_and(|value| value.get() > 0)
                     && Counter::parse(&revision.sequence).is_ok_and(|value| value.get() > 0)
             })
+    }
+
+    /// A shared copy that refers to a capture and the shared copy of the capture both follow this rule, so the one still
+    /// finds the other.
+    pub fn hide_secrets(&mut self) {
+        let Self { observation_id, revision } = self;
+        let outbox = revision.as_mut().map(|CaptureRevision { outbox_id, owner_epoch: _, sequence: _ }| outbox_id);
+        crate::hide_secrets(std::iter::once(observation_id).chain(outbox));
     }
 
     /// The collector's own order, which holds even when the server's clock goes back between two captures.

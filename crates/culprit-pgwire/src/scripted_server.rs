@@ -11,6 +11,7 @@ use tokio::{
 };
 
 const TEXT: u32 = 25;
+const TEXT_LIST: u32 = 1009;
 const CANCEL_REQUEST: u32 = 80_877_102;
 const TLS_REQUEST: u32 = 80_877_103;
 
@@ -19,6 +20,8 @@ const TLS_REQUEST: u32 = 80_877_103;
 pub enum Reply {
     /// One row with one text column.
     Row(&'static str, String),
+    /// Rows with these text columns.
+    Rows(Vec<&'static str>, Vec<Vec<String>>),
     Empty,
     /// An error with this SQLSTATE.
     Refuse(&'static str),
@@ -122,13 +125,15 @@ fn text(body: &[u8]) -> String {
     String::from_utf8_lossy(body.split(|byte| *byte == 0).next().unwrap_or_default()).into_owned()
 }
 
-fn columns(name: &str) -> Vec<u8> {
-    let mut body = vec![0, 1];
-    body.extend(name.as_bytes());
-    body.extend([0; 7]);
-    body.extend(TEXT.to_be_bytes());
-    body.extend([255; 6]);
-    body.extend([0; 2]);
+fn columns(names: &[&str]) -> Vec<u8> {
+    let mut body = (names.len() as u16).to_be_bytes().to_vec();
+    for name in names {
+        body.extend(name.as_bytes());
+        body.extend([0; 7]);
+        body.extend(TEXT.to_be_bytes());
+        body.extend([255; 6]);
+        body.extend([0; 2]);
+    }
     body
 }
 
@@ -205,8 +210,16 @@ impl Session {
                     self.send(b'1', &[]).await?;
                 }
                 b'D' => {
-                    self.send(b't', &[0, 0]).await?;
-                    self.send(b'T', &columns("value")).await?;
+                    // Culprit binds at most one parameter: a list of names.
+                    let parameters: &[u32] = if prepared.contains("$1") { &[TEXT_LIST] } else { &[] };
+                    let mut body = (parameters.len() as u16).to_be_bytes().to_vec();
+                    body.extend(parameters.iter().flat_map(|parameter| parameter.to_be_bytes()));
+                    self.send(b't', &body).await?;
+                    let columns = match (self.script)(&prepared) {
+                        Reply::Rows(names, _) => columns(&names),
+                        _ => columns(&["value"]),
+                    };
+                    self.send(b'T', &columns).await?;
                 }
                 b'B' => self.send(b'2', &[]).await?,
                 b'E' => self.answer(&prepared.clone(), false).await?,
@@ -222,13 +235,23 @@ impl Session {
     }
 
     async fn row(&mut self, name: &str, value: &str, described: bool) -> std::io::Result<()> {
+        self.rows(&[name], &[vec![value.into()]], described).await
+    }
+
+    async fn rows(&mut self, names: &[&str], rows: &[Vec<String>], described: bool) -> std::io::Result<()> {
         if described {
-            self.send(b'T', &columns(name)).await?;
+            self.send(b'T', &columns(names)).await?;
         }
-        let mut row = vec![0, 1];
-        row.extend((value.len() as u32).to_be_bytes());
-        row.extend(value.as_bytes());
-        self.send(b'D', &row).await
+        for values in rows {
+            assert_eq!(values.len(), names.len(), "{names:?}");
+            let mut row = (values.len() as u16).to_be_bytes().to_vec();
+            for value in values {
+                row.extend((value.len() as u32).to_be_bytes());
+                row.extend(value.as_bytes());
+            }
+            self.send(b'D', &row).await?;
+        }
+        Ok(())
     }
 
     async fn answer(&mut self, sql: &str, described: bool) -> std::io::Result<()> {
@@ -238,6 +261,10 @@ impl Session {
             Reply::Row(name, value) => {
                 self.row(name, &value, described).await?;
                 self.send(b'C', b"SELECT 1\0").await
+            }
+            Reply::Rows(names, rows) => {
+                self.rows(&names, &rows, described).await?;
+                self.send(b'C', format!("SELECT {}\0", rows.len()).as_bytes()).await
             }
             Reply::Empty => self.send(b'C', b"SELECT 0\0").await,
             Reply::Refuse(state) => self.error(state, "scripted refusal").await,

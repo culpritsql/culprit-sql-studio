@@ -162,7 +162,7 @@ pub fn decode_index_progress(
     let backend = cols.text("backend_start")?.to_owned();
     let request = cols.text("query_start")?.to_owned();
     let actor = ActivityKey {
-        session: NativeActivityIdentity { id: format!("{node}/{pid}"), generation: backend.clone() },
+        session: NativeActivityIdentity { id: crate::activity::session_id(node, &pid), generation: backend.clone() },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: request.clone() }),
         transaction: None,
     };

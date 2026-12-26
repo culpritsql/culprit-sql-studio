@@ -3,13 +3,13 @@
 use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, ExportedRecord,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticOriginalRow,
+    ExportedRecord, SourceReadFocus, SourceReadPrerequisite,
 };
 use culprit_model::Result;
 use culprit_mssql::source_read::current_work::CurrentWorkSelection;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::{DiagnosticEvidenceRef, own_followups::Nomination};
 
 fn selected_work<'a>(
     question: MssqlQuestion,
@@ -38,50 +38,39 @@ fn selected_work<'a>(
     Ok(selection.map(|selection| (request, selection)))
 }
 
-impl SourceReadFocus {
-    pub(in crate::telemetry::source_read) fn from_current_work(
+impl DiagnosticEpisode {
+    pub(super) fn current_work_proof(
+        &self,
         question: MssqlQuestion,
-        episode: &DiagnosticEpisode,
         source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<Self>> {
-        let Some((request, selection)) = selected_work(question, source, &row.record)? else {
-            return Ok(None);
-        };
-        if !episode.matches_current_request_work_focus(request) {
+        (reference, row): (&DiagnosticEvidenceRef, &ExportedRecord),
+    ) -> Result<Option<Nomination<MssqlPrerequisite>>> {
+        let Some((request, selection)) = selected_work(question, source, &row.record)? else { return Ok(None) };
+        if !self.matches_current_request_work_focus(request) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         reference.validate_export(source, row)?;
-        let focus = Self {
-            basis: Box::new(request.parent.clone()),
-            target: episode.scope.target.clone(),
-            question: SourceReadQuestion::Mssql(question),
-            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::from_selected_work(
-                reference, request, selection,
-            )),
-        };
-        Ok(Some(focus))
+        Ok(Some(Nomination {
+            basis: request.parent.clone(),
+            target: self.scope.target.clone(),
+            proof: MssqlPrerequisite::from_selected_work(reference, request, selection),
+        }))
     }
+}
 
-    pub(super) fn matches_current_work_input(
-        &self,
-        original_source: &CollectionDescription,
-        original_row: &ExportedRecord,
-        source: &CollectionDescription,
-        rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
-    ) -> bool {
-        let SourceReadQuestion::Mssql(question) = self.question else { return false };
-        let TelemetryRecord::Activity(original) = &original_row.record else { return false };
-        let [row] = rows else { return false };
-        let reference = row.reference;
-        if self.prerequisite.observation() != Some(reference) || !self.matches_original(original_source, original_row) {
-            return false;
-        }
-        let Ok(Some((request, selection))) = selected_work(question, source, row.record) else { return false };
-        request.matches_parent(original_source, original, &self.basis)
-            && reference.validate_canonical_record(source, row.record).is_ok()
-            && self.prerequisite
-                == SourceReadPrerequisite::Mssql(MssqlPrerequisite::from_selected_work(reference, request, selection))
+/// Whether this is the row of the request that the proof names. Another one with the same statement doesn't fit.
+pub(super) fn names_work(
+    proof: &MssqlPrerequisite,
+    source: &CollectionDescription,
+    row: &DiagnosticOriginalRow<'_>,
+) -> bool {
+    let Ok(Some((request, selection))) = selected_work(proof.question(), source, row.record) else { return false };
+    *proof == MssqlPrerequisite::from_selected_work(row.reference, request, selection)
+        && row.reference.validate_canonical_record(source, row.record).is_ok()
+}
+
+impl SourceReadFocus {
+    pub fn asked_about(&self, source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> bool {
+        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(proof) if names_work(proof, source, row))
     }
 }

@@ -49,6 +49,11 @@ impl Flavor {
             minimum,
         )
     }
+
+    /// An answer can then count its rows beside them, also those that a limit cuts off.
+    pub fn has_window_functions(self, version: &str) -> bool {
+        self.version_at_least(version, if self == Self::Mariadb { [10, 2, 0] } else { [8, 0, 0] })
+    }
 }
 
 pub fn has_mariadb_uid(version: &str) -> bool {

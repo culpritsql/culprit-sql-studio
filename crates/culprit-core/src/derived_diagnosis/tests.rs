@@ -1,17 +1,15 @@
 use super::{
-    ChangeEvent, CollectionDescription, DIAGNOSTICS_SOURCE, DerivedCaller, DerivedChange, DerivedDiagnosis,
-    DerivedIncident, DerivedIncidentQuery, DerivedQueryIdentity, ExportedRecord, IncidentHistoryEntry,
-    SourceObservation, TelemetryCollection, TelemetryRecord,
+    ChangeEvent, CollectionDescription, DIAGNOSTICS_SOURCE, DerivedChange, DerivedDiagnosis, DerivedIncident,
+    ExportedRecord, IncidentHistoryEntry, SourceObservation, TelemetryCollection, TelemetryRecord,
 };
 use culprit_model::{
-    ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
+    CaptureIdentity, CaptureRevision,
     derived_diagnosis::{
-        DerivedAttributionStatus, DerivedCatalogProvenance, DerivedCausalRole, DerivedCausalRoleKind,
-        DerivedCheckEvaluation, DerivedContextIssue, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole,
-        DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
+        DerivedAttributionStatus, DerivedCatalogProvenance, DerivedCheckEvaluation, DerivedContextIssue,
+        DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage,
+        DerivedOutputCoverageSet, DerivedOutputGap,
     },
-    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
-    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+    plan::digest,
     time::{SourceContinuity, TelemetryInterval},
 };
 use culprit_model::{
@@ -24,16 +22,18 @@ use culprit_mssql::catalog::settings::SettingsCatalog;
 use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE;
 use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::{
-        DERIVED_DIAGNOSIS_SOURCE, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFindingAssessment,
-        DerivedFindingEvaluations, DerivedFindingScope, DerivedInputReference,
+        DERIVED_DIAGNOSIS_SOURCE, DerivedCase, DerivedChangeEvaluation, DerivedDiagnosisDescription,
+        DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope, DerivedInputReference,
     },
 };
 
 mod incident_wording;
+mod locks;
+mod participants;
 
 fn capture(id: &str) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
@@ -45,13 +45,14 @@ fn capture(id: &str) -> DiagnosticCaptureRef {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(id.as_bytes()),
+        manifest_sha256: digest(id.as_bytes()).into(),
         source_scope_id: digest(b"controlled-scope"),
     }
 }
 fn reference(id: &str) -> DiagnosticEvidenceRef {
     let capture = capture(id);
     DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: capture.capture.clone(),
         manifest_sha256: capture.manifest_sha256,
         source_scope_id: capture.source_scope_id,
@@ -59,7 +60,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         native_key: NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: digest(b"revision") },
         batch_id: batch_id(id, TelemetryStream::OperationalSamples).unwrap(),
         record_id: digest(b"record"),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     }
@@ -87,6 +88,7 @@ pub(crate) fn description() -> DerivedDiagnosisDescription {
         finding_evaluations: Default::default(),
         change_evaluations: vec![],
         context_issues: vec![],
+        left_out: None,
         input_read_complete: true,
         counts: DerivedDiagnosisCounts::default(),
         output_coverage: DerivedOutputCoverageSet {
@@ -156,23 +158,21 @@ pub(crate) fn incident() -> DerivedIncident {
         next_step: culprit_model::message!("view.incident_history.next.incomplete").into(),
     };
     let messages =
-        DerivedIncidentMessages::for_entry(&entry, None, None, None, culprit_model::message!("view.synthesis.verify"));
+        DerivedIncidentMessages::for_entry(&entry, None, None, culprit_model::message!("view.synthesis.verify"));
+    let unknown = culprit_checks::case::Case::default().judge(culprit_checks::case::who::LOCK_HOLDER);
     DerivedIncident {
         analysis_id: description().analysis_id,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         database: Some(IncidentDatabaseSelector::from_route(&database()).unwrap()),
         display: display(),
         entry,
         original_interval: None,
         revision_reference: reference,
         victim_summary: messages.victim_summary.render(),
-        affected_queries: vec![],
-        culprit_queries: vec![],
-        candidate_queries: vec![],
-        attribution_status: DerivedAttributionStatus::Unestablished,
-        mechanism: None,
+        earlier: None,
+        case: DerivedCase::new(unknown.verdict, Vec::new(), unknown.participants),
         developer_action: messages.developer_action.render(),
         verification: messages.verification.render(),
-        caller: None,
         messages,
     }
 }
@@ -226,13 +226,13 @@ fn capture_membership_does_not_claim_row_authentication_and_exact_manifest_chang
         header.contains_capture_for(&row),
         "the input resolver, not header membership, authenticates row positions"
     );
-    row.manifest_sha256 = digest(b"tampered original");
+    row.manifest_sha256 = digest(b"tampered original").into();
     assert!(!header.contains_capture_for(&row));
     let mut header = header;
     header.inputs.push(header.inputs[0].clone());
     header.analysis_id = header.expected_analysis_id().unwrap();
     assert!(!header.is_valid());
-    header.inputs[1].capture.manifest_sha256 = digest(b"contradictory capture manifest");
+    header.inputs[1].capture.manifest_sha256 = digest(b"contradictory capture manifest").into();
     header.analysis_id = header.expected_analysis_id().unwrap();
     assert!(!header.is_valid(), "one original capture cannot claim two manifest bodies");
 }
@@ -303,13 +303,12 @@ fn decimal_predecessor_lifecycle_and_enrichment_survive_without_a_false_culprit(
     row.entry.previous_revision = Some(row.entry.revision);
     assert!(!row.is_valid());
     row = incident();
-    row.attribution_status = DerivedAttributionStatus::Established;
+    row.case.status = DerivedAttributionStatus::ActorOnly;
     assert!(!row.is_valid());
     row = incident();
     row.entry.lifecycle = DiagnosticLifecycle::Resolved;
     assert!(row.is_valid());
     assert_eq!(row.entry.analysis, DiagnosticAnalysisStatus::Partial);
-    assert!(row.culprit_queries.is_empty());
 }
 #[test]
 fn version_exact_inputs_and_approved_labels_choose_analysis_identity_without_becoming_native_identity() {
@@ -319,7 +318,7 @@ fn version_exact_inputs_and_approved_labels_choose_analysis_identity_without_bec
     changed.rules_version = "rules-2".into();
     assert_ne!(changed.expected_analysis_id().unwrap(), id);
     changed = header.clone();
-    changed.inputs[0].capture.manifest_sha256 = digest(b"new native original");
+    changed.inputs[0].capture.manifest_sha256 = digest(b"new native original").into();
     assert_ne!(changed.expected_analysis_id().unwrap(), id);
     changed = header.clone();
     changed.display.connection_alias = "Another alias".into();
@@ -469,14 +468,6 @@ fn unevaluated_zero_changes_and_capture_wide_finding_basis_remain_explicit() {
     assert!(change.fits_description(&description()));
     change.inputs = vec![original.clone(), original];
     assert!(!change.is_valid());
-    let query = DerivedIncidentQuery {
-        causal_role: None,
-        identity: None,
-        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        caller: None,
-        evidence: vec![],
-    };
-    assert!(!query.is_valid(), "actual query/cause evidence never becomes a capture-wide placeholder");
 }
 
 #[test]
@@ -539,101 +530,6 @@ fn missing_context_selection_changes_analysis_identity_without_turning_a_retry_i
     gap.finding_evaluations.assessment_count = 1;
     gap.finding_evaluations.omitted_assessments = 1;
     assert_eq!(gap.expected_analysis_id().unwrap(), gap.analysis_id, "rendered evaluation is rules-and-input output");
-}
-
-#[test]
-fn saved_incident_queries_reject_conflicting_receipts_even_when_each_is_valid_alone() {
-    let first = reference("original");
-    let mut query = DerivedIncidentQuery {
-        causal_role: None,
-        identity: None,
-        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        caller: None,
-        evidence: vec![first.clone(), reference("later")],
-    };
-    assert!(query.is_valid(), "a record may recur across distinct captures");
-
-    let mut changed_body = first.clone();
-    changed_body.payload_sha256 = digest(b"changed payload");
-    let mut moved_row = first.clone();
-    moved_row.row_ordinal = 1;
-    let mut conflicting_capture = moved_row.clone();
-    conflicting_capture.record_id = digest(b"another record");
-    conflicting_capture.manifest_sha256 = digest(b"another manifest");
-    for reference in [changed_body, moved_row, conflicting_capture] {
-        assert!(reference.is_valid());
-        query.evidence[1] = reference;
-        assert!(!query.is_valid(), "a single native claim cannot have two histories");
-    }
-}
-
-#[test]
-fn retained_candidate_queries_require_the_same_attribution_as_the_projection() {
-    let mut row = incident();
-    assert!(row.is_valid());
-    row.candidate_queries.push(DerivedIncidentQuery {
-        causal_role: None,
-        identity: None,
-        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        caller: None,
-        evidence: vec![reference("original")],
-    });
-    row.attribution_status = DerivedAttributionStatus::CandidatesOnly;
-    assert!(row.is_valid());
-    row.attribution_status = DerivedAttributionStatus::Unestablished;
-    assert!(!row.is_valid(), "a saved status must not hide a retained candidate");
-}
-
-#[test]
-fn established_actor_roles_require_their_typed_native_identity_and_never_promote_observed_sql() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let owner = ActivityWaitOwner::Session { id: "43".into(), generation: Some("native-owner-generation".into()) };
-    let culprit = DerivedIncidentQuery {
-        causal_role: Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner)),
-        identity: Some(DerivedQueryIdentity::NativeWaitOwner(owner)),
-        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        caller: None,
-        evidence: vec![reference("original")],
-    };
-    assert!(culprit.is_valid());
-    let mut row = incident();
-    row.attribution_status = DerivedAttributionStatus::Established;
-    row.culprit_queries = vec![culprit.clone()];
-    assert!(row.is_valid());
-    let encoded = serde_json::to_value(&row).unwrap();
-    assert_eq!(encoded["culprit_queries"][0]["causal_role"]["kind"], "native-blocking-owner");
-    let decoded: DerivedIncident = serde_json::from_value(encoded).unwrap();
-    assert_eq!(decoded, row);
-    row.culprit_queries[0].sql = culprit_model::plan::DefinitionPayload::sql_with_grammar(
-        "SELECT 'observed-current-only'",
-        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
-    );
-    assert!(!row.is_valid(), "a native blocking actor does not prove the statement that acquired the lock");
-    row.culprit_queries = vec![culprit.clone()];
-    row.affected_queries = vec![culprit];
-    assert!(!row.is_valid(), "the typed culprit role cannot be copied into the affected-query list");
-}
-#[test]
-fn unknown_owner_and_missing_role_shape_never_authenticate_an_established_query_cause() {
-    let mut query = DerivedIncidentQuery {
-        causal_role: Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner)),
-        identity: Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
-            id: "43".into(),
-            generation: None,
-        })),
-        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        caller: None,
-        evidence: vec![reference("original")],
-    };
-    assert!(!query.is_valid());
-    query.causal_role = None;
-    assert!(query.is_valid(), "unqualified actor identity remains unknown context without a causal role");
-    let mut old_shape = serde_json::to_value(query).unwrap();
-    old_shape.as_object_mut().unwrap().remove("causal_role");
-    assert!(
-        serde_json::from_value::<DerivedIncidentQuery>(old_shape).is_err(),
-        "the new required-nullable field has no older-shape decoder"
-    );
 }
 
 fn settings_description() -> DerivedDiagnosisDescription {
@@ -939,48 +835,6 @@ fn zero_job_events_keep_the_single_original_assessment_and_cannot_impersonate_a_
 }
 
 #[test]
-fn shared_worker_query_retains_member_and_native_database_label_without_target_or_sql_causal_authority() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let actor = ActivityKey {
-        session: NativeActivityIdentity { id: "42".into(), generation: "native-login".into() },
-        request: Some(NativeActivityIdentity { id: "0".into(), generation: "native-request".into() }),
-        transaction: None,
-    };
-    let member = SharedResourceIdentity {
-        engine: culprit_portable_roster::engine_ids::MSSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("native-server"),
-        native: NativeIdentity::new("native-instance"),
-    };
-    let mut query = DerivedIncidentQuery {
-        causal_role: Some(DerivedCausalRole::new(DerivedCausalRoleKind::AssignedWorkerContributor)),
-        identity: Some(DerivedQueryIdentity::SharedActivity {
-            member_id: member.telemetry_id().unwrap(),
-            member_kind: member.kind,
-            actor,
-            statement: None,
-            database: Some("foreign <db>".into()),
-        }),
-        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        caller: None,
-        evidence: vec![reference("original")],
-    };
-    assert!(query.is_valid());
-    let copy: DerivedIncidentQuery = serde_json::from_slice(&serde_json::to_vec(&query).unwrap()).unwrap();
-    assert_eq!(copy, query);
-    assert!(copy.identity.as_ref().unwrap().shared_scope_label().unwrap().contains("foreign <db>"));
-    query.sql = culprit_model::plan::DefinitionPayload::sql_with_grammar(
-        "SELECT 1",
-        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
-    );
-    assert!(!query.is_valid(), "resource assignment never proves acquiring SQL");
-    query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-    let Some(DerivedQueryIdentity::SharedActivity { member_id, .. }) = &mut query.identity else { panic!() };
-    member_id.clear();
-    assert!(!query.is_valid(), "a database label cannot replace missing shared member identity");
-}
-
-#[test]
 fn settings_assessment_is_explicit_and_cannot_impersonate_a_query_population_or_unbound_input() {
     let mut header = description();
     header.inputs[0].role = DerivedInputRole::Catalog;
@@ -1039,22 +893,6 @@ fn statement_counter_assessment_binds_observation_input_without_claiming_query_h
     header.finding_evaluations.assessments[0].input = 1;
     header.analysis_id = header.expected_analysis_id().unwrap();
     assert!(!header.is_valid(), "an assessment cannot outlive or invent its original capture input");
-}
-
-#[test]
-fn original_activity_receipt_accepts_db_reported_client_metadata() {
-    let client = ActivityClient { application: Some("reported application".into()), user: None, host: None };
-    let actor = ActivityKey {
-        session: NativeActivityIdentity { id: "55".into(), generation: "login-1".into() },
-        request: Some(NativeActivityIdentity { id: "0".into(), generation: "req-1".into() }),
-        transaction: None,
-    };
-    let mut reference = reference("original");
-    reference.stream = TelemetryStream::ActivityObservations;
-    reference.batch_id = batch_id("original", TelemetryStream::ActivityObservations).unwrap();
-    reference.native_key = NativeRecordIdentity::Activity(actor);
-    let caller = DerivedCaller { client: Some(client), session_context: None, evidence: reference };
-    assert!(caller.is_valid());
 }
 
 #[test]

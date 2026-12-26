@@ -3,7 +3,7 @@ use crate::{
     durable_fs,
     failure::{io_failure, io_failure_at, journal_failure},
 };
-use culprit_model::{Error, Result, locate_error};
+use culprit_model::{Error, Result, i18n::Message, locate_error, message};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
@@ -38,12 +38,27 @@ impl WalJournalConfig {
     }
 }
 
+const MOVE_PAGE: &str = "https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md";
+
+/// What somebody does about a state file of another version. The collector itself leaves it as it is, because it can hold
+/// captures that nobody has delivered yet.
+pub fn other_version(path: &Path, found: i64, needed: i64) -> Message {
+    let (file, found, needed) = (path.display().to_string(), found.to_string(), needed.to_string());
+    message!("collector.state.other_version", file = file, found = found, needed = needed, page = MOVE_PAGE)
+}
+
 pub fn open_writer(path: &Path, storage: fn() -> Error) -> Result<Connection> {
-    Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = Connection::open_with_flags(path, flags);
+    #[cfg(any(test, feature = "test-support"))]
+    let connection = connection.and_then(|mut connection| {
+        let hook = || {
+            culprit_admission::disk::written();
+            false
+        };
+        connection.commit_hook(Some(hook)).map(|()| connection)
+    });
+    connection.map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 pub fn check_connection(
@@ -209,6 +224,22 @@ pub mod tests {
         conn.execute_batch("CREATE TABLE t(v BLOB); INSERT INTO t VALUES(zeroblob(12000));").unwrap();
         let err = configure_wal(&conn, WalJournalConfig::bounded(1, 1_048_576), storage, integrity).unwrap_err();
         assert_eq!(err.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_file_of_another_version_says_what_to_do_and_the_page_has_the_steps() {
+        let message = super::other_version(Path::new("/state/outbox/journal.sqlite3"), 1045, 1046).render();
+        assert_eq!(
+            message,
+            "Another version of Culprit wrote /state/outbox/journal.sqlite3 (format 1045, this version needs 1046). \
+             Culprit has not changed it. It can hold captures that are not in the warehouse yet, so don't delete it. \
+             Start the version that wrote it and let it deliver everything. Then start this version with an empty \
+             state directory and a new recovery prefix. The steps are under \"Move a collector\" in \
+             https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md."
+        );
+        assert!(include_str!("../../../docs/collector.md").contains("\n### Move a collector to "));
+        assert!(super::MOVE_PAGE.ends_with("/docs/collector.md"));
     }
 
     pub fn abandon_if_requested() {

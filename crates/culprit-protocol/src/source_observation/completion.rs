@@ -77,7 +77,7 @@ where
                     || execution.partition != *partition
                     || !same_time(&snapshot.observed_from, &execution.observed_from)
                     || !same_time(&snapshot.observed_until, &execution.observed_until)
-                    || !D::accepts_local_catalog(snapshot.dataset, &execution)
+                    || !D::accepts_local_read(snapshot.dataset, &execution)
                 {
                     return Err(invalid_page());
                 }
@@ -88,7 +88,8 @@ where
                 None,
                 Some(SnapshotCompletionHeader::Acquisition { execution, settings_context }),
             ) => {
-                if !execution.completes_read(initial) {
+                // The description of a read without a role was only accepted if its server has none.
+                if !execution.ends_read(initial) {
                     return Ok(None);
                 }
                 if initial_settings != &settings_context {

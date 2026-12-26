@@ -4,14 +4,9 @@ use culprit_core::{
     collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
 };
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
-use culprit_model::{
-    coverage::{SourceOutcome, SourceState},
-    derived_diagnosis::CollectedQueryPopulation,
-    format, t,
-};
+use culprit_model::{derived_diagnosis::CollectedQueryPopulation, format, t};
 use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
-const OBSERVATION_DETAIL_CHARS: usize = 1024;
 #[cfg(test)]
 mod compilation_tests;
 mod completed_spills;
@@ -19,11 +14,9 @@ mod completed_spills;
 mod maintenance_tests;
 #[cfg(test)]
 mod participants_tests;
-mod task_space;
 #[cfg(test)]
 mod task_space_tests;
 pub use completed_spills::completed_spills;
-pub use task_space::task_space;
 mod page_server_reads;
 mod query_wait_fragments;
 mod runtime_fragments;
@@ -88,24 +81,15 @@ mod maintenance_blocking;
 pub use maintenance_blocking::maintenance_blocking;
 mod page_waits;
 mod page_writers;
-mod request_labels;
 use crate::presentation::statement;
+use culprit_check_kit::presentation::request_labels;
+use culprit_check_kit::presentation::work_summary::{
+    OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, append_native_sources, native_work_summary, render_summary,
+};
 pub use page_waits::page_waits;
 pub use page_writers::page_wait_writers;
 mod page_task_holders;
 pub use page_task_holders::page_task_holders;
-
-struct Summary<'a, Text> {
-    title: &'a str,
-    summary: &'a str,
-    source: SourceQualification<'a>,
-    limitations: &'a [Text],
-}
-
-enum SourceQualification<'a> {
-    Single { state: Option<SourceState>, reason: Option<&'a str> },
-    Multiple(&'a [SourceOutcome]),
-}
 
 pub fn queries(analysis: &CollectedQueryAnalysis) -> String {
     let mut text = t!(
@@ -534,30 +518,6 @@ fn native_metrics(metrics: &[culprit_model::Metric]) -> impl Iterator<Item = Str
     })
 }
 
-fn native_work_summary<'a>(
-    summary: Summary<'a, impl AsRef<str>>,
-    entries: impl Iterator<Item = (&'a str, Vec<String>)>,
-) -> String {
-    render_summary(summary, |text| append_native_work_entries(text, entries))
-}
-
-fn append_native_work_entries<'a>(text: &mut String, entries: impl Iterator<Item = (&'a str, Vec<String>)>) {
-    // Bound observations and each field independently; an earlier timing field must not hide later memory,
-    // statement-binding or verification evidence in the same structured observation.
-    let details = entries.map(|(title, fields)| {
-        let fields = fields
-            .iter()
-            .map(|field| crate::presentation::text::brief_detail(field, OBSERVATION_DETAIL_CHARS))
-            .collect::<Vec<_>>();
-        t!(
-            "evidence.cli.observation_entry",
-            title = crate::presentation::text::brief_detail(title, OBSERVATION_DETAIL_CHARS),
-            explanation = fields.join("\n")
-        )
-    });
-    crate::presentation::text::append_brief_items(text, details)
-}
-
 pub fn cached_plans(report: &CachedPlanReport) -> String {
     let titles = report
         .entries
@@ -730,21 +690,6 @@ fn render_explanations<'a>(
     })
 }
 
-fn render_summary(report: Summary<'_, impl AsRef<str>>, append_entries: impl FnOnce(&mut String)) -> String {
-    let mut text = format!("{}\n{}", report.title, report.summary);
-    match report.source {
-        SourceQualification::Single { state, reason } => append_single_source(&mut text, state, reason),
-        SourceQualification::Multiple(sources) => append_native_sources(&mut text, sources),
-    }
-    append_entries(&mut text);
-    // Pure views put their general observation qualification first; words never drive a decision here.
-    if let Some(limitation) = report.limitations.first() {
-        text.push('\n');
-        text.push_str(limitation.as_ref());
-    }
-    text
-}
-
 pub fn runtime_distributions(report: &RuntimeDistributionReport) -> String {
     render(
         Summary {
@@ -757,42 +702,9 @@ pub fn runtime_distributions(report: &RuntimeDistributionReport) -> String {
     )
 }
 
-fn append_single_source(text: &mut String, state: Option<SourceState>, reason: Option<&str>) {
-    let qualification = match state {
-        Some(SourceState::Collected | SourceState::Empty) => None,
-        Some(SourceState::Partial) => Some(t!("evidence.cli.source_partial")),
-        Some(SourceState::Unavailable | SourceState::NotApplicable) => Some(t!("evidence.cli.source_unavailable")),
-        None => Some(t!("evidence.cli.source_unknown")),
-    };
-    for line in qualification.iter().map(String::as_str).chain(reason) {
-        text.push('\n');
-        text.push_str(line);
-    }
-}
-
-fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
-    if sources.is_empty() {
-        append_single_source(text, None, None);
-    }
-    for source in sources {
-        let message = match source.state {
-            SourceState::Collected => culprit_model::key!("evidence.cli.native_source.collected"),
-            SourceState::Empty => culprit_model::key!("evidence.cli.native_source.empty"),
-            SourceState::Partial => culprit_model::key!("evidence.cli.native_source.partial"),
-            SourceState::Unavailable => culprit_model::key!("evidence.cli.native_source.unavailable"),
-            SourceState::NotApplicable => culprit_model::key!("evidence.cli.native_source.not_applicable"),
-        };
-        text.push('\n');
-        text.push_str(&culprit_model::i18n::t(message, &[("source", source.source.as_str().into())]));
-        if let Some(reason) = &source.reason {
-            text.push('\n');
-            text.push_str(reason.text());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use culprit_check_kit::own_reports::OwnReport;
     use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
     use crate::reports::mssql::CompilationReport;
@@ -1298,7 +1210,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let text = task_space(&report);
+        let text = culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(report.clone())).text();
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.source_reason.as_deref().unwrap()));
         assert!(text.contains(report.limitations[0].as_str()));
@@ -1493,6 +1405,7 @@ pub use indexed_views::indexed_views;
 mod provider_acquisition;
 pub use provider_acquisition::{provider_acquisition, provider_acquisition_brief};
 
+mod cases;
 mod incidents;
 pub use incidents::incidents;
 #[cfg(test)]

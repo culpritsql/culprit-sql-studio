@@ -1,4 +1,6 @@
 use super::*;
+use culprit_check_kit::incident_limit::Extent;
+use culprit_model::own_facts::ShareOwn;
 
 fn failed_insert() -> ClickHouseFailure {
     serde_json::from_str(
@@ -55,6 +57,7 @@ fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
         let mut point =
             ClickHouseObservation::Failure(ClickHouseFailure { exception_name: error.into(), ..original.clone() });
         assert_eq!(point.incident(), expected, "{error}");
+        assert!(!expected.is_some_and(ClickHouseIncident::is_the_work_of_the_query), "{error}: it only met this");
         point.redact_for_sharing(&mut Default::default()).unwrap();
         assert_eq!(point.incident(), expected, "{error}");
         let ClickHouseObservation::Failure(row) = point else { unreachable!() };
@@ -75,6 +78,8 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
         queue_size: 10,
         oldest_seconds: 0,
         absolute_delay: 0,
+        read_seconds: 0,
+        readonly_start_seconds: None,
     };
     let classify = |row: &ClickHouseReplica| ClickHouseObservation::Replica(row.clone()).incident();
     assert_eq!(classify(&replica), None);
@@ -86,6 +91,35 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
     assert_eq!(classify(&replica), Some(ClickHouseIncident::ReplicaReadOnly));
     replica.is_session_expired = 1;
     assert_eq!(classify(&replica), Some(ClickHouseIncident::ReplicaSessionExpired));
+}
+
+/// After a restart of Keeper each replica is read-only for a moment.
+#[test]
+fn a_replica_that_takes_no_writes_opens_an_incident_after_five_minutes() {
+    let opens = |lasts: Option<u64>, is_session_expired, (queue_size, absolute_delay)| {
+        let point = ClickHouseObservation::Replica(ClickHouseReplica {
+            node: "n".into(),
+            database: "d".into(),
+            table: "events".into(),
+            replica_name: "r".into(),
+            is_readonly: 1,
+            is_session_expired,
+            queue_size,
+            oldest_seconds: 0,
+            absolute_delay,
+            read_seconds: 10_000,
+            readonly_start_seconds: lasts.map(|lasts| 10_000 - lasts),
+        });
+        point.incident().unwrap().incident_limit().is_reached_by(&point.incident_extent())
+    };
+    for is_session_expired in [0, 1] {
+        assert!(!opens(Some(299), is_session_expired, (4, 900)));
+        assert!(opens(Some(300), is_session_expired, (0, 0)));
+        // An older server doesn't say for how long.
+        assert!(!opens(None, is_session_expired, (0, 900)));
+        assert!(!opens(None, is_session_expired, (4, 299)));
+        assert!(opens(None, is_session_expired, (4, 300)));
+    }
 }
 
 #[test]
@@ -182,6 +216,11 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
         };
         let point = ClickHouseObservation::ExecutionPressure(row.clone());
         assert_eq!(point.incident(), Some(incident));
+        assert_eq!(
+            incident.is_the_work_of_the_query(),
+            value == 64 << 20,
+            "{event:?}: what it wrote, or how it waited"
+        );
         assert!(incident.has_execution_lookup());
         let lookup = point.execution_lookup(&target).unwrap();
         assert_eq!(lookup.request, request);
@@ -244,7 +283,7 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
     assert!(view.is_valid());
     assert!(examples.examples[0].is_valid());
     for _ in 0..2 {
-        examples.redact_examples();
+        examples.share(culprit_clickhouse_portable::PROFILE.grammar());
         let example = &examples.examples[0];
         assert!(example.is_valid());
         assert_eq!(example.focus.database, "private.events_db");
@@ -387,5 +426,43 @@ fn decoded_clickhouse_tables_keep_one_component_and_refuse_invalid_names_before_
         assert_eq!(point.incident(), None);
         assert!(point.redact_for_sharing(&mut Default::default()).is_err());
         assert!(scope(name).redact_snapshot_observation(&mut Default::default()).is_err());
+    }
+}
+
+/// Whether so many rows of the same trouble in one read are worth an incident.
+fn worth_an_incident(row: &ClickHouseObservation, times: usize) -> bool {
+    let all = std::iter::repeat_n(row.incident_extent(), times).reduce(Extent::and).unwrap();
+    row.incident().expect("it is a trouble").incident_limit().is_reached_by(&all)
+}
+
+#[test]
+fn a_failed_query_counts_by_how_often_its_kind_ran() {
+    let failed = |exception_name: &str, family_runs| {
+        let exception_name = exception_name.into();
+        ClickHouseObservation::Failure(ClickHouseFailure { exception_name, family_runs, ..failed_insert() })
+    };
+    for (runs, times, expected) in
+        [(Some(4), 4, false), (Some(5), 5, true), (Some(500), 5, true), (Some(501), 5, false), (None, 500, false)]
+    {
+        assert_eq!(worth_an_incident(&failed("TOO_MANY_PARTS", runs), times), expected, "{times} of {runs:?}");
+    }
+    assert!(worth_an_incident(&failed("NOT_ENOUGH_SPACE", Some(9_000)), 1), "a full disk counts once");
+}
+
+#[test]
+fn a_mutation_that_the_server_tries_again_counts_only_if_it_still_fails_later() {
+    for (failed_after, expected) in [(299, false), (300, true)] {
+        let created_seconds = 1_799_880_000;
+        let row = ClickHouseObservation::Mutation(ClickHouseMutation {
+            node: "node".into(),
+            database: "demo".into(),
+            table: "events".into(),
+            mutation_id: "mutation_7.txt".into(),
+            created_seconds,
+            parts_to_do: 1,
+            latest_failed_part: "all_1_1_0".into(),
+            last_failure_seconds: created_seconds + failed_after,
+        });
+        assert_eq!(worth_an_incident(&row, 1), expected, "{failed_after} s");
     }
 }

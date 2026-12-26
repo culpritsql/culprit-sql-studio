@@ -1,8 +1,8 @@
 use super::{CollectionDescription, galera_context, galera_point_fits_source};
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ProviderIncident,
-    TelemetryRecord,
+    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, EngineIncident, ExportedRecord,
+    ProviderIncident, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::Counter;
@@ -264,7 +264,7 @@ fn incident_verdict_requires_an_enabled_member_in_a_non_primary_component() {
     assert_eq!(
         DiagnosticOriginalCondition::from_record(&header, &record(p.clone())),
         Some(DiagnosticOriginalCondition::Provider {
-            incident: ProviderIncident::Mysql(MysqlDiagnosticIncident::GaleraNonPrimary)
+            incident: ProviderIncident::Engine(EngineIncident::Mysql(MysqlDiagnosticIncident::GaleraNonPrimary))
         })
     );
     let SourceObservation::Snapshot {

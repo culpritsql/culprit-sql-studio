@@ -130,6 +130,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
                 scope: MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: 1,
+                counted: Default::default(),
                 observations: 1,
                 coverage: StateSourceCoverage::collected(focus.source, 1),
             }),
@@ -144,7 +145,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
         let SourcePartition::InstanceLocal { epoch: actual, .. } = &mut source.partition else { panic!() };
         *actual = Some(epoch);
     }
-    actor.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+    actor.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     actor.wait = None;
     actor.waiting_on_lock = Some(false);
     actor.idle = false;
@@ -376,6 +377,7 @@ pub fn readable_secondary_result(
                 after: Some(Box::new(postgres_endpoint(original, true, case))),
             },
             focus,
+            Vec::new(),
         )
         .unwrap()
     } else {
@@ -392,6 +394,7 @@ pub fn readable_secondary_result(
                 after: Some(Box::new(mssql_endpoint(original, true, case))),
             },
             focus,
+            Vec::new(),
         )
         .unwrap()
     };
@@ -431,7 +434,7 @@ pub fn readable_secondary_answer(
     let result = DiagnosticCaptureRef {
         capture: capture.clone(),
         source_scope_id: source.captured_range().unwrap().scope_id,
-        manifest_sha256: digest(b"recovery-result-manifest"),
+        manifest_sha256: digest(b"recovery-result-manifest").into(),
     };
     let exports = rows
         .into_iter()

@@ -48,12 +48,12 @@ pub fn from_point<Focus: ExecutionFocus>(
         context: context.clone(),
         module_parameters: original.module_parameters,
         statement_utf16_bytes: (original.statement.encode_utf16().count() * 2).to_string(),
-        statement_native_sha256: digest(original.statement.as_bytes()),
+        statement_native_sha256: digest(original.statement.as_bytes()).into(),
         plan_utf16_bytes: (original.plan.encode_utf16().count() * 2).to_string(),
-        plan_native_sha256: digest(original.plan.as_bytes()),
+        plan_native_sha256: digest(original.plan.as_bytes()).into(),
         proof: None,
     };
-    let projected = project(&plan, context, sha256, rows, grammar);
+    let projected = project(&plan, Some(context), sha256, rows, grammar);
     let MssqlExecutionOperators::Observed { nodes, .. } = &projected else { return (projected, None) };
     let bindings = nodes.iter().filter_map(MssqlExecutionOperator::variable_input_binding).collect::<Vec<_>>();
     if !bindings.is_empty() {

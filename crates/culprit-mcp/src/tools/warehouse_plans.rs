@@ -97,9 +97,9 @@ impl CulpritMcp {
         insights_view["qualifications"] = json!(report.qualifications);
         insights_view["limitations"] = json!(limitations);
         insights_view["gaps_available"] = json!(report.gaps.len());
-        let output = super::response::bounded(insights_view)?;
+        let output = Disclosed::from_archive(delegation, self.roster(), || super::response::bounded(insights_view))?;
         check(&cancellation)?;
-        Ok(Disclosed::from_archive(delegation, output)?)
+        Ok(output)
     }
 
     pub(super) async fn warehouse_plan_compare(
@@ -201,9 +201,9 @@ impl CulpritMcp {
             )?["insights"],
             "qualifications": rep_b.qualifications,
         });
-        let output = super::response::bounded(output)?;
+        let output = Disclosed::from_archive(delegation, self.roster(), || super::response::bounded(output))?;
         check(&cancellation)?;
-        Ok(Disclosed::from_archive(delegation, output)?)
+        Ok(output)
     }
 }
 
@@ -320,6 +320,7 @@ mod tests {
             sha256: culprit_model::Digest::parse(&"a".repeat(64)).unwrap(),
             redaction_version: culprit_model::plan::REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         };
         WarehouseArtifactReport {
             query: WarehouseArtifactQuery {
@@ -357,12 +358,12 @@ mod tests {
     #[test]
     fn unreadable_linked_reference_is_an_integrity_error() {
         let host = Host::new();
-        let target = report(&host.database()).incidents[0].affected_queries[0].evidence[0].clone();
+        let target = report(&host.database()).incidents[0].case.participants.entries[0].evidence[0].clone();
         let mut other = target.clone();
-        other.manifest_sha256 = "b".repeat(64);
+        other.manifest_sha256 = "b".repeat(64).into();
         let mut artifact = artifact_report(&host, other, demo_plans().0);
         let mut corrupt = target.clone();
-        corrupt.manifest_sha256.clear();
+        corrupt.manifest_sha256 = Default::default();
         artifact.records[0].linked_from = vec![corrupt, target.clone()];
         let error = artifact.verified_plan(&target, || culprit_model::t!("mcp.warehouse_plan.not_found")).unwrap_err();
         assert_eq!(json!(error), json!(DeliveryProblem::Integrity.error()));
@@ -371,7 +372,7 @@ mod tests {
     #[tokio::test]
     async fn fleet_attention_and_warehouse_plan_insights_and_compare_operate_source_free_within_64kib() {
         let host = Host::new();
-        let ref_a = report(&host.database()).incidents[0].affected_queries[0].evidence[0].clone();
+        let ref_a = report(&host.database()).incidents[0].case.participants.entries[0].evidence[0].clone();
         let ref_b = ref_a.clone();
         let (plan_seek, plan_scan) = demo_plans();
 

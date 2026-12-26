@@ -110,7 +110,7 @@ fn context() -> NativeReadContext {
 
 fn observation(sample: NativeCounterSet) -> crate::Observation {
     crate::Observation::sample(
-        crate::source_id::MEMORY_CLERKS,
+        culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
         sample.key().unwrap(),
         crate::ObservationBody::CounterSet(Box::new(sample)),
     )
@@ -135,7 +135,7 @@ fn body_and_native_source_bindings_cannot_be_replaced() {
         };
         explain_rows(LabelledSection::MemoryClerks, read, &[row])
     };
-    let coverage = StateSourceCoverage::collected(crate::source_id::MEMORY_CLERKS.into(), 1);
+    let coverage = StateSourceCoverage::collected(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 1);
     let mut row = observation(sample(0));
     assert_eq!(explain(&coverage, &row).unwrap().body.entries.len(), 1);
     row.source = "another native source".into();
@@ -174,7 +174,8 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
             .snapshot
             .sources
             .iter()
-            .any(|source| source.source == crate::source_id::MEMORY_CLERKS && source.state == SourceState::Unavailable)
+            .any(|source| source.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id
+                && source.state == SourceState::Unavailable)
     );
 }
 

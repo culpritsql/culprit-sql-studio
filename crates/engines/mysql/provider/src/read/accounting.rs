@@ -2,7 +2,7 @@ use super::*;
 #[derive(Clone)]
 pub(crate) struct Accounting {
     pub(super) budget: CollectionBudget,
-    pub(super) deadline: Instant,
+    pub(super) time: ReadTime,
     pub(super) queries: Arc<AtomicU32>,
     pub(super) metrics: ReadMetricsRecorder,
     pub(super) observation: Option<culprit_read::ReaderCheckpoint>,
@@ -29,9 +29,9 @@ impl Accounting {
             finished: false,
         }
     }
-    pub(crate) fn new(budget: CollectionBudget) -> Self {
+    pub(crate) fn new(budget: CollectionBudget, record: SessionRecord) -> Self {
         Self {
-            deadline: Instant::now() + Duration::from_millis(budget.total_timeout_ms.into()),
+            time: ReadTime::new(&budget, record),
             budget,
             queries: Arc::new(AtomicU32::new(0)),
             metrics: ReadMetricsRecorder::with_grammar(crate::DRIVER.owner().grammar()),
@@ -45,10 +45,18 @@ impl Accounting {
         accounting.budget.statement_timeout_ms = timeout.as_millis() as u32;
         accounting
     }
+    /// For one statement that asks who a connection is. It has to end when the reader does, and isn't one of its reads.
+    pub(super) fn aside(&self) -> Self {
+        let budget = CollectionBudget { max_queries: 1, ..culprit_read::QuestionSessions::budget() };
+        Self { time: self.time.clone(), ..Self::new(budget, SessionRecord::default()) }
+    }
     pub(super) fn snapshot(&self) -> Option<ClientReadMetrics> {
         let mut metrics = self.metrics.snapshot()?;
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
         Some(metrics)
+    }
+    pub(super) fn stopped_read(&self) -> culprit_model::error::StoppedRead {
+        self.metrics.stopped_read(Some(Duration::from_millis(self.budget.statement_timeout_ms.into())))
     }
     pub(super) fn publish(&self) {
         if let Some(observer) = &self.observation {
@@ -66,10 +74,7 @@ impl Accounting {
         (generation > 0).then_some(generation)
     }
     pub(super) fn remaining(&self) -> Result<Duration> {
-        let remaining = self
-            .deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(self.budget.statement_timeout_ms.into()));
+        let remaining = self.time.remaining().min(Duration::from_millis(self.budget.statement_timeout_ms.into()));
         if remaining.is_zero() { Err(CollectionStop::TimedOut.error()) } else { Ok(remaining) }
     }
     pub(super) fn admit(&self) -> Result<()> {
@@ -101,7 +106,7 @@ impl ControlQuery {
     pub(crate) fn complete<T>(mut self, result: &mysql_async::Result<T>, rows: u64, bytes: u64) {
         self.progress.rows.store(rows, Ordering::Release);
         self.progress.bytes.store(bytes, Ordering::Release);
-        self.metrics.finish(
+        self.metrics.finish_cleanup(
             self.template.as_deref(),
             self.started.elapsed(),
             &self.progress,
@@ -118,7 +123,7 @@ impl ControlQuery {
 impl Drop for ControlQuery {
     fn drop(&mut self) {
         if !self.finished {
-            self.metrics.finish(
+            self.metrics.finish_cleanup(
                 self.template.as_deref(),
                 self.started.elapsed(),
                 &self.progress,
@@ -135,7 +140,7 @@ mod tests {
 
     #[test]
     fn unobserved_native_acquisition_generations_are_positive_shared_and_independent_of_sql_counts() {
-        let accounting = Accounting::new(CollectionBudget::default());
+        let accounting = Accounting::new(CollectionBudget::default(), SessionRecord::default());
         assert_eq!(accounting.connection_generation(), None);
         accounting.acquired(None);
         assert_eq!(accounting.connection_generation(), Some(1));
@@ -145,8 +150,26 @@ mod tests {
         assert_eq!(accounting.queries.load(Ordering::Acquire), 0, "native handshakes are not invented SQL");
     }
     #[test]
+    fn the_statement_that_ran_out_of_time_stays_the_end_of_the_read_while_it_is_cancelled() {
+        use culprit_model::{error::TimeLimit, plan::digest};
+        let accounting =
+            Accounting::new(CollectionBudget { statement_timeout_ms: 1_000, ..Default::default() }, Default::default());
+        for (sql, elapsed_ms, limit) in
+            [("SELECT 1", 1_000, TimeLimit::Statement), ("SELECT 2", 999, TimeLimit::Capture)]
+        {
+            let id = accounting.metrics.begin(sql);
+            let outcome = ReadTaskOutcome::stopped(culprit_protocol::CollectionStop::TimedOut);
+            accounting.metrics.finish(id.as_deref(), Duration::from_millis(elapsed_ms), &Default::default(), &outcome);
+            accounting.control_query("KILL QUERY ?").complete(&Ok::<(), mysql_async::Error>(()), 0, 0);
+            drop(accounting.control_query("KILL QUERY ?"));
+            let read = accounting.stopped_read();
+            assert_eq!(read.statement.unwrap().template_id, digest(sql.as_bytes()));
+            assert_eq!(read.limit, Some(limit));
+        }
+    }
+    #[test]
     fn abandoning_a_control_guard_retains_unknown_original_cause_and_unconfirmed_accounting() {
-        let accounting = Accounting::new(CollectionBudget::default());
+        let accounting = Accounting::new(CollectionBudget::default(), SessionRecord::default());
         drop(accounting.control_query("SELECT private_control_guard_canary"));
         let metrics = accounting.snapshot().unwrap();
         assert!(metrics.is_valid());

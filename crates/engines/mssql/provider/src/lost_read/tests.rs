@@ -5,7 +5,7 @@ use crate::{
     scripted_tds::{DONE, login, reply},
 };
 use culprit_mssql_knowledge::lost_read::SessionIdentity;
-use culprit_protocol::lost_read::{RecordedSession, SessionJournal};
+use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind};
 use std::sync::{
     Mutex,
     atomic::{AtomicI64, Ordering},
@@ -239,8 +239,17 @@ impl SessionJournal for Journal {
         self.named.lock().unwrap().extend(session);
         if self.refuses { Err(culprit_protocol::CollectionStop::StorageFailed.error()) } else { Ok(()) }
     }
+    async fn sending(&self, _: &RecordedSession, _: StatementKind) -> culprit_model::Result<()> {
+        unreachable!("SQL Server confirms no limit, so nobody asks which statements one would end")
+    }
+    fn login_failed(&self) {
+        unreachable!("this provider reports no failed login")
+    }
     fn names(&self, session: &RecordedSession) -> bool {
         self.named.lock().unwrap().contains(session)
+    }
+    fn waited(&self) -> Duration {
+        Duration::ZERO
     }
 }
 
@@ -278,4 +287,26 @@ async fn a_session_is_written_down_before_its_first_read() {
     assert!(read().await.is_err());
     assert_eq!(server.events(), ["opening", "login 53", "opened"]);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent, "nothing runs on the refused session");
+}
+
+#[tokio::test]
+async fn a_slow_disk_under_the_record_costs_the_read_none_of_its_time() {
+    let (server, pool) = server(None, false).await;
+    pool.journal_sessions(culprit_read::slow_record::SlowRecord::taking(Duration::from_millis(2_500)));
+    let budget = CollectionBudget { total_timeout_ms: 2_000, statement_timeout_ms: 1_900, ..Default::default() };
+    let mut reader = ReadSession::new(pool.clone(), budget.clone());
+    reader.query("SELECT 1", vec![], 1).await.map_err(ReadError::into_error).unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(server.events(), ["login 51", "read on 51"]);
+    // The collector also saves that a read may be running, and nothing was asked until then.
+    let mut reader = ReadSession::new(pool, budget);
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    reader.query("SELECT 1", vec![], 1).await.map_err(ReadError::into_error).unwrap();
+    assert_eq!(server.events(), ["read on 51"]);
+    // From the first request on the time counts.
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    let late = reader.query("SELECT 1", vec![], 1).await.map_err(ReadError::into_error).unwrap_err();
+    assert_eq!(culprit_protocol::CollectionStop::from_error(&late), culprit_protocol::CollectionStop::TimedOut);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert!(server.events().is_empty());
 }

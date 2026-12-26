@@ -42,9 +42,9 @@ async fn via_prepared(client: &mut impl QueryRead, statement: &str, prepared: &c
     }
     .await;
     if explained.is_err() {
-        let _ = client.batch_execute(&format!("ROLLBACK TO SAVEPOINT {name}")).await;
+        let _ = crate::trust::clean_up(client, &format!("ROLLBACK TO SAVEPOINT {name}")).await;
     }
-    let released = client.batch_execute(&format!("DEALLOCATE {name}")).await;
+    let released = crate::trust::clean_up(client, &format!("DEALLOCATE {name}")).await;
     crate::trust::after_release(explained, released)
 }
 

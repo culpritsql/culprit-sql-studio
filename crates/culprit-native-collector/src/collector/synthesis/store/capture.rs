@@ -1,12 +1,14 @@
 //! Synthesis selects authenticated originals through the existing cumulative canonical worker.
 
 use crate::collector::{
+    answers, ledger,
     outbox::{
         Files, OutboxDelivery,
         artifacts::VerificationObserver,
         completed_capture::{CaptureWork, CompletedCapture, CompletedCaptureRead},
     },
-    synthesis::{SynthesisInput, SynthesisRequest, Synthesizer},
+    seen_waits,
+    synthesis::{Kept, Synthesis, SynthesisInput, SynthesisRequest, Synthesized, Synthesizer},
 };
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
@@ -94,7 +96,9 @@ impl OutboxDelivery {
         synthesizer: Arc<dyn Synthesizer>,
     ) -> Result<DiagnosticCaptureRef> {
         self.with_synthesis_worker(request, operation, worker_guard, move |files, read, input| {
-            files.synthesize_input(read, input, synthesizer.as_ref(), None, None).map(CaptureWork::Committed)
+            // Only the queue keeps hours and answers, because it sees each original once and in order.
+            let done = files.synthesize_input(read, input, synthesizer.as_ref(), None, None)?;
+            Ok(CaptureWork::Committed(done.output))
         })
         .await
     }
@@ -135,14 +139,27 @@ impl Files {
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::collector::synthesis::SynthesisRegistration>,
         roster: Option<&culprit_model::Roster>,
-    ) -> Result<DiagnosticCaptureRef> {
+    ) -> Result<Synthesized> {
         if registration.is_some_and(|identity| !identity.matches(&synthesizer.analyzer(), synthesizer.rules_version()))
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
+        // The queue analyzes the originals in their order, and what it keeps of them is saved only with their results. So a
+        // second attempt starts from the same hours and answers and gives the same result.
+        let (hours, answers, seen_waits) = self.journal.with_conn(|conn| {
+            let (source, rows) = (input.primary().source(), input.primary().records());
+            Ok((
+                ledger::to_compare(conn, source, rows)?,
+                answers::about(conn, source, rows)?,
+                seen_waits::during(conn, source, rows)?,
+            ))
+        })?;
+        let input = input.with_earlier_hours(hours).with_earlier_answers(answers).with_seen_waits(seen_waits);
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
-        let diagnosis = culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))?;
+        let Synthesis { diagnosis, hours, refused } =
+            culprit_model::i18n::scope("en", || synthesizer.synthesize(&input))
+                .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.analysis")))?;
         if diagnosis.description.rules_version != rules_version
             || synthesizer.analyzer() != analyzer
             || synthesizer.rules_version() != rules_version
@@ -152,8 +169,22 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         read.check()?;
-        self.commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())
+        let answers = answers::of(input.primary().records(), &diagnosis.incidents);
+        let kept = Kept { hours, answers, recorded_at: input.recorded_at().into() };
+        let output = self
+            .commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())
+            .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.result")))?;
+        Ok(Synthesized { output, kept, refused })
     }
+}
+
+/// Most errors name the rule that was broken. Any other one gets the name of the step that it ended, because its code
+/// alone doesn't say where to look.
+pub(super) fn in_step(
+    error: culprit_model::Error,
+    name: impl FnOnce(culprit_model::Error) -> culprit_model::Error,
+) -> culprit_model::Error {
+    if error.diagnostic().is_some_and(|known| known.locator().is_some()) { error } else { name(error) }
 }
 
 fn integrity() -> culprit_model::Error {

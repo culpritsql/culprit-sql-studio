@@ -2,11 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::{Finding, FindingFacts, Report, ResolvedReport};
+use culprit_core::{Finding, Report, ResolvedReport};
 use culprit_model::FindingId;
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::hide_secrets;
-use culprit_model::redact::public;
 use culprit_model::{Severity, finding::Category};
 
 /// Numbers the findings of one lint run. The producer names the rule and each rule counts on its own, so a finding keeps
@@ -46,101 +44,9 @@ pub fn shown(
     if let Some(fix) = &mut shown.fix {
         fix.sql = fix.sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?;
     }
-    project_facts(&mut shown.facts, policy);
+    // The place of a migration's statement allows an edit only in the original document.
+    shown.facts.base.statement = None;
     Ok(shown)
-}
-
-fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure) {
-    let FindingFacts { base, statement_grant } = facts;
-    let culprit_model::finding::FindingFacts {
-        advice,
-        cause,
-        workload_dependency,
-        table,
-        catalog_refs,
-        histogram_columns,
-        index_keys,
-        lock_wait,
-        deadlock_group,
-        plan_change,
-        plan_baseline,
-        plan_timeline,
-        recommended_plan,
-        runtime_variation,
-        bloat,
-        log_write,
-        large_rows,
-        storage_point,
-        storage_files,
-        cleanup_holder,
-        cleanup_horizon,
-        cleanup_retention_key,
-        cleanup_visibility_complete,
-        cleanup_tied_holders,
-        nothing_to_check,
-        statement,
-        uncosted_plan_explained,
-        explains_elapsed_time,
-        refine_role,
-        fix_kind,
-        index_advice,
-        signal_slot,
-        focuses_plan_view,
-        last_seen_by_first_scan,
-        rule_id,
-        messages,
-    } = base;
-    public((
-        advice,
-        cause,
-        workload_dependency,
-        table,
-        catalog_refs,
-        histogram_columns,
-        index_keys,
-        lock_wait,
-        plan_change,
-        plan_baseline,
-        recommended_plan,
-        runtime_variation,
-        bloat,
-        log_write,
-        large_rows,
-        cleanup_horizon,
-        cleanup_visibility_complete,
-        cleanup_tied_holders,
-        nothing_to_check,
-        uncosted_plan_explained,
-        explains_elapsed_time,
-        refine_role,
-        fix_kind,
-        index_advice,
-        signal_slot,
-        focuses_plan_view,
-        last_seen_by_first_scan,
-        messages,
-        storage_files, // Core names each file as the shared snapshot does, or leaves it out.
-    ));
-
-    *statement = None;
-    *statement_grant = None;
-    *storage_point = None;
-    if policy.allows_original() {
-        return;
-    }
-    if rule_id.as_deref().is_some_and(|id| {
-        id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
-    }) {
-        *rule_id = None;
-    }
-    *plan_timeline = None;
-    *deadlock_group = None;
-    if let Some(holder) = cleanup_holder {
-        hide_secrets([holder]);
-    }
-    if let Some(retention) = cleanup_retention_key {
-        hide_secrets([retention]);
-    }
 }
 
 #[cfg(test)]

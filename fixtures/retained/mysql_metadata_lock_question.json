@@ -1,0 +1,252 @@
+{
+  "kind": "source-read",
+  "focus": {
+    "basis": {
+      "capture": {
+        "observation_id": "native-observation-980000",
+        "revision": {
+          "outbox_id": "outbox",
+          "owner_epoch": "1",
+          "sequence": "980000"
+        }
+      },
+      "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+      "source_scope_id": "9c6a2fa16ccbedbf0eb2e192a8795171cc95d9f9f630c0677138b250d86118d1",
+      "stream": "activity-observations",
+      "native_key": {
+        "kind": "activity",
+        "data": {
+          "session": {
+            "id": "701",
+            "generation": "1001"
+          },
+          "request": {
+            "id": "3",
+            "generation": "10000"
+          },
+          "transaction": null
+        }
+      },
+      "batch_id": "e16b919b77f79daa1b19d2272371775457d645291567a5f83387407a6e9bb5a8",
+      "record_id": "3e49d88fc211d6410a51538694cd6037a7bb4e3a9e76646f33f54ab64e6f4024",
+      "payload_sha256": "8d9b01aa421bb58a1d9e30ba982f8a9d6b9ecbe35921f6be25521fec78f98c6d",
+      "representation_version": 8,
+      "row_ordinal": 0
+    },
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mysql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 3306,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "question": {
+      "mysql": "metadata-lock-context"
+    },
+    "prerequisite": {
+      "kind": "mysql",
+      "proof": {
+        "kind": "observed-metadata-lock-wait",
+        "request": {
+          "parent": {
+            "capture": {
+              "observation_id": "native-observation-980000",
+              "revision": {
+                "outbox_id": "outbox",
+                "owner_epoch": "1",
+                "sequence": "980000"
+              }
+            },
+            "manifest_sha256": "35c53b7986dfb2897e7e2e9cdf56c69a49d2c1bcccaea7c310d60b11b59c9397",
+            "source_scope_id": "9c6a2fa16ccbedbf0eb2e192a8795171cc95d9f9f630c0677138b250d86118d1",
+            "stream": "activity-observations",
+            "native_key": {
+              "kind": "activity",
+              "data": {
+                "session": {
+                  "id": "701",
+                  "generation": "1001"
+                },
+                "request": {
+                  "id": "3",
+                  "generation": "10000"
+                },
+                "transaction": null
+              }
+            },
+            "batch_id": "e16b919b77f79daa1b19d2272371775457d645291567a5f83387407a6e9bb5a8",
+            "record_id": "3e49d88fc211d6410a51538694cd6037a7bb4e3a9e76646f33f54ab64e6f4024",
+            "payload_sha256": "8d9b01aa421bb58a1d9e30ba982f8a9d6b9ecbe35921f6be25521fec78f98c6d",
+            "representation_version": 8,
+            "row_ordinal": 0
+          },
+          "target": {
+            "scope": "database",
+            "identity": {
+              "engine": "mysql",
+              "database": "db",
+              "location": {
+                "kind": "server",
+                "host": "fixture.invalid",
+                "port": 3306,
+                "instance": null
+              },
+              "incarnation": null
+            }
+          },
+          "partition": {
+            "kind": "instance-local",
+            "member": {
+              "engine": "mysql",
+              "kind": "instance",
+              "namespace": {
+                "id": "mysql-server-uuid",
+                "qualifiers": {
+                  "kind": "mysql-server-uuid"
+                }
+              },
+              "native": {
+                "id": "f54a461c-0001-4000-8000-000000000001",
+                "qualifiers": {}
+              }
+            },
+            "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea"
+          },
+          "database_writable": true,
+          "source": "mysql-current-activity",
+          "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea",
+          "original_observed_at": "2020-01-01T12:00:00.5Z",
+          "original": {
+            "session_context": {
+              "lifecycle": "running",
+              "login_age_ms": null,
+              "last_request_end_age_ms": null,
+              "client_library": null,
+              "client_process_id": null,
+              "native": {
+                "kind": "mysql",
+                "data": {
+                  "default_database": "db",
+                  "request_schema": "db",
+                  "thread_type": "FOREGROUND",
+                  "thread_name": "thread/sql/one_connection",
+                  "last_statement_ms": null
+                }
+              }
+            },
+            "blocking_status": "known",
+            "waiting_on_lock": true,
+            "key": {
+              "session": {
+                "id": "701",
+                "generation": "1001"
+              },
+              "request": {
+                "id": "3",
+                "generation": "10000"
+              },
+              "transaction": null
+            },
+            "idle": false,
+            "scope": "request-database",
+            "state": "Waiting for table metadata lock",
+            "database": "db",
+            "command": "Query",
+            "last_request_age_ms": null,
+            "open_transactions": null,
+            "elapsed_ms": "40000",
+            "transaction_age_ms": null,
+            "session_counters": {
+              "cpu_ms": null,
+              "logical_reads": null,
+              "physical_reads": null,
+              "writes": null
+            },
+            "request_counters": {
+              "cpu_ms": null,
+              "logical_reads": null,
+              "physical_reads": null,
+              "writes": null
+            },
+            "wait": {
+              "class": null,
+              "identified_resources": [],
+              "native_type": "Waiting for table metadata lock",
+              "elapsed_ms": "40000",
+              "owners": [],
+              "resources": null
+            },
+            "query_hash": null,
+            "statement_identity": {
+              "id": "6e7dcf8e622c0d968c8bf2bc7c251692a3e6c8a5dfb30bc7e01a7452fc6f36bf",
+              "qualifiers": {
+                "basis": "thread-event-start",
+                "source": "performance_schema.events_statements_current"
+              }
+            },
+            "client": {
+              "application": null,
+              "user": "native-login-701",
+              "host": "native-client"
+            },
+            "statement": {
+              "state": "available",
+              "text": "SELECT id FROM db.items WHERE token='?'",
+              "sha256": "1ce79cd92619813f04c02a09b16b16819450a1aa4a098235a7154e6d95e805e6",
+              "redaction_version": 2
+            }
+          },
+          "statement_identity": {
+            "id": "6e7dcf8e622c0d968c8bf2bc7c251692a3e6c8a5dfb30bc7e01a7452fc6f36bf",
+            "qualifiers": {
+              "basis": "thread-event-start",
+              "source": "performance_schema.events_statements_current"
+            }
+          }
+        }
+      }
+    }
+  },
+  "execution": {
+    "kind": "local",
+    "scope": {
+      "target": {
+        "engine": "mysql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 3306,
+          "instance": null
+        },
+        "incarnation": null
+      },
+      "partition": {
+        "kind": "instance-local",
+        "member": {
+          "engine": "mysql",
+          "kind": "instance",
+          "namespace": {
+            "id": "mysql-server-uuid",
+            "qualifiers": {
+              "kind": "mysql-server-uuid"
+            }
+          },
+          "native": {
+            "id": "f54a461c-0001-4000-8000-000000000001",
+            "qualifiers": {}
+          }
+        },
+        "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea"
+      },
+      "database_writable": true
+    }
+  }
+}

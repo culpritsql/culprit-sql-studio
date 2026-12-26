@@ -139,6 +139,9 @@ fn diagnostic_evidence_partition(
         input: parent.clone(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -163,7 +166,7 @@ fn diagnostic_evidence_partition(
             records: 1,
             checkpoint_records: 1,
             scope_bindings,
-            refusal: None,
+            refusals: Default::default(),
         }),
     };
     (source, vec![row, TelemetryRecord::DiagnosticCheckpoint(checkpoint)])

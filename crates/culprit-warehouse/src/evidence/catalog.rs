@@ -69,12 +69,20 @@ pub struct ArchivedSection {
     pub family: EvidenceFamily,
 }
 
+/// A report that only one engine has. The host says which ones an archive can be read as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArchivedReport {
+    pub name: &'static str,
+    pub family: EvidenceFamily,
+}
+
 macro_rules! catalog {
     ($($analysis:ident => $name:literal, $read:expr;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Analysis {
             $($analysis,)+
             Section(ArchivedSection),
+            Report(ArchivedReport),
         }
 
         impl Analysis {
@@ -85,6 +93,7 @@ macro_rules! catalog {
                 match self {
                     $(Self::$analysis => $name,)+
                     Self::Section(section) => section.name,
+                    Self::Report(report) => report.name,
                 }
             }
 
@@ -92,6 +101,7 @@ macro_rules! catalog {
                 match self {
                     $(Self::$analysis => $read,)+
                     Self::Section(section) => Originals(section.family),
+                    Self::Report(report) => Scoped(report.family),
                 }
             }
 
@@ -122,7 +132,6 @@ catalog! {
     PageWaits => "page-waits", Related(WarehousePrimary::PageWaits);
     PageWaitWriters => "page-wait-writers", Originals(EvidenceFamily::OperationalSamples);
     PageTaskHolders => "page-task-holders", Originals(EvidenceFamily::OperationalSamples);
-    TaskSpace => "task-space", Scoped(EvidenceFamily::OperationalSamples);
     StatementWork => "statement-work", Scoped(EvidenceFamily::OperationalSamples);
     CompletedSpills => "completed-spills", Related(WarehousePrimary::CachedStatements);
     PageServerReads => "page-server-reads", Related(WarehousePrimary::QueryRuntime);

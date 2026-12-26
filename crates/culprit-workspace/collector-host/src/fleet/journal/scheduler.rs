@@ -6,10 +6,14 @@ use crate::fleet::admission_state::{
     MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS, ResourceState, ScheduleClock,
     ScheduleState, ScheduleUpdate, WorkKey,
 };
+use crate::fleet::scheduler::Scheduler;
 use culprit_model::{error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::collector_fleet::MAX_FLEET_TARGETS;
 use serde::{Serialize, de::DeserializeOwned};
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 const MAX_ADMISSION_ROW_BYTES: usize = 4096;
 const MAX_ADMISSION_BYTES: usize = 16 * 1024 * 1024;
@@ -26,7 +30,7 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
     }
 }
 impl<D: ScheduleDomain> Files<D> {
-    fn scheduler(&self) -> Result<Option<ScheduleState>> {
+    pub(super) fn scheduler(&self) -> Result<Option<ScheduleState>> {
         let clock = read_clock(&self.connection)?;
         let mut bytes = 0;
         let jobs: BTreeMap<String, JobState> = read_states(
@@ -116,6 +120,107 @@ impl<D: ScheduleDomain> Files<D> {
         transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         Ok(state.clock)
     }
+}
+
+/// Bring the rows in line with the reads that are `wanted` now. `gone` are the targets that have left.
+pub(super) fn change_rows<N: Clone + Eq>(
+    connection: &Connection,
+    mut saved: ScheduleState,
+    mut wanted: Scheduler<N>,
+    gone: &BTreeSet<&str>,
+) -> Result<()> {
+    // The clock stays where the last run left it. Otherwise the reads would be late by the time without a collector.
+    let first = wanted.initial_state(Duration::ZERO, saved.clock.wall)?;
+    remove_rows(connection, &mut saved, &first, gone)?;
+    wanted.shorten(&mut saved)?;
+    add_first_rows(connection, saved, first)
+}
+
+/// Everything of a target that has left goes with it. A pool goes with its last target, and otherwise keeps its rest.
+fn remove_rows(
+    connection: &Connection,
+    saved: &mut ScheduleState,
+    first: &ScheduleState,
+    gone: &BTreeSet<&str>,
+) -> Result<()> {
+    let delete = |table: &str, key: &str| {
+        let deleted = connection.execute(&format!("DELETE FROM {table} WHERE id=?1"), [key]);
+        match deleted.map_err(|error| journal_failure(locate_error!(state_failed()), &error))? {
+            1 => Ok(()),
+            _ => Err(locate_error!(state_failed())),
+        }
+    };
+    let mut removed = BTreeSet::new();
+    for (key, _) in saved.jobs.extract_if(.., |key, _| !first.jobs.contains_key(key)) {
+        delete("admission_jobs", &key)?;
+        super::forget_progress(connection, &key)?;
+        removed.insert(key);
+    }
+    for (key, _) in saved.families.extract_if(.., |key, _| !first.families.contains_key(key)) {
+        delete("admission_families", &key)?;
+    }
+    for (key, _) in saved.resources.extract_if(.., |key, _| !first.resources.contains_key(key)) {
+        delete("admission_resources", &key)?;
+    }
+    // The start releases what the queue kept for these questions.
+    for (key, _) in saved.focused.extract_if(.., |_, question| gone.contains(question.job.target.as_str())) {
+        delete("admission_focused", &key)?;
+        delete("investigation_intents", &key)?;
+        removed.insert(key);
+    }
+    for (key, _) in saved.focused_families.extract_if(.., |_, family| gone.contains(family.target.as_str())) {
+        delete("admission_focus_families", &key)?;
+    }
+    // Whether an interrupted read still runs stands in the record of its connection, not here.
+    let is_removed = |(WorkKey::Scheduled { key } | WorkKey::Focused { key }): &WorkKey| removed.contains(key);
+    if saved.clock.pending_job.as_ref().is_some_and(is_removed) {
+        saved.clock.pending_job = None;
+    }
+    Ok(())
+}
+
+/// Add the jobs, pools and timers that aren't saved yet. A turn tells how long its job has waited, so the new ones come
+/// before every saved one, and those keep their order.
+fn add_first_rows(connection: &Connection, mut saved: ScheduleState, mut first: ScheduleState) -> Result<()> {
+    first.jobs.retain(|key, _| !saved.jobs.contains_key(key));
+    first.resources.retain(|key, _| !saved.resources.contains_key(key));
+    first.families.retain(|key, _| !saved.families.contains_key(key));
+    let added = first.jobs.len() as u64;
+    if saved.jobs.len() + first.jobs.len() > MAX_SCHEDULED_JOBS
+        || saved.resources.len() + first.resources.len() > MAX_FLEET_TARGETS
+        || saved.families.len() + first.families.len() > MAX_SCHEDULE_FAMILIES
+    {
+        return Err(locate_error!(state_failed()));
+    }
+    for (turn, job) in (0..).zip(first.jobs.values_mut()) {
+        job.turn = turn;
+    }
+    let later = |turn: u64| turn.checked_add(added).ok_or_else(|| locate_error!(state_failed()));
+    for (key, job) in &mut saved.jobs {
+        job.turn = later(job.turn)?;
+        update_state(connection, "UPDATE admission_jobs SET state_json=?1 WHERE id=?2", key, job)?;
+    }
+    for (key, family) in &saved.families {
+        update_state(connection, "UPDATE admission_families SET state_json=?1 WHERE id=?2", key, family)?;
+    }
+    for (key, focus) in &mut saved.focused {
+        focus.turn = later(focus.turn)?;
+        update_state(connection, "UPDATE admission_focused SET state_json=?1 WHERE id=?2", key, focus)?;
+    }
+    let mut bytes = 0;
+    insert_states(connection, "INSERT INTO admission_jobs VALUES(?1,?2)", first.jobs, &mut bytes)?;
+    insert_states(connection, "INSERT INTO admission_resources VALUES(?1,?2)", first.resources, &mut bytes)?;
+    insert_states(connection, "INSERT INTO admission_families VALUES(?1,?2)", first.families, &mut bytes)?;
+    let clock = ScheduleClock {
+        revision: saved.clock.revision.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?,
+        sequence: later(saved.clock.sequence)?,
+        wall: first.clock.wall,
+        pending_job: saved.clock.pending_job,
+    };
+    connection
+        .execute("UPDATE admission_clock SET state_json=?1 WHERE id=1", [encode(&clock)?])
+        .map(drop)
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))
 }
 
 pub(super) fn apply_update<D: ScheduleDomain>(connection: &Connection, state: &ScheduleUpdate) -> Result<()> {

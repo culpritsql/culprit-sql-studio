@@ -1,28 +1,38 @@
 //! Neutral derived-diagnosis input authority, change evaluation, and evidence-referenced query/cause shapes.
 
+use culprit_model::ObservationBounds;
 use culprit_model::derived_diagnosis::{DerivedCatalogProvenance, DerivedCatalogTime, DerivedInputRole};
-use culprit_model::plan::DefinitionPayload;
 use culprit_model::reports::jobs::JobExecutionAssessment;
-use culprit_model::{NativeQueryIdentity, ObservationBounds};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use crate::DiagnosticCaptureRef;
 
+mod answer;
+pub use answer::{AnsweredStatement, DerivedAnswer, DerivedAnswerKind, RankedAnswer, RankedAnswers, RankedStatement};
+mod case;
 mod changes;
 mod description;
 mod diagnosis;
 pub use diagnosis::DerivedDiagnosis;
+mod earlier;
+pub use earlier::DerivedEarlierAnswer;
 mod evaluation;
 pub mod explanation;
 mod findings;
 pub use findings::{DerivedFinding, RecordedFinding};
 mod incidents;
 pub use incidents::DerivedIncident;
+mod left_out;
+pub use left_out::DerivedLeftOut;
 pub mod messages;
-mod queries;
-pub use queries::{CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
+pub mod participants;
+pub mod responsibility;
+pub use participants::DerivedParticipants;
 pub mod validation;
+pub use case::{
+    CaseVerdict, DefinedQuery, DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
+};
 pub use changes::DerivedChange;
 pub use description::DerivedDiagnosisDescription;
 pub use evaluation::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
@@ -32,7 +42,6 @@ pub const MAX_DERIVED_ROWS: usize = 4096;
 /// Bounds one redacted analytical row before the canonical destination envelope is added.
 pub const MAX_DERIVED_RECORD_BYTES: usize = 256 * 1024;
 pub const MAX_DERIVED_SQL_BYTES: usize = 64 * 1024;
-pub const MAX_DERIVED_QUERIES: usize = 32;
 pub const MAX_DERIVED_EVALUATION_BYTES: usize = 32 * 1024;
 pub const MAX_DERIVED_CHECK_STATES: usize = 512;
 
@@ -137,23 +146,4 @@ impl DerivedChangeEvaluation {
             Self::JobExecutions { .. } => culprit_model::t!("view.synthesis.context.job_executions"),
         }
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct DerivedQuery {
-    pub identity: NativeQueryIdentity,
-    pub reference: DiagnosticEvidenceRef,
-    pub sql: DefinitionPayload,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct DerivedCause {
-    pub summary: String,
-    pub evidence: Vec<DiagnosticEvidenceRef>,
 }

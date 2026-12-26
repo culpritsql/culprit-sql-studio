@@ -8559,6 +8559,7 @@
             "native": {
               "data": {
                 "default_database": "db",
+                "last_statement_ms": null,
                 "request_schema": null,
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -8622,6 +8623,7 @@
             "native": {
               "data": {
                 "default_database": "db",
+                "last_statement_ms": null,
                 "request_schema": "statement-default",
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -9238,6 +9240,7 @@
             "native": {
               "data": {
                 "default_database": "other",
+                "last_statement_ms": null,
                 "request_schema": null,
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -9301,6 +9304,7 @@
             "native": {
               "data": {
                 "default_database": "other",
+                "last_statement_ms": null,
                 "request_schema": "db",
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -9917,6 +9921,7 @@
             "native": {
               "data": {
                 "default_database": "db",
+                "last_statement_ms": null,
                 "request_schema": null,
                 "thread_name": "thread/sql/one_connection",
                 "thread_type": "FOREGROUND"
@@ -9980,6 +9985,7 @@
             "native": {
               "data": {
                 "default_database": "db",
+                "last_statement_ms": null,
                 "request_schema": "statement-default",
                 "thread_name": "thread/sql/slave_sql",
                 "thread_type": "BACKGROUND"

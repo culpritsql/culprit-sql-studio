@@ -14,7 +14,7 @@ function markup(live: LiveState): string {
     actionsNote={live.session_actions_note}
     onInterrupt={async () => "signal-sent"}
     onLocate={() => {}}
-  />);
+  />).replaceAll("&#x27;", "'");
 }
 
 test("qualified blocker details and actions come from the projected context rather than an independent same-ID row", () => {
@@ -49,6 +49,46 @@ test("an unqualified head retains native topology without SQL, client details, i
   expect(html).not.toContain(t("ui.blocking_chains.cancel.button"));
   expect(html).not.toContain(t("ui.blocking_chains.terminate.button"));
   expect(live.sessions[0]!.sql).toBe("SELECT original_request_30");
+});
+
+test("a blocker without a current statement shows its batch or procedure, and never as its statement", () => {
+  const live = blockingEvidence();
+  const head = live.blocking!.chains[0]!.tree.context!;
+  head.sql = null;
+  const identity = { id: "HANDLE", qualifiers: { database_id: "7" } };
+  head.code = { identity, phase: "compiling", content: { kind: "batch", text: { state: "available", text: "SELECT whole_batch", sha256: "d".repeat(64), redaction_version: 1 } } };
+  let html = markup(live);
+  expect(html).toContain(`${t("view.request_code.compiling")} ${t("view.request_code.batch")}`);
+  expect(html).toContain("SELECT whole_batch");
+
+  const object = { id: "10000", qualifiers: { database_id: "7" } };
+  head.code = { identity, phase: "ended", content: { kind: "module", object, name: "app.close_day" } };
+  expect(markup(live)).toContain(`${t("view.request_code.ended")} ${t("view.request_code.module", { module: "app.close_day" })}`);
+  const lookup = { command: "NAME OF 10000", permission: "SEE NAMES" };
+  head.code = { identity, phase: "ended", content: { kind: "module", object, lookup } };
+  html = markup(live);
+  expect(html).toContain(t("view.request_code.unnamed_module", { object: "10000" }));
+  expect(html).toContain("NAME OF 10000 shows it to a login with the right SEE NAMES.");
+  head.code = { identity, phase: "compiling", content: { kind: "batch", text: { state: "unavailable", reason: "oversized" } } };
+  head.sql_unavailable = "oversized";
+  html = markup(live);
+  expect(html).toContain(t("view.request_code.compiling"));
+  expect(html).not.toContain(t("view.request_code.batch"));
+  expect(html).toContain(t("evidence.cli.page_holders.sql_oversized"));
+  head.code = { identity, phase: "unknown", content: { kind: "unknown" } };
+  html = markup(live);
+  expect(html).toContain(t("view.request_code.unknown"));
+  expect(html).not.toContain("whole_batch");
+});
+
+test("a session without any SQL says why", () => {
+  const live = blockingEvidence();
+  const head = live.blocking!.chains[0]!.tree.context!;
+  const why = t("evidence.cli.page_holders.sql_restricted");
+  expect(markup(live)).not.toContain(why);
+  head.sql = null;
+  head.sql_unavailable = "restricted";
+  expect(markup(live)).toContain(why);
 });
 
 test("a transaction that blocks without a session is named, and its marker is not shown as a session", () => {
@@ -111,6 +151,14 @@ test("a qualified sleeping owner without transaction evidence retains its native
   expect(html).toContain(t("ui.blocking_chains.terminate.button"));
 });
 
+test("a head that waits itself isn't shown as holding locks", () => {
+  const live = blockingEvidence();
+  live.blocking!.chains[0]!.head_kind = "waiting";
+  const html = markup(live);
+  expect(html).toContain(t("ui.blocking_chains.head.waiting"));
+  expect(html).not.toContain(t("ui.blocking_chains.head.running"));
+});
+
 test("qualified SQL and client metadata remain text", () => {
   const live = blockingEvidence();
   const context = live.blocking!.chains[0]!.tree.context!;
@@ -131,6 +179,19 @@ test("a blocker whose maintenance SQL is redacted still displays its typed maint
   const html = markup(live);
   expect(html).toContain(t("view.maintenance.kind.vacuum"));
   expect(html).toContain('<span class="block-sql mono">…</span>');
+});
+
+test("the last SQL of an idle blocker isn't shown as what it runs", () => {
+  const live = blockingEvidence();
+  const context = live.blocking!.chains[0]!.tree.context!;
+  context.sql = "UPDATE orders SET total = 0";
+  const label = t("view.session_census.sql.previous_statement");
+  context.sql_context = "previous-statement";
+  expect(markup(live)).toContain(label);
+  context.sql_context = "prior-session-batch";
+  expect(markup(live)).toContain(t("view.session_census.sql.previous"));
+  context.sql_context = "current-request";
+  expect(markup(live)).not.toContain(label);
 });
 
 test("a chain is marked with the status it carries, whatever its numbers say", () => {

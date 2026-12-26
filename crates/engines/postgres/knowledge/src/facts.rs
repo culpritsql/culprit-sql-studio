@@ -8,6 +8,8 @@ use crate::{
     secondary_recovery::{self, PostgresRecoveryEndpoint},
     transaction_metadata::{self, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata},
 };
+use culprit_check_kit::incident_limit::{Extent, FailureWeight};
+use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
 use culprit_model::i18n::ReportText;
 use culprit_model::{Error, locate_error};
@@ -66,6 +68,21 @@ enum PublishedSnapshot<'a, D> {
 }
 
 impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        let Self::PostgresLog(row) = self else { return None };
+        crate::native_failures::incident_weight(row)
+    }
+
+    pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        let Self::PostgresLog(row) = self else { return None };
+        Some(crate::native_failures::recorded_failure(row))
+    }
+
+    /// What this row adds to the trouble that it shows.
+    pub fn incident_extent(&self) -> Extent {
+        if matches!(self, Self::PostgresLog(_)) { Extent::times(1) } else { Extent::default() }
+    }
+
     pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
         match self {
             Self::SettingsRead(_) => Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database)),
@@ -85,13 +102,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         match self {
             Self::PostgresTransactionMetadata(value) => {
                 for (index, cache) in value.caches.iter().enumerate() {
-                    fields.add(Sql, format_args!("caches/{index}/actor/statement"), cache.actor.recorded_statement());
+                    fields.add_request(format_args!("caches/{index}/actor"), &cache.actor);
                 }
             }
             Self::PostgresLog(value) => fields.add(Sql, "statement", &value.statement),
-            Self::ReadableSecondaryRecovery(value) => {
-                fields.add(Sql, "focus/original/statement", value.focus.recorded_statement())
-            }
+            Self::ReadableSecondaryRecovery(value) => fields.add_request("focus/original", &*value.focus),
             Self::CurrentRequestWork(value) => fields.add(Sql, "statement", &value.statement),
             // Rows without a statement.
             Self::Retention(_)
@@ -130,17 +145,12 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         matches!(self, Self::TimescaleJobs { .. })
     }
 
-    pub fn published_snapshot<'a, D: Serialize>(
+    pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<D>,
     ) -> Option<impl Serialize + 'a> {
         let Self::TimescaleJobsScope { metadata } = self else { return None };
         Some(PublishedSnapshot::Jobs { snapshot, metadata })
-    }
-
-    /// The public blocking closure covers the request only. Its private maintenance sample stays separate.
-    pub fn publishes_blocking_context(&self) -> bool {
-        matches!(self, Self::BlockingMaintenanceProgress(_))
     }
 
     pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>
@@ -164,6 +174,11 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
 
     pub fn maintenance_point(&self) -> Option<&PostgresMaintenanceProgressObservation> {
         if let Self::MaintenanceProgress(point) = self { Some(point) } else { None }
+    }
+
+    /// The point, if the view behind this source can report such a command.
+    pub fn maintenance_point_from(&self, source: &str) -> Option<&PostgresMaintenanceProgressObservation> {
+        self.maintenance_point().filter(|point| point.work.matches_source(source))
     }
 
     pub fn maintenance_progress_entry(

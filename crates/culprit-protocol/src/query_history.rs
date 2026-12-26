@@ -16,20 +16,26 @@ use crate::{
 };
 
 mod completion;
+mod owner;
 mod populations;
+mod recording;
 #[cfg(test)]
 mod tests;
+pub use owner::{QueryIdGeneration, QueryIdOwner};
 pub use populations::{QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry};
+pub use recording::{IntervalRecording, PartlyRecorded};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct QueryHistoryDescription {
     pub interval: TelemetryInterval,
+    pub recording: IntervalRecording,
     /// Actual native acquisition owner, independent of the data namespace and historical execution populations.
     /// None means the source did not acquire this capability; it never authorizes member-local work.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub acquisition_owner: Option<Box<NativeReadContext>>,
+    pub query_ids: QueryIdGeneration,
     /// Native execution groups available at capture time, independent of the connected physical compute member.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -55,6 +61,7 @@ impl QueryHistoryDescription {
 
     pub fn is_valid(&self) -> bool {
         valid_key(&self.interval.native_id)
+            && self.query_ids.is_valid()
             && self.acquisition_owner.as_ref().is_none_or(|owner| {
                 owner.has_qualified_local_owner()
                     && owner.target.database().is_some()

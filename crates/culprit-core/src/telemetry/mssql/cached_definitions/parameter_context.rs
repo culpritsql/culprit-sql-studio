@@ -79,7 +79,7 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
         match changed {
             "generation" => definition.context.identity.plan_generation = "2".into(),
             "sql-handle" => definition.context.identity.sql_handle = "0x0400".into(),
-            "native-body" => definition.batch_plan.native_sha256 = Some(digest(b"other original XML")),
+            "native-body" => definition.batch_plan.native_sha256 = Some(digest(b"other original XML").into()),
             "redacted-body" => {
                 definition.batch_plan.payload = crate::telemetry::plan_in(
                     "<ShowPlanXML/>",

@@ -1,6 +1,7 @@
 //! The actual shared reader/parser/verifier over bounded controlled replies, never a native cost qualification.
 use super::*;
-use crate::read::Parameter;
+use crate::read::{Parameter, ReadResult};
+use crate::value::Rec;
 use culprit_model::plan_facts::{RelationalInputKind, RelationalInputProvenance};
 use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{cache, guard};
 use culprit_mssql_knowledge::request_work::{
@@ -79,7 +80,7 @@ async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_ind
     let MssqlExecutionProfiles::Observed { operators, .. } = &point.profiles else { panic!() };
     assert_eq!(operators.node(0).unwrap().relational_input, Some(proof.bindings[0].input));
     let calls = &reader.session().inner.calls;
-    assert!(calls[6].sql.contains("st.objectid AS module_object_id"));
+    assert!(calls[6].sql.contains("body.objectid AS module_object_id"));
     assert_eq!(calls[6].sql, calls[9].sql);
     let (Parameter::Text(selected), Parameter::Text(rechecked)) = (&calls[6].parameters[0], &calls[9].parameters[0])
     else {
@@ -97,8 +98,7 @@ async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_ind
         &point.context,
         &point.work,
         &point.statement,
-        &point.workers_before,
-        &point.workers_after,
+        &point.workers,
         &point.profiles,
         &point.relational_inputs,
     ))

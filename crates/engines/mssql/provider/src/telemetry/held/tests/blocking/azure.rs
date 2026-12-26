@@ -33,9 +33,9 @@ async fn capture(authority: Rec, load: Rec, after: Rec) -> (Result<BlockingRead>
         Ok(vec![authority]),
         Ok(vec![load]),
         Ok(participants()),
-        Ok(vec![details(42, "SELECT 42")]),
         Ok(vec![culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant(0, &metadata(42))]),
         Ok(vec![after]),
+        Ok(vec![details(0, "SELECT 42")]),
     ])
     .with_generation(1);
     let mut held = ActivityReader::new(
@@ -70,7 +70,7 @@ async fn pressure_or_different_native_owner_withholds_the_investigation() {
         (row(5), high, row(5), 3),
         (moved.clone(), pressure(), row(5), 2),
         (hidden, pressure(), row(5), 2),
-        (row(5), pressure(), moved, 7),
+        (row(5), pressure(), moved, 6),
     ] {
         let (outcome, held) = capture(before, load, after).await;
         let error = outcome.err().expect("unverified investigation");

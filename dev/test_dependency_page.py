@@ -50,6 +50,7 @@ culprit-shared = { path = "../../../culprit-shared" }
         manifest.parent.mkdir(parents=True)
         manifest.write_text("""
 plan_rules = ["demo"]
+[answer_groups]
 [union_docs]
 Engine = ""
 DatabaseProduct = ""
@@ -66,6 +67,11 @@ plan_codecs = []
 deadlock_codecs = []
 event_formats = ["demo"]
 event_batch = "DemoEvents"
+[engines.knowledge]
+package = "culprit-demo-knowledge"
+fact = "DemoFact"
+over = []
+answers = []
 """)
 
     def package(self, directory, name, declarations=""):

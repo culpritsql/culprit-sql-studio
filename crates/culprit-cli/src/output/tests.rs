@@ -160,6 +160,50 @@ fn live_counts_a_session_with_two_waiting_requests_once() {
 }
 
 #[test]
+fn live_says_that_a_batch_is_not_the_current_statement_and_why_there_is_no_sql() {
+    use culprit_model::{
+        NativeIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+    use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
+
+    let session = |id: &str, sql: Option<&str>| serde_json::json!({ "id": id, "state": "running", "sql": sql });
+    let mut live: culprit_core::LiveState = serde_json::from_value(serde_json::json!({
+        "taken_at": "2026-01-01T12:00:00Z", "session_actions": [], "waits": [], "notes": [],
+        "sessions": [session("51", None), session("52", None), session("53", None), session("54", Some("SELECT 4")), session("55", None), session("56", Some("SELECT 6"))],
+    }))
+    .unwrap();
+    let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1;\n SELECT 2".into()) };
+    let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+    let unread = CodeContent::Batch { text: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized } };
+    let around = RequestCode {
+        identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+        content: module.clone(),
+        phase: CodePhase::Running,
+    };
+    let code = [(batch, CodePhase::Unknown), (module, CodePhase::Ended), (unread, CodePhase::Unknown)];
+    for (session, (content, phase)) in live.sessions.iter_mut().zip(code) {
+        let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+        session.code = Some(RequestCode { identity, content, phase });
+    }
+    live.sessions[2].sql_unavailable = Some(PayloadUnavailable::Oversized);
+    live.sessions[4].sql_unavailable = Some(PayloadUnavailable::Restricted);
+    live.sessions[5].code = Some(around);
+    let said = lines(|out| out.live(&live)).join("\n");
+    let shown = [
+        "The current statement isn't known. Any SQL shown for the request is its whole batch. · SELECT 1; SELECT 2",
+        "The last statement of this request had ended, but the request itself hadn't. The request was in dbo.close_day.",
+        "The current statement isn't known. SQL was unavailable because it exceeded the capture limit.",
+        "SELECT 4",
+        "SQL was unavailable because access was restricted.",
+        "The request was in dbo.close_day. · SELECT 6",
+    ];
+    for line in shown {
+        assert!(said.lines().any(|shown| shown.ends_with(&format!("  {line}"))), "{said}");
+    }
+}
+
+#[test]
 fn a_running_statement_reads_from_its_totals_down_to_its_steps() {
     use culprit_model::actual::{NodeProgress, NodeState};
 
@@ -253,24 +297,57 @@ fn the_slowest_step_of_a_batch_mode_plan_is_the_one_that_took_longest() {
     assert!(of("Parallelism")[0].starts_with("<1%"), "{said:?}");
 }
 
-#[test]
-fn a_plan_says_which_indexes_it_assumes_when_it_ran_and_with_which_triggers() {
+fn said(plan: &str, edit: &dyn Fn(&mut culprit_model::plan::PlanFacts)) -> String {
     let roster = culprit_portable_roster::builtin_roster();
-    let said = |plan: &str, edit: &dyn Fn(&mut culprit_model::plan::PlanFacts)| {
-        let mut plan = culprit_workspace::plan_io::read(plan, &roster).unwrap();
-        edit(plan.facts_mut());
-        let owner = roster.require(&plan.engine).unwrap().plan_policy();
-        let view = culprit_portable_roster::PlanView::open(&plan, owner).unwrap();
-        lines(|out| out.plan_in(view).unwrap()).join("\n")
+    let mut plan = culprit_workspace::plan_io::read(plan, &roster).unwrap();
+    edit(plan.facts_mut());
+    let owner = roster.require(&plan.engine).unwrap().plan_policy();
+    let view = culprit_portable_roster::PlanView::open(&plan, owner).unwrap();
+    lines(|out| out.plan_in(view).unwrap()).join("\n")
+}
+
+#[test]
+fn a_plan_that_ran_says_how_much_cpu_its_functions_used() {
+    let timed = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1,
+        "Actual Total Time":950},"Execution Time":950}"#;
+    let untimed = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1}}"#;
+    let facts = |udf: Option<f64>| {
+        move |facts: &mut culprit_model::plan::PlanFacts| (facts.cpu_ms, facts.udf_cpu_ms) = (Some(900.0), udf)
     };
+    assert!(said(timed, &facts(Some(500.0))).contains("900 ms CPU · 500 ms CPU in scalar functions"));
+    assert!(said(untimed, &facts(Some(500.0))).contains(" · 500 ms CPU in scalar functions"));
+    for none in [None, Some(0.0)] {
+        assert!([timed, untimed].iter().all(|plan| !said(plan, &facts(none)).contains("scalar functions")), "{none:?}");
+    }
+}
+
+#[test]
+fn a_plan_says_which_indexes_it_assumes_and_which_triggers_ran() {
     let assumed = said(r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5}}"#, &|facts| {
         facts.virtual_indexes = vec!["orders_by_day".into()];
     });
     assert!(assumed.contains("orders_by_day"), "{assumed}");
     let ran = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1},
         "Triggers":[{"Trigger Name":"orders_audit","Relation":"orders","Time":1.5,"Calls":3}]}"#;
-    let ran = said(ran, &|facts| facts.last_run_at = Some("2026-10-11T12:00:00Z".to_owned().try_into().unwrap()));
-    assert!(ran.contains("2026-10-11 12:00:00") && ran.contains("orders_audit"), "{ran}");
+    let ran = said(ran, &|_| {});
+    assert!(ran.contains("orders_audit"), "{ran}");
+}
+
+/// SQL Server can keep the rows of a run that is still going or was stopped, beside the time of the one before it.
+#[test]
+fn a_kept_plan_says_when_the_last_completed_run_started_and_whose_rows_it_can_hold() {
+    let untimed = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1}}"#;
+    let timed = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1,
+        "Actual Total Time":950},"Execution Time":950}"#;
+    for plan in [untimed, timed] {
+        let known = said(plan, &|facts| {
+            facts.last_run_at = Some("2026-10-11T12:00:00Z".to_owned().try_into().unwrap());
+        });
+        let sentence = "The last completed run started 2026-10-11 12:00:00Z. \
+                        The rows can come from a newer run that hasn't completed.";
+        assert!(known.lines().any(|line| line == sentence), "{known}");
+        assert!(!said(plan, &|_| {}).contains("completed run"), "a plan without the time says nothing about it");
+    }
 }
 
 #[test]
@@ -385,7 +462,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         .unwrap()
         .sources
         .iter()
-        .find(|coverage| coverage.source == culprit_core::source_id::PERFORMANCE_COUNTERS)
+        .find(|coverage| coverage.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
         .unwrap();
     let observations = records
         .iter()
@@ -634,6 +711,112 @@ fn cli_error_diagnostics_render_a_typed_retry_delay() {
 }
 
 #[test]
+fn a_read_that_ended_early_says_where_it_was_and_what_took_the_time() {
+    use culprit_model::error::{ReadInterval, ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
+    let statement = StoppedStatement {
+        template_id: "sample-template".into(),
+        elapsed_ms: 1_000.0,
+        first_row_ms: None,
+        round_trip_ms: Some(20.0),
+    };
+    let read = StoppedRead {
+        step: Some(ReadStep::Page),
+        page: Some(2),
+        stream: None,
+        interval: None,
+        statement: Some(statement.clone()),
+        limit: Some(TimeLimit::Statement),
+        refused: None,
+        stop_confirmed: true,
+        steps: vec![
+            StepTime { step: ReadStep::Describe, elapsed_ms: 400.0 },
+            StepTime { step: ReadStep::Page, elapsed_ms: 1_200.0 },
+        ],
+    };
+    let lines = |read| {
+        diagnostic_lines(Error::internal("unchanged").with_stopped_read(Some(read)).diagnostic()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines(read.clone()),
+        [
+            "The read stopped at page 2.",
+            "One statement reached its time limit.",
+            "Statement sample-template ran for 1.0 s and sent no row.",
+            "Time for each part: database and load 400 ms · pages 1.2 s",
+            "The server has confirmed that the read is over.",
+        ]
+    );
+    let statement = StoppedStatement { first_row_ms: Some(30.0), ..statement };
+    let late = StoppedRead { limit: Some(TimeLimit::Capture), statement: Some(statement), ..read.clone() };
+    assert_eq!(
+        lines(late)[1..3],
+        [
+            "The whole read reached its time limit.",
+            "Statement sample-template ran for 1.0 s. Its first row came after 30 ms.",
+        ]
+    );
+    let interval = ReadInterval { from: "2026-07-01T09:00:00Z".into(), until: "2026-07-01T10:00:00Z".into() };
+    let history = StoppedRead { stream: Some("query-runtime".into()), interval: Some(interval), ..read.clone() };
+    assert_eq!(
+        lines(history)[..2],
+        [
+            "The read stopped at page 2 of query-runtime.",
+            "The read asked for the history from 2026-07-01T09:00:00Z until 2026-07-01T10:00:00Z.",
+        ]
+    );
+    let recheck = StoppedRead { step: Some(ReadStep::Recheck), stream: Some("query-runtime".into()), ..read };
+    assert_eq!(lines(recheck)[0], "The read stopped at its last check, after all pages.");
+    // Without a word from the provider only what the collector saw itself is left.
+    let silent = StoppedRead { stop_confirmed: false, ..StoppedRead::at_limit(TimeLimit::Capture) };
+    assert_eq!(
+        lines(silent),
+        ["The whole read reached its time limit.", "The server hasn't confirmed that the read is over."]
+    );
+}
+
+#[test]
+fn a_read_whose_answer_was_refused_names_the_column_and_never_its_value() {
+    use culprit_model::error::{ExpectedValue, FoundValue, ReadStep, RefusedAnswer, StoppedRead, StoppedStatement};
+    let answer = RefusedAnswer::column("log_size", ExpectedValue::WholeNumber, FoundValue::OutOfRange);
+    let refused = "The server's answer couldn't be used. Its column log_size should have a whole number, but the number \
+                   was out of range.";
+    let error = Error::internal("unchanged").with_refused_answer(answer.clone());
+    let lines = |error: &Error| diagnostic_lines(error.diagnostic()).collect::<Vec<_>>();
+    // An answer that came has ended the read, so there is nothing to confirm.
+    assert_eq!(lines(&error), [refused]);
+    let statement = StoppedStatement {
+        template_id: "sample-template".into(),
+        elapsed_ms: 20.0,
+        first_row_ms: Some(20.0),
+        round_trip_ms: None,
+    };
+    let read = StoppedRead {
+        step: Some(ReadStep::Page),
+        page: Some(1),
+        statement: Some(statement),
+        refused: Some(answer),
+        stop_confirmed: false,
+        ..StoppedRead::ended()
+    };
+    assert_eq!(
+        lines(&error.with_stopped_read(Some(read))),
+        [
+            "The read stopped at page 1.",
+            refused,
+            "Statement sample-template ran for 20 ms. Its first row came after 20 ms.",
+            "The server hasn't confirmed that the read is over.",
+        ]
+    );
+}
+
+#[test]
+fn the_reason_of_a_refused_read_is_one_of_its_lines() {
+    let refusal = culprit_model::error::SourceRefusal::unapproved_release("PostgreSQL 17", &["PostgreSQL 18"]);
+    let error = refusal.clone().into_error();
+    assert_eq!(diagnostic_lines(error.diagnostic()).collect::<Vec<_>>(), [refusal.message().render()]);
+}
+
+#[test]
 fn cli_storage_diagnostics_use_the_admitted_namespace_display() {
     let (kind, native) = StorageCode::classify_local_journal(13).unwrap();
     let error = Error::internal("unchanged").with_class(FailureClass::Io { kind, code: Some(native) });
@@ -724,6 +907,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         database_writable: Some(true),
     };
     let evidence_ref = |scope: &str| DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity { observation_id: format!("obs-{scope}"), revision: None },
         manifest_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
         source_scope_id: scope.into(),
@@ -744,7 +928,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     let mut r = report();
     // Tier 1: raw SQL & ActivityClient PII in task_space, page_waits, completed_spills,
     // query_compilation, page_server_reads.
-    r.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
         title: culprit_model::message!("view.task_space.title").into(),
@@ -792,6 +976,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 native: NativeIdentity::new("2:1:100"),
             },
             sql: DefinitionPayload::from_redacted_text("SELECT 'CANARY_PAGE_INCIDENT_SQL'".into()),
+            code: None,
             client: Some(ActivityClient {
                 application: Some("canary-app-incident".into()),
                 user: Some("canary-user-incident".into()),
@@ -812,6 +997,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 observed_at: "2026-10-01T10:00:00Z".into(),
                 request: activity_key("52"),
                 sql: DefinitionPayload::from_redacted_text("SELECT 'CANARY_PAGE_REQ_SQL'".into()),
+                code: None,
                 client: Some(ActivityClient {
                     application: Some("canary-app-req".into()),
                     user: Some("canary-user-req".into()),
@@ -1163,7 +1349,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     let md_out = markdown_report(&published);
     let text_out = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
 
-    assert!(published.sections.task_space().is_none(), "a section that the shared scan has no evidence for");
+    assert!(published.sections.section("task_space").is_none(), "a section that the shared scan has no evidence for");
     let names = ["canary-baseline-host.invalid", "canary-baseline-db"];
     assert_eq!(names.into_iter().filter(|name| !json_out.contains(name)).collect::<Vec<_>>(), [""; 0]);
     // Raw words and the evidence behind a report stay out.
@@ -1498,9 +1684,11 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
 fn assert_rejected_detail_title(report: &Report, id: &str, title: &str) {
     let source = report.sections.iter().find(|section| section.header().id == id).unwrap();
     let mut wire = serde_json::to_value(source).unwrap();
-    let body = &mut wire["detail"]["body"];
+    // A report that only one engine has says whose it is, and then holds the same.
+    let place = if wire["detail"].get("report").is_some() { "/detail/report/body" } else { "/detail/body" };
+    let body = wire.pointer_mut(place).expect("a report has a body");
     let item = if body.is_array() { &mut body[0] } else { body };
-    item["title"] = serde_json::json!(title);
+    *item.get_mut("title").expect("its body has a title") = serde_json::json!(title);
     wire["header"]["title"] = serde_json::json!({"text": title});
     let forged: culprit_core::ReportSection = serde_json::from_value(wire).unwrap();
     assert!(culprit_core::SectionSet::default().insert(forged).is_err());
@@ -1536,6 +1724,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     use std::collections::BTreeMap;
 
     let evidence_ref = |scope: &str| DiagnosticEvidenceRef {
+        origin: Default::default(),
         capture: CaptureIdentity { observation_id: format!("obs-{scope}"), revision: None },
         manifest_sha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".into(),
         source_scope_id: scope.into(),
@@ -1626,10 +1815,11 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         reason_about: Vec::new(),
         assessed_queries: vec![],
         unlisted: Vec::new(),
+        limits: Vec::new(),
     }];
 
     // Nested task_space canaries.
-    r.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_TS_SOURCE_REASON")),
         title: culprit_model::message!("view.task_space.title").into(),

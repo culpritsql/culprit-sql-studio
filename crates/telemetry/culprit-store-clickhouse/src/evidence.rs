@@ -57,6 +57,14 @@ impl AnalyticalReadStore for ClickHouseReadStore {
     ) -> Result<AnalyticalReadPage> {
         resources::read(self, contract, request, byte_limit).await
     }
+    async fn window_analyses(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        window_analyses::read(self, contract, request, byte_limit).await
+    }
     async fn unanalyzed_intervals(
         &self,
         contract: &Contract,
@@ -202,6 +210,8 @@ mod incidents;
 mod resources;
 #[cfg(feature = "write")]
 pub(crate) mod tables;
+mod warnings;
+mod window_analyses;
 
 #[cfg(test)]
 mod tests {

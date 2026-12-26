@@ -1,10 +1,11 @@
 //! Queries and original rows for each registered PostgreSQL stream.
 use super::native::{self, metadata::Metadata};
 use crate::{
-    family::catalog::DefinitionIdentity as _,
+    family::{catalog::DefinitionIdentity as _, statement_history::StatementRead},
     paged_capture::{INDEXES, PageRead as Recipe, PageRow, STATEMENTS, TABLES},
     retention::{self, RetentionCoverage},
 };
+use culprit_check_kit::statement_changes::{CounterEpoch, StatementRecord};
 use culprit_model::{GrammarProfile, Result};
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::text_query::Row;
@@ -42,6 +43,7 @@ pub(super) fn query(
         Recipe::Statements | Recipe::Definitions => native::statements::query(
             meta,
             matches!(recipe, Recipe::Definitions),
+            None,
             limit,
             budget.max_sql_bytes as usize,
             profile,
@@ -61,13 +63,10 @@ pub(super) fn query(
             profile,
         ),
         Recipe::Settings => Ok(native::settings::capture_query(limit)),
-        Recipe::Catalog(kind) => Ok(native::catalog::DefinitionRead::new(
-            kind,
-            meta.version,
-            native::catalog::DefinitionText::Withheld,
-            limit,
-        )
-        .sql()),
+        Recipe::Catalog(kind) => {
+            Ok(native::catalog::DefinitionRead::new(kind, meta.version, native::catalog::DefinitionText::Withheld)
+                .sql(limit))
+        }
         Recipe::Sequences => Ok(crate::catalog_scan::sequence_query(Some(limit))),
         Recipe::Cleanup => crate::retention::read::capture_query(meta.version, meta.standby, limit),
         Recipe::Replication => native::replication::query(
@@ -86,22 +85,42 @@ pub(super) fn query(
     }
 }
 
+pub(super) fn statements(
+    read: &mut StatementRead,
+    rows: &[Row],
+    last: bool,
+    meta: &Metadata,
+    qualified: bool,
+) -> Result<Vec<PageRow>> {
+    let sample = |row| {
+        let sample = native::statements::counters(row, meta)?;
+        if qualified {
+            native::statements::validate_guarded_sample(&sample, meta)?;
+        }
+        Ok(sample)
+    };
+    let epoch = rows.first().map(|row| native::statements::counter_epoch(row, meta)).transpose()?;
+    let samples = rows.iter().map(sample).collect::<Result<_>>()?;
+    let records = read.records(epoch.unwrap_or(CounterEpoch::UNKNOWN), samples, last)?;
+    Ok(records
+        .into_iter()
+        .map(|record| match record {
+            StatementRecord::Listed(block) => PageRow::StatementCounters(Box::new(block)),
+            StatementRecord::All(all) => PageRow::StatementPopulation(all),
+        })
+        .collect())
+}
+
 pub(super) fn decode(
     recipe: Recipe,
     row: &Row,
     meta: &Metadata,
-    budget: &CollectionBudget,
     grammar: &GrammarProfile,
     qualified: bool,
 ) -> Result<PageRow> {
     Ok(match recipe {
-        Recipe::Statements => {
-            let sample = native::statements::counters(row, meta)?;
-            if qualified {
-                native::statements::validate_guarded_sample(&sample, meta)?;
-            }
-            PageRow::StatementCounters(Box::new(sample))
-        }
+        // These rows share a record, see `statements`.
+        Recipe::Statements => return Err(native::invalid()),
         Recipe::Definitions => {
             let original = native::statements::definition(row, meta)?;
             if qualified {
@@ -116,12 +135,8 @@ pub(super) fn decode(
         }
         Recipe::Settings => PageRow::Setting(native::settings::decode(row)?.into_observation(None)?),
         Recipe::Catalog(kind) => {
-            let declaration = native::catalog::DefinitionRead::new(
-                kind,
-                meta.version,
-                native::catalog::DefinitionText::Withheld,
-                budget.max_snapshot_rows as usize + 1,
-            );
+            let declaration =
+                native::catalog::DefinitionRead::new(kind, meta.version, native::catalog::DefinitionText::Withheld);
             let catalog = declaration.decode(row)?.bind(kind, &meta.database_oid_string())?;
             let evidence = if kind == culprit_protocol::CatalogDefinitionKind::Statistics {
                 catalog.measured(culprit_model::MeasurementScope::Database, vec![])

@@ -42,14 +42,14 @@ pub fn current_execution_profile_result_with_input_context(
         context: context.clone(),
         module_parameters: None,
         statement_utf16_bytes: (statement.encode_utf16().count() * 2).to_string(),
-        statement_native_sha256: digest(statement.as_bytes()),
+        statement_native_sha256: digest(statement.as_bytes()).into(),
         plan_utf16_bytes: (plan.encode_utf16().count() * 2).to_string(),
-        plan_native_sha256: digest(plan.as_bytes()),
+        plan_native_sha256: digest(plan.as_bytes()).into(),
         proof: None,
     }));
-    assert!(culprit_core::telemetry::execution_profile_fits_source(point, &source));
     assert!(CurrentExecutionProfileEvidence::from_point(point).unwrap().has_relational_input_context());
     row.key = point.key().unwrap();
+    crate::capture_fixtures::assert_saves(&source, &rows[0]);
     (source, rows)
 }
 

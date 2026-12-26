@@ -1,6 +1,6 @@
 //! Source-selected PostgreSQL page declarations and their original observations.
 use crate::{
-    family::{catalog::DefinitionIdentity, statements::CapturedStatement},
+    family::{catalog::DefinitionIdentity, statement_texts::KnownStatement, statements::CapturedStatement},
     replication::ReplicationPoint,
     retention::{RetentionCoverage, RetentionObservation},
 };
@@ -9,7 +9,8 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext,
-    PagedSnapshotDescription, SnapshotRecord, SourcePartition, StatementCounterSample, settings::SettingObservation,
+    PagedSnapshotDescription, ShownStatements, SnapshotRecord, SourcePartition, StatementCounterBlock,
+    StatementPopulation, settings::SettingObservation,
 };
 pub const POSTGRES_CLEANUP_SOURCE: &str = "postgres-cleanup";
 pub const POSTGRES_SEQUENCES_SOURCE: &str = "postgres-sequences";
@@ -57,7 +58,10 @@ impl PageRead {
 
     fn source_for(self, row: &PageRow) -> culprit_model::Result<&str> {
         Ok(match (self, row) {
-            (Self::Statements, PageRow::StatementCounters(_))
+            (
+                Self::Statements,
+                PageRow::StatementCounters(_) | PageRow::StatementPopulation(_) | PageRow::ShownStatements(_),
+            )
             | (Self::Definitions, PageRow::StatementDefinition(_)) => STATEMENTS,
             (Self::Catalog(kind), PageRow::Catalog(actual, _)) if kind == *actual => kind.source(),
             (Self::Settings, PageRow::Setting(_)) => crate::family::settings::SOURCE,
@@ -102,6 +106,7 @@ pub struct PageHeader {
     pub(crate) sources: Vec<String>,
     pub(crate) owner: Engine,
     pub(crate) max_sql_bytes: usize,
+    pub(crate) version: u32,
 }
 
 impl PageHeader {
@@ -154,11 +159,13 @@ impl PageHeader {
 
     fn belongs_to_capture(&self, row: &PageRow) -> bool {
         match row {
-            PageRow::StatementCounters(sample) => {
+            PageRow::StatementPopulation(all) => all.scope == MeasurementScope::Database,
+            PageRow::StatementCounters(block) => block.samples.iter().all(|sample| {
                 sample.member.is_none()
                     && sample.scope == MeasurementScope::Database
                     && self.owns_statement(&sample.identity)
-            }
+            }),
+            PageRow::ShownStatements(known) => known.iter().all(|known| self.owns_statement(known.identity())),
             PageRow::StatementDefinition(original) => self.owns_statement(original.identity()),
             PageRow::Catalog(kind, evidence) => {
                 let catalog = evidence.catalog();
@@ -189,12 +196,36 @@ impl PageHeader {
         if self.read != PageRead::Definitions || !self.owns_statement(original.identity()) {
             return Err(CollectionStop::InvalidPage.error());
         }
-        original.bind(source, self.max_sql_bytes, self.owner.grammar())
+        let mut definition = original.bind(source, self.max_sql_bytes, self.owner.grammar())?;
+        crate::recorded_statement::record_tables_in_id(&mut definition.context, self.version);
+        Ok(definition)
+    }
+
+    /// The SQL that goes with the counters of this read.
+    pub fn shown(
+        &self,
+        known: Vec<KnownStatement>,
+        source: &impl culprit_protocol::query_definitions::DefinitionSource,
+    ) -> culprit_model::Result<ShownStatements> {
+        if self.read != PageRead::Statements || !known.iter().all(|known| self.owns_statement(known.identity())) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        let bind = |known: KnownStatement| {
+            let mut definition = known.bind(source)?;
+            crate::recorded_statement::record_tables_in_id(&mut definition.context, self.version);
+            Ok(definition)
+        };
+        let definitions = known.into_iter().map(bind).collect::<culprit_model::Result<_>>()?;
+        Ok(ShownStatements { scope: MeasurementScope::Database, definitions })
     }
 }
 
 pub enum PageRow {
-    StatementCounters(Box<StatementCounterSample>),
+    StatementCounters(Box<StatementCounterBlock>),
+    /// All statements of a server, if the read lists only some of them.
+    StatementPopulation(Box<StatementPopulation>),
+    /// The SQL of the statements that lead the read, as far as sessions have shown it.
+    ShownStatements(Vec<KnownStatement>),
     StatementDefinition(CapturedStatement),
     Catalog(CatalogDefinitionKind, culprit_model::catalog::CatalogEvidence),
     Retention(Box<RetentionObservation>),
@@ -220,6 +251,7 @@ mod tests {
             properties: Default::default(),
             definition: None,
             has_definition: false,
+            digests: Default::default(),
         }
         .bind(kind, "443")
         .unwrap();

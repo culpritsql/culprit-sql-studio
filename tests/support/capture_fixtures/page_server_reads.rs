@@ -231,6 +231,7 @@ fn runtime(
         executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Microseconds, 125.0)],
         page_server_reads: Some(Box::new(statistics)),
+        is_forced: None,
         first_execution_at: Some("2020-01-01T06:01:00Z".into()),
         last_execution_at: Some("2020-01-01T06:59:00Z".into()),
     })

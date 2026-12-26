@@ -2,19 +2,30 @@
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
 use super::participants::RequestState;
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants};
+use crate::activity::reads::ActivityContext;
+use crate::platform::BLOCKING_RELEASES;
+use crate::session::missing_reason;
+use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::activity::{
-    ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
-    MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH,
+    ActivityWaitOwner, AnswerPart, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
+    ChainAnswer, ChainMember, MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, MissingPart, MissingReason, RequestWork,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+mod last_change;
+mod locked_objects;
 pub mod metadata_locks;
 pub mod output_context;
+mod recall;
+mod takers;
+pub use locked_objects::WantedName;
+pub use recall::RecordedWork;
+pub use takers::ChainEnd;
 
 pub use crate::activity::blocking::SOURCE;
 use crate::activity::blocking::{BlockingLookup, BlockingRead};
@@ -26,7 +37,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         focus: &BlockingLookup,
         profile: Option<&super::ActivityApproval>,
     ) -> Result<BlockingRead> {
-        if !RequestLocator::accepts(focus.origin.as_origin().statement_identity) {
+        if !RequestLocator::accepts(focus.origin.as_origin().work()) {
             return Err(invalid());
         }
         let mut pending = match profile {
@@ -37,33 +48,30 @@ impl<R: SqlServerSession> ActivityReader<R> {
         pending.require_complete()?;
         let authority = pending.native_authority()?;
         let connection_generation = authority.connection_generation();
-        let standalone = authority.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
+        let shows_schema_locks = BlockingScope::shows_schema_locks(&authority.activity);
         self.require_blocking_connection(connection_generation)?;
-        let selected = BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?;
+        let selected = if focus.waits_for_lock {
+            BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?
+        } else {
+            BlockingSelection::of_nobody(&self.options.budget)
+        };
         selected.restrict(&mut pending);
         let origin = focus.origin.as_origin();
-        let lock_snapshot = if standalone
-            && origin.statement_identity.is_some()
+        let mut missing = Vec::new();
+        let lock_snapshot = if shows_schema_locks
+            && origin.work() != RequestWork::Unnamed
             && selected.observed()
             && selected.context.closure.status == BlockingClosureStatus::Observed
             && metadata_locks::selected(&pending.baseline.frame, origin.actor)
             && let Some(limit) = metadata_locks::snapshot_limit(&pending.baseline.frame, &self.options.budget)
         {
-            let observed = metadata_locks::read(self, &pending.baseline.frame, limit).await?;
-            self.require_blocking_connection(connection_generation)?;
-            Some(observed)
+            self.lock_list(&pending.baseline.frame, limit, &mut missing).await?
         } else {
             None
         };
-        if selected.observed() && selected.context.closure.status != BlockingClosureStatus::NotRead {
-            let limit = self.options.budget.max_sql_bytes;
-            // Current SQL only. The same enrichment guards generations/locators; idle previous batches stay uncollected.
-            self.enrich(&mut pending.baseline.frame, &selected.context.keys, false, limit).await?;
-            self.require_blocking_connection(connection_generation)?;
-        }
-        if let Some(first) = lock_snapshot {
-            let last = metadata_locks::read(self, &pending.baseline.frame, first.limit).await?;
-            self.require_blocking_connection(connection_generation)?;
+        if let Some(first) = lock_snapshot
+            && let Some(last) = self.lock_list(&pending.baseline.frame, first.limit, &mut missing).await?
+        {
             metadata_locks::attach(&mut pending.baseline.frame, &first, &last)?;
         }
         let check = if selected.observed() {
@@ -72,8 +80,62 @@ impl<R: SqlServerSession> ActivityReader<R> {
             FinalRequestCheck { state: BlockingRequestState::NotRead, at: None }
         };
         self.require_blocking_connection(connection_generation)?;
-        let completed = pending.finish(self).await?;
-        finish_observation(completed, focus, selected, check)
+        let mut completed = pending.finish(self).await?;
+        require_the_same_source(&completed, focus, &check)?;
+        // Who waited for whom is complete and checked from here on. Everything after it only adds a part.
+        let is_shown = selected.observed() && selected.context.closure.status != BlockingClosureStatus::NotRead;
+        let shown = if is_shown { selected.context.keys.clone() } else { BTreeSet::new() };
+        let answers = self.answer_about_the_chain(focus, &mut completed.frame, &shown, &mut missing).await?;
+        Ok(finish_observation(completed, selected, check, (answers, missing)))
+    }
+    /// One of the two lists of locks that have to agree, or a note that they are missing.
+    async fn lock_list(
+        &mut self,
+        frame: &ActivityFrame,
+        limit: u32,
+        missing: &mut Vec<MissingPart>,
+    ) -> Result<Option<metadata_locks::data::Snapshot>> {
+        let connection = self.connection_generation();
+        let list = metadata_locks::read(self, frame, limit).await;
+        // The rest of the chain has to come from the same session.
+        match list {
+            Ok(list) => {
+                self.require_blocking_connection(connection)?;
+                Ok(Some(list))
+            }
+            Err(error) if !self.still_holds(connection) => Err(error),
+            Err(error) => {
+                missing.push(MissingPart { part: AnswerPart::Locks, reason: missing_reason(error)? });
+                Ok(None)
+            }
+        }
+    }
+    /// The sessions may be gone or may run something else by now. What the poll saw is still known by its name.
+    ///
+    /// One query for each part, the texts first. A part that is refused or takes too long costs nothing else.
+    async fn answer_about_the_chain(
+        &mut self,
+        focus: &BlockingLookup,
+        frame: &mut ActivityFrame,
+        shown: &BTreeSet<ActivityKey>,
+        missing: &mut Vec<MissingPart>,
+    ) -> Result<Vec<ChainAnswer>> {
+        let connection = self.connection_generation();
+        // Without the session that read the chain, nobody knows whether another one reaches the same server.
+        let gone = |reader: &Self, failed: Option<MissingReason>| failed.filter(|_| !reader.still_holds(connection));
+        let mut note = |part, failed: Option<MissingReason>| {
+            missing.extend(failed.map(|reason| MissingPart { part, reason }));
+        };
+        let (mut answers, failed) = self.read_texts(frame, shown, &focus.recorded).await?;
+        note(AnswerPart::Statements, failed);
+        let gone_before = gone(self, failed);
+        let failed = self.find_lock_takers(&focus.ends, gone_before, &mut answers).await?;
+        note(AnswerPart::LockTaker, failed);
+        let gone_before = gone_before.or(gone(self, failed));
+        let failed = self.name_locked_objects(&focus.locks, gone_before, &mut answers).await?;
+        note(AnswerPart::ObjectName, failed);
+        last_change::name_last_changes(&focus.ends, &mut answers);
+        Ok(answers)
     }
     fn require_blocking_connection(&self, original: Option<u64>) -> Result<()> {
         if self.connection_generation() != original {
@@ -90,7 +152,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let ordinal = frame.records.iter().position(|row| row.facts.key == *origin.actor).ok_or_else(invalid)?;
         let checks = self.request_participants(frame, &[ordinal]).await?;
         let check = checks.get(&ordinal).ok_or_else(invalid)?;
-        let state = match check.verified_state(origin.actor, origin.statement_identity, focus.query_hash.as_deref()) {
+        let state = match check.verified_state(origin.actor, origin.work(), focus.query_hash.as_deref()) {
             RequestState::SameStatement => BlockingRequestState::SameStatement,
             RequestState::Missing => BlockingRequestState::Missing,
             RequestState::Changed => BlockingRequestState::Changed,
@@ -98,6 +160,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         Ok(FinalRequestCheck { state, at: Some(check.at.clone()) })
     }
+}
+fn answer_for<'a>(answers: &'a mut Vec<ChainAnswer>, asked: &ChainMember) -> &'a mut ChainAnswer {
+    let known = answers.iter().position(|answer| answer.key == asked.key);
+    let at = known.unwrap_or_else(|| {
+        answers.push(ChainAnswer::about(asked));
+        answers.len() - 1
+    });
+    &mut answers[at]
 }
 struct FinalRequestCheck {
     state: BlockingRequestState,
@@ -108,6 +178,12 @@ struct BlockingSelection {
     context: BlockingContextSelection,
 }
 impl BlockingSelection {
+    /// The same server answers, and no session was read there.
+    fn of_nobody(budget: &CollectionBudget) -> Self {
+        let context = not_read(BTreeSet::new(), budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS));
+        Self { binding: FocusedRequestBinding::Matched, context }
+    }
+
     fn from_frame(frame: &ActivityFrame, focus: &BlockingLookup, budget: &CollectionBudget) -> Result<Self> {
         let actor = focus.origin.as_origin().actor;
         let binding = binding(focus, &frame.records)?;
@@ -130,23 +206,23 @@ impl BlockingSelection {
         Ok(Self { binding, context })
     }
     fn observed(&self) -> bool {
-        self.binding == FocusedRequestBinding::Matched
+        self.binding == FocusedRequestBinding::Matched && !self.context.keys.is_empty()
     }
     fn restrict(&self, pending: &mut PendingActivityFrame) {
         pending.baseline.frame.records.retain(|row| self.context.keys.contains(&row.facts.key));
-        let count = pending.baseline.frame.records.len() as u32;
-        pending.baseline.coverage = StateSourceCoverage::observed(SOURCE.into(), count, false);
+        let records = &pending.baseline.frame.records;
+        pending.baseline.coverage = StateSourceCoverage::observed(SOURCE.into(), records.len() as u32, false)
+            .with_unread_counts(crate::row::unread_counts(records.iter().map(|record| &record.unread)));
         if self.context.closure.is_limited() {
             pending.baseline.coverage.stopped = Some(CollectionStop::RowLimit);
         }
     }
 }
-fn finish_observation(
-    completed: CompletedActivityFrame,
+fn require_the_same_source(
+    completed: &CompletedActivityFrame,
     focus: &BlockingLookup,
-    selected: BlockingSelection,
-    check: FinalRequestCheck,
-) -> Result<BlockingRead> {
+    check: &FinalRequestCheck,
+) -> Result<()> {
     let context = completed.action_context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if !focus.origin.as_origin().matches_scope(context)
         || check.at.as_deref().is_some_and(|at| {
@@ -156,9 +232,17 @@ fn finish_observation(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
+    Ok(())
+}
+fn finish_observation(
+    completed: CompletedActivityFrame,
+    selected: BlockingSelection,
+    check: FinalRequestCheck,
+    (answers, missing): (Vec<ChainAnswer>, Vec<MissingPart>),
+) -> BlockingRead {
     let membership =
         if selected.observed() { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
-    Ok(BlockingRead {
+    BlockingRead {
         frame: culprit_protocol::activity::ActivityFrame {
             context: completed.context,
             snapshot: completed.snapshot,
@@ -167,34 +251,44 @@ fn finish_observation(
         outcome: FocusedRequestOutcome { binding: selected.binding, membership },
         request_end: check.state,
         closure: selected.context.closure,
+        answers,
+        missing,
         detail: (),
-    })
+    }
 }
-/// A held Azure SQL database exposes the local request census. The server-wide
-/// output roster and paired schema-lock snapshots require the standalone profile.
+/// What the read can add to the census of requests.
 pub(super) enum BlockingScope {
-    Standalone,
+    /// The output of the other sessions.
+    Instance,
+    /// A database of Azure SQL Database shows its own requests only.
     AzureDatabase,
 }
 
 impl BlockingScope {
     pub(super) fn resolve(authority: &crate::local_source::Context, focus: &BlockingLookup) -> Result<Self> {
         let activity = &authority.activity;
-        let standalone = crate::platform::qualified_enterprise_2022(activity.edition, activity.major)
-            && activity.replica_id.is_none();
-        let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
-            && crate::activity::profile::supports_builtin_census(activity.edition, activity.major);
-        if (!standalone && !azure) || activity.writable != Some(true) {
+        let release = crate::SqlServerVersion::from_native(activity.edition, activity.major)?;
+        if !release.supports_blocking() {
+            return Err(SourceRefusal::unapproved_release(&release.product(), BLOCKING_RELEASES).into_error());
+        }
+        if activity.writable != Some(true) {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.unsupported"),
             ));
         }
+        authority.require_server()?;
         if !authority.is_qualified() || !authority.database_wide {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         participants::matches_owner(focus.origin.as_origin(), &focus.epoch, authority)?;
-        Ok(if azure { Self::AzureDatabase } else { Self::Standalone })
+        let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
+        Ok(if azure { Self::AzureDatabase } else { Self::Instance })
+    }
+
+    /// The columns of this list were checked on one edition and version only.
+    fn shows_schema_locks(activity: &ActivityContext) -> bool {
+        crate::platform::qualified_enterprise_2022(activity.edition, activity.major) && activity.replica_id.is_none()
     }
 }
 fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedRequestBinding> {
@@ -213,9 +307,7 @@ fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedReq
     }
     Ok(match current {
         None => FocusedRequestBinding::ParticipantMissing,
-        Some(row)
-            if row.facts.key == *origin.actor && row.facts.statement_identity.as_ref() == origin.statement_identity =>
-        {
+        Some(row) if row.facts.key == *origin.actor && origin.work().goes_on_as(row.facts.work()) => {
             FocusedRequestBinding::Matched
         }
         Some(_) => FocusedRequestBinding::ParticipantChanged,
@@ -236,5 +328,7 @@ fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
+#[cfg(test)]
+mod parts_tests;
 #[cfg(test)]
 mod tests;

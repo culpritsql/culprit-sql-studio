@@ -1,19 +1,11 @@
-//! Maps an engine to its provider. New engines plug in here behind a cargo feature.
+//! Maps an engine to its provider. A new engine is a package `culprit-<engine>-host`, a line in engines.toml and a Cargo
+//! feature with the engine's tag.
 
-#[cfg(feature = "clickhouse")]
-mod clickhouse;
-#[cfg(feature = "mssql")]
-pub(crate) mod mssql;
-#[cfg(feature = "mysql")]
-pub(crate) mod mysql;
-#[cfg(any(feature = "postgres", feature = "yugabyte"))]
-mod pgwire;
-#[cfg(feature = "postgres")]
-pub(crate) mod postgres;
-#[cfg(feature = "sqlite")]
-mod sqlite;
-#[cfg(feature = "yugabyte")]
-mod yugabyte;
+mod hosts;
+#[cfg(all(test, feature = "mssql-native-tests"))]
+pub(crate) mod mssql_server_tests;
+#[cfg(all(test, feature = "mysql-native-tests"))]
+pub(crate) mod mysql_server_tests;
 
 use crate::{Provider, ProviderRegistration};
 use culprit_model::{
@@ -22,53 +14,20 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-#[cfg(any(
-    feature = "mssql",
-    feature = "postgres",
-    feature = "yugabyte",
-    feature = "mysql",
-    feature = "sqlite",
-    feature = "clickhouse"
-))]
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
-#[cfg(any(
-    feature = "mssql",
-    feature = "postgres",
-    feature = "yugabyte",
-    feature = "mysql",
-    feature = "sqlite",
-    feature = "clickhouse"
-))]
-use std::sync::Arc;
+use culprit_provider_contract::ProviderDeclaration;
 
-/// An engine this build can connect to: its ID, every source a scan of it reads, and how to build its provider.
-type Installed = (EngineId, &'static [Source], fn() -> Result<ProviderRegistration>);
+/// What the package of an engine's adapter says about itself.
+type Declare = fn() -> ProviderDeclaration;
 
-/// A new engine is one row here and a file of its own beside this one.
-const INSTALLED: &[Installed] = &[
-    #[cfg(feature = "mssql")]
-    (engine_ids::MSSQL, culprit_mssql_provider::sources::ALL, mssql_registration),
-    #[cfg(feature = "postgres")]
-    (engine_ids::POSTGRES, culprit_postgres_provider::sources::ALL, postgres_registration),
-    #[cfg(feature = "clickhouse")]
-    (engine_ids::CLICKHOUSE, culprit_clickhouse_provider::sources::ALL, clickhouse_registration),
-    #[cfg(feature = "yugabyte")]
-    (engine_ids::YUGABYTE, culprit_yugabyte_provider::sources::ALL, yugabyte_registration),
-    #[cfg(feature = "mysql")]
-    (engine_ids::MYSQL, culprit_mysql_provider::sources::ALL, mysql_registration),
-    #[cfg(feature = "sqlite")]
-    (engine_ids::SQLITE, culprit_sqlite_provider::sources::ALL, sqlite_registration),
-];
-
-fn installed(engine: &EngineId) -> Option<&'static Installed> {
-    INSTALLED.iter().find(|(id, ..)| id == engine)
+fn declared(engine: &EngineId) -> Option<ProviderDeclaration> {
+    hosts::HOSTS.iter().map(|declare| declare()).find(|declaration| declaration.engine == *engine)
 }
 
-/// Every source a scan reads on `engine`, as its provider declares them (`<provider>/src/sources.rs`); empty for an
-/// engine this build has no provider for.
+/// Every source that a scan of `engine` reads, as the engine declares them in its `DECLARED_READS`. Empty if this build
+/// can't open the engine.
 pub fn sources(engine: EngineId) -> &'static [Source] {
-    installed(&engine).map_or(&[], |(_, sources, _)| sources)
+    declared(&engine).map_or(&[], |declaration| declaration.reads.sources)
 }
 
 pub fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
@@ -132,16 +91,7 @@ impl DriverSelectionError {
 
 /// An admitted operation owns the profile, even when the caller installed a
 /// custom roster. Only standalone factories fall back to their built-in profile.
-#[cfg(any(
-    test,
-    feature = "mssql",
-    feature = "postgres",
-    feature = "yugabyte",
-    feature = "mysql",
-    feature = "sqlite",
-    feature = "clickhouse"
-))]
-fn driver_owner(
+pub(crate) fn driver_owner(
     spec: &ConnectionSpec,
     context: &crate::ProviderReadContext,
     expected: EngineId,
@@ -160,133 +110,12 @@ fn driver_owner(
 pub(crate) fn driver_registration(
     engine: &EngineId,
 ) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
-    let (_, _, register) = installed(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
-    register().map_err(DriverSelectionError::Registration)
-}
-
-#[cfg(feature = "sqlite")]
-fn sqlite_registration() -> Result<ProviderRegistration> {
-    ProviderRegistration::new(
-        engine_ids::SQLITE,
-        Arc::new(|spec, context| Ok(Box::new(sqlite::SqliteBinding::open(spec, context)?))),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        sqlite::recipes::declarations(),
-    )
-}
-
-#[cfg(feature = "yugabyte")]
-fn yugabyte_registration() -> Result<ProviderRegistration> {
-    ProviderRegistration::new(
-        engine_ids::YUGABYTE,
-        Arc::new(|spec, context| {
-            let driver = culprit_yugabyte_provider::YugabyteProvider::new_in(
-                spec,
-                driver_owner(spec, &context, engine_ids::YUGABYTE)?,
-                pgwire::observe(&context),
-            )?;
-            context.complete_reader_coverage();
-            Ok(Box::new(yugabyte::YugabyteBinding(driver)))
-        }),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        yugabyte::declarations(),
-    )
-}
-
-#[cfg(feature = "clickhouse")]
-fn clickhouse_registration() -> Result<ProviderRegistration> {
-    let registration = ProviderRegistration::new(
-        engine_ids::CLICKHOUSE,
-        Arc::new(|spec, context| Ok(Box::new(clickhouse::ClickHouseBinding::open(spec, context)?))),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        clickhouse::recipes::telemetry_recipes(),
-    )?
-    .with_builtin_safety(
-        culprit_clickhouse_provider::component_version(),
-        Arc::new(clickhouse::recipes::verify_builtin_safety),
-    )?;
-    #[cfg(feature = "collector")]
-    let registration = registration.with_profile_selectors(clickhouse::recipes::telemetry_profile_selectors())?;
-    Ok(registration)
-}
-#[cfg(feature = "mysql")]
-fn mysql_registration() -> Result<ProviderRegistration> {
-    let registration = ProviderRegistration::new(
-        engine_ids::MYSQL,
-        Arc::new(|spec, context| Ok(Box::new(mysql::MysqlBinding::new(spec, context)?))),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        mysql::recipe_catalog(),
-    )?
-    .with_builtin_safety(culprit_mysql_provider::component_version(), Arc::new(mysql::verify_builtin_safety))?;
-    #[cfg(feature = "collector")]
-    let registration = registration.with_profile_selectors(mysql::profile_selectors())?;
-    Ok(registration)
-}
-
-#[cfg(feature = "postgres")]
-fn postgres_registration() -> Result<ProviderRegistration> {
-    let registration = ProviderRegistration::new(
-        engine_ids::POSTGRES,
-        Arc::new(|spec, context| {
-            let driver = culprit_postgres_provider::PostgresProvider::new_in(
-                spec,
-                driver_owner(spec, &context, engine_ids::POSTGRES)?,
-                pgwire::observe(&context),
-            )?;
-            context.complete_reader_coverage();
-            Ok(Box::new(postgres::PostgresBinding(driver)))
-        }),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        postgres::declarations(),
-    )?;
-    let registration = registration.with_builtin_safety(
-        culprit_postgres_provider::component_version(),
-        Arc::new(postgres::verify_builtin_safety),
-    )?;
-    #[cfg(feature = "collector")]
-    let registration = registration.with_profile_selectors(postgres::recipes::profile_selectors())?;
-    Ok(registration)
-}
-
-#[cfg(feature = "mssql")]
-fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistration> {
-    #[cfg(feature = "collector")]
-    let registration = registration.with_profile_selectors(mssql::recipes::profile_selectors())?;
-    Ok(registration)
-}
-
-/// Bind an already constructed SQL Server driver to Workspace's interactive provider contract.
-#[cfg(feature = "mssql")]
-pub fn bind_mssql(driver: culprit_mssql_provider::MssqlProvider) -> Box<dyn Provider> {
-    Box::new(mssql::MssqlBinding(driver))
-}
-
-#[cfg(feature = "mssql")]
-fn mssql_registration() -> Result<ProviderRegistration> {
-    let registration = ProviderRegistration::new(
-        engine_ids::MSSQL,
-        Arc::new(|spec, context| Ok(Box::new(mssql::MssqlBinding::new(spec, context)?))),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        mssql::recipes::declarations(),
-    )?
-    .with_builtin_safety(
-        culprit_mssql_provider::component_version(),
-        Arc::new(crate::registry::mssql::builtin_safety::verify),
-    )?;
-    #[cfg(feature = "collector")]
-    let registration = registration.with_native_qualification_issuer(
-        Arc::new(|spec, request| {
-            mssql::MssqlBinding(culprit_mssql_provider::MssqlProvider::new(spec)?).qualification_source(request)
-        }),
-        Arc::new(|evidence| {
-            culprit_core::facts::mssql::assess_recipe_qualification(evidence.manifest, evidence.captured.source())
-        }),
-    )?;
-    profile_intake(registration)
+    let declaration = declared(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
+    ProviderRegistration::declared(declaration).map_err(DriverSelectionError::Registration)
 }
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::EngineId;
     use culprit_protocol::connection::ConnectionSpec;
 
     use super::*;
@@ -319,11 +148,6 @@ mod tests {
                 Ok(registration) => {
                     assert!(!sources(engine.clone()).is_empty(), "{engine:?} has no sources");
                     assert!(culprit_protocol::recipes::recipe_catalog_is_valid(registration.telemetry_recipes()));
-                    #[cfg(feature = "mssql")]
-                    if engine == engine_ids::MSSQL {
-                        assert_eq!(registration.telemetry_recipes(), mssql::recipes::declarations());
-                        assert!(!registration.telemetry_recipes().is_empty());
-                    }
                     assert!(
                         !registration.telemetry_recipes().is_empty(),
                         "{engine:?} hides implemented native sources"
@@ -399,41 +223,33 @@ mod tests {
         }
     }
 
+    /// An investigation that nobody asks for would look like a working one.
     #[test]
-    fn every_builtin_registration_uses_its_own_native_dispatch_catalog() {
-        type Catalog = fn() -> Vec<culprit_core::telemetry::RecipeDescriptor>;
-        let catalogs: &[(EngineId, Catalog)] = &[
-            #[cfg(feature = "clickhouse")]
-            (engine_ids::CLICKHOUSE, clickhouse::recipes::telemetry_recipes),
-            #[cfg(feature = "mssql")]
-            (engine_ids::MSSQL, mssql::recipes::declarations),
-            #[cfg(feature = "postgres")]
-            (engine_ids::POSTGRES, postgres::declarations),
-            #[cfg(feature = "yugabyte")]
-            (engine_ids::YUGABYTE, yugabyte::declarations),
-            #[cfg(feature = "mysql")]
-            (engine_ids::MYSQL, mysql::recipe_catalog),
-            #[cfg(feature = "sqlite")]
-            (engine_ids::SQLITE, sqlite::recipes::declarations),
-        ];
-        for (engine, catalog) in catalogs {
-            assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");
+    fn a_case_asks_for_every_investigation_of_its_engine_or_the_engine_says_why_not() {
+        use culprit_protocol::recipes::{RecipeAdmission, RegisteredRead};
+        let mut found = Vec::new();
+        for owner in culprit_portable_roster::builtin_roster().engines() {
+            let Ok(registration) = registration(owner.id()) else { continue };
+            let reads: Vec<_> = registration
+                .telemetry_recipes()
+                .iter()
+                .map(|recipe| RegisteredRead {
+                    id: &recipe.id,
+                    purpose: recipe.purpose,
+                    approved: !matches!(recipe.admission, RecipeAdmission::Unqualified),
+                })
+                .collect();
+            found.extend(registration.questions().mistakes(&reads));
         }
+        assert!(found.is_empty(), "{found:#?}");
     }
 
+    /// The rule for every engine: a baseline read with a built-in policy belongs to the default schedule. The answer
+    /// comes from the engine's reads, never from the list that its adapter declares.
     #[cfg(feature = "collector")]
-    fn profile_selectors(engine: &EngineId) -> Vec<culprit_core::telemetry::RecipeSelector> {
-        match engine.as_str() {
-            #[cfg(feature = "clickhouse")]
-            "clickhouse" => clickhouse::recipes::telemetry_profile_selectors(),
-            #[cfg(feature = "postgres")]
-            "postgres" => postgres::recipes::profile_selectors(),
-            #[cfg(feature = "mssql")]
-            "mssql" => mssql::recipes::profile_selectors(),
-            #[cfg(feature = "mysql")]
-            "mysql" => mysql::profile_selectors(),
-            _ => vec![],
-        }
+    fn belongs_to_the_default_schedule(recipe: &culprit_core::telemetry::RecipeDescriptor) -> bool {
+        recipe.purpose == culprit_protocol::RecipePurpose::Baseline
+            && matches!(recipe.admission, culprit_core::telemetry::RecipeAdmission::BuiltinSafety(_))
     }
 
     #[cfg(feature = "collector")]
@@ -446,7 +262,7 @@ mod tests {
             TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(*dataset),
             TelemetryCollection::QueryHistory => CollectionSelection::QueryHistory { from, until },
             TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
-            TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until },
+            TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },
             other => panic!("the default schedule doesn't collect {other:?}"),
         }
     }
@@ -457,17 +273,16 @@ mod tests {
     fn every_read_that_the_default_schedule_enrolls_opens_with_its_builtin_policy() {
         use culprit_core::telemetry::{CollectionRequest, RecipeAdmission};
         use culprit_model::identity::{NativeIdentity, SharedResourceIdentity};
-        use culprit_protocol::{CollectionBudget, CollectionSubject, RecipePurpose, recipes::RecipeSubject};
+        use culprit_protocol::{CollectionBudget, CollectionSubject, recipes::RecipeSubject};
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let engine = owner.id();
             let registration = registration(engine.clone()).unwrap();
             let mut opened = Vec::new();
             for recipe in registration.telemetry_recipes() {
-                if recipe.purpose != RecipePurpose::Baseline || !registration.supports_profile_source(&recipe.selector)
-                {
+                if !belongs_to_the_default_schedule(recipe) {
                     continue;
                 }
-                let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { continue };
+                let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { unreachable!() };
                 let provider = registration
                     .open(&ConnectionSpec {
                         engine: Some(engine.clone()),
@@ -507,8 +322,12 @@ mod tests {
                     opened.push(recipe.selector.clone());
                 }
             }
-            let missing: Vec<_> =
-                profile_selectors(&engine).into_iter().filter(|selector| !opened.contains(selector)).collect();
+            let missing: Vec<_> = registration
+                .telemetry_recipes()
+                .iter()
+                .map(|recipe| &recipe.selector)
+                .filter(|selector| registration.supports_profile_source(selector) && !opened.contains(selector))
+                .collect();
             assert!(missing.is_empty(), "{engine} promises a profile route without a built-in policy: {missing:?}");
         }
     }
@@ -520,13 +339,21 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
             let engine = owner.id();
-            let Ok(registration) = registration(engine.clone()) else {
-                continue;
-            };
-            let profiles = profile_selectors(&engine);
-            for recipe in registration.telemetry_recipes() {
+            let registration = registration(engine.clone()).unwrap();
+            let recipes = registration.telemetry_recipes();
+            let scheduled: Vec<_> = recipes
+                .iter()
+                .filter(|recipe| belongs_to_the_default_schedule(recipe))
+                .map(|recipe| &recipe.selector)
+                .collect();
+            for recipe in recipes {
                 assert!(!matches!(recipe.admission, RecipeAdmission::Measured(_)));
-                assert_eq!(registration.supports_profile_source(&recipe.selector), profiles.contains(&recipe.selector));
+                assert_eq!(
+                    registration.supports_profile_source(&recipe.selector),
+                    scheduled.contains(&&recipe.selector),
+                    "{engine} and its default schedule disagree about {}",
+                    recipe.id
+                );
             }
         }
     }
@@ -578,6 +405,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_engine_approves_its_own_readers_and_no_forged_ones() {
+        use culprit_core::telemetry::RecipeAdmission;
+        for owner in culprit_portable_roster::builtin_roster().engines() {
+            let engine = owner.id();
+            let Some(declaration) = declared(&engine) else { continue };
+            let approves = declaration.builtin_safety.is_some();
+            let registration = ProviderRegistration::declared(declaration).unwrap();
+            let mut approved = 0;
+            for recipe in registration.telemetry_recipes() {
+                let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { continue };
+                assert!(registration.verify_builtin_safety(policy).unwrap(), "{engine:?} {}", recipe.id);
+                let mut forged = policy.as_ref().clone();
+                forged.templates_sha256 = culprit_model::plan::digest(b"another-reader");
+                assert!(!registration.verify_builtin_safety(&forged).unwrap(), "{engine:?} {}", recipe.id);
+                approved += 1;
+            }
+            assert_eq!(approved > 0, approves, "{engine:?}");
+        }
+    }
+
     // What a person reads, word for word: its messages come from locales/en.json.
     #[test]
     fn a_spec_without_an_engine_says_how_to_name_one_in_english() {
@@ -590,15 +438,17 @@ mod tests {
 #[cfg(all(test, feature = "postgres", feature = "collector"))]
 mod builtin_safety_tests {
     use culprit_model::plan::digest;
+    use culprit_portable_roster::engine_ids;
     use culprit_protocol::CollectionSubject;
     use culprit_protocol::RecipePurpose;
 
     use super::*;
     use crate::SourceProfileAdmission;
     use culprit_core::telemetry::*;
+    use std::sync::Arc;
     #[test]
     fn selected_registration_admits_only_declared_builtin_readers_and_rejects_forged_policies() {
-        let registration = postgres_registration().unwrap();
+        let registration = registration(engine_ids::POSTGRES).unwrap();
         for recipe in registration
             .telemetry_recipes()
             .iter()
@@ -644,25 +494,6 @@ mod builtin_safety_tests {
                 assert!(untrusted.validate_profile(&request, &profile).is_err());
             }
         }
-        #[cfg(feature = "mssql")]
-        {
-            let mssql = mssql_registration().unwrap();
-            let mut admitted = mssql
-                .telemetry_recipes()
-                .iter()
-                .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))
-                .map(|recipe| {
-                    let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { unreachable!() };
-                    assert!(mssql.verify_builtin_safety(policy).unwrap());
-                    let mut forged = policy.as_ref().clone();
-                    forged.templates_sha256 = digest(b"foreign-mssql-reader");
-                    assert!(!mssql.verify_builtin_safety(&forged).unwrap());
-                    recipe.id.as_str()
-                })
-                .collect::<Vec<_>>();
-            admitted.sort_unstable();
-            assert_eq!(admitted, mssql::builtin_safety::BUILTIN_SAFETY_IDS);
-        }
     }
 }
 
@@ -671,13 +502,14 @@ mod mysql_safety_tests {
     use culprit_model::plan::digest;
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::{CollectionSubject, connection::ConnectionSpec};
+    use std::sync::Arc;
 
     use super::*;
     use crate::SourceProfileAdmission;
     use culprit_core::telemetry::*;
     #[test]
     fn trusted_mysql_registration_admits_baseline_safety_without_factory_work_or_measured_cost() {
-        let registration = mysql_registration().unwrap();
+        let registration = registration(engine_ids::MYSQL).unwrap();
         let recipes = registration.telemetry_recipes();
         let activity = recipes.iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
         let RecipeAdmission::BuiltinSafety(policy) = &activity.admission else { panic!() };
@@ -696,15 +528,16 @@ mod mysql_safety_tests {
         .unwrap();
         assert!(profile.qualification().is_none());
         registration.validate_profile(&request, &profile).unwrap();
-        let provider = culprit_mysql_provider::MysqlProvider::new(&ConnectionSpec {
-            engine: Some(engine_ids::MYSQL),
-            host: "fixture.invalid".into(),
-            database: Some("shop".into()),
-            user: Some("reader".into()),
-            ..Default::default()
-        })
-        .unwrap();
-        let source = registration.profile_source(&mysql::MysqlBinding(provider), &request, &profile).unwrap();
+        let provider = registration
+            .open(&ConnectionSpec {
+                engine: Some(engine_ids::MYSQL),
+                host: "fixture.invalid".into(),
+                database: Some("shop".into()),
+                user: Some("reader".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let source = registration.profile_source(provider.as_ref(), &request, &profile).unwrap();
         assert_eq!(source.query_count(), 0, "profile construction must not open native work");
         for recipe in recipes.iter().filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))) {
             let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { panic!() };

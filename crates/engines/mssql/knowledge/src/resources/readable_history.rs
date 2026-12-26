@@ -126,11 +126,11 @@ impl MssqlReadableResourceHistory {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState};
 
-    fn valid_history() -> MssqlReadableResourceHistory {
+    pub(crate) fn valid_history() -> MssqlReadableResourceHistory {
         let mut target = DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None);
         target.incarnation = Some("inc-1".into());
         MssqlReadableResourceHistory {

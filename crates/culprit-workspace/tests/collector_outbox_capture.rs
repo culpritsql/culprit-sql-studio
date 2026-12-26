@@ -7,7 +7,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryStream,
 };
 
-use culprit_core::read_adapter::{PageBinding, SnapshotRecheck, SnapshotRecord};
+use culprit_core::read_adapter::{PageBinding, SettingsBinding, SnapshotRecheck, SnapshotRecord};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_native_collector::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
@@ -96,6 +96,12 @@ impl PageBinding<BuiltinCaptureFiles, CollectionDescription, TelemetryRecord> fo
     }
 }
 
+impl SettingsBinding<NativeSettingsContext, NativeSettingsContext> for ScriptBinding {
+    fn settings(&self, settings: NativeSettingsContext) -> NativeSettingsContext {
+        settings
+    }
+}
+
 #[async_trait::async_trait]
 impl NativePagedCapture for Reader {
     type Header = CollectionDescription;
@@ -154,6 +160,9 @@ impl NativePagedCapture for Reader {
             .count() as u32
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+        None
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
         None
     }
     async fn close(&mut self) -> SourceShutdown {

@@ -1,28 +1,44 @@
-//! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
-use culprit_clickhouse_knowledge::reads::{Parameters, Session, invalid_response};
+//! Statements over HTTP. Only a statement's own answer proves that it ended, not a request to stop it. Without that
+//! proof the source starts no more. Statements may overlap, except in one HTTP session.
+use culprit_clickhouse_knowledge::{
+    lost_read,
+    reads::{Parameters, Session, can_give_up_a_lock, invalid_response},
+};
 use culprit_model::{
     Engine, Error, ErrorCode, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
+    i18n::LanguageContext,
     limits, message,
 };
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, SourceShutdown,
+    CollectionBudget, CollectionStop, SourceShutdown, confirm_shutdown,
     connection::{ConnectionSpec, expand_home, resolve_ca_option, resolve_raw_mode, validate_certificate_options},
+    lost_read::{ReadCheck, RecordedSessions, SessionJournal},
 };
-use culprit_read::{ReadApproval, StatementObserver};
+use culprit_read::{
+    Ended, QuestionSessions, ReadApproval, ReadFence, ReadTime, SessionRecord, StatementObserver, until_ended,
+};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     net::{IpAddr, Ipv6Addr},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
+use tokio::{sync::oneshot, task::JoinHandle};
+use ureq::{RequestBuilder, typestate::WithBody};
 
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(8);
-/// Applied to every statement and bound into scheduled read grants.
-pub(crate) const READ_SETTINGS: &[(&str, &str)] = &[
+/// How long to wait before asking again to stop a statement.
+const STOP_INTERVAL: Duration = Duration::from_secs(1);
+/// A setting that the login's profile doesn't let a statement change.
+const READONLY: u32 = 164;
+const SETTING_CONSTRAINT_VIOLATION: u32 = 452;
+type Settings = &'static [(&'static str, &'static str)];
+/// Applied to every read of Culprit's own and bound into scheduled read grants.
+pub(crate) const READ_SETTINGS: Settings = &[
     ("wait_end_of_query", "1"),
     ("timeout_overflow_mode", "throw"),
     ("max_threads", "1"),
@@ -36,19 +52,52 @@ pub(crate) const READ_SETTINGS: &[(&str, &str)] = &[
     ("output_format_json_quote_64bit_integers", "0"),
     ("readonly", "1"),
 ];
+/// Applied to a statement that a person started. As with every other engine, it can only read, and Culprit limits its
+/// time and its result. How much it may read, its memory and its threads are up to the login's own settings profile:
+/// a value from here would replace the one that an administrator chose.
+const PERSON_SETTINGS: Settings = &[
+    ("wait_end_of_query", "1"),
+    ("timeout_overflow_mode", "throw"),
+    ("max_result_bytes", "7340032"),
+    ("result_overflow_mode", "throw"),
+    // Where the profile limits what a statement reads, an error is better than half an answer.
+    ("read_overflow_mode", "throw"),
+    ("cancel_http_readonly_queries_on_client_close", "1"),
+    ("output_format_json_quote_64bit_integers", "0"),
+    ("readonly", "1"),
+];
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Client {
     endpoint: Arc<Endpoint>,
     timeout: Duration,
-    deadline: Option<std::time::Instant>,
+    settings: Settings,
+    time: Option<ReadTime>,
     session: Option<Arc<HttpSession>>,
+    sessions: SessionRecord,
     approval: Option<ReadApproval>,
 }
+/// ClickHouse refuses a statement while another one runs in the same session, so its reads come one after another.
 struct HttpSession {
     id: String,
     established: AtomicBool,
+    statements: AtomicU32,
+    /// The record of the running operation names this session.
+    named: tokio::sync::Mutex<bool>,
+}
+impl HttpSession {
+    fn new() -> Result<Self> {
+        let (id, established) = (request_id()?, AtomicBool::new(false));
+        Ok(Self { id, established, statements: AtomicU32::new(0), named: tokio::sync::Mutex::new(false) })
+    }
+    /// How the ID of each of its statements begins. The other eight digits count them.
+    fn statements(&self) -> &str {
+        &self.id[..self.id.len() - 8]
+    }
+    fn next_statement(&self) -> String {
+        format!("{}{:08x}", self.statements(), self.statements.fetch_add(1, Ordering::Relaxed))
+    }
 }
 // Parameter binding can make ClickHouse rewrite the query text and discard its leading comment.
 const OWN_QUERY_ID_PATTERN: &str = "^culprit-[0-9a-f]{32}$";
@@ -65,8 +114,10 @@ struct Endpoint {
     password: Secret,
     database: String,
     agent: ureq::Agent,
-    outstanding: AtomicBool,
+    fence: ReadFence,
     server_version: OnceLock<String>,
+    /// The login's settings profile fixes how long a statement waits for a locked table, or caps it lower.
+    lock_limit_refused: AtomicBool,
     observer: Option<Arc<dyn StatementObserver>>,
     engine: Engine,
     port: u16,
@@ -77,6 +128,28 @@ pub(crate) enum QueryOutput {
     Native,
     Display { rows: usize },
     PruningPlan,
+}
+
+struct Statement {
+    sql: String,
+    parameters: Parameters,
+    output: QueryOutput,
+    /// Never used again, so a request to stop it can't reach another statement.
+    id: String,
+    until: Instant,
+}
+
+/// Whether the statement is known to have ended, and ClickHouse's answer.
+type Reply = (bool, Result<Vec<u8>>);
+
+fn shutdown_of(ended: bool) -> SourceShutdown {
+    if ended { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed }
+}
+
+/// A zero ClickHouse execution limit would disable the server timeout.
+fn remaining(until: Instant) -> Result<Duration> {
+    let left = until.saturating_duration_since(Instant::now());
+    if left < Duration::from_micros(1) { Err(CollectionStop::TimedOut.error()) } else { Ok(left) }
 }
 
 impl Client {
@@ -113,7 +186,8 @@ impl Client {
         }
         let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid)?;
         let mut options = culprit_http::HttpClientOptions::direct(limits::OBSERVE_TIMEOUT + Duration::from_secs(2))
-            .https_only(scheme == "https");
+            .https_only(scheme == "https")
+            .marks_unsent();
         if let Some(path) = ca {
             let certs = load_ca_certificates(&expand_home(path))?;
             options = options.root_certs(Arc::new(certs));
@@ -134,15 +208,18 @@ impl Client {
                 password: password.into(),
                 database: spec.database.clone().unwrap_or_else(|| "default".into()),
                 agent,
-                outstanding: AtomicBool::new(false),
+                fence: ReadFence::default(),
                 server_version: OnceLock::new(),
+                lock_limit_refused: AtomicBool::new(false),
                 observer,
                 engine,
                 port,
             }),
             timeout: STATEMENT_TIMEOUT,
-            deadline: None,
+            settings: READ_SETTINGS,
+            time: None,
             session: None,
+            sessions: SessionRecord::default(),
             approval: None,
         })
     }
@@ -155,8 +232,9 @@ impl Client {
         self.endpoint.port
     }
 
-    pub(crate) fn with_timeout(&self, timeout: Duration) -> Self {
-        Self { timeout: self.timeout.min(timeout), ..self.clone() }
+    /// For a statement that a person started, which may take `limit`.
+    pub(crate) fn for_person(&self, limit: Duration) -> Self {
+        Self { timeout: limit, settings: PERSON_SETTINGS, ..self.clone() }
     }
 
     pub(crate) fn cached_version(&self) -> Option<&str> {
@@ -164,21 +242,18 @@ impl Client {
     }
 
     pub(crate) fn session(&self) -> Result<Self> {
-        Ok(Self {
-            session: Some(Arc::new(HttpSession { id: request_id()?, established: AtomicBool::new(false) })),
-            ..self.clone()
-        })
+        Ok(Self { session: Some(Arc::new(HttpSession::new()?)), ..self.clone() })
     }
     pub(crate) fn with_budget(&self, budget: &CollectionBudget, approval: Option<ReadApproval>) -> Result<Self> {
         Ok(Self {
             timeout: self.timeout.min(Duration::from_millis(u64::from(budget.statement_timeout_ms))),
             approval,
-            deadline: Some(std::time::Instant::now() + Duration::from_millis(u64::from(budget.total_timeout_ms))),
+            time: Some(ReadTime::new(budget, self.sessions.clone())),
             ..self.session()?
         })
     }
     pub(crate) fn check_admission(&self) -> Result<()> {
-        if self.deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+        if self.time.as_ref().is_some_and(|time| time.remaining().is_zero()) {
             return Err(CollectionStop::TimedOut.error());
         }
         if self.approval.as_ref().is_some_and(|active| !active()) {
@@ -188,71 +263,159 @@ impl Client {
         }
     }
 
-    /// The caller and the native operation have separate clocks. Queueing and request construction
-    /// consume both. A zero ClickHouse execution limit would disable the server timeout.
-    fn remaining(&self, operation: &limits::OperationHandle) -> Result<Duration> {
-        operation.check()?;
-        let statement = operation.remaining();
-        let allowance = self
-            .deadline
-            .map_or(statement, |end| statement.min(end.saturating_duration_since(std::time::Instant::now())));
-        if allowance < Duration::from_micros(1) {
-            return Err(CollectionStop::TimedOut.error());
-        }
-        Ok(allowance)
+    /// Name every session in this journal before its first read.
+    pub(crate) fn journal_sessions(&self, journal: Arc<dyn SessionJournal>) {
+        self.sessions.keep_in(journal);
     }
 
-    pub(crate) async fn dispatch(&self, sql: String, params: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
-        self.check_admission()?;
-        let id = request_id()?;
-        let client = self.clone();
-        let guard = limits::OperationGuard::new(self.timeout)?;
-        let operation = guard.handle();
-        let remaining = self.remaining(&operation)?;
-        // Reserve synchronously. Dropping the future between spawning and first dispatch cannot hide native work.
-        if self.endpoint.outstanding.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
+    pub(crate) async fn dispatch(&self, sql: String, parameters: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
+        match self.sessions.journal() {
+            Some(journal) => self.recorded(&*journal).await?.run(sql, parameters, output).await,
+            None => self.run(sql, parameters, output).await,
         }
-        let sent = Arc::new(AtomicBool::new(false));
-        let sending = sent.clone();
-        let task = tokio::task::spawn_blocking(move || {
-            if let Err(error) = operation.check().and_then(|()| client.check_admission()) {
-                client.endpoint.outstanding.store(false, Ordering::Release);
-                return Err(error);
-            }
-            sending.store(true, Ordering::Release);
-            let settle = client.endpoint.observer.as_ref().map(|observer| observer.statement_started(client.engine()));
-            let (settled, reply) = client.request(&sql, params, &id, output, &operation);
-            if settled {
-                client.endpoint.outstanding.store(false, Ordering::Release);
-            }
-            if let Some(settle) = settle {
-                settle(if settled { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
-            }
-            reply
+    }
+
+    /// While a record is kept, every statement runs in an HTTP session, and that ties it to one server. Ask the server
+    /// who it is, and write the session down.
+    async fn recorded(&self, journal: &dyn SessionJournal) -> Result<Self> {
+        let client = if self.session.is_some() { self.clone() } else { self.session()? };
+        let Some(session) = client.session.clone() else { return Err(CollectionStop::SourceUnavailable.error()) };
+        let mut named = session.named.lock().await;
+        if !*named {
+            journal.opening().await?;
+            let sql = format!("{}\nFORMAT JSON", lost_read::IDENTIFY);
+            let name = match client.run(sql, vec![], QueryOutput::Native).await {
+                Ok(answer) => lost_read::session(&answer, session.statements())?,
+                // It can still be read on, but nobody can ask about it later.
+                Err(error) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => None,
+                Err(error) => return Err(error),
+            };
+            journal.opened(name).await?;
+            *named = true;
+        }
+        Ok(client)
+    }
+
+    /// Ask the server about these sessions, in an HTTP session of its own.
+    pub(crate) async fn check_lost_read(&self, lost: &RecordedSessions) -> ReadCheck {
+        let question = match lost_read::Question::new(lost) {
+            Ok(question) => question,
+            Err(reason) => return ReadCheck::unknown(reason),
+        };
+        let own = Arc::new(QuestionSessions::default());
+        let asked = async {
+            let client = Self { sessions: own.record(), ..self.with_budget(&QuestionSessions::budget(), None)? };
+            let running = question.read(&client).await?;
+            Ok(question.answer(own.sessions().known.last(), &running))
+        };
+        let asked = asked.await;
+        own.check(self.shutdown(), asked)
+    }
+
+    async fn run(&self, sql: String, parameters: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
+        self.check_admission()?;
+        let own = Instant::now() + self.timeout;
+        let until = self.time.as_ref().map_or(own, |time| own.min(time.end().into_std()));
+        let limit = remaining(until)?;
+        let id = self.session.as_ref().map_or_else(request_id, |session| Ok(session.next_statement()))?;
+        let statement = Statement { sql, parameters, output, id, until };
+        // Nobody waits for the proof of a caller that leaves, so its own work stays unconfirmed.
+        let caller = self.endpoint.fence.start_work()?;
+        let worker = self.endpoint.fence.start_work()?;
+        let (owner, cancelled) = oneshot::channel();
+        let (client, language) = (self.clone(), LanguageContext::current());
+        // Dropping the caller stops the statement on the server. This task stays until ClickHouse has answered.
+        let task = tokio::spawn(async move {
+            let (ended, reply) = language.run_async(client.settle(statement, limit, cancelled)).await;
+            worker.complete(shutdown_of(ended));
+            (ended, reply)
         });
-        // A caller timeout cancels admission. The worker alone can release the reservation on settlement.
-        tokio::pin!(task);
-        let mut reply = tokio::time::timeout(remaining, &mut task).await;
-        if reply.is_err() && sent.load(Ordering::Acquire) {
-            // ClickHouse stops the statement at that same moment. Its answer is the proof that it did.
-            reply = tokio::time::timeout(limits::STOP_CONFIRMATION_TIMEOUT, &mut task).await;
+        let (ended, reply) = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
+        drop(owner);
+        caller.complete(shutdown_of(ended));
+        if ended {
+            self.check_admission()?;
         }
-        let reply = reply.map_err(|_| CollectionStop::TimedOut.error())?.map_err(|_| invalid_response())?;
-        self.check_admission()?;
-        // The worker has ended, and the reservation says whether the statement did.
-        guard.handle().check().map_err(|_| CollectionStop::TimedOut.error())?;
         reply
+    }
+
+    /// Send a statement and wait for its answer. Stop it when `limit` is over or its caller has gone.
+    async fn settle(&self, statement: Statement, limit: Duration, mut cancelled: oneshot::Receiver<()>) -> Reply {
+        let id = statement.id.clone();
+        // Whoever takes the turn decides: the worker to send the statement, or this task that nobody sends it any more.
+        let turn = Arc::new(AtomicBool::new(false));
+        let mut unsent = false;
+        let mut worker = None;
+        let answer = async {
+            let (client, turn, language) = (self.clone(), turn.clone(), LanguageContext::current());
+            let send = move || language.run(|| client.send(&statement, &turn));
+            worker.insert(tokio::task::spawn_blocking(send)).await
+        };
+        let stopping = || {
+            unsent = !turn.swap(true, Ordering::AcqRel);
+            // ClickHouse answers when the statement has ended, so no rows are on their way.
+            false
+        };
+        let (reason, ended) = match until_ended(answer, limit, &mut cancelled, stopping).await {
+            Ended::Itself(Ok(reply)) => return reply,
+            Ended::Itself(Err(_)) => return (false, Err(CollectionStop::CancellationUnconfirmed.error())),
+            Ended::Unsent(reason) => (reason, true),
+            Ended::Stopped(reason, _) if unsent => (reason, true),
+            Ended::Stopped(reason, Some(reply)) => (reason, reply.is_ok_and(|(ended, _)| ended)),
+            Ended::Stopped(reason, None) => match worker {
+                Some(worker) => (reason, self.stop(&id, worker).await),
+                None => (reason, true),
+            },
+        };
+        (ended, confirm_shutdown(shutdown_of(ended), Err(reason.error())))
+    }
+
+    /// Ask ClickHouse to stop exactly this statement until its answer arrives. It may not know the statement yet when
+    /// the first request comes, or run on another node behind the same address. Then nothing proves that it ended.
+    async fn stop(&self, id: &str, mut worker: JoinHandle<Reply>) -> bool {
+        let given_up = tokio::time::sleep(limits::STOP_CONFIRMATION_TIMEOUT);
+        tokio::pin!(given_up);
+        let mut again = tokio::time::interval(STOP_INTERVAL);
+        loop {
+            tokio::select! {
+                biased;
+                reply = &mut worker => return reply.is_ok_and(|(ended, _)| ended),
+                () = &mut given_up => return false,
+                _ = again.tick() => {
+                    let (client, id) = (self.clone(), id.to_owned());
+                    tokio::task::spawn_blocking(move || client.ask_to_stop(&id));
+                }
+            }
+        }
+    }
+
+    /// What ClickHouse says to this proves nothing: neither that the statement has ended, nor, after a refusal, that it
+    /// still runs. A login may stop its own statements if it can read `system.processes`.
+    fn ask_to_stop(&self, id: &str) {
+        let Ok(own) = request_id() else { return };
+        let statement = format!("/* culprit */ KILL QUERY WHERE query_id = '{id}'");
+        let _ = self.post(&own, READ_SETTINGS, limits::STOP_CONFIRMATION_TIMEOUT).send(statement);
+    }
+
+    fn send(&self, statement: &Statement, turn: &AtomicBool) -> Reply {
+        if let Err(error) = self.check_admission().and_then(|()| remaining(statement.until)) {
+            return (true, Err(error));
+        }
+        if turn.swap(true, Ordering::AcqRel) {
+            return (true, Err(CollectionStop::Cancelled.error()));
+        }
+        let settle = self.endpoint.observer.as_ref().map(|observer| observer.statement_started(self.engine()));
+        let (ended, reply) = self.request(statement);
+        if let Some(settle) = settle {
+            settle(shutdown_of(ended));
+        }
+        (ended, reply)
     }
 }
 
 impl Session for Client {
     fn shutdown(&self) -> SourceShutdown {
-        if self.endpoint.outstanding.load(Ordering::Acquire) {
-            SourceShutdown::Unconfirmed
-        } else {
-            SourceShutdown::Quiescent
-        }
+        self.endpoint.fence.shutdown()
     }
 
     fn profiled(&self) -> bool {
@@ -410,15 +573,12 @@ pub(crate) fn escaped(value: &str) -> String {
     out
 }
 
+fn seconds(limit: Duration) -> String {
+    format!("{}.{:06}", limit.as_secs(), limit.subsec_micros())
+}
+
 impl Client {
-    fn request(
-        &self,
-        sql: &str,
-        params: Parameters,
-        id: &str,
-        output: QueryOutput,
-        operation: &limits::OperationHandle,
-    ) -> (bool, Result<Vec<u8>>) {
+    fn post(&self, id: &str, settings: Settings, limit: Duration) -> RequestBuilder<WithBody> {
         let mut request = self
             .endpoint
             .agent
@@ -426,9 +586,52 @@ impl Client {
             .header("X-ClickHouse-User", &self.endpoint.user)
             .header("X-ClickHouse-Key", self.endpoint.password.expose_secret())
             .query("database", &self.endpoint.database)
-            .query("query_id", id);
-        for &(name, value) in READ_SETTINGS {
+            .query("query_id", id)
+            .query("max_execution_time", seconds(limit));
+        for &(name, value) in settings {
             request = request.query(name, value);
+        }
+        request.config().timeout_global(Some(limit + limits::STOP_CONFIRMATION_TIMEOUT)).build()
+    }
+
+    /// Whether a statement gets a limit for its wait for the lock of a table. Such a wait looks neither at
+    /// `max_execution_time` nor at KILL QUERY, and takes up to two minutes unless a profile changes it.
+    fn gives_up_locks(&self) -> bool {
+        !self.endpoint.lock_limit_refused.load(Ordering::Acquire)
+            && self.cached_version().is_some_and(can_give_up_a_lock)
+    }
+
+    /// ClickHouse refuses a setting before it starts the statement, so the same one can be sent again without it. Only
+    /// if ClickHouse then takes the statement was it this setting. Another one, or a statement that writes, is refused
+    /// again.
+    fn request(&self, statement: &Statement) -> Reply {
+        let refused = |(_, reply): &Reply| {
+            let code = reply.as_ref().err().and_then(Error::diagnostic).and_then(|diagnostic| diagnostic.native_code());
+            matches!(code, Some(DatabaseCode::Number(READONLY | SETTING_CONSTRAINT_VIOLATION)))
+        };
+        let gives_up_locks = self.gives_up_locks();
+        let reply = self.request_once(statement, gives_up_locks);
+        if !gives_up_locks || !refused(&reply) {
+            return reply;
+        }
+        let reply = self.request_once(statement, false);
+        if !refused(&reply) {
+            self.endpoint.lock_limit_refused.store(true, Ordering::Release);
+        }
+        reply
+    }
+
+    fn request_once(&self, statement: &Statement, gives_up_locks: bool) -> Reply {
+        let Statement { sql, parameters, output, id, until } = statement;
+        let limit = match self.check_admission().and_then(|()| remaining(*until)) {
+            Ok(limit) => limit,
+            Err(error) => return (true, Err(error)),
+        };
+        let mut request = self.post(id, self.settings, limit);
+        // Half of the time leaves the other half for the work, and lets ClickHouse say what the statement waited for
+        // before Culprit gives up.
+        if gives_up_locks {
+            request = request.query("lock_acquire_timeout", seconds(limit / 2));
         }
         if let Some(session) = &self.session {
             request = request.query("session_id", &session.id).query("session_timeout", "60");
@@ -443,25 +646,13 @@ impl Client {
             }
             QueryOutput::Native => request.query("param_culprit_id_pattern", OWN_QUERY_ID_PATTERN),
         };
-        for (key, value) in params {
-            request = request.query(format!("param_{key}"), escaped(&value));
+        for (key, value) in parameters {
+            request = request.query(format!("param_{key}"), escaped(value));
         }
-        let timeout = match self.check_admission().and_then(|()| self.remaining(operation)) {
-            Ok(remaining) => remaining,
-            Err(error) => return (true, Err(error)),
-        };
-        let request = request
-            .query("max_execution_time", format!("{}.{:06}", timeout.as_secs(), timeout.subsec_micros()))
-            .config()
-            .timeout_global(Some(timeout + limits::STOP_CONFIRMATION_TIMEOUT))
-            .build();
         let mut reply = match request.send(sql) {
             Ok(reply) => reply,
             Err(error) => {
-                let before_dispatch = matches!(
-                    error,
-                    ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Tls(_)
-                ) || matches!(error, ureq::Error::Io(ref io) if io.kind() == std::io::ErrorKind::ConnectionRefused);
+                let (unsent, error) = culprit_http::take_unsent(error);
                 let class = match error {
                     ureq::Error::Timeout(_) => DatabaseFailure::Timeout,
                     ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => DatabaseFailure::Timeout,
@@ -472,7 +663,7 @@ impl Client {
                     _ => DatabaseFailure::Other,
                 };
                 return (
-                    before_dispatch,
+                    unsent,
                     Err(Error::database(ErrorCode::ConnectionFailed, class, None)
                         .with_message(message!("provider.clickhouse.connect"))),
                 );
@@ -508,16 +699,15 @@ fn clickhouse_failure(status: u16, code: Option<u32>) -> Error {
         Some(516) => {
             (ErrorCode::AuthFailed, DatabaseFailure::Permission, Some(message!("provider.clickhouse.credentials")))
         }
-        Some(164) => {
-            (ErrorCode::PermissionDenied, DatabaseFailure::Permission, Some(message!("provider.clickhouse.profile")))
-        }
-        Some(452) => {
+        // The settings of the user's profile forbid it, whatever rights the login has.
+        Some(READONLY | SETTING_CONSTRAINT_VIOLATION) => {
             (ErrorCode::PermissionDenied, DatabaseFailure::Other, Some(message!("provider.clickhouse.profile")))
         }
         Some(497) => {
             (ErrorCode::PermissionDenied, DatabaseFailure::Permission, Some(message!("provider.clickhouse.permission")))
         }
         Some(159) => (ErrorCode::Timeout, DatabaseFailure::Timeout, Some(message!("provider.clickhouse.timeout"))),
+        Some(473) => (ErrorCode::Timeout, DatabaseFailure::Timeout, Some(message!("provider.clickhouse.table_lock"))),
         Some(394) => (ErrorCode::QueryFailed, DatabaseFailure::Cancelled, None),
         Some(47 | 60 | 81) => (ErrorCode::QueryFailed, DatabaseFailure::MissingObject, None),
         Some(62) => (ErrorCode::QueryFailed, DatabaseFailure::Syntax, None),
@@ -577,12 +767,46 @@ mod failure_tests {
         Client::new(&spec, crate::DRIVER.owner(), None).unwrap()
     }
 
+    #[tokio::test]
+    async fn a_host_that_was_never_asked_leaves_the_connection_usable() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let plaintext = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                let _ = socket.read(&mut [0; 4096]);
+                let _ = socket.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            }
+        });
+        for (host, port, sslmode) in
+            [("culprit-fixture.invalid", 1, "disable"), ("127.0.0.1", 1, "disable"), ("127.0.0.1", port, "verify-full")]
+        {
+            let spec = ConnectionSpec {
+                host: host.into(),
+                port: Some(port),
+                engine: Some(culprit_clickhouse_portable::ID),
+                options: [("sslmode".to_owned(), sslmode.to_owned())].into(),
+                ..Default::default()
+            };
+            let client = Client::new(&spec, crate::DRIVER.owner(), None).unwrap();
+            for _ in 0..2 {
+                let error = client.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
+                assert_eq!(error.message, culprit_model::t!("provider.clickhouse.connect"), "{host} {sslmode}");
+                assert_eq!(client.shutdown(), SourceShutdown::Quiescent, "{host} {sslmode}");
+            }
+        }
+        plaintext.join().unwrap();
+    }
+
     #[test]
-    fn queued_work_expires_before_dispatch_and_releases_only_after_worker_exit() {
+    fn a_statement_that_waits_for_a_free_worker_until_its_limit_is_never_sent() {
         let runtime =
             tokio::runtime::Builder::new_current_thread().enable_time().max_blocking_threads(1).build().unwrap();
         runtime.block_on(async {
-            let client = local_client(1);
+            let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            server.set_nonblocking(true).unwrap();
+            let client = local_client(server.local_addr().unwrap().port());
             let budget = CollectionBudget { total_timeout_ms: 50, statement_timeout_ms: 5000, ..Default::default() };
             let (release, queued) = std::sync::mpsc::channel();
             let (start, started) = tokio::sync::oneshot::channel();
@@ -594,13 +818,11 @@ mod failure_tests {
             let limited = client.with_budget(&budget, None).unwrap();
             let error = limited.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
-            assert_eq!(client.shutdown(), SourceShutdown::Unconfirmed);
-            let refused = client.dispatch("SELECT 2".into(), vec![], QueryOutput::Native).await.unwrap_err();
-            assert_eq!(CollectionStop::from_error(&refused), CollectionStop::CancellationUnconfirmed);
+            assert_eq!(client.shutdown(), SourceShutdown::Quiescent, "nothing was sent, so nothing can run");
             release.send(()).unwrap();
             blocker.await.unwrap();
             tokio::task::spawn_blocking(|| ()).await.unwrap();
-            assert_eq!(client.shutdown(), SourceShutdown::Quiescent);
+            assert_eq!(server.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
         });
     }
 
@@ -614,17 +836,13 @@ mod failure_tests {
         let client = local_client(listener.local_addr().unwrap().port());
         let budget = CollectionBudget { total_timeout_ms: 400, statement_timeout_ms: 5000, ..Default::default() };
         let limited = client.with_budget(&budget, None).unwrap();
-        let operation = limits::OperationGuard::new(Duration::from_secs(5)).unwrap();
-        let initial = limited.remaining(&operation.handle()).unwrap();
         let received = tokio::task::spawn_blocking(move || {
             listener.set_nonblocking(true).unwrap();
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_secs(3);
             let stream = loop {
                 match listener.accept() {
                     Ok((socket, _)) => break socket,
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline =>
-                    {
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
                         std::thread::sleep(Duration::from_millis(5));
                     }
                     Err(error) => panic!("missing local request: {error}"),
@@ -651,8 +869,8 @@ mod failure_tests {
         let result = dispatched.await.unwrap();
         let seconds =
             line.split("max_execution_time=").nth(1).unwrap().split(['&', ' ']).next().unwrap().parse::<f64>().unwrap();
-        assert!(seconds > 0.0 && seconds <= initial.as_secs_f64());
-        assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::TimedOut);
+        assert!(seconds > 0.0 && seconds <= 0.4, "{seconds}");
+        assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::CancellationUnconfirmed);
         assert_eq!(client.shutdown(), SourceShutdown::Unconfirmed);
         let refused = client.dispatch("SELECT 2".into(), vec![], QueryOutput::Native).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&refused), CollectionStop::CancellationUnconfirmed);
@@ -670,6 +888,14 @@ mod failure_tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn a_read_that_waited_too_long_for_a_table_lock_has_timed_out_and_says_so() {
+        let error = clickhouse_failure(500, Some(473));
+        assert_eq!(error.code, ErrorCode::Timeout);
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(473)));
+        assert_eq!(error.hint, Some(culprit_model::t!("provider.clickhouse.table_lock")));
     }
 
     #[test]

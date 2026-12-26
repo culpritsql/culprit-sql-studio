@@ -29,8 +29,13 @@ WITH OutputRows AS (
     SELECT RangeId,countIf(Family='incidents') AS IncidentRows,countIf(Family='findings') AS FindingRows,countIf(Family='changes') AS ChangeRows
     FROM OutputRows GROUP BY RangeId
 )
-SELECT H.*,ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AS IncidentRowsComplete,
-    ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AND ifNull(C.FindingRows,0)=JSONExtractUInt(H.Header,'counts','findings') AND ifNull(C.ChangeRows,0)=JSONExtractUInt(H.Header,'counts','changes') AS OutputRowsComplete
+SELECT H.*,ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AND ifNull(C.FindingRows,0)=JSONExtractUInt(H.Header,'counts','findings') AND ifNull(C.ChangeRows,0)=JSONExtractUInt(H.Header,'counts','changes') AS OutputRowsComplete
+FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')}) AS H
+ALL LEFT JOIN Counts AS C ON H.RangeId=C.RangeId;
+
+CREATE OR REPLACE VIEW $NIncidentCompleteness SQL SECURITY INVOKER AS
+WITH Counts AS (SELECT RangeId,count() AS IncidentRows FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')}) GROUP BY RangeId)
+SELECT H.ResourceId AS ResourceId,ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AS IncidentRowsComplete
 FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')}) AS H
 ALL LEFT JOIN Counts AS C ON H.RangeId=C.RangeId;
 
@@ -42,35 +47,42 @@ SELECT SourceId,LogicalSourceId,Engine,Alias,DatabaseName,toBool(JSONHas(Header,
     JSONExtractRaw(Header,'counts') AS Counts,JSONExtractRaw(Header,'context_issues') AS ContextIssues
 FROM $NCompleteness(asof={asof:DateTime64(9, 'UTC')});
 
+CREATE OR REPLACE VIEW $NAnalyses SQL SECURITY INVOKER AS
+WITH Analyses AS (SELECT *,toBool(ifNull(($ANALYZER_MATCH) AND RulesVersion=$RULES,0)) AS ConfiguredRules FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})),
+Ranked AS (SELECT *,rank() OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId ORDER BY isNull(RecordedAt),$SHOWN_FIRST) AS AnalysisRank,
+    first_value(AnalysisId) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId ORDER BY isNull(RecordedAt),$SHOWN_FIRST) AS ShownAnalysis FROM Analyses)
+SELECT * EXCEPT (ShownAnalysis),
+    uniqExactIf(AnalysisId,AnalysisId!=ShownAnalysis AND isNotNull(RecordedAt)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId) AS OtherAnalyses,
+    groupUniqArrayIf(RulesVersion,AnalysisId!=ShownAnalysis AND isNotNull(RecordedAt)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId) AS OtherRulesVersions
+FROM Ranked;
+
 CREATE OR REPLACE VIEW $NConsistentOriginals SQL SECURITY INVOKER AS
 WITH Originals AS (
     SELECT *,uniqExact((RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision) AS OriginalVersions,
         max(Revision) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS HeadRevision,
         uniqExactIf((RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),Revision=toDecimal128(1,0)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstOriginalVersions,
-        countIf(Revision=toDecimal128(1,0) AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ('active','resolved','uncertain') AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}') OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstValidRows,
+        countIf(Revision=toDecimal128(1,0) AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ('active','resolved','uncertain','no-longer-observed') AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}') OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstValidRows,
         anyIf(OriginalRecordedAt,Revision=toDecimal128(1,0)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstOriginalClock
-    FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})
+    FROM $NAnalyses(asof={asof:DateTime64(9, 'UTC')})
 )
 SELECT * EXCEPT (OriginalVersions,FirstOriginalVersions,FirstValidRows,FirstOriginalClock),
     if(FirstOriginalVersions=1 AND FirstValidRows>0,FirstOriginalClock,NULL) AS FirstRecordedObservation
 FROM Originals WHERE OriginalVersions=1
-AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ('active','resolved','uncertain') AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}';
+AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ('active','resolved','uncertain','no-longer-observed') AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}';
 
 CREATE OR REPLACE VIEW $NHeadBasis SQL SECURITY INVOKER AS
-WITH CompleteResources AS (SELECT ResourceId FROM $NCompleteness(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId HAVING countIf(NOT IncidentRowsComplete)=0),
+WITH CompleteResources AS (SELECT ResourceId FROM $NIncidentCompleteness(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId HAVING countIf(NOT IncidentRowsComplete)=0),
 Originals AS (SELECT * FROM $NConsistentOriginals(asof={asof:DateTime64(9, 'UTC')}))
-SELECT * EXCEPT (HeadRevision) FROM Originals WHERE Revision=HeadRevision AND ResourceId IN (SELECT ResourceId FROM CompleteResources);
+SELECT * EXCEPT (HeadRevision,AnalysisRank) FROM Originals WHERE Revision=HeadRevision AND AnalysisRank=1 AND isNotNull(RecordedAt) AND ResourceId IN (SELECT ResourceId FROM CompleteResources);
 
 CREATE OR REPLACE VIEW $NHeads SQL SECURITY INVOKER AS
-WITH Pinned AS (SELECT *,max(RecordedAt) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS HeadRecordedAt
-    FROM $NHeadBasis(asof={asof:DateTime64(9, 'UTC')}) WHERE ($ANALYZER_MATCH) AND RulesVersion=$RULES),
-Latest AS (SELECT * FROM Pinned WHERE RecordedAt=HeadRecordedAt),
-Bodies AS (SELECT *,uniqExact((AnalysisId,DetailSha256,InputReadComplete,OutputCoverage,OutputLimitations,FindingEvaluations,ChangeEvaluations,ContextIssues,OriginalObservedFrom,OriginalObservedUntil,InputReferences,AnalysisOrigin,Language)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS BodyVersions FROM Latest)
-SELECT * EXCEPT (HeadRecordedAt,BodyVersions) FROM Bodies WHERE BodyVersions=1
+WITH Bodies AS (SELECT *,uniqExact((AnalysisId,DetailSha256,InputReadComplete,OutputCoverage,OutputLimitations,FindingEvaluations,ChangeEvaluations,ContextIssues,OriginalObservedFrom,OriginalObservedUntil,InputReferences,AnalysisOrigin,Language)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS BodyVersions
+    FROM $NHeadBasis(asof={asof:DateTime64(9, 'UTC')}))
+SELECT * EXCEPT (BodyVersions) FROM Bodies WHERE BodyVersions=1
 ORDER BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,RangeId,BatchId,RowOrdinal LIMIT 1 BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion;
 
 CREATE OR REPLACE VIEW $NIncidentWindow SQL SECURITY INVOKER AS
-SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Lifecycle,EnrichmentStatus,VictimSummary,AffectedQueries,CulpritQueries,CandidateQueries,AttributionStatus,Mechanism,toBool(isNotNull(Mechanism)) AS MechanismKnown,DeveloperAction,Verification,Caller,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues FROM $NHeads(asof={asof:DateTime64(9, 'UTC')})
+SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,toBool(isNotNull(Headline)) AS HeadlineKnown,Sql,toBool(isNotNull(Sql)) AS SqlKnown,SqlKind,toBool(isNotNull(SqlKind)) AS SqlKindKnown,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions FROM $NHeads(asof={asof:DateTime64(9, 'UTC')})
 WHERE {from:DateTime64(9, 'UTC')}>=$FROM AND {from:DateTime64(9, 'UTC')}<{until:DateTime64(9, 'UTC')} AND {until:DateTime64(9, 'UTC')}<={asof:DateTime64(9, 'UTC')}
 AND ((OriginalObservedFrom<{until:DateTime64(9, 'UTC')} AND OriginalObservedUntil>={from:DateTime64(9, 'UTC')})
  OR (OriginalIntervalFrom<{until:DateTime64(9, 'UTC')} AND OriginalIntervalUntil>={from:DateTime64(9, 'UTC')})
@@ -83,8 +95,8 @@ WHERE has(Matches,ResourceId) AND length(Matches)=1;
 
 
 CREATE OR REPLACE VIEW $NHistoryWindow SQL SECURITY INVOKER AS
-SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Lifecycle,EnrichmentStatus,VictimSummary,AffectedQueries,CulpritQueries,CandidateQueries,AttributionStatus,Mechanism,toBool(isNotNull(Mechanism)) AS MechanismKnown,DeveloperAction,Verification,Caller,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})
-WHERE {from:DateTime64(9, 'UTC')}>=$FROM AND {from:DateTime64(9, 'UTC')}<{until:DateTime64(9, 'UTC')} AND {until:DateTime64(9, 'UTC')}<={asof:DateTime64(9, 'UTC')} AND ($ANALYZER_MATCH) AND RulesVersion=$RULES
+SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,toBool(isNotNull(Headline)) AS HeadlineKnown,Sql,toBool(isNotNull(Sql)) AS SqlKnown,SqlKind,toBool(isNotNull(SqlKind)) AS SqlKindKnown,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions FROM $NAnalyses(asof={asof:DateTime64(9, 'UTC')})
+WHERE {from:DateTime64(9, 'UTC')}>=$FROM AND {from:DateTime64(9, 'UTC')}<{until:DateTime64(9, 'UTC')} AND {until:DateTime64(9, 'UTC')}<={asof:DateTime64(9, 'UTC')} AND AnalysisRank=1 AND isNotNull(RecordedAt)
 AND OriginalRecordedAt>={from:DateTime64(9, 'UTC')} AND OriginalRecordedAt<{until:DateTime64(9, 'UTC')};
 
 CREATE OR REPLACE VIEW $NIncidentHistory SQL SECURITY INVOKER AS
@@ -93,15 +105,41 @@ SELECT * EXCEPT (ResourceId) FROM $NHistoryWindow(from={from:DateTime64(9, 'UTC'
 WHERE has(Matches,ResourceId) AND length(Matches)=1;
 
 CREATE OR REPLACE VIEW $NFindingWindow SQL SECURITY INVOKER AS
-SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Summary,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,AffectedQueries,OriginalQuery,EstablishedCause,DeveloperAction,Verification,Caveats,Inactive,Guidance,OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,FindingEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues FROM $NFindingRows(asof={asof:DateTime64(9, 'UTC')})
+SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,toBool(isNotNull(Headline)) AS HeadlineKnown,Sql,toBool(isNotNull(Sql)) AS SqlKnown,SqlKind,toBool(isNotNull(SqlKind)) AS SqlKindKnown,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,Outlook,DeveloperAction,Verification,Caveats,Inactive,Guidance,OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,FindingEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues FROM $NFindingRows(asof={asof:DateTime64(9, 'UTC')})
 WHERE {from:DateTime64(9, 'UTC')}>=$FROM AND {from:DateTime64(9, 'UTC')}<{until:DateTime64(9, 'UTC')} AND {until:DateTime64(9, 'UTC')}<={asof:DateTime64(9, 'UTC')} AND ($ANALYZER_MATCH) AND RulesVersion=$RULES
 AND OriginalObservedFrom<{until:DateTime64(9, 'UTC')} AND OriginalObservedUntil>={from:DateTime64(9, 'UTC')};
 
-CREATE OR REPLACE VIEW $NFindings SQL SECURITY INVOKER AS
+CREATE OR REPLACE VIEW $NFindingHistory SQL SECURITY INVOKER AS
 WITH (SELECT groupArray(ResourceId) FROM $NMatches(resource={resource:String},asof={asof:DateTime64(9, 'UTC')})) AS Matches
 SELECT * EXCEPT (ResourceId) FROM $NFindingWindow(from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})
 WHERE has(Matches,ResourceId) AND length(Matches)=1;
 
+CREATE OR REPLACE VIEW $NFindings SQL SECURITY INVOKER AS
+SELECT * FROM $NFindingHistory(resource={resource:String},from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})
+ORDER BY OriginalObservedUntil DESC,InterpretationRecordedAt DESC,FindingId LIMIT 1 BY CaseId;
+
+CREATE OR REPLACE VIEW $NWarnings SQL SECURITY INVOKER AS
+WITH (SELECT groupArray(ResourceId) FROM $NMatches(resource={resource:String},asof={asof:DateTime64(9, 'UTC')})) AS Matches,
+Found AS (
+    SELECT * FROM $NFindingHistory(resource={resource:String},from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})
+    WHERE JSONExtractString(ifNull(Outlook,''),'kind')!='' AND NOT Inactive
+),
+Judged AS (
+    SELECT JSONExtractString(State,'check') AS JudgedCheck,max(parseDateTime64BestEffortOrNull(JSONExtractString(Header,'observed_until'),9,'UTC')) AS LastJudgedAt FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')})
+    ARRAY JOIN JSONExtractArrayRaw(Header,'finding_evaluations','checks') AS State
+    WHERE has(Matches,ResourceId) AND length(Matches)=1 AND ($HEADER_ANALYZER_MATCH) AND JSONExtractString(Header,'rules_version')=$RULES
+    AND parseDateTime64BestEffortOrNull(JSONExtractString(Header,'observed_until'),9,'UTC')>={from:DateTime64(9, 'UTC')} AND parseDateTime64BestEffortOrNull(JSONExtractString(Header,'observed_until'),9,'UTC')<={until:DateTime64(9, 'UTC')}
+    AND JSONExtractString(State,'check') IN (SELECT CheckId FROM Found) AND JSONExtractUInt(State,'unlisted')=0
+    AND if(JSONExtractString(State,'reason')='',JSONExtractString(State,'status') IN ($CONCLUSIVE),JSONExtractString(State,'status') IN ($CONCLUSIVE_IF_LIMITED))
+    GROUP BY JudgedCheck
+)
+SELECT * EXCEPT (JudgedCheck,LastJudgedAt),min(OriginalObservedUntil) OVER (PARTITION BY CaseId) AS FoundSince,
+    uniqExact(toDate(OriginalObservedUntil,'UTC')) OVER (PARTITION BY CaseId) AS FoundOnDays,toBool(ifNull(OriginalObservedUntil>=LastJudgedAt,1)) AS StillFound
+FROM Found ANY LEFT JOIN Judged ON CheckId=JudgedCheck
+ORDER BY OriginalObservedUntil DESC,InterpretationRecordedAt DESC,FindingId LIMIT 1 BY CaseId;
+
+CREATE OR REPLACE VIEW $NWarningsDuring SQL SECURITY INVOKER AS
+SELECT *,toBool(0) AS PublicationTimeKnown FROM $NWarnings(resource={resource:String},from={window_from:DateTime64(9, 'UTC')},until={window_until:DateTime64(9, 'UTC')},asof=now64(9,'UTC'));
 
 CREATE OR REPLACE VIEW $NChangeWindow SQL SECURITY INVOKER AS
 SELECT ResourceId,ConnectionAlias,DatabaseName,toBool(isNotNull(DatabaseName)) AS DatabaseNameKnown,Environment,toBool(isNotNull(Environment)) AS EnvironmentKnown,Title,Detail,toBool(isNotNull(Detail)) AS DetailKnown,ChangeId,ChangeKind,OriginalSource,Action,toBool(isNotNull(Action)) AS ActionKnown,ChangedAt,ChangedAfter,toBool(isNotNull(ChangedAfter)) AS ChangedAfterKnown,ChangedUntil,toBool(isNotNull(ChangedUntil)) AS ChangedUntilKnown,TableName,toBool(isNotNull(TableName)) AS TableNameKnown,ObjectName,toBool(isNotNull(ObjectName)) AS ObjectNameKnown,OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,RecordedAt AS InterpretationRecordedAt,RulesVersion,Analyzer,ChangeEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues FROM $NChangeRows(asof={asof:DateTime64(9, 'UTC')})
@@ -120,9 +158,9 @@ Heads AS (SELECT * FROM $NHeads(asof={asof:DateTime64(9, 'UTC')}) WHERE Resource
     AND {from:DateTime64(9, 'UTC')}>=$FROM AND {from:DateTime64(9, 'UTC')}<{until:DateTime64(9, 'UTC')} AND {until:DateTime64(9, 'UTC')}<={asof:DateTime64(9, 'UTC')}
     AND Lifecycle='active' AND InputReadComplete AND JSONExtractString(OutputCoverage,'incidents','state')='evaluated'
     AND FirstRecordedObservation>={from:DateTime64(9, 'UTC')} AND FirstRecordedObservation<{until:DateTime64(9, 'UTC')})
-SELECT H.ResourceId,H.EpisodeId,H.ControllerVersion,H.OriginalScopeId,H.OriginalSource,H.TargetId,H.FirstRecordedObservation,
-    H.ConnectionAlias,H.DatabaseName,H.Title,H.Lifecycle,H.EnrichmentStatus,H.VictimSummary,H.AffectedQueries,H.CulpritQueries,H.CandidateQueries,H.AttributionStatus,H.Mechanism,toBool(isNotNull(H.Mechanism)) AS MechanismKnown,H.DeveloperAction,H.Verification,H.Caller,
-    H.OriginalRecordedAt,H.OriginalObservedFrom,H.OriginalObservedUntil,H.OriginalIntervalFrom,H.OriginalIntervalUntil,H.Revision,H.RevisionId,H.RecordedAt AS InterpretationRecordedAt,H.OutputLimitations,H.ContextIssues
+SELECT H.ResourceId,H.EpisodeId,H.ControllerVersion,H.OriginalScopeId,H.OriginalSource,H.TargetId,H.FirstRecordedObservation,parseDateTime64BestEffort(H.NativeFirstSeenAt,9,'UTC') AS SeenFrom,
+    H.ConnectionAlias,H.DatabaseName,H.Title,H.Lifecycle,H.EnrichmentStatus,H.VictimSummary,H.AttributionStatus,H.Participants,H.WaitEdges,H.SharedWaits,H.ResponsibleParts,H.Headline,toBool(isNotNull(H.Headline)) AS HeadlineKnown,H.Sql,toBool(isNotNull(H.Sql)) AS SqlKnown,H.SqlKind,toBool(isNotNull(H.SqlKind)) AS SqlKindKnown,H.QueryIds,H.PlanIds,H.Claims,H.Score,H.Waiting,H.Confidence,H.ConfidenceReasons,H.DeveloperAction,H.Verification,
+    H.OriginalRecordedAt,H.OriginalObservedFrom,H.OriginalObservedUntil,H.OriginalIntervalFrom,H.OriginalIntervalUntil,H.Revision,H.RevisionId,H.RecordedAt AS InterpretationRecordedAt,H.OutputLimitations,H.ContextIssues,H.ConfiguredRules,H.OtherAnalyses,H.OtherRulesVersions
 FROM Heads AS H;
 
 CREATE OR REPLACE VIEW $NNewIncidents SQL SECURITY INVOKER AS
@@ -146,13 +184,13 @@ FROM Headers ALL LEFT JOIN OriginalCounts AS O USING (ResourceId) ALL LEFT JOIN 
 
 CREATE OR REPLACE VIEW $NStatus SQL SECURITY INVOKER AS
 WITH (SELECT groupArray(ResourceId) FROM $NMatches(resource={resource:String},asof={asof:DateTime64(9, 'UTC')})) AS Matches,
-N AS (SELECT length(Matches) AS Count),
-Headers AS (SELECT * EXCEPT (ResourceId,LogicalSourceId) FROM $NStatusRows(asof={asof:DateTime64(9, 'UTC')},max_age_seconds={max_age_seconds:UInt32}) WHERE has(Matches,ResourceId) AND length(Matches)=1)
-SELECT * FROM Headers
-UNION ALL SELECT multiIf((SELECT Count FROM N)=0,'unknown-label',(SELECT Count FROM N)!=1,'ambiguous-label','no-published-analysis') AS State,
+StatusRows AS (
+    SELECT false AS IsPlaceholder,* EXCEPT (ResourceId,LogicalSourceId) FROM $NStatusRows(asof={asof:DateTime64(9, 'UTC')},max_age_seconds={max_age_seconds:UInt32}) WHERE has(Matches,ResourceId) AND length(Matches)=1
+    UNION ALL SELECT true AS IsPlaceholder,multiIf(length(Matches)=0,'unknown-label',length(Matches)!=1,'ambiguous-label','no-published-analysis') AS State,
     {resource:String} AS Alias,'' AS DatabaseName,'' AS SourceId,NULL AS CollectedFrom,NULL AS CollectedUntil,'' AS OriginalObservedFrom,'' AS OriginalObservedUntil,
     false AS InputReadComplete,false AS OutputRowsComplete,'null' AS OutputCoverage,'null' AS Counts,'[]' AS ContextIssues,0 AS UnselectedIncidentHeads,0 AS UnavailableFirstObservations,'unknown' AS NativeHistoryCoverage,NULL AS InterpretationRecordedAt
-WHERE (SELECT Count FROM N)!=1 OR (SELECT count() FROM Headers)=0;
+), Counted AS (SELECT *,count() OVER () AS AllRows FROM StatusRows)
+SELECT * EXCEPT (IsPlaceholder,AllRows) FROM Counted WHERE NOT IsPlaceholder OR AllRows=1;
 
 
 CREATE OR REPLACE VIEW $NIncidentsDuring SQL SECURITY INVOKER AS
@@ -168,8 +206,9 @@ CREATE OR REPLACE VIEW $NRecordedIncidentAlertsDuring SQL SECURITY INVOKER AS
 SELECT *,toBool(0) AS PublicationTimeKnown FROM $NNewIncidents(resource={resource:String},from={window_from:DateTime64(9, 'UTC')},until={window_until:DateTime64(9, 'UTC')},asof=now64(9,'UTC'));
 
 CREATE OR REPLACE VIEW $NNewHighFindings SQL SECURITY INVOKER AS
-SELECT * FROM $NFindings(resource={resource:String},from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})
-WHERE Severity='high' AND Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive AND InputReadComplete AND JSONExtractString(OutputCoverage,'findings','state')='evaluated';
+SELECT * FROM $NFindingHistory(resource={resource:String},from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})
+WHERE Severity='high' AND Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive AND InputReadComplete AND JSONExtractString(OutputCoverage,'findings','state')='evaluated'
+ORDER BY OriginalObservedUntil DESC,InterpretationRecordedAt DESC,FindingId LIMIT 1 BY CaseId;
 
 CREATE OR REPLACE VIEW $NNewHighFindingsDuring SQL SECURITY INVOKER AS
 SELECT *,toBool(0) AS PublicationTimeKnown FROM $NNewHighFindings(resource={resource:String},from={window_from:DateTime64(9, 'UTC')},until={window_until:DateTime64(9, 'UTC')},asof=now64(9,'UTC'));
@@ -182,9 +221,10 @@ WITH Marks AS (
     GROUP BY ConnectionAlias
 )
 SELECT F.*,ifNull(M.ProximityMarks,emptyArrayString()) AS ProximityMarks,toBool(0) AS ProximityProof
-FROM $NFindings(resource={resource:String},from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')}) AS F
+FROM $NFindingHistory(resource={resource:String},from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')}) AS F
 ALL LEFT JOIN Marks AS M ON F.ConnectionAlias=M.ConnectionAlias
-WHERE F.CheckId IN ('query-regression','plan-change','unstable-query') AND F.Actionability IN ('needs-attention','optional-improvement') AND NOT F.Inactive AND F.InputReadComplete AND JSONExtractString(F.OutputCoverage,'findings','state')='evaluated';
+WHERE F.CheckId IN ($REGRESSION_CHECKS) AND F.Actionability IN ('needs-attention','optional-improvement') AND NOT F.Inactive AND F.InputReadComplete AND JSONExtractString(F.OutputCoverage,'findings','state')='evaluated'
+ORDER BY F.OriginalObservedUntil DESC,F.InterpretationRecordedAt DESC,F.FindingId LIMIT 1 BY F.CaseId;
 
 CREATE OR REPLACE VIEW $NNewRegressionsDuring SQL SECURITY INVOKER AS
 SELECT *,toBool(0) AS PublicationTimeKnown FROM $NNewRegressions(resource={resource:String},from={window_from:DateTime64(9, 'UTC')},until={window_until:DateTime64(9, 'UTC')},asof=now64(9,'UTC'));
@@ -229,7 +269,7 @@ Incidents AS (
     FROM $NHeads(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId
 ),
 Findings AS (
-    SELECT ResourceId,countIf(Severity='high' AND Actionability IN ('needs-attention','optional-improvement')) AS HighFindings,countIf(Actionability IN ('needs-attention','optional-improvement')) AS ActionableFindings
+    SELECT ResourceId,uniqExactIf(CaseId,Severity='high' AND Actionability IN ('needs-attention','optional-improvement')) AS HighFindings,uniqExactIf(CaseId,Actionability IN ('needs-attention','optional-improvement')) AS ActionableFindings
     FROM $NFindingWindow(from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')})
     WHERE NOT Inactive GROUP BY ResourceId
 ),

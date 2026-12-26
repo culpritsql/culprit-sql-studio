@@ -3,7 +3,10 @@ use super::CachedStatementRuntime;
 use crate::facts::snapshot::SnapshotSample;
 use crate::plan_capture::cache::CacheRead;
 use culprit_model::{
-    CaptureIdentity, Error, Result, SourceContinuity, ids::valid_evidence_key as valid_key, plan::digest, valid_digest,
+    CaptureIdentity, Error, Result, SourceContinuity,
+    ids::valid_evidence_key as valid_key,
+    plan::{DefinitionPayload, digest},
+    valid_digest,
 };
 use culprit_protocol::source_observation::CollectionSource;
 use culprit_protocol::{
@@ -11,6 +14,7 @@ use culprit_protocol::{
     captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotRead, CapturedSource, population},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// The snapshot keeps its tagged dataset for hashing. Only the engine projection
@@ -65,7 +69,7 @@ impl CacheRead {
                         && original == self.source()
                         && matches!(partition, SourcePartition::InstanceLocal { .. })
                 }
-                Self::Definitions | Self::RetainedPlans => false,
+                Self::Definitions | Self::StatementDefinitions | Self::RetainedPlans => false,
             }
     }
 
@@ -140,6 +144,10 @@ pub struct CachedRuntimeRead<Source, Row> {
     pub observations: Vec<Row>,
     /// Whether this carrier reconstructed every selected original row; native scope remains in the descriptor.
     pub read_complete: bool,
+    /// The texts of these statements by their query hash, where another read had them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, DefinitionPayload>>")]
+    pub statements: BTreeMap<String, DefinitionPayload>,
 }
 
 impl<Source, Row> CachedRuntimeRead<Source, Row> {
@@ -151,6 +159,7 @@ impl<Source, Row> CachedRuntimeRead<Source, Row> {
             description: read.description,
             observations: read.observations,
             read_complete: read.read_complete,
+            statements: BTreeMap::new(),
         }
     }
 
@@ -232,7 +241,7 @@ impl<D> StatementSnapshot<'_, D> {
         valid_cache_target(self.target) && valid_key(self.source) && self.snapshot.is_valid()
     }
 
-    /// Cache evidence accepts a plain snapshot only. It carries no database role claim.
+    /// The report of spills compares this with the capture of the definitions, which doesn't say its database's role.
     pub(in crate::plan_cache) fn read_context(&self) -> Result<culprit_protocol::NativeReadContext> {
         let context = self.snapshot.read_context(self.target, self.partition, None);
         (self.plain && context.is_valid()).then_some(context).ok_or_else(|| culprit_model::locate_error!(invalid()))
@@ -260,7 +269,7 @@ impl StatementInput {
         match read {
             CacheRead::Runtime => Some(Self::Runtime),
             CacheRead::Definitions | CacheRead::RetainedPlans => Some(Self::Definitions),
-            CacheRead::StatementGrants => None,
+            CacheRead::StatementGrants | CacheRead::StatementDefinitions => None,
         }
     }
 

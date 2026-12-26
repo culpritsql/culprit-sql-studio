@@ -5,3 +5,47 @@
 #   [[survivor]]
 #   rule = '''crates/culprit-checks/src/example.rs `>=` to `<` in `if share >= LIMIT {`'''
 #   reason = "Why no test can notice it, or why none should"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE TABLE_SCHEMA = ? AND CREATE_TIME > ? ORDER BY CREATE_TIME DESC LIMIT 301";`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL and MariaDB"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE ROUTINE_SCHEMA = ? AND LAST_ALTERED > ? ORDER BY LAST_ALTERED DESC LIMIT 301";`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL and MariaDB"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE TRIGGER_SCHEMA = ? AND CREATED > ? ORDER BY CREATED DESC LIMIT 301";`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL and MariaDB"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE i.VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND (i.SET_TIME > ? OR i.VARIABLE_SOURCE = 'PERSISTED'`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL 8"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE VARIABLE_NAME = 'Uptime') > ?)`'''
+reason = "Only a server that restarted after SET PERSIST_ONLY shows it. culprit-mysql-provider's restart test does, on MySQL 8"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `<=` to `>` in `MIN(FIRST_SEEN) <= ? AS reaches_back,`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL 8"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `MAX(DIGEST IS NULL AND LAST_SEEN > ?) AS overflowed,`'''
+reason = "Only a server that has no room for more statements shows it. culprit-mysql-provider's restart test does, on MySQL 8"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `MAX((DIGEST_TEXT LIKE 'CALL %' OR DIGEST_TEXT LIKE 'EXECUTE %') AND LAST_SEEN > ?) AS programs`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL 8"
+
+[[survivor]]
+rule = '''crates/culprit-evidence/src/original_projection/statements/roster.rs `!=` to `==` in `if row.id != self.counters.entry_id(identity)? {`'''
+reason = "Core owns the only records that can hold a read of statements. culprit-workspace's checks_synthesis::statement_counter_tests puts another ID in"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/read_request/catalog.rs `2` to `7` in `const SAFETY_POLICY_VERSION: u32 = 2;`'''
+reason = "It only has to differ from the number before it, and no test knows that one"
+
+[[survivor]]
+rule = '''crates/culprit-protocol/src/source_observation/request_match.rs `&&` to `||` in `&& scope.matches_selection_scope(source, snapshot, &request.subject, Selected::by(input.as_ref()))`'''
+reason = "It needs a whole request and a whole capture, and only Core has both. culprit-core's scoped_response_requires_the_selected_dataset_and_inclusive_row_budget notices it"

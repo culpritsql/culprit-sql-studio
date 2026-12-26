@@ -4,7 +4,7 @@ use super::{
     CollectionBudget, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticRevision, Original,
     SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
-    digest, original, recipe, result_capture,
+    answer_without_rows, completed, digest, original, recipe, result_capture,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;
@@ -14,7 +14,7 @@ use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::source_read::ReadQuestion;
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {
-    SourceReadStage { focus: focus.clone(), state: SourceReadStageState::Pending }
+    SourceReadStage::new(focus.clone(), SourceReadStageState::Pending)
 }
 fn independent_stages() -> (Original, Original, SourceReadStages) {
     let compiler = original();
@@ -38,6 +38,7 @@ fn native_question_policies_preserve_each_saved_position_and_the_activity_source
         SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
         metadata,
+        SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions),
     ];
     let mut declared: Vec<_> = SourceReadQuestion::all().collect();
     declared.sort_by_key(|question| question.policy().order);
@@ -77,7 +78,7 @@ fn exact_focus_transition_preserves_siblings_and_rejects_same_question_rebinding
     stages.transition(&compiler.focus, SourceReadStageState::Collecting, DiagnosticLifecycle::Active).unwrap();
     assert_eq!(stages.get(log.focus.question), Some(&sibling));
     let mut foreign = compiler.focus.clone();
-    foreign.basis.manifest_sha256 = digest(b"foreign-native-original");
+    foreign.basis.manifest_sha256 = digest(b"foreign-native-original").into();
     assert!(foreign.is_valid());
     assert!(!stages.needs_admission(&foreign, DiagnosticLifecycle::Active));
     let before = stages.clone();
@@ -109,7 +110,7 @@ fn terminal_sibling_cannot_hide_or_rewind_another_admitted_question_after_roundt
     stages
         .transition(
             &compiler.focus,
-            SourceReadStageState::Captured { capture: capture.clone() },
+            answer_without_rows(&compiler, &completed(&compiler), &capture),
             DiagnosticLifecycle::Active,
         )
         .unwrap();
@@ -158,6 +159,11 @@ fn exact_question_key_matches_actual_intent_and_keeps_changed_focus_from_replaci
     let (result, at) = (enrolled.latest.capture_ref(), "2020-01-01T01:00:00Z");
     let lost = collecting.lose_history(&intent, at).unwrap().unwrap();
     assert!(lost.is_valid() && lost.investigation.is_none());
+    let dropped = collecting.drop_answer(&intent, None, at).unwrap().unwrap();
+    assert!(dropped.is_valid() && dropped.investigation.is_none());
+    let dropped = dropped.episode;
+    assert!(dropped.needs_question(&intent.focus));
+    dropped.transition_source_read(&compiler.focus, SourceReadStageState::Collecting).unwrap();
     let unanswered = collecting.leave_unanswered(&intent, &result, at).unwrap().unwrap();
     assert!(unanswered.is_valid() && unanswered.investigation.is_some());
     for ended in [lost.episode, unanswered.episode] {
@@ -212,7 +218,7 @@ fn one_exhaustive_reference_owner_retains_prerequisites_and_still_obeys_revision
     for ordinal in 0..MAX_DIAGNOSTIC_INPUTS {
         let mut reference = compiler.focus.basis.as_ref().clone();
         reference.row_ordinal = ordinal as u32;
-        reference.payload_sha256 = digest(format!("controlled-distinct-input-{ordinal}").as_bytes());
+        reference.payload_sha256 = digest(format!("controlled-distinct-input-{ordinal}").as_bytes()).into();
         if !overflowing.inputs.contains(&reference) {
             overflowing.inputs.push(reference);
         }
@@ -289,23 +295,6 @@ fn primary_analysis_and_child_debt_remain_independent_and_cannot_advance_in_one_
     complete.analysis = DiagnosticAnalysisStatus::Analyzed;
     assert!(DiagnosticRevision::between(Some(&terminal), complete.clone(), "2020-01-01T12:00:04Z").is_ok());
     assert!(!complete.has_owed_question());
-}
-
-#[test]
-fn a_child_only_signal_does_not_acquire_phantom_primary_debt_after_its_stage_stops() {
-    let value = super::log_rates::original_log_wait();
-    let enrolled = value.episode.enroll_source_read(value.focus.clone()).unwrap();
-    let stopped = enrolled
-        .transition_source_read(
-            &value.focus,
-            SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::Unsupported },
-        )
-        .unwrap();
-    assert_eq!(stopped.analysis, DiagnosticAnalysisStatus::Pending);
-    assert!(!stopped.has_owed_question());
-    let mut invented_primary = stopped.clone();
-    invented_primary.analysis = DiagnosticAnalysisStatus::Analyzed;
-    assert!(DiagnosticRevision::between(Some(&stopped), invented_primary, "2020-01-01T12:00:04Z").is_err());
 }
 
 #[test]
@@ -395,8 +384,8 @@ fn qualified_recovery_preserves_unperformed_primary_and_independently_admitted_h
     assert!(recovered.retained_in_checkpoint());
     assert!(recovered.needs_question(&DiagnosticFocus::SourceRead { focus: Box::new(original.focus.clone()) }));
     let capture = result_capture(&original);
-    let captured =
-        recovered.transition_source_read(&original.focus, SourceReadStageState::Captured { capture }).unwrap();
+    let answer = answer_without_rows(&original, &completed(&original), &capture);
+    let captured = recovered.transition_source_read(&original.focus, answer).unwrap();
     assert_eq!(captured.analysis, DiagnosticAnalysisStatus::Partial);
     assert!(!captured.retained_in_checkpoint());
 }

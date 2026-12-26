@@ -1,6 +1,6 @@
 //! A streaming native capture keeps its session until the host drains, rechecks and closes it.
 use crate::ReadBatch;
-use culprit_model::Result;
+use culprit_model::{Result, error::StoppedRead};
 use culprit_protocol::SnapshotRecheck;
 use culprit_protocol::SourceShutdown;
 
@@ -20,6 +20,8 @@ pub trait NativePagedCapture: Send {
     }
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<Self::Work>;
+    /// Where a read that ended early was, asked after `close`. None when the reader keeps no account of it.
+    fn stopped_read(&self) -> Option<StoppedRead>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -56,6 +58,10 @@ impl<T: NativePagedCapture + ?Sized> NativePagedCapture for Box<T> {
 
     fn read_metrics(&self) -> Option<Self::Work> {
         (**self).read_metrics()
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        (**self).stopped_read()
     }
 
     async fn close(&mut self) -> SourceShutdown {

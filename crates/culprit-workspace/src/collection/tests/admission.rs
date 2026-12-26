@@ -16,15 +16,20 @@ use culprit_model::{
     plan::digest,
     valid_digest,
 };
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_native_collector::collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
+use culprit_native_collector::collector::{
+    capture::{CollectionAdmissionWindow, ReadAdmission},
+    fleet::FleetSourceAdmission,
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::{ConnectionSpec, SshConfig};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, SourceWorkState,
-    TelemetryStream, collector_fleet::IntervalDiscoveryRequest,
+    TelemetryStream,
+    collector_fleet::IntervalDiscoveryRequest,
+    query_definitions::seen::{SeenStatement, SeenStatements},
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};
@@ -96,11 +101,13 @@ struct Boundaries {
     active_authentication: std::sync::atomic::AtomicBool,
     authentication_failure: std::sync::atomic::AtomicBool,
     unconfirmed_shutdown: std::sync::atomic::AtomicBool,
+    refused: std::sync::atomic::AtomicBool,
     obstruct_manifest_on_close: Mutex<Option<std::path::PathBuf>>,
     entered: Notify,
     release: Notify,
     requests: Mutex<Vec<AuthenticationRoute>>,
     constructed: Mutex<Vec<SavedRoute>>,
+    statements: Mutex<Option<Arc<dyn SeenStatements>>>,
 }
 struct AuthenticationOwner(Arc<Boundaries>);
 impl Drop for AuthenticationOwner {
@@ -155,6 +162,19 @@ impl UnusedSecrets {
         Err(Error::internal("the admission fixture must not touch a secret store"))
     }
 }
+const PROBE_RECIPE: &str = "fixture.operational";
+const PROBE_RIGHTS: &[culprit_model::error::DeclaredRight] =
+    &[culprit_model::error::DeclaredRight::everywhere("pg_read_all_stats")];
+struct NoStatements;
+#[async_trait::async_trait]
+impl SeenStatements for NoStatements {
+    async fn known(&self, _: &culprit_protocol::CollectionTarget, _: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        Err(unused())
+    }
+    async fn keep(&self, _: &culprit_protocol::CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        Err(unused())
+    }
+}
 struct ProviderProbe(Arc<Boundaries>);
 #[async_trait::async_trait]
 impl TelemetryProvider for ProviderProbe {
@@ -163,6 +183,10 @@ impl TelemetryProvider for ProviderProbe {
         _: &culprit_protocol::lost_read::RecordedSessions,
     ) -> culprit_protocol::lost_read::ReadCheck {
         culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
+    }
+    fn remember_statements(&self, seen: Arc<dyn SeenStatements>) {
+        assert_eq!(self.0.sources.load(Ordering::SeqCst), 0, "a source has its store from its start on");
+        *self.0.statements.lock().unwrap() = Some(seen);
     }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
@@ -206,6 +230,10 @@ struct SourceProbe(Arc<Boundaries>);
 impl CaptureSource<BuiltinCaptureFiles> for SourceProbe {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.0.descriptions.fetch_add(1, Ordering::SeqCst);
+        if self.0.refused.load(Ordering::SeqCst) {
+            let class = culprit_model::error::DatabaseFailure::Permission;
+            return Err(Error::database(ErrorCode::PermissionDenied, class, None));
+        }
         Err(unused())
     }
     fn query_count(&self) -> u32 {
@@ -216,6 +244,9 @@ impl CaptureSource<BuiltinCaptureFiles> for SourceProbe {
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
         Err(unused())
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
     }
     async fn close(&mut self) -> SourceShutdown {
         self.0.closes.fetch_add(1, Ordering::SeqCst);
@@ -235,6 +266,19 @@ impl CaptureSource<BuiltinCaptureFiles> for SourceProbe {
 fn unused() -> Error {
     Error::new(ErrorCode::Unsupported, "unused admission fixture operation")
 }
+fn probe_recipe() -> culprit_core::telemetry::RecipeDescriptor {
+    culprit_core::telemetry::RecipeDescriptor {
+        id: PROBE_RECIPE.into(),
+        version: 1,
+        late_by_seconds: 0,
+        purpose: culprit_protocol::RecipePurpose::Baseline,
+        selector: culprit_core::telemetry::RecipeSelector::Collection(baseline_request().selection.collection()),
+        subjects: vec![culprit_protocol::recipes::RecipeSubject::Database],
+        budget: CollectionBudget::default(),
+        admission: culprit_core::telemetry::RecipeAdmission::Unqualified,
+        keeps_seconds: None,
+    }
+}
 fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
     let factories = state.clone();
     let workspace = Workspace::open_empty_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
@@ -251,9 +295,13 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
                     Ok(Box::new(ProviderProbe(factories.clone())))
                 }),
                 crate::ProviderConstructionPolicy::DeferredNativeWork,
-                vec![],
+                vec![probe_recipe()],
             )
-            .unwrap(),
+            .unwrap()
+            .with_rights(|recipe| {
+                assert_eq!(recipe, PROBE_RECIPE);
+                PROBE_RIGHTS
+            }),
         )
         .unwrap();
     workspace
@@ -275,13 +323,16 @@ fn baseline_request() -> CollectionRequest {
         budget: CollectionBudget::default(),
     }
 }
-fn admitted(workspace: &Workspace) -> FleetSourceAdmission {
+fn admitted(workspace: &Workspace) -> FleetSourceAdmission<'static> {
     FleetSourceAdmission {
-        window: CollectionAdmissionWindow::new(Instant::now(), &baseline_request().budget).unwrap(),
+        start: ReadAdmission::granted(
+            CollectionAdmissionWindow::new(Instant::now(), &baseline_request().budget).unwrap(),
+        ),
         route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
         definitions: None,
+        statements: None,
     }
 }
 fn assert_no_source(state: &Boundaries) {
@@ -310,10 +361,13 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
                 .activity_read_context()
                 .unwrap(),
             ),
-            vec![ActivityRequestSelector {
-                key: focus.participant.original.key.clone(),
-                statement_identity: focus.participant.statement_identity.clone().unwrap(),
-            }],
+            AskedRequests {
+                named: vec![ActivityRequestSelector {
+                    key: focus.participant.original.key.clone(),
+                    statement_identity: focus.participant.statement_identity.clone().unwrap(),
+                }],
+                left_out: 0,
+            },
         ),
         CollectionSelection::Diagnostics {
             parent,
@@ -418,7 +472,7 @@ async fn a_mutated_saved_route_or_expired_start_fails_before_ssh_authentication_
     let expired = admitted(&workspace);
     tokio::time::advance(culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = workspace.connections().provider_admitted("pilot", &expired).await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
     assert_no_source(&state);
     assert!(!workspace.collection_admission_path().exists());
@@ -477,6 +531,22 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_read_that_waits_too_long_for_an_earlier_one_says_so_and_opens_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = Arc::new(Boundaries::default());
+    let workspace = configured(directory.path(), &state);
+    let gate = workspace.source_gate_for("pilot");
+    let _earlier = gate.acquire().await.unwrap();
+    let (admission, budget) = (admitted(&workspace), baseline_request().budget);
+    let connections = workspace.connections();
+    let late = connections.observed_provider_admitted("pilot", &admission, &budget, workspace.roster()).await;
+    let error = late.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("source.admission.deadline"), "it names the step");
+    assert_no_source(&state);
+}
+
+#[tokio::test(start_paused = true)]
 async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_provider_factory() {
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(Boundaries::default());
@@ -489,7 +559,8 @@ async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_
     tokio::select! { biased; _ = &mut provider => panic!("authentication must still own its gated future"), _ = state.entered.notified() => {} }
     tokio::time::advance(culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = provider.await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("source.open.deadline"), "it names the step");
     assert_eq!(state.authentication.load(Ordering::SeqCst), 1);
     assert_eq!(state.authenticated.load(Ordering::SeqCst), 0);
     assert!(!state.active_authentication.load(Ordering::SeqCst));
@@ -548,7 +619,7 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     let admission = admitted(&workspace);
     let request = baseline_request();
     let cancellation = CancellationToken::new();
-    let manifest = {
+    let late = {
         let capture = workspace.collect_into_outbox_admitted("pilot", request, &mut outbox, &cancellation, &admission);
         tokio::pin!(capture);
         tokio::select! { biased; _ = &mut capture => panic!("capture must reach the controlled authentication boundary"), _ = state.entered.notified() => {} }
@@ -558,29 +629,26 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
             culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1),
         )
         .await;
-        let outcome = capture.await;
-        assert_eq!(outcome.source_work, SourceWorkState::NotStarted);
-        assert!(
-            outcome.attempt.as_ref().is_some_and(|receipt| receipt.is_valid() && receipt.manifest_sha256.is_some())
-        );
-        outcome.result.unwrap()
+        capture.await
     };
-    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
-    assert_eq!(manifest.source_queries, 0);
+    assert_eq!((late.source_work, late.attempt), (SourceWorkState::NotStarted, None));
+    let error = late.result.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("capture.open.deadline"));
     assert_eq!(state.authenticated.load(Ordering::SeqCst), 0);
     assert!(!state.active_authentication.load(Ordering::SeqCst));
     assert_no_source(&state);
-    assert!(!serde_json::to_string(&manifest).unwrap().contains("admission-fixture-private-token"));
+    assert!(!format!("{error:?}").contains("admission-fixture-private-token"));
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
     let expired = workspace
         .collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &CancellationToken::new(), &admission)
         .await;
     assert_eq!(expired.source_work, SourceWorkState::NotStarted);
     assert!(expired.attempt.is_none(), "an expired dispatch must not invent an allocated attempt");
-    assert_eq!(CollectionStop::from_error(&expired.result.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&expired.result.unwrap_err()), CollectionStop::AdmissionExpired);
     let status = outbox.status(10, None).await.unwrap();
-    assert_eq!((status.captures, status.source_debts, status.unconfirmed_sources), (1, 0, 0));
-    assert_eq!(status.entries[0].source_work, SourceWorkState::NotStarted);
+    assert_eq!((status.captures, status.charged_bytes), (0, 0), "nothing was sent, so nothing is kept");
+    assert_eq!((status.source_debts, status.unconfirmed_sources, status.connection_controls_pending), (0, 0, 0));
 }
 
 #[tokio::test]
@@ -592,14 +660,10 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
         Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), OutboxLimits::default())
             .unwrap();
     outbox.recover().await.unwrap();
+    let store: Arc<dyn SeenStatements> = Arc::new(NoStatements);
+    let admission = FleetSourceAdmission { statements: Some(store.clone()), ..admitted(&workspace) };
     let outcome = workspace
-        .collect_into_outbox_admitted(
-            "pilot",
-            baseline_request(),
-            &mut outbox,
-            &CancellationToken::new(),
-            &admitted(&workspace),
-        )
+        .collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &CancellationToken::new(), &admission)
         .await;
     assert_eq!(outcome.source_work, SourceWorkState::Quiescent);
     let receipt = outcome.attempt.unwrap();
@@ -613,9 +677,27 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert_eq!(state.sources.load(Ordering::SeqCst), 1);
     assert_eq!(state.descriptions.load(Ordering::SeqCst), 1);
+    assert!(state.statements.lock().unwrap().as_ref().is_some_and(|given| Arc::ptr_eq(given, &store)));
     assert_eq!(state.closes.load(Ordering::SeqCst), 1);
     assert_eq!(state.secret_accesses.load(Ordering::SeqCst), 0);
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);
+}
+
+#[tokio::test]
+async fn a_read_that_the_server_refuses_names_the_right_that_the_provider_declares_for_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = Arc::new(Boundaries::default());
+    state.refused.store(true, Ordering::SeqCst);
+    let workspace = configured(directory.path(), &state);
+    let output = directory.path().join("refused");
+    let error =
+        workspace.collect_once("pilot", baseline_request(), &output, &CancellationToken::new()).await.unwrap_err();
+    assert_eq!(state.descriptions.load(Ordering::SeqCst), 1);
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(
+        error.diagnostic().unwrap().refusal,
+        Some(culprit_model::error::SourceRefusal::missing_right(PROBE_RIGHTS))
+    );
 }
 
 #[tokio::test]
@@ -641,7 +723,7 @@ async fn rejected_authentication_retains_allocated_manifest_before_native_descri
     assert!(receipt.is_valid());
     let bytes =
         std::fs::read(path.join("captures").join(&receipt.capture.observation_id).join("manifest.json")).unwrap();
-    assert_eq!(receipt.manifest_sha256, Some(digest(&bytes)));
+    assert_eq!(receipt.manifest_sha256, Some(digest(&bytes).into()));
     let manifest: CollectionManifest = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(manifest.capture, receipt.capture);
     assert!(manifest.description.is_none());

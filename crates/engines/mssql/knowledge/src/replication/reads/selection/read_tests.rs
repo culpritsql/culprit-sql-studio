@@ -71,7 +71,9 @@ async fn native_nulls_are_unknown_and_one_qualified_placeholder_is_partial_not_h
     assert_eq!(coverage[0].state, culprit_model::SourceState::Partial);
     assert!(!coverage[0].complete_scope);
     let mut reader = FakeRead::new(replies(vec![replace(&empty, &[("local_database_id", Val::Int(7))])]));
-    assert!(read(&mut reader, &owner, 64).await.is_err(), "a contradictory empty placeholder is malformed");
+    let (part, witness) = read(&mut reader, &owner, 64).await.unwrap();
+    assert!(matches!(part, Part::Unavailable { .. }), "a contradictory empty placeholder is malformed");
+    assert!(witness.is_none());
 }
 #[tokio::test]
 async fn native_layout_tier_and_permission_gaps_remain_independent_and_never_fall_back_to_other_queries() {
@@ -99,7 +101,7 @@ async fn native_layout_tier_and_permission_gaps_remain_independent_and_never_fal
     }
 }
 #[tokio::test]
-async fn native_scope_role_clock_and_identity_contradictions_stop_without_partial_publication() {
+async fn native_scope_role_clock_and_identity_contradictions_publish_no_topology() {
     let owner = owner().await;
     for change in [
         "selected_database_id",
@@ -123,11 +125,19 @@ async fn native_scope_role_clock_and_identity_contradictions_stop_without_partia
             _ => (topology(1), Val::Text(REMOTE.into())),
         };
         let mut reader = FakeRead::new(replies(vec![replace(&row, &[(change, value)])]));
-        assert!(read(&mut reader, &owner, 64).await.is_err(), "{change}");
+        let result = read(&mut reader, &owner, 64).await;
+        if matches!(change, "replica_id" | "local_database_id" | "parent_replica_id") {
+            let (Part::Unavailable { error, .. }, None) = result.unwrap() else { panic!("{change}") };
+            assert!(error.refused_answer().is_some(), "{change}");
+        } else {
+            let error = result.err().unwrap();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{change}");
+        }
         assert_eq!(reader.queries(), 2);
     }
     let mut reader = FakeRead::new(replies(vec![topology(1), topology(1)]));
-    assert!(read(&mut reader, &owner, 64).await.is_err(), "duplicate native replica IDs");
+    let (part, _) = read(&mut reader, &owner, 64).await.unwrap();
+    assert!(matches!(part, Part::Unavailable { .. }), "duplicate native replica IDs");
 }
 #[tokio::test]
 async fn bounded_topology_uses_one_lookahead_and_keeps_a_row_limit_without_complete_tree_claim() {
@@ -143,7 +153,7 @@ async fn bounded_topology_uses_one_lookahead_and_keeps_a_row_limit_without_compl
     assert!(!complete);
     assert_eq!(reader.calls[1].limit, 65);
     let (_, coverage) = crate::replication::reads::selection::SelectedRead {
-        parts: vec![Part::Observed { selection: Selection::Hyperscale, facts, limited, complete }],
+        parts: vec![Part::Observed { selection: Selection::Hyperscale, facts, unread: vec![], limited, complete }],
     }
     .into_records(true, None);
     assert_eq!(coverage[0].records, 64);

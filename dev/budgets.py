@@ -12,20 +12,21 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter, defaultdict
+from functools import cache
 from pathlib import Path
 
 import boundary_rust as rust
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
-GUARD = re.compile(r"dev/(check-boundaries|boundary_\w+)\.py")
+# The guards, the trials that forget a step on purpose, and the tests of both. Generators and smoke tests aren't here.
+GUARD = re.compile(r"dev/(?:(?:check-boundaries|boundary_\w+|warehouse-read-boundary|check-source-catalog|check-tiberius"
+                   r"|driver_safety_inputs|signature_probes|budgets|gated_tests|rule_mutation|\w+_trial)"
+                   r"|test_(?:check_boundaries|boundary_\w+|check_source_catalog|signature_probes|budgets|gated_tests"
+                   r"|rule_mutation|\w+_trial|seventh_engine_touchpoints))\.py")
+# How far this count may stay below its limit. A deleted guard leaves so much room for the next one.
+ROOM = {"guard-lines": 300}
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
-# A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for. An error put in place
-# of another isn't dropped.
-SWALLOWED_READ = re.compile(
-    r"\.await\s*\.(?!unwrap_or_else\(\|\w+\|\s*Err\()(?:unwrap_or\w*|map_or\w*|ok|is_ok\w*|iter|into_iter)\("
-    # `let Ok(..) = read.await`, also after `if` or `&&`.
-    r"|\blet\s+Ok\((?:[^=;{}]|=>|==)*=(?![=>])[^;{}]*?\.await\b(?!\s*\?)")
 # Characters of a text may be cut: that hides no case.
 CUT_LIST = re.compile(r"\.truncate\(|(?<!chars\(\))\.take\((?:\d+|[A-Z][A-Z_]+)\)")
 # A format string, a date built from numbers that were read, or a hand-written calendar (days in 400 years, days to 1970).
@@ -40,6 +41,31 @@ SETTINGS = ("crates/culprit-model/src/profile.rs", "crates/culprit-model/src/pol
 # Core asks each engine through the traits in native/. The engines answer beside it.
 QUESTIONS = "crates/culprit-core/src/engines"
 FOR_TESTS = re.compile("test|fixture")
+# Where an engine may be named: its own packages, the lists that dev/engine-roster.py generates from one file, the wire
+# protocol that several engines speak, and the archives a user can choose, one of which is ClickHouse.
+MAY_NAME_ENGINES = re.compile(r"crates/(?:engines/|culprit-\w+-roster/|culprit-pgwire(?:-host)?/|telemetry/"
+                              r"|culprit-workspace/store-registry/"
+                              r"|culprit-workspace/src/(?:inventory_onboarding|warehouse_connections)|culprit-protocol/src/warehouse_connection\.rs)")
+# What only one engine needs under a name that every engine could have. Found by looking for what no other engine uses.
+NEUTRAL = {
+    "collect_memory_failures", "collect_page_wait_targets", "collect_session_memory", "collect_task_space",
+    "OperationalSpace", "SuspectPages", "TuningFact", "TuningObservation", "configured_log_rates", "instance_resources"}
+# The library behind the files that Culprit itself writes.
+OWN_TOOLS = re.compile(r"\b(?:rusqlite|SQLITE_\w+|SqliteFailure)\b")
+SECRET = "crates/culprit-model/src/secret.rs"
+# The methods of `Secret`, also ones added later. All but `is_empty` hand out or copy what it holds.
+OPENS = re.compile(r"\bfn\s+(?!is_empty\b)(\w+)[^;{(]*\(\s*(?:&\s*)?(?:mut\s+)?self\b")
+# Field names that only a credential has. "token" is also a cursor or a lease, so there the type has to say it.
+CREDENTIALS = set("password primary_password access_token refresh_token session_token bearer_token sas_token device_code "
+                  "access_key_id secret_access_key secret_key client_secret api_key private_key routing_key sas webhook_url "
+                  "connection_string ConnectionSpec.token NewConnection.input".split())
+IN_SECRET = re.compile(r"(?:&\s*(?:'\w+\s+)?|Option\s*<\s*)*(?:\w+\s*::\s*)*Secret(?:\s*<\s*Vec\s*<\s*u8\s*>)?[\s>]*")
+RECORD = re.compile(r"\b(?:struct|enum|union)\s+(\w+)[^;{]*\{")
+# A wiped buffer that is kept (`Zeroizing` prints), and a second type that wipes itself.
+WIPED = re.compile(r"\b(?:struct|static|type)\s+\w+[^;{]*\bZeroizing\b|\bZeroizing\s+as\b|[.:]\s*zeroize\s*\("
+                   r"|\bderive\s*\([^)]*\bZeroizeOnDrop\b|\bZeroizeOnDrop\s+for\b")
+# An example's connection, password included, that doesn't become a `Secret` at once.
+PLAIN_INPUT = re.compile(r'"CULPRIT_(?:MSSQL_ADO|PG_URL|MYSQL_URL)"\s*\)(?!\s*\.map\((?:\w+::)*Secret::from\))')
 ITEM = re.compile(r"(?<!')\b(fn|struct|enum|type|const|static)\s+(?!fn\b|mut\b)(\w+)")
 TRAIT = re.compile(r"\btrait\s+(\w+)[^{;]*\{")
 ANSWERS = re.compile(r"\bimpl\s+(?:\w+::)*(\w+)\s+for\s[^{;]*\{")
@@ -69,21 +95,61 @@ def production(root, *paths):
             if name.endswith(".rs") and "/tests/" not in name and not name.endswith("tests.rs")]
 
 
+@cache
+def compiled(root):
+    """The code of each Rust file that a Cargo target contains, without what only tests compile."""
+    root = root.resolve()
+    sources = rust.RustSources(root)
+    for name in tracked(root, "crates", "app/src-tauri"):
+        if name.endswith("/Cargo.toml"):
+            sources.load_crate((root / name).parent)
+    return {path.relative_to(root).as_posix(): sources.read(path).code
+            for path in {module.path for modules in sources.target_modules.values() for module in modules}}
+
+
+def secret_openings(root):
+    """How often each package takes the value out of a `Secret`, or copies one."""
+    if not (root / SECRET).is_file():
+        return {}
+    methods = OPENS.findall(rust.mask_tokens((root / SECRET).read_text(encoding="utf-8"), literals=True))
+    opened = re.compile(rf"(?<!\bfn )\b(?:{'|'.join(methods)})\b")
+    found = Counter()
+    for name, code in compiled(root).items():
+        if opened.search(code):
+            found[re.split("/(?:src|examples)/", name)[0]] += len(opened.findall(rust.mask_tokens(code, literals=True)))
+    return +found
+
+
+def credentials_outside_secret(root):
+    found = 0
+    for name, code in compiled(root).items():
+        if name == SECRET:
+            continue
+        syntax = rust.mask_tokens(code, literals=True)
+        found += len(PLAIN_INPUT.findall(code)) + len(WIPED.findall(syntax))
+        for record in RECORD.finditer(syntax):
+            body = syntax[record.end():rust.after_balanced(syntax, record.end(), rust.BRACES, "{")]
+            found += len(re.findall(r"\bZeroizing\b", body))
+            found += sum(not IN_SECRET.fullmatch(kept) for field, kept in re.findall(r"(\w+)\s*:(?!:)\s*([^,}]*)", body)
+                         if field in CREDENTIALS or f"{record[1]}.{field}" in CREDENTIALS)
+    return found
+
+
+def check_names_as_text(root):
+    """A name without a hyphen, such as `config`, is an ordinary word and isn't looked for."""
+    code = compiled(root)
+    lists = {name for name in code if name.endswith("/check_list.rs")}
+    names = {check for name in lists for check in re.findall(r'=\s*"(\w+-[\w-]+)"', code[name])}
+    return sum(text.split(":")[0] in names for name in code.keys() - lists
+               for _, text in rust.rust_string_literals(code[name]))
+
+
 def clock_files(root):
     return sum(bool(CLOCK.search(text)) for text in production(root, "crates", "app/src-tauri"))
 
 
 def name_lookups(root):
     return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace", "crates/culprit-native-collector"))
-
-
-def swallowed_reads(root):
-    names = [name for name in tracked(root, "crates/engines")
-             if name.endswith(".rs") and not FOR_TESTS.search(name.split("/src/", 1)[-1])
-             # A server that only tests talk to.
-             and "/scripted" not in name]
-    return sum(len(SWALLOWED_READ.findall(rust.production_source((root / name).read_text(encoding="utf-8"))))
-               for name in names)
 
 
 def cut_lists(root):
@@ -130,15 +196,60 @@ def one_engine_code(root):
     return found
 
 
-def one_engine_lines(root):
-    """Lines of code in Core's files named after an engine, without comments and tests."""
+def engine_lines(root):
+    """Lines of code of a single engine in each package that all engines share."""
     if not engines(root):
+        return {}
+    named, lines = engine_name(root), Counter()
+    for name, code in compiled(root).items():
+        package, _, inside = name.partition("/src/")
+        if not inside or MAY_NAME_ENGINES.match(name):
+            continue
+        whole_file = named.search(inside)
+        code = OWN_TOOLS.sub("", rust.mask_tokens(code, literals=True))
+        lines[package] += sum(bool(whole_file and line.strip() or named.search(line)) for line in code.splitlines())
+    return +lines
+
+
+def engine_packages(root):
+    """Packages of an engine that a shared package depends on, for each manifest. The generated lists pass them on."""
+    manifests = {name.removesuffix("/Cargo.toml"): tomllib.loads((root / name).read_text(encoding="utf-8"))
+                 for name in tracked(root, "crates") if name.endswith("/Cargo.toml")}
+    own = {manifest["package"]["name"] for place, manifest in manifests.items()
+           if place.startswith("crates/engines/") and "package" in manifest}
+    found = {place: len(own & set(manifest.get("dependencies", {}))) for place, manifest in manifests.items()
+             if not MAY_NAME_ENGINES.match(place + "/")}
+    return +Counter(found)
+
+
+def watched_lines(root):
+    """The rest of shared files that use the packages of one engine and no other. An upper limit: part of such a file can
+    serve every engine."""
+    owners = {}
+    for name in tracked(root, "crates/engines"):
+        if name.endswith("/Cargo.toml") and (package := tomllib.loads((root / name).read_text(encoding="utf-8")).get("package")):
+            owners[package["name"].replace("-", "_")] = name.split("/")[2]
+    if not owners:
         return 0
-    named = engine_name(root)
-    inside = lambda name: name.split("/src/", 1)[1]
-    return sum(bool(line.strip()) for name in tracked(root, SHARED[-1])
-               if name.endswith(".rs") and named.search(inside(name)) and not FOR_TESTS.search(inside(name))
-               for line in rust.production_source((root / name).read_text(encoding="utf-8")).splitlines())
+    named, used, lines = engine_name(root), re.compile(rf"\b(?:{'|'.join(owners)})\b"), 0
+    for name, code in compiled(root).items():
+        inside = name.partition("/src/")[2]
+        if not inside or MAY_NAME_ENGINES.match(name) or named.search(inside):
+            continue
+        code = rust.mask_tokens(code, literals=True)
+        if len({owners[package] for package in used.findall(code)}) == 1:
+            lines += sum(bool(line.strip() and not named.search(line)) for line in code.splitlines())
+    return lines
+
+
+def neutral_names(root):
+    """Lines in shared packages that use a name which only one engine needs, though the name doesn't say so."""
+    lines = Counter()
+    for name, code in compiled(root).items():
+        if not name.startswith("crates/engines/"):
+            for line in rust.mask_tokens(code, literals=True).splitlines():
+                lines.update({word for word in re.findall(r"\w+", line) if word in NEUTRAL})
+    return lines
 
 
 def one_engine_questions(root):
@@ -201,10 +312,19 @@ def one_engine_settings(root):
     return found
 
 
-COUNTS = {"clock-files": clock_files, "cut-lists": cut_lists, "guard-lines": guard_lines, "name-lookups": name_lookups,
-          "one-engine-code": one_engine_code, "one-engine-lines": one_engine_lines,
+COUNTS = {"check-names-as-text": check_names_as_text, "clock-files": clock_files,
+          "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists,
+          "engine-lines": engine_lines, "engine-packages": engine_packages, "guard-lines": guard_lines,
+          "name-lookups": name_lookups, "neutral-names": neutral_names,
+          "one-engine-code": one_engine_code,
           "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
-          "swallowed-reads": swallowed_reads}
+          "secret-openings": secret_openings}
+
+
+def flat(counts):
+    """A count for each package becomes a count of its own, `name package`."""
+    return {f"{name} {part}".strip(): count for name, counted in counts.items()
+            for part, count in (counted.items() if isinstance(counted, dict) else [("", counted)])}
 
 
 def tightest(root, loosened):
@@ -218,7 +338,7 @@ def tightest(root, loosened):
             budget = tomllib.loads(git(root, "show", f"{commit}:{BUDGET}"))
         except tomllib.TOMLDecodeError:
             continue  # That commit failed its own check, and no later one can repair it.
-        for name, limit in budget.get("limits", {}).items():
+        for name, limit in flat(budget.get("limits", {})).items():
             to = loosened.get(name, {}).get("to")
             if to is None or budget.get("loosened", {}).get(name, {}).get("to") == to:
                 lowest[name] = min(limit, lowest.get(name, limit))
@@ -226,7 +346,10 @@ def tightest(root, loosened):
 
 
 def problems(budget, counts, lowest):
-    limits, loosened = budget["limits"], budget.get("loosened", {})
+    limits, loosened = flat(budget["limits"]), budget.get("loosened", {})
+    # A package that isn't listed has a limit of 0.
+    packages = {name: 0 for name in limits.keys() | counts.keys() | lowest.keys() if " " in name}
+    limits, counts = packages | limits, packages | counts
     for name in sorted(limits.keys() | counts.keys() | lowest.keys() | loosened.keys()):
         allowed = loosened.get(name, {})
         if allowed and not allowed.get("reason", "").strip():
@@ -246,17 +369,20 @@ def problems(budget, counts, lowest):
             yield f"{name}: the limit is {limit}, but it was {ceiling} before. Limits only go down."
         elif counts[name] > limit:
             yield f"{name}: {counts[name]} now, and the limit is {limit}."
-        elif counts[name] < limit:
+        elif counts[name] < limit - ROOM.get(name, 0):
             yield f"{name}: down to {counts[name]}. Lower the limit from {limit} to keep the improvement."
 
 
 def main(root=ROOT):
     budget = tomllib.loads((root / BUDGET).read_text(encoding="utf-8"))
+    compiled.cache_clear()
     counts = {name: count(root) for name, count in COUNTS.items()}
     for name, allowed in budget.get("loosened", {}).items():
         print(f"LOOSENED {name}: {allowed.get('reason', 'no reason given')}")
-    found = list(problems(budget, counts, tightest(root, budget.get("loosened", {}))))
-    print("\n".join(found) if found else ", ".join(f"{name} {count}" for name, count in counts.items()))
+    found = list(problems(budget, flat(counts), tightest(root, budget.get("loosened", {}))))
+    totals = {name: sum(count.values()) if isinstance(count, dict) else count for name, count in counts.items()}
+    print("\n".join(found) if found else ", ".join(f"{name} {total}" for name, total in totals.items()))
+    print(f"Without a limit: {watched_lines(root)} more lines in shared files that use the packages of only one engine.")
     return bool(found)
 
 

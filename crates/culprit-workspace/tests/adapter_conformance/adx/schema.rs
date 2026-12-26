@@ -169,6 +169,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
             ),
         ],
         page_server_reads: None,
+        is_forced: Some(false),
         first_execution_at: Some("2026-11-11T06:00:00Z".into()),
         last_execution_at: Some("2026-11-11T06:01:00Z".into()),
     };
@@ -180,6 +181,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
         executions,
         metrics: native_metrics,
         page_server_reads,
+        is_forced,
         first_execution_at,
         last_execution_at,
     } = native;
@@ -191,6 +193,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
     assert_eq!(wire.get("NativeCohort"), Some(&json!(cohort)));
     assert_eq!(wire["Executions"], json!(executions));
     assert_eq!(wire.get("PageServerReads"), Some(&json!(page_server_reads)));
+    assert_eq!(wire["IsForced"], json!(is_forced));
     for (column, instant) in [("FirstExecutionAt", first_execution_at), ("LastExecutionAt", last_execution_at)] {
         let expected = chrono::DateTime::parse_from_rfc3339(&instant.unwrap()).unwrap();
         assert_eq!(wire[column], expected.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true));
@@ -232,7 +235,7 @@ fn wait_totals_keep_exact_milliseconds_and_are_not_confused_with_average_waits()
         },
         category: "7".to_string(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(9_007_199_254_740_993),
+        total: Some(MeasurementValue::count(9_007_199_254_740_993)),
         average: Some(13.5),
         minimum: Some(MeasurementValue::count(2)),
         maximum: Some(MeasurementValue::count(23)),
@@ -295,6 +298,7 @@ fn definitions_keep_native_provenance_and_payload_references_without_copying_lar
             sha256: culprit_model::Digest::parse(&sql_sha).unwrap(),
             redaction_version: REDACTION_VERSION,
             recompile_on_execution: None,
+            cut_by_source: false,
         },
     };
     assert!(query.is_valid());

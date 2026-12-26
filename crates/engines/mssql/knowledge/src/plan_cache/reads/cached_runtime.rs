@@ -25,7 +25,6 @@ pub fn native_suffix(metric: CachedRuntimeMetric) -> &'static str {
         CachedRuntimeMetric::SpilledPages => "spills",
     }
 }
-#[cfg(feature = "native-reads")]
 pub(crate) fn templates() -> Vec<String> {
     std::iter::once(Layout::sql()).chain(Layout::ALL.iter().map(acquisition_sql)).collect()
 }
@@ -139,7 +138,7 @@ impl Summary {
                 logical_reads: counter("logical_reads")?,
                 physical_reads: counter("physical_reads")?,
                 rows: counter("row_total")?,
-                plans: crate::row::narrow(integer(row, "plan_count")?)?,
+                plans: crate::row::code(row, "plan_count")?,
             })
         };
         Ok(Self {

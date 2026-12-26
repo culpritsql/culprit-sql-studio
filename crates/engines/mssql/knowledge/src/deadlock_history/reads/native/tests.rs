@@ -234,7 +234,7 @@ async fn unavailable_or_changed_native_file_configuration_never_becomes_successf
     use crate::row::replace;
     let mut io = FakeRead::new(vec![Ok(vec![replace(
         &configuration(),
-        &[("file_path", Val::Text("system_health.xel".into()))],
+        &[("file_path", Val::Text("log/system_health.xel".into()))],
     )])]);
     assert_eq!(
         read(&mut io, Origin::SystemHealth, "db", "2020-01-01T06:00:00Z", "2020-01-01T07:00:00Z", 10, false)

@@ -5,8 +5,10 @@
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-member-stats-table.html
 use super::{instance, invalid, one, text};
 pub use crate::group_replication::{supported, unsupported};
-use crate::reads::session::QueryRead;
-use crate::reads::session::Value;
+use crate::reads::{
+    capture::recipes::rights::INSTRUMENTS,
+    session::{QueryRead, Value},
+};
 use crate::{
     group_replication::{
         CONTEXT_SQL, MYSQL_GROUP_MAX_MEMBERS, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
@@ -14,7 +16,7 @@ use crate::{
     },
     operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
 };
-use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage};
+use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
@@ -93,7 +95,7 @@ pub async fn read(reader: &mut impl QueryRead, context: &Context, limit: usize) 
         let mut rows = match result {
             Ok(rows) => rows,
             Err(error) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => {
-                observations.coverage.push(unavailable(kind, error.code));
+                observations.coverage.push(unavailable(kind, SourceFailure::of(&error, INSTRUMENTS)));
                 continue;
             }
             Err(error) => return Err(error),
@@ -119,17 +121,8 @@ pub async fn read(reader: &mut impl QueryRead, context: &Context, limit: usize) 
     }
     Ok(observations)
 }
-fn unavailable(kind: GroupKind, error: ErrorCode) -> StateSourceCoverage {
-    StateSourceCoverage {
-        source: kind.source().into(),
-        state: SourceState::Unavailable,
-        records: 0,
-        complete_scope: false,
-        error_code: Some(error),
-        stopped: None,
-        unread_counts: Vec::new(),
-        part: None,
-    }
+fn unavailable(kind: GroupKind, failure: impl Into<SourceFailure>) -> StateSourceCoverage {
+    StateSourceCoverage::unavailable(kind.source().into(), failure, None)
 }
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod tests;

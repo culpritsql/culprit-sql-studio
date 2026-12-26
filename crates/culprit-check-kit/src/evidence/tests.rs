@@ -21,6 +21,12 @@ fn counted_over(hours: Option<f64>, runs: f64) -> FixtureScan {
         .admit()
 }
 
+#[test]
+fn a_limit_is_tight_from_eighty_percent_and_reached_from_ninety_five() {
+    assert_eq!([79.0, 80.0].map(limit_is_tight), [false, true]);
+    assert_eq!([94.0, 95.0].map(limit_is_reached), [false, true]);
+}
+
 /// A finding needs both a large share and a large amount: the smaller of the two decides.
 #[test]
 fn severity_needs_a_share_and_an_amount() {

@@ -14,10 +14,11 @@ static OWNERS: &[EngineId] = &[culprit_mssql_portable::ID];
 pub(super) fn declaration(
     check: crate::MssqlCheck,
     category: Category,
+    responsible: culprit_protocol::derived_diagnosis::responsibility::Responsibility,
     requires: &'static [culprit_check_kit::evidence::requirements::Requirement<'static>],
     text: fn() -> culprit_check_kit::CheckText,
 ) -> CheckDecl {
-    let mut declaration = CheckDecl::new(check, category, requires, text);
+    let mut declaration = CheckDecl::new(check, category, responsible, requires, text);
     declaration.applicability = Applicability::Engines(OWNERS);
     declaration
 }

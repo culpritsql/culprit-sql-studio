@@ -1,12 +1,12 @@
 //! One walk checks every original, including first, peak and capture-only proofs.
 //! The digest has its own stable input order, independent of the ancestry presentation order.
 use super::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, FocusIntent, RevisionEpisode};
+use crate::source_read::SourceReadStageState;
 use crate::{
     DiagnosticAncestryReference, DiagnosticAncestryRole as Role, DiagnosticAncestryTarget as Target,
     DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
     custody::original_receipts::OriginalReceipts, invalid_page,
 };
-use crate::{DiagnosticRecoveryProof, source_read::SourceReadStageState};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeSet;
 
@@ -57,6 +57,10 @@ impl<'a> RevisionEvidence<'a> {
         if let Some(report) = &history.report {
             self.inputs(Role::ReportedEvidence, report)?;
         }
+        let answers = history.answers.iter().map(|answer| &answer.capture);
+        for capture in answers.chain(&history.earlier_texts).chain(&history.query_history) {
+            self.capture(Role::SourceResult, capture)?;
+        }
         for stage in history.source_reads.iter() {
             self.inputs(Role::SourceBasis, &stage.focus)?;
             if let Some(result) = stage.result() {
@@ -71,16 +75,13 @@ impl<'a> RevisionEvidence<'a> {
             if let Some(reference) = proof.observation() {
                 self.input(Role::Recovery, reference)?;
             }
-            if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                self.related(Role::Recovery, parent)?;
-            }
         }
         if let Some(event) = event {
             self.inputs(Role::Investigation, event.intent.as_ref())?;
             if let Some(owner) = event.intent.shared_owner() {
                 self.input(Role::SharedExecutionOwner, owner)?;
             }
-            if let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome {
+            if let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome {
                 self.capture(Role::Investigation, capture)?;
             }
         }

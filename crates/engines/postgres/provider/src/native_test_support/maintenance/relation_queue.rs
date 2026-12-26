@@ -10,7 +10,8 @@ const PHASE_TIMEOUT: Duration = Duration::from_secs(3);
 const PHASE_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_ACTORS: usize = 5;
 const MAX_FIXTURE_DISPATCHES: u32 = MAX_PHASE_OBSERVATIONS + 32;
-const MEDIUM_RELATIONS: u32 = 32;
+/// More than any limit that a read could have for the locks of one session.
+const MEDIUM_RELATIONS: u32 = 600;
 const PARALLEL_ROWS: u32 = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,8 +316,9 @@ impl MaintenanceFixture {
         let competing_gate = self.queue().identities[4].id.parse::<i32>().unwrap();
         let competing_relation = self.competing_relation_oid().parse::<u32>().unwrap();
         let pids = vec![holder, gate, affected, competing_holder, competing_gate];
+        // The holder has hundreds of other locks, and the server lists them in any order.
         loop {
-            let rows=self.queue_observe("WITH locks AS MATERIALIZED (SELECT pid,relation,mode,granted FROM pg_catalog.pg_locks WHERE pid=ANY($1::integer[]) LIMIT 129) SELECT pg_catalog.pg_blocking_pids($2),pg_catalog.pg_blocking_pids($3),(SELECT count(*) FROM locks WHERE pid=$4 AND relation=$5::oid AND granted AND mode='AccessShareLock'),(SELECT count(*) FROM locks WHERE pid=$2 AND relation=$5::oid AND NOT granted AND mode='AccessExclusiveLock'),(SELECT count(*) FROM locks WHERE pid=$3 AND relation=$5::oid AND NOT granted AND mode='AccessShareLock'),pg_catalog.pg_blocking_pids($6),(SELECT count(*) FROM locks WHERE pid=$7 AND relation=$8::oid AND granted AND mode='AccessShareLock'),(SELECT count(*) FROM locks WHERE pid=$6 AND relation=$8::oid AND NOT granted AND mode='AccessExclusiveLock')",&[&pids,&gate,&affected,&holder,&relation,&competing_gate,&competing_holder,&competing_relation]).await;
+            let rows=self.queue_observe("WITH locks AS MATERIALIZED (SELECT pid,relation,mode,granted FROM pg_catalog.pg_locks WHERE pid=ANY($1::integer[]) AND relation IN ($5::oid,$8::oid) LIMIT 129) SELECT pg_catalog.pg_blocking_pids($2),pg_catalog.pg_blocking_pids($3),(SELECT count(*) FROM locks WHERE pid=$4 AND relation=$5::oid AND granted AND mode='AccessShareLock'),(SELECT count(*) FROM locks WHERE pid=$2 AND relation=$5::oid AND NOT granted AND mode='AccessExclusiveLock'),(SELECT count(*) FROM locks WHERE pid=$3 AND relation=$5::oid AND NOT granted AND mode='AccessShareLock'),pg_catalog.pg_blocking_pids($6),(SELECT count(*) FROM locks WHERE pid=$7 AND relation=$8::oid AND granted AND mode='AccessShareLock'),(SELECT count(*) FROM locks WHERE pid=$6 AND relation=$8::oid AND NOT granted AND mode='AccessExclusiveLock')",&[&pids,&gate,&affected,&holder,&relation,&competing_gate,&competing_holder,&competing_relation]).await;
             assert_eq!(rows.len(), 1);
             let gate_owners: Vec<i32> = rows[0].get(0);
             let affected_owners: Vec<i32> = rows[0].get(1);

@@ -1,8 +1,17 @@
 //! One reader projection words typed qualifications; no displayed text determines availability or authority.
 use super::WarehouseWindowReport;
-use culprit_protocol::{WarehouseWindowGap, WindowPublishedRules};
+use culprit_checks::views::early_warnings::{self, Found};
+use culprit_protocol::{WarehouseWindowGap, WarehouseWindowView, WindowPublishedRules};
+
 pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     report.qualifications.clear();
+    if report.request.view == WarehouseWindowView::EarlyWarnings {
+        keep_warnings(report);
+        // Nothing was found only if everything that looked at the window was read.
+        if report.published.is_empty() && report.request.after.is_none() && report.gaps.is_empty() {
+            report.qualifications.push(culprit_model::t!("window.reader.no_warnings"));
+        }
+    }
     for text in report.gaps.iter().map(WarehouseWindowGap::explanation) {
         if !report.qualifications.contains(&text) {
             report.qualifications.push(text);
@@ -59,6 +68,27 @@ pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
             placement.qualification = placement.explanation();
         }
     }
-    // Keep the existing incident/caller/role renderer as the one owner, without cloning the report.
-    report.incident_limitations = culprit_protocol::prepare_incident_report(&mut report.incidents);
+    report.incident_limitations = culprit_protocol::incident_analysis_limitations(&report.incidents);
+}
+
+/// The same analyses also found other things. They are in the published answers.
+fn keep_warnings(report: &mut WarehouseWindowReport) {
+    let found: Vec<_> = report
+        .published
+        .iter()
+        .flat_map(|analysis| {
+            let until = &analysis.context.description.observed_until;
+            analysis.findings.iter().map(move |row| Found {
+                cause: &row.finding.identity.id,
+                until,
+                is_warning: row.finding.finding.facts.outlook.is_some() && !row.finding.finding.inactive,
+            })
+        })
+        .collect();
+    // The times were checked with the record.
+    let mut listed = early_warnings::listed(&found).unwrap_or_default().into_iter();
+    for analysis in &mut report.published {
+        analysis.findings.retain(|_| listed.next().unwrap_or(true));
+        analysis.changes.clear();
+    }
 }

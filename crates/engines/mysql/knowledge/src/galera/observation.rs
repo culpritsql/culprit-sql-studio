@@ -88,6 +88,18 @@ pub struct MariadbGaleraPoint {
     pub paused_nanoseconds: Option<Counter>,
 }
 impl MariadbGaleraPoint {
+    pub fn health(&self) -> super::ClusterHealth {
+        let primary = |status: &str| status.eq_ignore_ascii_case("Primary");
+        super::ClusterHealth {
+            ready: self.ready,
+            connected: self.connected,
+            primary_component: self.component_status.as_deref().map(primary),
+            local_state: self.local_state_comment.clone(),
+            flow_control_paused: self.paused_fraction.as_deref().and_then(|share| share.parse().ok()),
+            ..Default::default()
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut seen = std::collections::BTreeSet::new();
         clock(&self.observed_from)

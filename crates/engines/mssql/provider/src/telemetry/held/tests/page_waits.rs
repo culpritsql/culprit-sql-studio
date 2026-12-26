@@ -4,14 +4,17 @@ pub(super) mod script;
 mod writers;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::Val;
-use culprit_model::SourceState;
+use culprit_model::{ErrorCode, SourceState, t};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{
-    context, page_wait, reader, reader_with_native, successful_replies,
+    context, header, one_look, page_wait, reader, reader_with_native, successful_replies,
 };
+use culprit_mssql_knowledge::activity::reads::held::page_targets::task_waits::fixture::{replies, task_row};
+use culprit_mssql_knowledge::activity::reads::visibility::missing_right;
 use culprit_mssql_knowledge::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
     capture::{ActivityRequestSelector, PagePopulation, PagePopulationRead, PageWaitLookup},
 };
+use culprit_mssql_knowledge::session::scripted::refusal;
 use culprit_protocol::{NativeReadContext, request_work::NativeRequestOrigin};
 
 pub(super) async fn native_wait_lookup() -> (NativeReadContext, PageWaitLookup) {
@@ -34,6 +37,7 @@ pub(super) fn wait_lookup(captured: &PagePopulationRead) -> PageWaitLookup {
         query_hash: page.request.query_hash.clone(),
         wait_type: wait.native_type.clone().unwrap(),
         resource: wait.identified_resources[0].clone(),
+        ran: None,
     }
 }
 
@@ -47,6 +51,7 @@ fn origin(captured: &PagePopulationRead) -> NativeRequestOrigin {
         observed_at: &captured.context.observed_until,
         actor: &page.request.key,
         statement_identity: page.request.statement_identity.as_ref(),
+        code: page.request.code.as_ref().map(|code| &code.identity),
     }
     .into_owned()
 }
@@ -97,16 +102,20 @@ async fn focused_factory_is_lazy_and_preserves_stricter_caller_bounds() {
 #[tokio::test]
 async fn disappeared_focus_remains_a_published_typed_outcome() {
     let (_, lookup) = native_wait_lookup().await;
-    let mut source = Reader::new(
-        reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]),
-        PagePopulation::Focused { lookup: Box::new(lookup), shared: None },
-    );
+    let mut replies = vec![Ok(vec![context()]), Ok(vec![context()])];
+    replies.extend(one_look(header(0, 4144)));
+    replies.extend([Ok(vec![context()]), Ok(vec![context()])]);
+    let mut source = Reader::new(reader(replies), PagePopulation::Focused { lookup: Box::new(lookup), shared: None });
     let captured = source.observe().await.unwrap();
     assert!(captured.snapshot.observations.is_empty());
-    assert_eq!(captured.focus.as_ref().unwrap().request, PageWaitRequestState::Missing);
-    assert_eq!(source.query_count(), 3);
+    let focus = captured.focus.as_ref().unwrap();
+    assert_eq!(focus.request, PageWaitRequestState::Missing);
+    let page = focus.page.as_ref().unwrap();
+    assert_eq!(page.resolution, PageWaitResolution::ReadOnce);
+    assert!(page.read.is_some());
+    assert_eq!(source.query_count(), 5);
     assert!(source.verify().await.unwrap());
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -293,6 +302,61 @@ async fn paired_task_population_runs_in_the_same_reader_without_more_native_call
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// Only the question about the tasks of a known request needs that right. What the requests themselves show stays, and
+/// so do the tasks that SQL Server shows without it.
+#[tokio::test]
+async fn a_login_that_may_not_see_tasks_is_refused_only_when_nothing_else_was_found() {
+    let (original, lookup) = native_wait_lookup().await;
+    let origin = lookup.origin.as_origin();
+    let requests = vec![ActivityRequestSelector {
+        key: origin.actor.clone(),
+        statement_identity: origin.statement_identity.unwrap().clone(),
+    }];
+    let paired = || PagePopulation::Paired { original: Box::new(original.clone()), requests: requests.clone() };
+    let hidden = |row: &culprit_mssql_knowledge::row::NativeRow| replace(row, &[("task_visibility", Val::Bool(false))]);
+    let nothing = || vec![Ok(vec![context()]), Ok(vec![hidden(&context())]), Ok(vec![context()])];
+
+    let mut source = Reader::new(reader(nothing()), paired());
+    let refused = source.observe().await.err().unwrap();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    assert_eq!(refused.message, t!("provider.mssql.page_tasks.visibility"));
+    assert_eq!(refused.hint, Some(missing_right().render()));
+    assert_eq!(source.query_count(), 2);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+
+    // SQL Server says itself that it doesn't show them. Then the requests are asked for alone.
+    let own = || successful_replies(vec![hidden(&page_wait(42, "PAGELATCH_EX", "7:1:4144"))]);
+    let after_refusal = |mut replies: Vec<_>| {
+        replies.insert(1, Err(refusal(ErrorCode::PermissionDenied, 300)));
+        replies
+    };
+    let mut source = Reader::new(reader(after_refusal(nothing())), paired());
+    let refused = source.observe().await.err().unwrap();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    assert_ne!(refused.message, t!("provider.mssql.page_tasks.visibility"), "the server's own words");
+    assert_eq!(refused.hint, Some(missing_right().render()));
+    assert_eq!(source.query_count(), 3);
+    for replies in [own(), after_refusal(own())] {
+        let captured = Reader::new(reader(replies), paired()).observe().await.unwrap();
+        assert_eq!(captured.snapshot.observations.len(), 1, "the request's own wait");
+        assert!(captured.snapshot.observations[0].task_wait.is_none() && captured.task_visibility_unavailable);
+    }
+
+    // Another error says nothing about the right, so nobody asks a second time.
+    let failed = vec![Ok(vec![context()]), Err(refusal(ErrorCode::QueryFailed, 8623)), Ok(vec![hidden(&context())])];
+    let mut source = Reader::new(reader(failed), paired());
+    assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::QueryFailed);
+    assert_eq!(source.query_count(), 2);
+
+    let everybody = Reader::new(reader(nothing()), PagePopulation::Database).observe().await.unwrap();
+    assert!(everybody.snapshot.observations.is_empty() && everybody.task_visibility_unavailable);
+
+    let shown = replies(vec![hidden(&task_row("0000000000000101", 1))]);
+    let captured = Reader::new(reader(shown), paired()).observe().await.unwrap();
+    assert!(captured.snapshot.observations[0].task_wait.is_some());
+    assert!(captured.task_visibility_unavailable, "there can be others");
 }
 
 #[tokio::test]

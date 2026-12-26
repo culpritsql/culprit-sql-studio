@@ -1,8 +1,7 @@
 use super::CacheRecipe;
 use crate::plan_cache::reads::cached_runtime;
-use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_capture::PlanInputOrigin;
-use crate::plan_capture::cache::{CacheRead, CacheRow};
+use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -16,7 +15,7 @@ impl CacheRecipe for CachedRuntime {
         &self,
         reader: &mut R,
         _budget: &CollectionBudget,
-        _selected: Option<&CachedStatementContext>,
+        _selected: Option<&CacheSelection>,
     ) -> Result<Option<Self::Layout>> {
         cached_runtime::Layout::read(reader).await.map(Some)
     }

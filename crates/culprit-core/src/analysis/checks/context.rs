@@ -7,7 +7,7 @@ use culprit_checks::{
     indexes::{AdmittedCatalog, filter_groups::PreparedScans},
     posture::PostureInput,
 };
-use culprit_model::{EngineRefusal, FindingId, Result};
+use culprit_model::{EngineRefusal, Result};
 
 use super::{indexes::diagnosis, mssql};
 use crate::{Finding, ResolvedSnapshot};
@@ -21,7 +21,8 @@ pub(crate) struct CheckContext<'s> {
     scans: OnceCell<Result<PreparedScans<'s>>>,
     posture: OnceCell<PostureInput<'s>>,
     pub(super) mssql: mssql::prepared::Inputs<'s>,
-    unlisted: RefCell<Vec<FindingId>>,
+    pub(super) own: crate::engines::place::EnginePrepared<'s>,
+    aside: RefCell<Findings<std::convert::Infallible>>,
 }
 
 impl<'s> CheckContext<'s> {
@@ -36,7 +37,8 @@ impl<'s> CheckContext<'s> {
             scans: OnceCell::new(),
             posture: OnceCell::new(),
             mssql: mssql::prepared::Inputs::default(),
-            unlisted: RefCell::default(),
+            own: crate::engines::place::EnginePrepared::default(),
+            aside: RefCell::default(),
         })
     }
 
@@ -72,14 +74,16 @@ impl<'s> CheckContext<'s> {
         Ok(self.list(self.admitted.evaluate(check)?.map(Finding::from)))
     }
 
-    /// Set the findings aside that the report has no room for, until [`Self::with_unlisted`] asks for them.
+    /// Set aside what the report doesn't list, until [`Self::with_the_rest`] asks for it.
     pub(super) fn list<T>(&self, found: Findings<T>) -> Vec<T> {
-        self.unlisted.borrow_mut().extend(found.unlisted);
-        found.listed
+        let Findings { listed, unlisted, limits } = found;
+        self.aside.borrow_mut().extend(Findings { listed: Vec::new(), unlisted, limits });
+        listed
     }
 
-    pub(crate) fn with_unlisted<T>(&self, listed: Vec<T>) -> Findings<T> {
-        Findings { listed, unlisted: self.unlisted.take() }
+    pub(crate) fn with_the_rest<T>(&self, listed: Vec<T>) -> Findings<T> {
+        let Findings { unlisted, limits, .. } = self.aside.take();
+        Findings { listed, unlisted, limits }
     }
 
     pub(in crate::analysis) fn extensions<'c>(

@@ -1,5 +1,7 @@
 //! Interpret native replica direction and lag for the ordinary scan.
-use super::samples::{AvailabilityReplicaSample, GeoReplicationSample};
+use super::samples::{
+    AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
+};
 use culprit_model::Counter;
 use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
 
@@ -9,27 +11,8 @@ impl AvailabilityReplicaSample {
         if local && primary {
             return None;
         }
-        let sync = match self.progress.mode {
-            Some(0) => Some(culprit_model::t!("provider.mssql.replication.asynchronous_commit")),
-            Some(1) => Some(culprit_model::t!("provider.mssql.replication.synchronous_commit")),
-            _ => self.progress.native_mode.clone(),
-        };
-        Some(Replica {
-            condition: if self.progress.state == Some(0) {
-                ReplicaCondition::Stopped
-            } else {
-                ReplicaCondition::Reported
-            },
-            state: self.progress.native_state.clone(),
-            sync,
-            lag_seconds: number(self.progress.secondary_lag_seconds),
-            lag_bytes: bytes(self.progress.redo_queue_kb),
-            unsent_bytes: bytes(self.progress.log_send_queue_kb),
-            ..Replica::new(
-                self.native_name.as_deref().unwrap_or(&self.replica_id),
-                if local { ReplicaRole::ThisServer } else { ReplicaRole::Replica },
-            )
-        })
+        let role = if local { ReplicaRole::ThisServer } else { ReplicaRole::Replica };
+        Some(self.progress.summary(self.native_name.as_deref().unwrap_or(&self.replica_id), role))
     }
 
     pub fn direction_observed(&self) -> bool {
@@ -38,6 +21,36 @@ impl AvailabilityReplicaSample {
 
     pub fn is_local_secondary(&self) -> bool {
         self.is_local == Some(true) && self.progress.is_primary == Some(false)
+    }
+}
+
+impl MssqlAzureReplicaState {
+    /// Azure SQL Database shows a database only its own replica. The primary has nobody to be late against.
+    pub fn scan_summary(&self) -> Option<Replica> {
+        self.is_local_secondary().then(|| self.progress.summary(&self.replica_id, ReplicaRole::ThisServer))
+    }
+
+    pub fn is_local_secondary(&self) -> bool {
+        self.is_local && self.progress.is_primary == Some(false)
+    }
+}
+
+impl MssqlReplicaDatabaseProgress {
+    fn summary(&self, name: &str, role: ReplicaRole) -> Replica {
+        let sync = match self.mode {
+            Some(0) => Some(culprit_model::t!("provider.mssql.replication.asynchronous_commit")),
+            Some(1) => Some(culprit_model::t!("provider.mssql.replication.synchronous_commit")),
+            _ => self.native_mode.clone(),
+        };
+        Replica {
+            condition: if self.state == Some(0) { ReplicaCondition::Stopped } else { ReplicaCondition::Reported },
+            state: self.native_state.clone(),
+            sync,
+            lag_seconds: number(self.secondary_lag_seconds),
+            lag_bytes: bytes(self.redo_queue_kb),
+            unsent_bytes: bytes(self.log_send_queue_kb),
+            ..Replica::new(name, role)
+        }
     }
 }
 
@@ -81,21 +94,24 @@ impl super::samples::OwnedSample {
         match self {
             Self::Availability(row) => row.scan_summary(),
             Self::Geo(row) => row.scan_summary(),
-            Self::Hyperscale(_) | Self::AzureLocal(_) => None,
+            Self::AzureLocal(row) => row.scan_summary(),
+            Self::Hyperscale(_) => None,
         }
     }
     pub fn direction_observed(&self) -> bool {
         match self {
             Self::Availability(row) => row.direction_observed(),
             Self::Geo(row) => row.direction_observed(),
-            Self::Hyperscale(_) | Self::AzureLocal(_) => false,
+            Self::AzureLocal(row) => row.progress.is_primary.is_some(),
+            Self::Hyperscale(_) => false,
         }
     }
     pub fn is_local_secondary(&self) -> bool {
         match self {
             Self::Availability(row) => row.is_local_secondary(),
             Self::Geo(row) => row.is_local_secondary(),
-            Self::Hyperscale(_) | Self::AzureLocal(_) => false,
+            Self::AzureLocal(row) => row.is_local_secondary(),
+            Self::Hyperscale(_) => false,
         }
     }
 }
@@ -133,6 +149,30 @@ impl ReplicationRead {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_readable_copy_on_azure_says_how_late_it_is_and_the_primary_has_nothing_to_say() {
+        let state = |is_primary| MssqlAzureReplicaState {
+            database_id: 5,
+            replica_id: "11111111-2222-3333-4444-555555555555".into(),
+            is_local: true,
+            database_writable: is_primary == Some(true),
+            observed_at: "2020-01-01T00:00:00.000000000Z".into(),
+            group_id: None,
+            group_database_id: None,
+            progress: MssqlReplicaDatabaseProgress {
+                is_primary,
+                state: Some(1),
+                secondary_lag_seconds: Some(Counter::new(120)),
+                ..Default::default()
+            },
+        };
+        let copy = state(Some(false)).scan_summary().unwrap();
+        assert_eq!((copy.role, copy.lag_seconds), (ReplicaRole::ThisServer, Some(120.0)));
+        assert_eq!(copy.condition, ReplicaCondition::Reported);
+        assert!(state(Some(true)).scan_summary().is_none());
+        assert!(state(None).scan_summary().is_none());
+    }
 
     /// How a replica commits is our own phrase, so a shared copy has to show it in every language.
     #[test]

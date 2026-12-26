@@ -60,6 +60,8 @@ impl ClickHousePopulation {
             window_hours: Some(hours),
             total_time_ms: self.elapsed_ms as f64,
             total_cpu_ms: None,
+            recorded_totals: None,
+            contributors: None,
             total_executions: self.executions as f64,
             query_count: self.families as f64,
             queries,
@@ -77,6 +79,7 @@ impl ClickHouseQueryFamily {
     pub fn statement(&self, text: String) -> QueryStat {
         QueryStat {
             recompile_on_execution: None,
+            text_is_cut: false,
             id: self.family.clone(),
             query_hash: Some(self.family.clone()),
             text,
@@ -91,6 +94,7 @@ impl ClickHouseQueryFamily {
             costs: Some(QueryCosts { failed: Some(self.failures as f64), ..Default::default() }),
             native_identity: None,
             native_plan_identity: None,
+            statement: None,
             requests: None,
             resolved_write_target: None,
             parameters: None,

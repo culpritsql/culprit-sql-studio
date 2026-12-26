@@ -115,6 +115,9 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.calls.closed.fetch_add(1, Ordering::SeqCst);
         SourceShutdown::Quiescent
@@ -219,7 +222,7 @@ impl Harness {
                 culprit_core::facts::mssql::page_wait_tasks_selection(
                     activity.clone(),
                     Box::new(frame.context().clone()),
-                    MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap(),
+                    MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits(),
                 )
             }
             SourceObservation::Snapshot {
@@ -289,6 +292,18 @@ impl Harness {
         assert_eq!((status.source_debts, status.unconfirmed_sources, status.unfinished), (0, 0, 0));
         processed
     }
+    /// Polls without the wait, two minutes apart, until one of them ends the incident.
+    async fn stay_quiet(&mut self, from: u32) -> CaptureIdentity {
+        for poll in 0..8 {
+            let capture = self.capture(baseline(from + poll * 120, vec![])).await;
+            assert_eq!(self.work(1).await, 1);
+            let is_over = |one: &DiagnosticEpisode| one.lifecycle == DiagnosticLifecycle::Resolved;
+            if self.checkpoint().await.episodes.iter().all(is_over) {
+                return capture;
+            }
+        }
+        panic!("sixteen quiet minutes end the incident")
+    }
     async fn checkpoint(&self) -> DiagnosticCheckpoint {
         let page = self.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
         assert!(page.next_cursor.is_none());
@@ -350,7 +365,7 @@ impl Harness {
 }
 
 fn clock(second: u32) -> String {
-    format!("2020-01-01T12:00:{second:02}.000000000Z")
+    format!("2020-01-01T12:{:02}:{:02}.000000000Z", second / 60, second % 60)
 }
 fn participant() -> ActivityObservation {
     let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
@@ -361,11 +376,11 @@ fn participant() -> ActivityObservation {
             .unwrap()
             .grammar(),
     ));
-    row.elapsed_ms = Some(culprit_model::Counter::new(10));
+    row.elapsed_ms = Some(culprit_model::Counter::new(1_000));
     row.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(1)),
+        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
         identified_resources: vec![ObservedWaitResource {
             kind: WaitResourceKind::MemoryPage,
             native: NativeIdentity::new("7:1:4144").qualified("source", "native-wait-resource"),
@@ -413,6 +428,7 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
                         source: FocusSourceState::Matched,
                         request: PageWaitRequestState::Missing,
                         wait: PageWaitRelation::Unqualified,
+                        waiters: None,
                     }),
                 }),
             ),
@@ -420,9 +436,9 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
         records: vec![],
     }
 }
-fn refusal(diagnosis: &culprit_core::evidence::CommittedRange) -> Option<&culprit_protocol::DiagnosisRefusal> {
+fn refusals(diagnosis: &culprit_core::evidence::CommittedRange) -> Vec<&culprit_protocol::DiagnosisRefusal> {
     let SourceObservation::Diagnostics(description) = &diagnosis.manifest().source.observation else { panic!() };
-    description.refusal.as_ref()
+    description.refusals.iter().collect()
 }
 async fn replay(path: &Path, capture: &CaptureIdentity, directory: &Path) -> Vec<ExportedRecord> {
     let receipt = Outbox::replay(capture_admission(), path, &capture.observation_id, directory).await.unwrap();
@@ -454,19 +470,16 @@ async fn a_missing_focused_participant_keeps_original_evidence_and_unresolved_hi
     let original = harness.outbox.diagnostic_evidence(&focus.participant().parent).await.unwrap();
     let later = harness.capture(missing(focus.clone(), 10)).await;
     assert_eq!(harness.work(1).await, 1);
-    assert!(harness.checkpoint().await.episodes.is_empty());
     let revisions = harness.revisions(&later).await;
     assert_eq!(revisions.len(), 1);
     let episode = &revisions[0].episode;
+    assert_eq!(harness.checkpoint().await.episodes, std::slice::from_ref(episode));
     assert_eq!(episode.first, initial.first);
     assert_eq!(episode.latest, initial.latest);
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!((episode.lifecycle, &episode.recovery), (DiagnosticLifecycle::Active, &None), "others may wait soon");
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     assert!(episode.report.is_none(), "a disappeared participant cannot produce a mapped header report");
-    assert!(
-        matches!(&episode.recovery, Some(DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. }) if parent.as_ref() == &focus.participant().parent)
-    );
     assert_eq!(harness.calls.counts(), [2, 2, 2, 2]);
     let count = harness.outbox.status(50, None).await.unwrap().captures;
     drop(harness.outbox);
@@ -485,13 +498,15 @@ async fn a_missing_focused_participant_keeps_original_evidence_and_unresolved_hi
 }
 
 #[tokio::test]
-async fn a_complete_empty_poll_closes_the_question_and_a_later_result_changes_nothing() {
+async fn fifteen_quiet_minutes_close_the_question_and_a_later_result_changes_nothing() {
     let mut harness = Harness::new().await;
     let original = harness.capture(baseline(0, vec![participant()])).await;
     assert_eq!(harness.work(1).await, 1);
     let focus = harness.focus(&original).await;
-    let empty = harness.capture(baseline(10, vec![])).await;
+    let first = harness.capture(baseline(120, vec![])).await;
     assert_eq!(harness.work(1).await, 1);
+    assert!(harness.revisions(&first).await.is_empty(), "one poll without the wait says nothing");
+    let empty = harness.stay_quiet(240).await;
     let revisions = harness.revisions(&empty).await;
     let [ended] = revisions.as_slice() else { panic!("the poll ends one incident") };
     assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
@@ -499,7 +514,7 @@ async fn a_complete_empty_poll_closes_the_question_and_a_later_result_changes_no
     assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(ended.episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     assert!(harness.checkpoint().await.episodes.is_empty());
-    let later = harness.capture(missing(focus, 20)).await;
+    let later = harness.capture(missing(focus, 1_200)).await;
     assert_eq!(harness.work(1).await, 1);
     assert!(harness.revisions(&later).await.is_empty());
 }
@@ -537,7 +552,7 @@ async fn a_delayed_middle_parent_is_authenticated_after_a_newer_baseline_without
         harness.outbox.diagnostic_evidence(&focus.participant().parent).await.unwrap().1.record,
         TelemetryRecord::from(focus.participant.original)
     );
-    assert!(harness.checkpoint().await.episodes.is_empty());
+    assert_eq!(harness.checkpoint().await.episodes, [revisions[0].episode.clone()]);
 }
 
 #[tokio::test]
@@ -546,18 +561,23 @@ async fn a_valid_old_focus_is_acknowledged_without_modifying_a_new_recurrence_or
     let first = harness.capture(baseline(0, vec![participant()])).await;
     assert_eq!(harness.work(1).await, 1);
     let old_focus = harness.focus(&first).await;
+    let ended = harness.checkpoint().await.episodes.remove(0);
     harness.capture(missing(old_focus.clone(), 10)).await;
     assert_eq!(harness.work(1).await, 1);
-    harness.capture(baseline(20, vec![participant()])).await;
+    harness.stay_quiet(120).await;
+    assert!(harness.checkpoint().await.episodes.is_empty());
+    harness.capture(baseline(1_200, vec![participant()])).await;
     assert_eq!(harness.work(1).await, 1);
     let recurrence = harness.checkpoint().await.episodes.remove(0);
     assert_ne!(recurrence.first, old_focus.participant.parent);
-    let late = harness.capture(missing(old_focus, 30)).await;
+    let earlier = recurrence.seen_waits().and_then(|case| case.earlier.as_ref()).unwrap();
+    assert_eq!((&earlier.id, &earlier.last_seen_at), (&ended.id, &ended.last_seen_at));
+    let late = harness.capture(missing(old_focus, 1_210)).await;
     assert_eq!(harness.work(1).await, 1);
     assert!(harness.revisions(&late).await.is_empty());
     assert_eq!(harness.checkpoint().await.episodes, vec![recurrence]);
     assert!(harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
-    harness.capture(baseline(40, vec![participant()])).await;
+    harness.capture(baseline(1_220, vec![participant()])).await;
     assert_eq!(harness.work(1).await, 1, "an unrelated valid future input must remain processable");
 }
 

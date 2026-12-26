@@ -309,8 +309,11 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
     snapshot.indexes = vec![index];
     snapshot.foreign_keys.clear();
     snapshot.set_index_usage_scope(Some(IndexUsageScope::ObservedMembers));
-    let usage =
-        snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
+    let usage = snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name)
+        .unwrap();
     usage.state = culprit_model::coverage::SourceState::Collected;
     usage.reason = None;
     snapshot.server.missing.retain(|missing| missing.capability != culprit_model::Capability::IndexUsage);

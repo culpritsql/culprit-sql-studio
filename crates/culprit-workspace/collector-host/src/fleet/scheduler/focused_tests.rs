@@ -6,10 +6,21 @@ use culprit_model::CaptureRevision;
 fn wall(seconds: i64) -> DateTime<Utc> {
     "2026-11-14T12:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::seconds(seconds)
 }
+/// A request that a poll saw at `seen` while it waited for another one.
+fn seen_waiting(seen: i64) -> LiveRequest {
+    LiveRequest { first_seen_at: wall(seen), runs_since: None, statement: None, before_polls: false }
+}
 fn single_target(period: u32) -> FleetInventory {
     let mut inventory = inventory();
     inventory.targets.truncate(1);
     inventory.targets[0].schedules[0].every_seconds = period;
+    inventory
+}
+/// Of one database, once a minute.
+fn activity_poll() -> FleetInventory {
+    let mut inventory = single_target(60);
+    let budget = &mut inventory.targets[0].schedules[0].budget;
+    (budget.statement_timeout_ms, budget.total_timeout_ms, budget.max_queries) = (1_000, 15_000, 12);
     inventory
 }
 fn initialize(inventory: &FleetInventory) -> (Scheduler, ScheduleState) {
@@ -58,9 +69,24 @@ fn finish(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64, outcome
     finish_with_cost(scheduler, state, at, outcome, ReadCost::default());
 }
 fn finish_with_cost(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64, outcome: Outcome, cost: ReadCost) {
-    scheduler.finish_with_cost(seconds(at), outcome, cost).unwrap();
+    scheduler.settle(seconds(at), outcome, cost, &LoadCheck::default()).unwrap();
+    save(scheduler, state, at);
+}
+/// The source looks at its load before such a read.
+fn settle(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64, outcome: Outcome, load: &LoadCheck) {
+    scheduler.settle(seconds(at), outcome, ReadCost::default(), load).unwrap();
+    save(scheduler, state, at);
+}
+fn save(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64) {
     let update = scheduler.completion_checkpoint(seconds(at), wall(at as i64)).unwrap();
     persist(scheduler, state, update);
+}
+fn background(target: &str) -> AskedRead<'_> {
+    AskedRead { target, is_poll: false, has_check: true }
+}
+/// How often each load of this pool was too high.
+fn refusals(state: &ScheduleState, pool: &str) -> Vec<u32> {
+    state.resources[pool].rests.iter().map(|rest| rest.refusals).collect()
 }
 fn baseline(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64) {
     assert!(matches!(reserve(scheduler, state, at), Work::Scheduled(_)));
@@ -127,7 +153,7 @@ fn a_missed_start_preserves_the_failed_jobs_retry_without_charging_the_pools_nex
     let first = reserve(&mut scheduler, &mut state, 0);
     let Work::Scheduled(first) = first else { panic!("expected scheduled poll") };
     let charged = ReadCost { statements: 1, ..Default::default() };
-    assert!(scheduler.finish_with_cost(seconds(2), Outcome::NotStarted, charged).is_err());
+    assert!(scheduler.settle(seconds(2), Outcome::NotStarted, charged, &LoadCheck::default()).is_err());
     finish(&mut scheduler, &mut state, 2, Outcome::NotStarted);
     let mut resumed = Scheduler::new(&fleet, "one").unwrap();
     resumed.restore(state, Duration::ZERO, wall(2)).unwrap();
@@ -142,8 +168,13 @@ fn a_missed_start_preserves_the_failed_jobs_retry_without_charging_the_pools_nex
 fn a_missed_focused_start_preserves_pressure_history_and_only_delays_its_own_family() {
     let fleet = single_target(3600);
     let (mut scheduler, mut state) = initialize(&fleet);
-    reserve(&mut scheduler, &mut state, 0);
-    finish(&mut scheduler, &mut state, 0, Outcome::Pressure);
+    baseline(&mut scheduler, &mut state, 0);
+    scheduler.resources.get_mut("shared").unwrap().learn(
+        OutcomeKind::Pressure,
+        &LoadCheck::default(),
+        background("a"),
+        Duration::ZERO,
+    );
     let first = job(&fleet, "first", "page-target");
     enqueue(&mut scheduler, &mut state, first.clone(), 0);
     reserve(&mut scheduler, &mut state, 60);
@@ -152,7 +183,7 @@ fn a_missed_focused_start_preserves_pressure_history_and_only_delays_its_own_fam
         assert!(scheduler.finish(seconds(62), stopped(state)).is_err());
     }
     finish(&mut scheduler, &mut state, 62, stopped(SourceWorkState::NotStarted));
-    assert_eq!(state.resources[&first.resource].pressure_failures, 1);
+    assert_eq!(refusals(&state, &first.resource), [1]);
     assert_eq!(state.focused[&first.key].failures, 1);
     assert_eq!(scheduler.wait(seconds(62)), seconds(u64::from(first.cooldown_seconds)));
     let second = job(&fleet, "second", "another-target");
@@ -168,7 +199,7 @@ fn a_due_history_retry_competes_with_continuations_only_after_serving_its_full_b
     for target in &mut fleet.targets {
         target.schedules = vec![tests::pools::history()];
     }
-    for (outcome, first_peer) in [(Outcome::NotStarted, 0), (Outcome::Failed, 60), (Outcome::Pressure, 60)] {
+    for (outcome, first_peer) in [(Outcome::NotStarted, 0), (Outcome::Failed, 60)] {
         let (mut scheduler, mut state) = initialize(&fleet);
         let first = reserve(&mut scheduler, &mut state, 0).key();
         finish(&mut scheduler, &mut state, 0, outcome);
@@ -257,7 +288,8 @@ fn job(inventory: &FleetInventory, seed: &str, recipe: &str) -> FocusedJob {
             ..CollectionBudget::default()
         },
         cooldown_seconds: 60,
-        first_seen_at: None,
+        live: None,
+        refused_before: false,
     };
     assert!(value.is_valid());
     value
@@ -278,7 +310,7 @@ fn result(seed: &str) -> DiagnosticCaptureRef {
                 sequence: "2".into(),
             }),
         },
-        manifest_sha256: digest(format!("manifest:{seed}").as_bytes()),
+        manifest_sha256: digest(format!("manifest:{seed}").as_bytes()).into(),
         source_scope_id: digest(b"fixture-scope"),
     };
     assert!(value.is_valid());
@@ -332,8 +364,8 @@ fn unavailable_focus_route_waits_for_a_periodic_turn_without_reserving_native_ca
     assert_eq!(state.focused[&focus.key].attempts, 0);
     let after = &scheduler.resources["shared"];
     assert_eq!(
-        (after.due, after.attempts, after.pressure_failures, after.max_reservation),
-        (resource.due, resource.attempts, resource.pressure_failures, resource.max_reservation)
+        (after.due, after.attempts, after.pressure.refusals(), after.max_reservation),
+        (resource.due, resource.attempts, resource.pressure.refusals(), resource.max_reservation)
     );
     assert_eq!(scheduler.wait_allowed(seconds(60), |_| true), Duration::ZERO);
     assert!(
@@ -362,7 +394,8 @@ fn fit_includes_start_native_timeout_shutdown_and_same_resource_gap_at_exact_bou
             assert!(matches!(reserve(&mut scheduler, &mut state, 60), Work::Focused(_)));
         } else {
             assert!(scheduler.take(seconds(60)).unwrap().is_none());
-            assert_eq!(scheduler.wait(seconds(60)), seconds(71));
+            // Two minutes after it was due it doesn't look for an opening any more.
+            assert_eq!(scheduler.wait(seconds(60)), seconds(60));
         }
     }
 }
@@ -456,7 +489,7 @@ fn focused_pressure_backoff_holds_the_whole_resource_and_survives_cancellation()
     assert!(scheduler.cancel_focused(&second.key, seconds(120), wall(120)).is_err());
     let update = scheduler.cancel_focused(&queued.key, seconds(120), wall(120)).unwrap();
     persist(&mut scheduler, &mut state, update);
-    assert_eq!(scheduler.resources["shared"].pressure_failures, 2);
+    assert_eq!(refusals(&state, "shared"), [2]);
     assert!(scheduler.take(seconds(239)).unwrap().is_none());
     assert!(matches!(reserve(&mut scheduler, &mut state, 240), Work::Focused(_)));
 }
@@ -589,39 +622,39 @@ fn a_settled_focused_refusal_charges_measured_rest_and_preserves_a_separate_retr
 
 #[test]
 fn a_failure_of_a_reads_own_cannot_release_an_existing_pool_pressure_delay() {
-    let mut inventory = single_target(60);
-    inventory.targets[0].schedules[0].budget.total_timeout_ms = 15_000;
+    let inventory = activity_poll();
     for own in [Outcome::ReadUnavailable, Outcome::ReadFailed] {
         let (mut scheduler, mut state) = initialize(&inventory);
-        for (at, outcome) in [(0, Outcome::Pressure), (60, Outcome::Pressure), (180, own)] {
+        for (at, outcome) in [(0, Outcome::Pressure), (60, Outcome::Pressure), (120, own)] {
             reserve(&mut scheduler, &mut state, at);
             finish(&mut scheduler, &mut state, at, outcome);
         }
+        assert_eq!(refusals(&state, "shared"), [2]);
         let mut resumed = Scheduler::new(&inventory, "one").unwrap();
-        resumed.restore(state, Duration::ZERO, wall(180)).unwrap();
-        assert_eq!(resumed.resources["shared"].pressure_failures, 2);
-        assert_eq!(resumed.resources["shared"].poll_due, seconds(120));
-        assert_eq!(resumed.jobs[0].failures, 3);
-        assert_eq!(resumed.wait(Duration::ZERO), seconds(240));
+        resumed.restore(state, Duration::ZERO, wall(120)).unwrap();
+        // The background reads still rest for two minutes after the second refusal.
+        assert_eq!(resumed.resources["shared"].pressure.rests_until("a"), seconds(60));
+        assert_eq!(resumed.jobs[0].failures, 1, "a refusal is no failure of the read");
+        assert_eq!(resumed.wait(Duration::ZERO), seconds(60));
     }
 }
 
 #[test]
 fn unavailable_sources_do_not_clear_or_escalate_existing_backoff_on_restart() {
-    let mut inventory = single_target(60);
-    inventory.targets[0].schedules[0].budget.total_timeout_ms = 15_000;
+    let inventory = activity_poll();
     let (mut scheduler, mut state) = initialize(&inventory);
-    for (at, outcome) in [(0, Outcome::Pressure), (60, Outcome::Pressure), (180, Outcome::NotReady)] {
+    for (at, outcome) in [(0, Outcome::Pressure), (60, Outcome::Pressure), (120, Outcome::NotReady)] {
         reserve(&mut scheduler, &mut state, at);
         finish(&mut scheduler, &mut state, at, outcome);
     }
     let mut resumed = Scheduler::new(&inventory, "one").unwrap();
-    resumed.restore(state, Duration::ZERO, wall(180)).unwrap();
-    assert_eq!(resumed.resources["shared"].pressure_failures, 2);
-    assert_eq!(resumed.jobs[0].failures, 2);
-    assert_eq!(resumed.wait(Duration::ZERO), seconds(120));
-    assert!(resumed.take(seconds(119)).unwrap().is_none());
-    assert!(resumed.take(seconds(120)).unwrap().is_some());
+    assert_eq!(refusals(&state, "shared"), [2]);
+    resumed.restore(state, Duration::ZERO, wall(120)).unwrap();
+    assert_eq!(resumed.resources["shared"].pressure.rests_until("a"), seconds(60));
+    assert_eq!(resumed.jobs[0].failures, 0);
+    assert_eq!(resumed.wait(Duration::ZERO), seconds(60));
+    assert!(resumed.take(seconds(59)).unwrap().is_none());
+    assert!(resumed.take(seconds(60)).unwrap().is_some());
 }
 
 #[test]
@@ -722,8 +755,8 @@ fn a_metadata_rejection_cannot_clear_unknown_native_work_but_an_explicit_owner_c
     );
     assert_eq!(state.focused[&focus.key].source_work, SourceWorkState::Unconfirmed);
     assert!(scheduler.cancel_focused(&focus.key, seconds(120), wall(120)).is_err());
-    assert_eq!(state.focused[&focus.key].failures, 1);
-    assert_eq!(state.resources["shared"].pressure_failures, 1);
+    assert_eq!(state.focused[&focus.key].failures, 0);
+    assert_eq!(refusals(&state, "shared"), [1]);
     let mut resumed = Scheduler::new(&inventory, "one").unwrap();
     resumed.restore(state.clone(), seconds(120), wall(120)).unwrap();
     assert_eq!(resumed.focused_state(&focus.key).unwrap().source_work, SourceWorkState::Unconfirmed);
@@ -850,6 +883,42 @@ fn enrollment_is_durable_route_bound_and_deduplicates_an_episode_across_baseline
     assert!(matches!(reserve(&mut scheduler, &mut state, 0), Work::Scheduled(_)));
 }
 
+/// The archive may take minutes to confirm a result. The next question of the incident doesn't wait for that, but it
+/// waits for the answer, and a stage is never asked twice.
+#[test]
+fn an_incident_asks_its_next_question_as_soon_as_the_last_one_has_its_result() {
+    let inventory = single_target(180);
+    let (mut scheduler, mut state) = initialize(&inventory);
+    baseline(&mut scheduler, &mut state, 0);
+    let first = job(&inventory, "tasks", "tasks");
+    let mut next = job(&inventory, "general", "general");
+    next.episode_id = first.episode_id.clone();
+    let mut again = job(&inventory, "tasks again", "tasks");
+    again.episode_stage_key = first.episode_stage_key.clone();
+    enqueue(&mut scheduler, &mut state, first.clone(), 0);
+    let blocked = |scheduler: &mut Scheduler, job: &FocusedJob, at: u64| {
+        matches!(scheduler.enqueue_focus(job.clone(), seconds(at), wall(at as i64)).unwrap(),
+            FocusEnrollment::Existing { key } if key == first.key)
+    };
+    assert!(blocked(&mut scheduler, &next, 0));
+    assert!(matches!(reserve(&mut scheduler, &mut state, 60), Work::Focused(job) if job == first));
+    finish(&mut scheduler, &mut state, 60, Outcome::FocusedComplete { result: result("tasks") });
+    assert!(blocked(&mut scheduler, &again, 60));
+    enqueue(&mut scheduler, &mut state, next.clone(), 60);
+    let mut third = job(&inventory, "third", "third");
+    third.episode_id = first.episode_id.clone();
+    assert!(!matches!(
+        scheduler.enqueue_focus(third, seconds(60), wall(60)).unwrap(),
+        FocusEnrollment::Enqueued(_) | FocusEnrollment::Capacity
+    ));
+
+    let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+    resumed.restore(state.clone(), Duration::ZERO, wall(60)).unwrap();
+    assert_eq!(resumed.focused.len(), 2);
+    state.focused.get_mut(&first.key).unwrap().job.episode_stage_key = next.episode_stage_key;
+    assert!(Scheduler::new(&inventory, "one").unwrap().restore(state, Duration::ZERO, wall(60)).is_err());
+}
+
 #[test]
 fn focused_job_capacity_defers_without_dropping_or_changing_static_membership() {
     let inventory = single_target(180);
@@ -929,8 +998,18 @@ fn restore_rejects_unknown_route_duplicate_episode_and_unmatched_admitted_marker
 }
 
 mod catalogs;
+mod early_retries;
+mod expired_starts;
+mod expiring;
 mod first_followups;
 mod full_pool;
+mod live_requests;
+mod lock_waits;
+mod poll_gaps;
+mod postponed_rests;
+mod pressure;
+mod rest_before;
+mod restarts;
 
 #[test]
 fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_history() {

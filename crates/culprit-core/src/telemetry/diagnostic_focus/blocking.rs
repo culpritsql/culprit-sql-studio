@@ -4,9 +4,11 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode,
     DiagnosticInvestigationIntent, DiagnosticReport,
 };
+use culprit_checks::blocking::remember_texts;
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::diagnostic_revision::FocusResult;
+use culprit_protocol::activity::ChainRead;
+use culprit_protocol::diagnostic_revision::{FocusResult, NewAnswer};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity};
 
@@ -19,7 +21,7 @@ pub fn analyze_diagnostic_blocking(
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
-    let Some((_, result)) = source.observation.focused_blocking_result() else {
+    let Some((read, result)) = source.observation.focused_blocking_result() else {
         return Err(culprit_model::locate_error!(invalid()));
     };
     let frame =
@@ -27,10 +29,25 @@ pub fn analyze_diagnostic_blocking(
     if !frame.accepts_focused_blocking(result) {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    checkpoint.apply(
+    let own_rows = rows.iter().map(|row| row.observation).collect();
+    let answered = result.read(own_rows, &read.observed_until, input);
+    let update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
         |_| {
+            let known = result.chain.answers.iter().any(|answer| answer.is_known());
+            let found = |found: FocusResult<DiagnosticReport>| found.with_answer(NewAnswer::of(&answered));
+            let late = result.chain.ran_out_of_time().then(DiagnosticAnalysisIssue::not_in_time);
+            // Without a lock there is no chain to follow, so nobody looked who waits now. The texts are all that was asked for.
+            if !result.focus.is_blocking_focus() {
+                let refused = |code| DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped: None };
+                return Ok(match (late, result.chain.refused_statements()) {
+                    (Some(late), _) => FocusResult::partial(None, late),
+                    (None, Some(code)) => FocusResult::unresolved(None, refused(code)),
+                    (None, None) if known => FocusResult::answered(NewAnswer::of(&answered)),
+                    (None, None) => FocusResult::partial(None, DiagnosticAnalysisIssue::NativeContextGone),
+                });
+            }
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
                 && let Some(waiter) = frame.row(&result.focus.original.key).and_then(|row| row.reference)
@@ -43,19 +60,38 @@ pub fn analyze_diagnostic_blocking(
                         .map(|row| row.reference.clone())
                         .collect(),
                 };
-                if frame.has_complete_owner_context(result) {
-                    return Ok(FocusResult::analyzed(report));
-                }
-                let issue = if result.closure.is_limited() {
-                    DiagnosticAnalysisIssue::BudgetExhausted
+                let issue = if frame.has_complete_owner_context(result) {
+                    late
+                } else if result.closure.is_limited() {
+                    Some(DiagnosticAnalysisIssue::BudgetExhausted)
                 } else {
-                    DiagnosticAnalysisIssue::EvidenceUnavailable
+                    late.or(Some(DiagnosticAnalysisIssue::EvidenceUnavailable))
                 };
-                return Ok(FocusResult::partial(Some(report), issue));
+                let explained = match issue {
+                    None => FocusResult::analyzed(report),
+                    Some(issue) => FocusResult::partial(Some(report), issue),
+                };
+                return Ok(found(if result.chain.has_gaps() { explained.with_gaps() } else { explained }));
             }
-            Ok(FocusResult::missing_detail(result.binding))
+            let brought = known.then_some(DiagnosticAnalysisIssue::OnlyStatements);
+            Ok(match late.or(brought) {
+                Some(issue) => found(FocusResult::partial(None, issue)),
+                None => FocusResult::missing_detail(result.binding),
+            })
         },
-    )
+    )?;
+    with_texts_remembered(update, Some(&answered))
+}
+
+/// The next incidents can show the texts that this read brought back.
+pub(super) fn with_texts_remembered(
+    mut update: DiagnosticFocusUpdate,
+    read: Option<&ChainRead<'_, ActivityObservation>>,
+) -> Result<DiagnosticFocusUpdate> {
+    if let Some((read, watch)) = read.zip(update.checkpoint.watch.as_mut()) {
+        remember_texts(read, watch)?;
+    }
+    Ok(update)
 }
 
 impl DiagnosticEpisode {

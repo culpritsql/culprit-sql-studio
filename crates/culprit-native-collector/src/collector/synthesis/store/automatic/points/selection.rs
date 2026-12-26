@@ -30,7 +30,6 @@ pub(super) fn select(conn: &JournalRead<'_>, anchor: &Anchor) -> Result<PointSel
     let mut grouped = BTreeMap::<String, Vec<heads::Hint>>::new();
     let mut outside_window = false;
     for hint in candidates {
-        let dataset = dataset(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
         let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
         if !owner_matches(&context, &anchor.context) {
             return Err(locate_error!(integrity()));
@@ -39,11 +38,13 @@ pub(super) fn select(conn: &JournalRead<'_>, anchor: &Anchor) -> Result<PointSel
             outside_window = true;
             continue;
         }
-        if !role_matches(dataset, &context, &anchor.context) {
+        if !role_matches(&hint.source, &context, &anchor.context) {
             add_issue(&mut issues, SynthesisContextIssue::IndependentPointRole);
             continue;
         }
-        if matches!(context.target, CollectionTarget::Database(_))
+        // The role of statements is settled above, also on a server that has none.
+        if anchor.purpose != Purpose::StatementWorkload
+            && matches!(context.target, CollectionTarget::Database(_))
             && (context.database_writable.is_none() || context.database_writable != anchor.context.database_writable)
         {
             add_issue(&mut issues, SynthesisContextIssue::IndependentPointRole);
@@ -70,8 +71,7 @@ fn add_issue(issues: &mut Vec<SynthesisContextIssue>, issue: SynthesisContextIss
 }
 pub(super) fn validate_scope(hints: &[heads::Hint], expected: &str) -> Result<()> {
     for hint in hints {
-        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
-        if scope(&context)?.as_deref() != Some(expected) || family(&hint.source)? != hint.family {
+        if retained_scope(&hint.source)?.as_deref() != Some(expected) || family(&hint.source)? != hint.family {
             return Err(locate_error!(integrity()));
         }
     }
@@ -113,7 +113,8 @@ fn choose(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hi
     }
     Ok(ambiguous)
 }
-/// Keep only the two immediately preceding complete-time ranges. Ties or overlap break the comparison.
+/// Keep only the capture right before. It answers for its own interval, so the two make a comparison. A tie or an overlap
+/// breaks it.
 fn preceding_counters(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> Result<bool> {
     let mut by_time = Vec::with_capacity(hints.len());
     for hint in hints {
@@ -123,16 +124,13 @@ fn preceding_counters(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut V
         by_time.push((until, from, hint));
     }
     by_time.sort_by_key(|(until, ..)| std::cmp::Reverse(*until));
-    let mut cutoff = instant(&anchor.context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
-    let mut candidates = by_time.into_iter().peekable();
-    for _ in 1..STATEMENT_COMPARISON_CAPTURES {
-        let Some((until, from, hint)) = candidates.next() else { break };
-        if until >= cutoff || candidates.peek().is_some_and(|(other_until, ..)| *other_until >= from) {
-            return Ok(true);
-        }
-        selected.push(hint);
-        cutoff = from;
+    let cutoff = instant(&anchor.context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
+    let mut candidates = by_time.into_iter();
+    let Some((until, from, hint)) = candidates.next() else { return Ok(false) };
+    if until >= cutoff || candidates.next().is_some_and(|(other_until, ..)| other_until >= from) {
+        return Ok(true);
     }
+    selected.push(hint);
     Ok(false)
 }
 

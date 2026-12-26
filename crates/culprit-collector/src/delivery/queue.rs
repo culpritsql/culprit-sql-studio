@@ -4,7 +4,7 @@ use super::driver::DeliveryPolicy;
 use super::journal::{DeliveryJournal, DueRange};
 use super::operation::{MAX_BACKOFF_MS, asked_to_wait, retry_delay_ms};
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
-use culprit_model::{ErrorDetail, Result, error_detail::DeliveryProblem};
+use culprit_model::Result;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -153,8 +153,8 @@ impl Queue {
                 let delay = Duration::from_millis(delay.clamp(0, MAX_BACKOFF_MS.into()) as u64);
                 self.slowed_until = self.slowed_until.max(Some(Instant::now() + delay));
             }
-            // Something else changed the row, so it may still say that the range is due.
-            Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)) => {
+            // The step may not have been saved, so the row can still say that the range is due.
+            Err(_) => {
                 self.unsaved.insert(range_id.into(), now.saturating_add(policy.retry_delay_ms.into()));
             }
             // The step before the first transfer asks nobody.

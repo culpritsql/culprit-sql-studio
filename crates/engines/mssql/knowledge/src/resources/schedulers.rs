@@ -3,10 +3,13 @@ use super::{
     MSSQL_SCHEDULER_OBJECT,
     native_fields::{MssqlNativeField, MssqlNativeFieldKind, MssqlNativeFieldRoster, MssqlNativeFieldValue},
 };
+use culprit_check_kit::incident_limit::Extent;
 use culprit_model::{
     Result,
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
 };
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub const MAX_MSSQL_SCHEDULERS: usize = 4096;
 const fn spinlock(name: &'static str, unit: CounterUnit, nature: CounterNature) -> MssqlNativeField {
     MssqlNativeField {
@@ -85,14 +88,19 @@ impl<'a> MssqlSchedulerPoint<'a> {
     }
 }
 
-/// Only positive work-queue evidence on a visible online scheduler qualifies this source.
-pub fn positive_worker_queue(sample: &NativeCounterSet) -> bool {
-    let Ok(point) = MssqlSchedulerPoint::from_sample(sample) else { return false };
+/// How many tasks wait for a worker at this scheduler. `None` if it takes no requests, because it is hidden or offline.
+/// The count is `None` if the row doesn't give one that can be trusted. All schedulers of a read together are the queue of
+/// the server. The view doesn't say how long anybody has waited.
+pub fn waiting_for_a_worker(sample: &NativeCounterSet) -> Option<Extent> {
+    let Ok(point) = MssqlSchedulerPoint::from_sample(sample) else { return Some(Extent::default()) };
     let value =
         |name| MSSQL_SCHEDULER_FIELDS.iter().find(|field| field.name == name).and_then(|field| point.field(field).ok());
-    matches!(value("status"), Some(MssqlNativeFieldValue::Observed("VISIBLE ONLINE")))
-        && matches!(value("is_online"), Some(MssqlNativeFieldValue::Observed("1")))
-        && matches!(value("work_queue_count"), Some(MssqlNativeFieldValue::Counter(count)) if count > 0)
+    let is = |name, expected| matches!(value(name), Some(MssqlNativeFieldValue::Observed(seen)) if seen == expected);
+    let takes_requests = is("status", "VISIBLE ONLINE") && is("is_online", "1");
+    takes_requests.then(|| match value("work_queue_count") {
+        Some(MssqlNativeFieldValue::Counter(waiting)) => Extent::times(waiting),
+        _ => Extent::default(),
+    })
 }
 
 #[cfg(test)]

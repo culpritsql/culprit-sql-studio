@@ -1,10 +1,15 @@
 //! Incidents, their original evidence and operator guidance belong to the same native owner.
 use crate::agent_jobs::{MssqlAgentHistory, incidents::FailedAgentRun};
 use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample, Sample};
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -15,8 +20,8 @@ pub enum MssqlIncidentFamily {
     AgentJobs,
 }
 
-impl MssqlIncidentFamily {
-    pub fn measurement(
+impl IncidentFamily for MssqlIncidentFamily {
+    fn measurement(
         self,
         target: &CollectionTarget,
         partition: &SourcePartition,
@@ -37,14 +42,23 @@ pub enum MssqlDiagnosticIncident {
     AgentJobFailed { job: String, run: String },
 }
 
-impl MssqlDiagnosticIncident {
-    pub fn family(&self) -> MssqlIncidentFamily {
+impl OwnIncident for MssqlDiagnosticIncident {
+    type Family = MssqlIncidentFamily;
+    type Verdict = Infallible;
+
+    fn family(&self) -> MssqlIncidentFamily {
         match self {
             Self::MovementSuspended { .. } => MssqlIncidentFamily::AvailabilityGroups,
             Self::AgentJobFailed { .. } => MssqlIncidentFamily::AgentJobs,
         }
     }
 
+    fn explained_by(&self, verdict: &Infallible) -> Option<IncidentDetail> {
+        match *verdict {}
+    }
+}
+
+impl MssqlDiagnosticIncident {
     pub fn from_movement(sample: Sample<'_>, source: &str) -> Option<Self> {
         let AvailabilityMovement::Suspended { group, database, replica, reason } =
             sample.availability_movement(source)?
@@ -61,6 +75,20 @@ impl MssqlDiagnosticIncident {
 
     pub fn from_run(run: FailedAgentRun<'_>) -> Self {
         Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
+    }
+}
+
+impl LimitedIncident for MssqlDiagnosticIncident {
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn incident_limit(&self) -> IncidentLimit {
+        match self {
+            Self::MovementSuspended { .. } => IncidentLimit::Once("the copy no longer protects the database"),
+            Self::AgentJobFailed { .. } => IncidentLimit::Once("the job's own retries are over"),
+        }
+    }
+
+    fn incident_extent(&self) -> Extent {
+        Extent::default()
     }
 }
 
@@ -88,6 +116,17 @@ impl NativeIncident for MssqlDiagnosticIncident {
         match self {
             Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope,
             Self::AgentJobFailed { .. } => IncidentRecovery::PointOnly,
+        }
+    }
+
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::MovementSuspended { .. } => crate::who::SUSPENDED_MOVEMENT,
+            Self::AgentJobFailed { .. } => crate::who::AGENT_JOB,
         }
     }
 

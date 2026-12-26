@@ -134,8 +134,7 @@ async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     let metrics = reader.session().source_metrics().ok_or_else(invalid_data)?;
-    let metadata_template =
-        digest(sql::metadata(IdentityDetail::Endpoint, reader.fixture_page_server_capability()).as_bytes());
+    let metadata_template = digest(sql::metadata(IdentityDetail::Endpoint, reader.fixture_request_fields()).as_bytes());
     if !metrics.client.templates.iter().any(|template| {
         template.template_id == metadata_template
             && template.completed_tasks == 1
@@ -148,7 +147,7 @@ async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
         .client
         .templates
         .iter()
-        .any(|template| template.template_id == digest(sql::details(true, sql::QueryPolicy::Activity).as_bytes()))
+        .any(|template| template.template_id == digest(culprit_mssql_knowledge::statement_texts::query().as_bytes()))
     {
         return Err(invalid_data());
     }

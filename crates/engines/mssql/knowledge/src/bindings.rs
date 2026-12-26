@@ -5,6 +5,7 @@ use crate::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use crate::memory_failures::{
     MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
 };
+use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
 use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 use crate::replication::samples::{
@@ -16,9 +17,12 @@ use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::SharedResourceReadScope;
 use crate::source_read::execution_profile::{CurrentExecutionProfileAnswer, CurrentExecutionProfileReport};
+use crate::source_read::log_rate::{LogRateAnswer, LogRateLimit};
 use crate::source_read::output_grant::OutputGrantRetentionAnswer;
 use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
+use crate::source_read::recent_compilations::{RecentCompilation, RecentCompilationsAnswer};
 use crate::source_read::relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
+use crate::source_read::statement_definitions::{SelectedStatement, StatementDefinitionsAnswer};
 use crate::source_read::temporary::{
     TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
 };
@@ -30,6 +34,8 @@ fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
     crate::diagnostic_incident::MssqlIncidentFamily::export(&config).unwrap();
+    crate::own_reports::MssqlReport::export(&config).unwrap();
+    crate::own_reports::MssqlReportKind::export(&config).unwrap();
     crate::diagnostic_incident::MssqlDiagnosticIncident::export(&config).unwrap();
     crate::activity::locks::MssqlBlockingSessionPoint::export(&config).unwrap();
     crate::activity::locks::MssqlLockTransaction::export(&config).unwrap();
@@ -40,6 +46,8 @@ fn export_engine_declarations() {
     crate::activity::locks::MssqlObjectLockResource::export(&config).unwrap();
     crate::activity::locks::MssqlObjectLockWaitEdge::export(&config).unwrap();
     crate::activity::session_context::MssqlSessionContext::export(&config).unwrap();
+    crate::activity::session_context::MssqlRequestExecution::export(&config).unwrap();
+    crate::activity::session_context::MssqlSessionTransaction::export(&config).unwrap();
     crate::activity::session_context::MssqlSessionTimeTokens::export(&config).unwrap();
     crate::activity::session_context::MssqlIdleSessionConnection::export(&config).unwrap();
     crate::operations::change_capture::ChangeCaptureReports::export(&config).unwrap();
@@ -69,6 +77,7 @@ fn export_engine_declarations() {
     crate::request_work::workers::MssqlWorkerBinding::export(&config).unwrap();
     crate::request_work::workers::MssqlWorkerTask::export(&config).unwrap();
     crate::request_work::workers::MssqlWorkerWait::export(&config).unwrap();
+    crate::request_work::workers::RequestWorkers::export(&config).unwrap();
     crate::request_work::workers::WorkerContribution::export(&config).unwrap();
     crate::request_work::workers::WorkerContributionKind::export(&config).unwrap();
     crate::request_work::workers::WorkerBlockingContribution::<()>::export(&config).unwrap();
@@ -77,12 +86,14 @@ fn export_engine_declarations() {
     crate::operations::compiler_receipts::CompilationAdmissionReport::export(&config).unwrap();
     crate::diagnostic_report::MssqlDiagnosticReport::export(&config).unwrap();
     crate::diagnostic_signal::MssqlDiagnosticSignal::export(&config).unwrap();
+    crate::dataset::IncidentFamily::export(&config).unwrap();
     crate::diagnostic_signal::original::MssqlOriginalCondition::export(&config).unwrap();
     crate::request_work::compiler::CompilerWaiterObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::MssqlPageTaskWait::export(&config).unwrap();
     crate::request_work::page_waits::PageIndexOperationRelation::export(&config).unwrap();
     crate::request_work::page_waits::PageIndexOperations::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitAddress::export(&config).unwrap();
+    crate::request_work::page_waits::PageReadOnce::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitRecheck::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitResolution::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitObservation::<()>::export(&config).unwrap();
@@ -114,6 +125,7 @@ fn export_engine_declarations() {
     crate::request_work::execution_profile::MssqlOperatorThreadProfile::export(&config).unwrap();
     crate::request_work::execution_profile::MssqlParallelExchangeWait::export(&config).unwrap();
     crate::request_work::execution_profile::MssqlSelectedWorkerPoint::export(&config).unwrap();
+    crate::request_work::execution_profile::MssqlSelectedWorkers::export(&config).unwrap();
     crate::request_work::execution_profile::OutputRowsSoFar::export(&config).unwrap();
     crate::request_work::execution_profile::ParallelOperatorContext::export(&config).unwrap();
     crate::request_work::execution_profile::ParallelOperatorContextGap::export(&config).unwrap();
@@ -151,6 +163,9 @@ fn export_engine_declarations() {
     crate::agent_jobs::MssqlAgentVisibility::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentMetadataRecheck::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentJobsMetadata::export(&config).unwrap();
+    crate::agent_jobs::recorded::AgentRunIdentity::export(&config).unwrap();
+    crate::agent_jobs::recorded::AgentRunTime::export(&config).unwrap();
+    crate::agent_jobs::recorded::AgentRunDiagnostics::export(&config).unwrap();
     crate::agent_jobs::recorded::AgentHistoryIdentity::export(&config).unwrap();
     crate::agent_jobs::recorded::AgentActiveIdentity::export(&config).unwrap();
     crate::agent_jobs::recorded::AgentActiveTime::export(&config).unwrap();
@@ -288,6 +303,7 @@ fn export_engine_declarations() {
     crate::focused_recipe::diagnostic::MssqlDiagnosticFocus::<()>::export(&config).unwrap();
     crate::source_read::prerequisite::CurrentExecutionPrerequisite::<()>::export(&config).unwrap();
     crate::source_read::prerequisite::MssqlPrerequisite::<()>::export(&config).unwrap();
+    crate::source_read::MssqlAnswer::export(&config).unwrap();
     CurrentExecutionProfileAnswer::export(&config).unwrap();
     CurrentExecutionProfileReport::export(&config).unwrap();
     RelationalInputAnswer::export(&config).unwrap();
@@ -298,6 +314,13 @@ fn export_engine_declarations() {
     QueryCompilationAnswer::export(&config).unwrap();
     QueryCompilationGap::export(&config).unwrap();
     QueryCompilationSelection::export(&config).unwrap();
+    RecentCompilation::export(&config).unwrap();
+    RecentCompilationsAnswer::export(&config).unwrap();
+    CachedStatementLocator::export(&config).unwrap();
+    SelectedStatement::export(&config).unwrap();
+    StatementDefinitionsAnswer::export(&config).unwrap();
+    LogRateAnswer::export(&config).unwrap();
+    LogRateLimit::export(&config).unwrap();
     TemporaryResourceAnswer::export(&config).unwrap();
     TemporaryResourceContribution::export(&config).unwrap();
     TemporaryResourceMechanism::export(&config).unwrap();

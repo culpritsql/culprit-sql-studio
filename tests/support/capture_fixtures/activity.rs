@@ -3,20 +3,56 @@ use super::{
     ObjectDefinitionFact, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::object_definitions::parameters::{ParameterEvidenceCase, parameter_evidence};
+use culprit_core::telemetry::{ActivitySessionContext, SessionNativeContext};
 use culprit_model::MeasurementScope;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
-    identity::NativeIdentity,
+    identity::{NativeIdentity, SessionLifecycle},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::SourceContinuity,
 };
+use culprit_mssql::activity::session_context::{MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, SourcePartition,
     UnknownWaitOwner, activity::ActivityCounters,
 };
+
+/// What every poll of SQL Server says about the session of a running request.
+pub fn running_mssql_session(
+    row: &ActivityObservation,
+    request: Option<MssqlRequestExecution>,
+) -> ActivitySessionContext {
+    let native = MssqlSessionContext {
+        native_state: "running".into(),
+        login_established: true,
+        tds_protocol_version: None,
+        elapsed_ms: None,
+        session_database_id: None,
+        session_database_name: None,
+        request_database_id: None,
+        times: MssqlSessionTimeTokens {
+            login_without_offset: row.key.session.generation.clone(),
+            last_request_start_without_offset: None,
+            last_request_end_without_offset: None,
+        },
+        has_current_request: true,
+        request_connection_id: None,
+        idle_connection: None,
+        request,
+        transaction: None,
+    };
+    ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Mssql(native))),
+    }
+}
 
 pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation {
     ActivityObservation {
@@ -56,6 +92,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
             owners: vec![ActivityWaitOwner::Session { id: "62".into(), generation: None }],
         }),
         query_hash: None,
+        code: None,
         statement_identity: Some(
             NativeIdentity::new("AB".repeat(64))
                 .qualified("native_object", "sys.dm_exec_requests.sql_handle")
@@ -69,6 +106,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
             host: None,
         }),
         statement,
+        previous: None,
         statement_maintenance: None,
     }
 }
@@ -253,6 +291,7 @@ fn frame(native_rows: u32, epoch: Option<String>, coverage: StateSourceCoverage)
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows,
+            counted: Default::default(),
             observations: coverage.records,
             coverage,
         }),

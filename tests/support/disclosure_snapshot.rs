@@ -135,6 +135,7 @@ fn plant_catalog(snapshot: &mut SnapshotDraft) {
         scans: None,
         lookups: None,
         last_read: None,
+        unread_days: None,
         definition: Some(format!("CREATE INDEX {INDEX} ON {TABLE} ({expression}) WHERE {condition}")),
         created_at_latest: None,
         partition_of: None,

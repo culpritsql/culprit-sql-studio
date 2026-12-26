@@ -79,7 +79,7 @@ fn decode(row: &NativeRow) -> Result<MssqlPersistentVersionStore> {
     columns.sort();
     Ok(MssqlPersistentVersionStore {
         available_columns: columns,
-        filegroup_id: optional_integer(row, "pvs_filegroup_id")?.map(crate::row::narrow).transpose()?,
+        filegroup_id: crate::row::optional_code(row, "pvs_filegroup_id")?,
         off_row_kibibytes: optional_count(row, "persistent_version_store_size_kb")?,
         online_index_kibibytes: counter(row, "online_index_version_store_size_kb")?,
         aborted_transactions: counter(row, "current_aborted_transaction_count")?,

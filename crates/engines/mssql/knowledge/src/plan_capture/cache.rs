@@ -1,10 +1,12 @@
 //! Original observations from one connected statement cache and its selected execution authority.
 use super::DefinitionRead;
+use crate::dataset::LocalResourceRead;
 use crate::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition},
-    runtime::{CachedStatementContext, CachedStatementRuntime},
+    runtime::{CachedStatementContext, CachedStatementLocator, CachedStatementRuntime},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_protocol::{DatasetFields, LocalResourceReadScope, NativeReadContext};
 pub const RETAINED_PLANS_SOURCE: &str = "retained_plans";
 pub const CACHED_RUNTIME_READ_SOURCE: &str = "statement-runtime-cache";
@@ -14,6 +16,8 @@ pub enum CacheRead {
     StatementGrants,
     Runtime,
     Definitions,
+    /// The texts and plans of the statements that a question names.
+    StatementDefinitions,
     RetainedPlans,
 }
 impl CacheRead {
@@ -22,7 +26,7 @@ impl CacheRead {
         match self {
             Self::StatementGrants => Some(MssqlDataset::StatementGrants),
             Self::Runtime => Some(MssqlDataset::CachedRuntime),
-            Self::Definitions => Some(MssqlDataset::CachedDefinitions),
+            Self::Definitions | Self::StatementDefinitions => Some(MssqlDataset::CachedDefinitions),
             Self::RetainedPlans => None,
         }
     }
@@ -34,6 +38,21 @@ impl CacheRead {
         }
     }
 
+    /// Whether a capture of all statements says whether their database is writable.
+    pub fn records_role(self) -> bool {
+        LocalResourceRead::for_dataset(self.dataset()).is_some()
+    }
+
+    /// The question that this read answers, if it can be asked about single statements.
+    pub const fn question(self) -> Option<MssqlQuestion> {
+        match self {
+            Self::StatementDefinitions => Some(MssqlQuestion::StatementDefinitions),
+            Self::RetainedPlans => Some(MssqlQuestion::RelationalInputContext),
+            Self::StatementGrants | Self::Runtime | Self::Definitions => None,
+        }
+    }
+
+    /// The read of all statements. A read of single ones shares its dataset.
     pub fn from_dataset(dataset: DatasetFields<MssqlDataset>) -> Option<Self> {
         [Self::StatementGrants, Self::Runtime, Self::Definitions, Self::RetainedPlans]
             .into_iter()
@@ -44,12 +63,14 @@ impl CacheRead {
         match self {
             Self::StatementGrants => crate::read_sources::activity::STATEMENT_GRANTS.id,
             Self::Runtime | Self::Definitions => crate::read_sources::query_store::PLAN_CACHE.id,
+            Self::StatementDefinitions => STATEMENT_DEFINITIONS_SOURCE,
             Self::RetainedPlans => RETAINED_PLANS_SOURCE,
         }
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::StatementGrants => self.source(),
+            // The question expects the capture under the name of its source.
+            Self::StatementGrants | Self::StatementDefinitions => self.source(),
             Self::Runtime => CACHED_RUNTIME_READ_SOURCE,
             Self::Definitions => "cached-definitions-state",
             Self::RetainedPlans => "retained-plans-state",
@@ -66,7 +87,31 @@ pub enum CacheRow {
     Definition(Box<DefinitionRead<MssqlCachedDefinition>>),
     Retained(Box<DefinitionRead<MssqlRetainedPlanDefinition>>),
 }
+impl CacheRow {
+    pub fn belongs_to(&self, read: CacheRead) -> bool {
+        match self {
+            Self::StatementGrants(_) => read == CacheRead::StatementGrants,
+            Self::Runtime(_) => read == CacheRead::Runtime,
+            Self::Definition(_) => matches!(read, CacheRead::Definitions | CacheRead::StatementDefinitions),
+            Self::Retained(_) => read == CacheRead::RetainedPlans,
+        }
+    }
+}
+/// What a question asks the cache for, and the server that has to answer it.
 pub struct CacheFocus {
-    pub statement: CachedStatementContext,
+    pub selected: CacheSelection,
     pub owner: LocalResourceReadScope,
+}
+pub enum CacheSelection {
+    /// The plan that one request ran with, down to the generation.
+    Plan(Box<CachedStatementContext>),
+    Statements(Vec<CachedStatementLocator>),
+}
+impl CacheSelection {
+    pub fn answers(&self, read: CacheRead) -> bool {
+        match self {
+            Self::Plan(_) => read == CacheRead::RetainedPlans,
+            Self::Statements(_) => read == CacheRead::StatementDefinitions,
+        }
+    }
 }

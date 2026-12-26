@@ -137,8 +137,10 @@ pub fn workload_export<P, C, V, W>(
     if q.text.to_ascii_lowercase().contains("sql_no_cache") {
         return true;
     }
-    let code = culprit_model::sql::code_for_grammar(&q.text, grammar);
-    let unfiltered = code.complete && !["where", "limit", "top"].iter().any(|word| code.has(word));
+    let unfiltered = q.whole_text().is_some_and(|text| {
+        let code = culprit_model::sql::code_for_grammar(text, grammar);
+        code.complete && !["where", "limit", "top"].iter().any(|word| code.has(word))
+    });
     // A few a day at the pace it ran: a burst's own total, never spread over the window.
     let few_a_day = workload
         .filter(|w| w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS))
@@ -625,6 +627,30 @@ pub fn summary_window_with<P, C, V, W>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fixture's window is ten days.
+    #[test]
+    fn only_a_whole_text_without_a_filter_is_an_export() {
+        use crate::test_support::{ScanFixture, profile::PROFILE};
+        let is_export = |text: &str, runs: f64, text_is_cut: bool| {
+            let scan = ScanFixture::healthy().query("copy", text, |query| {
+                (query.executions, query.text_is_cut) = (runs, text_is_cut);
+            });
+            let fixture = scan.admit();
+            let workload = fixture.base().fields().workload.as_ref();
+            let query = workload.unwrap().queries.iter().find(|query| query.id == "copy").unwrap();
+            workload_export(workload, query, PROFILE.grammar())
+        };
+        const EVERY_ROW: &str = "SELECT id FROM app.orders";
+        assert!(is_export(EVERY_ROW, 40.0, false));
+        assert!(!is_export(EVERY_ROW, 41.0, false), "more than four a day");
+        assert!(!is_export(EVERY_ROW, 40.0, true), "its filter can be behind the cut");
+        assert!(!is_export("SELECT id FROM app.orders WHERE id = 7", 40.0, false));
+        assert!(
+            is_export("SELECT /*!40001 SQL_NO_CACHE */ * FROM orders", 4_000.0, true),
+            "a dump says it at the start"
+        );
+    }
 
     #[test]
     fn a_statement_is_heavy_from_a_twentieth_of_the_time() {

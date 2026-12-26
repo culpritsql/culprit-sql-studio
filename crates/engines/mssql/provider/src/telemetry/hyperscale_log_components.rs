@@ -1,8 +1,8 @@
 //! Observe the supported layout on the same connection before streaming and at EOF.
 #[cfg(test)]
-use culprit_mssql_knowledge::resources::hyperscale_log_components::COMPONENTS;
-#[cfg(test)]
 use culprit_mssql_knowledge::resources::hyperscale_log_components::LAYOUT;
+#[cfg(test)]
+use culprit_mssql_knowledge::resources::hyperscale_log_components::components_sql;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_protocol::CollectionBudget;
 #[cfg(test)]

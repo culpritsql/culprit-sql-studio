@@ -35,6 +35,8 @@ pub struct OverviewScan {
 pub struct EventHistory {
     pub events: Vec<ChangeEvent>,
     pub inputs: Vec<ScanReference>,
+    /// When the newest scan was taken whose changes nobody read. An index can have come up to then without an event.
+    pub unread_until: Option<String>,
 }
 
 pub trait ScanHistory: HistoryReader {

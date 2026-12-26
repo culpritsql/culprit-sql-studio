@@ -251,6 +251,7 @@ pub fn redact_index_stat<'a>(
         last_read,
         definition,
         created_at_latest,
+        unread_days,
         partition_of,
         opclasses,
         counters_since,
@@ -261,19 +262,19 @@ pub fn redact_index_stat<'a>(
         *key = redact_key_for_grammar(key, grammar);
     }
     public((state, maintained, has_statistics, size_bytes, reads, writes, seeks, scans, lookups, last_read));
-    public((is_exclusion, created_at_latest, opclasses, counters_since));
+    public((is_exclusion, created_at_latest, unread_days, opclasses, counters_since));
     redact_partition_parent(partition_of, grammar);
     let redact_expr = |text: &str| culprit_model::sql::redact_expression_for_grammar(text, grammar);
     let redact_stmt = |text: &str| culprit_model::sql::redact_sql_for_grammar(text, grammar);
     if let Some(IndexFilterFacts { fingerprint, matching_queries, equalities }) = filter_facts {
         public(matching_queries);
-        *fingerprint = hidden.label("filter", fingerprint);
+        *fingerprint = hidden.label("filter", fingerprint).into();
         for (_, value) in equalities.iter_mut().flatten() {
             *value = redact_expr(value);
         }
     } else if let Some(filter) = filter.as_deref() {
         *filter_facts = Some(IndexFilterFacts {
-            fingerprint: hidden.label("filter", filter),
+            fingerprint: hidden.label("filter", filter).into(),
             matching_queries: queries()
                 .into_iter()
                 .filter(|(_, text)| matches(grammar, table, filter, text))

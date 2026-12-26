@@ -1,6 +1,5 @@
 //! Bind reopened native rows to the same receipt and source checks used by live reads.
-use super::SourceReadAnswer;
-use crate::telemetry::source_read::{SourceReadExecutionScope, SourceReadFocus, invalid};
+use crate::telemetry::source_read::{SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, invalid};
 use crate::telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord};
 use culprit_model::Result;
 use culprit_protocol::{
@@ -8,7 +7,7 @@ use culprit_protocol::{
     source_read::SnapshotReceipts,
 };
 
-pub(in crate::telemetry::source_read) struct SourceReadResponse<'a> {
+pub struct SourceReadResponse<'a> {
     pub receipts: SnapshotReceipts,
     pub rows: ResponseRows<'a, TelemetryRecord>,
 }
@@ -44,9 +43,6 @@ impl SourceReadFocus {
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
         complete: bool,
     ) -> Result<SourceReadResponse<'a>> {
-        if !self.retains_result_rows() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         let required = if complete && !self.selects_result_rows() { RequiredRows::All } else { RequiredRows::Subset };
         let (receipts, rows) =
             SourceObservation::response_records(source, self, basis_context, capture, rows, required)?;
@@ -65,14 +61,10 @@ impl SourceReadAnswer {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
         complete: bool,
     ) -> Result<()> {
-        let response = focus.response_rows(self.original().1.clone(), source, self.result(), rows, complete)?;
-        let matches = match self {
-            Self::Mssql(value) => return value.verify_reopened_selection(focus, response, complete),
-            Self::Mysql(value) => response.matches_metadata_lock(value.metadata_lock(), complete)?,
-            Self::Postgres(value) => value.matches_reopened_answer(focus, response)?,
-            Self::ReadableSecondaryRecovery(value) => response.matches_readable_secondary_recovery(value, focus)?,
-        };
-        matches.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
+        let answer = self.own();
+        let response = focus.response_rows(answer.original().1.clone(), source, answer.result(), rows, complete)?;
+        let compared = self.compared_with(&focus.prerequisite, response, complete);
+        compared.unwrap_or_else(|| Err(culprit_model::locate_error!(invalid())))
     }
 }
 
@@ -96,5 +88,41 @@ impl<'a> SourceReadResponse<'a> {
 
     pub fn points(&self) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a crate::Observation)>> + '_ {
         self.rows.verified().map(|row| row.and_then(Self::operational))
+    }
+
+    /// The only row, as the kind of fact that the question asks for.
+    pub fn single_fact<T>(
+        &self,
+        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
+    ) -> Result<(&'a DiagnosticEvidenceRef, &'a T)> {
+        self.single_point().and_then(|point| Self::fact(point, &select))
+    }
+
+    /// Every row as the kind of fact that the question asks for. A row of another kind refuses the answer.
+    pub fn facts<T: 'a>(
+        &self,
+        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
+    ) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a T)>> {
+        self.points().map(move |point| Self::fact(point?, &select))
+    }
+
+    /// The same for an answer that holds a limited number of rows.
+    pub fn facts_up_to<T: 'a>(
+        &self,
+        most: usize,
+        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
+    ) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a T)>> {
+        if self.rows.declared() as usize > most {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        self.facts(select).collect()
+    }
+
+    fn fact<T>(
+        (reference, point): (&'a DiagnosticEvidenceRef, &'a crate::Observation),
+        select: impl Fn(&'a crate::ObservationBody) -> Option<&'a T>,
+    ) -> Result<(&'a DiagnosticEvidenceRef, &'a T)> {
+        let fact = select(&point.body).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        Ok((reference, fact))
     }
 }

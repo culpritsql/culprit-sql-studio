@@ -2,7 +2,8 @@
 //! An explicit partition is only meaningful for a focused lookup.
 use crate::{
     DatasetFields, DiagnosticCaptureRef, SourcePartition, TelemetryCollection,
-    activity::{ActivityRequestFocus, ActivityWaitFocus, SnapshotSelectionFocus},
+    activity::{ActivityRequestFocus, ActivityWaitFocus, AskedChain, SnapshotSelectionFocus},
+    own_rows::Lends,
     source_read::{ReadQuestion, SelectedRead},
 };
 use culprit_model::CaptureIdentity;
@@ -25,13 +26,55 @@ pub enum SnapshotInput<Row, Target> {
     After(Vec<i32>),
 }
 
-pub trait SelectionTarget<Row> {
-    type Dataset;
-    fn is_valid_snapshot_selection(
-        &self,
-        subject: &crate::CollectionSubject,
-        dataset: DatasetFields<Self::Dataset>,
-    ) -> bool;
+/// What a request selected, lent to the engine that judges the answer.
+#[derive(Clone, Copy, Debug)]
+pub enum Selected<'a, Row, Own> {
+    /// The plain read of the dataset.
+    Everything,
+    Source(&'a str),
+    Focused {
+        focus: &'a SnapshotSelectionFocus<Row>,
+        partition: Option<&'a SourcePartition>,
+    },
+    Target(&'a Own),
+    /// The rest of a catalog, behind this row.
+    After(&'a [i32]),
+}
+
+impl<'a, Row, Target> Selected<'a, Row, Target> {
+    pub fn by(input: Option<&'a SnapshotInput<Row, Target>>) -> Self {
+        match input {
+            None => Self::Everything,
+            Some(SnapshotInput::Source(source)) => Self::Source(source),
+            Some(SnapshotInput::Focused { focus, partition }) => Self::Focused { focus, partition: partition.as_ref() },
+            Some(SnapshotInput::Target(target)) => Self::Target(target),
+            Some(SnapshotInput::After(row)) => Self::After(row),
+        }
+    }
+
+    /// The same selection in the terms of one engine. `None` if its target is another engine's, which no answer of this
+    /// one can fit.
+    pub fn lend<Own>(self) -> Option<Selected<'a, Row, Own>>
+    where
+        Target: Lends<Own>,
+    {
+        Some(match self {
+            Self::Everything => Selected::Everything,
+            Self::Source(source) => Selected::Source(source),
+            Self::Focused { focus, partition } => Selected::Focused { focus, partition },
+            Self::Target(target) => Selected::Target(target.lend()?),
+            Self::After(row) => Selected::After(row),
+        })
+    }
+}
+
+/// What a request selects beyond a whole dataset. The engine that owns the target answers, for the datasets of its host.
+pub trait SelectionTarget<D, Row> {
+    /// The recipes that read such targets.
+    type Recipe;
+    /// The recipe that reads the target from this dataset. Without one, the request isn't read.
+    fn selection_recipe_kind(&self, dataset: DatasetFields<D>) -> Option<Self::Recipe>;
+    fn is_valid_snapshot_selection(&self, subject: &crate::CollectionSubject, dataset: DatasetFields<D>) -> bool;
     fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus<Row>>;
     fn selection_requires_authenticated_parent(&self) -> bool;
 }
@@ -50,11 +93,19 @@ pub enum CollectionSelection<D, Row, Target, Focus, Execution> {
     DeadlockHistory {
         from: String,
         until: String,
+        /// Where the read before this one said that it goes on.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        after: Option<String>,
     },
     Activity {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         focus: Option<Box<ActivityRequestFocus<Row>>>,
+        /// The others of a chain, whose statements the read also brings.
+        #[serde(default, skip_serializing_if = "AskedChain::is_empty")]
+        #[ts(as = "Option<AskedChain>", optional)]
+        chain: AskedChain,
     },
     Snapshot {
         dataset: DatasetFields<D>,
@@ -81,11 +132,15 @@ pub enum CollectionSelection<D, Row, Target, Focus, Execution> {
 
 impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus, Execution> {
     pub const fn plain_activity() -> Self {
-        Self::Activity { focus: None }
+        Self::Activity { focus: None, chain: AskedChain::none() }
     }
 
     pub fn focused_blocking(focus: impl Into<Box<ActivityRequestFocus<Row>>>) -> Self {
-        Self::Activity { focus: Some(focus.into()) }
+        Self::blocking_chain(focus, AskedChain::default())
+    }
+
+    pub fn blocking_chain(focus: impl Into<Box<ActivityRequestFocus<Row>>>, chain: AskedChain) -> Self {
+        Self::Activity { focus: Some(focus.into()), chain }
     }
 
     pub const fn plain_snapshot(dataset: DatasetFields<D>) -> Self {
@@ -143,7 +198,7 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
     }
 
     pub fn focused_wait_snapshot(dataset: DatasetFields<D>, focus: impl Into<Box<ActivityWaitFocus<Row>>>) -> Self {
-        Self::focused_snapshot(dataset, SnapshotSelectionFocus::Wait(focus.into()), None)
+        Self::focused_snapshot(dataset, SnapshotSelectionFocus::Wait { focus: focus.into(), waiters: None }, None)
     }
 
     pub fn shared_wait_snapshot(
@@ -151,7 +206,8 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
         focus: impl Into<Box<ActivityWaitFocus<Row>>>,
         partition: SourcePartition,
     ) -> Self {
-        Self::focused_snapshot(dataset, SnapshotSelectionFocus::Wait(focus.into()), Some(partition))
+        let focus = SnapshotSelectionFocus::Wait { focus: focus.into(), waiters: None };
+        Self::focused_snapshot(dataset, focus, Some(partition))
     }
 
     pub fn shared_partition(&self) -> Option<&SourcePartition> {
@@ -195,23 +251,23 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
 
     pub fn focus(&self) -> Option<&ActivityRequestFocus<Row>>
     where
-        Target: SelectionTarget<Row>,
+        Target: SelectionTarget<D, Row>,
     {
         match self {
-            Self::Activity { focus } => focus.as_deref(),
+            Self::Activity { focus, .. } => focus.as_deref(),
             Self::Snapshot { input: Some(SnapshotInput::Focused { focus, .. }), .. } => Some(focus.participant()),
-            _ => self.snapshot_target().and_then(SelectionTarget::selection_activity_focus),
+            _ => self.snapshot_target().and_then(SelectionTarget::<D, Row>::selection_activity_focus),
         }
     }
 
     /// Retained parents have to be authenticated before this work can begin or resume.
     pub fn requires_authenticated_parent(&self) -> bool
     where
-        Target: SelectionTarget<Row>,
+        Target: SelectionTarget<D, Row>,
     {
         self.focus().is_some()
             || matches!(self, Self::SourceRead { .. } | Self::Diagnostics { .. })
-            || self.snapshot_target().is_some_and(SelectionTarget::selection_requires_authenticated_parent)
+            || self.snapshot_target().is_some_and(SelectionTarget::<D, Row>::selection_requires_authenticated_parent)
     }
 }
 
@@ -220,8 +276,8 @@ pub use admission::SnapshotAdmission;
 
 #[cfg(test)]
 mod tests {
-    use super::{CollectionSelection, SnapshotInput};
-    use crate::DatasetFields;
+    use super::{CollectionSelection, SelectionTarget, SnapshotInput};
+    use crate::{CollectionSubject, DatasetFields, activity::ActivityRequestFocus};
     use serde_json::{from_value, json, to_value};
     type Selection = CollectionSelection<(), (), String, (), ()>;
 
@@ -250,5 +306,33 @@ mod tests {
         let mut extra = to_value(target).unwrap();
         extra["partition"] = json!({"kind":"target"});
         assert!(from_value::<SnapshotInput<(), String>>(extra).is_err());
+    }
+
+    /// An engine's target that either goes back to a saved capture or doesn't.
+    struct Target(bool);
+    impl SelectionTarget<(), ()> for Target {
+        type Recipe = ();
+        fn selection_recipe_kind(&self, _: DatasetFields<()>) -> Option<()> {
+            Some(())
+        }
+        fn is_valid_snapshot_selection(&self, _: &CollectionSubject, _: DatasetFields<()>) -> bool {
+            true
+        }
+        fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus<()>> {
+            None
+        }
+        fn selection_requires_authenticated_parent(&self) -> bool {
+            self.0
+        }
+    }
+
+    #[test]
+    fn the_engine_says_whether_its_target_goes_back_to_a_saved_capture() {
+        type Selection = CollectionSelection<(), (), Target, (), ()>;
+        let needs = |selection: Selection| selection.requires_authenticated_parent();
+        assert!(needs(Selection::target_snapshot(DatasetFields::Tables, Target(true))));
+        assert!(!needs(Selection::target_snapshot(DatasetFields::Tables, Target(false))));
+        assert!(!needs(Selection::plain_snapshot(DatasetFields::Tables)));
+        assert!(needs(Selection::SourceRead { focus: Box::new(()), execution: Box::new(()) }));
     }
 }

@@ -13,6 +13,7 @@ use culprit_core::{Report, ReportSection, ResolvedReport, SectionSet, SnapshotDr
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::engine_owners::OwnerVisitor;
 use culprit_model::redact::{public, redact_native_identity};
+use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{LocalizedText, SectionBody, SectionStatus};
 use culprit_model::{
     check_evidence::CheckAssessment,
@@ -23,12 +24,6 @@ use culprit_model::{
 
 use crate::presentation::findings;
 use crate::presentation::mask::{mask_localized_text, project_generic_section, shown_wait};
-
-fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
-    if let Some(text) = value {
-        *text = policy.opaque(text).into();
-    }
-}
 
 fn withhold_invalid_instant(value: &mut String) {
     if !value.is_empty() && culprit_model::parse_utc_instant(value).is_err() {
@@ -182,8 +177,10 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
             statement.cost = workload.cost_of(query);
         }
     }
-    for CheckAssessment { check, title, status, reason, reason_about, assessed_queries, unlisted } in assessments {
-        public((check, title, status, reason_about, assessed_queries, unlisted));
+    for CheckAssessment { check, title, status, reason, reason_about, assessed_queries, unlisted, limits } in
+        assessments
+    {
+        public((check, title, status, reason_about, assessed_queries, unlisted, limits));
         if let Some(reason) = reason.as_mut().filter(|_| !policy.allows_original()) {
             reason.share(policy.grammar());
         }
@@ -407,10 +404,8 @@ pub fn changes(
         }
         if let Some(culprit_model::changes::PlanSwitch { from, to, from_label, to_label, at, what }) = plan_switch {
             public((from, to));
-            mask_opt_string(from_label, policy);
-            mask_opt_string(to_label, policy);
             withhold_invalid_instant_opt(at);
-            mask_opt_string(what, policy);
+            [from_label, to_label, what].into_iter().flatten().for_each(share);
         }
         [&mut *headline].into_iter().chain(reason).for_each(share);
         for culprit_model::events::EventLink { event, why, strong } in context {
@@ -574,7 +569,11 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
             headline,
             advice,
             tree,
+            case,
         } = chain;
+        if let Some(case) = case.as_deref_mut().filter(|_| !policy.allows_original()) {
+            case.redact_for_sharing(policy.grammar());
+        }
         public((head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
         hide_secrets([head]);
         *lock = None;
@@ -622,22 +621,26 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) 
         cpu_ms,
         reads,
         sql,
+        code,
+        sql_unavailable,
         maintenance,
         waiting_on_lock,
     } = session;
     public((resource_usage, progress_eligible, state, command, wait, wait_ms));
-    public((elapsed_ms, transaction_ms, cpu_ms, reads));
+    public((elapsed_ms, transaction_ms, cpu_ms, reads, sql_context, sql_unavailable));
     // These sessions were read just now, and a client's name is cleaned as it is read.
     public((user, application, host, maintenance, waiting_on_lock));
-    *sql_context = None;
     *activity_key = None;
     *action_target = None;
-    *wait_resources = None;
+    wait_resources.iter_mut().flatten().for_each(ObservedWaitResource::hide_value);
     hide_secrets([id]);
     *blocked_by = blocked_by.as_deref().map(|name| without_secrets(name).into_owned());
     *database = database.as_deref().map(|name| without_secrets(name).into_owned());
     if let Some(sql) = sql {
         *sql = policy.sql(sql).into_owned();
+    }
+    if let Some(code) = code.as_mut().filter(|_| !policy.allows_original()) {
+        code.redact_for_grammar(policy.grammar());
     }
 }
 
@@ -682,6 +685,36 @@ mod tests {
         assert_eq!(named.header.title.text(), "shop-orders");
         assert_eq!(named.header.limitations, [message!("core.redact.section_omitted").into()]);
         assert!(!serde_json::to_string(&shared).unwrap().contains("Alice"));
+    }
+
+    #[test]
+    fn the_batch_of_a_request_loses_its_values_and_a_module_keeps_its_name() {
+        use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let shown = |content, policy| {
+            let mut session: culprit_protocol::Session =
+                serde_json::from_value(serde_json::json!({"id": "51", "state": "running"})).unwrap();
+            session.code = Some(RequestCode {
+                identity: CodeIdentity::new(NativeIdentity::new("02AB")),
+                content,
+                phase: CodePhase::Unknown,
+            });
+            live_session(&mut session, policy);
+            assert!(session.sql.is_none());
+            session.code.unwrap().content
+        };
+        let text = "SELECT 1; DELETE FROM orders WHERE card = 'tenant_private_literal'";
+        let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text(text.into()) };
+        let masked = shown(batch.clone(), SqlDisclosure::redacted(owner));
+        let CodeContent::Batch { text: DefinitionPayload::Available { text, .. } } = &masked else {
+            panic!("{masked:?}")
+        };
+        assert!(text.contains("DELETE FROM orders") && !text.contains("tenant_private_literal"), "{text}");
+        let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
+        assert_eq!(shown(module.clone(), SqlDisclosure::redacted(owner)), module);
     }
 
     #[test]
@@ -811,6 +844,9 @@ mod tests {
                 recent_share: 0.0,
                 plan_switch: Some(culprit_model::changes::PlanSwitch {
                     at: Some("not-a-time".into()),
+                    from_label: Some(culprit_model::message!("engine.trends.step", operator = "Index Seek").into()),
+                    to_label: Some(culprit_model::message!("engine.trends.step", operator = "Scan of 'lost'").into()),
+                    what: Some(ReportText::display_only("read out of 'lost'")),
                     ..Default::default()
                 }),
                 same_plan: false,
@@ -827,7 +863,10 @@ mod tests {
         assert_eq!(changes.baseline.start, "…");
         assert_eq!(changes.baseline.end, kept_at);
         assert_eq!(changes.recent.start, kept_at);
-        assert_eq!(changes.queries[0].plan_switch.as_ref().unwrap().at.as_deref(), Some("…"));
+        let switch = changes.queries[0].plan_switch.as_ref().unwrap();
+        assert_eq!(switch.at.as_deref(), Some("…"));
+        assert_eq!((switch.from_label.as_deref(), switch.what.as_deref()), (Some("Index Seek"), Some("…")));
+        assert!(!switch.to_label.as_deref().unwrap().contains("lost"), "{:?}", switch.to_label);
         assert_eq!(changes.events[0].mark_id, None);
         assert_eq!(changes.events[0].at, "…");
         assert_eq!(changes.events[0].after.as_deref(), Some("…"));
@@ -1207,6 +1246,73 @@ mod tests {
             assert!(shared.findings.iter().map(|f| &f.id).eq(original.findings.iter().map(|f| &f.id)));
             assert!(serde_json::to_value(&shared.snapshot).unwrap().get("redaction_stamps").is_none());
         }
+    }
+
+    #[test]
+    fn a_shared_finding_names_what_it_is_about_and_hides_the_values_of_its_text() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let query = serde_json::json!({"query_id": "2041", "qualifiers": {"query_hash": "0A"}});
+        let hour = serde_json::json!({
+            "interval": {"native_id": "71", "from": "2030-05-06T04:00:00Z", "until": "2030-05-06T05:00:00Z"},
+            "intervals": 1,
+            "work": culprit_model::workload::family::RecordedWork::nothing(),
+        });
+        let recorded: culprit_model::finding::FindingStatement = serde_json::from_value(serde_json::json!({
+            "statement": {
+                "id": {"kind": "hash-only", "hash": "0A", "schema": null},
+                "basis": "query-hash-only",
+                "text_digest": null,
+                "differs_in": [],
+                "also_in_callers": false,
+                "members": [{
+                    "query": query,
+                    "object": "app.save_order",
+                    "plans": [{"plan_id": "3307", "query": query, "qualifiers": {}}],
+                    "periods": [hour],
+                }],
+                "omitted": null,
+            },
+            "shares": [],
+            "over_day": [],
+            "call_pattern": null,
+            "omitted_plans": 0,
+        }))
+        .unwrap();
+        let finding = report.findings.iter_mut().find(|finding| !finding.queries.is_empty()).unwrap();
+        finding.facts.recorded_statement = Some(Box::new(recorded.clone()));
+        let grant: culprit_mssql_portable::reports::statements::StatementGrantReference =
+            serde_json::from_value(serde_json::json!({
+                "snapshot_key": "grant-read-key",
+                "observation_key": "grant-row-key",
+                "capture": {"observation_id": "grant-read", "revision": null},
+                "identity": {
+                    "plan_handle": "0x0102",
+                    "sql_handle": "0x0304",
+                    "statement_start_bytes": 0,
+                    "statement_end_bytes": -1,
+                    "created_without_offset": "2030-05-06T04:00:00.003",
+                    "plan_generation": "1",
+                },
+            }))
+            .unwrap();
+        finding.facts.statement_grant = Some(grant.clone());
+        let group = culprit_model::plan::deadlock::DeadlockGroup {
+            pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
+            objects: vec!["app.items".into(), "app.orders".into()],
+        };
+        finding.facts.deadlock_group = Some(group.clone());
+        let (id, query) = (finding.id.clone(), finding.queries[0].id.clone());
+        let text = "UPDATE app.orders SET note = 'private-note' WHERE id = 7";
+        let queries = &mut report.snapshot.workload.as_mut().unwrap().queries;
+        queries.iter_mut().find(|other| other.id == query).unwrap().text = text.into();
+        let shared = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
+        let finding = shared.findings.iter().find(|finding| finding.id == id).unwrap();
+        assert_eq!(finding.facts.recorded_statement.as_deref(), Some(&recorded));
+        assert_eq!(finding.facts.statement_grant, Some(grant));
+        assert_eq!(finding.facts.deadlock_group, Some(group));
+        assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
     }
 
     /// What a new scan says about a fix is our own wording, so an agent reads what the person who asked reads.

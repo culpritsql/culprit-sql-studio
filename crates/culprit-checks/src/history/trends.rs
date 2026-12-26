@@ -14,6 +14,8 @@ use super::{HistoryReader, HistoryWindow};
 use culprit_model::{
     Comparison, ComparisonReason, CounterTransition, MeasurementContext, ResetMarker, WorkloadKind,
     format::iso_from_epoch as iso,
+    i18n::ReportText,
+    message,
     period::epoch,
     plan::PortablePlan,
     resources::CountBaseline,
@@ -137,10 +139,10 @@ pub struct PlanHotspot {
 }
 
 impl PlanHotspot {
-    pub fn label(&self) -> String {
+    pub fn label(&self) -> ReportText {
         match &self.object {
-            Some(object) => culprit_model::t!("engine.trends.hotspot", operator = &self.operator, object = object),
-            None => self.operator.clone(),
+            Some(object) => message!("engine.trends.hotspot", operator = &self.operator, object = object).into(),
+            None => message!("engine.trends.step", operator = &self.operator).into(),
         }
     }
 }

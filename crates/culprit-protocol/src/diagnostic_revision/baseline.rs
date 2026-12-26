@@ -1,14 +1,17 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
-    DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EpisodeHistory, NativeAnswer, OriginalGroups,
-    RevisionEpisode, RevisionSignal,
+    DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EndedStatement, EpisodeHistory, GroupReport, HistoryOf,
+    NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal, StatementRecurrence, recurrence,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticRecoveryProof, collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_scope::DiagnosticScope, invalid_page,
+    DiagnosticLifecycle, DiagnosticRecoveryProof,
+    blocking::{CaseLink, EndedCase, PollWatch, RecordedCrowd, SampledWait, WaitCrowd},
+    collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_scope::DiagnosticScope,
+    invalid_page,
 };
-use culprit_model::{Result, UtcInstant};
+use culprit_model::{Result, UtcInstant, workload::family::StatementId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Evidence for an admitted episode that was missing from an observed population.
@@ -29,6 +32,12 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     prior: BTreeMap<&'a str, &'a Episode>,
     active: BTreeMap<String, &'a Episode>,
     observed: BTreeSet<String>,
+    /// What the polls have covered so far. Other evidence leaves it as it was.
+    watch: Option<PollWatch>,
+    /// The statements whose incident ended last, the newest at the end.
+    ended: Vec<EndedStatement>,
+    /// What many waited for at once in the last complete read of each scope.
+    recorded: Vec<RecordedCrowd>,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
 }
 
@@ -62,7 +71,7 @@ where
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes).chain(historical) {
             let history = episode.history();
             if prior.insert(history.id.as_str(), episode).is_some()
-                || history.lifecycle != DiagnosticLifecycle::Resolved
+                || !history.lifecycle.has_ended()
                     && history.scope.same_scope(scope)
                     && active.insert(history.signal.key()?, episode).is_some()
             {
@@ -78,8 +87,48 @@ where
             prior,
             active,
             observed: BTreeSet::new(),
+            watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
+            ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
+            recorded: previous.map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default(),
             revisions: Vec::new(),
         })
+    }
+
+    /// The observation is a poll, and `watch` is what the polls have covered with it.
+    pub fn watched(mut self, watch: PollWatch) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
+    /// The incidents of this scope that haven't ended.
+    pub fn ongoing(&self) -> impl Iterator<Item = &'a Episode> + '_ {
+        self.active.values().copied()
+    }
+
+    /// The open incidents of the other histories of this database.
+    pub fn ongoing_beside(&self) -> impl Iterator<Item = &'a Episode> + '_ {
+        let is_open = |history: &HistoryOf<Episode>| !history.lifecycle.has_ended();
+        self.prior.values().copied().filter(move |episode| {
+            let history = episode.history();
+            is_open(history) && history.scope.is_beside(self.scope)
+        })
+    }
+
+    /// The incidents of this scope that ended with quiet hours a short time ago.
+    pub fn paused(&self) -> impl Iterator<Item = &'a Episode> + '_ {
+        let is_paused =
+            |history: &HistoryOf<Episode>| history.scope.same_scope(self.scope) && history.quiet_hours().is_some();
+        self.prior.values().copied().filter(move |episode| is_paused(episode.history()))
+    }
+
+    /// The last incident of a statement of this scope that is over.
+    pub fn ended(&self, statement: &StatementId) -> Result<Option<&EndedStatement>> {
+        let scope = self.scope.key()?;
+        Ok(self.ended.iter().rev().find(|ended| ended.scope == scope && ended.statement == *statement))
+    }
+
+    pub fn is_ongoing(&self, signal: &Episode::Signal) -> bool {
+        signal.key().is_ok_and(|key| self.active.contains_key(&key))
     }
 
     /// Only the admitted scope and a validated signal can select an existing episode.
@@ -98,6 +147,30 @@ where
         self.record(next)
     }
 
+    /// An incident of [`paused`](Self::paused) goes on. `resumed` is when the hour of this observation started.
+    pub fn come_back(
+        &mut self,
+        paused: &Episode,
+        resumed: &UtcInstant,
+        reference: &DiagnosticEvidenceRef,
+        plan: impl FnOnce(&mut Episode) -> Result<()>,
+    ) -> Result<()> {
+        if !reference.belongs_to(self.input) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let mut next = paused.clone();
+        next.history_mut().come_back(resumed, self.at, reference)?;
+        plan(&mut next)?;
+        self.record(next)
+    }
+
+    /// This input says something new about an incident without having seen it again.
+    pub fn amend(&mut self, episode: &Episode, change: impl FnOnce(&mut Episode)) -> Result<()> {
+        let mut next = episode.clone();
+        change(&mut next);
+        self.record(next)
+    }
+
     fn observed(
         &self,
         before: Option<&Episode>,
@@ -112,7 +185,14 @@ where
             next.history_mut().observe(self.at, reference)?;
             return Ok(next);
         }
-        let history = EpisodeHistory::start(self.scope.clone(), signal.clone(), self.at.clone(), reference.clone())?;
+        let mut history =
+            EpisodeHistory::start(self.scope.clone(), signal.clone(), self.at.clone(), reference.clone())?;
+        if let Some(statement) = signal.statement()
+            && let Some(earlier) = self.ended(statement)?
+        {
+            let returned = StatementRecurrence { earlier: Some(earlier.clone()), ..Default::default() };
+            history.recurrence = Some(Recurrence::Statement(returned));
+        }
         Episode::from_history(history)
     }
 
@@ -146,19 +226,24 @@ where
                 next.history_mut().analysis = DiagnosticAnalysisStatus::Unresolved;
                 next.history_mut().issue = issue;
             }
-        } else if let Some(issue) = issue {
-            next.history_mut().issue = Some(issue);
+        } else if let Some(issue) = issue
+            && let Some(reason) = next.history().analysis.reason_after_poll(next.history().issue.as_ref(), issue)
+        {
+            next.history_mut().issue = Some(reason);
         }
         self.record(next)
     }
 
     /// Reconcile fragments once per group. Only the exact original scope can settle a missing group.
+    ///
+    /// `case_of` finds the case of the polls that already speaks for a wait. A second one for it would say less.
     pub fn originals<Verdict: Copy + PartialEq, Native: NativeAnswer>(
         mut self,
         groups: &OriginalGroups<Episode::Signal, Verdict>,
         recovered: impl Fn(
             &crate::replication_pressure::ReplicationPressureTrigger<<Episode::Signal as RevisionSignal>::Gauge>,
         ) -> Option<crate::replication_pressure::ReplicationPressurePoint>,
+        case_of: impl Fn(&PollWatch, &SampledWait) -> Option<CaseLink>,
     ) -> Result<DiagnosticCommit<Episode, Episode::Intent>>
     where
         Episode: RevisionEpisode<Report = DiagnosticReport<Verdict, Native>>,
@@ -167,13 +252,17 @@ where
             return Err(invalid_page());
         }
         groups.check_history(self.historical, self.scope)?;
-        for (key, signal, report) in groups.reports() {
+        for GroupReport { key, signal, opens_a_case, sampled, report } in groups.reports() {
             let before = self.active.get(key).copied();
-            if before.is_some_and(|episode| episode.history().was_seen_after(self.at)) {
+            let case = self.watch.as_ref().zip(sampled).and_then(|(watch, wait)| case_of(watch, wait));
+            let opens = opens_its_own(opens_a_case, case.as_ref());
+            if before.map_or(!opens, |episode| episode.history().was_seen_after(self.at)) {
                 continue;
             }
             let mut episode = self.observed(before, signal, report.evidence())?;
-            episode.history_mut().report = Some(report);
+            let history = episode.history_mut();
+            history.report = Some(report);
+            history.goes_on_in = case.or(history.goes_on_in.take());
             self.record(episode)?;
         }
         let scope = self.scope;
@@ -182,6 +271,13 @@ where
             (history.signal.original_span().is_some() && history.scope.same_scope(scope))
                 .then(|| Absence { recovery: groups.recovery_proof(scope, history, &recovered), issue: None })
         })?;
+        let (scope, at) = (scope.key()?, self.at);
+        let crowds = groups.crowds().map(|(source, key)| RecordedCrowd {
+            scope: scope.clone(),
+            source: source.into(),
+            crowd: WaitCrowd { trouble: key.into(), at: at.clone() },
+        });
+        RecordedCrowd::remember(&mut self.recorded, &scope, |source| groups.has_all_of(source), crowds);
         self.finish()
     }
 
@@ -190,8 +286,7 @@ where
         self.prior
             .iter()
             .filter_map(|(id, episode)| {
-                (!self.observed.contains(*id) && episode.history().lifecycle != DiagnosticLifecycle::Resolved)
-                    .then_some(*episode)
+                (!self.observed.contains(*id) && !episode.history().lifecycle.has_ended()).then_some(*episode)
             })
             .collect()
     }
@@ -211,7 +306,7 @@ where
     /// The first sample after the clock went back only makes the ongoing incidents uncertain that have a later time. The
     /// samples after it are diagnosed again. These incidents then end when they are gone, and go on when the clock has
     /// caught up.
-    fn clock_went_back(&self) -> bool {
+    pub fn clock_went_back(&self) -> bool {
         self.active.values().any(|episode| {
             let history = episode.history();
             history.lifecycle == DiagnosticLifecycle::Active && history.was_seen_after(self.at)
@@ -228,13 +323,66 @@ where
                     .is_some_and(|before| before.history().was_seen_after(at))
             });
         }
+        for revision in &self.revisions {
+            let history = revision.episode.history();
+            if history.lifecycle != DiagnosticLifecycle::Resolved {
+                continue;
+            }
+            if let Some(watch) = &mut self.watch
+                && let Some(seen) = history.seen_waits()
+            {
+                watch.remember(EndedCase {
+                    id: history.id.clone(),
+                    waited_for: seen.waited_for.clone(),
+                    last_seen_at: history.last_seen_at.clone(),
+                });
+            }
+            if let Some(statement) = history.signal.statement() {
+                let ended = EndedStatement {
+                    id: history.id.clone(),
+                    scope: history.scope.key()?,
+                    statement: statement.clone(),
+                    last_seen_at: history.last_seen_at.clone(),
+                };
+                recurrence::remember(&mut self.ended, ended);
+            }
+        }
         let mut current = self.prior;
         for revision in &self.revisions {
             current.insert(revision.episode.history().id.as_str(), &revision.episode);
         }
-        let episodes: Vec<_> =
-            current.into_values().filter(|episode| episode.checkpoint_identity().is_some()).cloned().collect();
-        let commit = DiagnosticCommit::publish(&self.scope.target, self.input, episodes, self.revisions)?;
+        let at = self.at;
+        let stays =
+            |episode: &&Episode| episode.checkpoint_identity().is_some() && !episode.history().is_over_for_good(at);
+        let episodes: Vec<_> = current.into_values().filter(stays).cloned().collect();
+        let commit = DiagnosticCommit::publish(
+            &self.scope.target,
+            self.input,
+            self.watch,
+            self.ended,
+            self.recorded,
+            episodes,
+            self.revisions,
+        )?;
         Ok(DiagnosticCommit { refusal, ..commit })
+    }
+}
+
+/// A wait that an incident of the polls already follows gets no second one, however long it lasts.
+fn opens_its_own(reaches_its_limit: bool, followed_by: Option<&CaseLink>) -> bool {
+    reaches_its_limit && followed_by.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_opens_an_incident_if_it_is_long_enough_and_no_other_one_follows_it() {
+        let first_seen_at = UtcInstant::parse("2026-12-26T07:00:00Z").unwrap();
+        let other = CaseLink { id: "a".repeat(64), first_seen_at, is_named: true };
+        assert!(opens_its_own(true, None));
+        assert!(!opens_its_own(false, None) && !opens_its_own(true, Some(&other)));
+        assert!(!opens_its_own(false, Some(&other)));
     }
 }

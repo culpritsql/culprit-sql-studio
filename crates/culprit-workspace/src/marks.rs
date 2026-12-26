@@ -53,22 +53,25 @@ fn path(dir: &Path) -> PathBuf {
     dir.join("marks.json")
 }
 
-pub fn list(dir: &Path) -> Vec<Mark> {
-    load(dir).unwrap_or_default()
-}
-
-fn load(dir: &Path) -> Result<Vec<Mark>> {
+/// Every mark, oldest first. A file that can't be read doesn't show that there are no marks.
+pub fn list(dir: &Path) -> Result<Vec<Mark>> {
     const MAX_MARKS_BYTES: u64 = 4 * 1024 * 1024;
     let file = path(dir);
     let bytes = match private_fs::read_regular_bounded(&file, MAX_MARKS_BYTES) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(private_fs::io_error(&file, error)),
+        Err(error) => return Err(unreadable(&file, error)),
     };
-    let mut marks: Vec<Mark> = serde_json::from_slice(&bytes)
-        .map_err(|_| private_fs::io_error(&file, std::io::ErrorKind::InvalidData.into()))?;
+    let mut marks: Vec<Mark> =
+        serde_json::from_slice(&bytes).map_err(|_| unreadable(&file, std::io::ErrorKind::InvalidData.into()))?;
     marks.sort_by_cached_key(Mark::instant);
     Ok(marks)
+}
+
+fn unreadable(file: &Path, cause: std::io::Error) -> Error {
+    let error = private_fs::io_error(file, cause);
+    let why = error.message_source();
+    error.with_message(message!("engine.marks.unreadable", file = file.display().to_string(), why = why))
 }
 
 fn save(dir: &Path, marks: &[Mark]) -> Result<()> {
@@ -116,7 +119,7 @@ pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
     let (text, at) = normalized(text, at, now)?;
     let file = path(dir);
     let _lock = private_fs::lock(&file).map_err(|e| private_fs::io_error(&file, e))?;
-    let mut marks = load(dir)?;
+    let mut marks = list(dir)?;
     let mut stamp = now.timestamp_millis();
     while marks.iter().any(|m| m.id == format!("m{stamp}")) {
         stamp += 1;
@@ -140,7 +143,7 @@ pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
 pub fn remove(dir: &Path, id: &str) -> Result<Mark> {
     let file = path(dir);
     let _lock = private_fs::lock(&file).map_err(|e| private_fs::io_error(&file, e))?;
-    let mut marks = load(dir)?;
+    let mut marks = list(dir)?;
     let index = marks.iter().position(|m| m.id == id).ok_or_else(|| {
         Error::not_found(t!("engine.marks.not_found", id = id)).with_hint(t!("engine.marks.not_found_hint"))
     })?;
@@ -159,8 +162,11 @@ mod tests {
         let file = path(home.path());
         let before = b"CANARY_MARKS_26ac";
         std::fs::write(&file, before).unwrap();
-        for error in [add(home.path(), "new", None, "cli"), remove(home.path(), "id")] {
+        let read = list(home.path()).map(|marks| marks[0].clone());
+        for error in [read, add(home.path(), "new", None, "cli"), remove(home.path(), "id")] {
             let error = error.unwrap_err();
+            let said = format!("The marks can't be read from {}: This file is invalid or too large.", file.display());
+            assert_eq!(error.message, said);
             assert!(!serde_json::to_string(&error).unwrap().contains("CANARY_MARKS_26ac"));
             assert_eq!(std::fs::read(&file).unwrap(), before);
         }
@@ -230,7 +236,7 @@ mod tests {
 
         let new = add(home.path(), "deployed", Some("2026-03-04T14:00:00.000000001+02:00"), "ci").unwrap();
         assert_eq!(new.at, "2026-03-04T12:00:00.000000001Z");
-        let retained = list(home.path());
+        let retained = list(home.path()).unwrap();
         assert_eq!(retained[..MAX_MARKS - 1], saved[1..]);
         assert_eq!(retained.last(), Some(&new));
     }
@@ -245,11 +251,11 @@ mod tests {
         assert!(add(&dir, "", None, "cli").is_err());
         assert!(add(&dir, "later", Some("2999-01-01T00:00:00Z"), "cli").is_err());
         let b = add(&dir, "migration 0042", Some("2026-10-11T11:00:00Z"), "claude-code").unwrap();
-        let listed = list(&dir);
+        let listed = list(&dir).unwrap();
         assert_eq!(listed.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["migration 0042", "deploy v1.4.2"]);
         assert_eq!(b.event().by.as_deref(), Some("claude-code"));
         remove(&dir, &a.id).unwrap();
-        assert_eq!(list(&dir).len(), 1);
+        assert_eq!(list(&dir).unwrap().len(), 1);
         assert!(remove(&dir, "nope").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

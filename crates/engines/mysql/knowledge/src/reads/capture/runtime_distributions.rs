@@ -19,7 +19,7 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-use super::{database::DatabaseQuery, profile::CaptureHost};
+use super::{database::DatabaseQuery, profile::CaptureHost, recipes::rights::INSTRUMENTS};
 use crate::reads::native::{metadata::ConnectionContext, statements};
 use crate::{
     frozen_capture::FrozenCapture,
@@ -30,7 +30,7 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_model::{
-    Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, StateSourceCoverage,
+    ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SourceFailure, StateSourceCoverage,
     workload::StatementRuntimeDistribution,
 };
 use culprit_protocol::CollectionStop;
@@ -48,9 +48,7 @@ impl DatabaseQuery for RuntimeDistributions {
         budget: &CollectionBudget,
     ) -> Result<(FrozenCapture, Self::Context)> {
         let before = metadata::connection_context(reader, host.target()).await?;
-        if !before.performance_schema {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
-        }
+        before.require_performance_schema()?;
         let columns = statements::columns(reader).await?;
         if !["SCHEMA_NAME", "DIGEST"].iter().all(|column| columns.contains(*column)) {
             return Err(native::invalid());
@@ -88,7 +86,7 @@ impl DatabaseQuery for RuntimeDistributions {
         let remaining = (budget.max_snapshot_rows as usize).saturating_sub(points.len());
         let histogram_digests = &digests[..digests.len().min(remaining)];
         let histogram_limited = histogram_supported && histogram_digests.len() < digests.len();
-        let mut histogram_error = None;
+        let mut histogram_failure = None;
         if histogram_supported && !histogram_digests.is_empty() {
             match distributions::read_histograms(
                 reader,
@@ -110,7 +108,9 @@ impl DatabaseQuery for RuntimeDistributions {
                         });
                     }
                 }
-                Err(error) if error.code == ErrorCode::PermissionDenied => histogram_error = Some(error.code),
+                Err(error) if error.code == ErrorCode::PermissionDenied => {
+                    histogram_failure = Some(SourceFailure::of(&error, INSTRUMENTS));
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -125,13 +125,14 @@ impl DatabaseQuery for RuntimeDistributions {
             return Err(native::invalid());
         }
         let mut sources = Vec::new();
-        for (source, supported, error) in [
+        for (source, supported, failure) in [
             (distributions::SUMMARY, summary_supported, None),
-            (distributions::HISTOGRAM, histogram_supported, histogram_error),
+            (distributions::HISTOGRAM, histogram_supported, histogram_failure),
         ] {
             let count = points.iter().filter(|point| point.distribution.source == source).count() as u32;
-            sources.push(if !supported || error.is_some() {
-                StateSourceCoverage::unavailable(source.into(), error.unwrap_or(ErrorCode::Unsupported), None)
+            let failure = failure.or_else(|| (!supported).then(|| ErrorCode::Unsupported.into()));
+            sources.push(if let Some(failure) = failure {
+                StateSourceCoverage::unavailable(source.into(), failure, None)
             } else {
                 // Native containers, independent resets and monitoring-session membership are not fully qualified.
                 // A bounded successful read is retained as partial evidence, never complete workload coverage.

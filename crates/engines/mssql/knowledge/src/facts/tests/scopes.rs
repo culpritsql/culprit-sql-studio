@@ -23,6 +23,31 @@ use culprit_protocol::{
     activity::{ActivityRequestFocus, SnapshotSelectionFocus},
 };
 
+/// A new scope needs a rule for its rows. Without one, the archive would refuse every row of that read.
+#[test]
+fn every_scope_says_which_rows_it_holds() {
+    let facts = include_str!("../../facts.rs");
+    let variants = facts.split_once("pub enum MssqlFact").unwrap().1.split_once("\n}\n").unwrap().0;
+    let name = |line: &str| {
+        let line = line.strip_prefix("    ")?;
+        let end = line.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(line.len());
+        line.starts_with(|c: char| c.is_ascii_uppercase()).then(|| line[..end].to_owned())
+    };
+    let (before, headers) = variants.split_once("// Source-observation header scopes").unwrap();
+    let (headers, after) = headers.split_once("// Snapshot selection targets").unwrap();
+    let elsewhere = before.lines().chain(after.lines()).filter_map(name).filter(|name| name.ends_with("Scope"));
+    let scopes: std::collections::BTreeSet<String> = headers.lines().filter_map(name).chain(elsewhere).collect();
+    assert!(scopes.len() > 15 && scopes.contains("FocusedRequestMemoryScope"), "{scopes:?}");
+
+    let rules = include_str!("../selection/operational.rs");
+    let rules = rules.split_once("pub fn accepts_scoped_operational_row").unwrap().1.split_once("\n    }\n").unwrap().0;
+    let unruled: Vec<_> = scopes
+        .iter()
+        .filter(|scope| !rules.contains(&format!("Self::{scope} ")) && !rules.contains(&format!("Self::{scope}(")))
+        .collect();
+    assert!(unruled.is_empty(), "say in accepts_scoped_operational_row which rows these scopes hold: {unruled:?}");
+}
+
 const TIMES: (&str, &str) = ("2026-10-01T12:00:00Z", "2026-10-01T12:00:05Z");
 
 fn table_memory(writable: bool) -> Fact {
@@ -340,7 +365,8 @@ fn request_memory(focus: &ActivityRequestFocus<MssqlActivityPoint>) -> (Fact, He
             membership: RequestMemoryMembership::NotObserved,
             subject: None,
             resource: None,
-            peers: vec![],
+            peers: 0,
+            others: None,
         }),
     };
     let own = header(scope.snapshot_dataset().unwrap(), (from, until), "request memory", 0);

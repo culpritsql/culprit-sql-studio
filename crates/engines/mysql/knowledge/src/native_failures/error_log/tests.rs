@@ -1,4 +1,5 @@
 use crate::native_failures::error_log::MysqlErrorLogObservation;
+use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
 
 fn row(position: u32) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {
@@ -27,6 +28,21 @@ fn exact_unsigned_native_connection_ids_are_strings_and_not_recycled_thread_join
         assert!(!MysqlErrorLogObservation { thread_id: Some(value.into()), ..original.clone() }.is_valid());
     }
     assert!(MysqlErrorLogObservation { thread_id: None, ..original }.is_valid());
+}
+
+#[test]
+fn an_entry_counts_once_only_if_it_names_damage_a_crash_or_a_lack_of_space_or_memory() {
+    let weight = |priority: &str, code: Option<&str>| {
+        MysqlErrorLogObservation { priority: priority.into(), error_code: code.map(str::to_owned), ..row(0) }
+            .incident_weight()
+    };
+    for code in ["MY-011906", "MY-013183", "MY-013132", "MY-010934"] {
+        assert!(matches!(weight("Error", Some(code)), Some(FailureWeight::Once(_))), "{code}");
+        assert_eq!(weight("Warning", Some(code)), None, "{code}");
+    }
+    let repeated = RepeatedFailure { error: "MY-010584".into(), statement: None };
+    assert_eq!(weight("Error", Some("MY-010584")), Some(FailureWeight::Repeated(repeated)));
+    assert_eq!(weight("Error", None), None, "entries without a code can't be told apart");
 }
 
 #[test]

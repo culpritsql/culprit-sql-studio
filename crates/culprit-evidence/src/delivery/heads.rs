@@ -151,7 +151,7 @@ impl DiagnosticHeads {
 pub fn capture_reference<D: RangeDomain>(manifest: &RangeManifest<D>) -> Result<DiagnosticCaptureRef> {
     let reference = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
-        manifest_sha256: manifest.capture_manifest_sha256.clone(),
+        manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
         source_scope_id: D::captured_range(&manifest.source)?.scope_id,
     };
     if !reference.is_valid() {

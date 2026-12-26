@@ -1,15 +1,20 @@
 use super::{
     AlertBatchInput, AlertCategory, AlertEvaluationPolicy, AlertEvaluator, AlertSeverity, AlertTransition,
-    AvailabilityAlertInput, DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, FindingAlertInput,
-    HttpMethod, HttpThrottling, IncidentAlertInput, MAX_ALERT_RESPONSE_BYTES, MemoryDeduplicationStore,
-    NotificationRoute, NotificationSink, NotificationTransport, Notifier, ObservedHttpResponse, OutboundHttpRequest,
-    OutboundHttpResponse, PendingRouteDelivery, RecordedCall, RecordedTransport, RedactedAlertEvent,
-    RegressionAlertInput, ResponseBodyError, SanitizedAlertEvent, SinkDeliveryReceipt, deterministic_dedup_key,
-    resolve_secret_endpoint, store, test_support::StaticSecretCredentials,
+    AlertedStatement, AvailabilityAlertInput, CaseStatement, DeduplicationState, DeduplicationStore,
+    DurableFileDeduplicationStore, FindingAlertInput, HttpMethod, HttpThrottling, IncidentAlertInput,
+    MAX_ALERT_RESPONSE_BYTES, MemoryDeduplicationStore, NotificationRoute, NotificationSink, NotificationTransport,
+    Notifier, ObservedHttpResponse, OutboundHttpRequest, OutboundHttpResponse, PendingRouteDelivery, RecordedCall,
+    RecordedTransport, RedactedAlertEvent, RegressionAlertInput, ResponseBodyError, SanitizedAlertEvent,
+    SinkDeliveryReceipt, deterministic_dedup_key, resolve_secret_endpoint, store,
+    test_support::StaticSecretCredentials,
 };
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_model::{Error, ErrorCode, Result, Secret, t};
+use culprit_model::{
+    Error, ErrorCode, Result, Secret,
+    derived_diagnosis::{AnsweredStatementKind as Kind, DerivedAttributionStatus},
+    t,
+};
 use std::{collections::BTreeSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -149,7 +154,7 @@ fn sample_incident(revision: &str, lifecycle: &str, first_obs: &str, obs_until: 
         environment: Some("production".into()),
         title: "Blocking chain on dbo.Orders".into(),
         victim_summary: "12 sessions blocked waiting for KEY lock".into(),
-        culprit_query: Some("UPDATE dbo.Orders SET Status = 'PAID' WHERE CustomerId = 99812".into()),
+        statement: Some(statement(Kind::Responsible, "UPDATE dbo.Orders SET Status = 'PAID' WHERE CustomerId = 99812")),
         developer_action: "Commit the open transaction promptly.".into(),
         verification: "Verify blocked sessions drop to zero.".into(),
     }
@@ -224,7 +229,7 @@ fn incident_sql_is_withheld_without_an_admitted_owner() {
         environment: incident.environment.clone(),
         headline: incident.title.clone(),
         summary: incident.victim_summary.clone(),
-        culprit_query: incident.culprit_query.clone(),
+        statement: incident.statement.clone().map(AlertedStatement::Case),
         victim_summary: Some(incident.victim_summary.clone()),
         developer_action: Some(incident.developer_action.clone()),
         verification: Some(incident.verification.clone()),
@@ -233,7 +238,7 @@ fn incident_sql_is_withheld_without_an_admitted_owner() {
         deep_link: None,
     }
     .sanitized_in(&roster);
-    assert!(withheld.culprit_query.is_none());
+    assert!(withheld.statement.is_none());
 }
 
 #[test]
@@ -276,8 +281,8 @@ fn incident_deduplication_ignores_revision_updates_suppresses_backfill_and_emits
     assert_eq!(first[0].transition, AlertTransition::Triggered);
     let source = sample_incident("1", "active", "2026-11-25T11:58:00Z", "2026-11-25T11:59:00Z");
     assert_eq!(first[0].dedup_key, source.dedup_key());
-    assert!(!first[0].culprit_query.as_deref().unwrap().contains("99812"));
-    assert!(!first[0].culprit_query.as_deref().unwrap().contains("PAID"));
+    assert!(!sql(&first[0]).contains("99812"));
+    assert!(!sql(&first[0]).contains("PAID"));
     assert_eq!(first[0].deep_link.as_deref(), Some("https://archives.example.com"));
 
     // 3. Revision 2 enrichment of the same episode does NOT re-alert.
@@ -325,7 +330,7 @@ fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
         environment: Some("production".into()),
         title: title.into(),
         summary: "44% of database time spent scanning dbo.Orders.".into(),
-        query_sql: Some("SELECT * FROM dbo.Orders WHERE CustomerId = 42".into()),
+        statement: Some(statement(Kind::Supported, "SELECT * FROM dbo.Orders WHERE CustomerId = 42")),
         developer_action: Some("CREATE INDEX ix_orders_customer ON dbo.Orders (CustomerId) WITH (ONLINE = ON);".into()),
         verification: Some("Re-scan after index build.".into()),
     }
@@ -595,7 +600,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     store.save(&empty).unwrap();
     let empty_journal = std::fs::read(&path).unwrap();
     let saved: Value = serde_json::from_slice(&empty_journal).unwrap();
-    assert_eq!(saved["format"], "culprit.notify.v5");
+    assert_eq!(saved["format"], "culprit.notify.v6");
     assert_eq!(saved["state"]["assessed_until"], json!({}));
     assert!(!store.load().unwrap().requires_replacement);
     let stamp = "2026-11-25T12:00:00Z";
@@ -629,7 +634,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     assert_eq!(reloaded.state, state);
     assert!(reloaded.state.findings["res-1"].contains_key("slow-query:shop|orders"));
     let current: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(current["format"], "culprit.notify.v5");
+    assert_eq!(current["format"], "culprit.notify.v6");
     assert!(current["state"]["pending_deliveries"][0].get("opening_ended").is_none());
     let mut invalid_writer_state = state.clone();
     invalid_writer_state.episodes.values_mut().next().unwrap().updated_at = "yesterday".into();
@@ -699,8 +704,8 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         ("/state/pending_deliveries/1/queued_at", json!("yesterday")),
         ("/state/pending_deliveries/1/queued_at", json!("2026-11-25T12:00:00−01:00")),
         ("/state/pending_deliveries/1/queued_at", json!(format!("2026-11-25T12:00:00.{}Z", "0".repeat(45)))),
-        ("/format", json!("culprit.notify.v4")),
-        ("/format", json!("culprit.notify.v6")),
+        ("/format", json!("culprit.notify.v5")),
+        ("/format", json!("culprit.notify.v7")),
         ("/state/episodes/0/0/target_id", json!("bad\nresource")),
         ("/state/episodes/0/0/episode_id", json!("bad\tscope")),
         ("/state/episodes/0/1/first_observed_at", json!("yesterday")),
@@ -1134,7 +1139,7 @@ fn an_alert_names_its_resource_and_its_database_on_one_short_line() {
         let event: RedactedAlertEvent = serde_json::from_value(serde_json::json!({
             "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
             "engine": "postgres", "resource_alias": resource, "database_name": database, "environment": null,
-            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "headline": "", "summary": "", "statement": null, "victim_summary": null, "developer_action": null,
             "verification": null, "observed_at": "2026-01-01T00:00:00Z", "deep_link": null,
         }))
         .unwrap();
@@ -1171,7 +1176,9 @@ fn alert_prose_fields_redact_sql_and_literals_using_engine_grammar() {
         environment: Some("production".into()),
         headline: "Lock wait on `SELECT * FROM orders WHERE email = 'canary-head@example.test'`".into(),
         summary: "Compiled for $$canary-dollar-summary$$ and tenant 12345678-1234-1234-1234-123456789abc".into(),
-        culprit_query: Some("SELECT * FROM orders WHERE secret = 'canary-sql'".into()),
+        statement: Some(AlertedStatement::Comparison {
+            sql: "SELECT * FROM orders WHERE secret = 'canary-sql'".into(),
+        }),
         victim_summary: Some("Blocked on 'canary-victim-literal'".into()),
         developer_action: Some("Review predicate `WHERE token = 'canary-action-literal'`".into()),
         verification: Some("Confirm `SELECT 1 WHERE k = 'canary-verify-literal'` drops".into()),
@@ -1207,7 +1214,7 @@ fn alert_prose_fields_redact_sql_and_literals_using_engine_grammar() {
         environment: Some("production".into()),
         headline: r#"Slow lookup on "canary-mysql-dq""#.into(),
         summary: r#"Predicate `WHERE code = "canary-mysql-code"` scanned table"#.into(),
-        culprit_query: None,
+        statement: None,
         victim_summary: None,
         developer_action: None,
         verification: None,
@@ -1236,7 +1243,7 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
             environment: Some("production".into()),
             headline: "Incident on 'canary-unknown-head'".into(),
             summary: "Details with 'canary-unknown-summary'".into(),
-            culprit_query: Some("SELECT 'canary-unknown-sql'".into()),
+            statement: Some(AlertedStatement::Comparison { sql: "SELECT 'canary-unknown-sql'".into() }),
             victim_summary: Some("Victim 'canary-unknown-victim'".into()),
             developer_action: Some("Fix 'canary-unknown-action'".into()),
             verification: Some("Verify 'canary-unknown-verify'".into()),
@@ -1245,7 +1252,7 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
             deep_link: None,
         }
         .sanitized_in(&pg_only);
-        assert!(sanitized.culprit_query.is_none());
+        assert!(sanitized.statement.is_none());
         assert!(sanitized.headline.is_empty(), "headline must be withheld: {:?}", sanitized.headline);
         assert!(sanitized.summary.is_empty(), "summary must be withheld: {:?}", sanitized.summary);
         assert!(sanitized.victim_summary.is_none());
@@ -1260,7 +1267,7 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
     let dir = tempfile::tempdir().unwrap();
     let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let forged = serde_json::json!({
-        "format": "culprit.notify.v5",
+        "format": "culprit.notify.v6",
         "state": {
             "episodes": [],
             "assessed_until": {},
@@ -1281,7 +1288,7 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
                     "environment": null,
                     "headline": "Forged 'canary-forged-prose'",
                     "summary": "Unredacted summary",
-                    "culprit_query": null,
+                    "statement": null,
                     "victim_summary": null,
                     "developer_action": null,
                     "verification": null,
@@ -1297,13 +1304,56 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
     assert!(loaded.requires_replacement, "engine=null journal event with unwithheld prose must be rejected");
 }
 
+fn statement(kind: Kind, sql: &str) -> CaseStatement {
+    let status = match kind {
+        Kind::Responsible => DerivedAttributionStatus::StatementConfirmed,
+        Kind::Supported => DerivedAttributionStatus::CandidatesOnly,
+        Kind::Possible => DerivedAttributionStatus::Narrowed,
+        Kind::Suffered | Kind::Current | Kind::Previous => DerivedAttributionStatus::Unestablished,
+    };
+    CaseStatement { sql: sql.into(), kind, status }
+}
+
+fn sql(event: &SanitizedAlertEvent) -> &str {
+    event.statement.as_ref().unwrap().sql()
+}
+
+/// Whoever reads an alert at night takes the statement in it for the cause. So it says what the case says about it, and a
+/// batch that claims more than its own status is corrected.
+#[test]
+fn an_alert_calls_a_statement_responsible_only_if_its_case_has_proven_it() {
+    let at = "2026-11-25T12:00:00Z";
+    let label = |statement: Option<CaseStatement>| {
+        let mut incident = sample_incident("1", "active", at, at);
+        incident.statement = statement;
+        let batch = AlertBatchInput { evaluated_at: at.into(), incidents: vec![incident], ..Default::default() };
+        let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
+        let event = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap().remove(0);
+        event.statement.as_ref().map(AlertedStatement::label)
+    };
+    for (kind, shown) in [
+        (Kind::Responsible, "Responsible statement"),
+        (Kind::Supported, "This statement may be responsible, not confirmed"),
+        (Kind::Possible, "One of a few statements that may be responsible"),
+        (Kind::Suffered, "This statement waited or failed"),
+        (Kind::Current, "A session that took part was running this statement"),
+        (Kind::Previous, "A session that took part ran this statement last"),
+    ] {
+        assert_eq!(label(Some(statement(kind, "SELECT 1"))).as_deref(), Some(shown));
+    }
+    let boasts =
+        CaseStatement { status: DerivedAttributionStatus::ActorOnly, ..statement(Kind::Responsible, "SELECT 1") };
+    assert_eq!(label(Some(boasts)).as_deref(), Some("This statement may be responsible, not confirmed"));
+    assert_eq!(label(None), None);
+}
+
 /// Most statements have more than one line, and an alert has one for them.
 #[test]
 fn an_alert_shows_a_statement_of_several_lines_on_one() {
     let at = "2026-11-25T12:00:00Z";
     let shown = |statement: &str| {
         let mut incident = sample_incident("1", "active", at, at);
-        incident.culprit_query = Some(statement.into());
+        incident.statement = Some(self::statement(Kind::Responsible, statement));
         let batch = AlertBatchInput { evaluated_at: at.into(), incidents: vec![incident], ..Default::default() };
         let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
         let event = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap().remove(0);
@@ -1314,7 +1364,7 @@ fn an_alert_shows_a_statement_of_several_lines_on_one() {
             serde_json::to_string(&again.sanitized_in(&culprit_portable_roster::builtin_roster())).unwrap(),
             saved
         );
-        event.culprit_query.clone().unwrap()
+        sql(&event).to_owned()
     };
     assert_eq!(
         shown("UPDATE dbo.Orders\n   SET Status = 'PAID'\n WHERE CustomerId = 99812"),
@@ -1374,7 +1424,8 @@ fn alert_publication_shows_two_names_withholds_other_text_and_rejects_it_on_jour
     incident.victim_summary = PRIVATE.into();
     incident.developer_action = PRIVATE.into();
     incident.verification = PRIVATE.into();
-    incident.culprit_query = Some(format!("SELECT id FROM orders WHERE token = '{PRIVATE}'"));
+    incident.statement =
+        Some(statement(Kind::Responsible, &format!("SELECT id FROM orders WHERE token = '{PRIVATE}'")));
     let mut availability = sample_availability(at);
     availability.context_issues = vec![PRIVATE.into()];
     availability.state = PRIVATE.into();
@@ -1402,7 +1453,7 @@ fn alert_publication_shows_two_names_withholds_other_text_and_rejects_it_on_jour
         assert!(!event.headline.is_empty() && !event.summary.is_empty());
         assert_eq!(event.deep_link.as_deref(), Some("https://archive.example.org"));
     }
-    assert!(events[0].culprit_query.as_deref().unwrap().contains("orders"));
+    assert!(sql(&events[0]).contains("orders"));
     assert!(events[2].headline.contains("Evidence availability degraded"));
 
     let state = stage_routed_batch(batch);
@@ -1415,16 +1466,17 @@ fn alert_publication_shows_two_names_withholds_other_text_and_rejects_it_on_jour
     let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let pending = &stored["state"]["pending_deliveries"];
     assert!(!pending.to_string().contains(PRIVATE));
-    for (field, text) in [
+    let forged: [(&str, serde_json::Value); 6] = [
         ("headline", PRIVATE.into()),
         ("summary", PRIVATE.into()),
         ("developer_action", PRIVATE.into()),
-        ("resource_alias", format!("orders;Pwd={PRIVATE}")),
-        ("culprit_query", format!("SELECT '{PRIVATE}'")),
-        ("deep_link", format!("https://archive.example.org/?resource={PRIVATE}")),
-    ] {
+        ("resource_alias", format!("orders;Pwd={PRIVATE}").into()),
+        ("statement", serde_json::json!({ "from": "comparison", "sql": format!("SELECT '{PRIVATE}'") })),
+        ("deep_link", format!("https://archive.example.org/?resource={PRIVATE}").into()),
+    ];
+    for (field, text) in forged {
         let mut edited = stored.clone();
-        edited["state"]["pending_deliveries"][0]["event"][field] = text.into();
+        edited["state"]["pending_deliveries"][0]["event"][field] = text;
         std::fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
         let loaded = store.load().unwrap();
         assert!(loaded.requires_replacement && loaded.state.pending_deliveries.is_empty(), "{field}");

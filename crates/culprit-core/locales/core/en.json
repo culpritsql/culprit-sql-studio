@@ -70,6 +70,7 @@
   "core.changes.status.unchanged": "About the same",
   "core.changes.switch.captured": "when the plan Culprit captured for it changed",
   "core.changes.switch.captured_what": "when the plan Culprit captured for it changed ({what})",
+  "core.changes.switch.labels": "{from} → {to}",
   "core.changes.time.dated": "{weekday} {month} {day} {time} UTC",
   "core.changes.time.short": "{weekday} {time} UTC",
   "core.changes.times": "{n, plural, =1 {once} =2 {twice} other {{count} times}}",

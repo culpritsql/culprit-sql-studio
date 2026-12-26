@@ -154,7 +154,7 @@ fn foreign_rows_are_refused_during_append_and_record_reopen() {
     replacement.push_str(&original[original.find('\n').unwrap()..]);
     fs::write(&path, replacement.as_bytes()).unwrap();
     files.manifest.files[0].bytes = u32::try_from(replacement.len()).unwrap();
-    files.manifest.files[0].sha256 = Some(digest(replacement.as_bytes()));
+    files.manifest.files[0].sha256 = Some(digest(replacement.as_bytes()).into());
     let error = files.verify_source_records().unwrap_err();
     assert_eq!(error.diagnostic().unwrap().locator(), rule);
 }
@@ -235,7 +235,7 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
         let path = directory.join(&files.manifest.files[0].file);
         match change {
             "bytes" => files.manifest.files[0].bytes += 1,
-            "hash" => files.manifest.files[0].sha256 = Some("0".repeat(64)),
+            "hash" => files.manifest.files[0].sha256 = Some("0".repeat(64).into()),
             "count" => files.manifest.files[0].rows += 1,
             _ => {
                 let text = std::fs::read_to_string(&path).unwrap();
@@ -263,7 +263,7 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
                 // Isolate semantic final-header validation: matching file bytes/hash cannot authorize
                 // a point outside its native clock/member/source, even after its initial staging succeeded.
                 files.manifest.files[0].bytes = bytes.len().try_into().unwrap();
-                files.manifest.files[0].sha256 = Some(digest(&bytes));
+                files.manifest.files[0].sha256 = Some(digest(&bytes).into());
             }
         }
         let manifest = files.finish(3).unwrap();
@@ -466,6 +466,8 @@ fn sealed_query_history(directory: &Path) -> Writer {
             source: "query-store".into(),
             observation: culprit_core::telemetry::SourceObservation::QueryHistory(
                 culprit_protocol::QueryHistoryDescription {
+                    recording: culprit_protocol::IntervalRecording::Throughout,
+                    query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                     acquisition_owner: None,
                     population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                     population_catalog: None,

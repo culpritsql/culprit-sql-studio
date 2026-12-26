@@ -1,67 +1,17 @@
 //! Source scope, native sample admission and publication of diagnostic evidence.
 
 use super::Mssql;
-use crate::engines::{
-    NativeDiagnosticInputs, NativeOperationalPublication, NativeSamples, NativeSourceScope, QualifiedDiagnosticInput,
-};
-use crate::telemetry::DiagnosticSourceKind;
-use culprit_mssql::dataset::IncidentFamily;
-
-impl From<IncidentFamily> for DiagnosticSourceKind {
-    fn from(family: IncidentFamily) -> Self {
-        match family {
-            IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
-            IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
-            IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
-            IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
-        }
-    }
-}
-
-fn resource_scope(
-    family: IncidentFamily,
-    target: &culprit_protocol::CollectionTarget,
-    partition: &culprit_protocol::SourcePartition,
-) -> QualifiedDiagnosticInput {
-    Ok((family.into(), family.qualify(target, partition)?))
-}
+use crate::engines::{NativeDiagnosticInputs, NativeOperationalPublication, NativeSamples, NativeSourceScope};
 
 impl NativeDiagnosticInputs for Mssql {
-    fn snapshot(&self, source: &crate::telemetry::CollectionDescription) -> Option<QualifiedDiagnosticInput> {
-        let dataset = source.observation.snapshot()?.dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?;
-        let family = IncidentFamily::for_dataset(dataset, &source.target.engine())?;
-        Some(resource_scope(family, &source.target, &source.partition))
-    }
-
-    fn query_history_owner(
+    fn query_history_namespace(
         &self,
         name: &str,
         target: &culprit_protocol::CollectionTarget,
         partition: &culprit_protocol::SourcePartition,
-        owner: Option<&culprit_protocol::NativeReadContext>,
+        query_ids: &culprit_protocol::QueryIdGeneration,
     ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
-        culprit_mssql::query_store::identity::qualify_query_history_owner(name, target, partition, owner)
-    }
-
-    fn replay(
-        &self,
-        condition: &crate::telemetry::DiagnosticOriginalCondition,
-        scope: &crate::telemetry::DiagnosticScope,
-    ) -> QualifiedDiagnosticInput {
-        use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-        use culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource;
-
-        let crate::telemetry::DiagnosticOriginalCondition::Mssql(native) = condition else {
-            return Err(UnsupportedSource);
-        };
-        let target = &scope.target;
-        let partition = &scope.partition;
-        if matches!(native, MssqlOriginalCondition::QueryHistory { .. }) {
-            culprit_mssql::query_store::identity::qualify_query_history_namespace(&scope.source, target, partition)?;
-            return Ok((DiagnosticSourceKind::QueryHistory, culprit_model::MeasurementScope::Database));
-        }
-        let family = native.resource_family().ok_or(UnsupportedSource)?;
-        resource_scope(family, target, partition)
+        culprit_mssql::query_store::identity::qualify_query_history_namespace(name, target, partition, query_ids)
     }
 
     fn database_failure_events(
@@ -75,43 +25,6 @@ impl NativeDiagnosticInputs for Mssql {
 }
 
 impl NativeSourceScope for Mssql {
-    fn requires_operational_scope(&self, target: &culprit_protocol::CollectionTarget) -> bool {
-        culprit_mssql::resources::pool::is_mssql_pool_shared_target(target)
-    }
-
-    fn local_resource_accepts_partition(
-        &self,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-    ) -> bool {
-        crate::telemetry::mssql_local_resource_accepts_partition(snapshot, target, partition)
-    }
-
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, source: &str) -> bool {
-        match target {
-            culprit_protocol::CollectionTarget::Shared(_) => true,
-            culprit_protocol::CollectionTarget::Database(database) => {
-                culprit_mssql::native_failures::extended_events::owns_database_events(database, source)
-            }
-            culprit_protocol::CollectionTarget::ConfiguredConnection(_) => false,
-        }
-    }
-
-    fn claims_scoped_sample_history_source(&self, source: &str) -> bool {
-        source == culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
-            || source == crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
-    }
-
-    fn permits_unidentified_failure_member(
-        &self,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-        source: &str,
-    ) -> bool {
-        culprit_mssql::native_failures::extended_events::permits_unidentified_member(target, partition, source)
-    }
-
     fn focused_references_complete(
         &self,
         source: &crate::telemetry::CollectionDescription,
@@ -145,20 +58,6 @@ impl NativeSamples for Mssql {
         observed: &culprit_protocol::ObservedSample<'_>,
     ) -> bool {
         culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(sample, observed).is_some()
-    }
-
-    fn unscoped_verdict(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        row: &crate::Observation,
-    ) -> culprit_model::Result<Option<bool>> {
-        Ok(match &row.body {
-            crate::ObservationBody::CounterSet(sample) => {
-                Some(source.accepts_unscoped_counter_set(sample, &row.observed_sample())?)
-            }
-            crate::ObservationBody::OperationalSpace(point) => Some(point.fits_source(source)),
-            _ => None,
-        })
     }
 
     fn wait_counter_fits_source(

@@ -1,6 +1,5 @@
 //! PostgreSQL and TimescaleDB telemetry observations, error intervals, and transaction metadata.
 
-mod postgres_error_interval;
 #[cfg(test)]
 #[path = "retention/tests.rs"]
 mod retention_tests;

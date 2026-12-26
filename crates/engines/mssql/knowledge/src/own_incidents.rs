@@ -1,0 +1,125 @@
+//! The incidents that SQL Server's own captures hold: a database that a replica no longer moves, and a failed run of an
+//! Agent job.
+
+use crate::{
+    agent_jobs::{AgentObservation, incidents::AgentOriginal},
+    diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily as Family},
+    facts::MssqlFact,
+    own_scans::{ScanRow, ScanSource},
+    read_sources::resources::SCHEDULERS,
+    request_work::compiler::focus::CompilerEvidence,
+    resources::schedulers::waiting_for_a_worker,
+};
+use culprit_check_kit::{
+    incident_limit::Extent,
+    own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
+};
+use culprit_model::i18n::Message;
+use culprit_protocol::{
+    DatasetFields,
+    activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
+    own_rows::{RowSource, RowView, SharedBody, StoredRow},
+    scheduler::SchedulerOriginal,
+};
+use serde::Serialize;
+use std::convert::Infallible;
+
+type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
+
+fn agent_jobs<'a, Request, Read, Row, Source: RowSource<Row>>(
+    read: &IncidentRead<'a, MssqlFact<Request, Read, Row>, Source>,
+) -> Option<AgentOriginal<'a>> {
+    let Recorded::Scope(MssqlFact::MssqlAgentJobsScope { metadata }) = read.recorded else { return None };
+    metadata.original(SchedulerOriginal::of(read.source, read.source.operational_header()?)?)
+}
+
+impl<Session, Lock, Source, Row> OwnIncidents<Source, Row> for Fact<Session, Lock, Source, Row>
+where
+    Session: RequestSession,
+    Lock: ActivityLock,
+    RequestPoint<Session, Lock>: Serialize,
+    Source: RowSource<Row> + ScanSource<Row> + ActivityFocusSource,
+    Row: ScanRow<Self> + AgentObservation + CompilerEvidence<Request = RequestPoint<Session, Lock>> + StoredRow,
+{
+    type Incident = MssqlDiagnosticIncident;
+
+    fn families(read: &IncidentRead<'_, Self, Source>) -> &'static [Family] {
+        match (&read.recorded, &read.dataset) {
+            (Recorded::Nothing, DatasetFields::Replication) => &[Family::AvailabilityGroups],
+            (Recorded::Scope(_), _) if agent_jobs(read).is_some() => &[Family::AgentJobs],
+            _ => &[],
+        }
+    }
+
+    fn incident(
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<MssqlDiagnosticIncident> {
+        match (family, row) {
+            (Family::AvailabilityGroups, IncidentRow::Replica { source, sample: ReplicaSample::Own(own) }) => {
+                MssqlDiagnosticIncident::from_movement(own.replication_sample()?, source)
+            }
+            (Family::AgentJobs, IncidentRow::Operational(row)) => {
+                agent_jobs(read)?.failed_run(row.row).map(MssqlDiagnosticIncident::from_run)
+            }
+            (Family::AvailabilityGroups | Family::AgentJobs, _) => None,
+        }
+    }
+
+    fn incidents_of_all(
+        _: Family,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &[Option<RowView<'_, Self, Row>>],
+    ) -> Option<Vec<(usize, MssqlDiagnosticIncident)>> {
+        None
+    }
+
+    fn still_says(
+        _: &MssqlDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<bool> {
+        None
+    }
+
+    fn is_over(family: Family, _: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {
+        match (family, row) {
+            (Family::AvailabilityGroups, IncidentRow::Replica { source, sample: ReplicaSample::Own(own) }) => {
+                own.replication_sample().is_some_and(|sample| sample.is_running_availability_movement(source))
+            }
+            // A failed run stays failed, whatever the next one does.
+            (Family::AvailabilityGroups | Family::AgentJobs, _) => false,
+        }
+    }
+
+    fn verdict(
+        _: &MssqlDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Infallible> {
+        None
+    }
+
+    fn detail(
+        _: &MssqlDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Message> {
+        None
+    }
+
+    /// How many tasks wait for a worker, and for how long if the server measures that. A database shows its queue, an
+    /// instance the queue of each scheduler. A count under another name is no such queue.
+    fn extent(_: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
+        let source = StoredRow::sample(row.row).source.as_str();
+        let is_valid = || StoredRow::is_valid(row.row);
+        match (row.own, StoredRow::shared_body(row.row)) {
+            (Some(MssqlFact::Queue(queue)), _) if is_valid() => queue.waiting_for_a_worker(source),
+            (None, Some(SharedBody::Counters(sample))) if source == SCHEDULERS.id && is_valid() => {
+                waiting_for_a_worker(sample)
+            }
+            _ => None,
+        }
+    }
+}

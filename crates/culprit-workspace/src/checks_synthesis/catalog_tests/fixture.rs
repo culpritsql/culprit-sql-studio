@@ -63,7 +63,7 @@ pub(super) fn set_native_clock(source: &mut CollectionDescription, at: &str) {
     header.observed_from = at.into();
     header.observed_until = (culprit_model::parse_utc_instant(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
 }
-fn source(
+pub(super) fn source(
     primary: &NativeProjection<'_>,
     dataset: SnapshotDataset,
     name: &str,
@@ -129,6 +129,15 @@ pub(super) async fn index(
     other_literal: bool,
     unavailable: bool,
 ) -> EvidenceCapture {
+    let (source, rows) = index_rows(primary, at, other_literal, unavailable);
+    capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
+}
+pub(super) fn index_rows(
+    primary: &NativeProjection<'_>,
+    at: &str,
+    other_literal: bool,
+    unavailable: bool,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut rows) = crate::capture_fixtures::index_configuration::index_configuration_evidence(
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Mixed,
     );
@@ -165,7 +174,7 @@ pub(super) async fn index(
     assert!(row.is_valid());
     let source =
         source(primary, SnapshotDataset::Indexes, culprit_model::coverage::sources::INDEXES, at, rows.len(), false);
-    capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
+    (source, rows)
 }
 pub(super) fn column_rows(primary: &NativeProjection<'_>, at: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let table = native_table();
@@ -252,7 +261,7 @@ pub(super) fn settings_rows(
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: culprit_core::source_id::SCOPED_SETTINGS.into(),
+        source: culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,
@@ -269,7 +278,14 @@ pub(super) fn settings_rows(
         default_source: SettingDefaultSource::Unknown,
     })];
     (
-        source(primary, SnapshotDataset::Settings, culprit_core::source_id::SCOPED_SETTINGS, at, rows.len(), partial),
+        source(
+            primary,
+            SnapshotDataset::Settings,
+            culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id,
+            at,
+            rows.len(),
+            partial,
+        ),
         rows,
     )
 }

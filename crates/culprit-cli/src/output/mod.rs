@@ -8,6 +8,7 @@ mod section_tests;
 #[cfg(test)]
 mod tests;
 mod views;
+pub(crate) use views::session_work;
 
 use std::hash::{BuildHasher, RandomState};
 use std::io::{IsTerminal, Write};
@@ -20,7 +21,10 @@ use culprit_model::check_evidence::unlisted_findings;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     AuthKind, Engine, Environment, ResolvedServer, ServerInfo, Severity,
-    error::{Error, ErrorDiagnostic, FailureClass, HttpFailure, PressureReading, StorageCode},
+    error::{
+        Error, ErrorDiagnostic, FailureClass, HttpFailure, PressureReading, ReadStep, StepTime, StoppedRead,
+        StorageCode, TimeLimit,
+    },
     finding::{CheckInfo, LockedCheck},
     format, t,
 };
@@ -74,6 +78,56 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
             .map(|code| t!("cli.error.database_code", code = code.to_string())),
         retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
         diagnostic.and_then(|diagnostic| diagnostic.pressure.as_ref()).map(pressure_line),
+        diagnostic.and_then(|diagnostic| diagnostic.refusal.as_ref()).map(|refusal| refusal.message().render()),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(diagnostic.and_then(|diagnostic| diagnostic.stopped_read.as_ref()).into_iter().flat_map(stopped_lines))
+}
+
+/// Where a read was when it ended early, and what took the time.
+fn stopped_lines(read: &StoppedRead) -> impl Iterator<Item = String> + use<> {
+    let step = |step| match step {
+        ReadStep::Connect => "connect",
+        ReadStep::Describe => "describe",
+        ReadStep::Page => "page",
+        ReadStep::Recheck => "recheck",
+    };
+    let part = |time: &StepTime| {
+        t!("cli.error.stopped.part", step = step(time.step), elapsed = format::duration(time.elapsed_ms))
+    };
+    let parts = read.steps.iter().map(part).collect::<Vec<_>>().join(" · ");
+    let page = read.page.map(|page| page.to_string()).unwrap_or_default();
+    let stopped_in = |known| match (known, &read.stream) {
+        (ReadStep::Page, Some(stream)) => {
+            t!("cli.error.stopped.step", step = "stream", page = page, stream = stream.as_str())
+        }
+        _ => t!("cli.error.stopped.step", step = step(known), page = page, stream = ""),
+    };
+    let limit = |limit| match limit {
+        TimeLimit::Statement => "statement",
+        TimeLimit::Capture => "capture",
+    };
+    let confirmed = if read.stop_confirmed { "yes" } else { "no" };
+    [
+        read.step.map(stopped_in),
+        read.interval
+            .as_ref()
+            .map(|asked| t!("cli.error.stopped.interval", from = asked.from.as_str(), until = asked.until.as_str())),
+        read.limit.map(|known| t!("cli.error.stopped.limit", limit = limit(known))),
+        read.refused.as_ref().map(|answer| answer.message().render()),
+        read.statement.as_ref().map(|statement| {
+            let (id, elapsed) = (statement.template_id.as_str(), format::duration(statement.elapsed_ms));
+            match statement.first_row_ms.map(format::duration) {
+                Some(first) => {
+                    t!("cli.error.stopped.first_row", statement = id, elapsed = elapsed, first_row = first)
+                }
+                None => t!("cli.error.stopped.no_row", statement = id, elapsed = elapsed),
+            }
+        }),
+        (!parts.is_empty()).then(|| t!("cli.error.stopped.parts", parts = parts)),
+        // A refused answer is the end of its statement, so only a doubt about it needs a line.
+        (read.refused.is_none() || !read.stop_confirmed).then(|| t!("cli.error.stopped.end", confirmed = confirmed)),
     ]
     .into_iter()
     .flatten()
@@ -417,15 +471,7 @@ impl Out {
         }
         for &(c, owner) in list {
             let env = environment_word(c.environment);
-            let last = c
-                .last_report
-                .as_ref()
-                .map(|r| {
-                    let when = age(&r.taken_at).unwrap_or_else(|| r.taken_at.clone());
-                    let n = r.opportunities;
-                    t!("cli.connections.scanned", n = n, count = n.to_string(), when = when)
-                })
-                .unwrap_or_else(|| t!("cli.connections.never_scanned"));
+            let last = last_scan(c);
             self.line(format_args!(
                 "{}  {:<11}  {}  {}",
                 self.paint(BOLD, &format!("{:<20}", c.name)),
@@ -1090,6 +1136,19 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
         out.push_str(&section.markdown());
     }
     out
+}
+
+/// When a connection was last scanned and what that found. "Never" only when nothing says otherwise.
+pub(crate) fn last_scan(connection: &ConnectionInfo) -> String {
+    match (&connection.last_report, &connection.last_report_error) {
+        (Some(report), _) => {
+            let when = age(&report.taken_at).unwrap_or_else(|| report.taken_at.clone());
+            let n = report.opportunities;
+            t!("cli.connections.scanned", n = n, count = n.to_string(), when = when)
+        }
+        (None, Some(why)) => why.clone(),
+        (None, None) => t!("cli.connections.never_scanned"),
+    }
 }
 
 /// Use the admitted owner's branding for the recorded server product when it distinguishes one.

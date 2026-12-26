@@ -56,6 +56,9 @@ impl OwnedRead for Stream {
     fn read_metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         self.native.read_metrics()
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.native.stopped_read()
+    }
     async fn close(&mut self) -> SourceShutdown {
         self.native.close().await
     }
@@ -160,7 +163,9 @@ async fn reader(
         active: active.clone(),
         allows_context: move |context: &NativeReadContext| scope.matches_context(context),
     }));
-    let connector = Arc::new(original.with_profile(crate::native_profile::NativeProfile::new(profile.clone(), None)));
+    let approved = culprit_mysql_knowledge::reads::capture::profile::measured::EVERY;
+    let admitted = crate::native_profile::NativeProfile::new(profile.clone(), None).approved_for(approved);
+    let connector = Arc::new(original.with_profile(admitted));
     (
         MysqlSnapshotReader {
             io: Stream {
@@ -180,6 +185,7 @@ async fn reader(
             },
             connector,
             read: PagedRead::new(MysqlSnapshotKind::Settings, budget),
+            last: Default::default(),
         },
         active,
     )
@@ -347,7 +353,7 @@ async fn unsupported_versions_missing_native_member_and_denied_metadata_never_op
         match case {
             "old-mysql" => {
                 reader.io.native.replies[0] = Ok(vec![
-                    context(FROM, false, false, true).unwrap().remove(0).with_fields(&[("version", "8.0.42".into())]),
+                    context(FROM, false, false, true).unwrap().remove(0).with_fields(&[("version", "5.7.44".into())]),
                 ])
             }
             "old-maria" => {

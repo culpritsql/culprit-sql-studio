@@ -87,11 +87,15 @@ impl<'a, Focus: ReadFocus<Answer>, Answer> ReadProgress<'a, Focus, Answer> {
 
     pub fn owes_primary_analysis(&self) -> bool {
         let history = self.episode.history();
-        matches!(self.question, EpisodeQuestion::Primary)
-            && history.analysis.needs_work()
-            && !(history.lifecycle == DiagnosticLifecycle::Resolved
-                && history.analysis == DiagnosticAnalysisStatus::Partial
-                && history.report.is_some())
+        matches!(self.question, EpisodeQuestion::Primary) && history.analysis.needs_work() && !self.ended_with_a_part()
+    }
+
+    /// What it found out so far is all that anybody will know.
+    fn ended_with_a_part(&self) -> bool {
+        let history = self.episode.history();
+        history.lifecycle.has_ended()
+            && history.analysis == DiagnosticAnalysisStatus::Partial
+            && history.brought_something()
     }
 
     pub fn has_owed_question(&self) -> bool {
@@ -102,7 +106,7 @@ impl<'a, Focus: ReadFocus<Answer>, Answer> ReadProgress<'a, Focus, Answer> {
             return self.episode.history().analysis.needs_work()
                 && match self.question {
                     EpisodeQuestion::Followup(question) => question.can_start_during(self.lifecycle()),
-                    EpisodeQuestion::Observation => true,
+                    EpisodeQuestion::Observation => !self.ended_with_a_part(),
                     EpisodeQuestion::Primary | EpisodeQuestion::Unsupported => false,
                 };
         }
@@ -123,6 +127,9 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> ReadProgress<'_, Focus, Answer
             })
         {
             return false;
+        }
+        if self.ends_every_question(next) {
+            return true;
         }
         // A primary-only update cannot consume or advance a child. A catalog refresh can defer both.
         if matches!(self.question, EpisodeQuestion::Primary) && (current == proposed || self.is_admission_refresh(next))
@@ -147,6 +154,16 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> ReadProgress<'_, Focus, Answer
         } else {
             before.report == after.report
         }
+    }
+
+    /// Nobody will ask any more. That is the only change that ends the general question together with the follow-ups.
+    fn ends_every_question(&self, next: &Self) -> bool {
+        let (before, after) = (self.episode.history(), next.episode.history());
+        let is_open = before.analysis.needs_work() && before.analysis != DiagnosticAnalysisStatus::Collecting;
+        let keeps_its_answer = before.analysis == after.analysis && before.issue == after.issue;
+        before.report == after.report
+            && (keeps_its_answer || is_open && after.analysis == DiagnosticAnalysisStatus::Unresolved)
+            && before.source_reads.only_stops_unasked(&after.source_reads)
     }
 
     fn is_admission_refresh(&self, next: &Self) -> bool {

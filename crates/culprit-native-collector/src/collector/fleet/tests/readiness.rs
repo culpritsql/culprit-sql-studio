@@ -33,7 +33,7 @@ async fn never_stops_before_its_end(
     };
     let report = |event: &FleetCollectionEvent| {
         after_read();
-        health.collection(event)
+        health.collection(event).map(drop)
     };
     let watch = async {
         for look in 1..=720 {

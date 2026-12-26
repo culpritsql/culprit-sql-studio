@@ -2,7 +2,7 @@
 
 use super::Mssql;
 use crate::engines::{NativeIncidentReports, NativeOperationalReports, NativeRequests};
-use crate::retained_synthesis::{checks_synthesis::explanations, collected_evidence};
+use crate::retained_synthesis::checks_synthesis::explanations;
 use culprit_model::{error_detail::DeliveryProblem, locate_error};
 
 impl NativeRequests for Mssql {
@@ -13,10 +13,8 @@ impl NativeRequests for Mssql {
     fn observe_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
         use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal as Signal};
         let point = observation.point();
-        observation.record(
-            Signal::request(point).map(DiagnosticSignal::Mssql),
-            Signal::pages(point).map(DiagnosticSignal::Mssql),
-        );
+        observation
+            .record(Signal::request(point).map(DiagnosticSignal::own), Signal::pages(point).map(DiagnosticSignal::own));
     }
 
     fn reports_sql_agent_step(&self) -> bool {
@@ -29,32 +27,6 @@ impl NativeRequests for Mssql {
 }
 
 impl NativeOperationalReports for Mssql {
-    fn supports_dataset(&self, dataset: crate::telemetry::NativeDataset) -> bool {
-        collected_evidence::mssql::operational_projection(dataset).is_some()
-    }
-
-    fn populate_dataset(
-        &self,
-        dataset: crate::telemetry::NativeDataset,
-        original: &crate::evidence::NativeProjection<'_>,
-        snapshot: &mut crate::SnapshotDraft,
-        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
-    ) -> culprit_model::Result<()> {
-        let project = collected_evidence::mssql::operational_projection(dataset)
-            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        project(original, snapshot, measured)
-    }
-
-    fn populate_snapshot(
-        &self,
-        original: &crate::evidence::NativeProjection<'_>,
-        header: &crate::telemetry::StateSnapshotDescription,
-        snapshot: &mut crate::SnapshotDraft,
-        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
-    ) -> culprit_model::Result<()> {
-        collected_evidence::mssql::apply_operational_population(snapshot, original, header, measured)
-    }
-
     fn explain_local_report(
         &self,
         kind: crate::LocalCaptureAnalysisKind,

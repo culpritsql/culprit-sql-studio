@@ -1,7 +1,8 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
-use super::ActivitySession;
+use super::{ActivitySession, CountedWaiters, RunKey, RunningRequest};
 use culprit_model::{
-    ActivityKey, ClientName, Counter,
+    ActivityKey, ClientName, Counter, NativeIdentity,
+    derived_diagnosis::DerivedUnseen,
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,42 @@ pub trait NativeSessionDetails: Sized {
     fn key_has_established_generation(_key: &ActivityKey) -> bool {
         false
     }
+    /// The transaction that this session has open, as the server names it. `None` if the read has no name of it.
+    fn open_transaction(&self) -> Option<&str>;
+    /// When the last request of the session began and ended, as the server says it. A session that runs nothing did
+    /// nothing else since if both are still the same.
+    fn last_request(&self) -> Option<(&str, &str)> {
+        None
+    }
+    /// How many statements wait for this session. `None` if the server didn't count them.
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        None
+    }
+    /// Why this read has no session for a transaction that the request waits for. `None` if the server didn't say.
+    fn unseen_owner(&self, _transaction: &str) -> Option<&DerivedUnseen> {
+        None
+    }
+    /// What the server's query history calls the current statement, if the server said so while it ran.
+    fn history_name(&self) -> Option<NativeIdentity>;
+    /// Whether the server can still say what a statement was after the request that ran it is over.
+    fn remembers_ended_work(&self) -> bool;
+    /// What the server calls the plan that the session's request runs. None if it doesn't say.
+    fn plan_id(&self) -> Option<&str>;
+    /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
+    /// names only a part of what the request runs.
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
+    /// The memory that the server has set aside for the current statement, if it says so.
+    fn reserved_memory(&self) -> Option<Counter>;
+    /// What the open transaction has written to the log so far, if the server says it.
+    fn transaction_log(&self) -> Option<TransactionLog>;
+}
+
+/// What one transaction has written to the log of its database.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransactionLog {
+    pub bytes: Counter,
+    /// The server opened the transaction for the statement that the session runs now, so nothing else has written in it.
+    pub of_current_statement: bool,
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -108,5 +145,41 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn key_has_session_generation_authority(key: &ActivityKey) -> bool {
         key.is_valid() && Native::key_has_established_generation(key)
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        self.native.as_deref().and_then(Native::open_transaction)
+    }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        self.native.as_deref().and_then(Native::last_request)
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.native.as_deref().and_then(Native::counted_waiters)
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        self.native.as_deref().and_then(|native| native.unseen_owner(transaction))
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        self.native.as_deref().and_then(Native::history_name)
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        self.native.as_deref().is_some_and(Native::remembers_ended_work)
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        self.native.as_deref().map(|native| native.run_keys(request)).unwrap_or_default()
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.native.as_deref().and_then(Native::reserved_memory)
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        self.native.as_deref().and_then(Native::transaction_log)
     }
 }

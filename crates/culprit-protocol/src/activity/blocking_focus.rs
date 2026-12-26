@@ -2,10 +2,13 @@
 //! An incomplete replay never makes a missing owner or a changed statement current.
 
 use super::{
-    ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, BlockingClosureDescription,
-    BlockingClosureStatus, RequestPoint, RequestSession, all_observed,
+    ActivityFocusSource, ActivityIndex, ActivityKey, ActivityLock, ActivityRequestFocus, AskedChain,
+    BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainAnswers, ChainRead, HeldLock, LockTaker,
+    MissingPart, RequestPoint, RequestSession, WorkName, all_observed,
 };
-use crate::{ActivitySnapshotDescription, NativeReadContext, request_work::FocusedRequestOutcome};
+use crate::{
+    ActivitySnapshotDescription, DiagnosticCaptureRef, NativeReadContext, request_work::FocusedRequestOutcome,
+};
 use culprit_model::{
     ActivityScopeBasis, ObservationBounds,
     error::ErrorCode,
@@ -20,6 +23,10 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model)]
 pub struct ActivityBlockingFocusResult<Row> {
     pub focus: ActivityRequestFocus<Row>,
+    /// What the server said about the others of the chain. Who waited for whom doesn't depend on it.
+    #[serde(default, skip_serializing_if = "ChainAnswers::is_empty")]
+    #[ts(as = "Option<ChainAnswers>", optional)]
+    pub chain: ChainAnswers,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
     /// Final request guard, separate from the earlier native point and from incident recovery.
@@ -34,12 +41,19 @@ pub struct NativeBlockingRead<Row, Detail = ()> {
     pub outcome: FocusedRequestOutcome,
     pub request_end: BlockingRequestState,
     pub closure: BlockingClosureDescription,
+    pub answers: Vec<ChainAnswer>,
+    pub missing: Vec<MissingPart>,
     pub detail: Detail,
 }
 
 impl<Row, Detail> NativeBlockingRead<Row, Detail> {
-    pub fn receipt<Actor>(&self, focus: ActivityRequestFocus<Actor>) -> ActivityBlockingFocusResult<Actor> {
+    pub fn receipt<N: RequestSession, L: ActivityLock>(
+        &self,
+        focus: ActivityRequestFocus<RequestPoint<N, L>>,
+        chain: &AskedChain,
+    ) -> ActivityBlockingFocusResult<RequestPoint<N, L>> {
         ActivityBlockingFocusResult {
+            chain: focus.take_answers(chain, self.answers.clone(), self.missing.clone()),
             focus,
             binding: self.outcome.binding,
             membership: self.outcome.membership,
@@ -60,6 +74,16 @@ impl<Row> ActivityBlockingFocusResult<Row> {
         self.observed_locally(context) && snapshot.coverage.error_code != Some(ErrorCode::PermissionDenied)
     }
 
+    pub fn read<'f>(
+        &'f self,
+        rows: Vec<&'f Row>,
+        read_at: &'f str,
+        capture: &'f DiagnosticCaptureRef,
+    ) -> ChainRead<'f, Row> {
+        let saw_the_chain = self.membership == FocusedRequestMembership::Observed;
+        ChainRead { said: &self.chain, focus: &self.focus, saw_the_chain, rows, read_at, capture }
+    }
+
     /// The bounded traversal finished and the request still named the original statement when rechecked.
     pub fn settled(&self) -> bool {
         self.request_end == BlockingRequestState::SameStatement
@@ -69,7 +93,8 @@ impl<Row> ActivityBlockingFocusResult<Row> {
 
 impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>> {
     pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
-        self.focus.is_blocking_focus()
+        self.focus.has_others_to_ask_about()
+            && self.chain.is_valid()
             && snapshot.is_valid()
             && !snapshot.coverage.complete_scope
             && self.closure.is_valid()
@@ -108,7 +133,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoin
         row.is_valid()
             && self.membership == FocusedRequestMembership::Observed
             && if row.key == self.focus.original.key {
-                row.statement_identity == self.focus.statement_identity
+                self.focus.original.work().goes_on_as(row.work())
                     && self.focus.target.database().is_some_and(|database| {
                         matches!(row.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
                             && row.database.as_deref() == Some(database.database.as_str())
@@ -162,14 +187,33 @@ enum PublicBlocking<'a> {
         membership: FocusedRequestMembership,
         request_end: BlockingRequestState,
         closure: &'a BlockingClosureDescription,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        locks: Vec<PublicLock<'a>>,
     },
+}
+
+/// What the server said about the lock of a session that was in the way. A confirmed statement rests on it, so whoever has
+/// the incident can look it up. The texts stand in the incident.
+#[derive(Serialize)]
+struct PublicLock<'a> {
+    key: &'a ActivityKey,
+    ran: &'a Option<WorkName>,
+    lock: &'a LockTaker,
+    held: &'a Option<HeldLock>,
+}
+
+impl<'a> PublicLock<'a> {
+    fn of(answer: &'a ChainAnswer) -> Option<Self> {
+        let ChainAnswer { key, ran, lock, held, .. } = answer;
+        lock.as_ref().map(|lock| Self { key, ran, lock, held })
+    }
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>>
 where
     RequestPoint<N, L>: Serialize,
 {
-    /// A focused observation exposes its own closure and binding. The parent stays behind its opaque key.
+    /// A focused observation exposes its own closure and binding, and what it was told about locks. The parent stays behind its opaque key.
     pub fn published_context<'a>(
         &'a self,
         snapshot: &'a ActivitySnapshotDescription,
@@ -181,6 +225,7 @@ where
             membership: self.membership,
             request_end: self.request_end,
             closure: &self.closure,
+            locks: self.chain.answers.iter().filter_map(PublicLock::of).collect(),
         })
     }
 }

@@ -233,7 +233,7 @@ impl Fixture {
         assert_eq!(integer(row, "has_permission")?, 0);
         let denied_error = integer(row, "denied_error_number")?;
         assert!(
-            matches!(denied_error, 229 | 297 | 300),
+            culprit_mssql_knowledge::activity::reads::visibility::is_missing_right(denied_error),
             "native permission denial must be genuine, not arbitrary procedure failure"
         );
         // The current rows fit int, while committed pending-log changes retain a bigint outside its

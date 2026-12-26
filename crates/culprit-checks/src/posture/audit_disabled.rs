@@ -8,6 +8,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     ..CheckDecl::new(
         SharedCheck::AuditDisabled,
         Category::Posture,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Posture(PostureMeasure::Auditing)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.audit_disabled.info.title"),

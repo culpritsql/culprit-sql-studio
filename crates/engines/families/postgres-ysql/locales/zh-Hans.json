@@ -5,6 +5,7 @@
       "core.engines.pg_stat_statements.missing_costs_note": "46ec136172c8f0d079e892441ab1bc1b83b2b7dacfec59ab25ad4324bbb7c21a",
       "core.engines.postgres.session_reset": "8ef9515ad47c22d4e0ba2b201e203f2727d21104ed859e7044fc17aa0ec7cb67",
       "core.model.capability.pg_stat_statements": "983c807eb973a66d0dc27886530381868dcbc4202511d144e6d7fe1b258b27c2",
+      "provider.postgres.sessions.left_out": "2def682d49e2f932a74ba9080df51e160cfb902425b863f4464fda88041cf7a7",
       "queries.bulk_insert.postgres": "56e836ccbcec4ac532363072b4b0a2dd0a645a83253c9760e9bed8b5b6b89678",
       "queries.many_keys.postgres": "f2018ceb8d53730269dfba7fee26191187b3326c86b58c01c58a72768c16674b"
     }
@@ -13,6 +14,7 @@
   "core.engines.pg_stat_statements.missing_costs_note": "{engine} 不按单条语句记录错误次数或锁等待时间；“实时”视图可在阻塞发生时实时展示。",
   "core.engines.postgres.session_reset": "该命令用于重置会话状态，通常由驱动程序或连接池发送；语句统计信息无法区分具体调用方或池化模式。请检查应用程序的连接生命周期以及驱动或连接池配置，并结合此处显示的实测绝对开销评估任何调整。请保留用于防止会话状态在不同用户间泄漏的重置操作。Npgsql 会在关闭连接时安排重置并在复用时发送；PgBouncer 在会话池模式下通常于释放连接时重置，而在事务池模式下通常不执行重置。仅在确认所有调用方都能安全处理保留的会话状态后，再考虑调整重置行为。",
   "core.model.capability.pg_stat_statements": "pg_stat_statements",
+  "provider.postgres.sessions.left_out": "显示此数据库 {all} 个会话中的 {shown} 个。先列出正在等待锁的会话，然后是留有未结束事务的会话，再然后是正在执行语句的会话。",
   "queries.bulk_insert.postgres": "多行 VALUES、展开为行的数组（unnest）或 COPY",
   "queries.many_keys.postgres": "针对键数组（`= ANY($1)`）的 {verb}，或关联 VALUES 列表执行"
 }

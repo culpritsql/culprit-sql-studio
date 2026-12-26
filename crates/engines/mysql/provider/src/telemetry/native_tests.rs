@@ -9,13 +9,23 @@ use culprit_model::{
     workload::{RuntimeDuration, RuntimeQuantile},
 };
 use culprit_mysql_knowledge::{
-    ID, activity::MysqlActivityPoint, catalog::Kind, frozen_capture::FrozenCapture, read_request::CaptureSelection,
+    ID,
+    activity::MysqlActivityPoint,
+    blocking_capture::BlockingCapture,
+    catalog::Kind,
+    frozen_capture::FrozenCapture,
+    read_request::{BlockingRequest, CaptureSelection},
+    reads::capture::blocking::bounded_budget,
     resource_discovery::InstanceRead,
 };
 use culprit_protocol::{
     CollectionReadFields,
-    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation},
+    activity::{
+        ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivityWaitOwner, BlockingClosureStatus,
+        PreviousRequest,
+    },
     connection::ConnectionSpec,
+    request_work::RequestOrigin,
 };
 use culprit_read::FrozenStream;
 
@@ -363,7 +373,8 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
         assert!(records.iter().all(|row| row.complete_scope));
         assert!(!rows_required || !records.is_empty());
         for record in records {
-            if let MysqlSnapshotRow::StatementCounters(sample) = record.record {
+            let MysqlSnapshotRow::StatementCounters(block) = record.record else { continue };
+            for sample in block.samples {
                 assert!(sample.totals.iter().all(|metric| matches!(metric.total, MeasurementValue::Integer(_))));
                 assert!(
                     sample.totals.iter().any(|metric| metric.key == RuntimeMetricKey::Duration
@@ -381,6 +392,45 @@ async fn activity(provider: &crate::MysqlProvider) -> (Box<ActivityFrame<MysqlAc
     (frame, reader.read_metrics().unwrap())
 }
 
+/// The question that an incident asks about a request of the poll.
+async fn follow_up(
+    provider: &crate::MysqlProvider,
+    frame: &ActivityFrame<MysqlActivityPoint>,
+    asked: &MysqlActivityPoint,
+) -> Box<BlockingCapture> {
+    let origin = RequestOrigin {
+        target: &frame.context.target,
+        partition: &frame.context.partition,
+        database_writable: frame.context.database_writable,
+        observed_at: &frame.snapshot.at,
+        actor: &asked.key,
+        statement_identity: asked.statement_identity.as_ref(),
+        code: None,
+    };
+    let request = BlockingRequest::from_origin(culprit_mysql_knowledge::activity::SOURCE, origin, None).unwrap();
+    let selection = CaptureSelection::Blocking(Box::new(request));
+    let mut reader = frozen_reader(provider, selection, &bounded_budget(&CollectionBudget::default()));
+    let FrozenCapture::Blocking(answer) = read_frozen(&mut reader).await else { panic!("native blocking capture") };
+    answer
+}
+
+/// The follow-up has everybody's text, and of the idle one that holds the row also when its last statement ran.
+fn assert_names_the_idle_owner(answer: &BlockingCapture, waiter: &MysqlActivityPoint, owner: &str) {
+    assert_eq!((answer.closure.status, answer.missing.as_slice()), (BlockingClosureStatus::Observed, [].as_slice()));
+    let of = |id: &str| answer.frame.rows.iter().find(|row| row.key.session.id == id).expect("both sessions");
+    let text = |text: &DefinitionPayload| match text {
+        DefinitionPayload::Available { text, .. } => text.to_uppercase(),
+        DefinitionPayload::Unavailable { reason } => panic!("{reason:?}"),
+    };
+    let waiting = of(&waiter.key.session.id);
+    assert!(text(&waiting.statement).starts_with("CALL CULPRIT_OUTER"), "{:?}", waiting.statement);
+    let owner = of(owner);
+    let Some(PreviousRequest::Statement { text: last }) = &owner.previous else { panic!("its last statement") };
+    assert!(text(last).starts_with("UPDATE SMOKE_ROWS SET VALUE"), "{last:?}");
+    let (began, took) = (owner.last_request_age_ms.unwrap(), owner.session_context.last_statement_ms.unwrap());
+    assert!((1_000..60_000).contains(&began.get()) && took.get() <= began.get(), "{began:?} {took:?}");
+}
+
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_second_boundaries() {
@@ -393,7 +443,7 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
     for metric in metrics.templates {
         if let DefinitionPayload::Available { text, .. } = metric.statement {
             let text = text.to_lowercase();
-            assert!(!text.contains("data_lock_waits") && !text.contains("innodb_trx") && !text.contains("sql_text"));
+            assert!(!text.contains("data_lock") && !text.contains("innodb_lock") && !text.contains("sql_text"));
         }
     }
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
@@ -401,9 +451,166 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
     assert_eq!(first.snapshot.epoch, second.snapshot.epoch);
 }
 
+/// InnoDB opens a second transaction for a session that builds an index, and the poll refused itself for as long as that ran.
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
-async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_lock_walk() {
+async fn a_session_that_builds_an_index_is_in_every_poll_once() {
+    use mysql_async::prelude::Queryable;
+    let provider = fixture();
+    let mut builder = provider.connector.connect_unconfigured().await.unwrap();
+    for sql in [
+        "USE culprit_smoke",
+        "DROP TABLE IF EXISTS culprit_index_build",
+        "CREATE TABLE culprit_index_build(id INT AUTO_INCREMENT PRIMARY KEY, value INT, padding CHAR(60))",
+        "INSERT INTO culprit_index_build(value, padding) VALUES (1, REPEAT('x', 60))",
+    ] {
+        builder.query_drop(sql).await.unwrap();
+    }
+    for _ in 0..17 {
+        let doubled = "INSERT INTO culprit_index_build(value, padding) SELECT value, padding FROM culprit_index_build";
+        builder.query_drop(doubled).await.unwrap();
+    }
+    let id = builder.id().to_string();
+    let building = tokio::spawn(async move {
+        for _ in 0..6 {
+            builder.query_drop("CREATE INDEX by_value ON culprit_index_build(value)").await.unwrap();
+            builder.query_drop("DROP INDEX by_value ON culprit_index_build").await.unwrap();
+        }
+        builder.query_drop("DROP TABLE culprit_index_build").await.unwrap();
+        builder.disconnect().await.unwrap();
+    });
+    let mut in_a_transaction = 0;
+    while !building.is_finished() {
+        let (frame, _) = activity(&provider).await;
+        let listed: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == id).collect();
+        assert!(listed.len() <= 1, "the same session {} times", listed.len());
+        in_a_transaction += listed.iter().filter(|row| row.open_transactions == Some(1)).count();
+    }
+    building.await.unwrap();
+    assert!(in_a_transaction > 0, "no poll met the build");
+}
+
+/// Who has a table, who else reads it, who waits first, and the request that Culprit is asked about.
+struct TableWait {
+    holder: &'static [&'static str],
+    bystander: bool,
+    first: Option<&'static str>,
+    request: &'static str,
+}
+
+impl TableWait {
+    async fn connect(provider: &crate::MysqlProvider) -> mysql_async::Conn {
+        use mysql_async::prelude::Queryable;
+        let mut session = provider.connector.connect_unconfigured().await.unwrap();
+        session.query_drop("USE culprit_smoke").await.unwrap();
+        session
+    }
+
+    /// The question about the request, once a poll sees it waiting.
+    async fn asked(provider: &crate::MysqlProvider, id: &str) -> Box<BlockingCapture> {
+        for _ in 0..100 {
+            let (frame, _) = activity(provider).await;
+            let waits = |row: &&MysqlActivityPoint| row.key.session.id == id && row.waiting_on_lock == Some(true);
+            if let Some(request) = frame.rows.iter().find(waits) {
+                return follow_up(provider, &frame, request).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("no poll saw the request waiting")
+    }
+
+    async fn check(&self, provider: &crate::MysqlProvider) {
+        use mysql_async::prelude::Queryable;
+        const READ: &str = "SELECT value FROM culprit_table_locks WHERE id=1";
+        let mut bystander = Self::connect(provider).await;
+        if self.bystander {
+            bystander.query_drop("BEGIN").await.unwrap();
+            bystander.query_drop(READ).await.unwrap();
+        }
+        let mut holder = Self::connect(provider).await;
+        for sql in self.holder {
+            holder.query_drop(*sql).await.unwrap();
+        }
+        let mut in_front = holder.id().to_string();
+        let (mut queue, mut running) = (Vec::new(), Vec::new());
+        for sql in self.first.into_iter().chain([self.request]) {
+            let mut session = Self::connect(provider).await;
+            let id = session.id().to_string();
+            queue.push((id.clone(), std::mem::replace(&mut in_front, id.clone())));
+            let waiting = tokio::spawn(async move {
+                session.query_drop(sql).await.unwrap();
+                session.disconnect().await.unwrap();
+            });
+            let answer = Self::asked(provider, &id).await;
+            let scene = format!("{:?}, then {:?}, then {}", self.holder, self.first, self.request);
+            let status = (answer.closure.status, answer.missing.as_slice());
+            assert_eq!(status, (BlockingClosureStatus::Observed, [].as_slice()), "{scene}");
+            assert_eq!(answer.frame.rows.len(), queue.len() + 1, "{scene}: nobody else is in the way");
+            for (waits, front) in &queue {
+                let row =
+                    answer.frame.rows.iter().find(|row| row.key.session.id == *waits).expect("everybody who waits");
+                let owners: Vec<_> = row.wait.iter().flat_map(|wait| &wait.owners).collect();
+                let [ActivityWaitOwner::Session { id, .. }] = owners.as_slice() else { panic!("{scene}: {owners:?}") };
+                assert_eq!(id, front, "{scene}");
+            }
+            let live = provider.live().await.unwrap();
+            for (waits, front) in &queue {
+                let row = live.sessions.iter().find(|row| row.id == *waits).expect("everybody who waits");
+                assert_eq!(row.blocked_by.as_ref(), Some(front), "{scene}: live");
+            }
+            running.push(waiting);
+        }
+        holder.disconnect().await.unwrap();
+        bystander.disconnect().await.unwrap();
+        for waiting in running {
+            waiting.await.unwrap();
+        }
+    }
+}
+
+/// Only an exclusive lock was ever named, so a table that a backup or an open transaction kept had no culprit.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn whoever_keeps_others_from_a_table_is_named_with_the_queue_behind_it() {
+    use mysql_async::prelude::Queryable;
+    const UPDATE: &str = "UPDATE culprit_table_locks SET value=value+1 WHERE id=1";
+    const SELECT: &str = "SELECT value FROM culprit_table_locks WHERE id=1";
+    const ALTER: &str = "ALTER TABLE culprit_table_locks COMMENT='waited'";
+    const LOCK_READ: &str = "LOCK TABLES culprit_table_locks READ";
+    const LOCK_WRITE: &str = "LOCK TABLES culprit_table_locks WRITE";
+    let provider = fixture();
+    let mut admin = TableWait::connect(&provider).await;
+    for sql in [
+        "DROP TABLE IF EXISTS culprit_table_locks",
+        "CREATE TABLE culprit_table_locks(id INT PRIMARY KEY, value INT)",
+        "INSERT INTO culprit_table_locks VALUES (1, 1), (2, 2)",
+    ] {
+        admin.query_drop(sql).await.unwrap();
+    }
+    let dump = &["LOCK TABLES culprit_table_locks READ LOCAL", "SELECT value FROM culprit_table_locks"];
+    for (holder, bystander, first, request) in [
+        (&[LOCK_READ] as &[_], true, None, UPDATE),
+        // This is what mysqldump does.
+        (dump, true, None, UPDATE),
+        (&["FLUSH TABLES culprit_table_locks FOR EXPORT"], true, None, UPDATE),
+        (&["FLUSH TABLES culprit_table_locks WITH READ LOCK"], false, None, UPDATE),
+        (&[LOCK_WRITE], false, None, SELECT),
+        (&[LOCK_WRITE], false, None, UPDATE),
+        (&["BEGIN", UPDATE], true, None, LOCK_READ),
+        (&["BEGIN", SELECT], false, None, LOCK_WRITE),
+        (&["BEGIN", SELECT], false, Some(ALTER), SELECT),
+        (&["BEGIN", UPDATE], false, Some(ALTER), UPDATE),
+        (&[LOCK_READ], false, Some(UPDATE), LOCK_READ),
+    ] {
+        TableWait { holder, bystander, first, request }.check(&provider).await;
+    }
+    admin.query_drop("DROP TABLE culprit_table_locks").await.unwrap();
+    admin.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_without_a_lock_walk() {
     use mysql_async::prelude::Queryable;
     let provider = fixture();
     let mut owner = provider.connector.connect_unconfigured().await.unwrap();
@@ -414,26 +621,46 @@ async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_
     let mut waiter = provider.connector.connect_unconfigured().await.unwrap();
     waiter.query_drop("USE culprit_smoke").await.unwrap();
     waiter.query_drop("SET SESSION innodb_lock_wait_timeout=8").await.unwrap();
+    // Two procedures deep, the server lists three statements of this session that all still run.
+    for (name, body) in [("inner", "UPDATE smoke_rows SET value=value+1 WHERE id=1"), ("outer", "CALL culprit_inner()")]
+    {
+        waiter.query_drop(format!("DROP PROCEDURE IF EXISTS culprit_{name}")).await.unwrap();
+        waiter.query_drop(format!("CREATE PROCEDURE culprit_{name}() {body}")).await.unwrap();
+    }
     let waiter_id = waiter.id().to_string();
     let blocked = tokio::spawn(async move {
-        let result = waiter.query_drop("UPDATE smoke_rows SET value=value+1 WHERE id=1").await;
+        let result = waiter.query_drop("CALL culprit_outer()").await;
+        for name in ["inner", "outer"] {
+            let _ = waiter.query_drop(format!("DROP PROCEDURE culprit_{name}")).await;
+        }
         let _ = waiter.disconnect().await;
         result
     });
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
     let (frame, _) = activity(&provider).await;
     let live = provider.live().await.unwrap();
+    let asked = frame.rows.iter().find(|row| row.key.session.id == waiter_id).expect("the blocked request");
+    let answer = follow_up(&provider, &frame, asked).await;
     owner.query_drop("ROLLBACK").await.unwrap();
     let _ = owner.disconnect().await;
     blocked.await.unwrap().unwrap();
     assert!(frame.snapshot.coverage.complete_scope);
-    let waiter =
-        frame.rows.iter().find(|row| row.key.session.id == waiter_id).expect("the blocked request was not selected");
+    let waiting = frame.rows.iter().filter(|row| row.waiting_on_lock == Some(true)).count();
+    assert_eq!(frame.snapshot.counted.waiting_for_lock, Some(waiting as u32), "the server counts the same waits");
+    let waiters: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == waiter_id).collect();
+    let [waiter] = waiters.as_slice() else { panic!("the blocked request once, not {} times", waiters.len()) };
+    assert_names_the_idle_owner(&answer, waiter, &owner_id);
     assert!(waiter.key.request.is_some());
     assert!(waiter.statement_identity.is_some());
     assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Unknown);
-    assert!(waiter.wait.as_ref().is_none_or(|wait| wait.owners.is_empty() && wait.identified_resources.is_empty()));
+    assert_eq!(waiter.waiting_on_lock, Some(true));
+    let wait = waiter.wait.as_ref().unwrap();
+    assert_eq!(wait.native_type.as_deref(), Some("LOCK WAIT"));
+    assert!(wait.elapsed_ms.is_some_and(|elapsed| elapsed.get() < 8_000), "{:?}", wait.elapsed_ms);
+    assert!(wait.owners.is_empty() && wait.identified_resources.is_empty(), "who holds the row is another question");
     let live_waiter = live.sessions.iter().find(|row| row.id == waiter_id).unwrap();
+    assert_eq!(live_waiter.waiting_on_lock, Some(true));
+    assert!(live_waiter.wait_ms.is_some_and(|elapsed| elapsed < 8_000.0), "{:?}", live_waiter.wait_ms);
     assert_eq!(live_waiter.blocked_by.as_deref(), Some(owner_id.as_str()));
     assert!(
         live_waiter.wait_resources.as_ref().is_some_and(|resources| !resources.is_empty()),
@@ -443,9 +670,16 @@ async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_
         .rows
         .iter()
         .find(|row| row.idle && row.key.session.id == owner_id)
-        .expect("retain the idle connection without pretending its transaction count was queried");
-    assert!(owner.open_transactions.is_none());
-    for original in [owner, waiter] {
+        .expect("the idle session that holds the row");
+    assert_eq!(owner.open_transactions, Some(1));
+    assert!(owner.key.transaction.is_some());
+    assert!(
+        owner.transaction_age_ms.is_some_and(|age| (1..60_000).contains(&age.get())),
+        "{:?}",
+        owner.transaction_age_ms
+    );
+    assert!(owner.previous.is_none(), "a poll doesn't read any statement");
+    for original in [owner, *waiter] {
         let native = &original.session_context;
         assert_eq!(native.default_database.as_deref(), Some("culprit_smoke"));
         assert_eq!(native.thread_type.as_deref(), Some("FOREGROUND"));
@@ -638,6 +872,81 @@ async fn a_populated_replication_channel_and_open_transaction_preserve_scope_wit
             |row| matches!(&row.record, MysqlSnapshotRow::Operational(set) if set.scope == MeasurementScope::Server)
         )
     );
+}
+
+/// The owned servers run hours ahead of UTC and behind it.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn an_open_transaction_is_as_old_as_it_is_in_the_scan_the_live_view_and_the_capture() {
+    use mysql_async::prelude::Queryable;
+    let provider = fixture();
+    let mut holder = provider.connector.connect_unconfigured().await.unwrap();
+    let id: u32 = holder.query_first("SELECT CONNECTION_ID()").await.unwrap().unwrap();
+    holder.query_drop("USE culprit_smoke").await.unwrap();
+    holder.query_drop("START TRANSACTION").await.unwrap();
+    holder.query_drop("UPDATE smoke_rows SET value=value WHERE id=1").await.unwrap();
+    let began = std::time::Instant::now();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+    let live = provider.live().await.unwrap();
+    let (_, _, records) = capture(&provider, MysqlSnapshotKind::Cleanup).await;
+    let scan = provider
+        .acquire("owned-native-fixture", &SnapshotOptions::default(), |_, _| unreachable!("a plain scan"))
+        .await
+        .unwrap();
+    // InnoDB notes the start in whole seconds.
+    let possible = 1.0..=began.elapsed().as_secs_f64() + 2.0;
+    holder.query_drop("ROLLBACK").await.unwrap();
+    holder.disconnect().await.unwrap();
+
+    let session = live.sessions.iter().find(|session| session.id == id.to_string()).unwrap();
+    assert!(session.transaction_ms.is_some_and(|ms| possible.contains(&(ms / 1e3))), "{:?}", session.transaction_ms);
+    let age = records
+        .iter()
+        .find_map(|row| {
+            let MysqlSnapshotRow::Operational(set) = &row.record else { return None };
+            (set.properties.get("session_id") == Some(&id.to_string()))
+                .then(|| set.counters.iter().find(|counter| counter.key == "age_ms")?.value.integer())
+        })
+        .unwrap();
+    assert!(age.is_some_and(|ms| possible.contains(&(ms as f64 / 1e3))), "{age:?}");
+    let oldest = scan.base().fields().pressure.as_ref().unwrap().oldest_transaction.as_ref().unwrap();
+    assert_eq!(oldest.session, id.to_string());
+    assert!(possible.contains(&oldest.seconds), "{}", oldest.seconds);
+    // Each owned server is minutes old, and so is the peak of its connections.
+    let peak = scan.base().fields().pressure.as_ref().unwrap().signals.iter();
+    let peak = peak.filter(|signal| signal.key == culprit_model::resources::signal_id::MAX_USED_CONNECTIONS_AGO);
+    assert!(peak.into_iter().all(|signal| signal.value < 3600.0));
+}
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_run_in_the_slow_log_is_found_in_the_minute_in_which_it_ran() {
+    use culprit_mysql_knowledge::reads::acquire::slowlog;
+    use mysql_async::prelude::Queryable;
+    let provider = fixture();
+    let mut admin = provider.connector.connect_unconfigured().await.unwrap();
+    let (log, output): (u8, String) =
+        admin.query_first("SELECT @@GLOBAL.slow_query_log, @@GLOBAL.log_output").await.unwrap().unwrap();
+    admin.query_drop("SET GLOBAL log_output='TABLE'").await.unwrap();
+    admin.query_drop("SET GLOBAL slow_query_log=1").await.unwrap();
+    let mut app = provider.connector.connect_unconfigured().await.unwrap();
+    app.query_drop("USE culprit_smoke").await.unwrap();
+    app.query_drop("SET SESSION long_query_time=0").await.unwrap();
+    app.query_drop("SELECT SLEEP(0.1) AS found_in_its_minute").await.unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    app.disconnect().await.unwrap();
+    admin.query_drop(format!("SET GLOBAL slow_query_log={log}")).await.unwrap();
+    admin.query_drop(format!("SET GLOBAL log_output='{output}'")).await.unwrap();
+    admin.disconnect().await.unwrap();
+
+    let minute = |offset: f64| culprit_model::format::iso_from_epoch(now + offset);
+    let mut reader = ReadSession::new(provider.connector.clone(), CollectionBudget::default(), Scope::Database);
+    let (runs, _) =
+        slowlog::read_runs(&mut reader, "culprit_smoke", &minute(-60.0), Some(&minute(60.0))).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    let run = runs.iter().find(|run| run.sql.contains("found_in_its_minute")).unwrap();
+    assert!((run.at - now).abs() < 60.0 && run.ms >= 100.0, "{} at {now}: {} ms", run.at, run.ms);
 }
 
 #[tokio::test]

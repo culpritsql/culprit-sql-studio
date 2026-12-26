@@ -3,11 +3,14 @@
 use chrono::{DateTime, Datelike, Utc};
 use culprit_model::{CaptureIdentity, Result, locate_error, plan::digest, valid_digest};
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, DiagnosticCaptureRef, SourceWorkState,
+    CollectionBudget, CollectionSubject, DiagnosticCaptureRef, RestReason, SourceWorkState,
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 pub const MIN_RESOURCE_GAP_SECONDS: u32 = 60;
 
@@ -18,6 +21,30 @@ pub fn state_failed() -> culprit_model::Error {
 pub const MAX_FOCUSED_JOBS: usize = 256;
 pub const MAX_FOCUSED_FAMILIES: usize = 1024;
 pub const MAX_FOCUS_COOLDOWN_SECONDS: u32 = 86_400;
+
+/// What decides the turn of a question about a live request.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LiveRequest {
+    /// When a poll first saw it in trouble.
+    pub first_seen_at: DateTime<Utc>,
+    /// Since when it runs, if it is only slow. None if others wait for it or it waits for others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs_since: Option<DateTime<Utc>>,
+    /// The digest of what its engine calls the same statement. None if the engine doesn't say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement: Option<String>,
+    /// It waits for a lock. What the session that holds the lock runs can be gone in seconds, so the question about it also
+    /// goes before the polls that are due. Once for each poll that finds such a wait.
+    pub before_polls: bool,
+}
+impl LiveRequest {
+    fn is_valid(&self) -> bool {
+        valid_wall(self.first_seen_at)
+            && self.runs_since.is_none_or(valid_wall)
+            && self.statement.as_deref().is_none_or(valid_digest)
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -34,12 +61,17 @@ pub struct FocusedJob {
     pub family: String,
     pub budget: CollectionBudget,
     pub cooldown_seconds: u32,
-    /// When a poll first saw the live request, if this is the first question about it. The request can be gone at any
-    /// moment, so this question goes first.
+    /// The live request, if this is the first question of its kind about it. The request can be gone at any moment, so
+    /// this question goes first.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_seen_at: Option<DateTime<Utc>>,
+    pub live: Option<LiveRequest>,
+    /// The server refused this question before, and nothing says that it answers now. So every other one goes first.
+    pub refused_before: bool,
 }
 impl FocusedJob {
+    pub fn asked_again_after_a_refusal(self) -> Self {
+        Self { live: None, refused_before: true, ..self }
+    }
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.key)
             && valid_digest(&self.episode_id)
@@ -52,7 +84,8 @@ impl FocusedJob {
             && self.subject.validate().is_ok()
             && self.budget.validate().is_ok()
             && valid_cooldown(self.cooldown_seconds)
-            && self.first_seen_at.is_none_or(valid_wall)
+            && self.live.as_ref().is_none_or(LiveRequest::is_valid)
+            && !(self.refused_before && self.live.is_some())
             && focus_family_key(&self.target, &self.recipe_id).is_ok_and(|key| key == self.family)
     }
     pub fn matches(&self, intent: &IntentIdentity<'_>) -> bool {
@@ -91,6 +124,12 @@ pub enum FocusStatus {
     Admitted,
     Completed { result: DiagnosticCaptureRef },
 }
+impl FocusStatus {
+    /// It has its result, and stays only until the archive has that too.
+    pub fn is_completed(&self) -> bool {
+        matches!(self, Self::Completed { .. })
+    }
+}
 
 pub fn focus_family_key(target: &str, recipe: &str) -> Result<String> {
     serde_json::to_vec(&("diagnostic-focus-family-v1", target, recipe))
@@ -127,7 +166,7 @@ impl Delay {
         Ok(Self { observed_at: wall, remaining_ms: Self::remaining_ms(due, now)? })
     }
 
-    fn remaining_ms(due: Duration, now: Duration) -> Result<u64> {
+    pub(super) fn remaining_ms(due: Duration, now: Duration) -> Result<u64> {
         let remaining = due.saturating_sub(now);
         // Truncating a sub-millisecond delay would make the persisted admission earlier than the live one.
         let millis = remaining.as_millis() + u128::from(!remaining.subsec_nanos().is_multiple_of(1_000_000));
@@ -156,6 +195,16 @@ impl Delay {
         now.checked_add(Duration::from_millis(self.remaining_ms).saturating_sub(elapsed))
             .ok_or_else(|| locate_error!(state_failed()))
     }
+    /// The same wait, if it isn't longer than this.
+    pub(super) fn at_most(&self, longest: Duration) -> Self {
+        let longest = u64::try_from(longest.as_millis()).unwrap_or(u64::MAX);
+        Self { remaining_ms: self.remaining_ms.min(longest), ..self.clone() }
+    }
+    /// How long it had been over when the schedule was last saved. The time without a collector doesn't count.
+    pub fn late_by(&self, clock: &ScheduleClock) -> Duration {
+        let passed = (clock.wall - self.observed_at).to_std().unwrap_or_default();
+        passed.saturating_sub(Duration::from_millis(self.remaining_ms))
+    }
 }
 /// What the next batch of an unfinished query-history interval reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,9 +222,19 @@ pub struct JobState {
     pub continuation: Option<NextBatch>,
     pub attempts: u32,
     pub failures: u32,
+    pub early_by_ms: u64,
     pub turn: u64,
+    /// Whether the source of this read checks its load first, as far as its last answer shows.
+    pub has_load_check: bool,
+    /// How long its last complete read took. The next run finds a place for it between the polls with that.
+    pub took_ms: Option<u64>,
 }
 impl JobState {
+    pub(super) fn fit(&mut self, longest: Duration, grace: Duration) {
+        self.delay = self.delay.at_most(longest);
+        self.protected_deadline =
+            self.protected_deadline.at_most(Duration::from_millis(self.delay.remaining_ms).saturating_add(grace));
+    }
     pub fn restore_deadlines(
         &self,
         clock: &ScheduleClock,
@@ -204,27 +263,74 @@ impl JobState {
 #[serde(deny_unknown_fields)]
 pub struct ResourceState {
     pub delays: ResourceDelays,
-    pub pressure_failures: u32,
+    pub waited: WaitedReads,
+    pub rests: Vec<RestState>,
     pub attempts: u64,
     pub max_reservation_ms: u64,
 }
 
-/// One settlement establishes all four delays. They must earn the same elapsed time on restart.
+/// How long ago a pool last read query history, and anything else but a poll. It owes both a turn from time to time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitedReads {
+    pub query_history_ms: u64,
+    pub others_ms: u64,
+}
+
+/// A load that was too high for a read.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Load {
+    /// Of the database that this target reads.
+    Database(String),
+    Pool,
+    Server,
+    /// The source of this target refused a read and didn't say whose load it was, so it can be any of them.
+    Unmeasured(String),
+}
+
+impl Load {
+    pub fn concerns(&self, target: &str) -> bool {
+        !matches!(self, Self::Database(own) if own != target)
+    }
+}
+
+/// How long the reads that share a load wait. The time since `ResourceDelays::observed_at` counts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestState {
+    pub load: Load,
+    pub refusals: u32,
+    /// Whether not even the reads that ask for no load may start before the next try.
+    pub holds_all: bool,
+    pub next_try_ms: u64,
+    pub until_ms: u64,
+    /// How long another refusal still makes the next rest longer.
+    pub remembered_ms: u64,
+}
+
+/// One settlement establishes all delays. They must earn the same elapsed time on restart.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceDelays {
     observed_at: DateTime<Utc>,
     poll_ms: u64,
     batch_ms: u64,
+    batch_reason: RestReason,
     focus_ms: u64,
     heavy_ms: u64,
+    retry_ms: u64,
 }
 
 pub struct ResourceDeadlines {
     pub heavy: Duration,
     pub focus: Duration,
     pub batch: Duration,
+    /// What the pool rests for until `batch`.
+    pub batch_reason: RestReason,
     pub poll: Duration,
+    /// Before then no failed read of this pool gets an early retry.
+    pub retry: Duration,
 }
 
 impl ResourceDeadlines {
@@ -233,8 +339,10 @@ impl ResourceDeadlines {
             observed_at: wall,
             poll_ms: Delay::remaining_ms(self.poll, now)?,
             batch_ms: Delay::remaining_ms(self.batch, now)?,
+            batch_reason: self.batch_reason,
             focus_ms: Delay::remaining_ms(self.focus, now)?,
             heavy_ms: Delay::remaining_ms(self.heavy, now)?,
+            retry_ms: Delay::remaining_ms(self.retry, now)?,
         })
     }
 }
@@ -248,12 +356,10 @@ impl ResourceState {
         pending: bool,
         maximum: Duration,
     ) -> Result<ResourceDeadlines> {
-        let ResourceDelays { observed_at, poll_ms, batch_ms, focus_ms, heavy_ms } = self.delays;
-        if poll_ms > batch_ms
-            || batch_ms > focus_ms
-            || focus_ms > heavy_ms
-            || ((pending || self.pressure_failures > 0) && poll_ms != heavy_ms)
-        {
+        let ResourceDelays { observed_at, poll_ms, batch_ms, batch_reason, focus_ms, heavy_ms, retry_ms } = self.delays;
+        // Nobody knows how a read ended that was interrupted, so the polls wait for a whole gap too.
+        let is_failure = poll_ms >= u64::from(MIN_RESOURCE_GAP_SECONDS) * 1_000;
+        if poll_ms > batch_ms || batch_ms > focus_ms || focus_ms > heavy_ms || (pending && !is_failure) {
             return Err(locate_error!(state_failed()));
         }
         let restore = |remaining_ms| Delay { observed_at, remaining_ms }.restore(clock, now, wall, maximum, pending);
@@ -261,8 +367,30 @@ impl ResourceState {
             heavy: restore(heavy_ms)?,
             focus: restore(focus_ms)?,
             batch: restore(batch_ms)?,
+            batch_reason,
             poll: restore(poll_ms)?,
+            retry: restore(retry_ms)?,
         })
+    }
+
+    /// An interrupted read says nothing about the load, so the time since then counts as for any other wait.
+    pub fn restore_rest(
+        &self,
+        remaining_ms: u64,
+        clock: &ScheduleClock,
+        now: Duration,
+        wall: DateTime<Utc>,
+        maximum: Duration,
+    ) -> Result<Duration> {
+        Delay { observed_at: self.delays.observed_at, remaining_ms }.restore(clock, now, wall, maximum, false)
+    }
+
+    /// Each load once, and none that more reads were refused for than there were.
+    pub fn has_valid_rests(&self) -> bool {
+        let loads = self.rests.iter().map(|rest| &rest.load).collect::<BTreeSet<_>>();
+        loads.len() == self.rests.len()
+            && self.rests.iter().all(|rest| rest.refusals > 0 && u64::from(rest.refusals) <= self.attempts)
+            && self.rests.iter().all(|rest| rest.until_ms <= rest.remembered_ms)
     }
 }
 

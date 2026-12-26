@@ -9,14 +9,13 @@ use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem};
-use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_native_collector::collector::capture;
 use culprit_native_collector::collector::capture::SourceFactory;
 use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::{
-    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, NativeReadContext, NativeSourceReadScope,
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
     OutboxLimits, SourcePartition, SourceShutdown, collector_fleet::DiagnosticAttemptReceipt,
 };
 use culprit_read::{FrozenSource, ObservationReader};
@@ -62,6 +61,9 @@ impl ObservationReader<culprit_core::telemetry::BuiltinCaptureFiles> for Frame {
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         None
     }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
     async fn close(&mut self) -> SourceShutdown {
         SourceShutdown::Quiescent
     }
@@ -92,7 +94,7 @@ impl Fixture {
         let [original] = input.rows.as_slice() else { panic!() };
         let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
         let read = input.source.activity_read_context().unwrap();
-        let execution = NativeSourceReadScope::from_context(&read).unwrap();
+        let execution = LocalResourceReadScope::from_context(&read).unwrap();
         let participant = ActivityRequestFocus {
             parent: original.reference.clone(),
             target: input.source.target.clone(),
@@ -156,21 +158,12 @@ impl Fixture {
                 )
             })
             .unwrap();
-        let prerequisite = CompilationAdmissionReport {
-            observation: waiter.reference.clone(),
-            gateways: gateway
-                .rows
-                .iter()
-                .filter(|row| row.reference != waiter.reference)
-                .map(|row| row.reference.clone())
-                .collect(),
-        };
         let focus = SourceReadFocus {
             basis: Box::new(original.reference.clone()),
             target: input.source.target.clone(),
             question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
             prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission {
-                report: Box::new(prerequisite),
+                observation: Box::new(waiter.reference.clone()),
             }),
         };
         let (mut source, rows) = query_compilation_evidence();

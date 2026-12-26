@@ -3,13 +3,15 @@
 
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 use crate::capture_fixtures::grant_output::GrantOutputCase;
 use crate::capture_fixtures::grant_output::grant_output_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)
@@ -62,9 +64,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         };
         cases.insert(case.key(), serde_json::json!({"evidence":evidence,"report":report}));
     }
-    let path = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/memory-participants.sample.json")
-    });
+    let path = recordings::folder().join("memory-participants.sample.json");
     std::fs::write(path, serde_json::to_string_pretty(&cases)? + "\n")?;
     Ok(())
 }

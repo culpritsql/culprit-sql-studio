@@ -378,6 +378,28 @@ mod tests {
     use culprit_workspace::connstr::has_password;
 
     #[test]
+    fn a_connection_whose_last_scan_cannot_be_read_is_not_called_never_scanned() {
+        use super::{NewConnection, Workspace};
+        use crate::output::last_scan;
+        use std::sync::Arc;
+
+        let home = crate::test_home::home("connection-last-scan");
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+        let input = "postgres://reader@database.invalid/orders";
+        let row = ws
+            .connections()
+            .add(NewConnection { name: "shop".into(), input: input.into(), ..Default::default() })
+            .unwrap();
+        assert_eq!(last_scan(&row), "never scanned");
+        let directory = ws.reports().directory("shop").unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        let latest = directory.join("latest.json");
+        std::fs::write(&latest, "{").unwrap();
+        let said = format!("{} can't be read, so Culprit can't tell which scan is the latest.", latest.display());
+        assert_eq!(last_scan(&ws.connections().get("shop").unwrap()), said);
+    }
+
+    #[test]
     fn connection_list_admits_the_owner_and_keeps_the_saved_mariadb_label() {
         use super::{NewConnection, Workspace, admitted_rows};
         use std::sync::Arc;

@@ -14,6 +14,7 @@ use culprit_plans::redact::redact_native_in;
 
 mod adversarial;
 mod demos;
+mod facts;
 mod jobs;
 mod namespaces;
 mod native_context;
@@ -24,6 +25,7 @@ mod replication;
 mod resources;
 mod showplan;
 mod standalone_samples;
+mod text_rules;
 
 #[test]
 fn recorded_messages_and_capability_actions_do_not_retain_private_collector_details() {
@@ -729,12 +731,12 @@ fn json_plans_keep_measurements() {
 // A query hint's number tunes the plan: the parallelism insight reads `OPTION (MAXDOP 1)` in a redacted statement
 // as it does in the original.
 #[test]
-fn query_hints_cut_option_and_mask_top() {
+fn query_hints_are_shown_and_top_is_masked() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     assert_eq!(
         redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", mssql_grammar),
-        "SELECT * FROM t WHERE id = ? …"
+        "SELECT * FROM t WHERE id = ? OPTION (MAXDOP 1, FAST 10)"
     );
     assert_eq!(
         redact_sql_for_grammar("SELECT TOP 5 x FROM t WHERE y > 3", mssql_grammar),
@@ -1515,7 +1517,17 @@ fn a_shared_deadlock_finding_names_its_tables() {
     assert_eq!(shared.title, finding.title);
     assert_eq!(shared.verify, finding.verify);
 
-    assert!(shared.facts.deadlock_group.is_none());
+    let group = shared.facts.deadlock_group.as_ref().unwrap();
+    assert_eq!(Some(group), finding.facts.deadlock_group.as_ref());
+    let copy = redact_snapshot_in(&admitted).unwrap();
+    assert!(group.contains(&copy.deadlocks.as_ref().unwrap().deadlocks[0]), "it finds its graph in the shared scan");
+    // Text in the place of a name goes, in the finding as in the graph.
+    let odd = "shop73.orders82 WHERE note = 'private-note'";
+    finding.facts.deadlock_group.as_mut().unwrap().objects.push(odd.into());
+    let shared = redact_finding_in(&finding, &admitted).unwrap();
+    assert_eq!(shared.facts.deadlock_group.as_ref(), Some(group));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
+    finding.facts.deadlock_group.as_mut().unwrap().objects.pop();
     let saved: crate::FindingFacts = serde_json::from_slice(&serde_json::to_vec(&finding.facts).unwrap()).unwrap();
     assert_eq!(saved.deadlock_group(), finding.facts.deadlock_group());
 }

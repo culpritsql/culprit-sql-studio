@@ -14,9 +14,10 @@ use culprit_model::{hide_secrets, without_secrets};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use serde_json::{Value, json};
 
-use super::statement::statement_json;
+use super::statement::{code_json, statement_json};
 mod blocking;
 mod context;
+mod engine_report;
 mod incident_history;
 mod mssql;
 mod mysql;
@@ -24,7 +25,7 @@ mod replication;
 mod session_census;
 mod snapshots;
 
-pub const ENTRY_LIMIT: usize = 5;
+pub use culprit_check_kit::presentation::entries::{ENTRY_LIMIT, summary};
 
 /// Project an authenticated capture for a local operator JSON reader.
 pub fn public_json(analysis: LocalCapturedAnalysis) -> Result<Value> {
@@ -66,6 +67,7 @@ pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDis
         | Kind::SessionCensus => false,
         Kind::Mssql(kind) => mssql::allows_analysis(kind),
         Kind::Mysql(kind) => mysql::allows_analysis(kind),
+        Kind::Engine(kind) => engine_report::allows_analysis(kind),
     }
 }
 
@@ -141,6 +143,7 @@ pub(crate) fn native_snapshot_with(analysis: &LocalSnapshotAnalysis, policy: Opt
     match analysis.report() {
         LocalSnapshotReport::Mssql(report) => mssql::snapshot_with(analysis, report, policy),
         LocalSnapshotReport::Mysql(report) => Ok(mysql::snapshot_with(analysis, report, policy)),
+        LocalSnapshotReport::Engine(report) => engine_report::snapshot_with(analysis, report, policy),
         _ => Err(DeliveryProblem::InvalidContract.error()),
     }
 }
@@ -200,9 +203,10 @@ fn participant_with_authority(
     let statement = qualified_statement
         .filter(|_| row.key.request.is_some() && session_authority)
         .map(|payload| statement_json(payload, policy));
-    match policy.is_some_and(|policy| !policy.allows_original()) {
+    let code = row.code.as_ref().filter(|_| session_authority).map(|code| code_json(code, policy));
+    let mut value = match policy.is_some_and(|policy| !policy.allows_original()) {
         true => json!({
-            "actor": super::mask::mask_activity_key(&row.key),
+            "actor": culprit_check_kit::presentation::activity::mask_activity_key(&row.key),
             "observed_at": observed_at,
             "scope": row.scope,
             "state": row.state,
@@ -212,14 +216,21 @@ fn participant_with_authority(
             "idle": row.idle,
             "session_generation_disqualified": !session_authority,
             "statement": statement,
+            "code": code,
         }),
         false => json!({
             "actor":row.key, "observed_at":observed_at, "scope":row.scope,
             "state":row.state, "command":row.command, "client":super::mask::shown_client(row.client.as_ref()),"database":row.database,
             "idle":row.idle,"session_generation_disqualified":!session_authority,
             "statement":statement,
+            "code":code,
         }),
+    };
+    if let Some(previous) = row.previous.as_ref().filter(|_| session_authority) {
+        let statement = previous.text().map(|text| statement_json(text, policy));
+        value["previous"] = json!({"context": previous.context(), "statement": statement});
     }
+    value
 }
 
 /// Match the original through the existing native result, not a session-number lookup in a later frame.
@@ -266,24 +277,14 @@ pub fn single_source_fact<'a>(
         .ok_or_else(|| DeliveryProblem::Integrity.error())
 }
 
-pub fn summary(
-    title: &str,
-    text: &str,
-    state: Option<culprit_model::coverage::SourceState>,
-    reason: Option<&str>,
-    limitations: &[impl serde::Serialize],
-    available: usize,
-    entries: Vec<Value>,
-) -> Value {
-    json!({"title":title,"summary":text,"source_state":state,"source_reason":reason,"limitations":limitations,
-        "entries_available":available,"entries_presented":entries.len(),"entries_omitted":available.saturating_sub(entries.len()),"entries_limited":available>ENTRY_LIMIT,"entries":entries})
-}
 pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
     let capture = &analysis.original().read().origin.capture;
     digest(
         format!(
             "local-snapshot-entry:{}:{}:{}:{key}",
-            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
+            capture.manifest_sha256.as_str(),
+            capture.source_scope_id,
+            capture.capture.observation_id
         )
         .as_bytes(),
     )
@@ -296,14 +297,50 @@ mod tests {
     use culprit_core::{ObservationBody, facts, telemetry::TelemetryRecord};
     use culprit_model::plan::ActivityClient;
 
-    #[test]
-    fn nobody_sees_the_password_in_a_stored_clients_name() {
+    fn stored_request() -> ActivityObservation {
         let (_, records) = crate::capture_fixtures::task_space::task_space_evidence_cases().remove(0);
         let Some(TelemetryRecord::Operational(row)) = records.into_iter().next() else { panic!("no task") };
         let ObservationBody::Engine(facts::EngineFact::Mssql(facts::MssqlFact::TaskSpace(task))) = row.body else {
             panic!("no task")
         };
-        let mut request = task.request.unwrap();
+        task.request.unwrap()
+    }
+
+    #[test]
+    fn a_saved_batch_never_stands_where_the_statement_would() {
+        use culprit_model::{
+            NativeIdentity,
+            plan::{DefinitionPayload, PayloadUnavailable},
+        };
+        use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
+
+        let mut request = stored_request();
+        let engine = culprit_portable_roster::engine_ids::MSSQL;
+        let shown = |request: &_| {
+            let request: &ActivityObservation = request;
+            participant_for_with(request, "2026-11-13T10:00:00Z", Some(&request.statement), &engine, None)
+        };
+        assert_eq!(shown(&request)["code"], Value::Null);
+        request.statement_identity = None;
+        request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let mut with = |content| {
+            let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+            request.code = Some(RequestCode { identity, content, phase: CodePhase::Ended });
+            let shown = shown(&request);
+            assert_eq!(shown["statement"]["availability"], "unavailable");
+            shown["code"].clone()
+        };
+        let text = DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into());
+        let batch = with(CodeContent::Batch { text });
+        assert_eq!((&batch["kind"], &batch["text"]["preview"]), (&json!("batch"), &json!("SELECT 1; SELECT 2")));
+        let module = with(CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None));
+        assert_eq!((&module["kind"], &module["name"]), (&json!("module"), &json!("dbo.close_day")));
+        assert_eq!(with(CodeContent::Unknown), json!({"phase": "ended", "kind": "unknown"}));
+    }
+
+    #[test]
+    fn nobody_sees_the_password_in_a_stored_clients_name() {
+        let mut request = stored_request();
         request.client = Some(ActivityClient { application: Some(stored_client()), user: None, host: None });
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();

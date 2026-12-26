@@ -3,7 +3,7 @@
 mod executions;
 pub use executions::{
     JobExecution, JobExecutionEvent, JobExecutionProjection, JobExecutionReference, JobSubject, JobTimeline,
-    NativeExecution, NativeJobIdentity,
+    NativeExecution, NativeJobIdentity, OwnRunTime, UtcRun,
 };
 
 use serde::{Deserialize, Serialize};
@@ -121,8 +121,19 @@ impl JobExecutionAssessment {
                     complete_scope: source.complete_scope,
                     stopped: source.stopped,
                     error_code: source.error_code,
+                    missing_right: None,
                     unread_counts: Vec::new(),
                     part: None,
+                    costliest: None,
+                    calls_without_entry: None,
+                    refused: None,
+                    unread_log: None,
+                    unread_lock_waits: None,
+                    unplaced: None,
+                    unread_blockers: None,
+                    unread_transactions: None,
+                    unread_texts: None,
+                    unknown_rest: false,
                 }
                 .is_valid()
                     && sources.insert(&source.source)

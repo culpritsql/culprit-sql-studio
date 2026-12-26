@@ -17,6 +17,10 @@ pub struct ActivityTiming {
     pub elapsed_ms: Option<Counter>,
     pub waiting_on_lock: Option<bool>,
     pub wait_elapsed_ms: Option<Counter>,
+    /// It works on the storage itself, such as a backup or an index build.
+    pub is_maintenance: bool,
+    /// What earlier runs say about how long it may take. `None` if nobody knows one.
+    pub known_limit_ms: Option<u32>,
 }
 
 impl ActivityTiming {
@@ -46,7 +50,10 @@ impl ActivityTiming {
             return Vec::new();
         }
         let mut conditions = Vec::new();
-        if reached(self.elapsed_ms, policy.running_after_ms) {
+        if policy
+            .running_limit_ms(self.is_maintenance, self.known_limit_ms)
+            .is_some_and(|limit| reached(self.elapsed_ms, limit))
+        {
             conditions.push(ActivityCondition::LongRunning);
         }
         if reached(self.wait_elapsed_ms, policy.blocked_after_ms)

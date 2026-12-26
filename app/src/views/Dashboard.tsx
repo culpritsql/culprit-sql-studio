@@ -17,6 +17,7 @@ import { api } from "../lib/api";
 import { severityOf } from "../lib/dashboard";
 import { can, engineFacts, serverName } from "../lib/engines";
 import { useEvents } from "../lib/events";
+import { AboutData } from "../components/AboutData";
 import { ResourceFailure } from "../components/ResourceFailure";
 import { isActionable } from "../lib/findings";
 import { ago, duration } from "../lib/format";
@@ -258,6 +259,7 @@ export function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
             events={events}
             actions={<MarkButton connection={report.snapshot.connection} />}
           />
+          <AboutData limitations={log?.notes} />
         </div>
       ) : (
         // Where the chart will be: why there's none yet, in the chart's place, so every engine's tile has the same shape.

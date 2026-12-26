@@ -1,5 +1,6 @@
 use culprit_core::evidence::CommittedRange;
 use culprit_protocol::{DiagnosticLifecycle, TelemetryStream};
+mod analyses;
 pub(crate) mod census;
 mod deployment;
 mod eligibility;
@@ -10,7 +11,11 @@ mod query_store;
 mod status;
 use super::*;
 
-use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
+use crate::adapter_conformance::store_conformance::{assert_the_read_begins_with_the_worst, worst_first};
+use culprit_evidence::analytical::{
+    indexes::ProjectionIndexes,
+    query_helpers::{QueryHelperBinding, QueryHelperPolicy},
+};
 fn binding(range: &CommittedRange, analyzer: culprit_model::ComponentVersion, rules: String) -> QueryHelperBinding {
     QueryHelperBinding::new(
         QueryHelperPolicy {
@@ -18,6 +23,7 @@ fn binding(range: &CommittedRange, analyzer: culprit_model::ComponentVersion, ru
             analyzer,
             rules_version: rules,
             history_from: "2019-01-01T00:00:00Z".into(),
+            regression_checks: culprit_core::analysis::regression_checks(),
         },
         &range.manifest().contract,
         range.store_id(),
@@ -50,6 +56,24 @@ async fn assert_first_unavailable(emulator: &Emulator, label: &str, asof: &str) 
         )
         .await;
     assert_eq!(state, vec![vec![json!("first-observation-unavailable"), json!(1)]]);
+}
+/// One question gives incidents and findings alike, with their whole rows: the kind, the case, the state of the row, how
+/// many there are in all, whether it goes on, and whether it has a title.
+async fn answers(emulator: &Emulator, label: &str, until: &str) -> Vec<Vec<Value>> {
+    let query = format!(
+        "FriendlySmokeAnswers({label},datetime(2019),datetime({until})) | order by Rank asc | project Kind,CaseId,State,Cases=tolong(Cases),IsOpen,Titled=isnotempty(Title)"
+    );
+    let columns = [
+        ("Kind", "string"),
+        ("CaseId", "string"),
+        ("State", "string"),
+        ("Cases", "long"),
+        ("IsOpen", "bool"),
+        ("Titled", "bool"),
+    ];
+    let columns =
+        columns.map(|(name, kind)| Column { column_name: name.into(), column_type: kind.into() }).into_iter().collect();
+    emulator.values(query, BTreeMap::new(), columns).await
 }
 pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     deployment::assert_compiled_template();
@@ -130,7 +154,13 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         0,
         "unpublished names are not visible"
     );
+    assert!(answers(emulator, &label, &after).await.is_empty(), "nothing is told before it is published");
     first.publish(emulator).await;
+    assert_eq!((output.incidents.len(), output.findings.len()), (1, 1));
+    assert_eq!(json!(answers(emulator, &label, &after).await), json!(worst_first(&output)));
+    let indexes = Arc::new(ProjectionIndexes::new(first.blobs.clone()));
+    let reader = culprit_store_adx::evidence::new(emulator.clone(), indexes).unwrap();
+    assert_the_read_begins_with_the_worst(&reader, &first.range, &output).await;
     let window = format!("{label},datetime({from}),datetime({until})");
     // Nonempty data is the failing boundary. Collect every stage and equivalent wrapper before the
     // production assertion; empty-only planning success cannot establish that the published path works.
@@ -217,11 +247,12 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     eligibility::assert_checked_cohort(emulator, &first.range, &after).await;
     let new_call = format!("FriendlySmokeNewIncidents({label},datetime({from}),datetime({until}),datetime({after}))");
     assert_eq!(count(emulator, &new_call).await, 1);
-    assert_eq!(
-        count(emulator, &format!("FriendlySmokeFindings({label},datetime(2019),datetime({after}),datetime({after}))"))
-            .await,
-        1
-    );
+    let since = output.incidents[0].entry.first_seen_at.as_str();
+    assert_eq!(count(emulator, &format!("{new_call} | where SeenFrom == datetime({since})")).await, 1);
+    for listed in ["Findings", "FindingHistory", "Warnings"] {
+        let window = format!("{label},datetime(2019),datetime({after}),datetime({after})");
+        assert_eq!(count(emulator, &format!("FriendlySmoke{listed}({window})")).await, 1, "{listed}");
+    }
     assert_eq!(
         count(emulator, &format!("FriendlySmokeChanges({label},datetime(2019),datetime({after}),datetime({after}))"))
             .await,
@@ -311,6 +342,9 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     );
     assert_eq!(count(emulator, &format!("FriendlySmokeIncidentWindow(datetime({from}),datetime({until}),datetime({after})) | where Lifecycle == \"resolved\"")).await, 1);
 
+    let told = answers(emulator, &label, &after).await;
+    let incident = told.iter().find(|row| row[0] == "incident").unwrap();
+    assert_eq!(incident[2..5], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
     assert_eq!(count(emulator, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 0);
     assert_eq!(
         count(emulator, &format!("FriendlySmokeIncidentsDuring({window}) | where Lifecycle == \"resolved\"")).await,
@@ -440,5 +474,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         vec![vec![json!("ambiguous-label")]],
         "two published native resource targets cannot be selected by one shared display label"
     );
+    analyses::assert_shown_once(emulator, catalog, &output.description).await;
+    census::assert_published_counts(emulator, &after).await;
     query_store::assert_shared_cases(emulator, catalog).await;
 }

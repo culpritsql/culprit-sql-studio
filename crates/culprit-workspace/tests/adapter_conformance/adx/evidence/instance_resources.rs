@@ -181,14 +181,14 @@ async fn individual_schedulers_replay_the_same_original_identity_nullable_fields
             .unwrap()
             .sources
             .iter()
-            .find(|source| source.source == culprit_core::source_id::SCHEDULERS)
+            .find(|source| source.source == culprit_mssql::read_sources::resources::SCHEDULERS.id)
             .unwrap();
         let restored = capture
             .records()
             .iter()
             .filter_map(|row| match &row.row().record {
                 TelemetryRecord::Operational(observation)
-                    if observation.source == culprit_core::source_id::SCHEDULERS =>
+                    if observation.source == culprit_mssql::read_sources::resources::SCHEDULERS.id =>
                 {
                     let culprit_core::ObservationBody::CounterSet(sample) = &observation.body else { panic!() };
                     Some(sample.as_ref())

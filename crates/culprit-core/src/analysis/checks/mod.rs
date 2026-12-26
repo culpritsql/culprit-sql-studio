@@ -23,8 +23,8 @@ macro_rules! check {
             }
 
             $(
-                fn observation(&self) -> Option<fn(&crate::SnapshotDraft) -> bool> {
-                    Some($predicate)
+                fn observed(&self, snapshot: &crate::SnapshotDraft) -> Option<bool> {
+                    Some($predicate(snapshot))
                 }
             )?
 
@@ -49,6 +49,7 @@ pub(crate) mod maintenance;
 mod missing_evidence;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
+pub(crate) mod own;
 pub(crate) mod postgres;
 pub(crate) mod posture;
 pub(crate) mod pressure;
@@ -60,7 +61,7 @@ pub mod tuning;
 mod unknown_values;
 pub(crate) mod yugabyte;
 
-use culprit_check_kit::SharedCheck as Shared;
+use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
 use culprit_clickhouse_knowledge::ClickhouseCheck as Clickhouse;
 use culprit_mssql::MssqlCheck as Mssql;
 use culprit_mysql_knowledge::MysqlCheck as Mysql;
@@ -77,7 +78,8 @@ pub(crate) trait KitCheck: Send + Sync {
         self.declaration().info(engines.roster().engines(), crate::engines::builtin_analysis_policies())
     }
 
-    fn observation(&self) -> Option<fn(&crate::SnapshotDraft) -> bool> {
+    /// Whether the scan has what the check is about. `None` is a check whose declared sources say it.
+    fn observed(&self, _: &crate::SnapshotDraft) -> Option<bool> {
         None
     }
 
@@ -85,13 +87,14 @@ pub(crate) trait KitCheck: Send + Sync {
         &self,
         snapshot: &crate::SnapshotDraft,
         engine: culprit_model::engine_access::EngineAccess,
+        contributions: &culprit_check_kit::Contributions,
     ) -> culprit_model::check_evidence::CheckEvidence {
-        crate::analysis::evidence::assess_registered(
-            self.declaration().requires,
-            snapshot,
-            engine,
-            self.observation().map(|present| present(snapshot)),
-        )
+        let beside = Beside {
+            observed: self.observed(snapshot),
+            plans_of_day: contributions.plans_of_day.as_ref(),
+            whole_server: contributions.whole_server.as_ref(),
+        };
+        crate::analysis::evidence::assess_registered(self.declaration().requires, snapshot, engine, beside)
     }
 
     fn diagnose(&self, context: &context::CheckContext<'_>) -> culprit_model::error::Result<Vec<crate::Finding>>;
@@ -114,9 +117,13 @@ macro_rules! check_table {
     ($($area:ident { $($owner:ident::$check:ident => $registered:path,)+ })+) => {
         $(pub(crate) const $area: &[BuiltinCheck] = &[$(&$registered,)+];)+
 
-        /// Every area's checks, in the order they run. Findings that rank the same keep this order.
+        static ORDER: std::sync::LazyLock<Vec<BuiltinCheck>> =
+            std::sync::LazyLock::new(|| own::ordered([$($area,)+].into_iter().flatten().copied()));
+
+        /// Every area's checks, in the order they run, and each engine's own ones in the place that it chose. Findings
+        /// that rank the same keep this order.
         pub(crate) fn builtins() -> impl Iterator<Item = BuiltinCheck> {
-            [$($area,)+].into_iter().flatten().copied()
+            ORDER.iter().copied()
         }
 
         const _: () = {
@@ -132,6 +139,8 @@ macro_rules! check_table {
             }
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
+                // The engine's own list has them. The last step of the move takes this whole match with it.
+                Listed::Mssql(Mssql::DamagedPages | Mssql::MissingIndex | Mssql::TuningAdvice) => {}
             };
         };
     };
@@ -139,7 +148,6 @@ macro_rules! check_table {
 
 check_table! {
     INDEXES {
-        Mssql::MissingIndex => indexes::MissingIndexCheck,
         Shared::FilteredScan => indexes::FilteredScanCheck,
         Shared::UnusedIndex => indexes::UnusedIndexCheck,
         Shared::DuplicateIndex => indexes::DuplicateIndexCheck,
@@ -151,7 +159,6 @@ check_table! {
         Shared::ScanHeavy => index_health::ScanHeavyCheck,
     }
     TUNING {
-        Mssql::TuningAdvice => tuning::TuningAdviceCheck,
         Shared::QueryFamily => tuning::QueryFamilyCheck,
     }
     QUERIES {
@@ -159,6 +166,7 @@ check_table! {
         Shared::RepeatedRequest => queries::repeated_request::RepeatedRequestCheck,
         Shared::HeavyQuery => queries::HeavyQueryCheck,
         Yugabyte::InternalRetries => yugabyte::internal_retries::InternalRetriesCheck,
+        Yugabyte::TerminatedQueries => yugabyte::terminated_queries::TerminatedQueriesCheck,
         Shared::ChattyQuery => queries::ChattyQueryCheck,
         Shared::PlanWarnings => queries::PlanWarningsCheck,
         Shared::PlanInsights => queries::PlanInsightsCheck,
@@ -171,6 +179,7 @@ check_table! {
     }
     MAINTENANCE {
         Clickhouse::ClickhouseHealth => clickhouse::ColumnarHealthCheck,
+        Clickhouse::DiskSpace => clickhouse::DiskSpaceCheck,
         Shared::StaleStatistics => maintenance::StaleStatsCheck,
         Mssql::HeapTable => maintenance::HeapTableCheck,
         Postgres::DeadRows => maintenance::DeadRowsCheck,
@@ -193,6 +202,7 @@ check_table! {
     }
     PRESSURE {
         Mssql::MemoryGrant => pressure::MemoryGrantCheck,
+        Mssql::QuerySpills => pressure::QuerySpillsCheck,
         Mssql::MemoryQueue => pressure::MemoryQueueCheck,
         Mssql::CompilePressure => pressure::CompilePressureCheck,
         Mssql::CompileQueue => pressure::CompileQueueCheck,
@@ -203,7 +213,8 @@ check_table! {
         Shared::NetworkWait => pressure::NetworkWaitCheck,
         Mssql::TierLimit => pressure::TierLimitCheck,
         Postgres::CheckpointPressure => pressure::CheckpointPressureCheck,
-        Mysql::RowLockWaits => pressure::RowLockWaitsCheck,
+        Mysql::RowLockWaits => mysql::row_lock_waits::RowLockWaitsCheck,
+        Mysql::MetadataLockWaits => mysql::row_lock_waits::MetadataLockWaitsCheck,
     }
     SIGNALS {
         Mssql::StorageCapacity => mssql::storage_capacity::StorageCapacityCheck,
@@ -217,12 +228,17 @@ check_table! {
         Postgres::JitOverhead => signals::JitOverheadCheck,
         Shared::LogVolume => signals::LogVolumeCheck,
         Shared::LockTime => signals::LockTimeCheck,
+        Shared::WorkShare => signals::WorkShareCheck,
+        Shared::ContentionShare => signals::ContentionShareCheck,
+        Shared::GrowingWork => signals::GrowingWorkCheck,
+        Shared::RepeatedWait => signals::RepeatedWaitCheck,
+        Shared::SampledShare => signals::SampledShareCheck,
         Shared::BigResult => signals::BigResultCheck,
         Mssql::HotRows => signals::HotRowsCheck,
         Mssql::LockEscalations => signals::LockEscalationsCheck,
         Mssql::LastPageInsert => signals::LastPageInsertCheck,
         Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,
-        Mysql::MissingHistogram => signals::MissingHistogramCheck,
+        Mysql::MissingHistogram => mysql::missing_histogram::MissingHistogramCheck,
         Postgres::HotUpdates => signals::HotUpdatesCheck,
         Shared::TableBloat => signals::TableBloatCheck,
         Shared::LargeRows => signals::LargeRowsCheck,

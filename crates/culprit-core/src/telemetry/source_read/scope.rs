@@ -1,12 +1,14 @@
 //! The composed source decides which acquisition context is authoritative.
 use super::{CollectionDescription, NativeReadContext, Result, SourceReadFocus, SourceReadQuestion, invalid};
 use crate::telemetry::SourceObservation;
-use culprit_model::{SourceContinuity, StateSourceCoverage};
-use culprit_protocol::{SourcePartition, source_read::QuestionDefinition};
+use culprit_model::StateSourceCoverage;
+use culprit_protocol::{
+    SourcePartition,
+    source_read::{QuestionDefinition, ReadQuestion},
+};
 
-pub type SourceReadExecutionScope = culprit_protocol::source_read::SourceReadExecutionScope<
-    <SourceReadQuestion as culprit_protocol::source_read::ReadQuestion>::SharedAuthority,
->;
+pub type SourceReadExecutionScope =
+    culprit_protocol::source_read::SourceReadExecutionScope<<SourceReadQuestion as ReadQuestion>::SharedAuthority>;
 
 impl SourceReadFocus {
     /// The reader names the operation it actually ran. A detached focus cannot relabel its result.
@@ -19,7 +21,7 @@ impl SourceReadFocus {
         if self.question != native || !self.target.same_resource(&context.target) {
             return Err(invalid());
         }
-        let QuestionDefinition::Snapshot(contract) = native.definition() else { return Err(invalid()) };
+        let QuestionDefinition::Snapshot(contract) = native.contract() else { return Err(invalid()) };
         let source = coverage.source.clone();
         let target = context.target.clone();
         let snapshot = contract.single_source(&context, coverage)?;
@@ -27,13 +29,7 @@ impl SourceReadFocus {
         if observation.source_read_question() != Some(native) {
             return Err(invalid());
         }
-        Ok(CollectionDescription {
-            target,
-            partition: SourcePartition::Target,
-            source,
-            continuity: SourceContinuity::Unverified,
-            observation,
-        })
+        Ok(CollectionDescription::of_read(target, SourcePartition::Target, source, observation))
     }
 }
 

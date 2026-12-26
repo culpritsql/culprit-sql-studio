@@ -1,5 +1,6 @@
 //! Native rows from the SQL Server operational scan and selected storage sources.
 use crate::{
+    facts::snapshot::SnapshotSample,
     resources::{
         files::MssqlDatabaseFile,
         space::{
@@ -28,11 +29,11 @@ pub enum OperationalRows {
     SuspectPages(SuspectPageSample),
 }
 
-/// The host binds the three keyed payloads to its observation union.
-pub trait OperationalSample: crate::resources::space::read::StorageEvidence {
-    fn allocation_sample(source: &str, reading: SpaceReading) -> Self;
-    fn file_sample(source: &str, key: String, file: MssqlDatabaseFile) -> Self;
-    fn sequence_sample(source: &str, reading: SequenceReading) -> Self;
+/// One row of an operational read, for the caller that keeps it.
+pub enum OperationalRow {
+    Allocation(SpaceReading),
+    File { key: String, file: MssqlDatabaseFile },
+    Sequence(SequenceReading),
 }
 
 impl OperationalRows {
@@ -47,20 +48,25 @@ impl OperationalRows {
         matches.then_some(()).ok_or_else(invalid_data)
     }
 
-    pub fn into_samples<Row: OperationalSample>(self, source: &str) -> Result<Vec<Row>> {
+    /// The rows as `bind` keeps them. A row that isn't valid afterwards refuses the whole read.
+    pub fn into_samples<Row: SnapshotSample>(
+        self,
+        source: &str,
+        bind: impl Fn(OperationalRow) -> Row,
+    ) -> Result<Vec<Row>> {
         self.require_source(source)?;
         let mut points = Vec::with_capacity(self.row_count());
-        let allocation = |reading| Row::allocation_sample(source, reading);
+        let allocation = |reading| bind(OperationalRow::Allocation(reading));
         match self {
             Self::Spaces(rows) => points.extend(rows.into_iter().map(allocation)),
             Self::Files { spaces, files, .. } => {
                 points.extend(spaces.into_iter().map(allocation));
                 for file in files {
-                    points.push(Row::file_sample(source, file.key()?, file));
+                    points.push(bind(OperationalRow::File { key: file.key()?, file }));
                 }
             }
             Self::Sequences(rows) => {
-                points.extend(rows.into_iter().map(|reading| Row::sequence_sample(source, reading)));
+                points.extend(rows.into_iter().map(|reading| bind(OperationalRow::Sequence(reading))));
             }
             Self::SuspectPages(_) => return Err(invalid_data()),
         }

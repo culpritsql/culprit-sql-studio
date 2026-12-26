@@ -12,7 +12,10 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{invalid, label};
+use crate::{
+    digest_history::{DigestList, TOOK},
+    invalid, label, server_clock,
+};
 
 pub const SUMMARY: &str = "performance_schema.events_statements_summary_by_digest";
 pub const HISTOGRAM: &str = "performance_schema.events_statements_histogram_by_digest";
@@ -105,15 +108,17 @@ fn ms_of(column: &str) -> String {
 /// Bind database, lower clock and, if present, upper clock in that order. The SQL never contains captured text.
 pub fn slow_log_query(upper_bound: bool, max_rows: u32) -> String {
     let limit = (max_rows as usize).min(MAX_SLOW_LOG_ROWS);
+    let bound = server_clock::as_logged("?");
     format!(
-        "/* culprit */ SELECT DATE_FORMAT(start_time, '%Y-%m-%dT%H:%i:%sZ') AS at, UNIX_TIMESTAMP(start_time) AS epoch,
+        "/* culprit */ SELECT DATE_FORMAT({utc}, '%Y-%m-%dT%H:%i:%sZ') AS at, UNIX_TIMESTAMP({utc}) AS epoch,
                 {query} AS ms, {lock} AS lock_ms, rows_sent, rows_examined, CONVERT(sql_text USING utf8mb4) AS sql_text
            FROM mysql.slow_log
-          WHERE db = ? AND start_time >= ? {until}
+          WHERE db = ? AND start_time >= {bound} {until}
           ORDER BY start_time DESC LIMIT {limit}",
+        utc = server_clock::logged_utc("start_time"),
         query = ms_of("query_time"),
         lock = ms_of("lock_time"),
-        until = if upper_bound { "AND start_time < ?" } else { "" },
+        until = if upper_bound { format!("AND start_time < {bound}") } else { String::new() },
     )
 }
 
@@ -127,9 +132,6 @@ pub const DIGEST_COLUMNS_QUERY: &str = "/* culprit */ SELECT COLUMN_NAME AS name
 pub const STATEMENT_CONSUMERS_SQL: &str =
     "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers
       WHERE NAME IN ('global_instrumentation','thread_instrumentation','statements_digest','events_statements_cpu')";
-
-pub const OVERFLOW_CALLS_SQL: &str =
-    "SELECT COUNT_STAR AS calls FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
 
 pub const DISABLED_STATEMENT_CONSUMERS_SQL: &str = "SELECT NAME AS name FROM performance_schema.setup_consumers
       WHERE NAME IN ('events_statements_current', 'events_statements_history_long') AND ENABLED = 'NO'";
@@ -153,6 +155,10 @@ pub struct StatementConsumers {
     pub digest_enabled: bool,
 }
 
+/// The settings behind [`StatementConsumers::digest_enabled`], as the server calls them.
+pub const DIGEST_CONSUMERS: &str =
+    "global_instrumentation, thread_instrumentation, statements_digest (performance_schema.setup_consumers)";
+
 pub fn decode_statement_consumers(rows: &[impl crate::reads::NativeEvidenceRow]) -> Result<StatementConsumers> {
     let mut enabled = BTreeSet::new();
     for row in rows {
@@ -169,20 +175,26 @@ pub fn decode_statement_consumers(rows: &[impl crate::reads::NativeEvidenceRow])
     })
 }
 
-pub fn statement_definitions_query(has_first_seen: bool, row_limit: usize, sql_limit: usize) -> String {
+pub(crate) fn statement_definitions_query(
+    available: &BTreeSet<String>,
+    list: &DigestList,
+    max_rows: u32,
+    sql_limit: usize,
+) -> String {
     let mut columns = vec![
         "DIGEST AS digest".to_owned(),
         "SCHEMA_NAME AS schema_name".into(),
         "DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at".into(),
     ];
-    if has_first_seen {
+    if available.contains("FIRST_SEEN") {
         // UNIX_TIMESTAMP reads the native TIMESTAMP independent of the session's display zone.
         columns.push("CAST(UNIX_TIMESTAMP(FIRST_SEEN) * 1000000 AS UNSIGNED) AS first_seen_us".into());
     }
     columns
         .push(format!("CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"));
     columns.push("OCTET_LENGTH(DIGEST_TEXT) AS source_text_bytes".into());
-    format!("SELECT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {row_limit}", columns.join(","))
+    let list = list.clause(available, max_rows);
+    format!("SELECT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL{list}", columns.join(","))
 }
 
 /// Caller must have validated `statement` as a single statement for the engine grammar.
@@ -209,13 +221,14 @@ pub fn slow_log_ignored(sql: &str, tag: &str) -> bool {
         || head.starts_with("SET ")
 }
 
+/// `consumers_off`: `None` where the server didn't say whether it keeps the texts of statements.
 pub fn no_plans_words(
     flavor: crate::reads::Flavor,
     sample_text: bool,
-    consumers_off: bool,
+    consumers_off: Option<bool>,
 ) -> (culprit_model::i18n::Message, Option<culprit_model::i18n::Message>) {
     use culprit_model::i18n::Message;
-    if !sample_text && consumers_off {
+    if !sample_text && consumers_off == Some(true) {
         let names = ["events_statements_current", "events_statements_history_long"];
         let settings: Vec<String> = names.iter().map(|n| format!("performance_schema_consumer_{n} = ON")).collect();
         // MySQL 8.0 keeps a sample statement per digest; MariaDB never does.
@@ -237,8 +250,13 @@ pub fn no_plans_words(
             )),
         );
     }
+    let why = if !sample_text && consumers_off.is_none() {
+        culprit_model::message!("provider.mysql.plans.none_planned_unknown")
+    } else {
+        culprit_model::message!("provider.mysql.plans.none_planned")
+    };
     (
-        culprit_model::message!("provider.mysql.plans.none_planned"),
+        why,
         (!sample_text).then(|| {
             culprit_model::message!(
                 "provider.mysql.plans.history_only_hint",
@@ -249,16 +267,24 @@ pub fn no_plans_words(
     )
 }
 
-/// Qualified retained counters use a separate query from the interactive digest/sample reader.
-pub fn statement_counters_query(available: &BTreeSet<String>, cpu_enabled: bool, max_rows: u32) -> Result<String> {
+/// Qualified retained counters use a separate query from the interactive digest/sample reader. The server has read all of
+/// its rows before it sends the first one, so they are from one moment however slowly somebody takes them.
+pub(crate) fn statement_counters_query(
+    available: &BTreeSet<String>,
+    cpu_enabled: bool,
+    list: &DigestList,
+    max_rows: u32,
+) -> Result<String> {
     let required = ["SCHEMA_NAME", "DIGEST", "DIGEST_TEXT", "COUNT_STAR", "SUM_TIMER_WAIT"];
     if max_rows == 0 || !required.iter().all(|column| available.contains(*column)) {
         return Err(invalid());
     }
+    let took = format!("CAST(GREATEST({TOOK},0) AS UNSIGNED) AS took_us");
     let mut columns = vec![
         "DIGEST AS digest",
         "SCHEMA_NAME AS schema_name",
         "DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at",
+        took.as_str(),
     ];
     if available.contains("FIRST_SEEN") {
         columns.push("CAST(UNIX_TIMESTAMP(FIRST_SEEN) * 1000000 AS UNSIGNED) AS first_seen_us");
@@ -271,8 +297,9 @@ pub fn statement_counters_query(available: &BTreeSet<String>, cpu_enabled: bool,
             .filter(|column| available.contains(*column) && (*column != "SUM_CPU_TIME" || cpu_enabled)),
     );
     Ok(format!(
-        "/* culprit */ SELECT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {max_rows}",
-        columns.join(",")
+        "/* culprit */ SELECT SQL_BUFFER_RESULT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL{}",
+        columns.join(","),
+        list.clause(available, max_rows)
     ))
 }
 

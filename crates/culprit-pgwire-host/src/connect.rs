@@ -6,7 +6,7 @@ use std::time::Duration;
 
 #[cfg(test)]
 use culprit_model::AuthKind;
-use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
+use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass, SourceRefusal};
 use culprit_model::i18n::Message;
 use culprit_model::{
     ConnectionSecuritySpec, Engine, Error, ErrorCode, Result,
@@ -32,7 +32,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::WirePolicy;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SERVER_LIMIT_GRACE: Duration = Duration::from_secs(1);
 
 /// Timeouts applied to a session. Collectors read bigger catalogs than interactive calls.
@@ -61,10 +61,16 @@ pub struct Connector {
     transport: Option<Arc<dyn ConnectionTransport>>,
     profile: Option<culprit_read::NativeProfileGuard>,
     pub fence: culprit_read::ReadFence,
+    pub(crate) sessions: culprit_read::SessionRecord,
+    /// How many of the policy's statements that name a session, from the first one on, this server refuses for good.
+    /// Each refusal is an error in the server's log, so one is enough for all connections.
+    pub(crate) refused_names: Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) observation: Option<Arc<dyn WireObserver>>,
     pub host: String,
     pub port: u16,
 }
+// The driver's configuration holds the password in plain text.
+culprit_model::never_implements!(Connector: std::fmt::Debug);
 
 /// A live wire session bound to the policy that admitted its connection.
 #[must_use = "finish the session to confirm driver shutdown"]
@@ -211,6 +217,8 @@ impl Connector {
             owner,
             policy,
             fence: culprit_read::ReadFence::default(),
+            sessions: culprit_read::SessionRecord::default(),
+            refused_names: Arc::default(),
             observation: None,
             config,
             tls,
@@ -263,8 +271,10 @@ impl Connector {
         }
         // The server ends a statement at its own limit, and its answer explains more than ours would.
         let deadline = tokio::time::Instant::now() + work + SERVER_LIMIT_GRACE;
-        let wire = SettledClient::from_observed(self.connect_unconfigured().await?);
-        let setup = async { wire.client().batch_execute(&session_setup(limits)).await.map_err(map_error) };
+        let session = self.dial().await?;
+        let login = session.login_process().await;
+        let wire = SettledClient::from_observed(session);
+        let setup = self.set_up(wire.client(), login, limits);
         if let Err(refused) = wire.within(deadline, setup).await.value() {
             return Err(wire.finish(refused).await.unwrap_err());
         }
@@ -278,16 +288,38 @@ impl Connector {
     }
 
     pub async fn connect_observed(&self, limits: SessionLimits) -> Result<ObservedSession> {
-        let session = self.connect_unconfigured().await?;
-        session.client().batch_execute(&session_setup(limits)).await.map_err(map_error)?;
+        let session = self.dial().await?;
+        self.set_up(session.client(), session.login_process().await, limits).await?;
         Ok(session)
     }
 
-    /// Only the owned native reader may defer setup; it runs these commands under the same cancellation owner
-    /// as every subsequent statistics query before returning any caller-requested data.
+    /// Give a session its settings, so that it can say which limit it has, and write it down before its first read.
+    async fn set_up(&self, client: &WireClient, login: Option<i32>, limits: SessionLimits) -> Result<()> {
+        client.batch_execute(&self.with_own_setting(session_setup(limits))).await.map_err(map_error)?;
+        self.write_down(client, login).await
+    }
+
+    pub(crate) fn with_own_setting(&self, mut setup: String) -> String {
+        if let Some(own) = self.policy.own_setting {
+            setup.push_str("; ");
+            setup.push_str(&culprit_pgwire::rows::tagged(own));
+        }
+        setup
+    }
+
+    /// A session with the settings of its server, for test fixtures only.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn connect_unconfigured(&self) -> Result<ObservedSession> {
+        self.dial().await
+    }
+
+    /// A session without its settings that isn't written down yet, so nothing may be read on it.
+    pub(crate) async fn dial(&self) -> Result<ObservedSession> {
         let (config, endpoint) = self.dial_config().await?;
         self.check_profile()?;
+        if let Some(journal) = self.sessions.journal() {
+            journal.opening().await?;
+        }
         let lease = endpoint.as_ref().and_then(|endpoint| endpoint.attempt.clone());
         let dial =
             culprit_pgwire::connect(&config, self.tls.clone(), self.fence.clone(), self.policy.statement_suffix, lease);
@@ -301,6 +333,27 @@ impl Connector {
             })?
             .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))
     }
+}
+
+/// A connector to a scripted server on this machine.
+#[cfg(test)]
+pub(crate) fn loopback(port: u16) -> Connector {
+    loopback_of(crate::fixture::POSTGRES, port)
+}
+
+#[cfg(test)]
+pub(crate) fn loopback_of(engine: culprit_model::EngineId, port: u16) -> Connector {
+    let roster = crate::fixture::roster();
+    let owner = roster.require(&engine).unwrap();
+    let spec = ConnectionSpec {
+        engine: Some(engine),
+        host: "127.0.0.1".into(),
+        port: Some(port),
+        user: Some("monitor".into()),
+        options: [("sslmode".into(), "prefer".into())].into(),
+        ..Default::default()
+    };
+    Connector::new_in(&spec, owner, crate::policy::fixture(owner.id())).unwrap()
 }
 
 pub fn session_setup(limits: SessionLimits) -> String {
@@ -426,7 +479,13 @@ fn full_message(error: &tokio_postgres::Error) -> String {
 
 fn map_connect_error(error: tokio_postgres::Error, connector: &Connector) -> Error {
     if error.as_db_error().is_some() {
-        return map_error(error);
+        let refused = map_error(error);
+        // The login may have every right that a read declares, and still not be let into this database.
+        return if refused.code == ErrorCode::PermissionDenied {
+            refused.with_refusal(SourceRefusal::missing_right(connector.policy.database_access))
+        } else {
+            refused
+        };
     }
     let native_detail = full_message(&error);
     let kind = io_kind(&error);
@@ -553,7 +612,7 @@ pub fn map_error(error: tokio_postgres::Error) -> Error {
 
 fn sqlstate_class(code: &str) -> DatabaseFailure {
     match code {
-        "42501" | "25006" => DatabaseFailure::Permission,
+        "42501" => DatabaseFailure::Permission,
         "3D000" | "3F000" | "42P01" | "42703" | "42883" | "42704" => DatabaseFailure::MissingObject,
         "42601" => DatabaseFailure::Syntax,
         "08001" | "08003" | "08006" | "53300" | "57P01" | "57P02" | "57P03" => DatabaseFailure::Unavailable,
@@ -690,6 +749,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_database_that_refuses_the_login_names_the_right_to_enter_it_and_not_the_one_of_the_read() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut specification = spec(Some("disable"));
+        specification.host = "127.0.0.1".into();
+        specification.port = Some(listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let length = client.read_u32().await.unwrap();
+            client.read_exact(&mut vec![0; length as usize - 4]).await.unwrap();
+            let fields = b"SFATAL\0VFATAL\0C42501\0Mpermission denied for database\0\0";
+            client.write_u8(b'E').await.unwrap();
+            client.write_u32(fields.len() as u32 + 4).await.unwrap();
+            client.write_all(fields).await.unwrap();
+        });
+        let owner = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap();
+        let connector = admitted_connector(&specification, owner).unwrap();
+        let refused = connector.connect_unconfigured().await.err().unwrap();
+        server.await.unwrap();
+        assert_eq!(refused.code, ErrorCode::PermissionDenied);
+        let declared = [culprit_model::error::DeclaredRight::everywhere("SEE EVERYTHING")];
+        assert_eq!(
+            culprit_read::name_missing_right(refused, &declared).diagnostic().unwrap().refusal,
+            Some(SourceRefusal::missing_right(connector.policy().database_access))
+        );
+    }
+
+    #[tokio::test]
     async fn routed_tcp_keeps_the_remote_tls_and_iam_identity() {
         let roster = crate::fixture::roster();
         let spec = ConnectionSpec {
@@ -711,6 +799,16 @@ mod tests {
         assert_eq!(config.get_ports(), &[15432]);
         assert!(matches!(config.get_ssl_mode(), SslMode::Require));
         assert_eq!(connector.port, 5432);
+    }
+
+    /// A settings read knows the values of our SETs from those of the server. One that is sent at the login stands for
+    /// both, so only our name is sent there.
+    #[tokio::test]
+    async fn the_login_sends_no_setting_but_our_name() {
+        let owner = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap();
+        let connector = admitted_connector(&spec(None), owner).unwrap();
+        let (config, _) = connector.dial_config().await.unwrap();
+        assert_eq!((config.get_application_name(), config.get_options()), (Some("culprit"), None));
     }
 
     fn spec(sslmode: Option<&str>) -> ConnectionSpec {

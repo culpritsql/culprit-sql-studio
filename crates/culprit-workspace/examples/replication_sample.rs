@@ -2,13 +2,15 @@
 
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 use crate::capture_fixtures::replication::ReplicationCase;
 use crate::capture_fixtures::replication::replication_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
 use culprit_protocol::reports::replication_report::ReplicationReport;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)
@@ -45,11 +47,8 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         reports.insert(name, culprit_core::analysis::replication::explain(&snapshot(case)?, true)?);
     }
     reports.insert("limited", limited()?);
-    let output = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/replication.sample.json"));
-    std::fs::write(output, serde_json::to_string_pretty(&reports)? + "\n")?;
+    let path = recordings::folder().join("replication.sample.json");
+    std::fs::write(path, serde_json::to_string_pretty(&reports)? + "\n")?;
     Ok(())
 }
 

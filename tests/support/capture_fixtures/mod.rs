@@ -23,6 +23,8 @@ use culprit_model::{
 use culprit_protocol::{CollectionTarget, SampleHistoryDescription, activity::ActivityCounters};
 
 pub mod activity;
+#[path = "../analyses_of_a_revision.rs"]
+pub mod analyses_of_a_revision;
 pub mod backup_history;
 #[cfg(test)]
 pub mod baseline_profile;
@@ -40,8 +42,6 @@ pub mod columnstore;
 pub mod columnstore_rowgroups;
 #[cfg(any(test, feature = "collector"))]
 pub mod commit_pipeline;
-#[cfg(test)]
-pub mod compatible_read;
 pub mod compilation_definitions;
 pub mod compilation_intervals;
 pub mod completed_spills;
@@ -54,6 +54,7 @@ pub mod database_properties;
 pub mod derived_diagnoses;
 pub mod diagnostic_originals;
 pub mod diagnostics;
+pub mod failing_hours;
 pub mod file_io;
 pub mod full_text_populations;
 pub mod galera;
@@ -89,13 +90,9 @@ pub mod object_definitions;
 pub mod observations;
 pub mod output_blocking;
 pub mod output_grant;
-#[cfg(test)]
-pub mod page_holder;
 pub mod page_server_reads;
 pub mod page_task_holders;
 pub mod page_waits;
-#[cfg(test)]
-pub mod page_writer;
 pub mod page_writers;
 pub mod performance_counters;
 pub mod pool_settings;
@@ -111,8 +108,6 @@ pub mod relational_input_question;
 pub mod replication;
 pub mod request_memory;
 pub mod resource_io;
-#[cfg(test)]
-pub mod scalar_plan_diagnostics;
 pub mod session_census;
 pub mod session_memory;
 #[cfg(any(test, feature = "collector"))]
@@ -168,7 +163,7 @@ pub fn captured_read(
     });
     let observations = observations.collect();
     let reference = culprit_protocol::DiagnosticCaptureRef {
-        manifest_sha256: digest(format!("captured-read-manifest-{sequence}").as_bytes()),
+        manifest_sha256: digest(format!("captured-read-manifest-{sequence}").as_bytes()).into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
         capture,
     };
@@ -213,6 +208,13 @@ pub fn assert_statement_work_capture(
     assert!(SourceObservation::statement_counter_snapshot(source, rows).unwrap().is_valid());
 }
 
+/// A capture may hold this row: it passes every check that a saved row goes through.
+pub fn assert_saves(source: &CollectionDescription, record: &TelemetryRecord) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let capture = CaptureIdentity { observation_id: "fixture".into(), revision: None };
+    ExportedRecord::new_in(source, &capture, record.clone(), owner).unwrap();
+}
 pub fn assert_operational_capture(
     capture: &culprit_core::evidence::EvidenceCapture,
     source: &CollectionDescription,
@@ -326,7 +328,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
 
 pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
-    let source = culprit_core::source_id::QUERY_COMPILATION;
+    let source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
     manifest.source.source = "query-compilation-fixture".into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
@@ -428,15 +430,17 @@ pub fn activity_sample() -> ActivityObservation {
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some(Counter::new(120_000)),
+        elapsed_ms: Some(Counter::new(420_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters::default()),
         wait: None,
         query_hash: None,
+        code: None,
         statement_identity: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        previous: None,
         statement_maintenance: None,
     }
 }

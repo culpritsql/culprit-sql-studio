@@ -11,33 +11,11 @@ mod postgres;
 mod tests;
 
 pub use mssql::MssqlAgentJobsSnapshot;
-pub(crate) use mssql::agent_metadata_matches_source;
 pub use mysql::{MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size};
 pub use postgres::TimescaleJobsSnapshot;
-pub(crate) use postgres::{
-    timescale_metadata_accepts, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
-};
 
 pub(in crate::telemetry::jobs) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
-}
-
-fn scheduler_original<'a>(
-    source: &'a CollectionDescription,
-    snapshot: &'a super::StateSnapshotDescription,
-) -> Option<culprit_protocol::scheduler::SchedulerOriginal<'a>> {
-    if snapshot.dataset != SnapshotDataset::Jobs || !snapshot.is_valid() {
-        return None;
-    }
-    Some(culprit_protocol::scheduler::SchedulerOriginal {
-        source: &source.source,
-        target: &source.target,
-        partition: &source.partition,
-        observed_from: &snapshot.observed_from,
-        observed_until: &snapshot.observed_until,
-        records: snapshot.records,
-        coverage: &snapshot.sources,
-    })
 }
 
 impl EngineFact {

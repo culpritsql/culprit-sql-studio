@@ -120,7 +120,9 @@ impl super::NativeChecks for Sqlite {
         source: crate::ResolvedSnapshot<'s>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         source.access().require_owner(culprit_sqlite_knowledge::ID)?;
-        Ok(Some(Box::new(culprit_sqlite_knowledge::checks::ConfigDiagnosis)))
+        let snapshot = source.wire();
+        let broken = crate::facts::sqlite::broken_foreign_keys(snapshot);
+        Ok(Some(Box::new(culprit_sqlite_knowledge::checks::bind_config(snapshot.section_origin()?, broken))))
     }
 }
 

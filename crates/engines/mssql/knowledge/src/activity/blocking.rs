@@ -1,23 +1,23 @@
 //! Native coordinates selected from a blocking parent and the completed bounded follow-up.
 use super::MssqlActivityPoint;
-use culprit_model::{NativeActivityIdentity, Result};
-use culprit_protocol::{
-    CollectionStop, CollectionTarget, SourcePartition, activity::ACTIVITY_SESSIONS_SOURCE,
-    request_work::NativeRequestOrigin,
-};
+use culprit_model::Result;
+use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, activity::ACTIVITY_SESSIONS_SOURCE};
+
+mod lookup;
+pub use lookup::BlockingLookup;
 
 pub const SOURCE: &str = "mssql-blocking";
 
 /// Blocking lookups require a qualified writable SQL Server sessions focus with session-generation authority.
 pub fn validate_blocking_focus(
-    is_blocking_focus: bool,
+    has_others_to_ask_about: bool,
     source: &str,
     target: &CollectionTarget,
     has_session_generation_authority: bool,
     database_writable: Option<bool>,
     partition: &SourcePartition,
 ) -> Result<()> {
-    if !is_blocking_focus
+    if !has_others_to_ask_about
         || source != ACTIVITY_SESSIONS_SOURCE
         || target.engine() != crate::ID
         || !has_session_generation_authority
@@ -27,46 +27,6 @@ pub fn validate_blocking_focus(
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(())
-}
-
-pub struct BlockingLookup {
-    pub origin: NativeRequestOrigin,
-    pub epoch: String,
-    pub query_hash: Option<String>,
-    pub owner_sessions: Vec<NativeActivityIdentity>,
-}
-
-impl BlockingLookup {
-    pub fn from_focus<SessionCtx, Lock>(
-        focus: &culprit_protocol::activity::ActivityRequestFocus<
-            culprit_protocol::activity::RequestPoint<SessionCtx, Lock>,
-        >,
-    ) -> Result<Self>
-    where
-        SessionCtx: culprit_protocol::activity::RequestSession,
-        Lock: culprit_protocol::activity::ActivityLock,
-    {
-        validate_blocking_focus(
-            focus.is_blocking_focus(),
-            &focus.source,
-            &focus.target,
-            focus.original.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
-            focus.database_writable,
-            &focus.partition,
-        )?;
-        let owners = focus
-            .original
-            .wait
-            .iter()
-            .flat_map(|wait| &wait.owners)
-            .filter_map(culprit_protocol::ActivityWaitOwner::session);
-        Ok(Self {
-            origin: focus.request_origin().into_owned(),
-            epoch: focus.epoch.clone(),
-            query_hash: focus.original.query_hash.clone(),
-            owner_sessions: owners.collect(),
-        })
-    }
 }
 
 pub type BlockingRead = culprit_protocol::activity::NativeBlockingRead<MssqlActivityPoint>;

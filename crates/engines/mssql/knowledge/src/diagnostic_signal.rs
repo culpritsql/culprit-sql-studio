@@ -1,13 +1,23 @@
 //! Native request diagnostics and parallel task evidence for SQL Server.
 use crate::request_work::page_waits::MssqlPageTaskWait;
+use culprit_check_kit::{
+    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    own_signals::{GeneralQuestion, OwnSignal, SignalName},
+};
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
-use culprit_protocol::activity::ActivityPoint;
+use culprit_protocol::activity::{ActivityPoint, CodeIdentity};
+use culprit_protocol::blocking::Contended;
+use culprit_protocol::collector_diagnostics::WholePoll;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use ts_rs::TS;
 
 mod focus;
+pub use focus::BEFORE_CURRENT_WORK;
 pub mod original;
 mod tasks;
 pub use tasks::TaskPoint;
@@ -19,23 +29,38 @@ pub enum MssqlDiagnosticSignal {
     RequestMemory {
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
+        /// The text of a request that had no current statement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<CodeIdentity>,
     },
     CompilationAdmission {
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
+        /// The text of a request that had no current statement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<CodeIdentity>,
     },
     WorkerStarvation {
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
+        /// The text of a request that had no current statement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<CodeIdentity>,
     },
     /// An affected native request, not proof that this query caused the service's log-rate limit.
     LogRateGovernance {
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
+        /// The text of a request that had no current statement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<CodeIdentity>,
     },
     PageWait {
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
+        /// The text of a request that had no current statement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<CodeIdentity>,
         resource: ObservedWaitResource,
     },
     /// One actual retained parallel-task wait. Its page receipt, not a reused task address, identifies the point.
@@ -54,19 +79,22 @@ impl MssqlDiagnosticSignal {
         let class = point.request_wait()?.class?;
         let key = &point.key;
         let statement_identity = &point.statement_identity;
+        let code = point.code_without_a_statement().cloned();
         let local = point.scope == ActivityScopeBasis::RequestDatabase;
         match class {
-            ActivityWaitClass::CompilationAdmission => {
-                Some(Self::CompilationAdmission { key: key.clone(), statement_identity: statement_identity.clone() })
-            }
+            ActivityWaitClass::CompilationAdmission => Some(Self::CompilationAdmission {
+                key: key.clone(),
+                statement_identity: statement_identity.clone(),
+                code,
+            }),
             ActivityWaitClass::WorkerQueue if local => {
-                Some(Self::WorkerStarvation { key: key.clone(), statement_identity: statement_identity.clone() })
+                Some(Self::WorkerStarvation { key: key.clone(), statement_identity: statement_identity.clone(), code })
             }
             ActivityWaitClass::ExecutionGrant => {
-                Some(Self::RequestMemory { key: key.clone(), statement_identity: statement_identity.clone() })
+                Some(Self::RequestMemory { key: key.clone(), statement_identity: statement_identity.clone(), code })
             }
             ActivityWaitClass::LogRateGovernance if local => {
-                Some(Self::LogRateGovernance { key: key.clone(), statement_identity: statement_identity.clone() })
+                Some(Self::LogRateGovernance { key: key.clone(), statement_identity: statement_identity.clone(), code })
             }
             _ => None,
         }
@@ -81,46 +109,14 @@ impl MssqlDiagnosticSignal {
             .map(|resource| Self::PageWait {
                 key: point.key.clone(),
                 statement_identity: point.statement_identity.clone(),
+                code: point.code_without_a_statement().cloned(),
                 resource: resource.clone(),
             })
     }
+}
 
-    pub fn accepts_participant_recovery(&self) -> bool {
-        matches!(self, Self::PageWait { .. })
-    }
-
-    pub fn unenrolled_wait_question(&self) -> Option<crate::source_read::MssqlQuestion> {
-        match self {
-            Self::WorkerStarvation { .. } => {
-                crate::source_read::from_observed_wait(culprit_model::waits::WaitClass::Workers, None)
-            }
-            _ => None,
-        }
-    }
-
-    pub fn activity_key(&self) -> &ActivityKey {
-        match self {
-            Self::PageWait { key, .. }
-            | Self::PageTaskWait { key, .. }
-            | Self::RequestMemory { key, .. }
-            | Self::LogRateGovernance { key, .. }
-            | Self::CompilationAdmission { key, .. }
-            | Self::WorkerStarvation { key, .. } => key,
-        }
-    }
-
-    pub fn history_question(&self) -> Result<culprit_model::i18n::Message, &'static str> {
-        match self {
-            Self::WorkerStarvation { .. } => Ok(culprit_model::message!("view.worker_starvation.question")),
-            Self::RequestMemory { .. } => Err("memory"),
-            Self::CompilationAdmission { .. } => Err("compilation"),
-            Self::LogRateGovernance { .. } => Err("log"),
-            Self::PageWait { .. } => Err("page"),
-            Self::PageTaskWait { .. } => Err("task-page"),
-        }
-    }
-
-    pub fn is_valid(&self) -> bool {
+impl OwnSignal for MssqlDiagnosticSignal {
+    fn is_valid(&self) -> bool {
         let key = self.activity_key();
         if !key.is_valid() || key.request.is_none() {
             return false;
@@ -143,17 +139,120 @@ impl MssqlDiagnosticSignal {
                     && task.resource.kind == WaitResourceKind::MemoryPage
                     && task.matches_activity_key(key)
             }
-            Self::PageWait { statement_identity, resource, .. } => {
-                statement_identity.as_ref().is_none_or(NativeIdentity::is_valid) && is_page(resource)
+            Self::PageWait { statement_identity, code, resource, .. } => {
+                valid_work(statement_identity.as_ref(), code.as_ref()) && is_page(resource)
             }
-            Self::RequestMemory { statement_identity, .. }
-            | Self::LogRateGovernance { statement_identity, .. }
-            | Self::CompilationAdmission { statement_identity, .. }
-            | Self::WorkerStarvation { statement_identity, .. } => {
-                statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
+            Self::RequestMemory { statement_identity, code, .. }
+            | Self::LogRateGovernance { statement_identity, code, .. }
+            | Self::CompilationAdmission { statement_identity, code, .. }
+            | Self::WorkerStarvation { statement_identity, code, .. } => {
+                valid_work(statement_identity.as_ref(), code.as_ref())
             }
         }
     }
+
+    fn activity_key(&self) -> &ActivityKey {
+        match self {
+            Self::PageWait { key, .. }
+            | Self::PageTaskWait { key, .. }
+            | Self::RequestMemory { key, .. }
+            | Self::LogRateGovernance { key, .. }
+            | Self::CompilationAdmission { key, .. }
+            | Self::WorkerStarvation { key, .. } => key,
+        }
+    }
+
+    fn general_question(&self) -> GeneralQuestion {
+        match self {
+            // The poll saw the request. Which task waited for which page comes from the page of tasks.
+            Self::PageTaskWait { .. } => GeneralQuestion::AboutItsEvidence,
+            // No poll shows a text, and the other question of these two reads none of whoever has gone on.
+            Self::LogRateGovernance { .. } | Self::WorkerStarvation { .. } => GeneralQuestion::AboutThoseInvolved,
+            _ => match self.primary_questions(None)[0]
+                .map(|first| crate::focused_recipe::rules(first).recipe.whole_poll)
+            {
+                Some(Some(WholePoll::Latest)) => GeneralQuestion::AboutTheRequestAndOthers,
+                Some(_) => GeneralQuestion::AboutTheRequest,
+                None => GeneralQuestion::Nothing,
+            },
+        }
+    }
+
+    fn name(&self) -> SignalName {
+        match self {
+            Self::WorkerStarvation { .. } => {
+                SignalName::Own(culprit_model::message!("view.worker_starvation.question"))
+            }
+            Self::RequestMemory { .. } => SignalName::Kind("memory"),
+            Self::CompilationAdmission { .. } => SignalName::Kind("compilation"),
+            Self::LogRateGovernance { .. } => SignalName::Kind("log"),
+            Self::PageWait { .. } => SignalName::Kind("page"),
+            Self::PageTaskWait { .. } => SignalName::Kind("task-page"),
+        }
+    }
+}
+
+impl Trouble for MssqlDiagnosticSignal {
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(self.asks())
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::RequestMemory { .. } => crate::who::MEMORY,
+            Self::CompilationAdmission { .. } => crate::who::COMPILING,
+            Self::WorkerStarvation { .. } => culprit_check_kit::who::WORKERS,
+            Self::LogRateGovernance { .. } => crate::who::LOG_RATE,
+            Self::PageWait { .. } | Self::PageTaskWait { .. } => crate::who::PAGE,
+        }
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn contended(&self) -> Option<Contended> {
+        Some(match self {
+            Self::PageWait { resource, .. } => Contended::Resource(resource.clone()),
+            // It is about one task, and only a follow-up read shows its page.
+            Self::PageTaskWait { .. } => return None,
+            Self::RequestMemory { .. } => Contended::Shortage(ActivityWaitClass::ExecutionGrant),
+            Self::CompilationAdmission { .. } => Contended::Shortage(ActivityWaitClass::CompilationAdmission),
+            Self::WorkerStarvation { .. } => Contended::Shortage(ActivityWaitClass::WorkerQueue),
+            Self::LogRateGovernance { .. } => Contended::Shortage(ActivityWaitClass::LogRateGovernance),
+        })
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn incident_limit(&self) -> Option<IncidentLimit> {
+        match self {
+            Self::PageWait { .. }
+            | Self::PageTaskWait { .. }
+            | Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
+        }
+    }
+
+    /// What this request has in common with others in the same trouble.
+    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        let page = |resource: &ObservedWaitResource| {
+            let awaited = if resource.kind == WaitResourceKind::PageIo { "storage" } else { "memory" };
+            Some(Cow::Owned(format!("{awaited} page {}", resource.native.id)))
+        };
+        match self {
+            Self::PageWait { resource, .. } => page(resource),
+            Self::PageTaskWait { task, .. } => page(&task.resource),
+            // The server doesn't say in a request which pool or which gate it waits for.
+            Self::RequestMemory { .. } => Some(Cow::Borrowed("query memory")),
+            Self::CompilationAdmission { .. } => Some(Cow::Borrowed("compiling")),
+            Self::WorkerStarvation { .. } => Some(Cow::Borrowed("workers")),
+            Self::LogRateGovernance { .. } => Some(Cow::Borrowed("log rate")),
+        }
+    }
+}
+
+/// A request has a current statement or only its text, never both.
+fn valid_work(statement: Option<&NativeIdentity>, code: Option<&CodeIdentity>) -> bool {
+    statement.is_none_or(NativeIdentity::is_valid) && code.is_none_or(|code| statement.is_none() && code.is_valid())
 }
 
 fn is_page(resource: &ObservedWaitResource) -> bool {

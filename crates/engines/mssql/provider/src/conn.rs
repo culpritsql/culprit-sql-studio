@@ -5,7 +5,12 @@ use crate::read::connection_work::{native_phase, route_phase};
 use culprit_model::{
     AuthKind, Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
-use culprit_mssql_knowledge::lost_read::SessionIdentity;
+use culprit_mssql_knowledge::{
+    activity::reads::{optional_parts::RefusedParts, visibility::is_missing_right},
+    lost_read::SessionIdentity,
+    rights,
+    session::LOCK_WAIT_MS,
+};
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
     resolve_flag_option, resolve_raw_mode, resolve_single_option, transport_error, validate_certificate_options,
@@ -77,7 +82,8 @@ const MAX_IDLE: usize = 4;
 /// The session then tells who it is, so that its end can be proven if the connection is lost.
 pub(crate) static STATS_SESSION_SETUP: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\n{}",
+        "SET LOCK_TIMEOUT {LOCK_WAIT_MS}; SET DEADLOCK_PRIORITY LOW; \
+         SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\n{}",
         culprit_mssql_knowledge::lost_read::IDENTIFY.as_str()
     )
 });
@@ -591,6 +597,9 @@ impl IdleClient {
 pub(crate) struct Pool {
     #[cfg(all(feature = "native-test-support", debug_assertions))]
     pub(crate) script: Option<crate::read::scripted::Slot>,
+    /// Changes a statement on its way to a real server, for a test that needs it to wait.
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
+    pub(crate) reworded: Option<fn(&str) -> String>,
     #[cfg(any(test, feature = "native-test-support"))]
     recv_buffer_bytes: Option<u32>,
     config: Config,
@@ -600,8 +609,12 @@ pub(crate) struct Pool {
     uncertain: culprit_read::ReadFence,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     engine: Engine,
-    journal: Mutex<Option<Arc<dyn SessionJournal>>>,
+    pub(crate) sessions: culprit_read::SessionRecord,
+    /// What this server refused to polls. It leaves with the connection's settings, as a new login may have other rights.
+    pub(crate) refused: Arc<RefusedParts>,
 }
+// The driver's configuration holds the password in plain text.
+culprit_model::never_implements!(Pool: std::fmt::Debug);
 
 impl Pool {
     #[cfg(any(test, feature = "native-test-support"))]
@@ -633,6 +646,8 @@ impl Pool {
         Pool {
             #[cfg(all(feature = "native-test-support", debug_assertions))]
             script: None,
+            #[cfg(all(feature = "native-test-support", debug_assertions))]
+            reworded: None,
             #[cfg(any(test, feature = "native-test-support"))]
             recv_buffer_bytes: None,
             config,
@@ -642,16 +657,14 @@ impl Pool {
             uncertain: culprit_read::ReadFence::default(),
             observation,
             engine,
-            journal: Mutex::new(None),
+            sessions: Default::default(),
+            refused: Arc::default(),
         }
     }
 
     /// From here on, no read starts on a session that this journal doesn't name.
     pub(crate) fn journal_sessions(&self, journal: Arc<dyn SessionJournal>) {
-        *self.journal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(journal);
-    }
-    fn journal(&self) -> Option<Arc<dyn SessionJournal>> {
-        self.journal.lock().unwrap_or_else(|poison| poison.into_inner()).clone()
+        self.sessions.keep_in(journal);
     }
     /// The sessions that the next read may use again.
     pub(crate) fn idle_sessions(&self) -> Vec<RecordedSession> {
@@ -686,7 +699,7 @@ impl Pool {
             return Err(culprit_protocol::CollectionStop::SourceUnavailable.error());
         }
         self.ensure_available()?;
-        let journal = self.journal();
+        let journal = self.sessions.journal();
         if let Some(journal) = &journal {
             journal.opening().await?;
         }
@@ -717,7 +730,7 @@ impl Pool {
     }
 
     fn take_idle(&self) -> Option<MsClient> {
-        let journal = self.journal();
+        let journal = self.sessions.journal();
         let named = |client: &MsClient| {
             journal.as_ref().is_none_or(|journal| client.recorded().is_some_and(|session| journal.names(&session)))
         };
@@ -793,6 +806,7 @@ fn is_at_capacity(code: u32) -> bool {
 }
 
 const DATABASE_LOGIN_DENIED: u32 = 4060;
+const DATABASE_ACCESS_DENIED: u32 = 916;
 
 /// Classify a server rejection while keeping its text local to the operation.
 pub(crate) fn server_error(code: u32, text: String) -> Error {
@@ -816,7 +830,9 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
             (ErrorCode::AuthFailed, Class::Permission, Some(hint))
         }
         DATABASE_LOGIN_DENIED => (ErrorCode::NotFound, Class::Other, Some(t!("provider.mssql.error.database.hint"))),
-        916 => (ErrorCode::PermissionDenied, Class::Permission, Some(t!("provider.mssql.error.database.hint"))),
+        DATABASE_ACCESS_DENIED => {
+            (ErrorCode::PermissionDenied, Class::Permission, Some(t!("provider.mssql.error.database.hint")))
+        }
         code if is_firewall_denial(code) => {
             (ErrorCode::ConnectionFailed, Class::Permission, Some(t!("provider.mssql.error.firewall.hint")))
         }
@@ -825,7 +841,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
             (ErrorCode::ConnectionFailed, Class::Unavailable, Some(t!("provider.mssql.error.unavailable.hint")))
         }
         1222 => (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mssql.error.lock_timeout.hint"))),
-        229 | 230 | 262 | 297 | 300 | 15247 => {
+        code if is_missing_right(code.into()) => {
             (ErrorCode::PermissionDenied, Class::Permission, Some(permission_hint()))
         }
         15151 => (ErrorCode::PermissionDenied, Class::Other, Some(t!("provider.mssql.error.object_reference.hint"))),
@@ -838,6 +854,10 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
     if is_at_capacity(code) {
         error = error
             .with_detail(culprit_model::ErrorDetail::CollectionStopped(culprit_protocol::CollectionStop::Pressure));
+    }
+    if code == DATABASE_ACCESS_DENIED {
+        // The login may have every right that a read declares, and still no user in this database.
+        error = error.with_refusal(culprit_model::error::SourceRefusal::missing_right(rights::DATABASE_ACCESS));
     }
     match hint {
         Some(hint) => error.with_hint(hint),

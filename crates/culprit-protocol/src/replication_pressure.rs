@@ -1,5 +1,7 @@
 //! A replication-pressure episode retains its three source measurements unchanged.
+use crate::derived_diagnosis::responsibility::Responsibility;
 use crate::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use crate::recipes::{Asks, Trigger};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, valid_key};
 use culprit_model::{Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
@@ -9,7 +11,7 @@ mod frame;
 mod history;
 mod readings;
 pub use frame::{ReplicationHistoryFrame, ReplicationMemberSource};
-pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history};
+pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history, replication_series};
 pub use readings::{
     ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationPressureConfirmation,
     ReplicationReadings,
@@ -23,15 +25,19 @@ pub struct ReplicationHeader<'a, Dataset> {
     pub snapshot: &'a crate::StateSnapshotDescription<Dataset>,
 }
 
-impl<Dataset> ReplicationHeader<'_, Dataset> {
+impl<Dataset: PartialEq> ReplicationHeader<'_, Dataset> {
+    /// Two kinds of captures can have the same source, such as the counters and the texts of statements.
     fn same_series(&self, other: &Self) -> bool {
-        self.source == other.source && self.target == other.target && self.partition == other.partition
+        self.source == other.source
+            && self.target == other.target
+            && self.partition == other.partition
+            && self.snapshot.dataset == other.snapshot.dataset
     }
 }
 
 /// Native bindings qualify the owner and extract typed readings from a record in that scope.
 pub trait ReplicationSource {
-    type Dataset;
+    type Dataset: PartialEq;
     type Record;
     type Gauge: ReplicationMeasurement + Ord;
 
@@ -58,6 +64,8 @@ pub trait ReplicationMeasurement: Copy + Serialize {
     fn minimum_growth(self) -> u64;
     fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message;
     fn verification(self) -> culprit_model::i18n::Message;
+    /// Who or what can hold up the replica.
+    fn responsible(self) -> Responsibility;
 
     fn observed_growth(self, earlier: u64, later: u64) -> bool {
         later.checked_sub(earlier).is_some_and(|increase| increase >= self.minimum_growth())
@@ -101,6 +109,15 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
 
     fn title(&self) -> culprit_model::i18n::Message {
         self.gauge.change(&self.subject, self.baseline.value.get(), self.confirmation.value.get())
+    }
+
+    fn responsible(&self) -> Responsibility {
+        self.gauge.responsible()
+    }
+
+    /// Its three readings are the whole evidence.
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(Asks::OwnReport)
     }
 
     fn guidance(&self) -> culprit_model::i18n::Message {

@@ -11,6 +11,7 @@ use culprit_check_kit::{
     work_comparison::WorkComparison,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
+use culprit_model::resources::{Pressure, Signal, signal_id};
 use culprit_model::workload::{QueryStat, StatementTemporaryWork, Workload};
 use culprit_model::{Fix, MetricKey, Result, Severity, format, t};
 
@@ -22,6 +23,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl::new(
         SharedCheck::TempSpill,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::TemporaryWork)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.temp_spill.info.title"),
@@ -37,6 +39,8 @@ pub struct TemporaryWork<'s> {
     comparison: Option<WorkComparison<'s>>,
     evidence: TemporaryWorkEvidence<'s>,
     totals: Option<&'s Workload>,
+    /// What all statements of the database wrote to temporary files, where the server counts it.
+    whole_database: Option<&'s Signal>,
     stopped: bool,
 }
 
@@ -51,6 +55,8 @@ impl Diagnosis for TemporaryWorkDiagnosis {
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
         let complete = complete_workload(workload, &fields.sources);
+        let written = |pressure: &'s Pressure| pressure.signal(&MetricKey::from_static(signal_id::TEMP_BYTES));
+        let whole_database = fields.pressure.as_ref().and_then(written).filter(|signal| signal.value > 0.0);
         let mut decisions = Vec::new();
         for (_, query) in scan.application_queries() {
             let Some(work) = query.temporary_work.as_ref().filter(|work| relevant_work(work)) else { continue };
@@ -84,6 +90,7 @@ impl Diagnosis for TemporaryWorkDiagnosis {
                     evidence,
                     comparison: WorkComparison::written_blocks(query),
                     totals: workload.scans_of(query).filter(|span| !span.is_recent(query)).map(|_| workload),
+                    whole_database,
                     stopped: query_stopped(workload, query, complete).is_some(),
                 },
             });
@@ -109,6 +116,10 @@ impl Diagnosis for TemporaryWorkDiagnosis {
         }
         if let Some(workload) = case.totals {
             caveats.push(t!("check.temporary_work.totals_basis", basis = workload.window_phrase()));
+        }
+        if let Some(signal) = case.whole_database {
+            let (label, amount) = (signal.label_message.render(), format::bytes(signal.value));
+            caveats.push(t!("check.temporary_work.whole_database", label = label, amount = amount));
         }
         let (metric_labels, metric_texts) = temporary_work_evidence::measurements(&case.evidence)
             .into_iter()

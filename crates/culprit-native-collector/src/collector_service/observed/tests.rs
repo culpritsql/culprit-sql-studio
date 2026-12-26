@@ -3,23 +3,27 @@ use crate::collector::{
     delivery::{journal::DeliveryJournal, object_store::files::FileObjects},
     outbox::{EvidenceRead, Outbox},
 };
-use culprit_collector::{delivery::recovery::too_large, service::UnusableEvidence};
+use culprit_collector::delivery::recovery::too_large;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::error_detail::OutboxProblem;
 use std::sync::Mutex;
 
 #[derive(Default)]
-struct Told(Mutex<Vec<(String, u64)>>, Mutex<Vec<&'static str>>);
+struct Told {
+    unusable: Mutex<Vec<&'static str>>,
+    gaps: Mutex<Vec<MonitoringGap>>,
+    outages: Mutex<Vec<Option<Option<String>>>>,
+}
 impl ServiceReporter for Told {
     fn evidence_unusable(&self, evidence: &UnusableEvidence) -> Result<()> {
-        self.1.lock().unwrap().push(evidence.problem.reason());
-        Ok(())
-    }
-    fn diagnosis_refused(&self, connection: &str, _: &DiagnosisRefusal, samples: u64) -> Result<()> {
-        self.0.lock().unwrap().push((connection.into(), samples));
+        self.unusable.lock().unwrap().push(evidence.problem.reason());
         Ok(())
     }
     fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
+        Ok(())
+    }
+    fn monitoring_gap(&self, gap: &MonitoringGap) -> Result<()> {
+        self.gaps.lock().unwrap().push(gap.clone());
         Ok(())
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
@@ -28,23 +32,35 @@ impl ServiceReporter for Told {
     fn source_notice(&self, _: &SourceNotice) -> Result<()> {
         Ok(())
     }
+    fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
+        self.outages.lock().unwrap().push(outage.map(|outage| outage.sign_in));
+        Ok(())
+    }
 }
 
-/// Every sample of a long incident can miss the same history.
 #[tokio::test(start_paused = true)]
-async fn an_operator_reads_once_a_day_that_a_database_has_diagnoses_without_an_answer() {
+async fn an_archive_that_lets_nobody_in_any_more_is_told_at_once_and_the_same_outage_every_ten_minutes() {
     let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
-    let (told, mut notice) = (Told::default(), RefusalNotice::default());
+    let told = Told::default();
     let observed = ObservedReporter { health: &health, delegate: &told };
-    let of = |connection: &str, samples| ((connection.to_owned(), DiagnosisRefusal::HistoryMissing), samples);
-    for minute in 0..=24 * 60 {
-        let mut refused = RefusedDiagnoses::from([of("orders", minute + 1)]);
-        refused.extend((minute >= 30).then(|| of("billing", 1)));
-        notice.update(&observed, refused).unwrap();
-        tokio::time::advance(Duration::from_secs(60)).await;
+    let mut notice = ArchiveNotice::default();
+    let refused = Some(Some("no token".to_owned()));
+    for (after, now, tells) in [
+        (0, None, false),
+        (5, Some(None), true),
+        (5, Some(None), false),
+        (5, refused.clone(), true),
+        (5, Some(Some("another text of the same refusal".into())), false),
+        (600, refused.clone(), true),
+        (5, Some(None), true),
+        (5, None, true),
+        (5, None, false),
+    ] {
+        tokio::time::advance(Duration::from_secs(after)).await;
+        let outage = now.clone().map(|sign_in| ArchiveOutage { lasted: Duration::ZERO, awaited: None, sign_in });
+        notice.update(&observed, outage).unwrap();
+        assert_eq!(told.outages.lock().unwrap().drain(..).collect::<Vec<_>>(), Vec::from_iter(tells.then_some(now)));
     }
-    let expected = [("orders", 1), ("billing", 1), ("orders", 24 * 60 + 1)].map(|(name, count)| (name.into(), count));
-    assert_eq!(*told.0.lock().unwrap(), expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -64,6 +80,9 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
         store: "ADX",
     };
     let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
+    // Nobody has read its database since.
+    health.initialized().unwrap();
+    tokio::time::advance(Duration::from_secs(16 * 60)).await;
     let told = Told::default();
     let observed = ObservedReporter { health: &health, delegate: &told };
     let names_it = || health.readiness().unwrap().1.iter().any(|reason| reason.starts_with("outbox-full: "));
@@ -81,8 +100,52 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
         stop.cancel();
     };
     tokio::join!(sources.refresh(&observed, &stop), watch).0.unwrap();
-    assert_eq!(*told.1.lock().unwrap(), ["oversized-item"]);
+    assert_eq!(*told.unusable.lock().unwrap(), ["oversized-item"]);
+    // Whoever asks beside the collector gets the same list.
+    let unread = outbox.status(1, None).await.unwrap().unread;
+    let targets = unread.iter().map(|database| (database.target.as_str(), database.connection.as_str()));
+    assert_eq!(targets.collect::<Vec<_>>(), [("configured-target", "different-current-alias")]);
+    assert_eq!(unread, health.unread().unwrap());
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let counted = "culprit_collector_evidence_unusable_total{connection=\"orders\",reason=\"oversized-item\"} 1";
     assert!(metrics.lines().any(|line| line == counted));
+}
+
+#[tokio::test]
+async fn the_first_refusal_of_a_read_reaches_the_log_as_a_monitoring_gap() {
+    use culprit_model::{error::SourceRefusal, error_detail::CollectionStop};
+    use culprit_protocol::{CollectionStatus, FleetWork, MonitoringGapReason};
+    let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
+    let told = Told::default();
+    let observed = ObservedReporter { health: &health, delegate: &told };
+    let refusal = SourceRefusal::unapproved_release("MySQL 8.0", &["MySQL 8.4"]);
+    let event = FleetCollectionEvent {
+        target: "configured-target".into(),
+        connection: "different-current-alias".into(),
+        schedule: "baseline".into(),
+        work: FleetWork::Capture,
+        status: CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
+        diagnostic: refusal.clone().into_error().diagnostic().cloned(),
+        error_code: None,
+        native_coverage: None,
+        unavailable_sources: vec![],
+        untracked_sessions: None,
+        resting_definitions: None,
+        capture: None,
+        next_allowed_seconds: None,
+        gap: None,
+        refused_followup: None,
+        followup_delay_ms: None,
+        times: Default::default(),
+    };
+    for _ in 0..2 {
+        observed.collection(&event).unwrap();
+        let expected = MonitoringGap {
+            target: "configured-target".into(),
+            recipe_id: Some("baseline".into()),
+            reason: MonitoringGapReason::Refused,
+            cause: Some(refusal.message().render()),
+        };
+        assert_eq!(*told.gaps.lock().unwrap(), [expected]);
+    }
 }

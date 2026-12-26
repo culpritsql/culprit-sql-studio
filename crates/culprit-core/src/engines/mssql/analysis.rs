@@ -149,7 +149,8 @@ impl NativeCleanup for Mssql {
         if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
             && source.partition == culprit_protocol::SourcePartition::Target
         {
-            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+            let error = culprit_model::error_detail::DeliveryProblem::Integrity.error();
+            return Err(culprit_model::locate_error!(error, "mssql.cleanup.partition"));
         }
         source.retained_cleanup(rows).map(|_| ())
     }
@@ -206,10 +207,6 @@ impl NativePressure for Mssql {
             queue: Some(culprit_mssql::worker_queue::words),
         }
     }
-
-    fn has_positive_worker_queue(&self, row: &crate::Observation) -> bool {
-        row.mssql_has_positive_worker_queue()
-    }
 }
 
 impl NativeSections for Mssql {
@@ -223,11 +220,11 @@ impl NativeSections for Mssql {
     ) -> culprit_checks::views::dashboard::health::OperationalTiles {
         let mut tiles = input.readings.replica_lag(
             &input.findings,
-            Some(crate::source_id::PERFORMANCE_COUNTERS),
+            Some(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id),
             culprit_model::reports::dashboard::TileStatus::Good,
             key!("view.dashboard.replication.none_mssql"),
         );
-        tiles.connection_source = Some(crate::source_id::LOGINS);
+        tiles.connection_source = Some(culprit_mssql::read_sources::resources::LOGINS.id);
         tiles.statistics_warning = culprit_mssql::query_store::settings::storage_warning(input.readings.settings);
         tiles
     }

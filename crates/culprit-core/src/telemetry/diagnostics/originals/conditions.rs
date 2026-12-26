@@ -1,0 +1,191 @@
+//! The troubles that a server's own records show. Core asks the engine of the capture which one a row shows.
+use super::provider::{read_of, view_of};
+use crate::{
+    Observation,
+    facts::EngineFact,
+    telemetry::{CollectionDescription, NativeDataset, TelemetryRecord},
+};
+use culprit_check_kit::own_conditions::{OwnCondition, OwnConditions};
+use culprit_model::{EngineId, MeasurementScope, Result};
+use culprit_protocol::{
+    DiagnosticInputIneligibility,
+    own_rows::{Lends, RowView},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, marker::PhantomData, sync::LazyLock};
+use ts_rs::TS;
+
+culprit_knowledge_roster::engine_conditions! {
+    /// The captures in which only one engine's records show a trouble.
+    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    #[engine_owners(owner = Self::owner)]
+    pub enum EngineConditionSource;
+    /// A trouble that only one engine's records show. Its fields already say which one it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum EngineCondition
+}
+
+/// The source and the key of a row.
+type Place<'a> = (&'a str, &'a str);
+
+/// An engine's answers about its conditions, without the types of its facts.
+trait ConditionRules: Send + Sync {
+    fn reserves(&self, source: &str) -> bool;
+    /// `None` if the capture can't hold any.
+    fn family(&self, source: &CollectionDescription) -> Option<EngineConditionSource>;
+    fn condition(
+        &self,
+        family: EngineConditionSource,
+        source: &CollectionDescription,
+        row: &Observation,
+    ) -> Option<EngineCondition>;
+    fn left_out<'a>(
+        &self,
+        family: EngineConditionSource,
+        source: &CollectionDescription,
+        records: &[&'a TelemetryRecord],
+    ) -> Result<BTreeSet<Place<'a>>>;
+    fn cleared<'a>(
+        &self,
+        family: EngineConditionSource,
+        source: &CollectionDescription,
+        records: &[&'a TelemetryRecord],
+    ) -> Option<&'a str>;
+    fn failure(&self) -> Option<EngineCondition>;
+}
+
+/// The engines whose records show a trouble. The generated list names them.
+fn engines() -> &'static [(EngineId, Box<dyn ConditionRules>)] {
+    static ENGINES: LazyLock<Vec<(EngineId, Box<dyn ConditionRules>)>> =
+        LazyLock::new(|| culprit_knowledge_roster::each_engine!(conditions, [EngineFact], placed).into());
+    &ENGINES
+}
+
+fn rules_of(engine: &EngineId) -> Option<&'static dyn ConditionRules> {
+    engines().iter().find(|(id, _)| id == engine).map(|(_, rules)| &**rules)
+}
+
+fn placed<Own: 'static>(engine: EngineId, _: fn(Own) -> EngineFact) -> (EngineId, Box<dyn ConditionRules>)
+where
+    Of<Own>: ConditionRules,
+{
+    (engine, Box::new(Of::<Own>(PhantomData)))
+}
+
+struct Of<Own>(PhantomData<fn() -> Own>);
+
+type Family<Own> = <<Own as OwnConditions<CollectionDescription, Observation>>::Condition as OwnCondition>::Family;
+
+impl<Own> ConditionRules for Of<Own>
+where
+    Own: OwnConditions<CollectionDescription, Observation> + 'static,
+    EngineFact: Lends<Own>,
+    Option<Own::Dataset>: From<NativeDataset>,
+    for<'a> Option<&'a Family<Own>>: From<&'a EngineConditionSource>,
+    EngineConditionSource: From<Family<Own>>,
+    EngineCondition: From<Own::Condition>,
+{
+    fn reserves(&self, source: &str) -> bool {
+        Own::reserves(source)
+    }
+
+    fn family(&self, source: &CollectionDescription) -> Option<EngineConditionSource> {
+        Own::family(&read_of(source)?).map(EngineConditionSource::from)
+    }
+
+    fn condition(
+        &self,
+        family: EngineConditionSource,
+        source: &CollectionDescription,
+        row: &Observation,
+    ) -> Option<EngineCondition> {
+        let family = *Option::<&Family<Own>>::from(&family)?;
+        Own::condition(family, &read_of(source)?, &view_of(row)).map(EngineCondition::from)
+    }
+
+    fn left_out<'a>(
+        &self,
+        family: EngineConditionSource,
+        source: &CollectionDescription,
+        records: &[&'a TelemetryRecord],
+    ) -> Result<BTreeSet<Place<'a>>> {
+        let Some((&family, read)) = Option::<&Family<Own>>::from(&family).zip(read_of(source)) else {
+            return Ok(BTreeSet::new());
+        };
+        let place = |place: usize| {
+            let row = records.get(place)?.operational()?;
+            Some((row.source.as_str(), row.key.as_str()))
+        };
+        Ok(Own::left_out(family, &read, &views_of(records))?.into_iter().filter_map(place).collect())
+    }
+
+    fn cleared<'a>(
+        &self,
+        family: EngineConditionSource,
+        source: &CollectionDescription,
+        records: &[&'a TelemetryRecord],
+    ) -> Option<&'a str> {
+        let family = *Option::<&Family<Own>>::from(&family)?;
+        Own::cleared(family, &read_of(source)?, &views_of(records))
+    }
+
+    fn failure(&self) -> Option<EngineCondition> {
+        Own::failure().map(EngineCondition::from)
+    }
+}
+
+/// The operational rows as this engine sees them, and `None` in the place of any other.
+fn views_of<'a, Own>(records: &[&'a TelemetryRecord]) -> Vec<Option<RowView<'a, Own, Observation>>>
+where
+    EngineFact: Lends<Own>,
+{
+    records.iter().map(|record| Some(view_of(record.operational()?))).collect()
+}
+
+/// Whether this engine may read from a source with this name. One that two engines claim belongs to neither.
+pub(super) fn permits_source(engine: &EngineId, source: &str) -> bool {
+    engines().iter().filter(|(_, rules)| rules.reserves(source)).all(|(owner, _)| owner == engine)
+}
+
+/// What the capture measures, or why it can't open a case. `None` if its engine finds no such trouble in it.
+pub(super) fn qualify(
+    source: &CollectionDescription,
+) -> Option<Result<(EngineConditionSource, MeasurementScope), DiagnosticInputIneligibility>> {
+    let family = rules_of(&source.target.engine())?.family(source)?;
+    let measured = family.qualify(&source.target, &source.partition, &source.source);
+    Some(measured.map(|measured| (family, measured)))
+}
+
+/// What an entry of a server's log is that counts even once.
+pub(crate) fn logged_failure(engine: &EngineId) -> Option<EngineCondition> {
+    rules_of(engine)?.failure()
+}
+
+impl EngineConditionSource {
+    pub(super) fn condition(self, source: &CollectionDescription, row: &Observation) -> Option<EngineCondition> {
+        rules_of(&source.target.engine())?.condition(self, source, row)
+    }
+
+    /// The rows that show nothing by themselves, because the rest of the capture says otherwise.
+    pub(super) fn left_out<'a>(
+        self,
+        source: &CollectionDescription,
+        records: &[&'a TelemetryRecord],
+    ) -> Result<BTreeSet<Place<'a>>> {
+        rules_of(&source.target.engine())
+            .map_or_else(|| Ok(BTreeSet::new()), |rules| rules.left_out(self, source, records))
+    }
+
+    /// The source in which this complete read shows that the trouble is over.
+    pub(super) fn cleared<'a>(
+        self,
+        source: &CollectionDescription,
+        records: &[&'a TelemetryRecord],
+    ) -> Option<&'a str> {
+        rules_of(&source.target.engine())?.cleared(self, source, records)
+    }
+}

@@ -11,15 +11,14 @@ pub(crate) mod lock_escalations;
 pub(crate) mod log_reuse_blocked;
 pub(crate) mod memory_grant;
 pub(crate) mod memory_queue;
-pub(crate) mod missing_index;
 pub(crate) mod plan_regression;
 pub(super) mod prepared;
+pub(crate) mod query_spills;
 pub(crate) mod query_store;
 pub(crate) mod scope;
 pub(crate) mod storage_capacity;
 pub(crate) mod sync_stats_refresh;
 pub(crate) mod tier_limit;
-pub(crate) mod tuning_advice;
 
 /// Read contention and escalation links from one admitted workload.
 pub(crate) fn index_workload<'a>(
@@ -33,21 +32,5 @@ pub(crate) fn index_workload<'a>(
         snapshot.queries(),
         plans,
         |wire| wire.mssql_facts(),
-    )
-}
-
-/// Both optimizer roles use the same admitted positions and native parent evidence.
-pub(crate) fn optimizer_inputs<'a>(
-    source: crate::ResolvedSnapshot<'a>,
-    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
-) -> culprit_model::Result<std::sync::Arc<culprit_mssql::optimizer_requests::observations::OptimizerInputs<'a>>> {
-    let snapshot = source.wire();
-    culprit_mssql::optimizer_requests::observations::OptimizerInputs::bind(
-        catalog,
-        super::indexes::diagnosis::catalog_origin(source)?,
-        crate::facts::mssql::indexed_views(snapshot),
-        snapshot.mssql().and_then(|facts| facts.tuning.as_ref()),
-        snapshot.queries(),
-        source.plans(),
     )
 }

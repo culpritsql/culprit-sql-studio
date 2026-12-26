@@ -115,7 +115,7 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 };
                 native.statement = MssqlCachedPayload {
                     source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(raw.as_bytes())),
+                    native_sha256: Some(digest(raw.as_bytes()).into()),
                     payload: DefinitionPayload::sql_with_grammar(
                         &raw,
                         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
@@ -265,7 +265,7 @@ fn definition(
         query_plan_hash: sample.query_plan_hash.clone(),
         statement: MssqlCachedPayload {
             source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-            native_sha256: Some(digest(raw.as_bytes())),
+            native_sha256: Some(digest(raw.as_bytes()).into()),
             payload: DefinitionPayload::sql_with_grammar(
                 raw,
                 roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),

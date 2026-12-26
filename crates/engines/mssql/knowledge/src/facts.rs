@@ -65,7 +65,7 @@ use crate::operations::queues::QueueSample;
 use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata};
 use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
-use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState};
+use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState, Sample};
 use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::ConfiguredLogRateLimits;
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
@@ -75,7 +75,7 @@ use culprit_model::NativeIdentity;
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
 use culprit_protocol::redact::FactShareDisposition;
-use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
+use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext};
 
 mod catalog;
 mod definitions;
@@ -92,7 +92,7 @@ use crate::{
     operations::transactions::CleanupSnapshot, query_store::compilation::capture::CompilationSnapshot,
     request_work::compiler::snapshot::CompilerAdmissionSnapshot, resources::space::read::StorageRead,
 };
-use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+use culprit_mssql_portable::reports::page_holders::AskedRequests;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use serde::{Deserialize, Serialize};
@@ -276,7 +276,7 @@ pub enum MssqlFact<Request, Source, Row> {
     PageWaitTasksSelection {
         activity: DiagnosticCaptureRef,
         original_context: Box<NativeReadContext>,
-        original_requests: Vec<ActivityRequestSelector>,
+        original_requests: AskedRequests,
     },
     PageWaitWritersSelection(Box<PageWaitWriterFocus<Request>>),
     PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
@@ -462,11 +462,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlCurrentExecutionProfile(profile) => profile.record_definitions(fields),
             Self::MssqlWorkerStarvation(point) => {
                 for (index, request) in point.requests.iter().enumerate() {
-                    fields.add(
-                        Sql,
-                        format_args!("requests/{index}/observation/statement"),
-                        request.observation.recorded_statement(),
-                    );
+                    fields.add_request(format_args!("requests/{index}/observation"), &request.observation);
                 }
             }
             Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
@@ -496,9 +492,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
                 fields.add(Sql, "statement/payload", &retained.statement.payload);
                 fields.add(Plan, "batch_plan/payload", &retained.batch_plan.payload);
             }
-            Self::ReadableSecondaryRecovery(point) => {
-                fields.add(Sql, "focus/original/statement", point.focus.recorded_statement())
-            }
+            Self::ReadableSecondaryRecovery(point) => fields.add_request("focus/original", &*point.focus),
             Self::CurrentRequestWork(point) => definitions::current_work(fields, &point.statement, Some(&point.work)),
             Self::MssqlTuningRecommendation(advice) => fields.add(Script, "script", &advice.script),
             Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),
@@ -1013,19 +1007,25 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         scope.matches_header(header).then_some(scope)
     }
 
+    /// Only a readable secondary's history holds measurements that any engine could have.
+    pub fn history_holds<Role: Copy + Into<crate::resources::readable_history::MssqlResourceReplicaRole>>(
+        &self,
+        point: &culprit_model::resources::ResourceMeasurement<Role>,
+    ) -> bool {
+        matches!(self, Self::MssqlReadableResources(history) if history.accepts_point(point))
+    }
+
     /// Only the retained window and its public limitations belong in analytical coverage.
     pub fn published_history<'a>(
         &'a self,
         header: &culprit_protocol::SampleHistoryHeader,
-    ) -> culprit_model::Result<impl Serialize + 'a> {
-        self.scoped_history(header)
-            .map(|scope| scope.published())
-            .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())
+    ) -> Option<impl Serialize + 'a> {
+        self.scoped_history(header).map(|scope| scope.published())
     }
 
     /// Only explicitly published fields may cross from a private capture into analytical coverage.
     /// Selected operations publish through their registration instead of an unattached scope.
-    pub fn published_snapshot<'a, D: Serialize>(
+    pub(crate) fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a culprit_protocol::StateSnapshotDescription<D>,
     ) -> culprit_model::Result<Option<impl Serialize + 'a>>
@@ -1136,6 +1136,16 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         matches!(self, Self::MssqlAgentJobsScope { .. })
     }
 
+    pub fn replication_sample(&self) -> Option<Sample<'_>> {
+        Some(match self {
+            Self::AvailabilityGroup(row) => Sample::Availability(row),
+            Self::GeoLink(row) => Sample::Geo(row),
+            Self::HyperscaleReplica(row) => Sample::Hyperscale(row),
+            Self::AzureReplicaState(row) => Sample::AzureLocal(row),
+            _ => return None,
+        })
+    }
+
     pub fn agent_row(&self) -> Option<AgentRowRef<'_>> {
         match self {
             Self::MssqlAgentJob(point) => Some(AgentRowRef::Job(point)),
@@ -1167,9 +1177,10 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
     }
 
-    /// A readable secondary lets redo wait for the query, so this question can wait too.
+    /// The next request gets a worker in moments, and then nothing shows any more who had them all. A readable secondary
+    /// lets redo wait for the query, so that question can wait too.
     pub fn is_urgent_question(&self) -> bool {
-        false
+        matches!(self, Self::SourceQuestion(MssqlQuestion::WorkerStarvation))
     }
 
     pub fn is_valid_jobs_read(&self) -> bool

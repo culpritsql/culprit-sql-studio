@@ -2,12 +2,13 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    plan_cache::{definitions::MssqlRetainedPlanDefinition, runtime::CachedStatementContext},
+    plan_cache::definitions::MssqlRetainedPlanDefinition,
     plan_capture::StoredStatement,
     source_read::relational_input::{RelationalInputAnswer, RelationalInputSelection},
 };
 use culprit_model::{
     PlanRuleId, Result,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
     engine_access::PlanView,
     error_detail::DeliveryProblem,
     i18n::Message,
@@ -16,20 +17,27 @@ use culprit_model::{
 };
 use culprit_mssql_portable::plan::{MssqlPlanRule, RetainedParameterMechanism, retained_parameter_mechanism};
 use culprit_protocol::{
-    derived_diagnosis::{DerivedIncidentQuery, DerivedQueryIdentity, explanation::IncidentExplanation},
+    NativeRecordIdentity,
+    derived_diagnosis::{
+        explanation::IncidentExplanation,
+        participants::{
+            DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedReason, DerivedRelation,
+            DerivedStatement, DerivedStatementIdentity, DerivedStatementSupport, DerivedWhen,
+        },
+    },
     reports::cached_plans::CachedPlanLimitation,
 };
 
 impl RelationalInputAnswer {
-    /// A later cache entry supplies context and a candidate, never the affected
-    /// request's executing plan. Its native statement is already bound to the
-    /// original source and both proofs, even if its payload could not be parsed.
-    pub fn retained_explanation<Session, F: NativePlanFacts>(
+    /// A later cache entry supplies context and the text of the affected request's own statement, never the plan
+    /// it was executing. Its native statement is already bound to the original source and both proofs, even if its
+    /// payload could not be parsed.
+    pub fn retained_explanation<F: NativePlanFacts>(
         &self,
         statement: &StoredStatement<'_>,
         view: Option<PlanView<'_, F>>,
         limitations: Vec<CachedPlanLimitation>,
-    ) -> Result<IncidentExplanation<DerivedIncidentQuery<Session, CachedStatementContext>>> {
+    ) -> Result<IncidentExplanation> {
         let native = statement.retained_definition()?;
         let RelationalInputSelection::Observed { observation, .. } = &self.selection else {
             return Err(DeliveryProblem::Integrity.error());
@@ -58,14 +66,31 @@ impl RelationalInputAnswer {
         let items = plan.insights.as_ref().map(|insights| insights.items.as_slice()).unwrap_or_default();
         explain_insights(&mut explanation, items, &qualified, parameter.as_ref())
             .ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        explanation.candidates.push(DerivedIncidentQuery {
-            causal_role: None,
-            identity: Some(DerivedQueryIdentity::CachedStatement(native.context.clone())),
-            sql: native.statement.payload.clone(),
-            caller: None,
-            evidence: vec![observation.as_ref().clone(), self.work.clone()],
-        });
+        let mut request = self.affected_request(native)?;
+        request.evidence.extend([observation.as_ref().clone(), self.work.clone()]);
+        explanation.participants.add(request)?;
         Ok(explanation)
+    }
+
+    /// The request that was slow, with its statement as the plan cache has it. Its own plan has the problem, so nobody else
+    /// had to hold it up.
+    fn affected_request(&self, native: &MssqlRetainedPlanDefinition) -> Result<DerivedParticipant> {
+        let NativeRecordIdentity::Activity(key) = &self.basis.native_key else {
+            return Err(DeliveryProblem::Integrity.error());
+        };
+        let context = &native.context;
+        let mut statement = DerivedStatement::new(native.statement.payload.clone());
+        statement.identity = context.native_statement().map(DerivedStatementIdentity::Native);
+        statement.query_hash = context.query_hash.as_deref().map(|hash| hash.trim_start_matches("0x").to_owned());
+        let roles = [Role::Affected, Role::Contributor];
+        // The plan is known as the cache had it, and that isn't the moment at which the request was seen.
+        let when = DerivedWhen::measured(&self.cache_observed_from, &self.cache_observed_until)
+            .ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let relations = vec![DerivedRelation::at(when.clone())];
+        let mut request = DerivedParticipant::new(Some(DerivedActor::Activity(key.clone())), when, roles);
+        let support = vec![DerivedReason { why: DerivedStatementSupport::OwnPlan, relations }];
+        request.statements.push(DerivedParticipantStatement::Supported { statement, support });
+        Ok(request)
     }
 }
 
@@ -95,13 +120,12 @@ fn is_competing_relational_rule(rule: &PlanRuleId) -> bool {
 }
 
 /// Only freshly derived insight messages may authorize retained wording.
-fn explain_insights<Q>(
-    explanation: &mut IncidentExplanation<Q>,
+fn explain_insights(
+    explanation: &mut IncidentExplanation,
     all_items: &[PlanInsight],
     qualified_relational: &BTreeSet<u32>,
     parameter_mechanism: Option<&RetainedParameterMechanism>,
 ) -> Option<()> {
-    let mut mechanisms = Vec::new();
     let mut actions = Vec::new();
     let mut verifies = Vec::new();
     if !qualified_relational.is_empty() {
@@ -119,18 +143,17 @@ fn explain_insights<Q>(
                 }
             }
         }
-        mechanisms.push(Message::paragraph(details));
+        explanation.claim(DerivedClaimKind::Supports, Message::paragraph(details));
         verifies.push(message!("view.relational_input_question.verify"));
     }
     if let Some(mechanism) = parameter_mechanism
         && let Some(context) = all_items.iter().find(|item| item.rule == PortablePlanRule::ParameterContext.id())
     {
         let (detail, action, verify) = parameter_wording(all_items, context, mechanism)?;
-        mechanisms.push(detail);
+        explanation.claim(DerivedClaimKind::Supports, detail);
         actions.push(action);
         verifies.push(verify);
     }
-    explanation.mechanism = paragraphs(mechanisms);
     explanation.action = paragraphs(actions);
     explanation.verify = paragraphs(verifies);
     explanation.add_limitation(message!("view.relational_input_question.execution_limit"));
@@ -202,16 +225,17 @@ mod tests {
         };
         let matching = BTreeSet::from([7]);
         let insights = [insight.clone(), insight];
-        let mut words = IncidentExplanation::<()>::default();
+        let mut words = IncidentExplanation::default();
         explain_insights(&mut words, &insights, &matching, None).unwrap();
-        assert!(words.mechanism.unwrap().is_catalog_message());
+        let [(DerivedClaimKind::Supports, said)] = words.claims.as_slice() else { panic!("{:?}", words.claims) };
+        assert!(said.is_catalog_message());
         assert_eq!(
             words.action,
             Some(Message::sequence(vec![message!("view.relational_input_question.action"), fix], "\n\n"))
         );
         let imported: Vec<PlanInsight> = serde_json::from_slice(&serde_json::to_vec(&insights).unwrap()).unwrap();
         assert_eq!(imported, insights);
-        assert!(explain_insights(&mut IncidentExplanation::<()>::default(), &imported, &matching, None).is_none());
+        assert!(explain_insights(&mut IncidentExplanation::default(), &imported, &matching, None).is_none());
     }
 
     #[test]

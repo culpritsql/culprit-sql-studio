@@ -144,7 +144,8 @@ async fn evaluate_fleet<D: ArchiveDomain>(
         MetadataAccounting::new(service.recovery.clone(), budget.max_queries, budget.max_proof_bytes, fence.clone());
     let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
     let namespace_id = resource_namespace_id(&service.contract, recovery.id())?;
-    let query = FleetResourceQuery { selection: selection.clone(), recovery_store_id: recovery.id().into() };
+    let query =
+        FleetResourceQuery { selection: selection.clone(), recovery_store_id: recovery.id().into(), name: None };
     if !query.cursor_matches(&service.contract)? {
         return Err(FleetReadFailure::Request(DeliveryProblem::InvalidContract.error()));
     }
@@ -315,7 +316,7 @@ fn project_derived<D: ArchiveDomain>(
         match entry.lifecycle {
             DiagnosticLifecycle::Active => active_incidents = active_incidents.saturating_add(1),
             DiagnosticLifecycle::Uncertain => uncertain_incidents = uncertain_incidents.saturating_add(1),
-            DiagnosticLifecycle::Resolved => {}
+            DiagnosticLifecycle::Resolved | DiagnosticLifecycle::NoLongerObserved => {}
         }
     }
 

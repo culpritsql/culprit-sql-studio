@@ -111,7 +111,7 @@ impl<'a> BoundPlan<'a> {
                     .stored_mssql_statement(source)
                     .map(|statement| statement.map_or(BoundPlan::Unsupported, BoundPlan::Statement))
                     .map_err(|_| locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match"))?;
-                fact.require_catalog_dataset(source.observation.snapshot_dataset())?;
+                super::own_rows::require_own_dataset(fact, source.observation.snapshot_dataset())?;
                 Ok(statement)
             }
             ObjectDefinitionFact::NativeCatalog(_) => Ok(BoundPlan::Unsupported),

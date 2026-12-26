@@ -16,12 +16,14 @@ use crate::request_work::original::{
     redact_showplan_payload_in,
 };
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_count, optional_signed_integer, text};
+use crate::row::{decode_row, integer, invalid_data, optional_code, optional_count, optional_number_id, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use culprit_model::dialect::GrammarProfile;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
+use culprit_model::workload::StatementOrigin;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Error, ErrorCode, NativeIdentity, ObservationBounds, Result, StateSourceCoverage,
 };
@@ -32,13 +34,59 @@ pub const SOURCE: &str = crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WO
 pub struct Point {
     pub check: Check,
     pub work: Option<MssqlCurrentRequestWork>,
+    /// The columns whose number the work lacks.
+    pub unread: Vec<String>,
 }
 pub struct CachePoint {
     at: String,
-    context: Option<CachedStatementContext>,
-    unavailable: MssqlCurrentPlanUnavailable,
+    selected: Selected,
     bodies: payloads::Bodies,
     module: ModuleRead,
+}
+/// What the cache knows of the plan that the request itself names.
+enum Selected {
+    Finished(Box<CachedStatementContext>),
+    /// The plan is there. Its row in sys.dm_exec_query_stats comes only with the end of its first run.
+    NoFinishedRun(StatementOrigin),
+    Unavailable(MssqlCurrentPlanUnavailable),
+}
+impl Selected {
+    fn from_row(
+        row: &NativeRow,
+        recorded: &NativeIdentity,
+        plan: &NativeIdentity,
+        grammar: &GrammarProfile,
+    ) -> Result<Self> {
+        let Some(database) = crate::row::optional_integer(row, "database_id")? else {
+            return Ok(Self::Unavailable(MssqlCurrentPlanUnavailable::NotObserved));
+        };
+        if recorded.qualifiers.get("database_id") != Some(&database.to_string()) {
+            return Ok(Self::Unavailable(MssqlCurrentPlanUnavailable::Unsupported));
+        }
+        if crate::row::optional_integer(row, "plan_generation_num")?.is_none() {
+            let prefix = crate::row::optional_text(row, "text_prefix")?;
+            let complete = crate::row::optional_boolean(row, "text_complete")? == Some(true);
+            let provenance = crate::statement_origin::read_prefix_in(row, prefix.as_deref(), complete, grammar);
+            return Ok(Self::NoFinishedRun(provenance.origin));
+        }
+        let context = Box::new(crate::plan_cache::reads::cached_statements::context_in(row, grammar)?);
+        let candidate = MssqlCurrentRequestPlan::Observed {
+            observed_from: text(row, "observed_at")?,
+            observed_until: text(row, "observed_at")?,
+            context: context.clone(),
+            plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        };
+        if !candidate.matches_statement(recorded)
+            || !context
+                .identity
+                .plan_handle
+                .strip_prefix("0x")
+                .is_some_and(|handle| handle.eq_ignore_ascii_case(&plan.id))
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(Self::Finished(context))
+    }
 }
 enum ModuleRead {
     NotRequested,
@@ -98,6 +146,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     work.current_plan =
                         qualify_cache(left, right, work.request_plan.as_ref(), &mut statement, self.io.engine())?;
                 }
+                self.unread.extend(first.unread);
                 observations.push(MssqlCurrentRequestWorkObservation {
                     observed_at: first.check.at,
                     actor: origin.actor.clone(),
@@ -131,6 +180,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             StateSourceCoverage::unavailable(SOURCE.into(), ErrorCode::Unsupported, None)
         } else {
             StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, !observations.is_empty())
+                .with_unread_counts(self.unread_of_record())
         };
         let outcome = FocusedRequestOutcome { binding, membership };
         Ok(NativeCurrentWorkRead { context, coverage, outcome, observations })
@@ -150,26 +200,23 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if check.ordinal != 0 {
             return Err(invalid_data());
         }
-        let signed = |name| optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose();
-        let native_database_id = crate::row::optional_integer(row, "work_database_id")?;
-        let work = native_database_id
-            .map(|database| -> Result<_> {
-                Ok(MssqlCurrentRequestWork {
-                    native_database_id: crate::row::narrow::<u32>(database)?,
-                    checked_until: check.at.clone(),
-                    elapsed_ms: signed("work_elapsed_ms")?,
-                    cpu_ms: signed("work_cpu_ms")?,
-                    reads: optional_count(row, "work_reads")?,
-                    writes: optional_count(row, "work_writes")?,
-                    logical_reads: optional_count(row, "work_logical_reads")?,
-                    rows_returned: optional_count(row, "work_rows_returned")?,
-                    request_plan: None,
-                    current_plan: MssqlCurrentRequestPlan::Unavailable {
-                        reason: MssqlCurrentPlanUnavailable::NotCollected,
-                    },
-                })
-            })
-            .transpose()?;
+        let (work, unread) = decode_row(row, |row| {
+            let Some(native_database_id) = optional_number_id(row, "work_database_id")? else { return Ok(None) };
+            Ok(Some(MssqlCurrentRequestWork {
+                native_database_id,
+                checked_until: check.at.clone(),
+                elapsed_ms: optional_code(row, "work_elapsed_ms")?,
+                cpu_ms: optional_code(row, "work_cpu_ms")?,
+                reads: optional_count(row, "work_reads")?,
+                writes: optional_count(row, "work_writes")?,
+                logical_reads: optional_count(row, "work_logical_reads")?,
+                rows_returned: optional_count(row, "work_rows_returned")?,
+                request_plan: None,
+                current_plan: MssqlCurrentRequestPlan::Unavailable {
+                    reason: MssqlCurrentPlanUnavailable::NotCollected,
+                },
+            }))
+        })?;
         if let Some(work) = &work
             && check.selector().is_some_and(|(_, statement)| {
                 statement.qualifiers.get("database_id") != Some(&work.native_database_id.to_string())
@@ -177,7 +224,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        Ok(Point { check, work })
+        Ok(Point { check, work, unread })
     }
 
     async fn current_work_cache_pair(
@@ -219,9 +266,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<CacheReading> {
         let allowance = payload_allowance(&self.options.budget)?;
         let recorded = origin.recorded_statement()?;
-        // An errored native read retires ReadSession's held client. Continuing would need a new
-        // acquisition/setup before the final generation check; it cannot preserve this source owner.
-        let rows = self
+        let connection = self.io.connection_generation();
+        let read = self
             .io
             .query(
                 &payloads::query(projection),
@@ -233,7 +279,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 3,
             )
             .await
-            .map_err(ReadError::into_error)?;
+            .map_err(ReadError::into_error);
+        let Some(rows) = self.unless_refused(connection, read)? else {
+            return Ok(CacheReading::Unavailable(MssqlCurrentPlanUnavailable::PermissionDenied));
+        };
         if rows.len() > 2 {
             return Err(CollectionStop::RowLimit.error());
         }
@@ -249,43 +298,16 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let Some(row) = rows.first() else {
             return Ok(CacheReading::Unavailable(MssqlCurrentPlanUnavailable::NotObserved));
         };
-        let mut unavailable = MssqlCurrentPlanUnavailable::NotObserved;
-        let context = if crate::row::optional_integer(row, "plan_generation_num")?.is_some()
-            && crate::row::optional_integer(row, "database_id")?.is_some()
-        {
-            let context = crate::plan_cache::reads::cached_statements::context_in(row, self.io.engine().grammar())?;
-            if recorded.qualifiers.get("database_id") != Some(&context.database_id.to_string()) {
-                unavailable = MssqlCurrentPlanUnavailable::Unsupported;
-                None
-            } else {
-                let candidate = MssqlCurrentRequestPlan::Observed {
-                    observed_from: text(row, "observed_at")?,
-                    observed_until: text(row, "observed_at")?,
-                    context: Box::new(context.clone()),
-                    plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                };
-                if !candidate.matches_statement(recorded)
-                    || !context
-                        .identity
-                        .plan_handle
-                        .strip_prefix("0x")
-                        .is_some_and(|handle| handle.eq_ignore_ascii_case(&plan.id))
-                {
-                    return Err(CollectionStop::SourceChanged.error());
-                }
-                Some(context)
+        let selected = Selected::from_row(row, recorded, plan, self.io.engine().grammar())?;
+        let module = match (projection, &selected) {
+            (payloads::Kind::CurrentExecutionInputs, Selected::Finished(context)) => {
+                ModuleRead::from_row(row, context)?
             }
-        } else {
-            None
-        };
-        let module = match (projection, context.as_ref()) {
-            (payloads::Kind::CurrentExecutionInputs, Some(context)) => ModuleRead::from_row(row, context)?,
             _ => ModuleRead::NotRequested,
         };
         Ok(CacheReading::Observed(Box::new(CachePoint {
             at: canonical_time(&text(row, "observed_at")?)?,
-            context,
-            unavailable,
+            selected,
             bodies: payloads::decode(row, allowance.0, allowance.1)?,
             module,
         })))
@@ -340,21 +362,26 @@ pub fn qualify_cache_inputs(
     } else {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
     };
-    let missing_reason = if left.context.is_none() { left.unavailable } else { right.unavailable };
-    let (Some(left_context), Some(right_context)) = (left.context, right.context) else {
-        return Ok((MssqlCurrentRequestPlan::Unavailable { reason: missing_reason }, None));
+    let same_plan = left.bodies.plan.text() == right.bodies.plan.text();
+    let selected = match (left.selected, right.selected) {
+        (Selected::Unavailable(reason), _) | (_, Selected::Unavailable(reason)) => Selected::Unavailable(reason),
+        (Selected::Finished(first), Selected::Finished(last))
+            if request_plan.is_some()
+                && first.identity.key()? == last.identity.key()?
+                && first.database_id == last.database_id
+                && first.query_hash == last.query_hash =>
+        {
+            Selected::Finished(first)
+        }
+        // Without a generation, only its handle and its text say that it's still the same plan.
+        (Selected::NoFinishedRun(first), Selected::NoFinishedRun(last))
+            if request_plan.is_some() && first == last && same_plan =>
+        {
+            Selected::NoFinishedRun(first)
+        }
+        _ => Selected::Unavailable(MssqlCurrentPlanUnavailable::ChangedDuringRead),
     };
-    if request_plan.is_none()
-        || left_context.identity.key()? != right_context.identity.key()?
-        || left_context.database_id != right_context.database_id
-        || left_context.query_hash != right_context.query_hash
-    {
-        return Ok((
-            MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::ChangedDuringRead },
-            None,
-        ));
-    }
-    let plan = if left.bodies.plan.text() == right.bodies.plan.text() {
+    let plan = if same_plan {
         match left.bodies.plan {
             Payload::Text(raw) => redact_showplan_payload_in(&raw, engine.grammar()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
@@ -362,18 +389,19 @@ pub fn qualify_cache_inputs(
     } else {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
     };
-    let inputs = original_bodies.map(|(module_parameters, statement, plan)| {
-        Box::new(OriginalCacheInputs { context: left_context.clone(), module_parameters, statement, plan })
-    });
-    Ok((
-        MssqlCurrentRequestPlan::Observed {
-            observed_from: left.at,
-            observed_until: right.at,
-            context: Box::new(left_context),
-            plan,
-        },
-        inputs,
-    ))
+    let (observed_from, observed_until) = (left.at, right.at);
+    Ok(match selected {
+        Selected::Finished(context) => {
+            let inputs = original_bodies.map(|(module_parameters, statement, plan)| {
+                Box::new(OriginalCacheInputs { context: (*context).clone(), module_parameters, statement, plan })
+            });
+            (MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan }, inputs)
+        }
+        Selected::NoFinishedRun(origin) => {
+            (MssqlCurrentRequestPlan::NoFinishedRun { observed_from, observed_until, origin, plan }, None)
+        }
+        Selected::Unavailable(reason) => (MssqlCurrentRequestPlan::Unavailable { reason }, None),
+    })
 }
 fn focused_binding(state: RequestState) -> FocusedRequestBinding {
     match state {
@@ -388,6 +416,7 @@ pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
     if !supported {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
+    context.require_server()?;
     if !context.is_qualified() || context.connection_generation().is_none_or(|n| n == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
     }

@@ -2,7 +2,7 @@
 use super::*;
 use IncidentHistoryProvenance::{AuthenticatedCapture, ImportedArtifact};
 use culprit_model::{
-    ComponentVersion, MeasurementScope,
+    ComponentVersion, ErrorCode, MeasurementScope,
     analysis_provenance::AnalysisOrigin,
     derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputCoverageSet},
     plan::digest,
@@ -49,6 +49,7 @@ fn description() -> DerivedDiagnosisDescription {
         finding_evaluations: Default::default(),
         change_evaluations: Vec::new(),
         context_issues: Vec::new(),
+        left_out: None,
     }
 }
 
@@ -70,7 +71,7 @@ fn investigated(outcome: DiagnosticInvestigationOutcome) -> episode::Revision {
 }
 
 fn captured() -> DiagnosticInvestigationOutcome {
-    DiagnosticInvestigationOutcome::Captured { capture: waiting_in("answer").capture_ref() }
+    DiagnosticInvestigationOutcome::Captured { capture: waiting_in("answer").capture_ref(), found: None }
 }
 
 /// Every recorded field has to agree. One that differs belongs to another revision.
@@ -202,6 +203,39 @@ fn an_entry_gives_the_reasons_it_has() {
     assert!(said(&reasons(&later), earlier()), "an earlier revision holds the attempt");
 }
 
+/// Nobody saw this trouble end, so no sentence may say that it is over.
+#[test]
+fn an_incident_that_nobody_observes_says_when_it_was_last_seen_and_not_that_it_is_over() {
+    let told = |revision: &episode::Revision| {
+        let entry = imported(revision, true).entries.remove(0);
+        let last = MessageValue::Timestamp(entry.last_seen_at.to_string());
+        let reason = message!("view.incident_history.no_longer_observed", last = last);
+        (entry.phase.to_string(), entry.reasons.contains(&reason.into()))
+    };
+    let now = |lifecycle| after(&opened(), |history| history.lifecycle = lifecycle);
+    let (phase, says_why) = told(&now(DiagnosticLifecycle::NoLongerObserved));
+    let expected = "Its database is no longer read, so nobody knows whether the trouble is over.";
+    assert!(phase.starts_with(expected) && says_why, "{phase}");
+    for other in [opened(), now(DiagnosticLifecycle::Uncertain)] {
+        assert!(!told(&other).1, "{other:?}");
+    }
+}
+
+/// A refused question names the right that it needs. A failure of any other kind doesn't.
+#[test]
+fn a_question_that_the_login_may_not_ask_names_the_missing_right() {
+    let named = |code| {
+        let issue = DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped: None };
+        let revision = investigated(DiagnosticInvestigationOutcome::Stopped { issue });
+        let entry = imported(&revision, true).entries.remove(0);
+        entry.reasons.iter().filter(|reason| **reason == episode::missing_right().render()).count()
+    };
+    assert_eq!(named(ErrorCode::PermissionDenied), 1);
+    assert_eq!(named(ErrorCode::Timeout), 0);
+    let captured = imported(&investigated(captured()), true).entries.remove(0);
+    assert!(captured.reasons.iter().all(|reason| *reason != episode::missing_right().render()));
+}
+
 /// All evidence of a wait is listed: its first and latest sight, the worst, the recovery, the analysis and the answer.
 #[test]
 fn an_entry_lists_its_evidence() {
@@ -255,8 +289,85 @@ fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
         issue_message(&DiagnosticAnalysisIssue::NoGapBetweenPolls).render(),
         "The follow-up is still waiting. There is no gap between the collector's polls that is long enough for it."
     );
+}
+
+#[test]
+fn a_question_that_nobody_asked_says_why_in_plain_words() {
+    use DiagnosticAnalysisIssue as Issue;
+    let sentences = [
+        (
+            Issue::CostUnqualified,
+            "This question was not asked. Its cost is not approved for this server within the limits of the schedule.",
+        ),
+        (
+            Issue::PolicyChanged,
+            "The collection settings changed after this incident was recorded, so its question was no longer asked.",
+        ),
+        (
+            Issue::SourceChanged,
+            "The server that this incident came from no longer answered on its connection. It had restarted, its role had \
+             changed, or the connection led to another server.",
+        ),
+        (Issue::Unsupported, "This server or this version of the collector does not support the question."),
+        (
+            Issue::EvidenceUnavailable,
+            "The original sample that this question needs was no longer stored or could not be read.",
+        ),
+        (
+            Issue::ConnectionUnproven,
+            "This question was not asked. Nothing on the collector's own disk shows that this connection recorded the \
+             original sample, as after the loss of that disk. The collector asks as soon as a new poll sees the same \
+             again.",
+        ),
+    ];
+    for (issue, sentence) in sentences {
+        assert_eq!(issue_message(&issue).render(), sentence);
+    }
+}
+
+#[test]
+fn a_question_that_the_load_stopped_says_so_and_what_happens_next() {
+    let said = |stopped| issue_message(&DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped }).render();
     assert_eq!(
-        issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).render(),
-        "Required original evidence was unavailable."
+        said(Some(CollectionStop::Pressure)),
+        "The server was too busy for this follow-up, so it wasn't sent. Culprit asks again when the server has room."
     );
+    assert_eq!(
+        said(Some(CollectionStop::PressureUnavailable)),
+        "Culprit couldn't measure how busy the server was, so it didn't send this follow-up. It asks again later."
+    );
+    assert_eq!(
+        said(Some(CollectionStop::CancellationUnconfirmed)),
+        "This follow-up was cut off, and the server hasn't confirmed that it stopped. Until it has, Culprit reads \
+         nothing more there."
+    );
+    assert_eq!(said(Some(CollectionStop::TimedOut)), "This follow-up ran out of time before it had everything.");
+    assert_eq!(said(None), "The source was unavailable.");
+}
+
+#[test]
+fn a_question_that_failed_because_of_culprit_names_the_rule() {
+    let sentence = |rule: Option<&str>| {
+        issue_message(&DiagnosticAnalysisIssue::NotPlanned { rule: rule.map(str::to_owned) }).render()
+    };
+    assert_eq!(
+        sentence(Some("fixture.rule")),
+        "This follow-up has no answer yet, because a check in Culprit failed (rule fixture.rule). Culprit tries again \
+         within a few minutes."
+    );
+    assert!(sentence(None).contains("(rule unknown)"));
+    let given_up = issue_message(&DiagnosticAnalysisIssue::GivenUp { rule: "fixture.rule".into(), tries: 6 }).render();
+    assert_eq!(
+        given_up,
+        "Culprit could not get an answer to this follow-up question. All 6 tries failed because of an error in Culprit \
+         (rule fixture.rule), so it has stopped. The rest of the incident isn't affected. Please report the rule. \
+         `culprit live` shows what the server is doing now."
+    );
+}
+
+#[test]
+fn a_question_that_the_server_refuses_says_why() {
+    let refusal = culprit_model::error::SourceRefusal::unapproved_release("MySQL 8.0.40", &["MySQL 8.4"]);
+    let sentence = issue_message(&DiagnosticAnalysisIssue::Refused { refusal }).render();
+    assert!(sentence.contains("MySQL 8.0.40"), "{sentence}");
 }

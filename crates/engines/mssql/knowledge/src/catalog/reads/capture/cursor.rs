@@ -1,13 +1,14 @@
 //! Seek by SQL Server catalog identity, in pages that fit the time of one statement. A capture that reaches one of its
 //! limits ends with the rows it has. One more row than it may keep is asked for, to see whether there are more.
 use crate::{
+    capture_room::CaptureRoom,
     catalog::capture::CatalogRead,
-    row::{NativeRow, invalid_data, narrow, optional_integer, signed_integer},
+    row::{NativeRow, code, invalid_data, optional_code},
     session::StreamQuery,
     sql_parameter::{SqlParameter, limit_parameter},
 };
 use culprit_model::{Result, coverage::CatalogPart};
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::CollectionBudget;
 use std::time::Duration;
 
 /// A page that runs into its time limit ends the session, so nobody can ask for it again in smaller pieces. The first
@@ -19,12 +20,7 @@ const LARGEST_PAGE_ROWS: usize = 1_000;
 const MAX_PAGES: u32 = 12;
 const AUTHORITY_AND_RECHECK: u32 = 10;
 /// Each page is charged once for admission and once for the seek.
-#[cfg(any(test, feature = "native-reads"))]
 pub(crate) const MAX_QUERIES: u32 = AUTHORITY_AND_RECHECK + 2 * MAX_PAGES;
-/// The source is read once more after the last page.
-const RECHECK_RESERVE: Duration = Duration::from_secs(1);
-/// What the file adds to a row: the record around it, the capture's identity and the digests.
-const EXPORT_BYTES: usize = 1_024;
 
 /// A catalog in the order of its object IDs, and of the IDs of what belongs to an object.
 struct Seek {
@@ -46,10 +42,10 @@ impl Seek {
     }
 
     fn move_to(&mut self, row: &NativeRow) -> Result<()> {
-        let mut ids = vec![narrow(signed_integer(row, "object_id")?)?];
+        let mut ids = vec![code(row, "object_id")?];
         for member in self.members {
             // The only member without an ID is the boundary of a partition function that has none.
-            ids.push(narrow(optional_integer(row, member)?.unwrap_or(0))?);
+            ids.push(optional_code(row, member)?.unwrap_or(0));
         }
         if self.after.as_ref().is_some_and(|after| ids <= *after) {
             return Err(invalid_data());
@@ -68,17 +64,11 @@ pub(super) struct CatalogCursor {
     seek: Option<Seek>,
     /// The last row of the capture that this one goes on from.
     began_after: Option<Vec<i32>>,
-    /// What the capture may still keep.
-    rows_left: usize,
-    bytes_left: usize,
-    kept_nothing: bool,
+    room: CaptureRoom,
     /// How many rows this statement asks for, and how many it has sent.
     limit: usize,
     received: usize,
     pages_left: u32,
-    statement_limit: Duration,
-    /// More rows may exist than the limits and the time allowed.
-    cut_short: bool,
 }
 
 impl CatalogCursor {
@@ -106,14 +96,10 @@ impl CatalogCursor {
         Ok(Self {
             seek: members.map(|members| Seek { members, after: after.clone() }),
             began_after: after,
-            rows_left,
-            bytes_left: budget.total_bytes as usize,
-            kept_nothing: true,
+            room: CaptureRoom::new(rows_left, budget),
             limit,
             received: 0,
             pages_left: pages.clamp(1, MAX_PAGES) - 1,
-            statement_limit: Duration::from_millis(budget.statement_timeout_ms.into()),
-            cut_short: false,
         })
     }
 
@@ -125,8 +111,7 @@ impl CatalogCursor {
 
     /// Asked for each row that arrives. A row without room belongs to the next capture, and so do the ones after it.
     pub(super) fn has_room(&mut self) -> bool {
-        self.cut_short |= self.rows_left == 0;
-        !self.cut_short
+        self.room.has_row()
     }
 
     /// Whether the capture keeps this row, which has `bytes` without what the file adds to it.
@@ -135,46 +120,38 @@ impl CatalogCursor {
             return Err(invalid_data());
         }
         self.received += 1;
-        let Some(bytes_left) = self.bytes_left.checked_sub(bytes + EXPORT_BYTES) else {
-            if self.kept_nothing {
-                return Err(CollectionStop::ByteLimit.error());
-            }
-            self.cut_short = true;
-            return Ok(false);
-        };
-        if let Some(seek) = &mut self.seek {
+        let kept = self.room.keep(bytes)?;
+        if let (true, Some(seek)) = (kept, &mut self.seek) {
             seek.move_to(row)?;
         }
-        self.kept_nothing = false;
-        self.bytes_left = bytes_left;
-        self.rows_left -= 1;
-        Ok(true)
+        Ok(kept)
     }
 
     pub(super) fn is_cut_short(&self) -> bool {
-        self.cut_short
+        self.room.is_cut_short()
     }
 
     /// Which part of the catalog the capture has, unless it has all of it.
     pub(super) fn part(&self) -> Option<CatalogPart> {
         let last = &self.seek.as_ref()?.after;
-        (self.cut_short || self.began_after.is_some())
-            .then(|| CatalogPart { after: self.began_after.clone(), through: last.clone().filter(|_| self.cut_short) })
+        let cut_short = self.is_cut_short();
+        (cut_short || self.began_after.is_some())
+            .then(|| CatalogPart { after: self.began_after.clone(), through: last.clone().filter(|_| cut_short) })
     }
 
     /// Whether another page follows. `took` is the time of this page, and `left` what the whole capture still has.
     pub(super) fn advance(&mut self, took: Duration, left: Duration) -> bool {
         let past_the_last_id = self.seek.as_ref().is_some_and(Seek::is_past_the_last_id);
-        if self.cut_short || self.received < self.limit || past_the_last_id {
+        if self.is_cut_short() || self.received < self.limit || past_the_last_id {
             return false;
         }
-        let next = next_page(self.limit, took, self.statement_limit);
-        let (Some(next), true) = (next, self.pages_left > 0 && left >= self.statement_limit + RECHECK_RESERVE) else {
-            self.cut_short = true;
+        let next = next_page(self.limit, took, self.room.statement_limit());
+        let (Some(next), true) = (next, self.pages_left > 0 && self.room.has_time(left)) else {
+            self.room.end();
             return false;
         };
         self.pages_left -= 1;
-        self.limit = next.min(self.rows_left + 1);
+        self.limit = next.min(self.room.rows_left() + 1);
         self.received = 0;
         true
     }

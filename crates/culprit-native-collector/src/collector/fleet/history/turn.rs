@@ -56,10 +56,6 @@ impl Turn {
         }
     }
 
-    pub fn is_last(&self) -> bool {
-        matches!(self.phase, Phase::Refresh)
-    }
-
     pub fn boundary(&self, count: usize) -> usize {
         match self.phase {
             Phase::Priority { end } => end.get(),
@@ -150,6 +146,7 @@ mod tests {
         let turn = Turn::first(&hour(end), end, &[missing(true), missing(true)]).unwrap();
         assert_eq!((turn.boundary(2), turn.next_batch()), (2, NextBatch::TopQueries));
         let refresh = turn.following(false).unwrap();
-        assert!(refresh.is_last() && refresh.following(false).is_none());
+        assert_eq!(refresh.next_batch(), NextBatch::Rest);
+        assert!(refresh.following(false).is_none());
     }
 }

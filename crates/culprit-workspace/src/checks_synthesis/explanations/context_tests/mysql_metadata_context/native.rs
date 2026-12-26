@@ -1,5 +1,5 @@
 //! Owned native TABLE tickets -> production deep reader -> unchanged canonical originals -> builtin Gold.
-//! The answer is recorded manually because the new37 recipe remains Unqualified; no admission is fabricated.
+//! The answer is recorded manually because the recipe remains Unqualified; no admission is fabricated.
 
 use super::*;
 use crate::{Provider, TelemetryRequest};
@@ -11,7 +11,7 @@ use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
 };
-use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_mysql_knowledge::{reads::capture::blocking::METADATA_MAX_QUERIES, source_question::MysqlQuestion};
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -59,7 +59,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     let cancellation = fixture.cancellation.clone();
     active(&cancellation)?;
     let native_cancel =
-        crate::registry::mysql::fixture::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
+        crate::registry::mysql_server_tests::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
     eprintln!("owned metadata context phase: observe prerequisites and prepare three actors");
     Box::pin(fixture.prepare_metadata_context()).await?;
     Box::pin(fixture.wait_for_metadata_context()).await?;
@@ -74,7 +74,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     let (episode, focus) = original_question(&basis, fixture.metadata_victim_id())?;
     let execution = SourceReadExecutionScope::from_context(focus.question, &basis.activity_context()?)?;
     let selection = CollectionSelection::SourceRead { focus: focus.clone(), execution: Box::new(execution) };
-    eprintln!("owned metadata context phase: deep37 capture and native proof");
+    eprintln!("owned metadata context phase: deep capture and native proof");
     let selected = capture(&mut captures, provider.clone(), selection.clone(), &cancellation).await?;
     owned::write_receipt("metadata-ticket-observed.json",&serde_json::json!({
         "assertions_passed":false,"purpose":"actual original/source facts before required native candidate and Gold assertions",
@@ -84,12 +84,12 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     })).map_err(|_|invalid())?;
     let answer = Box::new(native_answer(&basis, &selected, &focus)?);
     require_native_context(fixture, &selected, &answer)?;
-    eprintln!("owned metadata context phase: strict36 refusal");
+    eprintln!("owned metadata context phase: refusal with one query less");
     active(&cancellation)?;
-    let strict = Box::pin(crate::registry::mysql::fixture::strict_refusal(
+    let strict = Box::pin(crate::registry::mysql_server_tests::strict_refusal(
         &fixture.specification,
         &selected.manifest.request,
-        36,
+        METADATA_MAX_QUERIES - 1,
     ))
     .await?;
     eprintln!("owned metadata context phase: release original actors and capture ended refusal");
@@ -99,8 +99,8 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     if !ended.records.is_empty()
         || !ended_answer.evidence.candidates.is_empty()
         || !ended_answer.evidence.cascades.is_empty()
-        || ended.manifest.source_queries > 37
-        || ended.manifest.request.budget.max_queries != 37
+        || ended.manifest.source_queries > METADATA_MAX_QUERIES
+        || ended.manifest.request.budget.max_queries != METADATA_MAX_QUERIES
     {
         return Err(invalid());
     }
@@ -123,7 +123,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
         "ended":{"manifest":ended.manifest,"records":ended.records,"answer":ended_answer},
         "gold":positive,"ended_gold":negative,"fixture":fixture.metadata_fixture_accounting(),
         "source_queries_including_setup":[basis.manifest.source_queries,selected.manifest.source_queries,ended.manifest.source_queries],
-        "source_query_allowances_including_setup":[20,37,37],"strict36_metrics":strict,
+        "source_query_allowances_including_setup":[20,METADATA_MAX_QUERIES,METADATA_MAX_QUERIES],"strict_metrics":strict,
         "shared_native_read_cancellation_control":native_cancel,"manual_recorded_answer":true,
         "builtin_pipeline_and_rules":true,"controller_native_admission":false,"measured_cpu":null,"cost_qualification":false,
         "pending_blocker_pointer_exposed":false,"established_sandwich":false,"source_originals_rebound":false,
@@ -139,7 +139,7 @@ fn request(selection: CollectionSelection) -> Result<CollectionRequest> {
     if matches!(&request.selection, CollectionSelection::SourceRead { .. })
         && (recipe.id != "mysql.metadata-lock-context"
             || !matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
-            || recipe.budget.max_queries != 37)
+            || recipe.budget.max_queries != METADATA_MAX_QUERIES)
     {
         return Err(invalid());
     }
@@ -186,7 +186,7 @@ fn original_question(basis: &Captured, victim: u32) -> Result<(Box<DiagnosticEpi
         &chrono::Utc::now().to_rfc3339(),
     )?;
     let mut selected = update.checkpoint.episodes.into_iter().filter(
-        |episode| matches!(&episode.signal,DiagnosticSignal::LockWait {key} if key.session.id==victim.to_string()),
+        |episode| matches!(&episode.signal,DiagnosticSignal::LockWait { key, .. } if key.session.id==victim.to_string()),
     );
     let episode = Box::new(selected.next().ok_or_else(invalid)?);
     if selected.next().is_some() {
@@ -225,8 +225,9 @@ fn require_native_context(
     capture: &Captured,
     answer: &MetadataLockContextAnswer,
 ) -> Result<()> {
-    if capture.manifest.source_queries != 37
-        || capture.manifest.request.budget.max_queries != 37
+    // One request waits in front of the one that is asked about, so all of them are sent.
+    if capture.manifest.source_queries != METADATA_MAX_QUERIES
+        || capture.manifest.request.budget.max_queries != METADATA_MAX_QUERIES
         || capture.manifest.request.budget.page_rows != 1
         || answer.evidence.status != MetadataQueueStatus::Unavailable
         || !answer.evidence.cascades.is_empty()
@@ -339,25 +340,28 @@ fn verify_gold(
     let [incident] = output.incidents.as_slice() else {
         return Err(invalid());
     };
-    if !incident.culprit_queries.is_empty()
-        || incident.affected_queries.is_empty()
+    if !incident.blames_no_statement()
+        || incident.with(Role::Affected).is_empty()
+        || incident.case.status != DerivedAttributionStatus::Unestablished
         || incident.entry.lifecycle == DiagnosticLifecycle::Resolved
     {
         return Err(invalid());
     }
     if positive {
-        if incident.attribution_status != DerivedAttributionStatus::CandidatesOnly
-            || incident.candidate_queries.len() < 2
-            || incident.mechanism.is_none()
+        if incident.with(Role::Context).len() < 2
+            || incident.claimed().is_empty()
             || incident.developer_action.is_empty()
             || incident.verification.is_empty()
         {
             return Err(invalid());
         }
-        if !incident.affected_queries.iter().any(|query| {
-            query.sql.is_available()
-                && query.caller.is_some()
-                && query.evidence.iter().any(|reference| reference.capture == selected.manifest.capture)
+        let is_selected = |entry: &DerivedParticipant| {
+            entry.receipts().any(|reference| reference.capture == selected.manifest.capture)
+        };
+        if !incident.with(Role::Affected).iter().any(|entry| {
+            entry.client.is_some()
+                && is_selected(entry)
+                && entry.statements.iter().any(|known| known.statement().sql.is_available())
         }) {
             return Err(invalid());
         }
@@ -367,20 +371,15 @@ fn verify_gold(
             .iter()
             .flat_map(|case| case.pending_exclusive.iter().chain(&case.granted_holders))
         {
-            let query=incident.candidate_queries.iter().find(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity {actor:key,..}) if key==&actor.actor)).ok_or_else(invalid)?;
-            if query.causal_role.is_some()
-                || query
-                    .caller
-                    .as_ref()
-                    .is_none_or(|caller| caller.client.as_ref().and_then(|client| client.user.as_ref()).is_none())
-                || !query.evidence.iter().any(|reference| reference.capture == selected.manifest.capture)
-            {
+            let its_row =
+                |entry: &&DerivedParticipant| entry.actor == Some(DerivedActor::Activity(actor.actor.clone()));
+            let others = incident.with(Role::Context);
+            let entry = others.into_iter().find(its_row).ok_or_else(invalid)?;
+            if entry.client.as_ref().and_then(|client| client.user.as_ref()).is_none() || !is_selected(entry) {
                 return Err(invalid());
             }
         }
-    } else if incident.attribution_status != DerivedAttributionStatus::Unestablished
-        || !incident.candidate_queries.is_empty()
-    {
+    } else if !incident.others().is_empty() {
         return Err(invalid());
     }
     if !incident

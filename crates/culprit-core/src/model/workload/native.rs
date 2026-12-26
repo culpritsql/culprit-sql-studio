@@ -162,6 +162,17 @@ fn invalid_slot() -> culprit_model::error::Error {
 }
 
 impl QueryNative {
+    /// Keep what a storage server read for each plan variant, at the position of that variant.
+    pub fn keep_remote_reads(&mut self, plans: Vec<crate::PlanVariant>) -> Vec<culprit_model::workload::PlanVariant> {
+        let keep = |(position, plan): (usize, crate::PlanVariant)| {
+            plan.map_remote_reads(|reads| {
+                self.variant_page_server_reads.extend(reads.map(|reads| (position, reads)));
+                None
+            })
+        };
+        plans.into_iter().enumerate().map(keep).collect()
+    }
+
     pub(crate) fn into_evidence(self) -> Option<Self> {
         let has_evidence = self.direct_plan.is_some()
             || self.history_plan.is_some()

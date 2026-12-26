@@ -1,6 +1,7 @@
 //! What an answer of the warehouse means once it could be read. Every store decides it here, so the same answer has the
 //! same effect.
-use culprit_model::{Error, Result, error_detail::DeliveryProblem, locate_error, message};
+use culprit_model::error::{DatabaseFailure, FailureClass, HttpFailure};
+use culprit_model::{Error, ErrorDetail, Result, error_detail::DeliveryProblem, locate_error, message};
 use std::collections::BTreeSet;
 
 /// Enough to find the table.
@@ -37,15 +38,24 @@ pub fn check_answer<'a>(
     Ok(())
 }
 fn other_columns(lacking: Vec<String>) -> Error {
-    let mut error = DeliveryProblem::UnsupportedSchema.error();
+    let mut error = DeliveryProblem::OtherColumns.error();
     if !lacking.is_empty() {
         error = error.with_message(message!("evidence.warehouse.other_columns", columns = lacking.join(", ")));
     }
     locate_error!(error, "delivery.warehouse.answer_columns")
 }
-/// Somebody changed a table of the warehouse. That is no fault of the range that was asked for.
 pub fn has_other_columns(error: &Error) -> bool {
-    error.diagnostic().and_then(|diagnostic| diagnostic.locator()) == Some("delivery.warehouse.answer_columns")
+    error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::OtherColumns))
+}
+/// The warehouse refused the request itself, neither whoever sent it nor its number. A column that somebody dropped or
+/// changed is one reason, and the refusal doesn't say which it was. Only the question about the columns does.
+pub fn may_lack_columns(error: &Error) -> bool {
+    use DatabaseFailure::{MissingObject, Other};
+    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class.as_ref());
+    matches!(
+        class,
+        Some(FailureClass::Http(HttpFailure::Other) | FailureClass::Database { kind: MissingObject | Other, .. })
+    )
 }
 
 #[cfg(test)]
@@ -72,7 +82,6 @@ mod tests {
             (&[("Id", "string"), ("Count", "long"), ("Private", "string")], ""),
         ] {
             let error = answer(columns, 3).unwrap_err();
-            assert_eq!(error.detail, DeliveryProblem::UnsupportedSchema.error().detail);
             assert!(has_other_columns(&error) && error.message.contains(named), "{}", error.message);
             assert!(!error.message.contains("Private"), "only our own names: {}", error.message);
         }

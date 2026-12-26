@@ -42,7 +42,7 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
             format!("SELECT * FROM {n}HistoryWindow({window}) ORDER BY OriginalRecordedAt DESC,EpisodeId,Revision DESC")
         }
         OperatorPanel::Findings => format!(
-            "SELECT * FROM {n}FindingWindow({window}) WHERE Severity='high' AND Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive ORDER BY OriginalObservedUntil DESC,FindingId"
+            "SELECT * FROM {n}FindingWindow({window}) WHERE Severity='high' AND Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive ORDER BY OriginalObservedUntil DESC,InterpretationRecordedAt DESC,FindingId LIMIT 1 BY CaseId"
         ),
         OperatorPanel::Changes => {
             format!("SELECT * FROM {n}ChangeWindow({window}) ORDER BY OriginalObservedUntil DESC,ChangeId")

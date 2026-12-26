@@ -1,5 +1,4 @@
 use super::{CollectionDescription, group_point_fits_source, group_replication_context};
-use crate::telemetry::MysqlReplicationGauge;
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ReplicationGauge,
@@ -16,6 +15,7 @@ use culprit_mysql_knowledge::group_replication::{
 use culprit_mysql_knowledge::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
+use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_protocol::replication_pressure::ReplicationSource;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MysqlGroupReplicationPoint {
@@ -295,58 +295,4 @@ fn replacing_the_observer_namespace_invalidates_its_group_receipt() {
     let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { panic!() };
     *member = Some(target.clone());
     assert!(group_replication_context(&source).is_err());
-}
-
-#[test]
-fn live_and_replayed_group_statistics_cannot_borrow_a_member_position() {
-    use crate::{
-        facts::{EngineFact, MysqlFact},
-        read_adapter::bind_mysql_frozen,
-    };
-    use culprit_mysql_knowledge::frozen_capture::{FrozenCapture, InstanceCapture};
-
-    let bind = |header: &CollectionDescription| {
-        let SourceObservation::Snapshot {
-            snapshot,
-            scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { metadata })),
-            ..
-        } = &header.observation
-        else {
-            panic!()
-        };
-        let CollectionTarget::Shared(member) = &header.target else { panic!() };
-        let request = CollectionRequest {
-            subject: CollectionSubject::Shared { resource: member.clone() },
-            selection: CollectionSelection::plain_snapshot(snapshot.dataset),
-            budget: CollectionBudget::default(),
-        };
-        let owner = InstanceCapture {
-            member: member.clone(),
-            process_epoch: header.partition.native_epoch().unwrap().into(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-        };
-        let capture = FrozenCapture::GroupReplication {
-            owner,
-            metadata: *metadata.clone(),
-            points: vec![point()],
-            coverage: snapshot.sources.clone(),
-        };
-        bind_mysql_frozen(capture, &request)
-    };
-    let mut header = source();
-    let live = bind(&header).unwrap();
-    assert_eq!(live.description, header);
-    assert_eq!(live.records, [row(point())]);
-    assert!(!header.replication_samples(&live.records[0]).is_empty());
-
-    let SourceObservation::Snapshot { snapshot, .. } = &mut header.observation else { panic!() };
-    snapshot.sources = vec![
-        StateSourceCoverage::collected(MYSQL_GROUP_MEMBERS_SOURCE.into(), 1),
-        StateSourceCoverage::observed(MYSQL_GROUP_STATISTICS_SOURCE.into(), 0, false),
-    ];
-    assert!(group_replication_context(&header).is_ok());
-    assert!(bind(&header).is_err());
-    assert!(!group_point_fits_source(&point(), &header));
-    assert!(header.replication_samples(&live.records[0]).is_empty());
 }

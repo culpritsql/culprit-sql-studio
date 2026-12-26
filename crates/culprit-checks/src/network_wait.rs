@@ -25,6 +25,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl::new(
         SharedCheck::NetworkWait,
         Category::Queries,
+        culprit_check_kit::who::CLIENT,
         &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Network))],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.network_wait.info.title"),

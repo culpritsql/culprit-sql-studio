@@ -3,11 +3,12 @@
 use crate::activity::reads::{ActivityContext, IdentityDetail, sql};
 use crate::instance;
 use crate::resources::session_read::NativeReadWorkIssue;
-use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
+use crate::row::{NativeRow, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
+    SourceFailure, UnplacedAnswer, error::DatabaseFailure,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -27,7 +28,7 @@ pub struct Context {
     pub recovery_fork_guid: Option<String>,
     pub instance: Option<instance::Context>,
     pub database_wide: bool,
-    pub qualification_error: Option<ErrorCode>,
+    pub qualification_error: Option<SourceFailure>,
     process: Option<process::ProcessEpoch>,
     connection_generation: Option<u64>,
 }
@@ -94,12 +95,23 @@ impl Context {
     pub fn is_qualified(&self) -> bool {
         self.qualification_error.is_none() && self.activity.writable.is_some() && self.native_identity().is_ok()
     }
+    /// Without an answer from the views about the running server, nobody knows which server the rows are from. That is
+    /// what the server refused, and it doesn't make it another one.
+    pub fn require_server(&self) -> Result<()> {
+        match self.qualification_error.as_ref().map(SourceFailure::code) {
+            Some(ErrorCode::PermissionDenied) => {
+                Err(Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None))
+            }
+            Some(_) => Err(CollectionStop::SourceUnavailable.error()),
+            None => Ok(()),
+        }
+    }
     pub fn native_identity(&self) -> Result<NativeIdentity> {
         let identity = if self.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             NativeIdentity::new(self.activity.database.incarnation.as_ref().ok_or_else(invalid_data)?)
                 .qualified("kind", crate::replica::LOGICAL_DATABASE)
                 .qualified("physical_database_guid", self.physical_database.as_ref().ok_or_else(invalid_data)?)
-                .qualified("replica_id", self.activity.replica_id.as_ref().ok_or_else(invalid_data)?)
+                .qualified("replica_id", self.azure_member().ok_or_else(invalid_data)?.id)
                 .qualified("process_epoch", self.process.as_ref().ok_or_else(invalid_data)?.key()?)
         } else {
             let mut identity = NativeIdentity::new(self.database_id.to_string())
@@ -120,7 +132,7 @@ impl Context {
         Ok(identity)
     }
     /// This is a CURRENT retained-history reader fence, not the member/epoch of any historical sample.
-    /// Non-Hyperscale ReplicaID remains absent; a process key does not manufacture a compute member.
+    /// It names a member only on Hyperscale, where the samples name their replica too.
     pub fn readable_resource_history_reader(&self) -> Result<NativeReadContext> {
         if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             || self.activity.writable != Some(false)
@@ -133,7 +145,10 @@ impl Context {
         let process = self.process.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         let context = NativeReadContext {
             target: self.activity.database.clone().into(),
-            partition: SourcePartition::InstanceLocal { member: self.source_instance(), epoch: Some(process.key()?) },
+            partition: SourcePartition::InstanceLocal {
+                member: self.source_instance().filter(|_| self.activity.replica_id.is_some()),
+                epoch: Some(process.key()?),
+            },
             observed_from: self.activity.at.clone(),
             observed_until: self.activity.at.clone(),
             database_writable: Some(false),
@@ -153,6 +168,24 @@ impl Context {
         Ok(context)
     }
 
+    fn azure_member(&self) -> Option<NativeIdentity> {
+        let ActivityContext { replica_id, database_edition, writable, .. } = &self.activity;
+        crate::replica::member(replica_id.as_deref(), database_edition.as_deref(), *writable)
+    }
+
+    /// What Azure SQL Database didn't say about the member or its process.
+    pub fn unplaced(&self) -> Option<UnplacedAnswer> {
+        if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+            return None;
+        }
+        let tier = self.activity.database_edition.as_deref();
+        if self.activity.writable.is_some() && self.azure_member().is_none() {
+            return Some(UnplacedAnswer::new("ReplicaID", tier));
+        }
+        let right = if self.database_wide { "##MS_ServerStateReader##" } else { "VIEW DATABASE STATE" };
+        self.process.is_none().then(|| UnplacedAnswer::new("sqlserver_start_time", tier).needs(right))
+    }
+
     pub fn source_instance(&self) -> Option<SharedResourceIdentity> {
         if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             return self.instance.as_ref().map(|instance| instance.identity.clone());
@@ -162,14 +195,20 @@ impl Context {
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new(self.activity.database.incarnation.as_ref()?)
                 .qualified("kind", crate::replica::LOGICAL_DATABASE),
-            native: NativeIdentity::new(self.activity.replica_id.as_ref()?)
-                .qualified("kind", crate::replica::HYPERSCALE_REPLICA),
+            native: self.azure_member()?,
         };
         identity.is_valid().then_some(identity)
     }
 
     pub fn source_partition(&self) -> Result<SourcePartition> {
         Ok(SourcePartition::InstanceLocal { member: self.source_instance(), epoch: self.capture_context()?.epoch })
+    }
+
+    /// This database's server read as the process of its pool. A process serves one pool, and a database that leaves the
+    /// pool gets another process, so the start of the process says whether it is still the same pool.
+    pub fn partition_of_pool(&self, pool: &SharedResourceIdentity) -> Result<SourcePartition> {
+        let process = self.process.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+        Ok(crate::resources::pool::partition_of(pool, Some(&process.key()?)))
     }
 
     pub fn connection_changed(&self, other: &Self) -> bool {
@@ -235,13 +274,13 @@ async fn read_initial_context<R: SqlServerSession>(
     let (instance, error) = match observed {
         Ok(context) => (context, None),
         Err(error) if stops_remaining_reads(&error) => return Err(error),
-        Err(error) => (None, Some(error.code)),
+        Err(error) => (None, Some(SourceFailure::of(&error, crate::rights::SERVER_STATE))),
     };
     let identity = IdentityDetail::for_native_edition(platform.edition);
     let mut result = read_projection(reader, Address { host, port }, identity, instance, error, detail).await?;
     if connection_generation != reader.connection_generation() {
         result.0.instance = None;
-        result.0.qualification_error = Some(ErrorCode::ConnectionFailed);
+        result.0.qualification_error = Some(ErrorCode::ConnectionFailed.into());
     }
     if result.0.activity.edition != platform.edition
         || result.0.activity.major != platform.major
@@ -288,7 +327,7 @@ async fn read_projection<R: SqlServerSession>(
     address: Address<'_>,
     identity: IdentityDetail,
     instance: Option<instance::Context>,
-    qualification_error: Option<ErrorCode>,
+    qualification_error: Option<SourceFailure>,
     detail: Detail,
 ) -> Result<(Context, NativeRow)> {
     let rows = reader
@@ -307,14 +346,14 @@ pub fn decode(
     port: u16,
     identity: IdentityDetail,
     instance: Option<instance::Context>,
-    qualification_error: Option<ErrorCode>,
+    qualification_error: Option<SourceFailure>,
 ) -> Result<Context> {
     let (activity, database_wide) = ActivityContext::observed(row, host, port, identity)?;
-    let database_id = crate::row::narrow::<u32>(integer(row, "selected_database_id")?)?;
+    let database_id = crate::row::code::<u32>(row, "selected_database_id")?;
     if !(1..=i16::MAX as u32).contains(&database_id) {
         return Err(invalid_data());
     }
-    let catalog_database_id = crate::row::narrow::<u32>(integer(row, "catalog_database_id")?)?;
+    let catalog_database_id = crate::row::code::<u32>(row, "catalog_database_id")?;
     if catalog_database_id == 0
         || i32::try_from(catalog_database_id).is_err()
         || text(row, "catalog_database_name")? != activity.database.database
@@ -360,7 +399,7 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
     };
     let page = match detail {
         Detail::Authority | Detail::Activity => String::new(),
-        Detail::TaskSpace => format!(",{} AS task_space_permission", crate::activity::TASK_SPACE_PERMISSION),
+        Detail::TaskSpace => format!(",{} AS task_space_permission", crate::activity::reads::visibility::SERVER_STATE),
         Detail::PageLookup => {
             ",CASE WHEN OBJECT_ID('sys.dm_db_page_info') IS NOT NULL THEN 1 ELSE 0 END AS page_info_available,CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE')=1 OR HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')=1 THEN 1 ELSE 0 END AS page_permission".to_owned()
         }

@@ -29,6 +29,7 @@ async fn metadata_only_read_authenticates_source_totals_and_bounded_metrics_with
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            passed_loads: vec![],
             templates: vec![],
         }),
     ] {

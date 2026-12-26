@@ -7,16 +7,13 @@ use crate::{
         runtime::CachedStatementContext,
     },
     request_work::{
-        original::{
-            MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-            redact_showplan_payload,
-        },
+        original::{MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
         workers::{MAX_WORKER_TASKS, MssqlWorkerTask, MssqlWorkerWait},
     },
 };
 use culprit_model::redact::public;
 use culprit_model::{
-    ActivityKey, Counter, NativeIdentity, Result,
+    ActivityKey, Counter, NativeIdentity, OriginalDigest, Result,
     dialect::GrammarProfile,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{
@@ -41,7 +38,6 @@ mod input_rows;
 mod operator_context;
 mod operators;
 mod output_rows;
-#[cfg(feature = "plan-codecs")]
 pub mod projection;
 mod proofs;
 mod relational_inputs;
@@ -161,8 +157,20 @@ impl MssqlParallelExchangeWait {
 
 pub const CURRENT_EXECUTION_PROFILE_SOURCE: &str = "current-execution-profile";
 
+/// The answer to a question about a running plan, with the numbers that it lacks.
+pub struct ExecutionProfileRead {
+    pub point: Box<NativeExecutionPoint>,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+}
+
+impl ExecutionProfileRead {
+    pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
+        observed_coverage().with_unread_counts(self.unread_counts.clone())
+    }
+}
+
 /// Visibility of a dynamic operator/thread point never attests a whole execution or finished siblings.
-pub fn observed_coverage() -> culprit_model::StateSourceCoverage {
+fn observed_coverage() -> culprit_model::StateSourceCoverage {
     culprit_model::StateSourceCoverage::observed(CURRENT_EXECUTION_PROFILE_SOURCE.into(), 1, false)
 }
 pub const MAX_EXECUTION_PROFILE_ROWS: usize = 512;
@@ -310,6 +318,36 @@ impl MssqlSelectedWorkerPoint {
     }
 }
 
+/// The request's workers before and after its profile. SQL Server can hide them from a login that still sees the
+/// request and its plan, so an answer without them says why it has none.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MssqlSelectedWorkers {
+    Observed { before: MssqlSelectedWorkerPoint, after: MssqlSelectedWorkerPoint },
+    NotCollected,
+    PermissionDenied,
+}
+impl MssqlSelectedWorkers {
+    pub fn points(&self) -> Option<(&MssqlSelectedWorkerPoint, &MssqlSelectedWorkerPoint)> {
+        match self {
+            Self::Observed { before, after } => Some((before, after)),
+            Self::NotCollected | Self::PermissionDenied => None,
+        }
+    }
+    fn surround(&self, from: &str, until: &str) -> bool {
+        match self {
+            Self::Observed { before, after } => {
+                ObservationBounds::new(&before.observed_at, from).is_some()
+                    && ObservationBounds::new(until, &after.observed_at).is_some()
+            }
+            Self::NotCollected => false,
+            Self::PermissionDenied => true,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
@@ -323,6 +361,7 @@ pub enum MssqlExecutionProfilesUnavailable {
     Unsupported,
     MetadataHidden,
     LayoutUnavailable,
+    PermissionDenied,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -364,14 +403,7 @@ impl MssqlExecutionProfiles {
                 let mut keys = BTreeSet::new();
                 ObservationBounds::new(observed_from, observed_until).is_some()
                     && point.work.as_ref().is_some_and(|work| work.request_plan.is_some())
-                    && point
-                        .workers_before
-                        .as_ref()
-                        .is_some_and(|before| ObservationBounds::new(&before.observed_at, observed_from).is_some())
-                    && point
-                        .workers_after
-                        .as_ref()
-                        .is_some_and(|after| ObservationBounds::new(observed_until, &after.observed_at).is_some())
+                    && point.workers.surround(observed_from, observed_until)
                     && point.binding == FocusedRequestBinding::Matched
                     && point.membership == FocusedRequestMembership::Observed
                     && rows.len() <= MAX_EXECUTION_PROFILE_ROWS
@@ -398,10 +430,7 @@ pub struct MssqlCurrentExecutionProfilePoint<Focus> {
     pub statement: DefinitionPayload,
     #[serde(deserialize_with = "Option::deserialize")]
     pub work: Option<Box<MssqlCurrentRequestWork>>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub workers_before: Option<MssqlSelectedWorkerPoint>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub workers_after: Option<MssqlSelectedWorkerPoint>,
+    pub workers: MssqlSelectedWorkers,
     pub profiles: MssqlExecutionProfiles,
     #[serde(deserialize_with = "Option::deserialize")]
     pub relational_inputs: Option<Box<MssqlExecutionRelationalInputs>>,
@@ -428,8 +457,7 @@ impl NativeExecutionPoint {
             membership: self.membership,
             statement: self.statement,
             work: self.work,
-            workers_before: self.workers_before,
-            workers_after: self.workers_after,
+            workers: self.workers,
             profiles: self.profiles,
             relational_inputs: self.relational_inputs,
         });
@@ -486,11 +514,13 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
                 }
                 _ => self.work.is_none(),
             }
-            && [&self.workers_before, &self.workers_after].into_iter().flatten().all(|point| {
-                point.is_valid(self.focus.actor())
-                    && bounds.contains(&point.observed_at)
-                    && ObservationBounds::new(&self.observed_at, &point.observed_at).is_some()
-                    && ObservationBounds::new(&point.observed_at, &self.checked_until).is_some()
+            && self.workers.points().is_none_or(|(before, after)| {
+                [before, after].into_iter().all(|point| {
+                    point.is_valid(self.focus.actor())
+                        && bounds.contains(&point.observed_at)
+                        && ObservationBounds::new(&self.observed_at, &point.observed_at).is_some()
+                        && ObservationBounds::new(&point.observed_at, &self.checked_until).is_some()
+                })
             })
             && self.relational_inputs.as_ref().is_none_or(|inputs| inputs.matches_point(self))
             && self.profiles.fits_point(self)
@@ -514,21 +544,17 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
             membership,
             statement,
             work,
-            workers_before,
-            workers_after,
+            workers,
             profiles,
             relational_inputs,
         } = self;
-        public((context, observed_at, checked_until, binding, membership, workers_before, workers_after));
+        public((context, observed_at, checked_until, binding, membership, workers));
         // Types and columns of the parameters and their digests, without a value.
         public(relational_inputs);
         focus.redact_original(culprit_mssql_portable::PROFILE.grammar());
         redact_sql(statement);
-        if let Some(work) = &mut *work
-            && let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut work.current_plan
-            && let DefinitionPayload::Available { text, .. } = plan
-        {
-            *plan = redact_showplan_payload(text);
+        if let Some(work) = &mut *work {
+            work.redact();
         }
         if let MssqlExecutionProfiles::Observed {
             operators: MssqlExecutionOperators::Observed { nodes, plan_sha256, .. },
@@ -540,8 +566,8 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
                 redact_expr(&mut node.seek_predicate);
             }
             if let Some(work) = work
-                && let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } =
-                    &work.current_plan
+                && let Some(DefinitionPayload::Available { sha256, .. }) =
+                    work.current_plan.shown().map(|shown| shown.plan)
             {
                 *plan_sha256 = sha256.as_str().to_owned();
             }
@@ -598,8 +624,7 @@ mod tests {
                     reason: culprit_model::plan::PayloadUnavailable::NotCollected,
                 },
                 work: None,
-                workers_before: None,
-                workers_after: None,
+                workers: MssqlSelectedWorkers::NotCollected,
                 profiles: MssqlExecutionProfiles::Unavailable {
                     reason: MssqlExecutionProfilesUnavailable::MetadataHidden,
                 },

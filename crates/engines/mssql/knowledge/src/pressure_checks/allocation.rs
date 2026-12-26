@@ -4,9 +4,9 @@ use culprit_model::file_kind::FileKind;
 use culprit_model::resources::FileScope;
 use culprit_model::{Counter, EngineOwners};
 
-pub const LOG_CAPACITY_SOURCE: &str = "log_capacity";
-pub const FILE_CAPACITY_SOURCE: &str = "file_capacity";
-pub const TEMP_CAPACITY_SOURCE: &str = "temp_capacity";
+pub use culprit_model::coverage::sources::{
+    FILE_CAPACITY as FILE_CAPACITY_SOURCE, LOG_CAPACITY as LOG_CAPACITY_SOURCE, TEMP_CAPACITY as TEMP_CAPACITY_SOURCE,
+};
 pub const CAPACITY_SOURCES: [&str; 3] = [LOG_CAPACITY_SOURCE, FILE_CAPACITY_SOURCE, TEMP_CAPACITY_SOURCE];
 
 #[derive(Clone, EngineOwners)]
@@ -45,6 +45,22 @@ pub struct AllocationBytes<N> {
 }
 
 impl AllocationMeasurement {
+    /// What is used of what these files can hold. `None` if they can grow until the disk is full, because nobody knows
+    /// how large that is.
+    pub(super) fn of_room(&self) -> Option<(f64, f64)> {
+        let (total, used, limit, grows) = match self {
+            Self::Exact(bytes) => (
+                bytes.total_bytes.get() as f64,
+                bytes.used_bytes.get() as f64,
+                bytes.limit_bytes.map(|limit| limit.get() as f64),
+                bytes.growth_enabled,
+            ),
+            Self::Chart(bytes) => (bytes.total_bytes, bytes.used_bytes, bytes.limit_bytes, bytes.growth_enabled),
+        };
+        let room = if grows == Some(false) { total } else { limit?.max(total) };
+        (used <= total).then_some((used, room))
+    }
+
     pub(super) fn qualify(&self, warning: u32, attention: u32) -> Option<Occupancy> {
         match self {
             Self::Exact(bytes) => exact_occupancy(bytes, warning, attention),

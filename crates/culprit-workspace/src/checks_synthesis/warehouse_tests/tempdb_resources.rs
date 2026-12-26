@@ -192,7 +192,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         };
         snapshot.records = 1;
         snapshot.sources = vec![StateSourceCoverage::observed(
-            source_id::TASK_SPACE.into(),
+            culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
             1,
             matches!(
                 case,
@@ -240,6 +240,9 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         input: basis_orig.original().clone(),
         part: 0,
         parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -249,7 +252,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusal: None,
+            refusals: Default::default(),
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: basis_orig.original().clone(),
             step_id: digest(format!("tempdb-followup-step-{seq}").as_bytes()),
@@ -286,52 +289,50 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
     let internal = synthesize_tempdb_followup(TaskFollowupCase::InternalSortHashSpool, 8_910_000).await;
     internal.validate().unwrap();
     let [inc] = internal.incidents.as_slice() else { panic!() };
-    assert!(inc.culprit_queries.is_empty());
-    assert_eq!(inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    assert_eq!(inc.candidate_queries.len(), 1);
-    assert!(inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.internal")));
+    assert_eq!(inc.case.status, DerivedAttributionStatus::CandidatesOnly);
+    assert!(inc.only(Role::Contributor).is_supported());
+    assert!(inc.claimed().contains(&t!("view.task_space.activity.internal")));
     assert!(inc.developer_action.contains(&t!("view.task_space.investigate.internal")));
 
     // Later WAITFOR DELAY after earlier #temp allocation keeps current SQL as a candidate only, with explicit batch caveat.
     let waitfor = synthesize_tempdb_followup(TaskFollowupCase::UserTempObjectsLaterWaitfor, 8_910_010).await;
     waitfor.validate().unwrap();
     let [wf_inc] = waitfor.incidents.as_slice() else { panic!() };
-    assert!(wf_inc.culprit_queries.is_empty(), "current WAITFOR SQL must never be blamed as the allocator");
-    assert_eq!(wf_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-    let [wf_cand] = wf_inc.candidate_queries.as_slice() else { panic!() };
-    assert!(wf_cand.causal_role.is_none());
-    let DefinitionPayload::Available { text, .. } = &wf_cand.sql else { panic!() };
+    assert_eq!(wf_inc.case.status, DerivedAttributionStatus::CandidatesOnly);
+    let wf_cand = wf_inc.only(Role::Contributor);
+    assert!(!wf_cand.is_responsible(), "current WAITFOR SQL must never be blamed as the allocator");
+    let Some(DefinitionPayload::Available { text, .. }) = wf_cand.sql() else { panic!() };
     assert!(text.contains("WAITFOR"));
-    assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.user")));
-    assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.context.checked")));
+    assert!(wf_inc.claimed().contains(&t!("view.task_space.activity.user")));
+    assert!(wf_inc.claimed().contains(&t!("view.task_space.context.checked")));
     assert!(wf_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.task_space.limit.context")));
 
     let mixed = synthesize_tempdb_followup(TaskFollowupCase::MixedAllocations, 8_910_020).await;
     let [mx_inc] = mixed.incidents.as_slice() else { panic!() };
-    assert!(mx_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.mixed")));
+    assert!(mx_inc.claimed().contains(&t!("view.task_space.activity.mixed")));
     assert!(mx_inc.developer_action.contains(&t!("view.task_space.investigate.mixed")));
 
     // Request reuse, missing task generation, ended request and unavailable TaskSpace withhold candidates while preserving mechanisms/limits.
-    for (idx, (case, expected_text, expected_limit)) in [
+    for (idx, (case, expected_claim, expected_limits)) in [
         (
             TaskFollowupCase::RequestReused,
-            t!("view.task_space.context.changed"),
-            t!("view.task_space.limit.source_partial"),
+            Some(t!("view.task_space.context.changed")),
+            vec![t!("view.task_space.limit.source_partial")],
         ),
         (
             TaskFollowupCase::MissingTaskGeneration,
-            t!("view.task_space.context.unverified"),
-            t!("view.task_space.limit.source_partial"),
+            Some(t!("view.task_space.context.unverified")),
+            vec![t!("view.task_space.limit.source_partial")],
         ),
         (
             TaskFollowupCase::EndedRequest,
-            t!("view.task_space.context.missing"),
-            t!("view.task_space.limit.source_partial"),
+            Some(t!("view.task_space.context.missing")),
+            vec![t!("view.task_space.limit.source_partial")],
         ),
         (
             TaskFollowupCase::UnavailableSource,
-            t!("view.task_space.summary.empty"),
-            t!("view.task_space.limit.source_unavailable"),
+            None,
+            vec![t!("view.task_space.summary.empty"), t!("view.task_space.limit.source_unavailable")],
         ),
     ]
     .into_iter()
@@ -340,10 +341,11 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
         let out = synthesize_tempdb_followup(case, 8_910_100 + idx as u64 * 10).await;
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty(), "{case:?}");
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
-        assert!(incident.mechanism.as_deref().unwrap().contains(&expected_text), "{case:?}");
-        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_limit), "{case:?}");
+        assert!(incident.others().is_empty(), "{case:?}");
+        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        assert!(expected_claim.is_none_or(|text| incident.claimed().contains(&text)), "{case:?}");
+        let said = |limit: &String| incident.entry.reasons.iter().any(|text| text.as_str() == limit);
+        assert!(expected_limits.iter().all(said), "{case:?}");
     }
 }
 
@@ -382,7 +384,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         )
         .unwrap();
         if idx == 0 {
-            assert_eq!(explanation.candidates.len(), 1);
+            explanation.only(Role::Contributor);
             assert!(
                 explanation
                     .action
@@ -393,7 +395,8 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
                     .contains(&t!("view.request_memory.demand.larger_investigation"))
             );
         } else {
-            assert_eq!(explanation.candidates.len(), 3, "all three concurrent modest consumers remain candidates");
+            let consumers = explanation.with(Role::Contributor);
+            assert_eq!(consumers.len(), 3, "all three concurrent modest consumers are named");
             assert!(
                 explanation
                     .action
@@ -441,15 +444,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter, owner, &roster).unwrap();
-    assert!(
-        gov_exp
-            .mechanism
-            .as_ref()
-            .map(|message| message.render())
-            .as_deref()
-            .unwrap()
-            .contains(&t!("view.request_memory.tempdb.violations", count = "3"))
-    );
+    assert!(gov_exp.claimed().contains(&t!("view.request_memory.tempdb.violations", count = "3")));
     assert!(
         gov_exp
             .action
@@ -484,8 +479,8 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         })
         .unwrap();
     let maint_exp = explanations::mssql::request_memory(&maint_orig, maint_waiter, owner, &roster).unwrap();
-    assert_eq!(maint_exp.candidates.len(), 1);
-    let DefinitionPayload::Available { text, .. } = &maint_exp.candidates[0].sql else { panic!() };
+    let maintenance = maint_exp.only(Role::Contributor);
+    let Some(DefinitionPayload::Available { text, .. }) = maintenance.sql() else { panic!("{maintenance:?}") };
     assert!(text.contains("ALTER INDEX"));
 }
 
@@ -551,8 +546,12 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     )
     .await;
     let pvs = crate::collected_resources::cleanup(&pvs_cap).unwrap();
-    let pvs_entry =
-        pvs.report.entries.iter().find(|e| e.reference.source == source_id::PERSISTENT_VERSION_STORE).unwrap();
+    let pvs_entry = pvs
+        .report
+        .entries
+        .iter()
+        .find(|e| e.reference.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
+        .unwrap();
     assert!(pvs_entry.explanation.contains(&t!("view.cleanup.pvs.off_row")));
     assert!(pvs.report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.ownership")));
 
@@ -570,7 +569,7 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     let shared_orig = shared_cap.verified_original().unwrap();
     let page_exp =
         explanations::original_observation_in(&shared_orig, 0, crate::fixture_admission::fixture_roster()).unwrap();
-    assert!(page_exp.culprits.is_empty());
+    assert!(page_exp.blames_no_statement() && page_exp.others().is_empty());
     let page_view =
         crate::collected_resources::page_waits_in(&shared_cap, None, &culprit_portable_roster::builtin_roster())
             .unwrap();
@@ -629,7 +628,8 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     assert!(bad_rules.contains("spill") && bad_rules.contains("misestimate"));
     assert!(legit_rules.contains("spill") && !legit_rules.contains("misestimate"));
     let _ = SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::TASK_SPACE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::TASK_SPACE.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };

@@ -3,7 +3,7 @@ use crate::{DiagnosticCaptureRef, DiagnosticCheckpoint, diagnostic_revision::Dia
 use serde::{Deserialize, Serialize};
 
 mod transition;
-pub use transition::{CheckedTransition, UpdateViolation, forget_oldest_uncertain};
+pub use transition::{CheckedTransition, UpdateViolation, forget_oldest};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,10 +19,18 @@ pub struct DiagnosticUpdate<Episode, Intent> {
 /// Work selected by an authenticated native observation. The queue opens no database connection.
 #[derive(Clone, Copy)]
 pub enum RetainedRoute<'a> {
-    VerifyParents,
     PairedActivity(&'a DiagnosticCaptureRef),
-    AttachContext(&'a crate::DiagnosticEvidenceRef),
+    AttachContext,
     QualifyQuestions,
+}
+
+/// A question can need every row of a poll, and not only the row that it is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WholePoll {
+    /// The one that opened the incident, because the question is about everybody in it.
+    First,
+    /// The one that saw it last, because the question also names the others who wait.
+    Latest,
 }
 
 /// Evidence pairing required to plan or verify a focused investigation without hardcoding an engine's recipe names.

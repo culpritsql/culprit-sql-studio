@@ -2,12 +2,14 @@
 
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+#[path = "support/recordings.rs"]
+mod recordings;
 
 use crate::capture_fixtures::storage::StorageCase;
 use crate::capture_fixtures::storage::storage_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)
 }
@@ -38,10 +40,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         reports
             .insert(name, culprit_core::analysis::storage::explain(&StorageRead::from_source(&source, &rows, true)?)?);
     }
-    let path = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/storage.sample.json"));
+    let path = recordings::folder().join("storage.sample.json");
     std::fs::write(path, serde_json::to_string_pretty(&reports)? + "\n")?;
     Ok(())
 }

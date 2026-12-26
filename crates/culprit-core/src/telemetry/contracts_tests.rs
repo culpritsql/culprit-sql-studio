@@ -41,6 +41,7 @@ fn runtime() -> RuntimeMeasurement {
         executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.25)],
         page_server_reads: None,
+        is_forced: None,
         first_execution_at: None,
         last_execution_at: None,
     }
@@ -85,6 +86,8 @@ fn invalid_or_ambiguous_metrics_cannot_enter_an_export() {
 #[test]
 fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
     let mut history = QueryHistoryDescription {
+        recording: culprit_protocol::IntervalRecording::Throughout,
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,
@@ -138,6 +141,8 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
             population_catalog: None,
@@ -227,7 +232,7 @@ fn native_aggregate_precision_and_fractional_wait_units_are_preserved() {
         key: runtime().key,
         category: "native-io".into(),
         unit: RuntimeMetricUnit::Seconds,
-        total: MeasurementValue::Real(0.000125),
+        total: Some(MeasurementValue::Real(0.000125)),
         average: None,
         minimum: None,
         maximum: None,
@@ -306,6 +311,8 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
                 from: "2020-01-01T00:00:00Z".into(),
                 until: "2020-01-01T01:00:00Z".into(),
             },
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,
             population_catalog: None,
@@ -369,7 +376,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         key: runtime().key,
         category: "native-io".into(),
         unit: RuntimeMetricUnit::Seconds,
-        total: MeasurementValue::Real(0.1),
+        total: Some(MeasurementValue::Real(0.1)),
         average: None,
         minimum: None,
         maximum: None,
@@ -404,6 +411,114 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     assert!(expected.next().is_none());
 }
 
+/// Whoever has the digest of a row could otherwise try values until one fits.
+#[test]
+fn a_value_that_a_saved_row_hides_changes_neither_the_row_nor_its_digest() {
+    use culprit_model::deadlock::{DeadlockPattern, DeadlockProcess};
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = |engine, observation| CollectionDescription {
+        partition: SourcePartition::Target,
+        target: culprit_model::identity::DatabaseIdentity::server(engine, "shop", "fixture.invalid", 5432, None).into(),
+        source: "fixture".into(),
+        continuity: SourceContinuity::Unverified,
+        observation,
+    };
+    let queries = source(
+        POSTGRES,
+        SourceObservation::QueryHistory(QueryHistoryDescription {
+            interval: TelemetryInterval {
+                native_id: "interval".into(),
+                from: "2020-01-01T00:00:00Z".into(),
+                until: "2020-01-01T01:00:00Z".into(),
+            },
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            acquisition_owner: None,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
+            population_binding: QueryHistoryPopulationBinding::Unknown,
+            population_catalog: None,
+            waits: None,
+            dimensions: Default::default(),
+            native_properties: Default::default(),
+        }),
+    );
+    let events = source(
+        MSSQL,
+        SourceObservation::EventHistory {
+            history: EventHistoryDescription {
+                from: "2020-01-01T00:00:00Z".into(),
+                until: "2020-01-01T01:00:00Z".into(),
+                observed_at: "2020-01-01T01:00:00Z".into(),
+                retained_from: None,
+                history_complete: true,
+                read_until: None,
+                next: None,
+                unavailable_error: None,
+            },
+            scope: None,
+        },
+    );
+    let query = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };
+    let plan = NativePlanIdentity { query: query.clone(), plan_id: "plan".into(), qualifiers: Default::default() };
+    let rows = |value: &str| {
+        let statement = format!("SELECT id FROM orders WHERE note = '{value}'");
+        let native_plan = format!(
+            r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"orders","Filter":"(note = '{value}'::text)"}}}}]"#
+        );
+        let query_definition = QueryDefinition {
+            id: query.definition_id(&queries).unwrap(),
+            origin: StatementOrigin::Application,
+            monitoring_template_id: None,
+            identity: query.clone(),
+            variant_family: None,
+            context: Default::default(),
+            context_available: false,
+            source_text_bytes: None,
+            sql: DefinitionPayload::from_redacted_text(statement.clone()),
+        };
+        let plan_definition = PlanDefinition {
+            id: plan.definition_id(&queries).unwrap(),
+            identity: plan.clone(),
+            query_definition_id: Some(query_definition.id.clone()),
+            engine_version: None,
+            native_properties: Default::default(),
+            source_text_bytes: None,
+            plan: DefinitionPayload::from_redacted_text(native_plan),
+        };
+        let deadlock = DeadlockEvent {
+            position: digest(b"native position"),
+            file_id: digest(b"native file"),
+            file_offset: "0".into(),
+            graph_ordinal: 0,
+            at: "2020-01-01T00:30:00Z".into(),
+            processes: vec![DeadlockProcess {
+                id: "p1".into(),
+                victim: true,
+                statement: Some(statement),
+                ..Default::default()
+            }],
+            resources: vec![],
+            pattern: DeadlockPattern::Cycle,
+        };
+        [
+            (&queries, TelemetryRecord::QueryDefinition(query_definition)),
+            (&queries, TelemetryRecord::PlanDefinition(plan_definition)),
+            (&events, TelemetryRecord::Deadlock(deadlock)),
+        ]
+    };
+    let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
+    for ((source, first), (_, second)) in rows("first-value").into_iter().zip(rows("other-value")) {
+        assert_ne!(first, second);
+        let owner = crate::test_support::engine(&roster, &source.target.engine());
+        let save = |row| ExportedRecord::new_in(source, &capture, row, owner).unwrap();
+        let (first, second) = (save(first), save(second));
+        let saved = serde_json::to_string(&first).unwrap();
+        assert!(saved.contains("orders") && !saved.contains("first-value"), "{saved}");
+        assert_eq!(first, second);
+        assert_eq!(first.payload_sha256().unwrap(), second.payload_sha256().unwrap());
+    }
+}
+
 #[test]
 fn export_checks_history_instants_before_native_history_membership() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -426,6 +541,8 @@ fn export_checks_history_instants_before_native_history_membership() {
                 observed_at: "2020-01-01T01:00:00Z".into(),
                 retained_from: None,
                 history_complete: false,
+                read_until: None,
+                next: None,
                 unavailable_error: None,
             },
             scope: None,
@@ -533,6 +650,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
         properties: Default::default(),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     })));
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     let matched = source(mssql, SnapshotDataset::CheckConstraints);

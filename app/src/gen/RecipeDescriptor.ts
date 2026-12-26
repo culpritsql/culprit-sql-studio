@@ -4,7 +4,11 @@ import type { RecipeAdmission } from "./RecipeAdmission";
 import type { RecipePurpose } from "./RecipePurpose";
 import type { RecipeSubject } from "./RecipeSubject";
 
-export type RecipeDescriptor<S, Scope, Work> = { id: string, version: number, purpose: RecipePurpose, selector: S, subjects: Array<RecipeSubject>, 
+export type RecipeDescriptor<S, Scope, Work> = { id: string, version: number, 
+/**
+ * How long after it happened an event can still reach the source. Each window of events covers this time once more.
+ */
+late_by_seconds: number, purpose: RecipePurpose, selector: S, subjects: Array<RecipeSubject>, 
 /**
  * The same source-owned clamp supplies native construction and this declared upper envelope.
  */
@@ -12,4 +16,9 @@ budget: CollectionBudget,
 /**
  * An implementation declaration does not establish live product/version/permission availability.
  */
-admission: RecipeAdmission<S, Scope, Work>, };
+admission: RecipeAdmission<S, Scope, Work>, 
+/**
+ * How long the server keeps the samples that this reads. What nobody has read by then is lost. None if its
+ * vendor names no time.
+ */
+keeps_seconds?: number, };

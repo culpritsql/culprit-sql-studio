@@ -1,6 +1,6 @@
 //! Optional same-row catalog fields. Layout/permissions are evaluated once per batch, not per application table.
 use crate::catalog::tables::MssqlTableTemporalConfiguration;
-use crate::row::{NativeRow, invalid_data, optional_integer, optional_signed_integer, optional_text};
+use crate::row::{NativeRow, invalid_data, optional_text};
 use culprit_model::Result;
 
 pub(super) struct QueryParts {
@@ -68,15 +68,7 @@ pub(super) fn declarations() -> String {
 "))
 }
 pub(super) fn expression(parts: QueryParts) -> String {
-    // The final statement is dynamically composed: retain monitoring provenance without claiming that a prefix
-    // hash is the identity of its fully evaluated native statement.
-    let before = format!(
-        "{} {}
-{}",
-        crate::statement_origin::OWN_QUERY_MARKER,
-        crate::statement_origin::MONITORING_QUERY_MARKER,
-        parts.before_temporal
-    );
+    let before = crate::statement_origin::nested_beginning(&parts.before_temporal);
     let companion = parts.companion_expression;
     let fields = COLUMNS.into_iter().map(Column::expression).collect::<Vec<_>>().join("+N','+");
     // Promote before concatenation: the catalog-only query exceeds nvarchar(4000), even when the assignment
@@ -103,19 +95,15 @@ pub fn decode(row: &NativeRow) -> Result<MssqlTableTemporalConfiguration> {
     let availability = |name: &str| crate::catalog::visibility::availability(row, &format!("{name}_availability"));
     let value = MssqlTableTemporalConfiguration {
         temporal_type_availability: availability("temporal_type")?,
-        temporal_type: optional_integer(row, "temporal_type")?.map(crate::row::narrow::<u8>).transpose()?,
+        temporal_type: crate::row::optional_code::<u8>(row, "temporal_type")?,
         temporal_type_desc_availability: availability("temporal_type_desc")?,
         temporal_type_desc: optional_text(row, "temporal_type_desc")?,
         history_table_id_availability: availability("history_table_id")?,
-        history_table_id: optional_integer(row, "history_table_id")?.map(crate::row::narrow::<u32>).transpose()?,
+        history_table_id: crate::row::optional_code::<u32>(row, "history_table_id")?,
         history_retention_period_availability: availability("history_retention_period")?,
-        history_retention_period: optional_signed_integer(row, "history_retention_period")?
-            .map(crate::row::narrow::<i32>)
-            .transpose()?,
+        history_retention_period: crate::row::optional_code::<i32>(row, "history_retention_period")?,
         history_retention_period_unit_availability: availability("history_retention_period_unit")?,
-        history_retention_period_unit: optional_signed_integer(row, "history_retention_period_unit")?
-            .map(crate::row::narrow::<i32>)
-            .transpose()?,
+        history_retention_period_unit: crate::row::optional_code::<i32>(row, "history_retention_period_unit")?,
         history_retention_period_unit_desc_availability: availability("history_retention_period_unit_desc")?,
         history_retention_period_unit_desc: optional_text(row, "history_retention_period_unit_desc")?,
     };

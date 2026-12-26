@@ -1,4 +1,5 @@
 //! Continuity and regression thresholds for one native statement digest lifetime.
+use culprit_check_kit::{incident_limit::Extent, work_comparison::got_slower};
 use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, UtcInstant};
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -6,12 +7,17 @@ use culprit_model::{
 };
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 pub use crate::workload::SUMMARY as MYSQL_DIGEST_SOURCE;
 
+mod choice;
+pub use choice::{CountedDigests, DigestEntry, DigestList, DigestOverview, LIMITS, LeastWork};
+pub(crate) use choice::{TOOK, counting_since, took_until_the_last};
 mod reading;
 pub use reading::{DigestDefinition, LOCK_TIME_METRIC};
+mod report;
 pub const MYSQL_DIGEST_CAPTURE: &str = "mysql-performance_schema.events_statements_summary_by_digest";
 
 /// The native digest table belongs to a database target, including when its execution member is unknown.
@@ -24,9 +30,11 @@ pub const ROWS_EXAMINED_KEY: &str = "mysql.rows-examined";
 mod frame;
 pub use frame::{DigestOriginal, MysqlDigestFrame};
 
-pub fn complete_digest_capture(sources: &[StateSourceCoverage]) -> bool {
+/// Whether the read ended in good order. What a listed digest did is exact, even if the server or the read had no room for
+/// others.
+pub(crate) fn reads_digests(sources: &[StateSourceCoverage]) -> bool {
     matches!(sources, [coverage] if coverage.source == MYSQL_DIGEST_SOURCE
-        && coverage.complete_scope && coverage.error_code.is_none() && coverage.stopped.is_none())
+        && coverage.error_code.is_none() && coverage.stopped.is_none())
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -90,16 +98,7 @@ impl DigestWork {
         })
     }
     fn regressed_from(&self, baseline: &Self) -> bool {
-        const MIN_BASELINE_CALLS: u64 = 20;
-        const MIN_RECENT_CALLS: u64 = 10;
-        const MIN_ADDED_PS_PER_CALL: u128 = 2_000_000_000;
-        if baseline.executions < MIN_BASELINE_CALLS || self.executions < MIN_RECENT_CALLS || baseline.elapsed_ps == 0 {
-            return false;
-        }
-        let earlier = u128::from(baseline.elapsed_ps) * u128::from(self.executions);
-        let recent = u128::from(self.elapsed_ps) * u128::from(baseline.executions);
-        let call_pairs = u128::from(self.executions) * u128::from(baseline.executions);
-        recent / 2 >= earlier && (recent - earlier) / call_pairs >= MIN_ADDED_PS_PER_CALL
+        got_slower(baseline.executions as f64, baseline.mean_ms(), self.executions as f64, self.mean_ms())
     }
 
     fn more_disk_tables_per_call(&self, base: &Self) -> bool {
@@ -109,7 +108,11 @@ impl DigestWork {
     }
 
     fn mean_time(&self) -> MessageValue {
-        MessageValue::Duration(self.elapsed_ps as f64 / self.executions as f64 / 1e9)
+        MessageValue::Duration(self.mean_ms())
+    }
+
+    fn mean_ms(&self) -> f64 {
+        self.elapsed_ps as f64 / self.executions as f64 / 1e9
     }
 }
 
@@ -124,13 +127,12 @@ impl MysqlDigestRegression {
 
     fn windows(&self) -> Option<(DigestWork, DigestWork)> {
         let birth = digest_birth(&self.digest)?;
-        let key = self.digest.statement_counter_key().ok()?;
         let first = self.start.observed_at.datetime();
         // MariaDB can report FIRST_SEEN at whole-second precision. A truncate and recreation
         // during the first sample's second could otherwise look like one continuing entry.
         if birth / 1_000_000 >= u64::try_from(first.timestamp()).ok()?
             || self.start.reference.capture == self.end.reference.capture
-            || [&self.start, &self.middle, &self.end].iter().any(|p| !p.matches_key(&key))
+            || ![&self.start, &self.middle, &self.end].into_iter().all(MysqlDigestReading::is_recorded)
         {
             return None;
         }
@@ -140,6 +142,15 @@ impl MysqlDigestRegression {
     }
     pub fn is_valid(&self) -> bool {
         self.windows().is_some()
+    }
+
+    /// How much more time the later runs took than as many of the earlier ones.
+    pub fn more_time(&self) -> Extent {
+        let Some((baseline, recent)) = self.windows() else { return Extent::default() };
+        let usual = baseline.elapsed_ps as f64 / baseline.executions as f64 * recent.executions as f64;
+        let more = Duration::from_secs_f64((recent.elapsed_ps as f64 - usual).max(0.0) / 1e12);
+        let window = (self.end.observed_at.datetime() - self.middle.observed_at.datetime()).to_std();
+        window.map_or_else(|_| Extent::default(), |window| Extent::more_in_an_hour(more, window))
     }
 
     pub fn title(&self) -> Message {
@@ -185,10 +196,11 @@ impl MysqlDigestRegression {
 }
 
 impl MysqlDigestReading {
-    fn matches_key(&self, key: &str) -> bool {
+    /// A record has the counters of several digests, so its key doesn't name this one.
+    fn is_recorded(&self) -> bool {
         self.reference.is_valid()
             && matches!(&self.reference.native_key,
-            NativeRecordIdentity::Operational { source, key: row } if source == MYSQL_DIGEST_SOURCE && row == key)
+            NativeRecordIdentity::Operational { source, .. } if source == MYSQL_DIGEST_SOURCE)
     }
 }
 
@@ -208,3 +220,6 @@ pub fn digest_birth(digest: &NativeQueryIdentity) -> Option<u64> {
     .then(|| birth.parse().ok())
     .flatten()
 }
+
+#[cfg(test)]
+mod tests;

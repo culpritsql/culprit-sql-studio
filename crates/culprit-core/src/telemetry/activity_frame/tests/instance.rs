@@ -2,7 +2,8 @@ use super::{borrowed, references, request, source};
 use crate::telemetry::CapturedActivity;
 use crate::telemetry::{
     ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, CollectionDescription,
-    DiagnosticActivityRow, ExportedRecord, SourceObservation, TelemetryRecord, observe_diagnostic_activity,
+    DiagnosticActivityRow, ExportedRecord, SourceObservation, TelemetryRecord, a_second_earlier,
+    observe_diagnostic_activity,
 };
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity,
@@ -38,7 +39,7 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
     let mut actor = request("42");
     actor.scope = ActivityScopeBasis::InstanceMember;
     actor.database = Some("observed-other-database".into());
-    actor.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+    actor.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     actor.statement_identity = Some(
         NativeIdentity::new("AB".repeat(64))
             .qualified("native_object", "sys.dm_exec_requests.sql_handle")
@@ -58,13 +59,13 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
             .conditions
             .is_empty()
     );
-    let selected = ActivityEvidence::select_frame(&frame, &ActivityPolicy::default()).unwrap();
+    let selected = ActivityEvidence::select_frame(&frame, &ActivityPolicy::default(), |_| None).unwrap();
     assert!(selected.conditions[&actor.key].contains(&ActivityCondition::LongRunning));
     let update = observe_diagnostic_activity(
         &source,
         &refs[0].capture_ref(),
         &[DiagnosticActivityRow { reference: &refs[0], observation: &actor }],
-        None,
+        Some(&a_second_earlier(&source, &refs[0].capture_ref())),
         &ActivityPolicy::default(),
         "2026-11-13T10:00:01Z",
     )

@@ -2,12 +2,25 @@
 
 use culprit_model::{error_detail::OutboxProblem, plan::digest};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+
+/// The change breaks a rule, and what is saved is whole. The place where this stands names the rule.
+macro_rules! rule_broken {
+    () => {
+        rule_broken!(integrity())
+    };
+    ($error:expr) => {
+        Rejected::Rule(locate_error!($error))
+    };
+}
+pub(crate) use rule_broken;
+
 mod focus_pins;
 mod input;
+pub(super) use input::QuarantinedInput;
 pub(crate) mod journal;
 mod original_history;
-mod page_selection;
 pub(crate) mod retirement;
+mod returning;
 mod runtime;
 mod source_read;
 #[cfg(test)]
@@ -51,6 +64,40 @@ impl<T> HistoryStep<T> {
         match self {
             Self::Saved(value) => Ok(value),
             Self::Stale(moved) => Err(moved),
+        }
+    }
+}
+
+/// Why a change of the history isn't saved, or why an answer isn't analyzed. Nothing is written before it is known.
+#[derive(Clone, Debug)]
+pub(crate) enum Rejected {
+    /// The change or the answer itself breaks a rule. What is saved is whole.
+    Rule(Error),
+    /// Something else failed while the change was checked, for example a saved file that doesn't fit its checksum.
+    Failed(Error),
+}
+pub(crate) type Judged<T> = std::result::Result<T, Rejected>;
+
+/// Why the history refuses a change in a test.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Planted {
+    BrokenRule,
+    TooLarge,
+}
+#[cfg(test)]
+pub(crate) type Plant = Box<dyn Fn(&DiagnosticRevision) -> Option<Planted> + Send>;
+
+/// Whoever doesn't say that a rule is broken means a failure, so damage is never taken for a refused change.
+impl From<Error> for Rejected {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+impl From<Rejected> for Error {
+    fn from(rejected: Rejected) -> Self {
+        match rejected {
+            Rejected::Rule(error) | Rejected::Failed(error) => error,
         }
     }
 }
@@ -111,6 +158,9 @@ fn controller_key(parent: &DiagnosticCaptureRef, target: &CollectionTarget, vers
         controller_version: version,
         target: target.clone(),
         input: parent.clone(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     }
     .key()

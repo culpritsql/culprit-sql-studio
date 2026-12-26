@@ -1,7 +1,8 @@
 //! Which waiting request gets a follow-up question about compilation.
 use super::*;
 use crate::{activity::MssqlActivityPoint, test_support::page_waits::writer};
-use culprit_protocol::activity::ActivityWaitClass;
+use culprit_model::NativeIdentity;
+use culprit_protocol::activity::{ActivityWaitClass, AskedChain, ChainAnswer, ChainMember};
 
 /// Session 42 waits until it may compile its statement.
 fn waiting_to_compile() -> ActivityRequestFocus<MssqlActivityPoint> {
@@ -12,12 +13,12 @@ fn waiting_to_compile() -> ActivityRequestFocus<MssqlActivityPoint> {
 
 #[test]
 fn only_a_request_that_waits_to_compile_is_looked_up() {
-    let look_up = |focus: &_| CompilerLookup::for_request(focus, &CollectionSubject::Database, None);
+    let look_up = |focus: &_| CompilerLookup::for_request(focus, None, &CollectionSubject::Database, None);
     let focus = waiting_to_compile();
     let lookup = look_up(&focus).unwrap();
     assert_eq!(*lookup.origin.as_origin().actor, focus.original.key);
     assert_eq!(lookup.origin.as_origin().statement_identity, focus.statement_identity.as_ref());
-    assert!(lookup.shared.is_none());
+    assert!(lookup.shared.is_none() && lookup.ran.is_none());
 
     let mut elsewhere = focus.clone();
     elsewhere.source = "another-source".into();
@@ -36,7 +37,8 @@ fn a_later_read_supports_only_the_request_that_was_seen_waiting() {
         observed_until: context.observed_until.clone(),
         source: FocusSourceState::Matched,
         membership: CompilationAdmissionMembership::NotObserved,
-        gateways: vec![],
+        gateways: 0,
+        waiters: None,
         focus,
     };
     let source = ACTIVITY_SESSIONS_SOURCE;
@@ -66,4 +68,32 @@ fn a_later_read_supports_only_the_request_that_was_seen_waiting() {
     assert!(!seen(|other| other.key.session.id = "43".into()));
     assert!(!seen(|other| other.statement_identity = Some(NativeIdentity::new("another statement"))));
     assert!(!seen(|other| other.statement_identity = None));
+}
+
+/// A question that names others needs an answer about exactly them, and one that names nobody must not have any.
+#[test]
+fn only_an_answer_about_those_whom_the_question_named_belongs_to_it() {
+    let (focus, context) = (waiting_to_compile(), writer().1);
+    let other = |id: &str| {
+        let mut other = focus.original.clone();
+        other.key.session.id = id.into();
+        ChainMember::of(&other)
+    };
+    let (asked, others) = (AskedChain::of([other("43")]), AskedChain::of([other("44")]));
+    let lookup = CompilerLookup::for_request(&focus, Some(&asked), &CollectionSubject::Database, None).unwrap();
+    assert_eq!(lookup.ran.map(|ran| ran.len()), Some(2), "the request itself and the other one");
+    let answered = |asked: &AskedChain| asked.members.iter().map(ChainAnswer::about).collect();
+    let mut result = ActivityCompilationAdmissionFocusResult {
+        observed_from: context.observed_from.clone(),
+        observed_until: context.observed_until,
+        source: FocusSourceState::Matched,
+        membership: CompilationAdmissionMembership::NotObserved,
+        gateways: 0,
+        waiters: Some(focus.take_answers(&asked, answered(&asked), vec![])),
+        focus,
+    };
+    assert!(result.is_valid());
+    assert!(result.answers(Some(&asked)) && !result.answers(Some(&others)) && !result.answers(None));
+    result.waiters = None;
+    assert!(result.answers(None) && !result.answers(Some(&asked)));
 }

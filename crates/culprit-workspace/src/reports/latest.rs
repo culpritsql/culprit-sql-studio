@@ -23,7 +23,7 @@ pub(super) fn selected(
     expected_owner: Option<&str>,
 ) -> Result<Option<ReportSummary>> {
     let path = selected_summary_path(directory, window, population)?;
-    let Ok(pointer) = history::pointer(&path) else { return Ok(None) };
+    let Some(pointer) = history::present(&path, history::pointer(&path))? else { return Ok(None) };
     if pointer.summary.workload_population.as_ref() != population {
         return Ok(None);
     }

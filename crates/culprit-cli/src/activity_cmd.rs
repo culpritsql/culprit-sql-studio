@@ -100,10 +100,12 @@ mod tests {
         let options = parse(&[]).options().unwrap();
         assert_eq!(options.poll_seconds, 60);
         assert_eq!(options.policy.blocked_after_ms, 30_000);
-        assert_eq!(options.policy.running_after_ms, 60_000);
+        assert_eq!(options.policy.running_after_ms, None, "nobody chose a value");
         let options = parse(&["--poll-seconds", "300", "--blocked-seconds", "120"]).options().unwrap();
         assert_eq!(options.poll_seconds, 300);
         assert_eq!(options.policy.blocked_after_ms, 120_000);
+        let options = parse(&["--running-seconds", "90"]).options().unwrap();
+        assert_eq!(options.policy.running_after_ms, Some(90_000));
     }
     #[test]
     fn invalid_monitor_limits_are_rejected_before_opening_the_outbox_or_provider() {

@@ -32,6 +32,7 @@ async fn a_failed_or_missing_aggregate_never_becomes_an_observed_zero_queue() {
         Ok(vec![replace(&row(), &[("confirmed_count", Val::Float(1.0))])]),
         Ok(vec![replace(&row(), &[("unattributed_count", Val::Int(-1))])]),
         Ok(vec![replace(&row(), &[("longest_wait_ms", Val::Int(100))])]),
+        Ok(vec![replace(&row(), &[("unattributed_longest_wait_ms", Val::Int(100))])]),
         Err(ReadError::Stopped(CollectionStop::TimedOut)),
     ] {
         let mut reader = FakeRead::new(vec![replies]);
@@ -65,6 +66,20 @@ async fn unattributed_work_does_not_establish_a_clean_database_queue() {
     let mut coverage = Coverage::default();
     assert!(record_application_result(&mut coverage, QueueKind::MemoryGrants, Ok(sample)).is_some());
     assert_eq!(coverage.outcomes()[0].state, SourceState::Collected);
+}
+/// A server without a free worker lets nobody in, so nobody can look there.
+#[tokio::test]
+async fn a_new_connection_that_waits_for_a_worker_is_counted_with_its_wait() {
+    let waiting = [("unattributed_count", Val::Int(3)), ("unattributed_longest_wait_ms", Val::Int(40_000))];
+    let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &waiting)])]);
+    let sample = read(&mut reader, QueueKind::WorkerTasks).await.unwrap();
+    assert_eq!((sample.count.get(), sample.unattributed_count.get()), (0, 3));
+    assert_eq!(sample.longest_of_everybody_ms(), Some(Counter::new(40_000)));
+    let sql = |kind: &str| kind.split_whitespace().collect::<Vec<_>>().join(" ");
+    let without_session = "w.session_id IS NULL OR w.session_id > 0";
+    assert_eq!(reader.calls.len(), 1, "one statement counts everybody");
+    assert!(sql(&reader.calls[0].sql).contains(without_session));
+    assert!(!sql(MEMORY).contains("session_id IS NULL") && !sql(COMPILATION).contains("session_id IS NULL"));
 }
 #[tokio::test]
 async fn native_wait_threshold_is_part_of_the_measurement_not_an_invented_zero_or_request_count() {

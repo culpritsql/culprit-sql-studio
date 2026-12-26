@@ -2,7 +2,7 @@
 
 use crate::i18n::Message;
 
-use super::maintenance_kind::MaintenanceKind;
+use super::{maintenance_kind::MaintenanceKind, own_syntax::OwnSyntax};
 
 /// The native syntax that hands an updated counter value back to the caller.
 #[derive(Clone, Copy)]
@@ -72,12 +72,16 @@ pub struct GrammarProfile {
     pub maintenance: Option<&'static MaintenanceGrammar>,
     /// Leading query/DML template statement verbs (uppercase ASCII) (S5).
     pub redact_template_leads: &'static [&'static str],
-    /// Closed per-grammar modifier keywords allowed between `CREATE`/`ALTER`/`DROP` and a template DDL kind (S5).
+    /// Closed per-grammar modifiers allowed between `CREATE`/`ALTER`/`DROP` and the kind of an object (S5). The value of
+    /// one that ends in ` =`, such as `DEFINER =`, is hidden.
     pub redact_ddl_modifiers: &'static [&'static str],
-    /// Whether a whole text is the parameters of a statement as this engine declares them, with names and types only.
-    /// Where one is declared, `(@name type, ...)` can also stand before a template statement (S5). `None` for an engine
-    /// that keeps no such text.
-    pub declares_parameters: Option<fn(&str) -> bool>,
+    /// The kinds of objects whose definition can hold a body or a secret, such as `PROCEDURE` or `USER` (uppercase ASCII). A
+    /// `CREATE` or `ALTER` shows the name of the object, and the table of a trigger, and hides the rest. A `DROP` is shown
+    /// without its values.
+    pub redact_definition_kinds: &'static [&'static str],
+    /// What this engine has in front of a statement or instead of one. Where it's declared, `(@name type, ...)` can also
+    /// stand before a template statement (S5). `None` for an engine that keeps no such text.
+    pub own_syntax: Option<&'static dyn OwnSyntax>,
     /// Closed per-grammar `EXPLAIN` option sequences admitted before a template statement (S5).
     pub redact_explain_forms: &'static [&'static [&'static str]],
     /// Closed option keywords permitted inside parenthesized `EXPLAIN (...)` (uppercase ASCII) (S5).
@@ -255,7 +259,7 @@ impl GrammarProfile {
     /// Declared parameters as a shared copy shows them. It's all or nothing: they are no expression, so the masking of SQL
     /// would take a value for a name.
     pub fn shown_parameters<'a>(&self, declared: &'a str) -> Option<&'a str> {
-        self.declares_parameters?(declared).then_some(declared)
+        self.own_syntax?.declares_parameters(declared).then_some(declared)
     }
 
     pub fn starts_unicode_quote(&self, tail: &str) -> bool {
@@ -485,6 +489,15 @@ impl GrammarProfile {
         let Some(end) = end else { return text.len() };
         // Keep CRLF together as trivia so redaction preserves both bytes.
         if text.as_bytes()[end] == b'\n' && text[..end].ends_with('\r') { end - 1 } else { end }
+    }
+
+    /// Whether `text` begins with a name that has `#` or `##` in front of it, as a temporary table has in some dialects.
+    /// The whole word is the name, also if the rest of it is spelled like a keyword. A number behind the hash isn't one: a
+    /// message of the server can say `order #4711`.
+    pub(crate) fn begins_with_a_hash_name(&self, text: &str) -> bool {
+        self.regular_identifier.start.admits('#')
+            && text.starts_with('#')
+            && text.trim_start_matches('#').starts_with(|c: char| c.is_alphabetic() || c == '_')
     }
 
     /// Whether `name` may be rendered bare: the shared content predicate holds, every character fits this
@@ -720,25 +733,6 @@ pub struct EmptyIdentifier;
 
 fn refuse_empty(name: &str) -> Result<&str, EmptyIdentifier> {
     if name.is_empty() { Err(EmptyIdentifier) } else { Ok(name) }
-}
-
-/// Replace generated unnamed primary-key constraint tokens in `text` with `primary_key_label` according to `dialect`.
-pub fn humanize_generated_constraints_with_dialect(
-    dialect: &dyn Dialect,
-    text: &str,
-    primary_key_label: &str,
-) -> String {
-    text.split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .map(|part| {
-            let word = part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
-            let rest = &part[word.len()..];
-            if dialect.is_generated_primary_key_name(word) {
-                format!("{primary_key_label}{rest}")
-            } else {
-                part.to_owned()
-            }
-        })
-        .collect()
 }
 
 pub trait Dialect: Send + Sync {

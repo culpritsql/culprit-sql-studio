@@ -5,20 +5,20 @@ use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
 use culprit_model::{LocalizedText, check_evidence::CheckEvidence, engine_access::EngineAccess};
 
-use culprit_check_kit::evidence::requirements::{Observation, Requirement, TableMeasure};
+use culprit_check_kit::evidence::requirements::{Beside, Observation, Requirement, TableMeasure};
 
 pub fn assess_in(requirements: &[Requirement<'_>], s: &Snapshot, engine: EngineAccess) -> CheckEvidence {
-    assess_registered(requirements, s, engine, None)
+    assess_registered(requirements, s, engine, Beside::default())
 }
 
 pub(super) fn assess_registered(
     requirements: &[Requirement<'_>],
     s: &Snapshot,
     engine: EngineAccess,
-    observation: Option<bool>,
+    beside: Beside<'_>,
 ) -> CheckEvidence {
     let contribution = crate::native_spec(engine.resolved()).evidence();
-    culprit_check_kit::evidence::requirements::assess_with(requirements, s, engine, contribution, observation)
+    culprit_check_kit::evidence::requirements::assess_with(requirements, s, engine, contribution, beside)
 }
 
 pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<LocalizedText> {

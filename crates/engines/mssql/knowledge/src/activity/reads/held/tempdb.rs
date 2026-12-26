@@ -6,18 +6,21 @@ pub mod fixture;
 pub mod sql;
 
 use super::participants::{Check, RequestState};
-use super::{ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows};
+use super::{
+    ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
+};
 use crate::request_work::task_space::{
     NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot, TaskRequestCheck,
     TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
 };
+use crate::rights;
 use crate::row::{
     NativeRow, RowError, boolean, decode_rows, integer, invalid_data, optional_count, optional_counter, optional_text,
 };
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ObservationBounds, Result, coverage::UnreadCount};
+use culprit_model::{ObservationBounds, Result, SourceFailure, coverage::UnreadCount};
 use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,8 +32,10 @@ pub struct TaskSpaceCapture {
     pub snapshot: TaskSpaceSnapshot,
     pub unread_counts: Vec<UnreadCount>,
     pub limited: bool,
+    /// SQL Server answered a login without the documented right, so other tasks may be missing.
+    pub partly_visible: bool,
     pub context_complete: bool,
-    pub context_error_code: Option<culprit_model::ErrorCode>,
+    pub failure: Option<SourceFailure>,
 }
 
 #[derive(Clone, Copy)]
@@ -42,7 +47,7 @@ enum TaskSpaceProfile {
 
 struct RequestChecks {
     rows: BTreeMap<usize, Check>,
-    error_code: Option<culprit_model::ErrorCode>,
+    failure: Option<SourceFailure>,
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
@@ -67,7 +72,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(invalid_data());
         }
         self.observed = true;
-        let initial = self.task_space_context(None).await?;
+        let (initial, documented) = self.task_space_context(None).await?;
+        // A regular read stays quiet without the documented right. One that was asked for lets SQL Server decide.
+        if !documented && matches!(profile, TaskSpaceProfile::Collection) {
+            return Err(hidden());
+        }
         admit_profile(&initial, profile)?;
         if let Some(expected) = expected
             && !expected.matches_context(&initial.completed(&initial)?)
@@ -89,7 +98,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 limit + 1,
             )
             .await
-            .map_err(ReadError::into_error)?;
+            .map_err(ReadError::into_error)
+            .map_err(refused)?;
         let context = ActivityContext::decode(
             native.first().ok_or_else(invalid_data)?,
             &self.host,
@@ -129,6 +139,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             observations.push(task);
         }
+        // An empty part of the tasks can't mean that none of them uses tempdb.
+        if !documented && observations.is_empty() {
+            return Err(hidden());
+        }
         let mut frame = ActivityFrame { context: context.clone(), records: requests.into_values().collect() };
         frame.validate()?;
         let indices = (0..frame.records.len()).collect::<Vec<_>>();
@@ -139,29 +153,22 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .filter(|(index, check)| check.request_state(&frame.records[**index]) == RequestState::SameStatement)
             .map(|(index, _)| frame.records[*index].facts.key.clone())
             .collect();
-        let details = self
-            .enrich_using_policy(
-                &mut frame,
-                &selected,
-                false,
-                self.options.budget.max_sql_bytes.min(16 * 1024),
-                super::sql::QueryPolicy::SerialMetadata,
-            )
-            .await?;
+        let details =
+            self.enrich(&mut frame, &selected, false, self.options.budget.max_sql_bytes.min(16 * 1024)).await?;
         let after = self.task_space_checks(&frame, &indices).await?;
         attach_requests(&mut observations, frame, &before.rows, &after.rows)?;
-        let final_context = self.task_space_context(Some(&initial)).await?;
+        let (final_context, _) = self.task_space_context(Some(&initial)).await?;
         if !initial.same_source(&final_context)
             || ObservationBounds::new(&context.at, &final_context.activity.at).is_none()
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let detail_error = match details {
-            ActivityDetailStatus::Unavailable { code } => Some(code),
+        let detail_failure = match details {
+            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE)),
             _ => None,
         };
-        let context_error_code = before.error_code.or(after.error_code).or(detail_error);
-        let context_complete = context_error_code.is_none()
+        let context_failure = before.failure.or(after.failure).or(detail_failure);
+        let context_complete = context_failure.is_none()
             && observations.iter().all(|row| row.request_context() == TaskRequestContext::CheckedAtBounds);
         let snapshot = TaskSpaceSnapshot {
             source: crate::sources::TASK_SPACE.name.into(),
@@ -177,14 +184,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
             snapshot,
             unread_counts,
             limited,
+            partly_visible: !documented,
             context_complete,
-            context_error_code,
+            failure: context_failure.or_else(|| (!documented).then(|| SourceFailure::missing(rights::SERVER_STATE))),
         })
     }
 
     async fn task_space_checks(&mut self, frame: &ActivityFrame, indices: &[usize]) -> Result<RequestChecks> {
         match self.request_participants(frame, indices).await {
-            Ok(rows) => Ok(RequestChecks { rows, error_code: None }),
+            Ok(rows) => Ok(RequestChecks { rows, failure: None }),
             Err(error) if stops_remaining_reads(&error) => Err(error),
             Err(error)
                 if error.detail.is_none()
@@ -193,7 +201,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                         culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
                     ) =>
             {
-                Ok(RequestChecks { rows: BTreeMap::new(), error_code: Some(error.code) })
+                Ok(RequestChecks { rows: BTreeMap::new(), failure: Some(SourceFailure::of(&error, rights::STATE)) })
             }
             Err(error) => Err(error),
         }
@@ -204,14 +212,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         initial: &super::database_context::Context,
         observed_until: &str,
     ) -> Result<bool> {
-        let after = self.task_space_context(Some(initial)).await?;
+        let (after, _) = self.task_space_context(Some(initial)).await?;
         Ok(initial.same_source(&after) && ObservationBounds::new(observed_until, &after.activity.at).is_some())
     }
 
     async fn task_space_context(
         &mut self,
         initial: Option<&super::database_context::Context>,
-    ) -> Result<super::database_context::Context> {
+    ) -> Result<(super::database_context::Context, bool)> {
         let (context, row) = match initial {
             Some(initial) => {
                 super::database_context::read_again(self, initial, super::database_context::Detail::TaskSpace).await?
@@ -221,17 +229,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !context.database_wide {
             return Err(ActivityContext::visibility_error(&row, &context.activity)?);
         }
-        if !boolean(&row, "task_space_permission")? {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::PermissionDenied,
-                culprit_model::t!("provider.mssql.task_space.visibility"),
-            ));
-        }
+        context.require_server()?;
         if !context.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        Ok(context)
+        Ok((context, boolean(&row, "task_space_permission")?))
     }
+}
+
+fn hidden() -> culprit_model::Error {
+    refused(culprit_model::Error::new(
+        culprit_model::ErrorCode::PermissionDenied,
+        culprit_model::t!("provider.mssql.task_space.visibility"),
+    ))
 }
 
 fn admit_profile(context: &super::database_context::Context, profile: TaskSpaceProfile) -> Result<()> {
@@ -259,12 +269,7 @@ fn admit_profile(context: &super::database_context::Context, profile: TaskSpaceP
 
 fn same_statement(before: &ActivityRecord, after: &ActivityRecord) -> bool {
     match (&before.current_locator, &after.current_locator) {
-        (Some(before), Some(after)) => {
-            before.handle == after.handle
-                && before.start == after.start
-                && before.end == after.end
-                && before.database == after.database
-        }
+        (Some(before), Some(after)) => after.continues(before),
         (None, None) => true,
         _ => false,
     }

@@ -1,14 +1,39 @@
+use culprit_checks::blocking::code_note;
 use culprit_core::analysis::plan_presentation::{PlanInput, redact_plan_in};
 use culprit_core::{LiveState, ResolvedReport};
 use culprit_model::disclosure::{SqlDisclosure, project_insights};
 use culprit_model::reports::advice::{AdviceGap, CleanupKind, IndexAdvice};
-use culprit_model::{Roster, Severity, format, interactive::ResultSet, plan::PlanNode, t};
+use culprit_model::{
+    Roster, Severity, format,
+    interactive::ResultSet,
+    plan::{DefinitionPayload, PlanNode},
+    t,
+};
 use culprit_plans::view::{StepShare, hottest_step_in};
-use culprit_workspace::presentation::records;
+use culprit_workspace::presentation::{records, statement};
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
 use std::fmt::Write as _;
+
+/// The SQL of a session, and words for one that isn't what the session runs now: the last statement of an idle session,
+/// or the whole batch of a request without a current statement. Without any SQL, the words say why.
+pub(crate) fn session_work(session: &culprit_protocol::Session) -> (Option<String>, Option<&str>) {
+    let missing = session.sql_unavailable.map(|reason| statement::why_missing(reason).render());
+    if let Some(code) = &session.code {
+        let text = match code.batch() {
+            Some(DefinitionPayload::Available { text, .. }) => Some(text.as_str()),
+            _ => session.sql.as_deref(),
+        };
+        let words = std::iter::once(code_note(code).render()).chain(missing).collect::<Vec<_>>();
+        return (Some(words.join(" ")), text);
+    }
+    let words = session
+        .sql_context
+        .filter(|context| *context != culprit_protocol::SessionStatementContext::CurrentRequest)
+        .map(|context| culprit_checks::blocking::statement_label(context).render());
+    (words.or(missing), session.sql.as_deref())
+}
 
 pub(super) fn query_progress_json(
     progress: &culprit_core::QueryProgress,
@@ -44,6 +69,12 @@ fn plan_rows(node: &PlanNode, weighed: bool) -> String {
         (Some(rows), None) if weighed => t!("cli.plan.rows", estimated = format::count(rows)),
         _ => String::new(),
     }
+}
+
+/// How much of the CPU time went into scalar functions, where the plan says that some did.
+fn udf_cpu(summary: &culprit_model::plan::actual::ActualSummary) -> Option<String> {
+    let ms = summary.udf_cpu_ms.filter(|ms| *ms > 0.0)?;
+    Some(t!("cli.plan.udf_cpu", duration = format::duration(ms)))
 }
 
 impl Out {
@@ -86,6 +117,7 @@ impl Out {
                 if let Some(ms) = s.cpu_ms {
                     parts.push(t!("cli.plan.cpu", duration = format::duration(ms)));
                 }
+                parts.extend(udf_cpu(s));
                 if let Some(reads) = s.logical_reads {
                     parts.push(t!("cli.plan.reads", n = reads, count = format::count(reads)));
                 }
@@ -102,11 +134,8 @@ impl Out {
                 }
             }
             (Some(s), None) => {
-                let line = match &s.last_run_at {
-                    Some(at) => t!("cli.plan.last_run_at", at = at.replace('T', " ")),
-                    None => t!("cli.plan.last_run"),
-                };
-                self.line(self.paint(DIM, &line));
+                let line = std::iter::once(t!("cli.plan.last_run")).chain(udf_cpu(s)).collect::<Vec<_>>();
+                self.line(self.paint(DIM, &line.join(" · ")));
             }
             _ if !plan.weighed() => {
                 self.line(self.paint(DIM, &t!("cli.plan.access_path", kind = plan_kind(plan.kind))))
@@ -128,6 +157,9 @@ impl Out {
             }
         }
         if let Some(s) = &summary {
+            if let Some(at) = &s.last_run_at {
+                self.line(self.paint(DIM, &t!("ui.actual_summary.last_run_at", at = at.replace('T', " "))));
+            }
             if let Some(granted) = s.memory_granted_kb
                 && s.memory_used_kb.is_none()
             {
@@ -452,9 +484,13 @@ impl Out {
         if let Some(census) = &live.session_census {
             self.line(format_args!("{}", census.summary));
         }
+        let excerpt =
+            |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
         for s in &live.sessions {
+            let (words, sql) = session_work(s);
+            let work = words.into_iter().chain(sql.map(excerpt)).collect::<Vec<_>>().join(" · ");
             self.line(format_args!(
-                "{:>6}  {:<10} {:>9}  {}{}  {}",
+                "{:>6}  {:<10} {:>9}  {}{}  {work}",
                 s.id,
                 s.state,
                 s.elapsed_ms.map(format::duration).unwrap_or_default(),
@@ -463,13 +499,6 @@ impl Out {
                     .as_deref()
                     .map(|b| format!(" {}", t!("cli.live.blocked_by", session = b)))
                     .unwrap_or_default(),
-                s.sql
-                    .as_deref()
-                    .map(|q| q.split_whitespace().collect::<Vec<_>>().join(" "))
-                    .unwrap_or_default()
-                    .chars()
-                    .take(80)
-                    .collect::<String>()
             ));
         }
     }

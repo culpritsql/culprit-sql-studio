@@ -9,6 +9,7 @@ use culprit_model::Engine;
 use culprit_model::redact::HiddenValues;
 use culprit_model::sql::redact_scanned_sql;
 use culprit_portable_roster::BuiltinPlan;
+use culprit_protocol::redact::ShareRows;
 
 mod fields;
 mod observations;
@@ -86,7 +87,7 @@ impl<'a> SnapshotShare<'a> {
         redact_scanned_sql(text, self.profile.grammar(), &|word| self.names.contains(word))
     }
 
-    fn coverage(&self, shared: &mut Snapshot) {
+    fn coverage(&mut self, shared: &mut Snapshot) {
         for note in &mut shared.notes {
             self.labels.note(note);
         }

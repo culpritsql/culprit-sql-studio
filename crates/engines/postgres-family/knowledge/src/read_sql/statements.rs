@@ -2,9 +2,9 @@
 
 use culprit_model::{
     Counter, GrammarProfile, NativeQueryIdentity, Result,
-    plan::{DefinitionPayload, PayloadUnavailable},
+    plan::{DefinitionPayload, PayloadUnavailable, shown_text},
 };
-use culprit_protocol::{CollectionStop, NativeRow};
+use culprit_protocol::{CollectionStop, NativeRow, activity::PreviousRequest};
 
 #[derive(
     Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners,
@@ -27,14 +27,14 @@ pub struct StatementDefinition {
 
 /// Native text can be observed independently of a statement's identity or counters.
 pub enum NativeStatementText {
-    Present(String),
+    Present { text: String, cut: bool },
     Unavailable(PayloadUnavailable),
 }
 
 impl NativeStatementText {
     pub(crate) fn bounded(text: Option<String>, bytes: Option<Counter>, max_bytes: usize) -> Result<Self> {
         Ok(match text {
-            Some(text) if text.len() <= max_bytes => Self::Present(text),
+            Some(text) if text.len() <= max_bytes => Self::Present { text, cut: false },
             Some(_) => return Err(invalid()),
             None if bytes.is_some_and(|value| value.get() > max_bytes as u64) => {
                 Self::Unavailable(PayloadUnavailable::Oversized)
@@ -43,7 +43,7 @@ impl NativeStatementText {
         })
     }
 
-    fn definition(text: Option<String>, bytes: Option<Counter>, limit: usize) -> Result<Self> {
+    pub fn definition(text: Option<String>, bytes: Option<Counter>, limit: usize) -> Result<Self> {
         match text.as_deref() {
             Some("<insufficient privilege>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Restricted)),
             Some("<command string not enabled>") => Ok(NativeStatementText::Unavailable(PayloadUnavailable::Missing)),
@@ -54,22 +54,45 @@ impl NativeStatementText {
 
     pub fn text(&self) -> Option<&str> {
         match self {
-            Self::Present(text) => Some(text),
+            Self::Present { text, .. } => Some(text),
             Self::Unavailable(_) => None,
         }
     }
 
+    /// The original text for the live view of a session, or why there's none.
+    pub fn shown(&self) -> std::result::Result<String, PayloadUnavailable> {
+        match self {
+            Self::Present { text, cut } => Ok(shown_text(text, *cut).into_owned()),
+            Self::Unavailable(reason) => Err(*reason),
+        }
+    }
+
+    /// The server kept only the beginning of the text.
+    pub(crate) fn with_cut(mut self, is_cut: bool) -> Self {
+        if let Self::Present { cut, .. } = &mut self {
+            *cut = is_cut;
+        }
+        self
+    }
+
+    /// A cut text still says who sent it, but it's no whole template.
     pub fn origin(&self, grammar: &GrammarProfile) -> (culprit_model::workload::StatementOrigin, Option<String>) {
         use culprit_model::workload::StatementOrigin;
         self.text().map_or((StatementOrigin::Unknown, None), |raw| {
             let (origin, template) = StatementOrigin::from_sql_for_grammar(raw, grammar);
-            (origin, template.map(culprit_model::Digest::into_string))
+            let whole = matches!(self, Self::Present { cut: false, .. });
+            (origin, template.filter(|_| whole).map(culprit_model::Digest::into_string))
         })
+    }
+
+    /// The text that the server shows for a session that runs nothing. It ended, so nobody may read it as current.
+    pub fn previous(&self, grammar: &GrammarProfile) -> PreviousRequest {
+        PreviousRequest::Statement { text: self.payload(grammar) }
     }
 
     pub fn payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {
         match self {
-            Self::Present(text) => DefinitionPayload::sql_with_grammar(text, grammar),
+            Self::Present { text, cut } => DefinitionPayload::sql_with_grammar(text, grammar).with_cut(*cut),
             Self::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         }
     }

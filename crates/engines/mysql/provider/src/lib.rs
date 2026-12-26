@@ -11,13 +11,11 @@ use culprit_mysql_knowledge::reads::acquire::deadlocks;
 pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
 #[cfg(test)]
 use culprit_mysql_knowledge::reads::acquire::native_failures;
+pub use culprit_mysql_knowledge::reads::capture::recipes::DECLARED_READS;
 use culprit_mysql_knowledge::reads::native;
 #[cfg(feature = "native-test-support")]
 pub mod native_test_support;
-#[cfg(all(test, not(feature = "native-test-support")))]
-#[path = "native_test_support/scheduled_events.rs"]
-pub mod scheduled_events_fixture;
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 fn fixture_owner_nonce(owner: &str) -> bool {
     owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
@@ -30,6 +28,7 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "../../../../../tests/support/interruptions.rs"]
 mod interruptions;
+mod lost_read;
 mod progress;
 mod read;
 #[cfg(test)]
@@ -89,6 +88,7 @@ pub use culprit_mysql_knowledge::reads::acquire::live::LiveReply;
 pub struct MysqlProvider {
     connector: Arc<Connector>,
     environment: Environment,
+    last_digests: telemetry::LastDigests,
 }
 
 impl MysqlProvider {
@@ -108,7 +108,7 @@ impl MysqlProvider {
         }
         let mut connector = Connector::new_in(spec, owner)?;
         connector.observation = observer;
-        Ok(Self { connector: Arc::new(connector), environment: spec.environment })
+        Ok(Self { connector: Arc::new(connector), environment: spec.environment, last_digests: Default::default() })
     }
 
     /// The plan, tagged with the server's version so its notes can say what this version can and can't measure.
@@ -212,11 +212,12 @@ impl MysqlProvider {
         budget: &culprit_protocol::CollectionBudget,
         profile: MysqlNativeProfile,
     ) -> Result<MysqlNativeSource> {
-        if !selection.permits_profile() {
+        let approved = selection.approved();
+        if approved.is_empty() {
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
-        let connector = Arc::new(self.connector.with_profile(profile));
-        telemetry::open_capture(connector, selection, budget)
+        let connector = Arc::new(self.connector.with_profile(profile.approved_for(approved)));
+        telemetry::open_capture(connector, selection, budget, self.last_digests.clone())
     }
 
     pub fn open_capture(
@@ -224,7 +225,7 @@ impl MysqlProvider {
         selection: culprit_mysql_knowledge::read_request::CaptureSelection,
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<MysqlNativeSource> {
-        telemetry::open_capture(self.connector.clone(), selection, budget)
+        telemetry::open_capture(self.connector.clone(), selection, budget, self.last_digests.clone())
     }
 
     pub async fn discover_instance<T: Send>(
@@ -243,6 +244,17 @@ impl MysqlProvider {
 
     pub fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.connector.source_shutdown()
+    }
+
+    pub fn journal_sessions(&self, journal: Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.connector.sessions.keep_in(journal);
+    }
+
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        lost_read::check(&self.connector, sessions).await
     }
 
     pub async fn probe(&self) -> Result<ServerInfo> {
@@ -312,7 +324,7 @@ impl MysqlProvider {
         conn.finish(out).await
     }
 
-    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_mysql_knowledge::catalog::CatalogChange>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_model::catalog::CatalogChangeEvent>> {
         let Some(database) = self.connector.database.clone() else {
             return Ok(Vec::new());
         };

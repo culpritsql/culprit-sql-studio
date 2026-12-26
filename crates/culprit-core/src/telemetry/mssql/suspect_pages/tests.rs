@@ -1,9 +1,9 @@
 use super::{
-    CollectionDescription, CollectionDescriptionFields, READ, SnapshotDataset, SuspectPageSample, SuspectPagesRead,
-    SuspectPagesScope, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
+    CollectionDescription, CollectionDescriptionFields, READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope,
+    retained_suspect_pages, suspect_page_observation, suspect_page_sample,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{Counter, UtcInstant};
@@ -49,7 +49,7 @@ fn fixture_source() -> CollectionDescription {
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::SUSPECT_PAGES.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(culprit_mssql::suspect_pages::SOURCE.into(), 1)],
             },
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
                 native_database: Box::new(native),
@@ -67,6 +67,7 @@ fn point() -> SuspectPageSample {
             active_rows: Counter::new(0),
             retained_rows: Counter::new(3),
             last_reported_time_without_offset: None,
+            pages: Vec::new(),
         },
         UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
     )
@@ -163,7 +164,7 @@ fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_reje
     };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
-        crate::source_id::SUSPECT_PAGES.into(),
+        culprit_mssql::suspect_pages::SOURCE.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
@@ -194,7 +195,7 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
     assert_eq!(original.key, digest(br#"["shop","7","2020-01-01T00:00:00.5000000Z"]"#));
     assert_eq!(json["body"]["kind"], "declared-sample");
     assert_eq!(declared["read"], "suspect-pages");
-    assert_eq!(sample["source"], crate::source_id::SUSPECT_PAGES);
+    assert_eq!(sample["source"], culprit_mssql::suspect_pages::SOURCE);
     assert_eq!(sample["row"]["native_database_id"], 7);
     assert_eq!(sample["row"]["active_rows"], "0");
     assert_eq!(sample["observed_at"], "2020-01-01T00:00:00.5000000Z");
@@ -342,7 +343,7 @@ fn unavailable_history_can_publish_without_a_row_but_an_empty_aggregate_is_not_a
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
-        crate::source_id::SUSPECT_PAGES.into(),
+        culprit_mssql::suspect_pages::SOURCE.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
@@ -350,7 +351,7 @@ fn unavailable_history_can_publish_without_a_row_but_an_empty_aggregate_is_not_a
     assert_eq!(public["data"]["snapshot"], serde_json::to_value(source.observation.snapshot().unwrap()).unwrap());
     assert!(retained_suspect_pages(&source, &[], true).unwrap().rows.is_empty());
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
-    snapshot.sources[0] = StateSourceCoverage::collected(crate::source_id::SUSPECT_PAGES.into(), 0);
+    snapshot.sources[0] = StateSourceCoverage::collected(culprit_mssql::suspect_pages::SOURCE.into(), 0);
     assert_eq!(snapshot.sources[0].state, SourceState::Empty);
     assert!(retained_suspect_pages(&source, &[], true).is_err());
     assert!(published(&source).is_err());

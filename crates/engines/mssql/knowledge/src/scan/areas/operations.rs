@@ -99,9 +99,9 @@ fn settled_suspect_pages(
     shutdown: culprit_protocol::SourceShutdown,
 ) -> culprit_model::Result<crate::suspect_pages::SuspectPagesRead> {
     use crate::read_contract;
-    use crate::suspect_pages::{READ, SuspectPagesScope};
+    use crate::suspect_pages::{READ, scan_description};
     use culprit_model::UtcInstant;
-    use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
+    use culprit_protocol::CapturedReadFields;
 
     let (source, rows, observed_from, observed_until, database_writable) = match result {
         Ok(native::Facts::SuspectPages(point)) => (
@@ -117,7 +117,7 @@ fn settled_suspect_pages(
             (
                 StateSourceCoverage::unavailable(
                     READ.source.name.into(),
-                    error.code,
+                    culprit_model::SourceFailure::of(error, READ.rights),
                     Some(CollectionStop::from_error(error)),
                 ),
                 Vec::new(),
@@ -129,19 +129,12 @@ fn settled_suspect_pages(
         Ok(_) => return Err(crate::row::invalid_data()),
     };
     Ok(CapturedReadFields {
-        description: CollectionDescriptionFields {
-            target: read_contract::target(target)?,
-            partition: culprit_protocol::SourcePartition::Target,
-            source: READ.source_id(),
-            continuity: culprit_model::time::SourceContinuity::Unverified,
-            observation: ObservationFrame::Snapshot {
-                observed_from,
-                observed_until,
-                records: source.records,
-                sources: vec![source.clone()],
-            },
-            scope: SuspectPagesScope::Scan { database_writable },
-        },
+        description: scan_description(
+            read_contract::target(target)?,
+            database_writable,
+            (observed_from, observed_until),
+            source,
+        ),
         rows,
         read_complete: shutdown == culprit_protocol::SourceShutdown::Quiescent
             && result.as_ref().err().is_none_or(|error| !crate::session::stops_remaining_reads(error)),

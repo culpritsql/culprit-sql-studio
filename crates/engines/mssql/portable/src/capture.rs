@@ -99,6 +99,7 @@ pub enum MssqlQuestion {
     RelationalInputContext,
     CurrentExecutionProfile,
     OutputGrantRetention,
+    StatementDefinitions,
 }
 
 impl MssqlQuestion {
@@ -110,5 +111,6 @@ impl MssqlQuestion {
         Self::RelationalInputContext,
         Self::CurrentExecutionProfile,
         Self::OutputGrantRetention,
+        Self::StatementDefinitions,
     ];
 }

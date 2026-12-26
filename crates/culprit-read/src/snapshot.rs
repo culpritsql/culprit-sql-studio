@@ -1,10 +1,10 @@
 //! One paging and verification state machine for all native snapshot readers.
 use crate::{NativePagedCapture, PagedProgress, SnapshotPages, capture::validate_description, invalid_source};
-use culprit_model::Result;
+use culprit_model::{Result, error::StoppedRead};
 use culprit_protocol::{
     CaptureSource, CollectionReadFields, RetainedRecord, SnapshotStreams, SourceShutdown, TelemetryStream,
 };
-pub use culprit_protocol::{PageBinding, SnapshotDomain};
+pub use culprit_protocol::{PageBinding, SettingsBinding, SnapshotDomain};
 
 struct ActiveSnapshot<D: SnapshotDomain, H> {
     header: H,
@@ -44,9 +44,8 @@ impl<D: SnapshotDomain, R: NativePagedCapture, B: PageBinding<D, R::Header, R::R
 impl<D: SnapshotDomain, R, B> CaptureSource<D> for SnapshotSource<D, R, B>
 where
     R: NativePagedCapture,
-    B: PageBinding<D, R::Header, R::Row>,
+    B: PageBinding<D, R::Header, R::Row> + SettingsBinding<R::Settings, D::Settings>,
     R::Work: Into<D::ReadMetrics>,
-    R::Settings: Into<D::Settings>,
 {
     async fn describe(&mut self) -> Result<D::Description> {
         let pending = self.progress.describing()?;
@@ -54,13 +53,10 @@ where
         let header = self.reader.describe().await?;
         self.reader.check_lifetime()?;
         let description = self.binding.description(&header)?;
-        D::declaration(&description).ok_or_else(invalid_source)?;
+        let declared = D::declaration(&description).ok_or_else(invalid_source)?;
+        let pages = SnapshotPages::new(D::budget(&self.request), &declared.sources)?;
         validate_description::<D>(&self.request, &description)?;
-        self.active = Some(ActiveSnapshot {
-            header,
-            description: description.clone(),
-            pages: SnapshotPages::new(D::budget(&self.request))?,
-        });
+        self.active = Some(ActiveSnapshot { header, description: description.clone(), pages });
         pending.accept();
         Ok(description)
     }
@@ -69,6 +65,9 @@ where
     }
     fn read_metrics(&self) -> Option<D::ReadMetrics> {
         self.reader.read_metrics().map(Into::into)
+    }
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.reader.stopped_read()
     }
     async fn read_page(
         &mut self,
@@ -86,7 +85,7 @@ where
             self.reader.begin().await?;
             self.reader.check_lifetime()?;
         }
-        if pages.needs_batch() {
+        while pages.needs_batch() {
             let batch = self.reader.next_batch().await?;
             self.reader.check_lifetime()?;
             pages.admit(batch, |raw| {
@@ -115,7 +114,8 @@ where
         }
         let declared = D::declaration(&description).ok_or_else(invalid_source)?;
         let snapshot = pages.completion(declared, recheck.observed_until, recheck.scopes)?;
-        D::finish_page(description, snapshot, recheck.execution, recheck.settings_context.map(Into::into))
+        let settings = recheck.settings_context.map(|settings| self.binding.settings(settings));
+        D::finish_page(description, snapshot, recheck.execution, settings)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.progress.close();

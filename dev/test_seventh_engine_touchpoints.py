@@ -18,7 +18,11 @@ GENERATOR = ROOT / "dev/engine-roster.py"
 ROSTER = Path("crates/culprit-portable-roster")
 MANIFEST = ROSTER / "engines.toml"
 OWNER = Path("crates/engines/fixture-seventh/portable")
-GENERATED_RUST_AND_CARGO = {ROSTER / path for path in ("Cargo.toml", "src/entries.rs", "src/plan_entries.rs")}
+KNOWLEDGE_ROSTER = Path("crates/culprit-knowledge-roster")
+GENERATED_RUST_AND_CARGO = {
+    *(ROSTER / path for path in ("Cargo.toml", "src/entries.rs", "src/plan_entries.rs")),
+    *(KNOWLEDGE_ROSTER / path for path in ("Cargo.toml", "src/lib.rs")),
+}
 GENERATED_TS = {"Engine.ts", "DatabaseProduct.ts", "AnyNativePlan.ts", "PlanFormat.ts"}
 
 
@@ -72,6 +76,12 @@ native_plan_facts = "FixtureSeventhPlanFacts"
 plan_codecs = [{{ tag = "fixture-plan", priority = {priority} }}]
 deadlock_codecs = []
 event_formats = []
+
+[engines.knowledge]
+package = "culprit-fixture-seventh-knowledge"
+fact = "facts::FixtureSeventhFact"
+over = ["Row"]
+answers = ["samples"]
 """)
 
 
@@ -109,6 +119,11 @@ class SeventhEngineTouchpoints(unittest.TestCase):
             self.assertIn(b"owner_fixture_seventh::ID", (scratch / ROSTER / "src/entries.rs").read_bytes())
             self.assertIn(b"fixture-plan", (scratch / ROSTER / "src/plan_entries.rs").read_bytes())
             self.assertIn(b"culprit-fixture-seventh-portable", (scratch / ROSTER / "Cargo.toml").read_bytes())
+            self.assertIn(b"culprit-fixture-seventh-knowledge", (scratch / KNOWLEDGE_ROSTER / "Cargo.toml").read_bytes())
+            facts = (scratch / KNOWLEDGE_ROSTER / "src/lib.rs").read_text(encoding="utf-8")
+            self.assertIn("FixtureSeventh($crate::fixture_seventh::facts::FixtureSeventhFact<$Row>)", facts)
+            # Asked of every engine, asked about its samples, and never about a group it doesn't answer.
+            self.assertEqual(facts.count("$($union)+::FixtureSeventh($fact) => $answer"), 2)
 
             manifest = generator["parse_manifest"](tomllib.loads(manifest_path.read_text(encoding="utf-8")))
             after_ts = generator["typescript_preview"](manifest)

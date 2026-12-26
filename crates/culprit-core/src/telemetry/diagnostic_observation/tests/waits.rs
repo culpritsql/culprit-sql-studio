@@ -1,0 +1,549 @@
+use super::{
+    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, ActivityWait,
+    CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, SourceObservation, actor,
+    after_fifteen_quiet_minutes, frame, frame_for, lock_wait_actor, observe, observe_again,
+};
+use crate::telemetry::{
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivitySessionContext, SessionNativeContext,
+    activity::tests::native_session_context,
+};
+use culprit_checks::blocking::remember_texts;
+use culprit_model::{ActivityKey, Counter, EngineId, NativeActivityIdentity, plan::DefinitionPayload};
+use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
+use culprit_protocol::{
+    ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, UnknownWaitOwner,
+    activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions, CountedWaiters},
+    blocking::{CaseLink, WaitHead},
+    collector_fleet::DiagnosticAnalysisIssue,
+};
+
+fn session(id: &str) -> ActivityWaitOwner {
+    ActivityWaitOwner::Session { id: id.into(), generation: Some(actor().key.session.generation) }
+}
+
+/// A request that waits for a lock, and for how long it has.
+fn waiter(id: &str, owner: Option<ActivityWaitOwner>, waited_ms: u64) -> ActivityObservation {
+    let mut row = lock_wait_actor();
+    row.key.session.id = id.into();
+    row.blocking_status = ActivityBlockingStatus::Known;
+    row.elapsed_ms = Some(Counter::new(waited_ms + 20));
+    let wait = row.wait.as_mut().unwrap();
+    wait.elapsed_ms = Some(Counter::new(waited_ms));
+    wait.owners = owner.into_iter().collect();
+    row
+}
+
+pub(super) fn behind(id: &str, owner: &str) -> ActivityObservation {
+    waiter(id, Some(session(owner)), 1_000)
+}
+
+/// A session that runs nothing and still has this transaction open.
+fn idle(id: &str, transaction: &str) -> ActivityObservation {
+    let mut row = actor();
+    row.key.session.id = id.into();
+    row.key.request = None;
+    row.key.transaction = Some(transaction.into());
+    row.statement_identity = None;
+    row.request_counters = None;
+    row.idle = true;
+    row.scope = ActivityScopeBasis::TransactionDatabase;
+    row.open_transactions = Some(1);
+    row.elapsed_ms = None;
+    row.wait = None;
+    row
+}
+
+fn unnamed() -> Option<ActivityWaitOwner> {
+    Some(ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::Other })
+}
+
+fn only(episodes: &[DiagnosticEpisode]) -> &DiagnosticEpisode {
+    let [episode] = episodes else { panic!("one case, not {}", episodes.len()) };
+    episode
+}
+
+fn head(episode: &DiagnosticEpisode) -> Option<(&ActivityWaitOwner, Option<&str>)> {
+    let DiagnosticSignal::LockWait { head, .. } = &episode.signal else { panic!("a lock wait") };
+    head.as_ref().map(|head| (&head.owner, head.transaction.as_deref()))
+}
+
+#[test]
+fn eighteen_sessions_behind_one_are_one_case_that_names_whom_they_wait_for() {
+    let mut rows: Vec<_> = (60..77).map(|id| behind(&id.to_string(), "51")).collect();
+    rows.extend([waiter("80", Some(session("60")), 5_000), idle("51", "9001")]);
+    let first = observe(&frame(1, rows, true), None);
+    let case = only(&first.checkpoint.episodes);
+    assert_eq!(head(case), Some((&session("51"), Some("9001"))));
+    assert_eq!(case.signal.activity_key().unwrap().session.id, "80", "it waited longest");
+    let [(id, DiagnosticFocus::Blocking { focus, .. })] = first.focuses.as_slice() else { panic!("one question") };
+    assert_eq!((id, &focus.original.key.session.id), (&case.id, &"80".to_owned()));
+}
+
+#[test]
+fn a_case_goes_on_with_the_same_head_whoever_waits_then() {
+    let first = observe(&frame(1, vec![behind("60", "51"), behind("61", "51"), idle("51", "9001")], true), None);
+    let opened = only(&first.checkpoint.episodes);
+    let next = observe(&frame(2, vec![behind("70", "51"), idle("51", "9001")], true), Some(&first.checkpoint));
+    let case = only(&next.checkpoint.episodes);
+    assert_eq!((&case.id, case.lifecycle, &case.first), (&opened.id, DiagnosticLifecycle::Active, &opened.first));
+    assert!(case.last_seen_at > opened.last_seen_at && case.latest != opened.latest);
+    let [(_, DiagnosticFocus::Blocking { focus, .. })] = next.focuses.as_slice() else { panic!("one question") };
+    assert_eq!(focus.original.key.session.id, "70", "the question is about somebody who still waits");
+    assert_eq!(next.revisions.len(), 1);
+}
+
+#[test]
+fn a_new_transaction_of_the_same_session_is_a_new_case() {
+    let first = observe(&frame(1, vec![behind("60", "51"), idle("51", "9001")], true), None);
+    let opened = only(&first.checkpoint.episodes);
+    let next = observe(&frame(2, vec![behind("60", "51"), idle("51", "9002")], true), Some(&first.checkpoint));
+    let case = only(&next.checkpoint.episodes);
+    assert_ne!(case.id, opened.id);
+    assert_eq!(head(case), Some((&session("51"), Some("9002"))));
+    let ended = next.revisions.iter().find(|revision| revision.episode.id == opened.id).unwrap();
+    assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
+}
+
+#[test]
+fn a_case_ends_only_when_a_complete_poll_shows_that_nobody_waits_behind_its_head() {
+    let first = observe(&frame(1, vec![behind("60", "51"), idle("51", "9001")], true), None);
+    let after = |rows: Vec<ActivityObservation>, complete: bool| {
+        let next = observe(&frame(2, rows, complete), Some(&first.checkpoint));
+        let id = &only(&first.checkpoint.episodes).id;
+        next.revisions.iter().find(|revision| revision.episode.id == *id).unwrap().episode.lifecycle
+    };
+    use DiagnosticLifecycle::{Resolved, Uncertain};
+    assert_eq!(after(vec![idle("51", "9001")], true), Resolved, "the head can stay as long as nobody waits for it");
+    assert_eq!(after(vec![], true), Resolved);
+    assert_eq!(after(vec![], false), Uncertain);
+    assert_eq!(after(vec![behind("61", "40"), idle("40", "9003")], true), Resolved, "they wait for somebody else");
+    assert_eq!(after(vec![behind("61", "40")], true), Uncertain, "40 may wait for 51, because the poll didn't see it");
+    assert_eq!(after(vec![waiter("61", unnamed(), 10)], true), Uncertain);
+    let mut hidden = actor();
+    hidden.wait = None;
+    hidden.blocking_status = ActivityBlockingStatus::Unknown;
+    assert_eq!(after(vec![hidden], true), Uncertain, "the poll doesn't know whether this one waits");
+}
+
+#[test]
+fn whoever_only_waited_opens_no_second_case_and_whoever_ran_for_long_does() {
+    let long = 400_000;
+    let mut own = waiter("61", Some(session("51")), 1_000);
+    own.elapsed_ms = Some(Counter::new(long));
+    let rows = vec![waiter("60", Some(session("51")), long), own, idle("51", "9001")];
+    let first = observe_again(&frame(1, rows, true));
+    let conditions: Vec<_> = first
+        .checkpoint
+        .episodes
+        .iter()
+        .map(|episode| match &episode.signal {
+            DiagnosticSignal::Activity { key, condition, .. } => (key.session.id.as_str(), Some(*condition)),
+            signal => (signal.activity_key().unwrap().session.id.as_str(), None),
+        })
+        .collect();
+    assert_eq!(conditions.len(), 2);
+    assert!(conditions.contains(&("60", None)), "blocked, long and behind an idle transaction, in one case");
+    assert!(conditions.contains(&("61", Some(ActivityCondition::LongRunning))));
+
+    // A case that was open before the request had to wait keeps its evidence up to date.
+    let mut busy = actor();
+    busy.key.session.id = "60".into();
+    busy.wait = None;
+    busy.elapsed_ms = Some(Counter::new(long));
+    let running = observe_again(&frame(1, vec![busy], true));
+    let mut waits = waiter("60", Some(session("51")), long);
+    waits.elapsed_ms = Some(Counter::new(long + 10));
+    let next = observe(&frame(2, vec![waits, idle("51", "9001")], true), Some(&running.checkpoint));
+    let open = next.checkpoint.episodes.iter().find(|episode| episode.id == only(&running.checkpoint.episodes).id);
+    assert_eq!(open.unwrap().lifecycle, DiagnosticLifecycle::Active);
+}
+
+#[test]
+fn sessions_that_one_blocks_without_a_lock_are_one_case_as_well() {
+    let blocked = |id: &str, owner: &str, waited_ms: u64| {
+        let mut row = waiter(id, Some(session(owner)), waited_ms);
+        row.waiting_on_lock = None;
+        row
+    };
+    let rows =
+        |waited_ms| vec![blocked("60", "51", waited_ms), blocked("61", "51", 40_000), blocked("62", "52", 40_000)];
+    let first = observe(&frame(1, rows(50_000), true), None);
+    let key = |episode: &DiagnosticEpisode| episode.signal.activity_key().unwrap().session.id.clone();
+    let mut opened: Vec<_> = first.checkpoint.episodes.iter().map(key).collect();
+    opened.sort();
+    assert_eq!(opened, ["60", "62"]);
+    let next = observe(&frame(2, rows(35_000), true), Some(&first.checkpoint));
+    assert_eq!(next.checkpoint.episodes.len(), 2, "the one that opened the case keeps it");
+}
+
+/// The polls of these engines don't say who waits for whom, and MariaDB's is the one of MySQL. Each waiter then stays a
+/// case of its own, and none is lost.
+#[test]
+fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
+    let engines: [(EngineId, u16, &str); 3] = [
+        (POSTGRES, 5432, "2020-01-01T11:50:00.000001Z"),
+        (YUGABYTE, 5433, "2020-01-01T11:50:00.000001Z"),
+        (MYSQL, 3306, "17"),
+    ];
+    for (engine, port, generation) in engines {
+        let rows = |ids: &[&str]| -> Vec<_> {
+            let row = |id: &&str| {
+                let mut row = waiter(id, None, 1_000);
+                row.key.session.generation = generation.into();
+                row.key.request.as_mut().unwrap().generation = generation.into();
+                row.blocking_status = ActivityBlockingStatus::Unknown;
+                row
+            };
+            ids.iter().map(row).collect()
+        };
+        let first = observe(&frame_for(1, rows(&["60", "61"]), true, engine.clone(), port), None);
+        assert_eq!(first.checkpoint.episodes.len(), 2, "{engine:?}");
+        assert!(first.checkpoint.episodes.iter().all(|episode| head(episode).is_none()));
+        assert_eq!(first.focuses.len(), 2, "each still asks who blocks it");
+        let next = observe(&frame_for(2, rows(&["61"]), true, engine.clone(), port), Some(&first.checkpoint));
+        assert_eq!(only(&next.checkpoint.episodes).signal.activity_key().unwrap().session.id, "61");
+        let ended = next.revisions.iter().find(|revision| revision.episode.lifecycle == DiagnosticLifecycle::Resolved);
+        let ended = &ended.unwrap().episode;
+        assert_eq!(ended.signal.activity_key().unwrap().session.id, "60");
+        assert_eq!(ended.issue, Some(DiagnosticAnalysisIssue::NativeContextGone), "nothing is left to ask about");
+    }
+}
+
+/// The read stopped at its limit. The server had 700 sessions and counted them before that.
+fn cut_off(
+    rows: Vec<ActivityObservation>,
+    counted: CountedSessions,
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let mut poll = frame(3, rows, false);
+    let SourceObservation::Activity { snapshot, .. } = &mut poll.0.observation else { panic!("a poll") };
+    (snapshot.native_rows, snapshot.counted) = (700, counted);
+    snapshot.coverage.stopped = Some(CollectionStop::RowLimit);
+    assert!(snapshot.is_valid());
+    poll
+}
+
+#[test]
+fn a_poll_that_stopped_at_its_limit_ends_a_case_if_it_has_everybody_who_could_keep_it_open() {
+    use DiagnosticLifecycle::{Active, Resolved, Uncertain};
+    let after = |opened: ActivityObservation, rows: Vec<ActivityObservation>, counted: CountedSessions| {
+        // It takes two polls to see that a request runs for long and doesn't pause.
+        let listed = vec![opened, idle("51", "9001")];
+        let met = observe(&frame(1, listed.clone(), true), None);
+        let first = observe(&frame(2, listed, true), Some(&met.checkpoint));
+        let next = observe(&cut_off(rows, counted), Some(&first.checkpoint));
+        let id = &only(&first.checkpoint.episodes).id;
+        next.revisions.iter().find(|revision| revision.episode.id == *id).unwrap().episode.lifecycle
+    };
+    let nobody = CountedSessions::default();
+    let waiting = |all: u32| CountedSessions { waiting: Some(all), ..nobody };
+    let for_locks = |all: u32| CountedSessions { waiting_for_lock: Some(all), ..nobody };
+    let of_lock_wait = |rows, counted| after(behind("60", "51"), rows, counted);
+    let committed = || vec![idle("52", "9002")];
+    for all_listed in [waiting(0), for_locks(0)] {
+        assert_eq!(of_lock_wait(committed(), all_listed), Resolved, "{all_listed:?}");
+    }
+    for one_missing in [waiting(1), for_locks(1), nobody] {
+        assert_eq!(of_lock_wait(committed(), one_missing), Uncertain, "{one_missing:?}");
+    }
+    assert_eq!(of_lock_wait(vec![waiter("61", unnamed(), 10)], waiting(1)), Uncertain, "it may wait for session 51");
+    assert_eq!(of_lock_wait(vec![behind("61", "51"), idle("51", "9001")], waiting(1)), Active);
+
+    let mut long = actor();
+    long.key.session.id = "60".into();
+    long.wait = None;
+    long.elapsed_ms = Some(Counter::new(3_600_000));
+    let running = |all: u32| CountedSessions { running: Some(all), ..nobody };
+    let of_long_request = |counted| after(long.clone(), committed(), counted);
+    assert_eq!(of_long_request(running(0)), Resolved);
+    assert_eq!(of_long_request(running(1)), Uncertain);
+    assert_eq!(of_long_request(waiting(0)), Uncertain, "it can run on without a wait");
+
+    let of_page = |counted| {
+        let first = observe(&frame(1, vec![actor()], true), None);
+        let quiet = after_fifteen_quiet_minutes(&first.checkpoint);
+        only(&[observe(&cut_off(committed(), counted), Some(&quiet)).revisions[0].episode.clone()]).lifecycle
+    };
+    assert_eq!((of_page(waiting(0)), of_page(waiting(1))), (Resolved, Uncertain));
+    assert_eq!(of_page(for_locks(0)), Uncertain, "nobody waits for a page in a wait for a lock");
+}
+
+/// A session of an engine whose server counts everybody who waits for it, on all nodes.
+fn counted(mut row: ActivityObservation, at_least: u32, longest_ms: u64) -> ActivityObservation {
+    let generation = "2020-01-01T11:50:00.000001Z";
+    row.key.session.generation = generation.into();
+    row.key.transaction = None;
+    if let Some(request) = &mut row.key.request {
+        *request = NativeActivityIdentity { id: "statement".into(), generation: generation.into() };
+    }
+    let longest_ms = (at_least > 0).then(|| Counter::new(longest_ms));
+    row.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: BackendSample::lifecycle(row.idle),
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Postgres(BackendSample {
+            backend_type: Some("client backend".into()),
+            transaction: row.idle.then(|| "9001".into()),
+            waiters: Some(CountedWaiters { at_least, longest_ms }),
+            ..Default::default()
+        }))),
+    }));
+    row
+}
+
+#[test]
+fn a_session_that_others_wait_for_is_an_incident_although_nobody_names_them() {
+    let of = |minute: u64, rows: Vec<ActivityObservation>, before: Option<&DiagnosticCheckpoint>| {
+        observe(&frame_for(minute, rows, true, YUGABYTE, 5433), before)
+    };
+    let first = of(1, vec![counted(idle("51", ""), 14, 40_000), counted(idle("52", ""), 0, 0)], None);
+    let opened = only(&first.checkpoint.episodes);
+    let generation = "2020-01-01T11:50:00.000001Z";
+    let owner = |id: &str| ActivityWaitOwner::Session { id: id.into(), generation: Some(generation.into()) };
+    assert_eq!(head(opened), Some((&owner("51"), Some("9001"))));
+    let key = opened.signal.activity_key().unwrap();
+    assert_eq!((key.session.id.as_str(), &key.request), ("51", &None), "it stands for those who wait");
+    assert!(first.focuses.is_empty(), "there is no request to ask about");
+    let saved = serde_json::to_string(&first.checkpoint).unwrap();
+    assert_eq!(serde_json::from_str::<DiagnosticCheckpoint>(&saved).unwrap(), first.checkpoint);
+
+    let still = of(2, vec![counted(idle("51", ""), 14, 100_000)], Some(&first.checkpoint));
+    let unnamed = only(&still.checkpoint.episodes);
+    assert_eq!((unnamed.analysis, &unnamed.issue), (opened.analysis, &opened.issue), "the incident goes on saying why");
+    assert!(unnamed.issue.is_some() && still.focuses.is_empty());
+
+    // Somebody who waits is named now. That is the same incident, and there is somebody to ask about.
+    let named = counted(waiter("60", Some(owner("51")), 5_000), 0, 0);
+    let next = of(2, vec![counted(idle("51", ""), 14, 100_000), named], Some(&first.checkpoint));
+    let case = only(&next.checkpoint.episodes);
+    assert_eq!((&case.id, case.lifecycle), (&opened.id, DiagnosticLifecycle::Active));
+    let [(_, DiagnosticFocus::Blocking { focus, .. })] = next.focuses.as_slice() else {
+        panic!("one question, not {:#?}", next.focuses)
+    };
+    assert_eq!(focus.original.key.session.id, "60");
+
+    let over = of(3, vec![counted(idle("51", ""), 0, 0)], Some(&next.checkpoint));
+    let ended = over.revisions.iter().find(|revision| revision.episode.id == opened.id).unwrap();
+    assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    let short = of(1, vec![counted(idle("51", ""), 1, 999)], None);
+    assert!(short.checkpoint.episodes.is_empty(), "nobody has waited for a second");
+}
+
+/// The samples of the session history show the same waits, and they open no incident of their own for these.
+#[test]
+fn a_poll_remembers_whose_wait_already_has_an_incident() {
+    let owner =
+        || ActivityWaitOwner::Session { id: "51".into(), generation: Some("2020-01-01T11:50:00.000001Z".into()) };
+    let unclear = |id: &str| {
+        let mut row = counted(waiter(id, None, 5_000), 0, 0);
+        (row.waiting_on_lock, row.blocking_status) = (None, ActivityBlockingStatus::Unknown);
+        row
+    };
+    let of = |minute: u64, waited_ms: u64, before: Option<&DiagnosticCheckpoint>| {
+        let named = counted(waiter("60", Some(owner()), waited_ms), 0, 0);
+        let rows = vec![counted(idle("51", ""), 2, waited_ms), named, unclear("61")];
+        observe(&frame_for(minute, rows, true, YUGABYTE, 5433), before)
+    };
+    let first = of(1, 5_000, None);
+    let case = only(&first.checkpoint.episodes);
+    let spoken = |update: &DiagnosticObservationUpdate| {
+        let known = update.checkpoint.watch.as_ref().unwrap().spoken_for.iter();
+        known.map(|one| (one.request.session.id.clone(), one.case.clone())).collect::<Vec<_>>()
+    };
+    let link = |is_named| CaseLink { id: case.id.clone(), first_seen_at: case.first_seen_at.clone(), is_named };
+    assert_eq!(spoken(&first), [("60".to_owned(), link(true)), ("61".to_owned(), link(false))]);
+    assert_eq!(spoken(&of(2, 65_000, Some(&first.checkpoint))), spoken(&first), "the incident goes on");
+    let saved = serde_json::to_string(&first.checkpoint).unwrap();
+    assert_eq!(serde_json::from_str::<DiagnosticCheckpoint>(&saved).unwrap(), first.checkpoint);
+
+    let short = of(1, 999, None);
+    assert!(short.checkpoint.episodes.is_empty() && spoken(&short).is_empty(), "nothing speaks for a short wait");
+}
+
+#[test]
+fn only_the_session_that_the_others_wait_for_can_stand_for_them() {
+    let key = |id: &str| idle(id, "9001").key;
+    let signal = |key: ActivityKey, head: Option<&str>| DiagnosticSignal::LockWait {
+        key,
+        head: head.map(|id| WaitHead { owner: session(id), transaction: Some("9001".into()) }),
+    };
+    let request = || behind("60", "51").key;
+    assert!(signal(key("51"), Some("51")).is_valid());
+    assert!(!signal(key("52"), Some("51")).is_valid() && !signal(key("51"), None).is_valid());
+    assert!(signal(request(), Some("51")).is_valid() && signal(request(), None).is_valid());
+    let shown = |key: &ActivityKey| signal(request(), Some("51")).can_be_shown_by(key);
+    assert!(shown(&key("51")) && shown(&behind("61", "51").key) && !shown(&key("52")));
+}
+
+/// A login with rights in one database sees that database whole. Of a session in another one it only learns the number.
+#[test]
+fn a_case_behind_a_session_out_of_sight_goes_on_until_nobody_waits_there_who_did_before() {
+    let hidden = |id: &str, waited_ms: u64| {
+        waiter(id, Some(ActivityWaitOwner::Session { id: "77".into(), generation: None }), waited_ms)
+    };
+    let first = observe(&frame(1, vec![hidden("60", 1_000), hidden("61", 900)], true), None);
+    let opened = only(&first.checkpoint.episodes);
+    let number = ActivityWaitOwner::Session { id: "77".into(), generation: None };
+    assert_eq!(
+        (head(opened), opened.signal.activity_key().unwrap().session.id.as_str()),
+        (Some((&number, None)), "60")
+    );
+    let after = |rows: Vec<ActivityObservation>, complete: bool| {
+        let next = observe(&frame(2, rows, complete), Some(&first.checkpoint));
+        next.revisions.iter().find(|revision| revision.episode.id == opened.id).unwrap().episode.lifecycle
+    };
+    use DiagnosticLifecycle::{Active, Resolved, Uncertain};
+    let mut runs_on = waiter("60", None, 10);
+    (runs_on.waiting_on_lock, runs_on.wait) = (None, None);
+    assert_eq!(after(vec![hidden("60", 61_000)], true), Active);
+    assert_eq!(after(vec![runs_on.clone(), hidden("61", 60_900)], true), Active, "the other one still waits");
+    assert_eq!(after(vec![runs_on.clone()], true), Resolved, "the request can go on as long as it doesn't wait");
+    assert_eq!(after(vec![], true), Resolved);
+    assert_eq!(after(vec![runs_on.clone()], false), Uncertain);
+    runs_on.blocking_status = ActivityBlockingStatus::Unknown;
+    assert_eq!(after(vec![runs_on], true), Uncertain, "the poll doesn't know whether it waits");
+}
+
+/// The first blocker is gone, and the next login got its number. Those who wait now began after the last poll.
+#[test]
+fn another_session_that_gets_the_number_of_the_first_one_is_another_case() {
+    let number = || Some(ActivityWaitOwner::Session { id: "77".into(), generation: None });
+    let first = observe(&frame(1, vec![waiter("60", number(), 1_000)], true), None);
+    let opened = only(&first.checkpoint.episodes);
+    let second = frame(2, vec![waiter("61", number(), 20_000), waiter("62", number(), 19_000)], true);
+    let next = observe(&second, Some(&first.checkpoint));
+    let [ended, other] = next.revisions.as_slice() else { panic!("one ends and one begins") };
+    let (ended, other) = if ended.episode.id == opened.id { (ended, other) } else { (other, ended) };
+    assert_eq!((&ended.episode.id, ended.episode.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));
+    assert_eq!((head(&other.episode), other.episode.lifecycle), (head(opened), DiagnosticLifecycle::Active));
+    assert_ne!(other.episode.id, opened.id);
+    let (source, input, rows) = &second;
+    let frame = ActivityFrameEvidence::from_capture(source, input, rows.iter().map(|(at, row)| (at, row))).unwrap();
+    let proof = ended.episode.recovery.as_ref().unwrap();
+    assert!(ended.episode.accepts_activity_recovery(proof, &frame), "whoever stores it comes to the same result");
+}
+
+#[test]
+fn a_question_that_nobody_asked_yet_outlives_the_wait_if_the_server_remembers_the_statement() {
+    let opened = |row: ActivityObservation| observe(&frame(1, vec![row, idle("51", "9001")], true), None);
+    let mut named = behind("60", "51");
+    let login = named.key.session.generation.clone();
+    native_session_context(&mut named, "Running", &login);
+    let first = opened(named);
+    let over = observe(&frame(2, vec![], true), Some(&first.checkpoint));
+    let case = only(&over.checkpoint.episodes);
+    assert_eq!((case.lifecycle, case.issue.as_ref()), (DiagnosticLifecycle::Resolved, None));
+    assert!(case.needs_question(&first.focuses[0].1));
+
+    // The question was asked and brought nothing. Nobody asks again.
+    let mut asked = first.checkpoint.clone();
+    asked.episodes[0].analysis = DiagnosticAnalysisStatus::Partial;
+    asked.episodes[0].issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
+    let forgotten = opened(behind("60", "51"));
+    for checkpoint in [&asked, &forgotten.checkpoint] {
+        let over = observe(&frame(2, vec![], true), Some(checkpoint));
+        assert!(over.checkpoint.episodes.is_empty());
+        let [ended] = over.revisions.as_slice() else { panic!("one revision") };
+        assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    }
+}
+
+/// The read for the first incident brought back the text. The next one with the same statement has it when it opens.
+#[test]
+fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
+    let ran = |id: &str, owner: &str, hash: &str| {
+        let mut row = behind(id, owner);
+        row.query_hash = Some(hash.into());
+        row
+    };
+    let first = observe(&frame(1, vec![ran("60", "51", "AB12"), idle("51", "9001")], true), None);
+    assert_eq!(only(&first.checkpoint.episodes).earlier_texts, None);
+    let [(_, DiagnosticFocus::Blocking { focus, .. })] = first.focuses.as_slice() else { panic!("one question") };
+    let answer = ChainAnswer {
+        statement: DefinitionPayload::from_redacted_text("UPDATE orders SET paid = ?".into()),
+        ..ChainAnswer::about(&ChainMember::of(&focus.original))
+    };
+    let (_, result, _) = crate::telemetry::blocking_fixture(true);
+    let chain = ChainAnswers { answers: vec![answer], ..Default::default() };
+    let result = ActivityBlockingFocusResult { focus: focus.as_ref().clone(), chain, ..result };
+    let (mut before, mut capture) = (first.checkpoint.clone(), first.checkpoint.input.clone());
+    capture.capture.observation_id = "texts".into();
+    let watch = before.watch.as_mut().unwrap();
+    let read_at = watch.at.as_str().to_owned();
+    let read = result.read(Vec::new(), &read_at, &capture);
+    remember_texts(&read, watch).unwrap();
+    for (hash, known) in [("AB12", Some(&capture)), ("CD34", None)] {
+        let next = observe(&frame(2, vec![ran("70", "52", hash), idle("52", "9002")], true), Some(&before));
+        assert_eq!(only(&next.checkpoint.episodes).earlier_texts.as_ref(), known);
+        let mut kept = Vec::new();
+        let keep = |id: &str| {
+            kept.push(id.to_owned());
+            Ok(())
+        };
+        next.checkpoint.visit_episode_captures(keep).unwrap();
+        assert!(kept.iter().any(|id| id == "texts"), "the case after this one can need it");
+    }
+}
+
+/// The cases of session 70, which has run for three days.
+fn long_running(update: &DiagnosticObservationUpdate) -> Vec<(&str, DiagnosticLifecycle)> {
+    update.checkpoint.episodes.iter().map(|episode| (episode.id.as_str(), episode.lifecycle)).collect()
+}
+
+/// What the server says about session 70 at that minute.
+pub(super) fn job(minute: u64, pauses: bool) -> ActivityObservation {
+    let mut row = actor();
+    row.key.session.id = "70".into();
+    row.elapsed_ms = Some(Counter::new(3 * 86_400_000 + minute * 60_000));
+    row.wait = pauses.then(|| ActivityWait {
+        class: Some(culprit_protocol::activity::ActivityWaitClass::OwnPause),
+        identified_resources: vec![],
+        native_type: Some("made-up pause".into()),
+        elapsed_ms: Some(Counter::new(3_000)),
+        owners: vec![],
+        resources: None,
+    });
+    row
+}
+
+#[test]
+fn a_job_that_pauses_between_its_rounds_opens_no_case_until_it_works_for_five_minutes_without_a_pause() {
+    let mut last = observe(&frame(1, vec![job(1, true)], true), None);
+    for (minute, pauses) in [(2, false), (3, true), (4, false), (5, false), (6, false), (7, false), (8, false)] {
+        assert_eq!(long_running(&last), [], "before minute {minute}");
+        last = observe(&frame(minute, vec![job(minute, pauses)], true), Some(&last.checkpoint));
+    }
+    assert_eq!(long_running(&last), []);
+    let opened = observe(&frame(9, vec![job(9, false)], true), Some(&last.checkpoint));
+    let [(id, DiagnosticLifecycle::Active)] = long_running(&opened)[..] else { panic!("at work since minute 4") };
+    let paused = observe(&frame(10, vec![job(10, true)], true), Some(&opened.checkpoint));
+    assert_eq!(long_running(&paused), [(id, DiagnosticLifecycle::Active)], "one case for the whole run");
+}
+
+#[test]
+fn after_a_start_a_second_poll_decides_whether_a_request_pauses_or_runs_for_long() {
+    let met = observe(&frame(1, vec![job(1, false)], true), None);
+    assert_eq!(long_running(&met), [], "it may be a job that pauses");
+    let paused = observe(&frame(2, vec![job(2, true)], true), Some(&met.checkpoint));
+    assert_eq!(long_running(&paused), []);
+
+    let second = frame(2, vec![job(2, false)], true);
+    let opened = observe(&second, Some(&met.checkpoint));
+    let [episode] = &opened.checkpoint.episodes[..] else { panic!("one case") };
+    assert_eq!(episode.first, second.2[0].0, "the case shows the row of this poll");
+    assert_eq!(second.2[0].1.elapsed_ms, Some(Counter::new(3 * 86_400_000 + 120_000)), "with the time of the server");
+    let third = observe(&frame(3, vec![job(3, false)], true), Some(&opened.checkpoint));
+    assert_eq!(long_running(&third), long_running(&opened), "one case for the whole run");
+}
+
+#[test]
+fn a_long_request_that_has_waited_for_long_opens_its_case_at_the_first_poll() {
+    let mut row = behind("70", "51");
+    row.elapsed_ms = job(1, false).elapsed_ms;
+    let first = observe(&frame(1, vec![row, idle("51", "9001")], true), None);
+    let case = only(&first.checkpoint.episodes);
+    assert!(matches!(case.signal, DiagnosticSignal::LockWait { .. }), "only a long run needs a second poll");
+}

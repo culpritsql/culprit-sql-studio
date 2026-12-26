@@ -1,6 +1,6 @@
 use super::*;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
-use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest, time::SourceContinuity};
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, SourcePartition, SourceWorkState,
     collector_fleet::DiagnosticAnalysisIssue,
@@ -35,13 +35,12 @@ fn derived_page_and_whole_output_limits_reject_before_appending_the_oversized_pa
         let revisions = revisions();
         let parent = revisions[0].episode.first.capture_ref();
         let step_id = digest(b"derived byte ceiling");
-        let source = CollectionDescription {
-            target: revisions[0].episode.scope.target.clone(),
-            partition: SourcePartition::Target,
-            source: DIAGNOSTICS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-                refusal: None,
+        let source = CollectionDescription::of_read(
+            revisions[0].episode.scope.target.clone(),
+            SourcePartition::Target,
+            DIAGNOSTICS_SOURCE,
+            SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+                refusals: Default::default(),
                 parent: parent.clone(),
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 step_id: step_id.clone(),
@@ -53,7 +52,7 @@ fn derived_page_and_whole_output_limits_reject_before_appending_the_oversized_pa
                     revisions[0].episode.scope.clone(),
                 )]),
             }),
-        };
+        );
         let capture = CaptureIdentity { observation_id: "derived-output-limit".into(), revision: None };
         let records = revisions
             .into_iter()

@@ -1,7 +1,8 @@
 //! A same-table request, pending exclusive and granted holder are candidate context.
 //! Neither Performance Schema flavor records the pending-blocker edge.
 use super::{
-    MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockResource, MysqlMetadataLockTicket, unsigned,
+    MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockResource, MysqlMetadataLockTicket,
+    conflicts::MODES, unsigned,
 };
 use crate::invalid;
 use culprit_model::{
@@ -106,19 +107,7 @@ impl MetadataQueueCandidate {
 }
 
 fn known_mode(value: &str) -> bool {
-    matches!(
-        value,
-        "SHARED"
-            | "SHARED_HIGH_PRIO"
-            | "SHARED_READ"
-            | "SHARED_WRITE"
-            | "SHARED_WRITE_LOW_PRIO"
-            | "SHARED_UPGRADABLE"
-            | "SHARED_READ_ONLY"
-            | "SHARED_NO_WRITE"
-            | "SHARED_NO_READ_WRITE"
-            | EXCLUSIVE
-    )
+    MODES.contains(&value)
 }
 fn known_duration(value: &str) -> bool {
     DURATIONS.contains(&value)

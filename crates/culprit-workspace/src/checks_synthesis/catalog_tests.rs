@@ -7,7 +7,7 @@ use culprit_model::Counter;
 use culprit_model::{
     Capability, MeasurementScope,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
-    coverage::StateSourceCoverage,
+    coverage::{SourcePart, StateSourceCoverage},
     derived_diagnosis::{
         DerivedCatalogTime, DerivedContextIssue, DerivedGuidance, DerivedInputRole, DerivedOutputCoverage,
     },
@@ -21,6 +21,7 @@ use culprit_model::{
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 #[cfg(feature = "collector")]
 use culprit_protocol::{CollectionStatus, DiagnosticCaptureRef, TelemetryStream};
@@ -35,7 +36,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod fixture;
 mod local_owner;
+mod postgres;
+mod saved_state;
 mod schema;
+mod unread_indexes;
 use fixture::*;
 
 #[tokio::test]
@@ -61,6 +65,10 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
 
 struct PopulationDependentFinding;
 impl Check for PopulationDependentFinding {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         Check::info_in(&super::test_support::CaptureFinding { many: false }, engines)
     }
@@ -84,6 +92,10 @@ struct CatalogLinkWitness {
 }
 
 impl Check for CatalogLinkWitness {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             category: culprit_model::finding::Category::Indexes,
@@ -457,9 +469,36 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
     let primary = query.verified_original().unwrap();
     let before = settings(&primary, "2020-01-01T10:00:00Z", 50, Some("0"), false).await;
     let before = before.verified_original().unwrap();
-    for case in
-        ["null", "denied", "partial", "ambiguous", "scope", "unknown-nature", "clock-regression", "not-applicable"]
-    {
+    // Both captures read a second group, and it has the same setting. Nobody can say which of the two changed.
+    let in_two_groups = |(mut source, mut rows): (CollectionDescription, Vec<TelemetryRecord>)| {
+        let TelemetryRecord::Setting(mut peer) = rows[0].clone() else { panic!() };
+        peer.source = culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into();
+        peer.namespace = "sys.databases".into();
+        rows.push(TelemetryRecord::Setting(peer));
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
+        header.records = 2;
+        header
+            .sources
+            .push(StateSourceCoverage::collected(culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(), 1));
+        (source, rows)
+    };
+    let (source, rows) = in_two_groups(settings_rows(&primary, "2020-01-01T10:00:00Z", Some("0"), false));
+    let twice = capture(source, rows, 52, "2020-01-01T10:00:00Z", EvidenceFamily::SettingObservations).await;
+    let twice = twice.verified_original().unwrap();
+    for case in [
+        "null",
+        "denied",
+        "partial",
+        "cut",
+        "ambiguous",
+        "scope",
+        "unknown-nature",
+        "clock-regression",
+        "not-applicable",
+    ] {
         let value = (case != "null").then_some("8");
         let (mut source, mut rows) = settings_rows(&primary, "2020-01-01T11:00:00Z", value, false);
         match case {
@@ -471,8 +510,9 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                     panic!()
                 };
                 header.records = 0;
-                header.sources[0] =
-                    StateSourceCoverage::not_applicable(culprit_core::source_id::SCOPED_SETTINGS.into());
+                header.sources[0] = StateSourceCoverage::not_applicable(
+                    culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+                );
             }
             "denied" => {
                 rows.clear();
@@ -483,7 +523,7 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 };
                 header.records = 0;
                 header.sources[0] = StateSourceCoverage::unavailable(
-                    culprit_core::source_id::SCOPED_SETTINGS.into(),
+                    culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
                     ErrorCode::PermissionDenied,
                     None,
                 );
@@ -494,25 +534,21 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 else {
                     panic!()
                 };
-                header.sources[0] =
-                    StateSourceCoverage::observed(culprit_core::source_id::SCOPED_SETTINGS.into(), 1, false);
+                header.sources[0] = StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+                    1,
+                    false,
+                );
             }
-            "ambiguous" => {
-                let TelemetryRecord::Setting(setting) = &rows[0] else { panic!() };
-                let mut peer = setting.clone();
-                peer.source = culprit_core::source_id::DATABASE_SETTINGS.into();
-                peer.namespace = "sys.databases".into();
-                rows.push(TelemetryRecord::Setting(peer));
+            "cut" => {
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
                     &mut source.observation
                 else {
                     panic!()
                 };
-                header.records = 2;
-                header
-                    .sources
-                    .push(StateSourceCoverage::collected(culprit_core::source_id::DATABASE_SETTINGS.into(), 1));
+                header.sources[0] = header.sources[0].clone().with_part(Some(SourcePart::FirstRows));
             }
+            "ambiguous" => (source, rows) = in_two_groups((source, rows)),
             "scope" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
                 database.incarnation = Some("another-native-database".into());
@@ -526,8 +562,9 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
         }
         let after = capture(source, rows, 51, "2020-01-01T11:00:00Z", EvidenceFamily::SettingObservations).await;
         let after = after.verified_original().unwrap();
+        let before = if case == "ambiguous" { &twice } else { &before };
         let output = policy()
-            .analyze_originals(&[&primary, &before, &after], "2020-01-01T12:02:00Z", &display(), vec![])
+            .analyze_originals(&[&primary, before, &after], "2020-01-01T12:02:00Z", &display(), vec![])
             .unwrap();
         assert!(output.changes.is_empty(), "{case}");
         assert!(output.description.change_evaluations.is_empty(), "{case}");
@@ -539,15 +576,62 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
     }
 }
 
+/// SQL Server's settings come from several views, and each of them can fail alone.
+#[tokio::test]
+async fn a_group_of_settings_that_was_not_read_does_not_hide_a_change_in_another() {
+    use culprit_mssql::read_sources::catalog::DATABASE_SETTINGS;
+
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let read = async |at: &str, sequence, maxdop: &str, group: StateSourceCoverage, level: &str| {
+        let (mut source, mut rows) = settings_rows(&primary, at, Some(maxdop), false);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        if group.records > 0 {
+            let TelemetryRecord::Setting(mut setting) = rows[0].clone() else { panic!() };
+            setting.source = DATABASE_SETTINGS.id.into();
+            setting.namespace = "sys.databases".into();
+            setting.name = "compatibility_level".into();
+            setting.value = Some(level.into());
+            rows.push(TelemetryRecord::Setting(setting));
+        }
+        snapshot.records = rows.len() as u32;
+        snapshot.sources.push(group);
+        capture(source, rows, sequence, at, EvidenceFamily::SettingObservations).await
+    };
+    let level = || StateSourceCoverage::collected(DATABASE_SETTINGS.id.into(), 1);
+    let denied = StateSourceCoverage::unavailable(DATABASE_SETTINGS.id.into(), ErrorCode::PermissionDenied, None);
+    let before = read("2020-01-01T10:00:00Z", 7060, "0", level(), "160").await;
+    let before = before.verified_original().unwrap();
+    for (case, group, left_out) in [
+        ("read", level(), false),
+        ("denied", denied, true),
+        ("cut", level().with_part(Some(SourcePart::FirstRows)), true),
+    ] {
+        let after = read("2020-01-01T11:00:00Z", 7061, "8", group, "150").await;
+        let after = after.verified_original().unwrap();
+        let output = policy()
+            .analyze_originals(&[&primary, &before, &after], "2020-01-01T12:02:00Z", &display(), vec![])
+            .unwrap();
+        output.validate().unwrap();
+        let mut changed: Vec<_> = output.changes.iter().filter_map(|row| row.change.object.as_deref()).collect();
+        changed.sort();
+        let expected = if left_out { vec!["MAXDOP"] } else { vec!["MAXDOP", "compatibility_level"] };
+        assert_eq!(changed, expected, "{case}");
+        let open = output.description.context_issues.contains(&DerivedContextIssue::PartialCatalog);
+        assert_eq!(open, left_out, "{case}");
+    }
+}
+
 #[tokio::test]
 async fn retained_mssql_catalog_identity_cannot_bypass_server_partition_qualification() {
     let query = query().await;
     let primary = query.verified_original().unwrap();
     let (mut source, mut rows) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("5"), false);
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
-    snapshot.sources[0] = StateSourceCoverage::collected(culprit_core::source_id::SERVER_SETTINGS.into(), 1);
+    snapshot.sources[0] =
+        StateSourceCoverage::collected(culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id.into(), 1);
     let TelemetryRecord::Setting(setting) = &mut rows[0] else { panic!() };
-    setting.source = culprit_core::source_id::SERVER_SETTINGS.into();
+    setting.source = culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id.into();
     setting.namespace = "sys.configurations".into();
     setting.name = "cost threshold for parallelism".into();
     setting.value_in_use = Some("5".into());
@@ -804,6 +888,23 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
     assert!(untrusted.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none()));
     assert_eq!(untrusted.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
 
+    //    Beside a query history the same catalogs only explain its statements. The history doesn't publish the constraint
+    //    again, and it doesn't say that it judged constraints or settings.
+    let judged = |output: &super::DerivedDiagnosis| {
+        output.description.finding_evaluations.checks.iter().map(|state| state.check.clone()).collect::<Vec<_>>()
+    };
+    let beside: Vec<_> = context_captures.iter().copied().chain([&primary_capture]).collect();
+    let history = policy().synthesize_captures(&query, &beside, "2020-01-01T12:02:00Z", &display()).unwrap();
+    assert!(history.description.finding_evaluations.assessments.iter().all(|entry| !entry.catalog_inputs.is_empty()));
+    let about_catalogs = ["untrusted-constraint", "unused-index", "heap-table", "stale-stats", "config"];
+    for check in about_catalogs {
+        assert!(!judged(&history).iter().any(|id| id == check), "{check}");
+        assert!(!history.findings.iter().any(|row| row.finding.check == check), "{check}");
+    }
+    assert!(judged(&history).iter().any(|id| id == "heavy-query"));
+    assert!(judged(&mssql_gold).iter().any(|id| id == "untrusted-constraint"));
+    assert!(!judged(&mssql_gold).iter().any(|id| id == "heavy-query" || id == "config"));
+
     // 2. Standalone PostgreSQL `Tables` capture with severe dead-tuple bloat synthesizes `dead-rows`
     //    without requiring pg_stat_statements.
     let pg_set = NativeCounterSet {
@@ -894,6 +995,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
             ]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         },
         counters: NativeCounterSet {
             ratios: vec![],
@@ -938,6 +1040,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
             ]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(
@@ -984,6 +1087,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
                 ]),
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 ratios: vec![],
@@ -1034,146 +1138,23 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
 
 #[tokio::test]
 async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibling_index_evidence() {
-    let mut pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "pg.internal", 5432, None);
-    pg_db.incarnation = Some("16384".into());
-    let pg_snap = |dataset: SnapshotDataset, src_name: &str, records: u32| CollectionDescription {
-        target: CollectionTarget::Database(pg_db.clone()),
-        partition: SourcePartition::Target,
-        source: src_name.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset,
-            observed_from: "2020-01-01T10:00:00Z".into(),
-            observed_until: "2020-01-01T10:00:01Z".into(),
-            records,
-            sources: vec![StateSourceCoverage::collected(src_name.into(), records)],
-        }),
-    };
-
-    let tbl_set = NativeCounterSet {
-        ratios: vec![],
-        ratio_gaps: vec![],
-        identity: NativeIdentity::new("50000").qualified("database_oid", "16384"),
-        scope: MeasurementScope::Database,
-        counters: vec![NativeCounterSample::gauge(
-            "rows",
-            250_000,
-            CounterUnit::Count,
-            MeasurementScope::Database,
-            "pg_class",
-            "rows",
-        )],
-        properties: std::collections::BTreeMap::from([
-            ("schema_name".into(), "public".into()),
-            ("table_name".into(), "users".into()),
-            ("relation_kind".into(), "r".into()),
-            ("has_pk".into(), "true".into()),
-            ("size_basis".into(), "catalog-estimate".into()),
-        ]),
-    };
     let tbl_cap = capture(
-        pg_snap(SnapshotDataset::Tables, "pg_stat_user_tables", 1),
-        vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "pg_stat_user_tables",
-            tbl_set.key().unwrap(),
-            culprit_core::ObservationBody::CounterSet(Box::new(tbl_set)),
-        ))],
+        postgres::snapshot(SnapshotDataset::Tables, "pg_stat_user_tables", 1),
+        vec![postgres::table()],
         310,
         "2020-01-01T10:00:00Z",
         EvidenceFamily::OperationalSamples,
     )
     .await;
 
-    use culprit_postgres_knowledge::family::catalog::{CatalogRow, DefinitionIdentity};
-    let columns = culprit_protocol::CatalogDefinitionKind::Columns;
-    let pg_col = |name: &str, ord: &str| {
-        let raw = CatalogRow {
-            native_id: format!("50000:{ord}"),
-            properties: std::collections::BTreeMap::from([
-                ("relation_oid".into(), "50000".into()),
-                ("schema_name".into(), "public".into()),
-                ("table_name".into(), "users".into()),
-                ("column_name".into(), name.into()),
-                ("data_type".into(), "text".into()),
-                ("nullable".into(), "false".into()),
-                ("ordinal".into(), ord.into()),
-            ]),
-            definition: None,
-            has_definition: false,
-        };
-        let def = raw.bind(columns, "16384").unwrap();
-        TelemetryRecord::ObjectDefinition(
-            ObjectDefinitionRecord::new(columns.source().into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
-                .unwrap(),
-        )
-    };
     let col_cap = capture(
-        pg_snap(SnapshotDataset::Columns, columns.source(), 2),
-        vec![pg_col("email", "1"), pg_col("tenant", "2")],
+        postgres::snapshot(SnapshotDataset::Columns, postgres::COLUMNS.source(), 2),
+        vec![postgres::column("email", "1"), postgres::column("tenant", "2")],
         311,
         "2020-01-01T10:00:00Z",
         EvidenceFamily::ObjectDefinitions,
     )
     .await;
-
-    let pg_idx = |oid: &str, name: &str, keys: &str, opc_oids: &str, key_opc: Option<&str>, expr_md5: Option<&str>| {
-        let id = NativeIdentity::new(oid).qualified("table_oid", "50000").qualified("database_oid", "16384");
-        let mut props = std::collections::BTreeMap::from([
-            ("schema_name".into(), "public".into()),
-            ("table_name".into(), "users".into()),
-            ("index_name".into(), name.into()),
-            ("kind".into(), "btree".into()),
-            ("indisunique".into(), "false".into()),
-            ("indisprimary".into(), "false".into()),
-            ("indisexclusion".into(), "false".into()),
-            ("indisready".into(), "true".into()),
-            ("native_valid".into(), "true".into()),
-            ("native_live".into(), "true".into()),
-            ("native_keys".into(), keys.into()),
-            ("native_key_count".into(), "1".into()),
-            ("native_opclasses".into(), opc_oids.into()),
-            ("native_collations".into(), "100".into()),
-            ("native_options".into(), "0".into()),
-        ]);
-        if let Some(v) = key_opc {
-            props.insert("key_opclasses".into(), v.into());
-        }
-        if let Some(md5) = expr_md5 {
-            props.insert("expressions_md5".into(), md5.into());
-        }
-        let rec = NativeCatalogCounters {
-            catalog: NativeCatalogDefinition {
-                identity: id.clone(),
-                object_type: "pg_index".into(),
-                properties: props,
-                definition: None,
-                predicate: None,
-            },
-            counters: NativeCounterSet {
-                ratios: vec![],
-                ratio_gaps: vec![],
-                identity: id,
-                scope: MeasurementScope::Database,
-                counters: vec![NativeCounterSample::gauge(
-                    "estimated_bytes",
-                    8 * 1024 * 1024,
-                    CounterUnit::Bytes,
-                    MeasurementScope::Database,
-                    "pg_stat_user_indexes",
-                    "estimated_bytes",
-                )],
-                properties: std::collections::BTreeMap::from([
-                    ("index_name".into(), name.into()),
-                    ("size_basis".into(), "catalog-estimate".into()),
-                ]),
-            },
-        };
-        TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "pg_stat_user_indexes",
-            rec.catalog.key().unwrap(),
-            culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
-        ))
-    };
 
     // Row 0: default opclass index on `email`
     // Row 1: `text_pattern_ops` index on `email` — MUST NOT be flagged as duplicate of Row 0!
@@ -1181,13 +1162,20 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     // Row 3: unrelated sibling index on `tenant` — MUST NOT be cited in `dup.inputs`!
     // Row 4: expression index (`attnum == 0`) — MUST NOT poison `SnapshotDataset::Indexes`!
     let idx_cap = capture(
-        pg_snap(SnapshotDataset::Indexes, "pg_stat_user_indexes", 5),
+        postgres::snapshot(SnapshotDataset::Indexes, "pg_stat_user_indexes", 5),
         vec![
-            pg_idx("50001", "users_email_idx", "1", "3126", Some(""), None),
-            pg_idx("50002", "users_email_pattern_idx", "1", "10064", Some("text_pattern_ops"), None),
-            pg_idx("50003", "users_email_idx_dup", "1", "3126", Some(""), None),
-            pg_idx("50004", "users_tenant_idx", "2", "3126", Some(""), None),
-            pg_idx("50005", "users_lower_email_idx", "0", "3126", Some(""), Some("d41d8cd98f00b204e9800998ecf8427e")),
+            postgres::index("50001", "users_email_idx", "1", "3126", Some(""), None),
+            postgres::index("50002", "users_email_pattern_idx", "1", "10064", Some("text_pattern_ops"), None),
+            postgres::index("50003", "users_email_idx_dup", "1", "3126", Some(""), None),
+            postgres::index("50004", "users_tenant_idx", "2", "3126", Some(""), None),
+            postgres::index(
+                "50005",
+                "users_lower_email_idx",
+                "0",
+                "3126",
+                Some(""),
+                Some("d41d8cd98f00b204e9800998ecf8427e"),
+            ),
         ],
         312,
         "2020-01-01T10:01:00Z",
@@ -1196,7 +1184,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     .await;
 
     let fk_cap = capture(
-        pg_snap(SnapshotDataset::ForeignKeys, "pg_constraint", 0),
+        postgres::snapshot(SnapshotDataset::ForeignKeys, "pg_constraint", 0),
         vec![],
         313,
         "2020-01-01T10:00:00Z",
@@ -1285,6 +1273,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
                 ]),
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 ratios: vec![],
@@ -1335,6 +1324,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
             properties: props,
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(
@@ -1375,6 +1365,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
         ]),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let fk_cap = capture(
         my_snap(SnapshotDataset::ForeignKeys, "information_schema.key_column_usage", 1),
@@ -1412,6 +1403,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
                 properties: props,
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 ratios: vec![],
@@ -1521,6 +1513,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
             ]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         },
         counters: NativeCounterSet {
             ratios: vec![],
@@ -1571,6 +1564,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
             ]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new("pg_attribute".into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
@@ -1613,6 +1607,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
                 properties: props,
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 ratios: vec![],
@@ -1657,6 +1652,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
         ]),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let fk_cap = capture(
         yb_snap(SnapshotDataset::ForeignKeys, "pg_constraint", 1),
@@ -1683,6 +1679,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
         ]),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let ck_cap = capture(
         yb_snap(SnapshotDataset::CheckConstraints, "pg_constraint", 1),
@@ -1729,7 +1726,18 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
         culprit_model::check_evidence::CheckStatus::Unavailable,
         "without yb_table_properties sharding metadata, index checks must report Unavailable rather than Assessed"
     );
-    assert!(retained.report.findings.iter().any(|f| f.check == "untrusted-constraint"));
+    // The capture of the indexes only has the constraints beside it. The one that read them reports them.
+    let untrusted = |found: &[culprit_core::Finding]| found.iter().any(|f| f.check == "untrusted-constraint");
+    assert!(!untrusted(&retained.report.findings));
+    let constraints = crate::collected_evidence::analyze_catalog_originals_in(
+        &ck_orig,
+        &[&ck_orig, &tbl_orig, &idx_orig, &col_orig, &fk_orig],
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        crate::fixture_admission::fixture_engine(ck_orig.source().target.engine()),
+    )
+    .unwrap();
+    assert!(untrusted(&constraints.report.findings));
 }
 
 async fn postgres_setting(

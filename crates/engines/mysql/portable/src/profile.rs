@@ -68,15 +68,23 @@ pub const MARIADB_PRODUCT: ProductDescriptor = ProductDescriptor {
 
 pub static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
 
-const MYSQL_LOCK_WAIT_STATES: &[&str] = &[
+/// What the process list calls a statement that waits for a lock. A wait for a row has no such name there. A session that
+/// waits for a lock which the application itself made up ("User lock") isn't in here.
+pub const LOCK_WAIT_STATES: &[&str] = &[
+    "Waiting for backup lock",
+    "Waiting for check constraint metadata lock",
     "Waiting for commit lock",
-    "Waiting for table level lock",
     "Waiting for event metadata lock",
+    "Waiting for foreign key metadata lock",
     "Waiting for global read lock",
+    "Waiting for resource groups metadata lock",
     "Waiting for schema metadata lock",
     "Waiting for stored function metadata lock",
+    "Waiting for stored package body metadata lock",
     "Waiting for stored procedure metadata lock",
+    "Waiting for table level lock",
     "Waiting for table metadata lock",
+    "Waiting for tablespace metadata lock",
     "Waiting for trigger metadata lock",
 ];
 
@@ -131,7 +139,7 @@ fn is_public_mysql_progress_phase(phase: &str) -> bool {
 }
 
 fn is_public_mysql_progress_wait(wait: &str) -> bool {
-    MYSQL_LOCK_WAIT_STATES.iter().any(|known| wait.eq_ignore_ascii_case(known))
+    LOCK_WAIT_STATES.iter().any(|known| wait.eq_ignore_ascii_case(known))
         || MYSQL_PUBLIC_WAITS.iter().any(|known| wait.eq_ignore_ascii_case(known))
 }
 
@@ -141,17 +149,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         saved_product: Some(|recorded| recorded.contains(MARIADB_PRODUCT.label).then_some(MARIADB_PRODUCT.label)),
         external_history_hint: None,
         url_schemes: &["mysql:", "mariadb:", "jdbc:mysql:", "jdbc:mariadb:"],
-        semicolon_jdbc_schemes: &[],
-        jtds_jdbc_schemes: &[],
-        supports_libpq_properties: false,
-        supports_ado_server_properties: false,
-        ado_host_keyword_selects_engine: false,
+        address_formats: &[],
         compatible_wire_engines: &[],
         inferred_host_suffixes: &[],
         inferred_host_tokens: &["mysql"],
-        passwordless_cloud_host_promotes_to_entra: false,
-        ads_default_provider: false,
-        ads_providers: &["MYSQL"],
+        cloud_sign_in: None,
+        ads_matches_provider: |provider| provider.is_some_and(|name| name.eq_ignore_ascii_case("MYSQL")),
         dbeaver_matches_driver: |driver| driver.contains("mysql") || driver.contains("mariadb"),
         datagrip_matches_driver: |driver| driver.contains("mysql") || driver.contains("mariadb"),
         parse_server_endpoint: None,
@@ -321,6 +324,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
                 entra: culprit_model::profile::FlexibleEntraSource::Administrators,
                 hidden_databases: &[],
                 skip_default: false,
+                io_metric: culprit_model::profile::FlexibleIoMetric::ConsumptionUsed,
             }),
         }),
         rds: Ok(&[
@@ -360,16 +364,15 @@ static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),
     native_plan_save_hint: key!("ui.plans.share.save_native_hint"),
-    at_prefixed_compiled_parameters: false,
+    captured_parameters: None,
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: false,
     plan_omits_filter_predicates: false,
     supports_plan_trigger_timings: false,
-    deadlock_key_lookup_uses_rcsi: false,
+    deadlock_key_lookup_avoided_by_row_versions: false,
     deadlock_write_lock_hint_sql: "SELECT … FROM … WHERE … FOR UPDATE;",
     has_uncosted_plan_sort_and_temp_steps: true,
-    supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
     preserve_subplan_references: false,
     redact_parameter_type: None,
@@ -485,7 +488,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         planning: PlanningStep::Planning,
         planning_label: key!("core.engines.planning.planning"),
         planning_setting: None,
-        compilation_history: false,
+        statement_history: None,
         reads: PLAN_POLICY.read_unit,
         reads_label: PLAN_POLICY.read_per_run_key,
         write_rows: None,
@@ -549,11 +552,15 @@ static REPORTING: ReportingProfile = ReportingProfile {
         key: catalog_key!("core.blocking.advice.prevent.mysql"),
         args: &[],
     },
-    reader_lock_rcsi_advice: None,
+    reader_lock_advice: None,
     session_activity: classify_mysql_session,
     blocking_lock_kind: classify_mysql_lock,
     is_lock_wait_type: culprit_model::profile::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::no_wait_match,
+    // InnoDB gives the start of a transaction in whole seconds.
+    start_times_round_to_ms: 1_000,
+    // GET_LOCK takes this one.
+    lock_can_belong_to_session: |wait_type, _| wait_type == Some("User lock"),
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -977,9 +984,31 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
-    redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE"],
-    redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL"],
-    declares_parameters: None,
+    redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE", "CALL"],
+    redact_ddl_modifiers: &[
+        "OR REPLACE",
+        "TEMPORARY",
+        "UNIQUE",
+        "FULLTEXT",
+        "SPATIAL",
+        "ALGORITHM =",
+        "DEFINER =",
+        "SQL SECURITY DEFINER",
+        "SQL SECURITY INVOKER",
+    ],
+    redact_definition_kinds: &[
+        "PROCEDURE",
+        "FUNCTION",
+        "TRIGGER",
+        "DATABASE",
+        "SCHEMA",
+        "USER",
+        "ROLE",
+        "EVENT",
+        "SERVER",
+        "TABLESPACE",
+    ],
+    own_syntax: None,
     redact_explain_forms: &[
         &["FORMAT", "=", "JSON"],
         &["FORMAT", "=", "TREE"],
@@ -993,34 +1022,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     ],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[
-        &["CREATE", "USER"],
-        &["CREATE", "ROLE"],
-        &["CREATE", "DATABASE"],
-        &["CREATE", "SCHEMA"],
-        &["CREATE", "PROCEDURE"],
-        &["CREATE", "FUNCTION"],
-        &["CREATE", "TRIGGER"],
-        &["CREATE", "EVENT"],
-        &["CREATE", "SERVER"],
-        &["CREATE", "TABLESPACE"],
-        &["ALTER", "USER"],
-        &["ALTER", "DATABASE"],
         &["ALTER", "INSTANCE"],
-        &["ALTER", "EVENT"],
-        &["ALTER", "PROCEDURE"],
-        &["ALTER", "FUNCTION"],
-        &["ALTER", "SERVER"],
-        &["ALTER", "TABLESPACE"],
-        &["DROP", "USER"],
-        &["DROP", "ROLE"],
-        &["DROP", "DATABASE"],
-        &["DROP", "SCHEMA"],
-        &["DROP", "PROCEDURE"],
-        &["DROP", "FUNCTION"],
-        &["DROP", "TRIGGER"],
-        &["DROP", "EVENT"],
-        &["DROP", "SERVER"],
-        &["DROP", "TABLESPACE"],
         &["CREATE"],
         &["ALTER"],
         &["DROP"],
@@ -1129,6 +1131,8 @@ fn classify_non_create(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> 
         MaintenanceKind::TableRepair
     } else if word(tokens, 0, "ANALYZE") {
         MaintenanceKind::Statistics
+    } else if word(tokens, 0, "CHECK") && word(tokens, 1, "TABLE") {
+        MaintenanceKind::IntegrityCheck
     } else {
         return Ok(None);
     };
@@ -1250,6 +1254,24 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
 mod tests {
     use super::*;
 
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn a_check_is_named_by_both_of_its_words() {
+        for (sql, kind) in
+            [("CHECK TABLE orders EXTENDED", Some(MaintenanceKind::IntegrityCheck)), ("DROP TABLE orders", None)]
+        {
+            let named = culprit_model::sql::maintenance_statement_for_grammar(sql, &GRAMMAR).unwrap();
+            assert_eq!(named, kind, "{sql}");
+        }
+    }
+
+    #[test]
+    fn only_a_named_user_lock_can_belong_to_the_session() {
+        let can = |state| PROFILE.lock_can_belong_to_session(state, None);
+        assert!(can(Some("User lock")));
+        assert!(!can(Some("Waiting for table metadata lock")) && !can(None));
+    }
+
     #[test]
     fn saved_mariadb_version_recognition_is_independent_of_display_label() {
         let mut product = MARIADB_PRODUCT;
@@ -1331,6 +1353,62 @@ mod tests {
         let ca_modes: Vec<_> = tls.modes.iter().filter(|mode| mode.uses_ca).map(|mode| mode.value.as_str()).collect();
         assert_eq!(ca_modes, ["VERIFY_CA", "VERIFY_IDENTITY"]);
         assert!(tls.mode(&tls.default_mode).unwrap().verifies_identity);
+    }
+
+    #[test]
+    fn a_call_shows_its_procedure_and_hides_the_values_in_its_brackets() {
+        for (sql, shown) in [
+            ("CALL close_day", "CALL close_day"),
+            ("CALL close_day(day.id, /* Ada */ 'Ada')", "CALL close_day(day.id, /* … */ '?')"),
+            ("CALL /* Ada */ close_day(5, 'Ad", "CALL /* … */ close_day(?, …"),
+            ("CALL shop.close_day(@day, 5, 'Ada', NULL)", "CALL shop.close_day(@day, ?, '?', ?)"),
+            (r#"CALL `shop`.`Close Day`("Ada", ?); CALL b(-1)"#, r#"CALL `shop`.`Close Day`("?", ?); CALL b(-?)"#),
+        ] {
+            assert_eq!(culprit_model::sql::redact_sql_with_grammar(sql, &GRAMMAR), shown);
+        }
+    }
+
+    #[test]
+    fn a_definition_shows_its_name_and_hides_its_account_and_its_body() {
+        for (sql, shown) in [
+            ("CREATE PROCEDURE shop.close_day(IN p_day date) SELECT 'secret', 7", "CREATE PROCEDURE shop.close_day …"),
+            (
+                "CREATE DEFINER=`ada`@`%` PROCEDURE `shop`.`Close Day`() SELECT 'secret'",
+                "CREATE DEFINER=… PROCEDURE `shop`.`Close Day` …",
+            ),
+            (
+                "CREATE OR REPLACE DEFINER = 'ada'@'prod-host' FUNCTION total() RETURNS int RETURN 7",
+                "CREATE OR REPLACE DEFINER = … FUNCTION total …",
+            ),
+            (
+                "CREATE TRIGGER audit BEFORE UPDATE ON shop.orders FOR EACH ROW SET NEW.note = 'secret'",
+                "CREATE TRIGGER audit BEFORE UPDATE ON shop.orders …",
+            ),
+            (
+                "CREATE ALGORITHM=UNDEFINED DEFINER=ada@localhost SQL SECURITY DEFINER VIEW open_orders AS SELECT 7",
+                "CREATE ALGORITHM=… DEFINER=… SQL SECURITY DEFINER VIEW open_orders AS SELECT ?",
+            ),
+            (
+                "CREATE DEFINER=ada@localhost EVENT shop.nightly ON SCHEDULE EVERY 1 DAY DO TRUNCATE TABLE shop.logs",
+                "CREATE DEFINER=… EVENT shop.nightly …",
+            ),
+            ("CREATE PROCEDURE shop.close_day /* secret */ () SELECT 'secr", "CREATE PROCEDURE shop.close_day …"),
+            ("ALTER PROCEDURE close_day COMMENT 'secret'", "ALTER PROCEDURE close_day …"),
+            ("DROP PROCEDURE IF EXISTS shop.close_day", "DROP PROCEDURE IF EXISTS shop.close_day"),
+            ("CREATE DATABASE shop", "CREATE DATABASE shop"),
+            ("CREATE SCHEMA IF NOT EXISTS `Shop` COMMENT 'secret'", "CREATE SCHEMA IF NOT EXISTS `Shop` …"),
+            ("CREATE USER ada IDENTIFIED BY 'secret'", "CREATE USER ada …"),
+            ("CREATE USER 'ada'@'%' IDENTIFIED BY 'secret'", "CREATE USER …"),
+            ("CREATE ROLE reader", "CREATE ROLE reader"),
+            ("ALTER SERVER s OPTIONS (USER 'ada', PASSWORD 'secret')", "ALTER SERVER s …"),
+            ("ALTER TABLESPACE ts ENCRYPTION = 'Y'", "ALTER TABLESPACE ts …"),
+            ("ALTER INSTANCE ROTATE INNODB MASTER KEY", "ALTER INSTANCE …"),
+            ("DROP DATABASE shop", "DROP DATABASE shop"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_with_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_with_grammar(&redacted, &GRAMMAR), shown);
+        }
     }
 
     #[test]

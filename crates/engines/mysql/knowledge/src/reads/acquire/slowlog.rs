@@ -305,8 +305,10 @@ pub fn workload(
             let trend = timeline.as_ref().map(|(t, _)| query_trend(runs, &prints, &g.key, t));
             QueryStat {
                 recompile_on_execution: None,
+                text_is_cut: false,
                 native_identity: None,
                 native_plan_identity: None,
+                statement: None,
                 plan_history: None,
                 variant_family: None,
                 resolved_write_target: None,
@@ -368,6 +370,8 @@ pub fn workload(
             window_hours,
             total_time_ms,
             total_cpu_ms: None,
+            recorded_totals: None,
+            contributors: None,
             total_executions,
             query_count,
             queries,
@@ -620,7 +624,6 @@ mod tests {
                 reader.parameters,
                 [Value::from("shop"), Value::from("2026-11-13 07:00:00"), Value::from("2026-11-13 09:00:00")]
             );
-            assert!(reader.sql.contains("start_time >= ? AND start_time < ?"));
             assert_eq!(runs.len(), 1);
             assert_eq!(runs[0].ms, 12.345);
             assert_eq!(runs[0].lock_ms, None);

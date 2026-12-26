@@ -27,12 +27,13 @@ fn original_activity() -> Frame {
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(focus.source.clone(), 1),
         }),
     };
     let mut original = focus.original.clone();
-    original.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+    original.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     original.state = "running".into();
     original.idle = false;
     Frame { source, records: vec![TelemetryRecord::Activity(Box::new(original))] }

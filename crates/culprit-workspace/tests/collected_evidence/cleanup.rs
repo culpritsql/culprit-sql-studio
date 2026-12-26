@@ -4,6 +4,7 @@ use crate::capture_fixtures::cleanup::assert_cleanup_capture;
 use crate::capture_fixtures::cleanup::cleanup_evidence;
 use crate::capture_fixtures::cleanup::cleanup_evidence_cases;
 use culprit_core::{collected_resource_analysis::CollectedResourceAnalysis, source_id};
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::Counter;
 use culprit_model::{
     cleanup_report::{CleanupMechanism, CleanupReport},
@@ -50,12 +51,20 @@ async fn a_read_only_snapshot_is_only_a_retention_candidate_with_zero_unknown_or
         assert!(entry.explanation.contains(&culprit_model::t!("view.cleanup.transaction.context.snapshot_zero_log")));
         assert!(entry.investigation.contains(&culprit_model::t!("view.cleanup.transaction.investigate_snapshot")));
         let source = analysis.context.source.observation.snapshot().unwrap();
-        let coverage = source.sources.iter().find(|source| source.source == source_id::VERSION_STORE).unwrap();
+        let coverage = source
+            .sources
+            .iter()
+            .find(|source| source.source == culprit_mssql::read_sources::resources::VERSION_STORE.id)
+            .unwrap();
         let observed = analysis.context.records.iter().find_map(|row| match &row.row.record {
-            TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE => match &row.body {
-                culprit_core::ObservationBody::CounterSample(counter) => Some(counter.value.clone()),
-                _ => None,
-            },
+            TelemetryRecord::Operational(row)
+                if row.source == culprit_mssql::read_sources::resources::VERSION_STORE.id =>
+            {
+                match &row.body {
+                    culprit_core::ObservationBody::CounterSample(counter) => Some(counter.value.clone()),
+                    _ => None,
+                }
+            }
             _ => None,
         });
         match case {
@@ -94,9 +103,15 @@ async fn local_cleanup_distinguishes_logged_generator_from_zero_log_snapshot_and
         assert!(entry.explanation.contains(&message));
         assert_eq!(analysis.context.source.target.database().unwrap().incarnation, None);
         assert!(analysis.context.source.partition.is_qualified());
-        assert!(!analysis.report.entries.iter().any(|entry| entry.reference.source == source_id::VERSION_STORE));
+        assert!(
+            !analysis
+                .report
+                .entries
+                .iter()
+                .any(|entry| entry.reference.source == culprit_mssql::read_sources::resources::VERSION_STORE.id)
+        );
         assert!(analysis.context.records.iter().any(|row| matches!(&row.row.record,
-            TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE
+            TelemetryRecord::Operational(row) if row.source == culprit_mssql::read_sources::resources::VERSION_STORE.id
                 && matches!(&row.body, culprit_core::ObservationBody::CounterSample(counter)
                     if counter.value == MeasurementValue::count(64)))));
     }
@@ -236,12 +251,9 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
             source.snapshot_read_context().unwrap().has_qualified_local_owner(),
             "qualified local ownership is vendor-neutral"
         );
-        let capture = Fixture::read_for_foreign_owner_refusal(
-            source,
-            records.clone(),
-            culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples,
-        )
-        .await;
+        // The rows stand in a dataset that every engine has. So the capture's engine refuses SQL Server's rows itself.
+        let refusal = OriginalRefusal::ForeignUnscopedSample;
+        let capture = Fixture::read_after_refusal(source, records.clone(), family, refusal).await;
         assert_eq!(
             collected_resources::cleanup(&capture).unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
@@ -276,7 +288,7 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
             .iter_mut()
             .find(|row| {
                 matches!(row,
-            TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE)
+            TelemetryRecord::Operational(row) if row.source == culprit_mssql::read_sources::resources::VERSION_STORE.id)
             })
             .unwrap()
         else {
@@ -291,8 +303,12 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
                 else {
                     unreachable!()
                 };
-                snapshot.sources.iter_mut().find(|source| source.source == source_id::VERSION_STORE).unwrap().source =
-                    row.source.to_string();
+                snapshot
+                    .sources
+                    .iter_mut()
+                    .find(|source| source.source == culprit_mssql::read_sources::resources::VERSION_STORE.id)
+                    .unwrap()
+                    .source = row.source.to_string();
             }
             "scope" => {
                 counter.scope = culprit_model::MeasurementScope::Server;
@@ -373,7 +389,7 @@ async fn pvs_precision_opaque_clocks_and_native_skip_reasons_never_turn_into_an_
         .report
         .entries
         .iter()
-        .find(|entry| entry.reference.source == source_id::PERSISTENT_VERSION_STORE)
+        .find(|entry| entry.reference.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
         .unwrap();
     assert!(pvs.mechanisms.contains(&CleanupMechanism::PersistentVersionStore));
     assert!(pvs.mechanisms.contains(&CleanupMechanism::OldestActiveTransaction));
@@ -401,7 +417,7 @@ async fn native_null_missing_columns_and_zero_keep_different_meanings_and_failur
             .report
             .entries
             .iter()
-            .find(|entry| entry.reference.source == source_id::PERSISTENT_VERSION_STORE)
+            .find(|entry| entry.reference.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
             .unwrap();
         assert!(!pvs.mechanisms.iter().any(|mechanism| matches!(
             mechanism,
@@ -431,9 +447,14 @@ async fn native_null_missing_columns_and_zero_keep_different_meanings_and_failur
         );
     }
     let empty = analyze_case(CleanupCase::EmptyHorizon).await;
-    assert!(empty.report.sources.iter().any(
-        |source| source.source == source_id::PERSISTENT_VERSION_STORE && source.state == SourceState::NotApplicable
-    ));
+    assert!(
+        empty
+            .report
+            .sources
+            .iter()
+            .any(|source| source.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id
+                && source.state == SourceState::NotApplicable)
+    );
     let partial = analyze_case(CleanupCase::UnattributedParticipant).await;
     assert!(
         partial
@@ -526,7 +547,7 @@ async fn operational_cleanup_cannot_exchange_the_horizon_and_version_store_sourc
     let [TelemetryRecord::Operational(store), TelemetryRecord::Operational(horizon)] = records.as_mut_slice() else {
         panic!("the two cleanup points are required")
     };
-    assert_eq!(store.source, source_id::PERSISTENT_VERSION_STORE);
+    assert_eq!(store.source, culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id);
     assert_eq!(horizon.source, source_id::OPEN_TRANSACTIONS);
     std::mem::swap(&mut store.source, &mut horizon.source);
 
@@ -546,8 +567,12 @@ async fn operational_cleanup_cannot_hide_a_native_point_in_an_unrelated_source()
     let (mut source, mut records) = cleanup_evidence(CleanupCase::PersistentVersions);
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     let TelemetryRecord::Operational(store) = &mut records[0] else { panic!() };
-    assert_eq!(store.source, source_id::PERSISTENT_VERSION_STORE);
-    let declared = snapshot.sources.iter_mut().find(|row| row.source == source_id::PERSISTENT_VERSION_STORE).unwrap();
+    assert_eq!(store.source, culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id);
+    let declared = snapshot
+        .sources
+        .iter_mut()
+        .find(|row| row.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
+        .unwrap();
     store.source = "unrelated-operational".into();
     declared.source = store.source.to_string();
     let fixture = Fixture::new(source, records).await;

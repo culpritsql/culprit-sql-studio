@@ -1,9 +1,9 @@
 use super::{EvidenceDefinitionLink, EvidenceDomain};
 use crate::delivery::range::RangeDomain;
-use culprit_model::CaptureIdentity;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, OriginalDigest};
 use culprit_protocol::TelemetryStream;
 pub use culprit_protocol::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapReason};
 use culprit_protocol::{DiagnosticEvidenceRef, ReferenceCoverage};
@@ -149,7 +149,7 @@ impl EvidenceReadBudget {
 pub struct VerifiedEvidenceRecord<Row: RetainedRecord> {
     pub(super) batch_id: String,
     pub(super) row_ordinal: u32,
-    pub(super) native_payload_sha256: String,
+    pub(super) native_payload_sha256: OriginalDigest,
     pub(super) row: ExportedRecord<Row>,
 }
 impl<Row: RetainedRecord> VerifiedEvidenceRecord<Row> {
@@ -182,8 +182,8 @@ impl<Row: RetainedRecord> VerifiedEvidenceRecord<Row> {
 #[derive(Clone, Debug)]
 pub struct EvidenceCaptureMetadata<D: EvidenceDomain> {
     pub(super) range_id: String,
-    pub(super) recovery_manifest_sha256: String,
-    pub(super) capture_manifest_sha256: String,
+    pub(super) recovery_manifest_sha256: OriginalDigest,
+    pub(super) capture_manifest_sha256: OriginalDigest,
     pub(super) source: <D as RangeDomain>::Source,
     pub(super) capture: CaptureIdentity,
     pub(super) collected_from: String,
@@ -240,8 +240,8 @@ impl<D: EvidenceDomain> EvidenceCaptureMetadata<D> {
 #[serde(bound = "")]
 pub struct EvidenceCapture<D: EvidenceDomain> {
     pub(super) range_id: String,
-    pub(super) recovery_manifest_sha256: String,
-    pub(super) capture_manifest_sha256: String,
+    pub(super) recovery_manifest_sha256: OriginalDigest,
+    pub(super) capture_manifest_sha256: OriginalDigest,
     pub(super) source: <D as RangeDomain>::Source,
     pub(super) capture: CaptureIdentity,
     pub(super) reference_coverage: ReferenceCoverage,
@@ -339,15 +339,19 @@ impl<D: EvidenceDomain> SelectedEvidenceRecords<D> {
         self.gaps.is_empty()
     }
     pub fn contains_reference(&self, reference: &DiagnosticEvidenceRef) -> Result<bool> {
+        Ok(self.original(reference)?.is_some())
+    }
+    /// The requested row's own reference, with both digests, whether the reader sent them or not.
+    pub fn original(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&DiagnosticEvidenceRef>> {
         match self.requested.get(&(reference.batch_id.clone(), reference.row_ordinal)) {
-            Some(known) if known != reference => Err(locate_error!(DeliveryProblem::Integrity.error())),
-            known => Ok(known.is_some()),
+            Some(known) if !reference.means(known) => Err(locate_error!(DeliveryProblem::Integrity.error())),
+            known => Ok(known),
         }
     }
     pub fn selected(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&VerifiedEvidenceRecord<D::Row>>> {
-        if !self.contains_reference(reference)? {
+        let Some(reference) = self.original(reference)? else {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
-        }
+        };
         let ordinal =
             reference.row_ordinal.checked_add(1).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let index = self.records.binary_search_by(|row| {

@@ -2,5 +2,6 @@
 import type { CachedStatementContext } from "./CachedStatementContext";
 import type { MssqlModuleParameters } from "./MssqlModuleParameters";
 import type { MssqlRelationalInputProof } from "./MssqlRelationalInputProof";
+import type { OriginalDigest } from "./OriginalDigest";
 
-export type MssqlExecutionRelationalInputs = { context: CachedStatementContext, module_parameters: MssqlModuleParameters | null, statement_utf16_bytes: string, statement_native_sha256: string, plan_utf16_bytes: string, plan_native_sha256: string, proof: MssqlRelationalInputProof | null, };
+export type MssqlExecutionRelationalInputs = { context: CachedStatementContext, module_parameters: MssqlModuleParameters | null, statement_utf16_bytes: string, statement_native_sha256: OriginalDigest, plan_utf16_bytes: string, plan_native_sha256: OriginalDigest, proof: MssqlRelationalInputProof | null, };

@@ -6,7 +6,7 @@ use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::ErrorCode;
-use culprit_protocol::{CollectionStop, SourceShutdown};
+use culprit_protocol::{CollectionStop, QueryIdGeneration, SourceShutdown};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -205,5 +205,30 @@ async fn a_catalog_is_read_only_on_the_server_and_the_connection_that_were_check
     ] {
         let read = DatabaseAcquisition::read_catalog(&mut reader, "fixture.invalid", 1433, edition).await;
         assert_eq!(read.err().map(|error| CollectionStop::from_error(&error)), stop);
+    }
+}
+
+/// Measured on SQL Server 2022: a restart, a rename, a detach and attach keep both. A restore over the database changes
+/// the fork. A copy and a new database change both.
+#[tokio::test]
+async fn a_restore_begins_other_query_ids_and_a_restart_doesnt() {
+    async fn of(edition: i64, start: i64, changes: &[(&str, Val)]) -> QueryIdGeneration {
+        let mut rows = initial(edition, replace(&authority(edition), changes));
+        if edition != 5 {
+            rows[1] = Ok(vec![crate::instance::fixture::epoch(start)]);
+        }
+        let mut reader = FakeRead::new(rows);
+        let acquisition = DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+        acquisition.query_id_generation().unwrap()
+    }
+    assert_eq!(of(5, 100, &[]).await, QueryIdGeneration::InTarget);
+    let other = || Val::Text("other".into());
+    for edition in [2, 3, 4, 8] {
+        let before = of(edition, 100, &[]).await;
+        assert!(matches!(before, QueryIdGeneration::Known { .. }));
+        assert_eq!(before, of(edition, 101, &[]).await, "a restart of the server");
+        let restored = of(edition, 100, &[("recovery_fork_guid", other())]).await;
+        let copied = of(edition, 100, &[("recovery_fork_guid", other()), ("database_guid", other())]).await;
+        assert!(before != restored && before != copied && restored != copied);
     }
 }

@@ -43,6 +43,8 @@ impl Fixture {
             source: "original-runtime-source".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+                recording: culprit_protocol::IntervalRecording::Throughout,
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 acquisition_owner: None,
                 interval: TelemetryInterval {
                     native_id: "1".into(),
@@ -112,6 +114,7 @@ impl Fixture {
                 minimum_pages: Some("0".into()),
                 ..Default::default()
             })),
+            is_forced: None,
             first_execution_at: Some("2020-01-01T06:01:00Z".into()),
             last_execution_at: Some("2020-01-01T06:59:00Z".into()),
         };
@@ -544,6 +547,7 @@ fn both_consumers_reject_duplicate_receipts_changed_payloads_and_valid_sha_unred
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: *redaction_version,
         recompile_on_execution: None,
+        cut_by_source: false,
     };
     assert!(changed.is_valid());
     let replacement = [ReferencedQueryDefinition { reference: rows[0].reference.clone(), definition: &changed }];

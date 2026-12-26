@@ -2,7 +2,7 @@ use culprit_model::{catalog::TableStorage, coverage::sources};
 use culprit_mysql_knowledge::galera::ClusterHealth;
 
 use super::{draft, fixture, sequence};
-use crate::{SnapshotDraft, source_id};
+use crate::SnapshotDraft;
 
 /// One node of a Galera cluster, with a table whose last partition ends in two days.
 pub(super) fn galera_node(in_cluster: bool, flow_control_paused: f64) -> SnapshotDraft {
@@ -12,7 +12,8 @@ pub(super) fn galera_node(in_cluster: bool, flow_control_paused: f64) -> Snapsho
             ..Default::default()
         });
     });
-    let read = [source_id::CLUSTER_HEALTH, sources::PARTITIONS, sources::SEQUENCE_CAPACITY];
+    let read =
+        [culprit_mysql_knowledge::reads::sources::CLUSTER_HEALTH.name, sources::PARTITIONS, sources::SEQUENCE_CAPACITY];
     let mut scan = draft(fixture, &read);
     // MySQL has no such source.
     scan.sources.retain(|outcome| outcome.source != sources::TABLE_STORAGE);
@@ -22,6 +23,7 @@ pub(super) fn galera_node(in_cluster: bool, flow_control_paused: f64) -> Snapsho
         primary_component: Some(true),
         local_state: Some("Synced".into()),
         flow_control_paused: Some(flow_control_paused),
+        ..Default::default()
     };
     crate::facts::mysql::set_cluster_health(&mut scan, Some(health)).unwrap();
     scan.set_sequences(vec![sequence("events", 1_000)]);

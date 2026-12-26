@@ -92,19 +92,21 @@ pub(super) async fn activity(
 pub(super) async fn activity_in_partition(
     outbox: &mut Outbox,
     at: &str,
-    observation: Option<ActivityObservation>,
+    seen: impl IntoIterator<Item = ActivityObservation>,
     partition: SourcePartition,
 ) -> CollectionManifest {
-    capture_activity(outbox, at, observation, partition, None).await
+    capture_activity(outbox, at, seen, partition, None).await
 }
 
 pub(super) async fn capture_activity(
     outbox: &mut Outbox,
     at: &str,
-    observation: Option<ActivityObservation>,
+    seen: impl IntoIterator<Item = ActivityObservation>,
     partition: SourcePartition,
     binding: Option<crate::collector::outbox::CaptureRoute<'_>>,
 ) -> CollectionManifest {
+    let rows: Vec<_> = seen.into_iter().map(TelemetryRecord::from).collect();
+    let native_rows = u32::try_from(rows.len()).unwrap();
     let epoch = match &partition {
         SourcePartition::Target => Some("native-activity-epoch".into()),
         SourcePartition::InstanceLocal { epoch, .. } => epoch.clone(),
@@ -129,9 +131,10 @@ pub(super) async fn capture_activity(
         observed_until: at.into(),
         at: at.into(),
         scope: culprit_model::MeasurementScope::Database,
-        native_rows: u32::from(observation.is_some()),
-        observations: u32::from(observation.is_some()),
-        coverage: StateSourceCoverage::collected("live_requests".into(), u32::from(observation.is_some())),
+        native_rows,
+        counted: Default::default(),
+        observations: native_rows,
+        coverage: StateSourceCoverage::collected("live_requests".into(), native_rows),
     });
     let mut files = crate::collector::record_verification::create_bound(
         crate::collector::capture::test_capture_admission(),
@@ -144,9 +147,9 @@ pub(super) async fn capture_activity(
     .unwrap();
     lease.source_started().await.unwrap();
     files.describe(source).unwrap();
-    if let Some(observation) = observation {
+    if !rows.is_empty() {
         files.begin_page(0).unwrap();
-        assert!(files.write_page(0, &[TelemetryRecord::from(observation)]).unwrap().is_none());
+        assert!(files.write_page(0, &rows).unwrap().is_none());
     }
     files.seal(0).unwrap();
     files.confirm_source(SourceCompletion::Verified).unwrap();
@@ -236,7 +239,11 @@ async fn retire_a_released_baseline(lost: bool) {
     assert_eq!(left, [(&first.capture.observation_id, OutboxCaptureState::Quarantined)]);
     let told = delivery.take_quarantined();
     let told = told.iter().map(|(id, rule)| (id, rule.as_ref().unwrap().as_str())).collect::<Vec<_>>();
-    assert_eq!(told, [(&first.capture.observation_id, ONLY_COPY)], "once, although it stays");
+    assert_eq!(
+        told,
+        [(&first.capture.observation_id, culprit_collector::quarantine::ONLY_COPY)],
+        "once, although it stays"
+    );
 }
 
 #[tokio::test]

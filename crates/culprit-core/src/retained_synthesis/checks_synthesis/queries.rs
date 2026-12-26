@@ -1,39 +1,77 @@
-use super::{DerivedIncidentQuery, DerivedQueryIdentity, FindingContext, Result, TelemetryRecord, invalid};
-use crate::evidence::{NativeProjection, NativeRange};
-use crate::telemetry::SourceObservation;
-use culprit_evidence::original_projection::{
-    analysis::AnalysisBudget, finding::FindingEvidence, window::history::index::HistoryInput,
+use super::{
+    DiagnosticEpisode, FindingContext, IncidentReferences, ReportPartsBuilder, Result, RetainedAccess, TelemetryRecord,
+    explanations::Explanation, invalid,
 };
-use culprit_model::locate_error;
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_protocol::derived_diagnosis::DerivedFindingScope;
+use crate::evidence::{NativeProjection, NativeRange};
+use crate::retained_synthesis::{LaterHistory, collected_evidence::ranking};
+use crate::telemetry::SourceObservation;
+use crate::{RetainedStatements, Workload, engines::RankStatements};
+use culprit_checks::{case, work_share};
+use culprit_evidence::original_projection::{
+    analysis::AnalysisBudget,
+    finding::FindingEvidence,
+    statements::CounterRoster,
+    window::{PreparedPopulation, history::index::HistoryInput},
+};
+use culprit_model::{
+    Engine, NativeQueryIdentity,
+    derived_diagnosis::CollectedQueryPopulation,
+    finding::{FindingStatement, QueryRef},
+    locate_error,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::{family::RecordedInterval, heavy::HeavyStatement, share::RecognizedStatements},
+};
+use culprit_protocol::{
+    CountedHistory,
+    blocking::{SeenWait, SeenWaits},
+    derived_diagnosis::{
+        DerivedFindingScope,
+        participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity, DerivedWhen},
+        responsibility::Responsibility,
+    },
+};
+
+/// What an incident needs so that its hour can be read again.
+#[derive(Clone, Copy)]
+pub(super) struct HourSources<'a> {
+    pub rankings: &'a dyn ReportPartsBuilder,
+    pub polls: &'a [SeenWaits],
+}
 
 pub(super) fn findings(
     selection: &super::SelectedOriginals<'_, TelemetryRecord>,
     catalogs: &crate::retained_synthesis::collected_evidence::catalogs::CatalogContext,
+    polls: &[SeenWaits],
     context: &mut FindingContext<'_>,
 ) -> Result<()> {
     let original = selection.primary();
     let key = original.original().key()?;
+    context.seen = recognized(original, context.engine.owner(), polls)?;
     let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
     let analyses = crate::retained_synthesis::collected_evidence::analyze_history(
         &history,
         &key,
         context.pipeline,
         catalogs,
+        context.earlier,
         context.engine.roster(),
         |checked| {
+            context.hours.extend(checked.hour.cloned());
             context.project(
                 DerivedFindingScope::QueryHistory { population: checked.population.clone() },
                 checked.report,
                 checked.limitations,
                 catalogs.inputs(),
                 |finding| {
-                    let FindingEvidence { query, inputs } =
-                        history.finding(checked.population, checked.query_inputs, &finding.queries)?;
-                    let inputs =
-                        catalogs.provenance.complete_inputs(selection.all(), &finding.facts.catalog_refs, inputs)?;
-                    Ok(FindingEvidence { query, inputs })
+                    let statement = finding.facts.recorded_statement.as_deref().map(|recorded| &recorded.statement);
+                    let found =
+                        history.finding(checked.population, checked.query_inputs, &finding.queries, statement)?;
+                    let links = catalogs.provenance.complete_links(
+                        selection.all(),
+                        &finding.facts.catalog_refs,
+                        found.links,
+                    )?;
+                    Ok(FindingEvidence { links, ..found })
                 },
             )
         },
@@ -47,28 +85,140 @@ pub(super) fn findings(
     Ok(())
 }
 
-pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<Option<DerivedIncidentQuery>> {
+/// The statement whose counters an incident of an engine is about. The latest row that shows it counts.
+pub(super) fn of_incident(
+    originals: &IncidentReferences<'_>,
+    episode: &DiagnosticEpisode,
+) -> Result<Option<DerivedParticipant>> {
+    let affected = episode.signal.incident_statement();
+    if let Some((original, position)) = originals.resolve(&episode.latest)?
+        && episode.latest != episode.first
+        && episode.original_observation_matches(original.source(), &original.records()[position].row().record)
+        && let Some(newest) = from_record(original, position, affected)?
+    {
+        return Ok(Some(newest));
+    }
+    match originals.resolve(&episode.first)? {
+        Some((original, position)) => from_record(original, position, affected),
+        None => Ok(None),
+    }
+}
+
+/// Where an hour was read.
+pub(super) struct Recorded<'a> {
+    pub original: &'a NativeProjection<'a>,
+    /// The texts of its statements, if another capture has them.
+    pub definitions: Option<&'a NativeProjection<'a>>,
+    pub history: &'a CollectedQueryPopulation,
+}
+
+/// The incident of a statement that needed a large part of an hour. The hour is ranked again, as for its findings, so both
+/// say the same about the statement.
+pub(super) fn of_hour(
+    recorded: &Recorded<'_>,
+    opened: &HeavyStatement,
+    engine: RetainedAccess<'_>,
+    rule: Responsibility,
+    sources: Option<HourSources<'_>>,
+) -> Result<Explanation> {
+    let said = work_share::incident::explanation(opened);
+    let Some(HourSources { rankings, polls }) = sources else { return Ok(said) };
+    let rank = ranking(rankings, engine);
+    let found = match recorded.original.source().query_history() {
+        Some(_) => recorded.in_history(opened, engine, rank)?,
+        None => recorded.in_counters(opened, engine, &rank)?,
+    };
+    let Some((statement, FindingEvidence { text, measured: Some(measured), .. })) = found else { return Ok(said) };
+    let seen = recognized(recorded.original, engine.owner(), polls)?;
+    let looked_at = DerivedWhen::look(opened.hour.canonical());
+    case::of_recorded_work(said, statement, text, measured, &looked_at, rule, &seen)
+}
+
+impl Recorded<'_> {
+    fn in_history(
+        &self,
+        opened: &HeavyStatement,
+        engine: RetainedAccess<'_>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
+    ) -> Result<Option<(FindingStatement, FindingEvidence)>> {
+        let history = HistoryInput::<NativeRange>::require(self.original)?.index(None)?;
+        // Nobody looks at the plans here.
+        for population in history.prepare(engine.owner(), |_| Ok(None), rank)? {
+            let PreparedPopulation { population, query_inputs, workload, .. } = population?;
+            let Some(workload) = workload.filter(|_| population == *self.history) else { continue };
+            if let Some((statement, queries)) = ranked(&workload, opened) {
+                let of = Some(&statement.statement);
+                let evidence = history.finding(&population, &query_inputs, &queries, of)?;
+                return Ok(Some((statement, evidence)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn in_counters(
+        &self,
+        opened: &HeavyStatement,
+        engine: RetainedAccess<'_>,
+        rank: RankStatements<'_>,
+    ) -> Result<Option<(FindingStatement, FindingEvidence)>> {
+        let is_of_history = |counted: CountedHistory| counted.population == *self.history;
+        if !self.original.source().counted_history().is_some_and(is_of_history) {
+            return Err(locate_error!(invalid()));
+        }
+        let originals: Vec<_> = [Some(self.original), self.definitions].into_iter().flatten().collect();
+        let counters = CounterRoster::open::<NativeRange>(self.original)?;
+        let Some(report) = crate::native_spec(engine.owner()).statements().report() else { return Ok(None) };
+        // Without any text there is no report, because nobody knows which entries are one statement.
+        let projected = report.project_retained(&counters, &originals, rank)?;
+        let Some(RetainedStatements { workload: Some(workload), query_evidence, .. }) = projected else {
+            return Ok(None);
+        };
+        let Some((statement, queries)) = ranked(&workload, opened) else { return Ok(None) };
+        let evidence = query_evidence.finding(&queries, Some(&statement.statement))?;
+        Ok(Some((statement, evidence)))
+    }
+}
+
+/// The statement of an incident among those of an hour, with its queries.
+fn ranked(workload: &Workload, opened: &HeavyStatement) -> Option<(FindingStatement, Vec<QueryRef>)> {
+    let ranked = workload.contributors.iter().flat_map(|ranked| &ranked.statements);
+    let mut own = ranked.filter(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)));
+    let statement = own.next()?;
+    Some((*work_share::facts(workload, statement)?, work_share::queries_of(workload, &statement.id)))
+}
+
+/// The waits in which the history of this hour knows a statement.
+fn recognized(original: &NativeProjection<'_>, engine: Engine, polls: &[SeenWaits]) -> Result<Vec<SeenWait>> {
+    if polls.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(LaterHistory::of(engine, original)?.map(|history| history.recognize(polls)).unwrap_or_default())
+}
+
+/// `None` for a row that names no statement. A row of the activity names a request, which the first reading shows. A row
+/// can have the counters of several statements, and then `affected` says which one is meant.
+pub fn from_record(
+    original: &NativeProjection<'_>,
+    position: usize,
+    affected: Option<&NativeQueryIdentity>,
+) -> Result<Option<DerivedParticipant>> {
     let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     match &record.row().record {
-        TelemetryRecord::Activity(observation) => {
-            crate::retained_synthesis::activity::recorded(original)?.frame()?.incident_query(&observation.key)
-        }
-        TelemetryRecord::Operational(crate::Observation {
-            key,
-            body: crate::ObservationBody::StatementCounters(sample),
-            ..
-        }) if SourceObservation::accepts_statement_counter(original.source(), sample) && sample.key()? == *key => {
-            Ok(Some(DerivedIncidentQuery {
-                causal_role: None,
-                identity: Some(DerivedQueryIdentity::StatementCounters(sample.identity.clone())),
-                sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                caller: None,
-                evidence: vec![original.reference(position)?],
-            }))
-        }
-        TelemetryRecord::QueryRuntime(_) => {
-            let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
-            history.incident_query(position)
+        TelemetryRecord::Operational(observation) => {
+            let listed = SourceObservation::listed_statements(original.source(), observation);
+            let Some(points) = listed else { return Ok(None) };
+            let sample = match (points.as_slice(), affected) {
+                (points, Some(affected)) => points.iter().find(|point| point.sample().identity == *affected),
+                ([only], None) => Some(only),
+                (_, None) => None,
+            };
+            let Some(sample) = sample.map(|point| point.sample()) else { return Ok(None) };
+            let statement = DerivedStatement {
+                identity: Some(DerivedStatementIdentity::StatementCounters(sample.identity.clone())),
+                ..DerivedStatement::new(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
+            };
+            let when = DerivedWhen::look(sample.observed_at.canonical());
+            Ok(Some(DerivedParticipant::without_session(statement, when, None, original.reference(position)?)))
         }
         _ => Ok(None),
     }
@@ -76,64 +226,269 @@ pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<O
 
 #[cfg(test)]
 mod tests {
-    use super::{HistoryInput, NativeRange};
+    use super::{HistoryInput, HourSources, NativeRange, ReportPartsBuilder, TelemetryRecord};
     use crate::retained_synthesis::collected_evidence::analyze_in;
+    use crate::retained_synthesis::report_parts::ReportInput;
     use crate::test_support::captures::{self, ReadOnlyFixture};
+    use culprit_check_kit::recorded_statement::{
+        CallLevel, FoundQueries, RecordedName, RecordedPlan, RecordedStatements, SeenRunning, StatementHash,
+        StatementIdentity, TextKey,
+    };
     use culprit_evidence::analytical::evidence::EvidenceFamily;
-    use culprit_model::finding::QueryRef;
+    use culprit_model::{
+        NativePlanIdentity, derived_diagnosis::CollectedAnalysisLimit, finding::QueryRef,
+        runtime_measurement::RuntimeMetricKey, workload::family::RecordedQuery,
+    };
 
+    /// The example's own engine can't tell which queries are one statement. Here each text is one.
+    struct EachText;
+
+    impl RecordedStatements for EachText {
+        fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
+            Some(StatementIdentity {
+                hash: StatementHash::NotKept { schema: "public" },
+                text_key: TextKey::NotKept,
+                text: query.text,
+                told_apart_by: Default::default(),
+                object: None,
+                level: CallLevel::NotRecorded,
+            })
+        }
+
+        fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+            None
+        }
+
+        fn find(&self, _: &SeenRunning<'_>, _: &[RecordedName<'_>], _: bool) -> FoundQueries {
+            FoundQueries::Unknown
+        }
+
+        fn plan_of<'p>(&self, _: &SeenRunning<'_>, _: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
+            None
+        }
+    }
+
+    struct Ranks(crate::analysis::Pipeline);
+
+    impl ReportPartsBuilder for Ranks {
+        fn recorded_statements(&self, _: culprit_model::Engine) -> Option<&'static dyn RecordedStatements> {
+            Some(&EachText)
+        }
+        fn required_capabilities(
+            &self,
+            roster: &culprit_model::Roster,
+        ) -> std::collections::BTreeSet<culprit_model::Capability> {
+            self.0.required_capabilities(roster)
+        }
+        fn responsible(
+            &self,
+            check: &culprit_model::CheckId,
+        ) -> culprit_model::Result<culprit_protocol::derived_diagnosis::responsibility::Responsibility> {
+            self.0.responsible(check)
+        }
+        fn build(&self, input: ReportInput<'_>) -> culprit_model::Result<crate::Report> {
+            self.0.build(input)
+        }
+    }
+
+    /// The incident of a statement and the finding of the same hour can't say two different things.
     #[tokio::test]
-    async fn a_history_incident_links_its_measurement_and_only_the_definition_that_supplied_its_statement() {
-        use super::{DefinitionPayload, PayloadUnavailable, TelemetryRecord, from_record};
-        use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+    async fn the_incident_of_an_expensive_hour_names_its_statement_as_the_finding_does() {
+        use super::{HeavyStatement, Recorded, RetainedAccess, case, of_hour};
+        use culprit_model::{
+            UtcInstant,
+            derived_diagnosis::DerivedAttributionStatus,
+            workload::{
+                family::{StatementId, WorkExtent},
+                heavy::{HeavyMeasure, HeavyWork},
+            },
+        };
+        use culprit_protocol::query_definitions::StatementReferencesExt;
 
         let (source, rows) = captures::orders_history();
-        let fixture =
-            ReadOnlyFixture::capture_at(source, rows, 490, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
-        let capture = fixture
-            .read_selected(
-                &[EvidenceFamily::QueryRuntime, EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions],
-                EvidenceReadBudget::default(),
-            )
-            .await;
+        let families = [
+            EvidenceFamily::QueryDefinitions,
+            EvidenceFamily::PlanDefinitions,
+            EvidenceFamily::QueryRuntime,
+            EvidenceFamily::QueryWaits,
+        ];
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 480, "2020-01-01T12:00:00Z", &families).await;
         let original = capture.verified_original().unwrap();
-        let runtime = original
+        let roster = culprit_portable_roster::builtin_roster();
+        let pipeline = Ranks(crate::analysis::Pipeline::builtin());
+        let population = analyze_in(&capture, None, &pipeline.0, &roster).unwrap().analyses[0].population.clone();
+        let query = original
             .records()
             .iter()
-            .position(|row| matches!(row.row().record, TelemetryRecord::QueryRuntime(_)))
-            .unwrap();
-        let (definition, sql) = original
-            .records()
-            .iter()
-            .enumerate()
-            .find_map(|(position, row)| {
-                let TelemetryRecord::QueryDefinition(definition) = &row.row().record else { return None };
-                Some((position, &definition.sql))
+            .find_map(|row| match &row.row().record {
+                TelemetryRecord::QueryRuntime(runtime) => runtime.key.references.query_identity(),
+                _ => None,
             })
             .unwrap();
-        let query = from_record(&original, runtime).unwrap().unwrap();
-        assert!(query.sql.is_available());
-        assert_eq!(&query.sql, sql);
-        assert!(query.is_valid());
-        let measurement = original.reference(runtime).unwrap();
-        assert_eq!(query.evidence, vec![measurement.clone(), original.reference(definition).unwrap()]);
+        let work = HeavyWork {
+            measure: HeavyMeasure::Elapsed,
+            own: 900,
+            whole: 1_000,
+            extent: WorkExtent::Exact,
+            highest_before: 20,
+            hours_read: 24,
+            last: None,
+            is_unusual: true,
+        };
+        let opened = HeavyStatement {
+            statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
+            text_rules: culprit_checks::query_family::recorded::TEXT_RULES,
+            hour: UtcInstant::parse("2020-01-01T11:00:00Z").unwrap(),
+            so_far: None,
+            queries: vec![query],
+            work: vec![work],
+        };
+        let engine = RetainedAccess::resolve(&roster, original.source().target.engine()).unwrap();
 
-        let mut missing = query.clone();
-        missing.evidence.pop();
-        assert!(!missing.is_valid());
-        let mut crossed = query.clone();
-        crossed.evidence[1].manifest_sha256 = culprit_model::plan::digest(b"foreign manifest");
-        assert!(!crossed.is_valid());
-        let mut reversed = query.clone();
-        reversed.evidence.reverse();
-        assert!(!reversed.is_valid());
+        let recorded = Recorded { original: &original, definitions: None, history: &population };
+        let unranked = of_hour(&recorded, &opened, engine, case::who::HEAVY_STATEMENT, None).unwrap();
+        assert!(unranked.participants.is_empty() && !unranked.claims.is_empty());
+        let mut answer = case::CaseExplanation::default();
+        let sources = HourSources { rankings: &pipeline, polls: &[] };
+        answer.add(of_hour(&recorded, &opened, engine, case::who::HEAVY_STATEMENT, Some(sources)).unwrap()).unwrap();
+        let case::JudgedExplanation { explanation, verdict } = answer.judge(case::who::HEAVY_STATEMENT);
+        assert_eq!(verdict.status, DerivedAttributionStatus::StatementConfirmed, "{:#?}", explanation.participants);
+        assert!(!verdict.impact.shares.is_empty() && verdict.impact.score > 0.0, "{:?}", verdict.impact);
+        let [statement] = explanation.participants.entries[0].statements.as_slice() else { panic!("one statement") };
+        assert!(statement.statement().sql.is_available());
+    }
 
-        let partial = fixture.read_selected(&[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default()).await;
-        let original = partial.verified_original().unwrap();
-        let unlinked = from_record(&original, 0).unwrap().unwrap();
-        assert!(unlinked.is_valid());
-        assert_eq!(unlinked.evidence, vec![measurement]);
-        assert_eq!(unlinked.sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    /// One record can carry the counters of up to a hundred statements.
+    #[tokio::test]
+    async fn a_record_of_several_statements_names_the_affected_one_and_never_just_any() {
+        use super::{DerivedStatementIdentity, from_record};
+        use crate::{Observation, ObservationBody, telemetry::SourceObservation};
+        let (mut source, rows) = captures::statement_work();
+        let rows = rows.iter().map(|row| row.operational().unwrap()).collect::<Vec<_>>();
+        let samples = rows.iter().map(|row| match &row.body {
+            ObservationBody::StatementCounters(sample) => (**sample).clone(),
+            _ => panic!("one statement in each row"),
+        });
+        let mut samples = samples.collect::<Vec<_>>();
+        // The statements of one record were read at the same moment.
+        let read_at = samples[0].observed_at.clone();
+        samples.iter_mut().for_each(|sample| sample.observed_at = read_at.clone());
+        let [first, second] = [0, 1].map(|at| samples[at].identity.clone());
+        let block = culprit_protocol::StatementCounterBlock { samples, earlier: None };
+        let key = block.key().unwrap();
+        let body = ObservationBody::StatementCounterBlock(Box::new(block));
+        let record = Observation::sample(rows[0].source.as_str(), key, body);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("one read") };
+        (snapshot.records, snapshot.sources[0].records) = (1, 1);
+
+        let record = vec![TelemetryRecord::Operational(record)];
+        let families = [EvidenceFamily::OperationalSamples];
+        let capture = ReadOnlyFixture::capture_selected(source, record, 496, "2020-01-01T12:00:00Z", &families).await;
+        let original = capture.verified_original().unwrap();
+        let named = |affected: Option<&_>| {
+            let measured = from_record(&original, 0, affected).unwrap()?;
+            measured.statements[0].statement().identity.clone()
+        };
+        for affected in [&first, &second] {
+            assert_eq!(named(Some(affected)), Some(DerivedStatementIdentity::StatementCounters(affected.clone())));
+        }
+        let mut gone = first.clone();
+        gone.query_id.push_str("-gone");
+        assert_eq!([named(Some(&gone)), named(None)], [None, None]);
+    }
+
+    #[tokio::test]
+    async fn the_analysis_names_the_query_that_it_left_out_because_its_text_did_not_come_in_time() {
+        use super::{DefinitionPayload, PayloadUnavailable};
+        let (source, mut rows) = captures::orders_history();
+        let not_in_time = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime };
+        for row in &mut rows {
+            if let TelemetryRecord::QueryDefinition(definition) = row {
+                definition.sql = not_in_time.clone();
+            }
+        }
+        let families =
+            [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions, EvidenceFamily::QueryRuntime];
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 495, "2020-01-01T12:00:00Z", &families).await;
+        let original = capture.verified_original().unwrap();
+        let is_runtime = |row: &TelemetryRecord| matches!(row, TelemetryRecord::QueryRuntime(_));
+        let runtime = original.records().iter().position(|row| is_runtime(&row.row().record)).unwrap();
+
+        // No check reads a query without its text, and nothing may take that for a healthy one.
+        let roster = culprit_portable_roster::builtin_roster();
+        let analyses = analyze_in(&capture, None, &crate::analysis::Pipeline::builtin(), &roster).unwrap();
+        let [analysis] = analyses.analyses.as_slice() else { panic!("one population") };
+        assert!(analysis.query_inputs.is_empty());
+        let id = &original.records()[runtime].row().record_id;
+        assert!(
+            analysis.limitations.iter().any(|limit| {
+                &limit.record_id == id && limit.reason == CollectedAnalysisLimit::QueryTextUnavailable
+            })
+        );
+    }
+
+    /// One query with a plan for each average time in milliseconds. The first plan has a second row.
+    async fn history_of_plans(averages: impl Iterator<Item = f64>) -> crate::evidence::EvidenceCapture {
+        use culprit_protocol::query_definitions::NativeDefinitionIdentity;
+        let (source, rows) = captures::orders_history();
+        let (mut sample, mut captured) = ((None, None), vec![]);
+        for row in rows {
+            match row {
+                TelemetryRecord::QueryDefinition(_) => captured.push(row),
+                TelemetryRecord::PlanDefinition(plan) => sample.0 = Some(plan),
+                TelemetryRecord::QueryRuntime(runtime) => sample.1 = Some(runtime),
+                _ => (),
+            }
+        }
+        let (Some(plan), Some(runtime)) = sample else { panic!("a plan and its runtime") };
+        for (number, average) in averages.enumerate() {
+            let (mut plan, mut runtime) = (plan.clone(), runtime.clone());
+            plan.identity.plan_id = format!("plan-{number}");
+            plan.id = plan.identity.definition_id(&source).unwrap();
+            let reference = runtime.key.references.plan.as_mut().unwrap();
+            (reference.native, reference.definition_id) = (plan.identity.native(), Some(plan.id.clone()));
+            runtime.executions = culprit_model::Counter::new(1);
+            let duration = runtime.metrics.iter_mut().find(|metric| metric.key == RuntimeMetricKey::Duration).unwrap();
+            duration.average = Some(average);
+            (duration.minimum, duration.maximum, duration.standard_deviation) = (None, None, None);
+            captured.push(TelemetryRecord::PlanDefinition(plan));
+            for part in 0..if number == 0 { 2 } else { 1 } {
+                runtime.key.native.id = format!("fragment-{number}-{part}");
+                captured.push(TelemetryRecord::QueryRuntime(runtime.clone()));
+            }
+        }
+        let families =
+            [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions, EvidenceFamily::QueryRuntime];
+        ReadOnlyFixture::capture_selected(source, captured, 480, "2020-01-01T12:00:00Z", &families).await
+    }
+
+    #[tokio::test]
+    async fn a_finding_about_300_plans_links_the_costliest_ones_whatever_order_the_rows_arrive_in() {
+        // Each of the two rows of the first plan is cheap. Together they cost more than 60 other plans.
+        let capture = history_of_plans((0..300_u32).map(|n| if n == 0 { 30.5 } else { f64::from(n * 7 % 300) })).await;
+        let roster = culprit_portable_roster::builtin_roster();
+        let analyses = analyze_in(&capture, None, &crate::analysis::Pipeline::builtin(), &roster).unwrap();
+        let analysis = &analyses.analyses[0];
+        let query = [QueryRef { id: analysis.query_inputs[0].query_id.clone(), plan_node: None, note: None }];
+        let original = capture.verified_original().unwrap();
+        let mut reordered = original.clone();
+        reordered.rows.reverse();
+        let [answer, same] = [&original, &reordered].map(|original| {
+            let history = HistoryInput::<NativeRange>::require(original).unwrap().index(None).unwrap();
+            history.finding(&analysis.population, &analysis.query_inputs, &query, None).unwrap().links.finish()
+        });
+        assert_eq!(answer, same);
+        let (links, unlinked) = answer;
+        assert_eq!(unlinked.map(u32::from), Some(45));
+        assert!(links.is_sorted_by_key(|link| link.row_ordinal));
+        let times = original.records().iter().filter_map(|row| match &row.row().record {
+            TelemetryRecord::QueryRuntime(runtime) => Some((row.row_ordinal(), runtime.total_time_ms().unwrap())),
+            _ => None,
+        });
+        let mut linked = times.filter(|(row, _)| links.iter().any(|link| link.row_ordinal == *row)).collect::<Vec<_>>();
+        linked.sort_by(|left, right| left.1.total_cmp(&right.1));
+        let costs = linked.into_iter().map(|(_, time)| time).collect::<Vec<_>>();
+        assert_eq!(costs, [30.5, 30.5].into_iter().chain((46..300).map(f64::from)).collect::<Vec<_>>());
     }
 
     #[tokio::test]
@@ -162,18 +517,18 @@ mod tests {
         let link = |id: &str| QueryRef { id: id.into(), plan_node: None, note: None };
         finding.queries = vec![link(&query.query_id)];
         let history = HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
-        let known = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries).unwrap();
-        assert_eq!(known.query.unwrap().identity.query_id, query.references.query.as_ref().unwrap().native.id);
-        assert!(!known.inputs.is_empty());
+        let known = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries, None).unwrap();
+        assert_eq!(known.text.unwrap().identity.query_id, query.references.query.as_ref().unwrap().native.id);
+        assert_ne!(known.links, Default::default());
         let mut substituted = analysis.query_inputs.clone();
         substituted[0].measurements[0].native.id = "unrecorded-fragment".into();
-        assert!(history.finding(&analysis.population, &substituted, &finding.queries).is_err());
+        assert!(history.finding(&analysis.population, &substituted, &finding.queries, None).is_err());
         let mut rekeyed = analysis.query_inputs.clone();
         rekeyed[0].query_id = "another-query".into();
-        assert!(history.finding(&analysis.population, &rekeyed, &[link("another-query")]).is_err());
+        assert!(history.finding(&analysis.population, &rekeyed, &[link("another-query")], None).is_err());
         finding.queries.push(link("absent-from-this-population"));
-        let mixed = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries).unwrap();
-        assert_eq!(mixed.inputs, known.inputs);
-        assert!(mixed.query.is_none());
+        let mixed = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries, None).unwrap();
+        assert_eq!(mixed.links, known.links);
+        assert!(mixed.text.is_none());
     }
 }

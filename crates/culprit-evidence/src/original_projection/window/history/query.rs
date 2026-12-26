@@ -6,7 +6,7 @@ use super::{
 };
 use crate::original_projection::window::NativeQuery;
 use culprit_model::{
-    derived_diagnosis::runtime::{ReadUnits, RuntimeSummary, runtime_temporary_space},
+    derived_diagnosis::runtime::{MeasurementRules, RuntimeSummary, runtime_temporary_space},
     plan::DefinitionPayload,
     runtime_measurement::RuntimeMetricKey,
     workload::Spread,
@@ -40,12 +40,12 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
 ) -> Result<Option<NativeQuery<F, C, R, W>>> {
     let Some(first) = groups.first() else { return Err(locate_error!(invalid())) };
     let fragments = groups.iter().flat_map(|group| group.rows.iter().copied()).collect::<Vec<_>>();
-    let Some(total) = aggregate(interval, id, &fragments, reads.units, limitations)? else { return Ok(None) };
+    let Some(total) = aggregate(interval, id, &fragments, reads.rules, limitations)? else { return Ok(None) };
     let mut variants = Vec::new();
     let mut captured: Option<(f64, String, Option<PlanWire<F>>)> = None;
     for group in groups {
         let Some(definition) = group.plan else { continue };
-        let Some(part) = aggregate(interval, definition.id, &group.rows, reads.units, limitations)? else { continue };
+        let Some(part) = aggregate(interval, definition.id, &group.rows, reads.rules, limitations)? else { continue };
         let parsed = definition.parse(&parse, limitations)?;
         let Some((executions, total_time_ms, mean_time_ms)) = part.stats.known_runtime() else { continue };
         variants.push(PlanVariant {
@@ -56,8 +56,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
             mean_time_ms,
             first_seen: part.first,
             last_seen: part.last,
-            // Definitions do not capture a typed forcing observation. Missing source evidence is not false.
-            is_forced: None,
+            is_forced: forced(&group.rows),
             min_time_ms: part.stats.min_ms,
             max_time_ms: part.stats.max_ms,
             stddev_time_ms: part.stddev,
@@ -77,7 +76,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
         .sort_by(|left, right| right.total_time_ms.total_cmp(&left.total_time_ms).then_with(|| left.id.cmp(&right.id)));
     let (plan_id, plan) = captured.map(|(_, id, plan)| (Some(id), plan)).unwrap_or_default();
     let history = super::plan_history(source, plan_id.as_deref());
-    let DefinitionPayload::Available { text, .. } = &first.query.sql else { return Err(locate_error!(invalid())) };
+    let text = first.query.sql.shown_text().ok_or_else(|| locate_error!(invalid()))?.into_owned();
     let temporary_work = runtime_temporary_space(fragments.iter().map(|(_, row)| *row), source);
     if temporary_work.is_none()
         && fragments.iter().any(|(_, row)| row.metric(&RuntimeMetricKey::TemporaryStorage).is_some())
@@ -93,10 +92,12 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     let Some((executions, total_time_ms, mean_time_ms)) = total.stats.known_runtime() else { return Ok(None) };
     Ok(Some(QueryStat {
         recompile_on_execution: None,
+        text_is_cut: first.query.sql.is_cut_by_source(),
         native_identity: Some(first.query.identity.clone()),
         native_plan_identity,
+        statement: None,
         id: id.into(),
-        text: text.clone(),
+        text,
         query_hash: None,
         parameters: None,
         object_name: None,
@@ -128,18 +129,23 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     }))
 }
 
+/// Whether the plan of these rows was forced while they were counted. If one of them doesn't say it, nobody knows.
+fn forced<Row, Pages>(rows: &[RuntimeRow<'_, Row, Pages>]) -> Option<bool> {
+    rows.iter().map(|(_, row)| row.is_forced).reduce(|one, other| Some(one? | other?)).flatten()
+}
+
 fn aggregate<Row, Pages>(
     interval: &TelemetryInterval,
     id: &str,
     fragments: &[RuntimeRow<'_, Row, Pages>],
-    reads: ReadUnits,
+    rules: MeasurementRules,
     limitations: &mut Vec<Limitation>,
 ) -> Result<Option<RuntimeSummary>> {
     RuntimeSummary::aggregate(
         interval,
         id,
         fragments.iter().map(|(record, row)| (record.record_id.as_deref(), *row)),
-        reads,
+        rules,
         limitations,
     )
 }

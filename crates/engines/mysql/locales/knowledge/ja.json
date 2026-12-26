@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.cluster_health.info.title": "6465321fae429edf1caf62da930bd136853b298d7d17f6cb317e985b162ba688",
+      "check.cluster_health.info.title": "d8890a5dd47009558a3eae586c2eafe1ae9a9100c858973260443de812c1fa78",
       "check.cluster_health.title.flow_control": "6e32b6020d477c53769dbbc87f2d2bf6b73570580364631cd9bead37e23ac05b",
       "check.cluster_health.title.unavailable": "2737de41540b774126d4ab99f8092af529e6f7ac7d9821e533c300652d60396a",
       "check.config.buffer_pool.title": "8054d43b195db875c2fccf493f165abcd2cdccb0f5a1328836e8edfdc188616c",
@@ -83,7 +83,7 @@
       "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
     }
   },
-  "check.cluster_health.info.title": "Galera ノードの準備状態とフロー制御",
+  "check.cluster_health.info.title": "Galera ノードまたはレプリケーショングループの状態",
   "check.cluster_health.title.flow_control": "Galera でフロー制御による一時停止時間が記録されています（クラスター全体のコンテキスト）",
   "check.cluster_health.title.unavailable": "この Galera ノードは未準備、切断、またはプライマリコンポーネント外の状態と報告されています",
   "check.config.buffer_pool.title": "サーバーの InnoDB バッファープールで読み取りの {share} がメモリミスとして記録されています",

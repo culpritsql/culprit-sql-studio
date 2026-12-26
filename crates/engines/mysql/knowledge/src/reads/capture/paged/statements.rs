@@ -1,6 +1,7 @@
 //! What a paged read sends: the context of the server, the digest layout where it needs one, then its sources in order.
 use super::Recipe;
 use crate::{
+    digest_history::{DigestList, DigestOverview, LeastWork},
     instance,
     read_request::{ReadDeclaration, ReadKind},
     reads::{
@@ -16,15 +17,33 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
     let (recipes, budget) = (kind.recipes(), read.budget());
     let mut statements = vec![instance::connection_context_sql()];
     statements.extend(visibility(&recipes, server));
-    let layout = recipes.iter().any(|recipe| recipe.reads_digests()).then(Layout::known);
-    if layout.is_some() {
-        statements.extend(
-            [workload::DIGEST_COLUMNS_QUERY, workload::STATEMENT_CONSUMERS_SQL, workload::OVERFLOW_CALLS_SQL]
-                .map(Into::into),
-        );
+    let layout = Layout::known();
+    let mut lists = vec![];
+    if let Some(recipe) = recipes.iter().find(|recipe| recipe.reads_digests()) {
+        let columns = &layout.columns;
+        statements.extend([workload::DIGEST_COLUMNS_QUERY, workload::STATEMENT_CONSUMERS_SQL].map(Into::into));
+        statements.push(DigestOverview::sql(columns));
+        let places = recipe.places(&budget);
+        lists.push((DigestList::Every, places + 1));
+        if server.flavor.has_window_functions(server.version) {
+            statements.push(LeastWork::sql(columns, places));
+            lists.push((DigestList::Above(LeastWork::DECLARED), places));
+            if *recipe == Recipe::Statements {
+                lists.push((DigestList::AboveEarlier(LeastWork::DECLARED), places));
+            }
+        } else {
+            lists.push((DigestList::Longest, places));
+        }
     }
     for recipe in recipes.iter().filter(|recipe| recipe.exists_on(server.flavor, server.version)) {
-        statements.push(recipe.query(server.flavor, server.version, layout.as_ref(), &budget)?);
+        let send = |digests| recipe.query(server.flavor, server.version, digests, &budget);
+        if recipe.reads_digests() {
+            for (list, limit) in &lists {
+                statements.push(send(Some((&layout, list, *limit)))?);
+            }
+        } else {
+            statements.push(send(None)?);
+        }
     }
     Ok(statements)
 }

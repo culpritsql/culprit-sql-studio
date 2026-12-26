@@ -1,13 +1,16 @@
 //! Compile the same held activity projections as the installed bounded routes. Runtime values
 //! such as session IDs stay bound parameters and never participate in a declaration.
 use super::Admission;
-use crate::activity::QueryPolicy;
-use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, sql};
+use crate::activity::reads::{
+    IdentityDetail, held, optional_parts::OptionalPart, page_server_reads::Availability, sql,
+};
 use crate::catalog::reads::index_operations;
 use crate::replication::reads::native::guarded_sql;
 use crate::request_work::progress::reads::sql as progress;
+use crate::statement_texts;
 use culprit_protocol::CollectionBudget;
 use held::{blocking, memory, page_targets as pages, participants, worker_starvation::sql as workers};
+use pages::sql::TaskRows;
 
 fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<String> {
     [
@@ -23,22 +26,36 @@ fn projections(build: impl Fn(IdentityDetail, Availability) -> String) -> Vec<St
 }
 
 pub(crate) fn census(admission: Admission) -> Vec<String> {
-    page_requests(admission, |identity, availability| sql::census_query(identity, availability, true))
+    request_fields(page_servers(admission))
+        .chain([SQL_SERVER_2012])
+        .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, true))
+        .flat_map(also_without_transactions)
+        .collect()
 }
 
 pub(crate) fn instance_census() -> Vec<String> {
-    vec![sql::census_query(IdentityDetail::Endpoint, Availability::NotApplicable, false)]
+    request_fields(&[Availability::NotApplicable])
+        .chain([SQL_SERVER_2012])
+        .map(|fields| sql::census_query(IdentityDetail::Endpoint, fields, false))
+        .flat_map(also_without_transactions)
+        .collect()
 }
 
 /// Only an instance shows the output of its other sessions and its schema locks.
 pub(crate) fn blocking(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, sql::metadata);
+    let mut statements: Vec<_> = request_fields(page_servers(admission))
+        .map(|fields| sql::metadata(IdentityDetail::Endpoint, fields))
+        .chain(
+            request_fields(&[Availability::NotApplicable])
+                .map(|fields| blocking::output_context::statement(IdentityDetail::Endpoint, fields)),
+        )
+        .flat_map(also_without_transactions)
+        .collect();
     statements.extend([
-        blocking::output_context::statement(IdentityDetail::Endpoint, Availability::NotApplicable),
         blocking::metadata_locks::sql::query(),
         crate::resources::reads::sql::DATABASE.latest(),
         participants::participants_sql(),
-        sql::details(false, QueryPolicy::Activity),
+        statement_texts::query(),
     ]);
     statements
 }
@@ -84,10 +101,27 @@ fn page_servers(admission: Admission) -> &'static [Availability] {
     }
 }
 
+/// A login that may not read the views about transactions is asked again without them.
+fn also_without_transactions(statement: String) -> [String; 2] {
+    let smaller = OptionalPart::Transactions.taken_out_of(&statement);
+    [statement, smaller]
+}
+
+/// SQL Server 2014 to 2017 don't know the hint, and a server that refuses it is asked again without.
+fn request_fields(page_servers: &[Availability]) -> impl Iterator<Item = sql::RequestFields> + '_ {
+    page_servers.iter().flat_map(|&page_server_reads| {
+        [true, false].map(|memory_hint| sql::RequestFields { page_server_reads, statement_names: true, memory_hint })
+    })
+}
+
+/// It lacks the names that Query Store gives a running statement. No other read of the requests admits it.
+const SQL_SERVER_2012: sql::RequestFields =
+    sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false, memory_hint: false };
+
 pub(crate) fn compiler(admission: Admission) -> Vec<String> {
     let mut statements = page_requests(admission, pages::sql::focused_observation);
     statements.push(crate::request_work::compiler::GATEWAY_SQL.to_owned());
-    statements.push(sql::details(false, QueryPolicy::Activity));
+    statements.push(statement_texts::query());
     statements
 }
 
@@ -103,21 +137,21 @@ pub(crate) fn request_memory() -> Vec<String> {
         memory::fields::inventory_sql(false, false),
         memory::fields::inventory_sql(true, false),
         memory::fields::inventory_sql(true, true),
-        sql::details(false, QueryPolicy::MemoryDiagnostic),
+        statement_texts::query(),
     ]);
     statements
 }
 
 pub(crate) fn task_space() -> Vec<String> {
     let mut statements = projections(held::tempdb::sql::observation);
-    statements.push(sql::details(false, QueryPolicy::SerialMetadata));
+    statements.push(statement_texts::query());
     statements.push(participants::participants_sql());
     statements
 }
 
 pub(crate) fn worker_starvation() -> Vec<String> {
     let mut statements = projections(workers::observation);
-    statements.push(sql::details(false, QueryPolicy::SerialMetadata));
+    statements.push(statement_texts::query());
     statements.push(participants::participants_sql());
     statements
 }
@@ -129,11 +163,8 @@ fn page_requests(admission: Admission, build: fn(IdentityDetail, Availability) -
 
 /// The pages of the waits it found, looked at twice around their statements and index counters.
 fn mapped_pages(admission: Admission, pages: usize) -> Vec<String> {
-    let mut statements = vec![
-        pages::sql::headers(),
-        sql::details(false, QueryPolicy::SerialMetadata),
-        index_operations::Layout::inventory_sql(),
-    ];
+    let mut statements =
+        vec![pages::sql::headers(), statement_texts::query(), index_operations::Layout::inventory_sql()];
     let [current, _] = index_operations::Layout::declared_layouts();
     statements.extend((1..=pages).map(|count| index_operations::targeted::query(&current, count)));
     if matches!(admission, Admission::EndpointOrAzure(_)) {
@@ -142,13 +173,30 @@ fn mapped_pages(admission: Admission, pages: usize) -> Vec<String> {
     statements
 }
 
+/// A regular read of the waits of everybody.
+fn regular(identity: IdentityDetail, availability: Availability) -> String {
+    pages::sql::observation(identity, availability, TaskRows::Documented)
+}
+
 /// Each wait it found is checked again, with its task when the server shows tasks.
 fn found_waits() -> [String; 2] {
     [participants::participants_sql(), pages::participants::participants_sql()]
 }
 
 pub(crate) fn waiting_pages(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, pages::sql::observation);
+    let mut statements = page_requests(admission, regular);
+    statements.extend(found_waits());
+    statements.extend(mapped_pages(admission, pages::MAX_PAGES));
+    statements
+}
+
+/// The tasks of known requests. If SQL Server refuses them, the requests are asked for alone.
+pub(crate) fn waiting_tasks(admission: Admission) -> Vec<String> {
+    let mut statements =
+        page_requests(admission, |identity, fields| pages::sql::observation(identity, fields, TaskRows::Asked));
+    statements.extend(page_requests(admission, |identity, fields| {
+        pages::sql::observation(identity, fields, TaskRows::Refused)
+    }));
     statements.extend(found_waits());
     statements.extend(mapped_pages(admission, pages::MAX_PAGES));
     statements
@@ -177,15 +225,11 @@ pub(crate) fn page_writers(admission: Admission) -> Vec<String> {
 }
 
 fn tempdb_pages() -> [String; 3] {
-    [
-        pages::shared_tempdb::metadata_sql(),
-        pages::sql::shared_tempdb_headers(),
-        sql::details(false, QueryPolicy::SerialMetadata),
-    ]
+    [pages::shared_tempdb::metadata_sql(), pages::sql::shared_tempdb_headers(), statement_texts::query()]
 }
 
 pub(crate) fn waiting_tempdb_pages(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, pages::sql::observation);
+    let mut statements = page_requests(admission, regular);
     statements.extend(found_waits());
     statements.extend(tempdb_pages());
     statements

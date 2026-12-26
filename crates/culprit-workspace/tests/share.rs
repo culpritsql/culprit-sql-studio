@@ -532,7 +532,7 @@ fn verification_reads_fixed_still_present_and_new_for_every_engine() {
 // The browser demo replays `fixtures/share.sample.json` instead of running Rust: what it shows of a finding's export is
 // what the export makes of the demo report now, every finding of it and nothing else (it said "Rows changed since
 // update" long after the metric became "Changes since update"). Regenerate it with
-// `cargo run -p culprit-workspace --example share_sample`.
+// `cargo run -p culprit-workspace --example share_sample -- fixtures`.
 #[test]
 fn the_browser_demos_finding_exports_are_the_exports_of_the_demo_reports() {
     let path = format!("{}/../../fixtures/share.sample.json", env!("CARGO_MANIFEST_DIR"));

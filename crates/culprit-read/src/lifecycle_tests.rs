@@ -3,11 +3,14 @@
 use crate::{
     FrozenBinding, FrozenDomain, FrozenObservation, FrozenSource, HistoryBinding, HistorySource, NativeFrozenCapture,
     NativeHistoryCapture, NativePagedCapture, NativeProfileApproval, NativeProfileGuard, PageBinding, ProfileDomain,
-    ReadBatch, SettledSession, SnapshotDomain, SnapshotSource, bind_profiled_source, confirm_shutdown, invalid_source,
+    ReadBatch, SettingsBinding, SettledSession, SnapshotDomain, SnapshotSource, bind_profiled_source, confirm_shutdown,
+    invalid_source, with_declared_rights,
 };
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Engine, EngineId, EngineOwners, ErrorDetail, OwnerVisitor, OwnerWalkResult,
-    Result, error_detail::CollectionStop,
+    Result,
+    error::{ReadInterval, ReadStep, StoppedRead},
+    error_detail::CollectionStop,
 };
 use culprit_protocol::{
     CaptureExport, CaptureSource, CollectionBudget, CollectionReadFields, CollectionTarget, ExportedRecord,
@@ -172,6 +175,9 @@ impl SourceDomain for TestDomain {
         request.budget.validate()
     }
 
+    fn interval(_: &Self::Request) -> Option<ReadInterval> {
+        None
+    }
     fn source_streams(request: &Self::Request) -> &'static [TelemetryStream] {
         request.streams
     }
@@ -298,6 +304,7 @@ struct ScriptedFrozen {
     alive: Arc<AtomicBool>,
     expire_during_verify: bool,
     unchanged: bool,
+    account: Option<StoppedRead>,
     shutdown: SourceShutdown,
 }
 
@@ -310,6 +317,7 @@ impl ScriptedFrozen {
             alive: Arc::new(AtomicBool::new(true)),
             expire_during_verify: false,
             unchanged: true,
+            account: None,
             shutdown: SourceShutdown::Quiescent,
         }
     }
@@ -348,6 +356,10 @@ impl NativeFrozenCapture for ScriptedFrozen {
         Some(self.query_count())
     }
 
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.account.clone()
+    }
+
     async fn close(&mut self) -> SourceShutdown {
         self.calls.lock().unwrap().push("close");
         self.shutdown
@@ -363,6 +375,7 @@ struct ScriptedHistory {
     expire_during_read: bool,
     expire_during_recheck: bool,
     block_read: bool,
+    account: Option<StoppedRead>,
     shutdown: SourceShutdown,
 }
 
@@ -377,6 +390,7 @@ impl ScriptedHistory {
             expire_during_read: false,
             expire_during_recheck: false,
             block_read: false,
+            account: None,
             shutdown: SourceShutdown::Quiescent,
         }
     }
@@ -427,6 +441,10 @@ impl NativeHistoryCapture for ScriptedHistory {
 
     fn read_metrics(&self) -> Option<u32> {
         Some(self.query_count())
+    }
+
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.account.clone()
     }
 
     async fn close(&mut self) -> SourceShutdown {
@@ -482,6 +500,7 @@ struct ScriptedPaged {
     alive: Arc<AtomicBool>,
     expire_during_recheck: bool,
     block_next: bool,
+    account: Option<StoppedRead>,
     shutdown: SourceShutdown,
 }
 
@@ -495,6 +514,7 @@ impl ScriptedPaged {
             alive: Arc::new(AtomicBool::new(true)),
             expire_during_recheck: false,
             block_next: false,
+            account: None,
             shutdown: SourceShutdown::Quiescent,
         }
     }
@@ -551,6 +571,10 @@ impl NativePagedCapture for ScriptedPaged {
         Some(self.query_count())
     }
 
+    fn stopped_read(&self) -> Option<StoppedRead> {
+        self.account.clone()
+    }
+
     async fn close(&mut self) -> SourceShutdown {
         self.calls.lock().unwrap().push("close");
         self.shutdown
@@ -566,6 +590,12 @@ impl PageBinding<TestDomain, TestDescription, TestRow> for TestPageBinding {
 
     fn record(&self, row: TestRow, _: &TestDescription, _: &TestDescription) -> Result<SnapshotRecord<TestRow>> {
         Ok(SnapshotRecord { source: row.source.clone(), record: row, complete_scope: true })
+    }
+}
+
+impl SettingsBinding<String, String> for TestPageBinding {
+    fn settings(&self, settings: String) -> String {
+        settings
     }
 }
 
@@ -1001,4 +1031,92 @@ async fn unconfirmed_shutdown_overrides_provisional_completion_across_all_source
     let settled = history_session.finish(history_provisional).await;
     assert_eq!(*history_closed.lock().unwrap(), Some(SourceShutdown::Unconfirmed));
     assert_eq!(CollectionStop::from_error(&settled.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+}
+
+#[tokio::test]
+async fn every_source_hands_on_where_its_reader_stopped() {
+    let account = StoppedRead { step: Some(ReadStep::Page), page: Some(1), ..StoppedRead::ended() };
+    for account in [None, Some(account)] {
+        let mut reader = ScriptedHistory::new([]);
+        reader.account = account.clone();
+        // The installed provider hands out its reader in a box.
+        let source = HistorySource::new(
+            Box::new(reader),
+            TestHistoryBinding { streams: &[STREAM_A], map_stopped_errors: false },
+        );
+        assert_eq!(source.stopped_read(), account);
+        let mut reader = ScriptedPaged::new([]);
+        reader.account = account.clone();
+        let source = SnapshotSource::new(reader, TestPageBinding, &TestRequest::default()).unwrap();
+        assert_eq!(source.stopped_read(), account);
+        let mut reader = ScriptedFrozen::new(vec![]);
+        reader.account = account.clone();
+        let binding = FrozenBinding::new(TestRequest::default(), bind_frozen_pair);
+        let source = FrozenSource::from_binding(Box::new(reader), binding).unwrap();
+        assert_eq!(source.stopped_read(), account);
+    }
+}
+
+/// A source that the server refuses at one step.
+struct Refused(&'static str);
+
+impl Refused {
+    fn answer<T>(&self, step: &str) -> Result<T> {
+        use culprit_model::{Error, ErrorCode, error::DatabaseFailure};
+        Err(if self.0 == step {
+            Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None)
+        } else {
+            CollectionStop::TimedOut.error()
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl CaptureSource<TestDomain> for Refused {
+    async fn describe(&mut self) -> Result<TestDescription> {
+        self.answer("describe")
+    }
+    async fn read_page(
+        &mut self,
+        _: TelemetryStream,
+        _: Option<&str>,
+    ) -> Result<CollectionReadFields<TestRow, String>> {
+        self.answer("read")
+    }
+    async fn finish(&mut self) -> Result<TestCompletion> {
+        self.answer("finish")
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        SourceShutdown::Unconfirmed
+    }
+    fn read_metrics(&self) -> Option<u32> {
+        Some(7)
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        Some(culprit_model::error::StoppedRead { page: Some(3), ..culprit_model::error::StoppedRead::ended() })
+    }
+    fn query_count(&self) -> u32 {
+        5
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_at_any_step_of_a_read_names_the_rights_that_the_read_declares() {
+    use culprit_model::error::{DeclaredRight, SourceRefusal};
+    const RIGHTS: &[DeclaredRight] = &[DeclaredRight::everywhere("SEE EVERYTHING")];
+    for step in ["describe", "read", "finish"] {
+        let mut source = with_declared_rights(Box::new(Refused(step)), RIGHTS);
+        let answers = [
+            ("describe", source.describe().await.unwrap_err()),
+            ("read", source.read_page(STREAM_A, None).await.unwrap_err()),
+            ("finish", source.finish().await.unwrap_err()),
+        ];
+        for (at, error) in answers {
+            let named = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone());
+            assert_eq!(named, (at == step).then(|| SourceRefusal::missing_right(RIGHTS)), "{step} {at}");
+        }
+        assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+        assert_eq!((source.read_metrics(), source.query_count()), (Some(7), 5));
+        assert_eq!(source.stopped_read().unwrap().page, Some(3));
+    }
 }

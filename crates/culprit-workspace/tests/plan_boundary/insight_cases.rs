@@ -2107,12 +2107,12 @@ fn a_plan_that_builds_an_index_gets_no_advice() {
 }
 
 #[test]
-fn option_hints_are_captured_before_redaction_and_unknown_when_cut_without_evidence() {
+fn option_hints_are_shown_and_a_cut_list_of_them_needs_the_recorded_ones() {
     let mut root = node(0, "Nested Loops", NodeKind::Join);
     root.self_cost = 542.0;
     let mut source = plan(ids::MSSQL, root);
     crate::plan_boundary::fixture::edit(&mut source, |plan| {
-        plan.statement = Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, MAXDOP 1)".into());
+        plan.statement = Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, MAXDOP +1)".into());
         plan.facts.parallelism_blocker = Some("MaxDOPSetToOne".into());
         plan.facts.database_maxdop = Some(0);
         plan.facts.server_maxdop = Some(0);
@@ -2121,9 +2121,17 @@ fn option_hints_are_captured_before_redaction_and_unknown_when_cut_without_evide
     let blocked = |plan: &Plan| {
         insight_items(plan).into_iter().find(|item| item.rule == MssqlPlanRule::ParallelismBlocked.id()).unwrap()
     };
+    let mut plain = source.clone();
+    crate::plan_boundary::fixture::edit(&mut plain, |plan| {
+        plan.statement = Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, MAXDOP 1)".into());
+    });
+    let shown = redact(&plain);
+    assert_eq!(shown.statement, plain.statement);
+    assert_eq!(blocked(&shown).title, blocked(&plain).title);
+
+    // A sign isn't part of a number, so the masking stops there. The plan still knows its hints.
     let shared = redact(&source);
-    let text = shared.statement.as_deref().unwrap();
-    assert!(text.ends_with('…') && !text.contains("OPTION"), "{text}");
+    assert_eq!(shared.statement.as_deref(), Some("SELECT * FROM a JOIN b ON a.id=b.id OPTION (LOOP JOIN, …"));
     let recorded = shared.facts().statement_hints.unwrap();
     assert!(recorded.maxdop_one && recorded.forced_loop_join);
     assert_eq!(blocked(&source).title, "This plan runs on one CPU because its statement says OPTION (MAXDOP 1)");

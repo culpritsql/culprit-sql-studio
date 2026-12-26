@@ -1,6 +1,10 @@
-use super::{database::DatabaseQuery, profile::CaptureHost};
+use super::{
+    database::DatabaseQuery,
+    profile::{CaptureHost, Releases},
+};
 use crate::{
     frozen_capture::FrozenCapture,
+    read_request::ReadKind,
     reads::{
         acquire::{deadlocks, native_plan},
         native::{self, metadata, metadata::Metadata},
@@ -12,10 +16,14 @@ use culprit_protocol::{CollectionBudget, CollectionStop, DeadlockEvent, EventHis
 
 const MAX_DEADLOCK_ROWS: u32 = 16;
 // Seven owned setup phases, five metadata phases at each bound (observe before/after + verify),
-// plus SHOW ENGINE INNODB STATUS and @@system_time_zone.
+// plus SHOW ENGINE INNODB STATUS and the conversion of its time.
 const MAX_DEADLOCK_QUERIES: u32 = 25;
 const MAX_PAGE_BYTES: u32 = 512 * 1024;
 const MAX_TOTAL_BYTES: u32 = 4 * 1024 * 1024;
+
+fn approved() -> Releases {
+    ReadKind::DeadlockHistory.declared().approved
+}
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
@@ -39,10 +47,11 @@ pub struct DeadlockHistory {
 }
 
 impl DeadlockHistory {
-    fn retained_utc_events(
+    fn retained_events(
         &self,
         status: &str,
         buffer: &str,
+        at: &str,
         database: &str,
         profile: &Profile,
     ) -> Result<Vec<DeadlockEvent>> {
@@ -53,7 +62,7 @@ impl DeadlockHistory {
         let (from, until) = history_bounds(&self.from, &self.until)?;
         let window = from..until;
         let mut records = vec![];
-        for (ordinal, graph) in native_plan::deadlocks::parse_innodb_status(buffer, true).into_iter().enumerate() {
+        for (ordinal, graph) in native_plan::deadlocks::parse_at(buffer, Some(at.into())).into_iter().enumerate() {
             let at = graph.at.ok_or_else(native::invalid)?;
             let instant = parse_utc_instant(&at).map_err(|_| native::invalid())?;
             if !window.contains(&instant) {
@@ -94,7 +103,7 @@ impl DatabaseQuery for DeadlockHistory {
         host.check_profile()?;
         let meta = metadata::read(reader, host.target()).await?;
         if host.profile().is_some() {
-            super::settings_profile::verify_metadata(&meta, host.profile())?;
+            super::settings_profile::verify_metadata(&meta, approved(), host.profile())?;
         }
         let rows = reader.read(deadlocks::LATEST_SQL, vec![], 2).await?;
         if rows.len() != 1 {
@@ -102,13 +111,10 @@ impl DatabaseQuery for DeadlockHistory {
         }
         let status = native::text(&rows[0], "status")?;
         let records = if let Some(buffer) = native_plan::deadlocks::latest_section(&status) {
-            let zones = reader.read(crate::instance::SYSTEM_TIME_ZONE_SQL, vec![], 1).await?;
-            let utc = zones.first().map(crate::instance::is_utc_system_zone).transpose()?.unwrap_or(false);
-            // A local time in a repeated DST hour is ambiguous. Do not turn today's UTC offset into historical proof.
-            if !utc {
-                return Err(CollectionStop::SourceUnavailable.error());
-            }
-            self.retained_utc_events(&status, buffer, &meta.connection.database_name, host.owner().spec())?
+            let at = deadlocks::printed_at(reader, buffer).await?;
+            // A deadlock without a certain time can't be put into the window, or be left out of it.
+            let at = at.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+            self.retained_events(&status, buffer, &at, &meta.connection.database_name, host.owner().spec())?
         } else {
             vec![]
         };
@@ -123,6 +129,8 @@ impl DatabaseQuery for DeadlockHistory {
             observed_at: after.connection.at,
             retained_from: None,
             history_complete: false,
+            read_until: None,
+            next: None,
             unavailable_error: None,
         };
 
@@ -137,17 +145,17 @@ impl DatabaseQuery for DeadlockHistory {
         host.check_profile()?;
         let after = metadata::read(reader, host.target()).await?;
         if host.profile().is_some() {
-            super::settings_profile::verify_metadata(&after, host.profile())?;
+            super::settings_profile::verify_metadata(&after, approved(), host.profile())?;
         }
         Ok(before.same_source(&after))
     }
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::reads) mod tests {
     use super::*;
 
-    pub(in crate::reads::capture) const STATUS: &str = "INNODB MONITOR OUTPUT
+    pub(in crate::reads) const STATUS: &str = "INNODB MONITOR OUTPUT
 LATEST DETECTED DEADLOCK
 2026-03-04 12:00:00 42
 *** (1) TRANSACTION:
@@ -166,32 +174,36 @@ TABLE LOCK table `shop`.`orders` trx id 32 lock_mode X waiting
 TRANSACTIONS
 ";
 
-    fn events(status: &str, from: &str, until: &str) -> Result<Vec<DeadlockEvent>> {
+    /// The server's clock is two hours ahead of UTC.
+    fn events(at: &str, from: &str, until: &str) -> Result<Vec<DeadlockEvent>> {
         let history = DeadlockHistory { from: from.into(), until: until.into() };
-        let buffer = native_plan::deadlocks::latest_section(status).unwrap();
-        history.retained_utc_events(status, buffer, "shop", &culprit_mysql_portable::PROFILE)
+        let buffer = native_plan::deadlocks::latest_section(STATUS).unwrap();
+        history.retained_events(STATUS, buffer, at, "shop", &culprit_mysql_portable::PROFILE)
     }
 
     #[test]
     fn retained_deadlocks_respect_offsets_and_nanosecond_window_edges() {
-        let at = "2026-03-04T12:00:00Z";
-        let after = "2026-03-04T12:00:00.000000001Z";
-        let before = "2026-03-04T11:59:59Z";
-        let later = "2026-03-04T12:00:01Z";
-        let captured = events(STATUS, "2026-03-04T14:00:00+02:00", after).unwrap();
+        let at = "2026-03-04T10:00:00Z";
+        let after = "2026-03-04T10:00:00.000000001Z";
+        let before = "2026-03-04T09:59:59Z";
+        let later = "2026-03-04T10:00:01Z";
+        let captured = events(at, "2026-03-04T12:00:00+02:00", after).unwrap();
         let [event] = captured.as_slice() else { panic!("the one-nanosecond window contains the event") };
         assert_eq!(event.at, at);
         assert_eq!(event.processes.len(), 2);
-        assert_eq!(events(STATUS, before, after).unwrap(), captured);
-        assert!(events(STATUS, before, at).unwrap().is_empty());
-        assert!(events(STATUS, after, later).unwrap().is_empty());
+        assert_eq!(events(at, before, after).unwrap(), captured);
+        assert!(events(at, before, at).unwrap().is_empty());
+        assert!(events(at, after, later).unwrap().is_empty());
+        assert!(
+            events(at, "2026-03-04T11:59:00Z", "2026-03-04T12:01:00Z").unwrap().is_empty(),
+            "printed, not converted"
+        );
     }
 
     #[test]
     fn invalid_native_clock_or_bounds_do_not_become_an_empty_history() {
         let at = "2026-03-04T12:00:00Z";
-        let malformed = STATUS.replace("12:00:00", "12:99:00");
-        assert!(events(&malformed, at, "2026-03-04T12:00:01Z").is_err());
-        assert!(events(STATUS, at, at).is_err());
+        assert!(events("2026-03-04T12:99:00Z", at, "2026-03-04T12:00:01Z").is_err());
+        assert!(events(at, at, at).is_err());
     }
 }

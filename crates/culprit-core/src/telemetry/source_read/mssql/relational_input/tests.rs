@@ -101,7 +101,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     actor.wait = None;
     actor.idle = false;
     actor.state = "running".into();
-    actor.elapsed_ms = Some(Counter::new(120_000));
+    actor.elapsed_ms = Some(Counter::new(420_000));
     let basis_source = CollectionDescription {
         target: context.target.clone(),
         partition: context.partition.clone(),
@@ -116,6 +116,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             native_rows: 1,
+            counted: Default::default(),
             observations: 1,
             coverage: StateSourceCoverage::collected(crate::source_id::SESSIONS.into(), 1),
         }),
@@ -170,7 +171,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     let work_source = CollectionDescription {
         target: basis_source.target.clone(),
         partition: basis_source.partition.clone(),
-        source: crate::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
+        source: culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::current_request_work(
             CurrentRequestWorkProfile::MssqlRequest,
@@ -179,7 +180,10 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
                 observed_from: "2020-01-01T12:00:01Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::MSSQL_CURRENT_REQUEST_WORK.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
+                    1,
+                )],
             },
             Box::new(FocusedRequestResult {
                 focus: Some(Box::new(request)),
@@ -305,7 +309,7 @@ fn result(
     let parent = DiagnosticCaptureRef {
         capture,
         source_scope_id: source.captured_range().unwrap().scope_id,
-        manifest_sha256: digest(b"retained-result-manifest"),
+        manifest_sha256: digest(b"retained-result-manifest").into(),
     };
     (source, parent, rows)
 }
@@ -630,6 +634,9 @@ fn readonly_long_running_primary_completion_preserves_its_exact_independent_chil
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: f.basis_source.target.clone(),
         input: before.first.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![before.clone()],
     };
     let update = analyze_diagnostic_current_request_work(
@@ -697,6 +704,9 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: f.basis_source.target.clone(),
         input: original.first.capture_ref(),
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![enrolled.clone()],
     };
     let update = analyze_diagnostic_current_request_work(

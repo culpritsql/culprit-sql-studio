@@ -1,4 +1,4 @@
-use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::{mutations::Fence, recovery::RecoveryOrder};
 use culprit_model::{
@@ -18,10 +18,13 @@ use culprit_protocol::{
 mod beside;
 mod canonical_rows;
 mod events;
+mod failing;
 mod focus;
+mod long_runs;
 #[cfg(feature = "analytical-delivery")]
 mod lower_limits;
 mod page_writers;
+mod quarantined;
 mod refused;
 mod request_memory;
 mod retirement;
@@ -30,6 +33,8 @@ mod shared;
 mod shared_source_read;
 mod task_holders;
 mod uncertain;
+mod unplanned;
+mod worker_queue;
 use super::*;
 use crate::collector::delivery::{recovery::*, sink::*};
 use std::sync::Arc;
@@ -47,7 +52,7 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
         idle: false,
         database: Some("db".into()),
         command: Some("SELECT".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(90_000)),
+        elapsed_ms: Some(culprit_model::Counter::new(390_000)),
         last_request_age_ms: None,
         open_transactions: Some(0),
         transaction_age_ms: None,
@@ -56,8 +61,10 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
         wait: None,
         query_hash: None,
         statement_identity: None,
+        code: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        previous: None,
         statement_maintenance: None,
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: None,
@@ -98,6 +105,7 @@ pub(super) fn baseline(
             at: format!("2026-11-14T08:00:{second:02}Z"),
             scope: culprit_model::MeasurementScope::Database,
             native_rows: rows.len() as u32,
+            counted: Default::default(),
             observations: rows.len() as u32,
             coverage: StateSourceCoverage::observed("activity".into(), rows.len() as u32, complete),
         }),
@@ -168,6 +176,9 @@ fn update(input: &DiagnosticInput, episodes: Vec<DiagnosticEpisode>, step: &str)
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: input.source.target.clone(),
             input: input.parent.clone(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: episodes.into_iter().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
         },
     }
@@ -188,7 +199,7 @@ fn only_exact_committed_analysis_acknowledgement_establishes_input_consumption()
         DiagnosticInputState::Pending
     );
     let mut wrong = input.parent.clone();
-    wrong.manifest_sha256 = digest(b"another immutable manifest");
+    wrong.manifest_sha256 = digest(b"another immutable manifest").into();
     assert!(files.diagnostic_input_state(&wrong, DIAGNOSTIC_CONTROLLER_VERSION).is_err());
     assert!(files.diagnostic_input_state(&input.parent, DIAGNOSTIC_CONTROLLER_VERSION + 1).is_err());
     let mut unknown = input.parent.clone();
@@ -276,7 +287,7 @@ fn the_active_checkpoint_rejects_a_valid_but_substituted_episode_set_or_capture_
         })
         .unwrap();
     let mut other: DiagnosticCaptureRef = decode(&receipt).unwrap();
-    other.manifest_sha256 = digest(b"another sealed diagnostic capture");
+    other.manifest_sha256 = digest(b"another sealed diagnostic capture").into();
     assert!(other.is_valid());
     for (checkpoint, capture) in [(encode(&empty).unwrap(), receipt.clone()), (body.clone(), encode(&other).unwrap())] {
         assert_eq!(
@@ -320,6 +331,9 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: partial.source.target.clone(),
             input: partial.parent.clone(),
+            watch: None,
+            ended: vec![],
+            recorded: vec![],
             episodes: vec![],
         },
     };
@@ -486,7 +500,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     wrong.native_key = original.rows[1].reference.native_key.clone();
     assert!(crate::collector::delivery::diagnostic_recovery::verify_reference(committed.manifest(), &wrong).is_err());
     wrong = reference;
-    wrong.manifest_sha256 = digest(b"different raw manifest");
+    wrong.manifest_sha256 = digest(b"different raw manifest").into();
     assert!(crate::collector::delivery::diagnostic_recovery::verify_reference(committed.manifest(), &wrong).is_err());
 
     let attempt = DeliveryAttempt::new(1).unwrap();
@@ -657,7 +671,7 @@ fn moved_history_asks_for_a_fresh_read_while_changed_evidence_still_stops() {
     let update = start(&input);
     let (mut parent, mut source, mut checkpoint, mut history) =
         (input.clone(), input.clone(), input.clone(), input.clone());
-    parent.parent.manifest_sha256 = digest(b"another-manifest");
+    parent.parent.manifest_sha256 = digest(b"another-manifest").into();
     source.source.source.push_str("-changed");
     for (changed, expected) in [(parent, "diagnostic.commit.parent"), (source, "diagnostic.commit.source")] {
         let refused = files.commit_if_current(changed, update.clone()).err().unwrap();
@@ -694,18 +708,22 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: input.source.target.clone(),
         input: input.parent,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     for number in 0..100 {
         let mut episode = original.clone();
-        episode.signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
+        episode.signal = DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: episode.signal.activity_key().unwrap().clone(),
             statement_identity: None,
+            code: None,
             resource: culprit_model::wait_resources::ObservedWaitResource {
                 kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
                 native: NativeIdentity::new(format!("native-resource-{number}")),
             },
-        });
+        }));
         episode.id = episode.expected_id().unwrap();
         checkpoint.episodes.push(episode);
     }

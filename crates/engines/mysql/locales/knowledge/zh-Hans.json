@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.cluster_health.info.title": "6465321fae429edf1caf62da930bd136853b298d7d17f6cb317e985b162ba688",
+      "check.cluster_health.info.title": "d8890a5dd47009558a3eae586c2eafe1ae9a9100c858973260443de812c1fa78",
       "check.cluster_health.title.flow_control": "6e32b6020d477c53769dbbc87f2d2bf6b73570580364631cd9bead37e23ac05b",
       "check.cluster_health.title.unavailable": "2737de41540b774126d4ab99f8092af529e6f7ac7d9821e533c300652d60396a",
       "check.config.buffer_pool.title": "8054d43b195db875c2fccf493f165abcd2cdccb0f5a1328836e8edfdc188616c",
@@ -83,7 +83,7 @@
       "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324"
     }
   },
-  "check.cluster_health.info.title": "Galera 节点就绪状态与流控",
+  "check.cluster_health.info.title": "Galera 节点或复制组的状态",
   "check.cluster_health.title.flow_control": "Galera 记录到流控暂停时间（全集群范围）",
   "check.cluster_health.title.unavailable": "此 Galera 节点报告未就绪、已断开连接或不在主组件中",
   "check.config.buffer_pool.title": "服务器的 InnoDB 缓冲池记录到 {share} 的读取未命中内存",

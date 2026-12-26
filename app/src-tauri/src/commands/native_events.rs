@@ -4,7 +4,7 @@ use super::workspace::Ws;
 use crate::requests;
 use culprit_model::{error::Result, error_detail::CollectionStop, plan::NativeLogLimits};
 use culprit_workspace::NativeLogFormat;
-use culprit_workspace::native_logs::{LOG_IMPORT_TIMEOUT, formats};
+use culprit_workspace::native_logs::LOG_IMPORT_TIMEOUT;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
@@ -54,7 +54,7 @@ pub(crate) async fn open_native_events(
                         .set_title(culprit_model::t!("native_events.import.title"))
                         .add_filter(
                             culprit_model::t!("native_events.import.filter_xel"),
-                            &formats::event_extensions().collect::<Vec<_>>(),
+                            &NativeLogFormat::extensions().collect::<Vec<_>>(),
                         )
                         .pick_file(move |picked| {
                             let _ = sender.send(picked);
@@ -95,7 +95,7 @@ pub(crate) async fn open_native_events(
 }
 
 pub(crate) fn format_for_path(path: &std::path::Path) -> Result<NativeLogFormat> {
-    path.extension().and_then(|ext| ext.to_str()).and_then(formats::event_format).ok_or_else(unreadable)
+    path.extension().and_then(|ext| ext.to_str()).and_then(NativeLogFormat::for_extension).ok_or_else(unreadable)
 }
 
 fn unreadable() -> culprit_model::error::Error {

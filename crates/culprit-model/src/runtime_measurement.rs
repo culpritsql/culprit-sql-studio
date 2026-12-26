@@ -70,6 +70,15 @@ impl StatementCounter {
                     | RuntimeMetricKey::SortMergePasses
             ) || matches!(self.total, MeasurementValue::Integer(_)))
     }
+
+    /// A time in milliseconds. 2.5 hours are already more picoseconds than this type can tell apart. Unlike a count, a
+    /// time may be off by one of them.
+    pub fn milliseconds(&self) -> Option<f64> {
+        self.unit.milliseconds(match self.total {
+            MeasurementValue::Integer(time) => time.get() as f64,
+            MeasurementValue::Real(time) => time,
+        })
+    }
 }
 pub const MAX_STATEMENT_METRICS: usize = 64;
 /// Query Store describes wait categories and execution outcomes with nvarchar(128).
@@ -153,7 +162,7 @@ impl RuntimeMetricUnit {
         (milliseconds.is_finite() && (value == 0.0 || milliseconds > 0.0)).then_some(milliseconds)
     }
 
-    pub(super) fn is_time(self) -> bool {
+    pub fn is_time(self) -> bool {
         matches!(self, Self::Picoseconds | Self::Nanoseconds | Self::Microseconds | Self::Milliseconds | Self::Seconds)
     }
 }
@@ -260,6 +269,10 @@ pub struct RuntimeMeasurement<PageStatistics> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub page_server_reads: Option<Box<PageStatistics>>,
+    /// Whether the plan was forced when the source was read. `None` if nobody read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub is_forced: Option<bool>,
     /// UTC instants, normalized at the shared export boundary without changing their nanosecond precision.
     pub first_execution_at: Option<String>,
     pub last_execution_at: Option<String>,
@@ -300,7 +313,9 @@ pub struct WaitMeasurement {
     /// Source-native category identity, independent of a localized label or a particular engine's numeric codes.
     pub category: String,
     pub unit: RuntimeMetricUnit,
-    pub total: MeasurementValue,
+    /// `None` when the source gave a number that can't be right.
+    #[serde(deserialize_with = "required_nullable")]
+    pub total: Option<MeasurementValue>,
     pub average: Option<f64>,
     pub minimum: Option<MeasurementValue>,
     pub maximum: Option<MeasurementValue>,
@@ -321,9 +336,11 @@ impl WaitMeasurement {
         self.key.is_valid()
             && valid_key(&self.category)
             && self.unit.is_time()
-            && self.total.is_valid()
             && self.average.is_none_or(|value| value.is_finite() && value >= 0.0)
-            && [&self.minimum, &self.maximum, &self.last].into_iter().flatten().all(MeasurementValue::is_valid)
+            && [&self.total, &self.minimum, &self.maximum, &self.last]
+                .into_iter()
+                .flatten()
+                .all(MeasurementValue::is_valid)
             && self.standard_deviation.is_none_or(|value| value.is_finite() && value >= 0.0)
             && [&self.category_description, &self.outcome_description]
                 .into_iter()

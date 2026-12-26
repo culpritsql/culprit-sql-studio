@@ -7,7 +7,11 @@ export type WaitMeasurement = { key: NativeMeasurementKey,
 /**
  * Source-native category identity, independent of a localized label or a particular engine's numeric codes.
  */
-category: string, unit: RuntimeMetricUnit, total: MeasurementValue, average: number | null, minimum: MeasurementValue | null, maximum: MeasurementValue | null, 
+category: string, unit: RuntimeMetricUnit, 
+/**
+ * `None` when the source gave a number that can't be right.
+ */
+total: MeasurementValue | null, average: number | null, minimum: MeasurementValue | null, maximum: MeasurementValue | null, 
 /**
  * The value of the latest execution. None when the source doesn't say which one that is.
  */

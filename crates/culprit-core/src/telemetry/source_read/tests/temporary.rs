@@ -3,10 +3,10 @@ use super::{
     CollectionRequest, CollectionSelection, CollectionSubject, DatabaseIdentity, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
     DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
-    ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext, NativeSourceReadScope, SessionLifecycle,
-    SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext, SessionLifecycle, SnapshotCaptureHeader,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
@@ -97,8 +97,13 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         reference.clone(),
     )
     .unwrap();
-    episode.report =
-        Some(DiagnosticReport::OriginalObservation { observation: reference, peers: vec![], verdict: None });
+    episode.report = Some(DiagnosticReport::OriginalObservation {
+        observation: reference,
+        peers: vec![],
+        left_out: 0,
+        definitions: vec![],
+        verdict: None,
+    });
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::Unsupported);
     let focus = episode
@@ -128,7 +133,7 @@ fn task(execution: u32) -> TaskSpaceObservation {
     );
     request.statement_identity = Some(NativeIdentity::new("original-statement-handle"));
     TaskSpaceObservation {
-        source: crate::source_id::TASK_SPACE.into(),
+        source: culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
         observed_at: "2020-01-01T12:00:02.2Z".into(),
         task: TaskSpaceIdentity {
             session_id: "42".into(),
@@ -168,13 +173,13 @@ fn result(
         observed_until: "2020-01-01T12:00:03Z".into(),
     };
     let mut coverage = StateSourceCoverage::observed(
-        crate::source_id::TASK_SPACE.into(),
+        culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
         tasks.len() as u32,
         state != culprit_model::coverage::SourceState::Partial,
     );
     if state == culprit_model::coverage::SourceState::Unavailable {
         coverage = StateSourceCoverage::unavailable(
-            crate::source_id::TASK_SPACE.into(),
+            culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
             culprit_model::error::ErrorCode::PermissionDenied,
             None,
         );
@@ -182,7 +187,7 @@ fn result(
     let source = CollectionDescription {
         target: fixture.source.target.clone(),
         partition: SourcePartition::Target,
-        source: crate::source_id::TASK_SPACE.into(),
+        source: culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
@@ -223,7 +228,7 @@ fn result(
         .collect();
     let capture = DiagnosticCaptureRef {
         capture,
-        manifest_sha256: manifest,
+        manifest_sha256: manifest.into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     (source, capture, rows)
@@ -233,7 +238,7 @@ fn an_empty_native_result_cannot_be_relabelled_by_an_unrelated_focus_or_owner() 
     let fixture = fixture(false);
     let (source, _, _) = result(&fixture, Vec::new(), culprit_model::SourceState::Partial);
     let context = source.observation.execution_context().unwrap().clone();
-    let coverage = StateSourceCoverage::observed(crate::source_id::TASK_SPACE.into(), 0, false);
+    let coverage = StateSourceCoverage::observed(culprit_mssql::read_sources::activity::TASK_SPACE.id.into(), 0, false);
     let question = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors);
     let bind = |native, context| fixture.focus.snapshot_description(native, context, coverage.clone());
     assert_eq!(bind(question, context.clone()).unwrap(), source);
@@ -281,7 +286,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
     let original = fixture(true);
     assert!(original.source.target.database().unwrap().incarnation.is_none());
     let context = original.source.snapshot_read_context().unwrap();
-    assert!(NativeSourceReadScope::from_context(&context).is_err());
+    assert!(!SourcePartition::Target.identifies_database(&context.target));
     assert!(original.execution.matches_context(&context));
     assert!(original.focus.matches_basis(&original.source, &original.original, &original.execution));
     assert!(DiagnosticFocus::SourceRead { focus: Box::new(original.focus) }.activity_participant().is_none());
@@ -389,6 +394,15 @@ fn several_native_contexts_coexist_without_spill_bad_estimate_or_exclusive_cause
     assert_ne!(answer.basis_context.observed_until, answer.result_context.observed_from);
 }
 #[test]
+fn a_saved_answer_is_from_a_database_in_the_role_that_the_original_knew() {
+    let mut answer = answer(&fixture(true), vec![task(0)], culprit_model::coverage::SourceState::Collected);
+    let writable = answer.result_context.database_writable.unwrap();
+    for (role, valid) in [(Some(writable), true), (None, true), (Some(!writable), false)] {
+        answer.basis_context.database_writable = role;
+        assert_eq!(answer.is_valid(), valid, "{role:?}");
+    }
+}
+#[test]
 fn a_logged_boundary_alone_is_not_a_version_protector_or_memory_pressure_verdict() {
     let original = fixture(false);
     let answer = answer(&original, vec![task(0)], culprit_model::coverage::SourceState::Collected);
@@ -458,7 +472,7 @@ fn full_roster_validation_rejects_wrong_receipts_missing_rows_and_native_clock_o
         match defect {
             "ordinal" => rows[1].0.row_ordinal = 0,
             "reordered" => rows.swap(0, 1),
-            "payload" => rows[0].0.payload_sha256 = digest(b"forged"),
+            "payload" => rows[0].0.payload_sha256 = digest(b"forged").into(),
             "missing-row" => {
                 rows.pop();
             }
@@ -584,8 +598,7 @@ fn a_saved_answer_cannot_be_rebound_to_another_database_or_engine_by_reusing_the
     assert!(changed.is_valid());
     assert_eq!(&*changed.basis, answer.basis());
     assert!(!answer.matches_focus(&changed));
-    let stage =
-        SourceReadStage { focus: changed.clone(), state: SourceReadStageState::Answered { answer: Box::new(answer) } };
+    let stage = SourceReadStage::new(changed.clone(), SourceReadStageState::Answered { answer: Box::new(answer) });
     assert!(!stage.is_valid());
 
     changed.target =
@@ -603,7 +616,7 @@ fn recorded_task_receipts_must_belong_to_the_observed_sql_server_population() {
     let allocations = contribution(&valid, TemporaryResourceMechanism::UserAllocations).evidence();
     assert_eq!(allocations, valid.checked_task_contexts.as_slice());
     let mut substituted = valid.clone();
-    substituted.checked_task_contexts[0].payload_sha256 = digest(b"other-task-payload");
+    substituted.checked_task_contexts[0].payload_sha256 = digest(b"other-task-payload").into();
     assert!(substituted.checked_task_contexts[0].is_valid());
     assert!(!substituted.is_valid());
 
@@ -670,8 +683,7 @@ fn observed_boundary(
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    let reference =
-        DiagnosticEvidenceRef::from_export(&source, &digest(capture.observation_id.as_bytes()), &row, 0).unwrap();
+    let reference = boundary_reference(&source, &row);
     let update = observe_diagnostic_original(
         &source,
         &reference.capture_ref(),
@@ -684,19 +696,26 @@ fn observed_boundary(
     (source, row, update)
 }
 
+fn boundary_reference(source: &CollectionDescription, row: &ExportedRecord) -> DiagnosticEvidenceRef {
+    DiagnosticEvidenceRef::from_export(source, &digest(row.capture.observation_id.as_bytes()), row, 0).unwrap()
+}
+
 #[test]
 fn cleanup_question_requires_the_existing_attention_age_on_the_exact_authenticated_boundary() {
     let seed = fixture(true);
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors);
+    let (_, _, opened) = observed_boundary(&seed, Some("1801"), "2020-01-01T12:00:01Z", None);
+    let asked = opened.checkpoint.episodes[0].source_read_focus(question).unwrap().unwrap();
     for (age, expected) in
         [(None, false), (Some("0"), false), (Some("1799"), false), (Some("1800"), true), (Some("3600"), true)]
     {
         let (source, row, update) = observed_boundary(&seed, age, "2020-01-01T12:00:01Z", None);
-        assert_eq!(update.checkpoint.episodes.len(), 1, "all original boundary observations remain history");
-        let episode = &update.checkpoint.episodes[0];
-        let focus = episode
-            .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
-            .unwrap()
-            .unwrap();
+        let basis = boundary_reference(&source, &row);
+        // The same question about this observation. Only its age may decide whether it's refused.
+        let focus = SourceReadFocus { basis: Box::new(basis), ..asked.clone() };
+        let nominated: Vec<_> =
+            update.checkpoint.episodes.iter().map(|episode| episode.source_read_focus(question).unwrap()).collect();
+        assert_eq!(nominated, Vec::from_iter(expected.then(|| Some(focus.clone()))), "{age:?}");
         assert_eq!(focus.matches_original(&source, &row), expected, "{age:?}");
         assert_eq!(focus.matches_basis(&source, &row, &seed.execution), expected, "{age:?}");
         if expected {
@@ -737,19 +756,19 @@ fn replay_cannot_introduce_a_cleanup_read_after_the_adverse_boundary_has_advance
 }
 
 #[test]
-fn a_boundary_first_seen_young_can_pin_its_first_adverse_original_without_rebinding_later() {
+fn a_boundary_first_seen_young_pins_its_first_adverse_original_without_rebinding_later() {
     let seed = fixture(true);
     let (_, _, young) = observed_boundary(&seed, Some("30"), "2020-01-01T12:00:01Z", None);
     let (source, row, adverse) =
         observed_boundary(&seed, Some("1830"), "2020-01-01T12:30:01Z", Some(&young.checkpoint));
+    assert!(young.checkpoint.episodes.is_empty(), "a transaction of half a minute is no incident");
     let episode = &adverse.checkpoint.episodes[0];
-    assert_eq!(episode.first, young.checkpoint.episodes[0].first);
-    assert_ne!(episode.latest, episode.first);
+    assert_eq!(episode.first, boundary_reference(&source, &row));
     let focus = episode
         .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
         .unwrap()
         .unwrap();
-    assert_eq!(*focus.basis, episode.latest);
+    assert_eq!(*focus.basis, episode.first);
     assert!(focus.matches_original(&source, &row));
     let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
     let mut checkpoint = adverse.checkpoint;
@@ -764,7 +783,7 @@ fn a_boundary_first_seen_young_can_pin_its_first_adverse_original_without_rebind
             .unwrap(),
         focus
     );
-    assert_eq!(retained.first, young.checkpoint.episodes[0].first);
+    assert_eq!(retained.first, *focus.basis);
     let deferred = retained
         .transition_source_read(
             &focus,
@@ -801,6 +820,10 @@ fn local_resource_headers_match_only_their_exact_bounded_snapshot_request() {
         panic!()
     };
     snapshot.dataset = SnapshotDataset::Operational;
+    assert!(foreign.matches_request(&request).is_ok(), "the counters of a database say whether it is writable");
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Settings);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut foreign.observation else { panic!() };
+    snapshot.dataset = SnapshotDataset::Settings;
     assert!(
         foreign.matches_request(&request).is_err(),
         "a local role header cannot qualify an unrelated source family"

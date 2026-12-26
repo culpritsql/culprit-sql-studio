@@ -13,6 +13,23 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     }
 }
 
+impl<Request> PageWaitObservation<Request> {
+    /// A task waits for a page in memory, and the login may not see what that page is.
+    pub fn hides_task_page(&self) -> bool {
+        self.task_wait.as_ref().is_some_and(|task| task.resource.kind == WaitResourceKind::MemoryPage)
+            && self.resolution == PageWaitResolution::PermissionDenied
+    }
+}
+
+impl<N, L> PageWaitObservation<RequestPoint<N, L>> {
+    /// The statement that ran while the task waited. Nothing is checked again behind a hidden page, so there the
+    /// request's own row of the same read names it.
+    pub fn waiting_statement(&self) -> Option<&NativeIdentity> {
+        let own = || self.request.statement_identity.as_ref().filter(|_| self.hides_task_page());
+        self.statement_identity.as_ref().or_else(own)
+    }
+}
+
 /// A checked task and its original page. A coordinator's current wait cannot
 /// identify a parallel task or fill in a missing task generation.
 struct TaskSelection<'a> {
@@ -65,7 +82,7 @@ impl TaskSelection<'_> {
             && same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.wait.address)
             && (row.before.request != PageWaitRequestState::SameStatement
-                || page.request.statement_identity() == self.wait.origin.statement_identity)
+                || self.wait.origin.work().goes_on_as(page.request.work()))
             && self.matches_current_task(page.task_wait.as_ref(), &row.before)
             && (row.target_state != PageWriterTargetState::CurrentMapped
                 || page.resolution == PageWaitResolution::ObservedAtBothBounds
@@ -190,7 +207,7 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
         frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, impl ActivityFocusSource>,
     ) -> bool
     where
-        RequestPoint<N, L>: PartialEq,
+        RequestPoint<N, L>: Clone + PartialEq,
     {
         self.is_valid() && self.participant.matches_frame(frame)
     }

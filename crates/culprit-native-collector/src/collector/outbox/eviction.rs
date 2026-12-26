@@ -26,6 +26,21 @@ impl Files {
         self.resume_discard()
     }
 
+    /// Nothing was sent for this reservation, so nothing of it stays. If the process ends in between, recovery finds a
+    /// read that never started.
+    pub(super) fn withdraw(&mut self, reservation: &Reservation) -> Result<()> {
+        let id = &reservation.entry.identity.observation_id;
+        let capture = self.journal.capture(id)?;
+        if capture.identity != reservation.entry.identity || capture.state != OutboxCaptureState::Capturing {
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+        }
+        if matches!(capture.source_work, SourceWorkState::Active | SourceWorkState::Unconfirmed) {
+            return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
+        }
+        self.remove_capture_files(id)?;
+        self.journal.withdraw(id)
+    }
+
     pub(super) fn resume_discard(&mut self) -> Result<()> {
         let Some(id) = self.journal.pending_discard()? else { return Ok(()) };
         self.journal.check_discard(&id)?;

@@ -1,7 +1,11 @@
 use super::*;
 use crate::reads::fixture_owner;
 use culprit_protocol::SourcePartition;
-use culprit_protocol::{CollectionStop, text_query::Row};
+use culprit_protocol::{
+    CollectionStop,
+    activity::{MissingPart, MissingReason},
+    text_query::Row,
+};
 use std::collections::VecDeque;
 
 const BACKEND: &str = "2026-11-15T08:00:00.000001Z";
@@ -94,7 +98,7 @@ async fn original() -> SessionActionTarget {
     let before = Context::observe(&mut reader, &meta).await.unwrap().unwrap();
     let frame = native::activity::observe_rows(
         &mut reader,
-        &native::activity::target_query(true, 42, "'client backend'", ""),
+        &native::activity::target_query(crate::backend_activity::view_columns(180_000), 42, "'client backend'", ""),
         &meta.database_oid_string(),
         &CollectionBudget::default(),
     )
@@ -245,7 +249,7 @@ fn a_command_is_a_word_of_the_engine() {
         ("alice@example.com owes 4217", None),
         ("4217", None),
     ] {
-        record.sql = Some(sql.into());
+        record.sql = Ok(sql.into());
         assert_eq!(native::activity::project(&record).command.as_deref(), command, "{sql}");
     }
 }
@@ -289,4 +293,168 @@ async fn replacement_transport_invalidates_even_an_identical_backend_witness() {
     assert!(act(&mut reader, &target, SessionAction::Cancel).await.is_err());
     assert_eq!(reader.calls.len(), before_signal);
     assert_eq!(reader.replies.len(), 1);
+}
+
+/// One of `all` sessions of the server, `waiting` of which wait for a lock.
+fn one_of(pid: &str, waits: bool, all: &str, waiting: Option<&str>) -> Row {
+    let wait = waits.then_some("Lock");
+    let event = waits.then_some("transactionid");
+    row(&[
+        ("observed_at", Some(AT)),
+        ("pid", Some(pid)),
+        ("backend_type", Some("client backend")),
+        ("backend_start", Some(BACKEND)),
+        ("query_start", Some(REQUEST)),
+        ("database_oid", Some("16384")),
+        ("database", Some("shop")),
+        ("state", Some("active")),
+        ("wait_event_type", wait),
+        ("wait_event", event),
+        ("elapsed_ms", Some("2000")),
+        ("rows_in_scope", Some(all)),
+        ("waiting_rows", waiting),
+    ])
+}
+
+/// A pool of 800 connections used to end the whole view with an error, just when somebody needs it.
+#[tokio::test]
+async fn a_view_of_more_sessions_than_fit_shows_the_most_useful_ones_and_counts_the_rest() {
+    for (all, waiting, note, complete) in [
+        ("2", Some("0"), None, true),
+        ("800", Some("0"), Some("Shows 2 of this database's 800 sessions."), true),
+        ("800", Some("1"), Some("Shows 2 of this database's 800 sessions."), false),
+        ("800", None, Some("Shows 2 of this database's 800 sessions."), false),
+    ] {
+        let sessions = vec![one_of("42", false, all, waiting), one_of("43", false, all, waiting)];
+        let mut reader =
+            Reader { replies: [Ok(vec![metadata()]), Ok(sessions), Ok(vec![])].into(), ..Default::default() };
+        let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
+        let live = live(&mut reader, HOST, PORT, fixture_owner(), Environment::Production, &budget).await.unwrap();
+        assert_eq!(live.sessions.len(), 2, "{all} sessions");
+        let said = live.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>();
+        assert_eq!(said.len(), usize::from(note.is_some()));
+        assert!(note.is_none_or(|note| said[0].starts_with(note)), "{said:?}");
+        assert_eq!(live.blocking_is_complete, complete, "{waiting:?} wait");
+    }
+}
+
+/// Session 42 waits for session 43, and the server answers every question about it.
+fn a_wait() -> Vec<Result<Vec<Row>>> {
+    let blocker = [
+        ("observed_at", Some(AT)),
+        ("pid", Some("43")),
+        ("backend_type", Some("client backend")),
+        ("backend_start", Some(BACKEND)),
+        ("query_start", Some(REQUEST)),
+        ("database_oid", Some("16384")),
+        ("database", Some("shop")),
+        ("state", Some("active")),
+        ("blocking_waiters", Some("[42]")),
+    ];
+    vec![
+        Ok(vec![metadata()]),
+        Ok(vec![one_of("42", true, "2", Some("1")), one_of("43", false, "2", Some("1"))]),
+        Ok(vec![row(&[("pid", Some("42")), ("owners", Some("[43]"))])]),
+        Ok(vec![row(&blocker)]),
+        Ok(vec![row(&[("pid", Some("42")), ("locktype", Some("relation")), ("object", Some("public.orders"))])]),
+        Ok(vec![]),
+    ]
+}
+
+/// The view used to fail as a whole, although the sessions were there.
+#[tokio::test]
+async fn sessions_stay_when_a_part_of_the_answer_about_them_does_not_come() {
+    const WALK: usize = 2;
+    const NAMES: usize = 4;
+    const TEXTS: usize = 5;
+    let late = || CollectionStop::TimedOut.error();
+    let refused = || {
+        use culprit_model::error::{DatabaseCode, DatabaseFailure};
+        let code = culprit_model::ErrorCode::PermissionDenied;
+        Error::database(code, DatabaseFailure::Other, DatabaseCode::sql_state("42501"))
+    };
+    let (gone, denied) =
+        (MissingReason::NotInTime, MissingReason::Refused { code: culprit_model::ErrorCode::PermissionDenied });
+    let part = |part, reason| MissingPart { part, reason };
+    // Which question fails, how many are asked then, what is missing, whether it is known who waits for whom, and the
+    // object that has a name.
+    for (failing, error, asked, missing, is_complete, names) in [
+        (WALK, late(), 3, vec![part(AnswerPart::Locks, gone), part(AnswerPart::Statements, gone)], false, 0),
+        (WALK, refused(), 4, vec![part(AnswerPart::Locks, denied)], false, 0),
+        (NAMES, late(), 5, vec![part(AnswerPart::ObjectName, gone), part(AnswerPart::Statements, gone)], true, 0),
+        (NAMES, refused(), 6, vec![part(AnswerPart::ObjectName, denied)], true, 0),
+        (TEXTS, late(), 6, vec![part(AnswerPart::Statements, gone)], true, 1),
+        (TEXTS, refused(), 6, vec![part(AnswerPart::Statements, denied)], true, 1),
+    ] {
+        let mut replies = a_wait();
+        replies[failing] = Err(error);
+        if failing == WALK {
+            // Nobody asks about the blockers of an answer that didn't come, nor about their locks.
+            replies.drain(WALK + 1..TEXTS);
+        }
+        let mut reader = Reader { replies: replies.into(), ..Default::default() };
+        let live = view(&mut reader, Environment::Production).await.unwrap();
+        assert_eq!(live.sessions.len(), 2);
+        assert_eq!((reader.calls.len(), &live.missing), (asked, &missing));
+        assert_eq!((live.blocking_is_complete, live.locks.len()), (is_complete, names), "{missing:?}");
+        let blocker = is_complete.then(|| live.sessions[1].id.clone());
+        assert_eq!(live.sessions[0].blocked_by, blocker, "{missing:?}");
+    }
+    let mut reader = Reader { replies: a_wait().into(), ..Default::default() };
+    assert!(view(&mut reader, Environment::Production).await.unwrap().missing.is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_about_other_sessions_still_ends_the_view() {
+    let mut replies = a_wait();
+    replies[2] = Err(CollectionStop::SourceChanged.error());
+    let error = view(&mut Reader { replies: replies.into(), ..Default::default() }, Environment::Production).await;
+    assert_eq!(CollectionStop::from_error(&error.err().unwrap()), CollectionStop::SourceChanged);
+}
+
+/// Another connection doesn't have to be the same server, so nobody asks it whether these are still its sessions.
+#[tokio::test]
+async fn a_session_can_only_be_ended_from_a_view_that_checked_its_server_twice() {
+    let member = || Ok(vec![member("127.0.0.1")]);
+    let mut waiting = a_wait();
+    waiting.truncate(2);
+    waiting.insert(1, member());
+    waiting.push(Err(CollectionStop::TimedOut.error()));
+    let mut reader = Reader { replies: waiting.into(), ..Default::default() };
+    let live = view(&mut reader, Environment::Local).await.unwrap();
+    assert_eq!((live.sessions.len(), reader.calls.len()), (2, 4));
+    assert!(live.session_actions.is_empty() && live.sessions.iter().all(|one| one.action_target.is_none()));
+    assert_eq!(
+        live.session_actions_note.as_deref(),
+        Some(
+            "Culprit lost the connection that read these sessions, so it can't confirm that they are still the same \
+             and offers no way to cancel or end them. Refresh to try again."
+        )
+    );
+
+    let calm = Ok(vec![one_of("42", false, "1", Some("0"))]);
+    let replies = [Ok(vec![metadata()]), member(), calm, Ok(vec![metadata()]), member(), Ok(vec![])];
+    let live = view(&mut Reader { replies: replies.into(), ..Default::default() }, Environment::Local).await.unwrap();
+    assert_eq!(live.session_actions, [SessionAction::Cancel, SessionAction::Terminate]);
+    assert_eq!(live.session_actions_note, None);
+}
+
+async fn view(reader: &mut Reader, environment: Environment) -> Result<LiveSessions> {
+    live(reader, HOST, PORT, fixture_owner(), environment, &CollectionBudget::default()).await
+}
+
+#[test]
+fn a_view_with_too_many_waits_says_which_part_of_the_blocking_it_shows() {
+    let said = |asked, not_asked| {
+        let status = culprit_protocol::activity::BlockingClosureStatus::LookupLimit;
+        limited_walk(&native::activity::BlockingWalk { status, asked: (0..asked).collect(), not_asked })
+            .as_str()
+            .to_owned()
+    };
+    assert_eq!(
+        said(64, 1_137),
+        "Asked whom 64 of the 1201 waiting sessions wait for. The longest wait for each lock came first, and the others \
+         usually stand behind it."
+    );
+    assert_eq!(said(1, 0), "A session here waits for more sessions than this view can show. It names 64 of them.");
 }

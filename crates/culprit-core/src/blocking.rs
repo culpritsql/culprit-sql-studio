@@ -11,7 +11,7 @@ mod native_lock;
 #[cfg(test)]
 mod native_output;
 mod output_retention;
-pub use activity::analyze_activity_in;
+pub use activity::{analyze_activity_in, place_in};
 pub use metadata_queue::{MetadataQueueCascade, MetadataQueueEvidence, MetadataQueueResource, metadata_queue};
 pub use native_lock::NativeLockEvidence;
 pub use output_retention::{
@@ -42,6 +42,8 @@ mod tests {
             resource_usage: None,
             progress_eligible: None,
             sql_context: None,
+            code: None,
+            sql_unavailable: None,
             activity_key: None,
             action_target: None,
             id: id.into(),

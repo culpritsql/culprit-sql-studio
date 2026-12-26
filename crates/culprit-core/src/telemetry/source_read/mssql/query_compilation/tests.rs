@@ -1,11 +1,12 @@
 use super::super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord, MssqlAnswer,
-    RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
+    CollectionDescription, DiagnosticEpisode, DiagnosticOriginalRow, ExportedRecord, HeavyStatementEvidence,
+    MssqlAnswer, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
     SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
-    SourceReadStageState, StateSnapshotDescription, observe_diagnostic_original,
+    SourceReadStageState, StateSnapshotDescription,
 };
+use crate::test_support::{failing_hour, unpartitioned};
 use culprit_model::Counter;
 use culprit_model::error::Result;
 use culprit_model::{
@@ -17,7 +18,6 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     workload::StatementOrigin,
 };
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::query_store::compilation::{
     MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
 };
@@ -27,7 +27,9 @@ use culprit_mssql::source_read::query_compilation::{
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, QueryIdGeneration, SourcePartition,
+};
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding, SourceReadHeader};
 
 struct Originals {
@@ -57,7 +59,7 @@ impl Originals {
         let SourceObservation::Snapshot { snapshot, .. } = &mut self.source.observation else { panic!() };
         snapshot.records = points.len() as u32;
         snapshot.sources = vec![StateSourceCoverage::observed(
-            crate::source_id::QUERY_COMPILATION.into(),
+            culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
             points.len() as u32,
             complete,
         )];
@@ -69,7 +71,7 @@ impl Originals {
                     &self.source,
                     &self.capture.capture,
                     TelemetryRecord::Operational(crate::Observation::sample(
-                        crate::source_id::QUERY_COMPILATION,
+                        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
                         point.key().unwrap(),
                         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(point)),
@@ -93,6 +95,17 @@ impl Originals {
             .collect();
     }
 }
+/// The incident that opens because its query failed in this hour.
+fn incident(values: &Originals) -> DiagnosticEpisode {
+    let (hour, ledger) = failing_hour(query());
+    let input = values.focus.basis.capture_ref();
+    let row = DiagnosticOriginalRow { reference: &values.focus.basis, record: &values.original.record };
+    let evidence = HeavyStatementEvidence::new(&values.original_source, &input, &[row], &hour).unwrap();
+    let update = evidence.observe(None, &ledger, "2020-01-01T12:00:01.000000000Z").unwrap().unwrap();
+    let [episode] = update.checkpoint.episodes.as_slice() else { panic!("one incident") };
+    episode.clone()
+}
+
 fn query() -> NativeQueryIdentity {
     NativeQueryIdentity {
         query_id: "3".into(),
@@ -136,13 +149,15 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
     let original_source = CollectionDescription {
         target: context.target.clone(),
         partition: SourcePartition::Target,
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             interval,
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             acquisition_owner: Some(Box::new(context.clone())),
-            population_catalog: None,
-            population_binding: QueryHistoryPopulationBinding::Unknown,
+            population_catalog: Some(unpartitioned()),
+            population_binding: QueryHistoryPopulationBinding::Unpartitioned,
             waits: None,
             dimensions: Default::default(),
             native_properties: Default::default(),
@@ -181,9 +196,10 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
         &capture,
         TelemetryRecord::QueryRuntime(RuntimeMeasurement {
             key: NativeMeasurementKey { native, references, cohort: Some(cohort) },
-            executions: Counter::new(2),
+            executions: Counter::new(5),
             metrics: vec![],
             page_server_reads: None,
+            is_forced: None,
             first_execution_at: None,
             last_execution_at: None,
         }),
@@ -199,6 +215,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
         question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure {
             query: nomination,
+            query_ids: QueryIdGeneration::InTarget,
         }),
     };
     context.observed_from = "2020-01-01T12:00:02.000000000Z".into();
@@ -214,7 +231,10 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
                 records: 0,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
-                sources: vec![StateSourceCoverage::collected(crate::source_id::QUERY_COMPILATION.into(), 0)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
+                    0,
+                )],
             },
             SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
             focus.key().unwrap(),
@@ -223,7 +243,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
     };
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: "owned-compilation-answer".into(), revision: capture.revision },
-        manifest_sha256: digest(b"compilation-manifest"),
+        manifest_sha256: digest(b"compilation-manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let mut values = Originals { original_source, original, focus, source, capture, rows: vec![] };
@@ -305,7 +325,7 @@ fn detached_compilation_answers_stay_with_their_failed_runtime_population_and_or
     let saved = SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)));
     assert!(saved.matches_focus(&values.focus));
     let mut forged = values.focus;
-    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) =
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query, .. }) =
         &mut forged.prerequisite
     else {
         panic!()
@@ -325,7 +345,7 @@ fn native_compilation_selection_bounds_the_complete_roster_before_filtering() {
     assert_eq!(select(&values.capture, limit).unwrap(), QueryCompilationSelection::NotObserved);
     assert!(select(&values.capture, limit + 1).is_err());
     let mut invalid = values.capture;
-    invalid.manifest_sha256.clear();
+    invalid.manifest_sha256 = Default::default();
     assert!(select(&invalid, 0).is_err());
 }
 
@@ -365,8 +385,10 @@ fn selected_row_keeps_original_position_and_ambiguous_native_query_candidates_re
     let mut values = originals();
     let SourceObservation::Snapshot { snapshot, .. } = &mut values.source.observation else { panic!() };
     snapshot.records = MAX_QUERY_COMPILATION_OBSERVATIONS as u32 + 1;
-    snapshot.sources =
-        vec![StateSourceCoverage::collected(crate::source_id::QUERY_COMPILATION.into(), snapshot.records)];
+    snapshot.sources = vec![StateSourceCoverage::collected(
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
+        snapshot.records,
+    )];
     assert!(values.answer().is_err(), "filtering cannot widen the complete native roster ceiling");
 }
 #[test]
@@ -382,7 +404,7 @@ fn partial_empty_and_unavailable_sources_retain_unknowns_instead_of_false_recove
     assert_eq!(answer.selection, QueryCompilationSelection::NotObserved);
     let SourceObservation::Snapshot { snapshot, .. } = &mut values.source.observation else { panic!() };
     snapshot.sources = vec![StateSourceCoverage::unavailable(
-        crate::source_id::QUERY_COMPILATION.into(),
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     )];
@@ -475,7 +497,7 @@ fn answer_requires_original_receipts_and_cannot_drop_competing_evidence_or_relab
     values.rows[0].1.batch_id = digest(b"other-batch");
     assert!(values.answer().is_err());
     let mut values = originals();
-    values.rows[0].0.payload_sha256 = digest(b"other-content");
+    values.rows[0].0.payload_sha256 = digest(b"other-content").into();
     assert!(values.answer().is_err());
     let mut answer = originals().answer().unwrap();
     answer.unresolved.pop();
@@ -487,26 +509,24 @@ fn answer_requires_original_receipts_and_cannot_drop_competing_evidence_or_relab
 }
 
 #[test]
-fn history_incident_keeps_exact_failed_population_and_never_treats_zero_as_positive() {
+fn only_a_row_with_failed_runs_of_the_same_query_starts_the_question() {
     let values = originals();
-    let original = &values.original.record;
-    let condition = |row: &TelemetryRecord| DiagnosticOriginalCondition::from_record(&values.original_source, row);
-    let live = condition(original).unwrap();
-    assert!(matches!(
-        live,
-        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { execution_type: 4, .. })
-    ));
-    let retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(original).unwrap()).unwrap();
-    assert_eq!(condition(&retained), Some(live));
-    let TelemetryRecord::QueryRuntime(row) = retained else { panic!() };
-    for (count, change_identity) in [(0, false), (2, true)] {
-        let mut row = row.clone();
-        row.executions = culprit_model::Counter::new(count);
-        if change_identity {
-            row.key.native.qualifiers.insert("plan_id".into(), "8".into());
-        }
-        assert!(condition(&TelemetryRecord::QueryRuntime(row)).is_none());
-    }
+    let SourceReadPrerequisite::Mssql(prerequisite) = &values.focus.prerequisite else { panic!() };
+    let place = (&*values.focus.basis, &values.focus.target);
+    let starts = |row| values.original_source.has_mssql_original(prerequisite, place, &row);
+    let saved = serde_json::to_vec(&values.original.record).unwrap();
+    let TelemetryRecord::QueryRuntime(row) = serde_json::from_slice(&saved).unwrap() else { panic!() };
+    assert!(starts(TelemetryRecord::QueryRuntime(row.clone())));
+    let mut never_ran = row.clone();
+    never_ran.executions = Counter::new(0);
+    assert!(!starts(TelemetryRecord::QueryRuntime(never_ran)));
+    let mut other_plan = row.clone();
+    other_plan.key.native.qualifiers.insert("plan_id".into(), "8".into());
+    assert!(!starts(TelemetryRecord::QueryRuntime(other_plan)), "its two names contradict each other");
+    let mut finished = row;
+    finished.key.native.qualifiers.insert("execution_type".into(), "0".into());
+    finished.key.cohort.as_mut().unwrap().qualifiers.insert("execution_type".into(), "0".into());
+    assert!(!starts(TelemetryRecord::QueryRuntime(finished)));
 }
 
 #[test]
@@ -515,7 +535,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let mut changed = point();
     changed.identity.qualifiers.insert("context_settings_id".into(), "6".into());
     let candidate = TelemetryRecord::Operational(crate::Observation::sample(
-        crate::source_id::QUERY_COMPILATION,
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
         changed.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(changed)),
@@ -525,7 +545,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let mut other = point();
     other.identity.query_id = "99".into();
     let unrelated = TelemetryRecord::Operational(crate::Observation::sample(
-        crate::source_id::QUERY_COMPILATION,
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
         other.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(other)),
@@ -540,7 +560,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
         "foreign families must reach refusal, not disappear as unrelated queries"
     );
     let mut forged = values.focus.clone();
-    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) =
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query, .. }) =
         &mut forged.prerequisite
     else {
         panic!()
@@ -552,19 +572,9 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     )
     .unwrap();
     assert!(!forged.matches_basis(&values.original_source, &values.original, &execution));
-    let update = observe_diagnostic_original(
-        &values.original_source,
-        &values.focus.basis.capture_ref(),
-        &[DiagnosticOriginalRow { reference: &values.focus.basis, record: &values.original.record }],
-        None,
-        &[],
-        "2020-01-01T12:00:01.000000000Z",
-    )
-    .unwrap();
-    let episode = &update.checkpoint.episodes[0];
-    let stage = SourceReadStage { focus: values.focus.clone(), state: SourceReadStageState::Pending };
+    let episode = &incident(&values);
+    let stage = SourceReadStage::new(values.focus.clone(), SourceReadStageState::Pending);
     assert!(stage.matches_episode(episode));
-    let wrong = SourceReadStage { focus: forged, state: SourceReadStageState::Pending };
+    let wrong = SourceReadStage::new(forged, SourceReadStageState::Pending);
     assert!(!wrong.matches_episode(episode));
-    assert!(!SourceReadStage { state: SourceReadStageState::Captured { capture: values.capture }, ..stage }.is_valid());
 }

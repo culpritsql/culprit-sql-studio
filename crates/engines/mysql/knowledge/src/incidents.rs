@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_model::{NativeIdentity, ids::valid_evidence_key as valid_key, resources::SequenceCapacity};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::IncidentFamily};
 
 use crate::{
     galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MariadbGaleraPoint},
@@ -45,8 +45,8 @@ pub enum MysqlIncidentFamily {
     Group,
 }
 
-impl MysqlIncidentFamily {
-    pub fn measurement(
+impl IncidentFamily for MysqlIncidentFamily {
+    fn measurement(
         self,
         target: &CollectionTarget,
         partition: &SourcePartition,
@@ -88,6 +88,17 @@ impl MysqlIncidentFamily {
             _ => None,
         }
     }
+}
+
+/// What the server itself says about why a replica stopped.
+#[derive(
+    serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners,
+)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MysqlVerdict {
+    /// The source has already removed transactions that the replica still needs.
+    #[serde(rename = "mysql-source-purged-gtids")]
+    SourcePurgedGtids,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

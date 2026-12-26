@@ -124,25 +124,41 @@ fn optional_native_layouts_compile_typed_nulls_without_references_to_unsupported
         assert!(sql.contains("SELECT TOP (@P1)"));
     }
 }
+/// The rows of a closed hour never change, so a read that ends here would lose that hour for good.
 #[test]
-fn omitted_or_malformed_native_statistics_fail_instead_of_inventing_null_or_zero() {
-    for (field, value) in [
-        ("last_cpu_time", Val::Float(1.5)),
-        ("max_rowcount", Val::Int(-1)),
-        ("stdev_dop", Val::Float(f64::INFINITY)),
-        ("avg_cpu_time", Val::Float(f64::NAN)),
+fn a_statistic_that_cannot_be_right_is_missing_and_the_others_of_its_row_stay() {
+    let known = [("max_rowcount", Val::Int(3)), ("stdev_dop", Val::Float(0.5))];
+    let row = replace(&crate::query_store::reads::fixture::runtime_row(1000), &known);
+    let whole = decoded(&row).metrics;
+    for (field, value, key) in [
+        ("max_rowcount", Val::Int(-1), Key::Rows),
+        ("stdev_dop", Val::Float(f64::INFINITY), Key::Parallelism),
+        ("avg_cpu_time", Val::Float(f64::NAN), Key::CpuTime),
+        ("avg_cpu_time", Val::Float(-1.0), Key::CpuTime),
     ] {
-        let row = replace(&crate::query_store::reads::fixture::runtime_row(1000), &[(field, value)]);
-        assert!(
-            crate::query_store::reads::fixture::record(
-                &row,
-                TelemetryStream::QueryRuntime,
-                StatementReferences::default()
-            )
-            .is_err()
-        );
+        let mut expected = whole.clone();
+        let metric = expected.iter_mut().find(|metric| metric.key == key).unwrap();
+        match field.split_once('_').unwrap().0 {
+            "max" => metric.maximum = None,
+            "stdev" => metric.standard_deviation = None,
+            _ => metric.average = None,
+        }
+        assert_ne!(expected, whole, "{field}");
+        assert_eq!(decoded(&replace(&row, &[(field, value)])).metrics, expected, "{field}");
     }
+}
+#[test]
+fn a_statistic_of_another_type_or_without_its_column_ends_the_read() {
     let row = crate::query_store::reads::fixture::runtime_row(1000);
+    let another_type = replace(&row, &[("last_cpu_time", Val::Float(1.5))]);
+    assert!(
+        crate::query_store::reads::fixture::record(
+            &another_type,
+            TelemetryStream::QueryRuntime,
+            StatementReferences::default()
+        )
+        .is_err()
+    );
     let values = row
         .columns()
         .filter(|(field, _)| *field != "last_cpu_time")

@@ -1,6 +1,6 @@
 //! What the six histories send.
 use crate::activity::reads::IdentityDetail;
-use crate::deadlock_history::reads::{database, native, system_health as xel};
+use crate::deadlock_history::reads::{continued, database, native, system_health as xel};
 use crate::local_source::{self, Detail};
 use crate::query_store::{
     QueryStoreReadMode,
@@ -83,5 +83,5 @@ pub(crate) fn database_deadlocks() -> Vec<String> {
 }
 
 pub(crate) fn system_health() -> Vec<String> {
-    vec![xel::CONFIGURATION.to_owned(), native::read_sql(false)]
+    vec![xel::CONFIGURATION.to_owned(), continued::events_sql()]
 }

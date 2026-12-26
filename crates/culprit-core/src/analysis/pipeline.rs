@@ -42,7 +42,7 @@ mod mysql;
 mod operational_reports;
 pub use operational_reports::shared_sections;
 pub(crate) mod postgres_cleanup;
-use culprit_protocol::capture_history as recorded_operational;
+use culprit_protocol::{capture_history as recorded_operational, derived_diagnosis::responsibility::Responsibility};
 mod replication;
 mod runtime_populations;
 mod statement_work;
@@ -295,16 +295,26 @@ impl Pipeline {
         &self.checks
     }
 
+    /// What the check of a finding declared about who or what can be responsible. An error if nobody registered it.
+    pub(crate) fn responsible(&self, check: &culprit_model::CheckId) -> culprit_model::Result<Responsibility> {
+        let registered = self.checks.iter().find(|registered| registered.id() == check);
+        let refused = || culprit_model::locate_error!(culprit_model::EngineRefusal::InvalidSource.into());
+        registered.map(RegisteredCheck::responsible).ok_or_else(refused)
+    }
+
     pub fn run_admitted(
         &self,
         snapshot: Snapshot,
         roster: &culprit_model::Roster,
         engine: culprit_model::Engine,
     ) -> culprit_model::error::Result<Report> {
-        self.run_with_contributions(snapshot, roster, engine, &Contributions::default())
+        let mut report = self.run_with_contributions(snapshot, roster, engine, &Contributions::default())?;
+        super::cases::answer(&mut report, self, engine.grammar());
+        Ok(report)
     }
 
-    /// Run checks over the admitted snapshot and contributions from its original acquisition.
+    /// Run checks over the admitted snapshot and contributions from its original acquisition. Its caller has the rows that
+    /// answer who is responsible.
     pub fn run_with_contributions(
         &self,
         snapshot: Snapshot,
@@ -331,12 +341,10 @@ impl Pipeline {
         let engines = culprit_model::CheckEngines::Admitted(roster);
         let pipeline =
             extra.iter().fold(Self::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
-        pipeline.run_in(
-            snapshot,
-            culprit_model::engine_access::EngineAccess::admitted(engine),
-            engines,
-            &Contributions::default(),
-        )
+        let access = culprit_model::engine_access::EngineAccess::admitted(engine);
+        let mut report = pipeline.run_in(snapshot, access, engines, &Contributions::default())?;
+        super::cases::answer(&mut report, &pipeline, engine.grammar());
+        Ok(report)
     }
 
     fn detect(
@@ -361,13 +369,14 @@ impl Pipeline {
             sections.contribute(section.clone())?;
         }
         let checks = super::checks::context::CheckContext::new(source, &scan)?;
+        let judging: Vec<_> = self.checks.iter().filter(|check| check.is_for(&scan)).collect();
         let mut detection = detect(
-            &self.checks,
+            &judging,
             &snapshot.server,
             roster,
             |check| check.admitted_info_in(engines, source.policies()),
-            |check| check.evidence_in(snapshot, source.access()),
-            |check| Ok(checks.with_unlisted(check.run_prepared(&checks)?)),
+            |check| check.evidence_in(snapshot, source.access(), &contributions),
+            |check| Ok(checks.with_the_rest(check.run_prepared(&checks)?)),
         )?;
         let refinement =
             crate::analysis::refine::with_context(&checks, |cx| refine_all(cx, &mut detection.findings, roster))?;
@@ -810,6 +819,7 @@ mod tests {
     fn task_space_replay_keeps_empty_custom_source_coverage_and_withholds_invalid_clocks() {
         use crate::telemetry::TaskSpaceSnapshot;
         use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_mssql::own_reports::MssqlReport;
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let source = "embedded.task-observations";
@@ -832,7 +842,11 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let explanation = report.sections.task_space().unwrap();
+        let [crate::EngineReport::Mssql(MssqlReport::TaskSpace(explanation))] =
+            report.sections.engine_reports().collect::<Vec<_>>()[..]
+        else {
+            panic!("one report of the scan's own engine")
+        };
         assert_eq!(explanation.source_state, Some(SourceState::Empty));
         assert_eq!(explanation.source_reason.as_deref(), Some("native task read was empty"));
         assert!(explanation.entries.is_empty());
@@ -846,7 +860,7 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert!(report.sections.task_space().is_none());
+        assert_eq!(report.sections.engine_reports().count(), 0);
         let unavailable = report.snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
         assert_eq!(unavailable.state, SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(t!("view.task_space.invalid_capture").as_str()));

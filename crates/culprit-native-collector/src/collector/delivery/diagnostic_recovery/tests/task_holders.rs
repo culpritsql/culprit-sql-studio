@@ -1,8 +1,8 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
 
-use culprit_core::telemetry::MssqlDiagnosticFocus;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus};
+use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql::request_work::mssql_request_statement_identity;
 
 use super::*;
@@ -48,7 +48,7 @@ impl ManualArchive {
         let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
         if long_running {
             let TelemetryRecord::Activity(actor) = &mut fixture.activity_rows[0] else { panic!() };
-            actor.elapsed_ms = Some(culprit_model::Counter::new(120_000));
+            actor.elapsed_ms = Some(culprit_model::Counter::new(420_000));
             actor.key.session.generation = "2020-01-01T11:58:00.0000000".into();
             actor.key.request.as_mut().unwrap().generation = "2020-01-01T11:58:01.0000000".into();
             actor.statement_identity = Some(
@@ -148,7 +148,10 @@ impl ManualArchive {
         else {
             panic!()
         };
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question else { panic!() };
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })) = *question
+        else {
+            panic!()
+        };
         Self {
             root,
             store,
@@ -163,6 +166,16 @@ impl ManualArchive {
     }
 }
 
+async fn authenticate_question(
+    store: &ObjectRecoveryStore,
+    contract: &Contract,
+    focus: &PageTaskHolderFocus,
+) -> Result<()> {
+    let question = DiagnosticFocus::own(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(focus.clone()) });
+    let from = question.built_from().unwrap();
+    super::super::built_from::authenticate(store, contract, &question, &from).await
+}
+
 fn request(selection: CollectionSelection) -> CollectionRequest {
     CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() }
 }
@@ -175,17 +188,17 @@ async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cann
         ObjectRecoveryStore::open(FileObjects::at(&fixture.root.path().join("recovery")), fixture.contract.clone())
             .await
             .unwrap();
-    super::super::task_holders::authenticate_focus(&cold, &fixture.contract, &fixture.focus).await.unwrap();
+    authenticate_question(&cold, &fixture.contract, &fixture.focus).await.unwrap();
     let episode = DiagnosticEpisode::start(
         fixture.original.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
             key: fixture.focus.participant.original.key.clone(),
             statement_identity: fixture.focus.participant.statement_identity.clone().unwrap(),
             parent: Box::new(fixture.focus.participant.parent.clone()),
             page: Box::new(fixture.focus.page.clone()),
             task: Box::new(fixture.focus.task.clone()),
             database_writable: true,
-        }),
+        })),
         culprit_model::UtcInstant::parse(&fixture.focus.task.observed_at).unwrap(),
         fixture.focus.page.clone(),
     )
@@ -202,7 +215,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
     let fixture = ManualArchive::new().await;
     let mut source = fixture.source.clone();
     let mut other = capture_reference(&fixture.original).unwrap();
-    other.manifest_sha256 = digest(b"not-the-original-manifest");
+    other.manifest_sha256 = digest(b"not-the-original-manifest").into();
     let SourceObservation::Snapshot {
         header: None,
         scope:
@@ -231,7 +244,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
                 let rows = super::super::input_rows(&original).unwrap();
                 let activity = super::super::activity_rows(&rows).unwrap();
                 let frame = ActivityFrameEvidence::new(&fixture.original.source, &activity, true).unwrap();
-                MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap()
+                MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits()
             },
         )),
         None,
@@ -245,7 +258,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
     let mut focus = fixture.focus.clone();
     focus.page = reference;
     assert!(focus.is_valid());
-    assert!(super::super::task_holders::authenticate_focus(&fixture.store, &fixture.contract, &focus).await.is_err());
+    assert!(authenticate_question(&fixture.store, &fixture.contract, &focus).await.is_err());
 }
 
 #[tokio::test]
@@ -260,9 +273,10 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         .iter()
         .map(|row| DiagnosticActivityRow { reference: row.reference.unwrap(), observation: row.observation })
         .collect::<Vec<_>>();
+    let earlier = a_second_earlier(source, &parent);
+    let policy = ActivityPolicy::default();
     let observed =
-        observe_diagnostic_activity(source, &parent, &rows, None, &ActivityPolicy::default(), "2020-01-01T12:00:10Z")
-            .unwrap();
+        observe_diagnostic_activity(source, &parent, &rows, Some(&earlier), &policy, "2020-01-01T12:00:10Z").unwrap();
     let episode = observed
         .checkpoint
         .episodes
@@ -295,7 +309,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         .await
         .unwrap();
     assert!(authenticated.contains(&intent.key().unwrap()));
-    let expected_requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
+    let expected_requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits();
     let selection_bytes = serde_json::to_vec(&intent.selection().unwrap()).unwrap();
     let lineage: DiagnosticInvestigationLineage = serde_json::from_slice(
         &serde_json::to_vec(&DiagnosticInvestigationLineage::from_intent(&intent).unwrap()).unwrap(),
@@ -304,21 +318,23 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     assert_eq!(serde_json::to_vec(&lineage.checked_intent().unwrap().selection().unwrap()).unwrap(), selection_bytes);
     for change in ["omitted", "injected", "token"] {
         let mut changed = intent.clone();
-        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) = &mut changed.focus
+        let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
+            original_requests, ..
+        })) = &mut changed.focus
         else {
             panic!()
         };
         match change {
             "omitted" => {
-                original_requests.pop();
+                original_requests.named.pop();
             }
             "injected" => {
-                let mut extra = original_requests[0].clone();
+                let mut extra = original_requests.named[0].clone();
                 extra.key.session.id = "999".into();
-                original_requests.push(extra);
-                original_requests.sort_by(|left, right| left.key.cmp(&right.key));
+                original_requests.named.push(extra);
+                original_requests.named.sort_by(|left, right| left.key.cmp(&right.key));
             }
-            _ => original_requests.last_mut().unwrap().statement_identity.id = "another-native-token".into(),
+            _ => original_requests.named.last_mut().unwrap().statement_identity.id = "another-native-token".into(),
         }
         assert_ne!(*original_requests, expected_requests);
         assert!(changed.is_valid(), "{change}: structured but not the authenticated full roster");
@@ -335,7 +351,8 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         );
     }
     let mut changed = intent;
-    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_context, .. }) = &mut changed.focus
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_context, .. })) =
+        &mut changed.focus
     else {
         panic!()
     };

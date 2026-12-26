@@ -2,11 +2,14 @@
 //! is a cache miss. The verified captures and work queue have separate lifetimes.
 use super::{BodyRead, BodyVersion, Connection, DefinitionBody, Result, capture_digest, failed, params};
 use rusqlite::OptionalExtension;
+use serde::{Serialize, de::DeserializeOwned};
 
 const MAX_CACHE_BYTES: u32 = 256 * 1024 * 1024;
 const MAX_ENTRIES: u32 = 100_000;
 const MAX_BODY_BYTES: u32 = 16 * 1024 * 1024;
 const EVICTION_BATCH: u32 = 32;
+/// An entry that is used all the time is marked once an hour, so asking for it writes nothing.
+const USED_SECONDS: u32 = 60 * 60;
 
 #[cfg(test)]
 mod tests;
@@ -31,65 +34,92 @@ pub(super) fn install(db: &Connection) -> Result<()> {
 
 pub(super) fn lookup(db: &Connection, scope: &str, versions: &[BodyVersion]) -> Result<Vec<Option<DefinitionBody>>> {
     let tx = db.unchecked_transaction().map_err(failed)?;
-    let mut result = Vec::with_capacity(versions.len());
-    {
-        let mut read = tx
-            .prepare_cached(
-                "SELECT body,checksum FROM definition_cache WHERE scope=?1 AND revision=?2 AND length(body)<=?3",
-            )
-            .map_err(failed)?;
-        let mut touch = tx
-            .prepare_cached("UPDATE definition_cache SET last_used=unixepoch() WHERE scope=?1 AND revision=?2")
-            .map_err(failed)?;
-        for key in versions {
-            let entry = read
-                .query_row(params![scope, key.digest, MAX_BODY_BYTES], |row| {
-                    Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
-                })
-                .optional()
-                .map_err(failed)?;
-            let Some((bytes, checksum)) = entry else {
-                result.push(None);
-                continue;
-            };
-            let value = serde_json::from_slice::<DefinitionBody>(&bytes).ok().filter(|v| v.matches(key));
-            if let Some(body) = value
-                && checksum == capture_digest(&(scope, key, &body))?
-            {
-                touch.execute(params![scope, key.digest]).map_err(failed)?;
-                result.push(Some(body));
-            } else {
-                tx.execute("DELETE FROM definition_cache WHERE scope=?1 AND revision=?2", params![scope, key.digest])
-                    .map_err(failed)?;
-                result.push(None);
-            }
-        }
-    }
+    let read = |key: &BodyVersion| read(&tx, scope, &key.digest, key, |body: &DefinitionBody| body.matches(key));
+    let result = versions.iter().map(read).collect::<Result<_>>()?;
     tx.commit().map_err(failed)?;
     Ok(result)
 }
 
 pub(super) fn store(db: &rusqlite::Transaction<'_>, scope: &str, results: Vec<BodyRead>) -> Result<()> {
-    let mut remove =
-        db.prepare_cached("DELETE FROM definition_cache WHERE scope=?1 AND revision=?2").map_err(failed)?;
-    let mut insert =
-        db.prepare_cached("INSERT INTO definition_cache VALUES(?1,?2,?3,?4,unixepoch())").map_err(failed)?;
     for result in results {
-        remove.execute(params![scope, result.requested.digest]).map_err(failed)?;
+        remove(db, scope, &result.requested.digest)?;
         if let Some(observation) = result.observed {
-            let key = observation.version;
-            if key != result.requested {
-                remove.execute(params![scope, key.digest]).map_err(failed)?;
-            }
-            let body = observation.body;
-            let bytes = serde_json::to_vec(&body).map_err(|_| super::state_failed())?;
-            if bytes.len() > MAX_BODY_BYTES as usize {
-                continue;
-            }
-            let checksum = capture_digest(&(scope, &key, &body))?;
-            insert.execute(params![scope, key.digest, bytes, checksum]).map_err(failed)?;
+            write(db, scope, &observation.version.digest, &observation.version, &observation.body)?;
         }
     }
+    evict(db, MAX_CACHE_BYTES, MAX_ENTRIES)
+}
+
+/// An entry that isn't the one it was stored as is dropped.
+pub(in crate::fleet::journal) fn read<Key: Serialize, Value: Serialize + DeserializeOwned>(
+    db: &Connection,
+    scope: &str,
+    revision: &str,
+    key: &Key,
+    fits: impl Fn(&Value) -> bool,
+) -> Result<Option<Value>> {
+    let entry = db
+        .prepare_cached(
+            "SELECT body,checksum FROM definition_cache WHERE scope=?1 AND revision=?2 AND length(body)<=?3",
+        )
+        .map_err(failed)?
+        .query_row(params![scope, revision, MAX_BODY_BYTES], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
+        })
+        .optional()
+        .map_err(failed)?;
+    let Some((bytes, checksum)) = entry else { return Ok(None) };
+    if let Some(value) = serde_json::from_slice::<Value>(&bytes).ok().filter(|value| fits(value))
+        && checksum == capture_digest(&(scope, key, &value))?
+    {
+        db.prepare_cached(
+            "UPDATE definition_cache SET last_used=unixepoch()
+             WHERE scope=?1 AND revision=?2 AND last_used<=unixepoch()-?3",
+        )
+        .map_err(failed)?
+        .execute(params![scope, revision, USED_SECONDS])
+        .map_err(failed)?;
+        return Ok(Some(value));
+    }
+    remove(db, scope, revision)?;
+    Ok(None)
+}
+
+/// Whoever writes evicts afterwards.
+pub(in crate::fleet::journal) fn write<Key: Serialize, Value: Serialize>(
+    db: &rusqlite::Transaction<'_>,
+    scope: &str,
+    revision: &str,
+    key: &Key,
+    value: &Value,
+) -> Result<()> {
+    remove(db, scope, revision)?;
+    let bytes = serde_json::to_vec(value).map_err(|_| super::state_failed())?;
+    if bytes.len() > MAX_BODY_BYTES as usize {
+        return Ok(());
+    }
+    let checksum = capture_digest(&(scope, key, value))?;
+    db.prepare_cached("INSERT INTO definition_cache VALUES(?1,?2,?3,?4,unixepoch())")
+        .map_err(failed)?
+        .execute(params![scope, revision, bytes, checksum])
+        .map(drop)
+        .map_err(failed)
+}
+
+fn remove(db: &Connection, scope: &str, revision: &str) -> Result<()> {
+    let mut remove =
+        db.prepare_cached("DELETE FROM definition_cache WHERE scope=?1 AND revision=?2").map_err(failed)?;
+    remove.execute(params![scope, revision]).map(drop).map_err(failed)
+}
+
+/// Keeps the entries of this scope that somebody has asked for last.
+pub(in crate::fleet::journal) fn keep_latest(db: &rusqlite::Transaction<'_>, scope: &str, most: u32) -> Result<()> {
+    db.execute(
+        "DELETE FROM definition_cache WHERE rowid IN (SELECT rowid FROM definition_cache WHERE scope=?1
+         ORDER BY last_used DESC,rowid DESC LIMIT -1 OFFSET ?2)",
+        params![scope, most],
+    )
+    .map_err(failed)?;
     evict(db, MAX_CACHE_BYTES, MAX_ENTRIES)
 }
 

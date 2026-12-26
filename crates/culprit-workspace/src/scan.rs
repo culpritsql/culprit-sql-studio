@@ -102,6 +102,7 @@ impl<'a> Scan<'a> {
         let dir = self.dir.clone();
         // What the database dated itself since the previous scan (schema, settings), for the change timeline.
         let summary_dir = dir.clone();
+        let mut auxiliary_notes = Vec::new();
         let selectors = std::iter::once(&requested)
             .chain(populations.iter())
             .map(|snapshot| snapshot.options.as_ref().and_then(|options| options.workload_population.clone()))
@@ -109,12 +110,16 @@ impl<'a> Scan<'a> {
         let previous = self
             .blocking
             .run(move || {
-                selectors
+                Ok(selectors
                     .iter()
                     .map(|population| reports::latest_selected_summary(&summary_dir, None, population.as_ref()))
-                    .collect::<Result<Vec<_>>>()
+                    .collect::<Vec<_>>())
             })
-            .await?;
+            .await?
+            .into_iter()
+            // This scan replaces a pointer it can't read. Until then it has nothing to compare with, and says why.
+            .map(|previous| auxiliary_read("previous-scan", previous, &mut auxiliary_notes).map(Option::flatten))
+            .collect::<Result<Vec<_>>>()?;
         let since = previous
             .iter()
             .map(|previous| UtcInstant::parse(&previous.as_ref()?.taken_at).ok())
@@ -136,7 +141,6 @@ impl<'a> Scan<'a> {
                 provider.recorded_changes_in(&since, culprit_model::engine_access::EngineAccess::admitted(self.engine))
             )
         );
-        let mut auxiliary_notes = Vec::new();
         let deadlocks = auxiliary_read("deadlocks", deadlocks, &mut auxiliary_notes)?;
         crate::ensure_source_quiet(provider)?;
         let recorded = auxiliary_read("changes", recorded, &mut auxiliary_notes)?.unwrap_or_default();
@@ -513,7 +517,7 @@ mod tests {
         };
 
         assert!(scan.finish(workspace.connections().durable_routes(), route,).await.is_err());
-        assert_eq!(reports::report_ids(&dir), ["20261110T080000Z"]);
+        assert_eq!(reports::report_ids(&dir).unwrap(), ["20261110T080000Z"]);
     }
 
     #[test]
@@ -631,10 +635,10 @@ mod tests {
         let expected = snapshot.sources.clone();
         for source in [
             culprit_core::source_id::CURRENT_REQUEST_MEMORY,
-            culprit_core::source_id::SESSION_MEMORY,
-            culprit_core::source_id::PAGE_WAIT_TARGETS,
-            culprit_core::source_id::TASK_SPACE,
-            culprit_core::source_id::MEMORY_FAILURES,
+            culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name,
+            culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id,
+            culprit_mssql::read_sources::activity::TASK_SPACE.id,
+            culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
             culprit_core::source_id::NATIVE_FAILURES,
         ] {
             let outcome = snapshot.sources.iter().find(|outcome| outcome.source == source).unwrap();
@@ -693,18 +697,19 @@ mod tests {
 
     #[test]
     fn a_single_native_outcome_accounts_for_the_opt_in_without_its_sibling_sources() {
-        use culprit_core::{
-            SnapshotOptIn,
-            source_id::{MEMORY_CLERKS, SCHEDULERS, SHARED_MEMORY_ALLOCATIONS},
-        };
+        use culprit_core::SnapshotOptIn;
         use culprit_model::coverage::{SourceOutcome, SourceState};
-        use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
+        use culprit_mssql::{
+            read_sources::resources::{MEMORY_CLERKS, SCHEDULERS},
+            resources::instance::INSTANCE_RESOURCES_SOURCE,
+        };
         use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+        use culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
         use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE;
         let cases = [
             (engine_ids::POSTGRES, SnapshotOptIn::SharedResources, SHARED_MEMORY_ALLOCATIONS),
-            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, MEMORY_CLERKS),
-            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, SCHEDULERS),
+            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, MEMORY_CLERKS.id),
+            (engine_ids::MSSQL, SnapshotOptIn::SharedResources, SCHEDULERS.id),
             (engine_ids::MSSQL, SnapshotOptIn::SharedResources, INSTANCE_RESOURCES_SOURCE),
             (engine_ids::POSTGRES, SnapshotOptIn::NativeFailures, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE),
             (engine_ids::MYSQL, SnapshotOptIn::NativeFailures, MYSQL_SCHEDULED_EVENTS_SOURCE),
@@ -774,7 +779,6 @@ mod tests {
 
     #[test]
     fn an_unrelated_source_spelling_cannot_qualify_a_missing_native_observation() {
-        use culprit_core::source_id;
         use culprit_model::coverage::{SourceOutcome, SourceState};
         let mut snapshot = recorded(engine_ids::POSTGRES);
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
@@ -788,7 +792,11 @@ mod tests {
         let options = SnapshotOptions { collect_session_memory: true, ..Default::default() };
         record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         assert!(snapshot.sources.contains(&unrelated));
-        let native = snapshot.sources.iter().find(|outcome| outcome.source == source_id::SESSION_MEMORY).unwrap();
+        let native = snapshot
+            .sources
+            .iter()
+            .find(|outcome| outcome.source == culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name)
+            .unwrap();
         assert_eq!(native.state, SourceState::Unavailable);
         assert!(native.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
     }

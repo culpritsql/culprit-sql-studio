@@ -302,4 +302,4 @@ pub struct AgentJobSummary {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

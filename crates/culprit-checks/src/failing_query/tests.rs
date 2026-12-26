@@ -127,6 +127,7 @@ fn the_title_says_which_way_its_runs_ended() {
     expect(title(Some(10.0), None, Some(30_000.0)), " times out 10% of the time, at about 30 s");
     expect(title(Some(10.0), Some(0.0), Some(5_000.0)), " is cancelled 10% of the time");
     expect(title(Some(0.0), Some(10.0), None), " fails 10% of the time");
+    assert!(hundred(costs(Some(0.0), Some(10.0), None), &WINDOWED).facts.query_had_the_trouble, "not its cause");
     expect(title(None, Some(100.0), None), " fails on every run");
     expect(hundred(coded(10.0, Some("1205")), &CODED).title, " fails 10% of the time (1205)");
 }

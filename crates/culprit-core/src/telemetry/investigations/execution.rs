@@ -59,10 +59,9 @@ impl DiagnosticInvestigationIntent {
 
     pub fn selection(&self) -> Result<CollectionSelection> {
         Ok(match (&self.focus, self.qualification.scope()) {
-            (DiagnosticFocus::Mssql(focus), RecipeCostScope::SharedResource { .. }) => {
-                DiagnosticFocus::mssql_selection(focus, Some(self.qualification.scope().partition()))
-                    .ok_or_else(|| culprit_model::locate_error!(invalid()))?
-            }
+            (DiagnosticFocus::Engine(question), RecipeCostScope::SharedResource { .. }) => question
+                .selection(Some(self.qualification.scope().partition()))
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))?,
             (DiagnosticFocus::SourceRead { focus }, RecipeCostScope::NativeRead(execution)) => {
                 CollectionSelection::SourceRead { focus: focus.clone(), execution: Box::new(execution.clone()) }
             }

@@ -31,6 +31,7 @@ fn scan(until: &str, end: &str, length: TimeDelta) -> Scan {
             source: "query-store".into(),
             observed_at: at(until).to_rfc3339(),
             metadata_from: None,
+            records: Some(true),
             intervals: vec![interval(1), interval(0)],
             next_cursor: None,
         }),
@@ -80,4 +81,23 @@ fn missed_hours_make_way_for_a_new_one_and_for_short_intervals_every_half_hour()
     let short = missed(TimeDelta::minutes(5));
     assert!(!short.is_outdated(at("20:39:00")).unwrap());
     assert!(short.is_outdated(at("20:40:00")).unwrap());
+}
+
+#[test]
+fn a_saved_scan_goes_on_whatever_the_window_is_now() {
+    let inventory = crate::collector::fleet::test_support::inventory(ScheduledCollection::QueryHistory {
+        lookback_seconds: 7_200,
+        reconcile_seconds: 7_200,
+    });
+    let job = crate::collector::fleet::test_support::job(&inventory);
+    // The saved scan looks at four hours, and the window has two.
+    let saved = |aim| Scan { aim, page: None, next: 0, ..scan("10:00:00", "09:00:00", TimeDelta::hours(1)) };
+    for aim in [Aim::Window, Aim::Missed] {
+        saved(aim).validate(&job, None).unwrap();
+    }
+    // What was missed is never looked for further back than a day.
+    let mut longer = saved(Aim::Missed);
+    longer.request.from = (at("10:00:00") - TimeDelta::hours(25)).to_rfc3339();
+    longer.request.until = at("10:00:00").to_rfc3339();
+    assert!(longer.validate(&job, None).is_err());
 }

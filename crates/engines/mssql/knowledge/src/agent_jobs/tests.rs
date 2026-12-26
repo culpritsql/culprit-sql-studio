@@ -3,7 +3,7 @@ use crate::authority::fixture::{FORK, GUID, LOCAL, local, point};
 use culprit_model::{DatabaseIdentity, EngineId, SourceContinuity};
 use culprit_protocol::{CollectionDescriptionFields, Sample};
 
-fn metadata(edition: u32) -> MssqlAgentJobsMetadata {
+pub(crate) fn metadata(edition: u32) -> MssqlAgentJobsMetadata {
     let unavailable = matches!(edition, 4 | 5);
     MssqlAgentJobsMetadata {
         engine_edition: edition,

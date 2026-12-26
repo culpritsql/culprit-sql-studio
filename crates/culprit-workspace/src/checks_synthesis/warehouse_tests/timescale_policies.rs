@@ -6,7 +6,7 @@ use culprit_core::evidence::NativeProjection;
 use culprit_evidence::original_projection::references::ReferenceIndex;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure};
 
-async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> explanations::Explanation {
+async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> culprit_checks::case::JudgedExplanation {
     let (source, records) = policy_rows(case, schema, duplicate);
     archived_explanation(source, records).await
 }
@@ -68,7 +68,7 @@ fn original_episode(original: &NativeProjection<'_>) -> DiagnosticEpisode {
 async fn archived_explanation(
     source: CollectionDescription,
     records: Vec<TelemetryRecord>,
-) -> explanations::Explanation {
+) -> culprit_checks::case::JudgedExplanation {
     let fixture =
         ReadOnlyFixture::capture_at(source, records, 300, "2026-11-15T12:00:00Z", "2026-11-15T12:00:02Z").await;
     let warehouse = Warehouse::open(fixture, false).await;
@@ -80,7 +80,7 @@ async fn archived_explanation(
     let result = explanations::IncidentExplanations::new(originals)
         .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
         .unwrap();
-    for evidence in &result.context_evidence {
+    for evidence in &result.explanation.context_evidence {
         let reference = evidence.reference.as_ref().unwrap();
         let (resolved, position) = ReferenceIndex::new(originals).resolve(reference).unwrap().unwrap();
         assert!(matches!(&resolved.records()[position].row().record,
@@ -115,7 +115,8 @@ async fn the_same_job_in_two_captures_keeps_its_own_policy_and_exact_receipt_on_
         for (original, retention) in order.into_iter().cycle().take(4) {
             let answer = history
                 .for_episode_in(&original_episode(original), crate::fixture_admission::fixture_roster())
-                .unwrap();
+                .unwrap()
+                .explanation;
             assert_eq!(answer.action.unwrap().render().contains("retention cutoff"), retention);
             let [receipt] = answer.context_evidence.as_slice() else {
                 panic!("expected exactly the selected definition")
@@ -129,8 +130,8 @@ async fn the_same_job_in_two_captures_keeps_its_own_policy_and_exact_receipt_on_
 
 #[tokio::test]
 async fn retained_history_labels_and_verified_current_policies_keep_their_own_provenance() {
-    let explanation = policy_incident(JobsCase::Failed, "_timescaledb_functions", false).await;
-    let detail = explanation.mechanism.unwrap().render();
+    let explanation = policy_incident(JobsCase::Failed, "_timescaledb_functions", false).await.explanation;
+    let detail = explanation.claimed();
     assert!(detail.contains("reported_schema.reported_procedure"));
     assert!(detail.contains("may come from the current job definition"));
     assert!(detail.contains("_timescaledb_functions.policy_retention"));
@@ -145,16 +146,18 @@ async fn custom_names_and_partial_or_ambiguous_current_definitions_never_select_
         (JobsCase::Limited, "_timescaledb_functions", false, false),
         (JobsCase::Failed, "_timescaledb_functions", true, false),
     ] {
-        let explanation = policy_incident(case, schema, duplicate).await;
+        let explanation = policy_incident(case, schema, duplicate).await.explanation;
         assert!(!explanation.action.unwrap().render().contains("retention cutoff"));
         assert_eq!(explanation.context_evidence.len(), usize::from(current));
     }
 }
 
-/// The sentence as a shared copy shows it. A time is no value of a customer.
-fn shared(sentence: &culprit_model::i18n::Message) -> String {
+/// What was said, as a shared copy shows it. A time is no value of a customer.
+fn shared(answer: &culprit_protocol::derived_diagnosis::explanation::IncidentExplanation) -> String {
     let owner = crate::fixture_admission::fixture_engine(&culprit_portable_roster::engine_ids::POSTGRES);
-    sentence.shared(owner.grammar()).unwrap().render()
+    let mut answer = answer.clone();
+    answer.claims.iter_mut().for_each(|(_, said)| *said = said.shared(owner.grammar()).unwrap());
+    answer.claimed()
 }
 
 #[tokio::test]
@@ -177,11 +180,10 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
                 row.key = state.key().unwrap();
             }
         }
-        let answer = archived_explanation(source, records).await;
+        let answer = archived_explanation(source, records).await.explanation;
         assert_eq!(answer.context_evidence.len(), if matches_target { 2 } else { 1 });
-        let mechanism = answer.mechanism.unwrap();
-        assert_eq!(mechanism.render().contains("2026-11-14T01:59:59Z"), matches_target);
-        assert_eq!(shared(&mechanism), mechanism.render());
+        assert_eq!(answer.claimed().contains("2026-11-14T01:59:59Z"), matches_target);
+        assert_eq!(shared(&answer), answer.claimed());
     }
 }
 
@@ -189,11 +191,10 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
 async fn a_materialization_deadline_replays_the_measured_boundary_and_objective_without_a_source_read() {
     let (source, records) = jobs_evidence(JobsCase::MaterializationDeadline);
     let report = archived_explanation(source, records).await;
-    let mechanism = report.mechanism.unwrap();
-    assert_eq!(shared(&mechanism), mechanism.render());
-    let mechanism = mechanism.render();
+    assert!(report.blames_no_statement());
+    let mechanism = report.explanation.claimed();
+    assert_eq!(shared(&report.explanation), mechanism);
     assert!(mechanism.contains("public.hourly readings"));
     assert!(mechanism.contains("2026-11-15T07:00:00Z"));
     assert!(mechanism.contains("180-minute"));
-    assert!(report.culprits.is_empty());
 }

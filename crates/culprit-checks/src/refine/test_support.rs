@@ -65,6 +65,7 @@ pub(super) fn refine(
 pub(crate) fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let role = match check {
         "heavy-query" => Some(FindingRole::HeavyQuery),
+        "lock-time" => Some(FindingRole::LockTime),
         "plan-regression" => Some(FindingRole::PlanRegression),
         "tuning-advice" => Some(FindingRole::TuningAdvice),
         "parameter-sensitive" => Some(FindingRole::ParameterSensitive),

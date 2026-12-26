@@ -15,11 +15,13 @@ fn descriptor() -> RecipeDescriptor {
     RecipeDescriptor {
         id: "source.baseline".into(),
         version: 1,
+        late_by_seconds: 0,
         purpose: RecipePurpose::Baseline,
         selector: RecipeSelector::Collection(TelemetryCollection::Activity),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
+        keeps_seconds: None,
     }
 }
 
