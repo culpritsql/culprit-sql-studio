@@ -1,7 +1,7 @@
 //! A whole collector that reads through the installed SQL Server reader. Only the server's rows, the archive and the
 //! warehouse are stand-ins, and a test reads back what they got.
 
-use super::scripted_chain::Chain;
+use super::scripted_chain::{Chain, attribute};
 use super::scripted_deadlock::ScriptedDeadlock;
 use super::shard::{self, Archive, Samples, Warehouse, schedule};
 use super::*;
@@ -11,9 +11,10 @@ use culprit_core::evidence::NativeRange;
 use culprit_core::telemetry::{ExportedRecord, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
 use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
-use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, without_statement};
+use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, details, without_statement};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
+use culprit_mssql::statement_texts;
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ClosingHour, RecordedHours, ScriptError, page_targets,
 };
@@ -307,6 +308,8 @@ impl Server {
             // A database of Azure SQL Database says how busy it is before some follow-ups, and this one isn't.
             0 if sql.contains("sys.dm_db_resource_stats") => vec![self.row(&scripted::catalog::pressure(), now)],
             0 => vec![self.row(&scripted::metadata_of(self.edition), now)],
+            // The question about a page ends with the texts of everybody who waited for it.
+            1 if sql == statement_texts::query() => texts(parameters),
             1 => {
                 let rights = [
                     ("page_info_available", Val::Int(1)),
@@ -378,6 +381,13 @@ impl Server {
     pub(super) fn asked(&self, parameters: usize) -> usize {
         self.statements.iter().filter(|(_, count)| *count == parameters).count()
     }
+}
+
+/// SQL Server still has every text.
+fn texts(parameters: &[SqlParameter]) -> Vec<NativeRow> {
+    let [SqlParameter::Text(wanted)] = parameters else { panic!("{parameters:?}") };
+    let ordinal = |wanted: &str| attribute(wanted, "ordinal").unwrap().parse().unwrap();
+    wanted.split("<text ").skip(1).map(|wanted| details(ordinal(wanted), CUSTOMER_TEXT)).collect()
 }
 
 type Servers = Arc<Mutex<BTreeMap<String, Server>>>;

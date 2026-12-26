@@ -259,6 +259,6 @@ fn not_visible(ordinal: i64, read_at: &Val) -> NativeRow {
     NativeRow::of(&known.into_iter().chain(unknown.map(|column| (column, Val::Null))).collect::<Vec<_>>())
 }
 
-fn attribute<'a>(element: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn attribute<'a>(element: &'a str, name: &str) -> Option<&'a str> {
     element.split(&format!("{name}=\"")).nth(1)?.split('"').next()
 }
