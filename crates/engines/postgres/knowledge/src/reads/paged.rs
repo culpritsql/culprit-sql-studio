@@ -14,16 +14,19 @@ use crate::family::{
     rights::ALL_STATS,
     statement_history::{StatementMemory, StatementRead},
     statement_selection::Selection,
+    statement_texts,
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
 use culprit_check_kit::statement_changes::{MAX_LISTED, listed_within};
 use culprit_model::{
-    Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SourceFailure, coverage::SourcePart,
+    Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SourceFailure,
+    coverage::{SourcePart, UnreadAnswer},
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
     SnapshotScope, SourcePartition,
+    query_definitions::seen::SeenStatements,
     text_query::{ArrayParameter, QueryRead, ReadBinding, Row, left_out_rows},
 };
 pub(super) use statements::statements;
@@ -63,6 +66,7 @@ pub struct PageObservation {
     rows_read: usize,
     /// Only for the statement counters.
     statements: Option<StatementRead>,
+    unread_texts: Option<UnreadAnswer>,
 }
 /// A server goes through all of its statements for every read of them, whatever a read lists. The documented default is
 /// 5,000. The costs up to this limit are at `statement_selection`.
@@ -293,6 +297,7 @@ impl PageRequest {
             acquisition,
             rows_read: 0,
             statements,
+            unread_texts: None,
         };
         Ok((header, statement, observation))
     }
@@ -316,6 +321,18 @@ impl PageObservation {
 
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
         self.request.metadata(io).await
+    }
+
+    /// The SQL that sessions have shown of the statements that lead this read. The caller asks after the last rows.
+    pub async fn known_statements(&mut self, seen: &dyn SeenStatements) -> Option<PageRow> {
+        let leading = self.statements.as_ref()?.leading().cloned().collect();
+        match statement_texts::known(seen, &self.metadata.database.clone().into(), leading).await {
+            Ok(known) => (!known.is_empty()).then_some(PageRow::ShownStatements(known)),
+            Err(unread) => {
+                self.unread_texts = Some(unread);
+                None
+            }
+        }
     }
 
     /// The records of these rows. `last` says that no more rows follow.
@@ -386,6 +403,7 @@ impl PageObservation {
                                     .then(|| SourceFailure::missing(ALL_STATS)),
                                 unread_counts: Vec::new(),
                                 part: None,
+                                unread_texts: None,
                             },
                             native::memory::Access::Restricted => {
                                 SnapshotScope::Unavailable { source, failure: SourceFailure::missing(ALL_STATS) }
@@ -405,6 +423,7 @@ impl PageObservation {
                         },
                         unread_counts: Vec::new(),
                         part: part.clone(),
+                        unread_texts: self.unread_texts.clone(),
                     }
                 })
                 .collect(),

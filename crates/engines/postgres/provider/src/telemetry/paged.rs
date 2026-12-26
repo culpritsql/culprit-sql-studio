@@ -13,9 +13,11 @@ use culprit_postgres_knowledge::{
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionSubject, SnapshotRecheck, SourceShutdown, text_query::ReadBinding,
+    CollectionBudget, CollectionStop, CollectionSubject, SnapshotRecheck, SourceShutdown,
+    query_definitions::seen::SeenStatements, text_query::ReadBinding,
 };
 use culprit_read::{LastRead, NativePagedCapture, NativeProfileGuard, ReadBatch};
+use std::sync::Arc;
 
 /// The last complete read of the statement counters. Without one a read lists every statement.
 pub type LastStatements = LastRead<EarlierStatements>;
@@ -26,6 +28,8 @@ pub struct PostgresSnapshotReader<R = ReadSession> {
     generation: Option<u64>,
     profile: Option<NativeProfileGuard>,
     last: LastStatements,
+    /// What the polls have learned. None outside of the collector.
+    seen: Option<Arc<dyn SeenStatements>>,
 }
 
 // Consume the previous state before awaiting IO. A cancelled operation can only be closed.
@@ -68,7 +72,12 @@ impl PostgresSnapshotReader {
 
 impl<R> PostgresSnapshotReader<R> {
     fn with_request(io: R, request: PageRequest, profile: Option<NativeProfileGuard>, last: LastStatements) -> Self {
-        Self { io, stream: Some(Stream::Pending(Box::new(request))), generation: None, profile, last }
+        Self { io, stream: Some(Stream::Pending(Box::new(request))), generation: None, profile, last, seen: None }
+    }
+
+    pub fn with_seen_statements(mut self, seen: Option<Arc<dyn SeenStatements>>) -> Self {
+        self.seen = seen;
+        self
     }
 }
 
@@ -166,7 +175,12 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
         };
         let batch = self.io.next_batch().await?;
         self.check_profile()?;
-        let rows = observation.decode(&batch.rows, batch.complete)?;
+        let mut rows = observation.decode(&batch.rows, batch.complete)?;
+        if batch.complete
+            && let Some(seen) = &self.seen
+        {
+            rows.extend(observation.known_statements(seen.as_ref()).await);
+        }
         self.stream = Some(if batch.complete { Stream::Drained(observation) } else { Stream::Reading(observation) });
         Ok(ReadBatch { rows, complete: batch.complete })
     }

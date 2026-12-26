@@ -5,13 +5,12 @@ use super::{
     recorded::recorded,
     window::{CounterPoint, Definition, Definitions, Intervals, attach_baseline},
 };
-use crate::statement_selection::Work;
+use crate::{statement_selection::Work, statement_texts::is_of_another_user};
 use culprit_check_kit::statement_changes::{CountedStatements, StatementInterval, entry_key};
 use culprit_model::{
     LocalizedText, NativeQueryIdentity, Result, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
     native_counters::MAX_EXACT_COUNT,
-    plan::DefinitionPayload,
     runtime_measurement::RuntimeMetricKey,
     time::canonical_time,
     workload::{
@@ -21,7 +20,7 @@ use culprit_model::{
     },
 };
 use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics, UnlistedStatements};
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 pub struct Population<Costs> {
     pub workload: Option<Workload>,
@@ -100,7 +99,10 @@ pub fn project_population<Server: CountedServer>(
             continue;
         }
         let id = scoped_id(&effective_sample.identity)?;
-        let mut query = build_query_stat::<Server>(id.clone(), text.to_owned(), metrics, effective_sample)?;
+        let mut query = build_query_stat::<Server>(id.clone(), text.into_owned(), metrics, effective_sample)?;
+        query.text_is_cut = def.sql.is_cut_by_source();
+        let record_id = row.record_id.map(str::to_owned);
+        limitations.extend(doubts(def).map(|doubt| CollectedAnalysisLimitation::new(record_id.clone(), doubt)));
         let preceding =
             intervals.previous.as_ref().map(|interval| attach_baseline::<Server>(interval, &key, &mut query));
         let preceding = preceding.transpose()?.flatten();
@@ -210,11 +212,17 @@ impl ApplicationTotals {
     }
 }
 
-fn application_text<'a>(definition: Definition<'a>) -> Option<(Definition<'a>, &'a str)> {
-    let DefinitionPayload::Available { text, .. } = definition.sql else {
-        return None;
-    };
+fn application_text<'a>(definition: Definition<'a>) -> Option<(Definition<'a>, Cow<'a, str>)> {
+    let text = definition.sql.shown_text()?;
     (definition.origin == StatementOrigin::Application).then_some((definition, text))
+}
+
+/// What the SQL of a listed statement can still differ in from the one that ran.
+fn doubts(definition: Definition<'_>) -> impl Iterator<Item = CollectedAnalysisLimit> {
+    let cut = definition.sql.is_cut_by_source().then_some(CollectedAnalysisLimit::QueryTextCut);
+    let of_another_user =
+        is_of_another_user(definition.context).then_some(CollectedAnalysisLimit::QueryTextOfAnotherUser);
+    cut.into_iter().chain(of_another_user)
 }
 
 fn record_definition_gap(
@@ -262,3 +270,6 @@ fn build_query_stat<Server: CountedServer>(
     query.waits.extend(Server::data_file_wait(&sample.totals));
     Ok(query)
 }
+
+#[cfg(test)]
+mod tests;

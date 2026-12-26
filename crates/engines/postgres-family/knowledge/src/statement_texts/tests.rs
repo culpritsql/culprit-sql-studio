@@ -272,6 +272,62 @@ async fn a_text_with_several_statements_is_the_text_of_none_of_them() {
     }
 }
 
+fn entry(query_id: &str, user_id: &str) -> NativeQueryIdentity {
+    let qualifiers = [("userid".to_owned(), user_id.to_owned())].into();
+    NativeQueryIdentity { query_id: query_id.into(), qualifiers }
+}
+
+fn of_length(query_id: &str, bytes: usize) -> SeenStatement {
+    known(query_id, DefinitionPayload::from_redacted_text("x".repeat(bytes)), NOW)
+}
+
+#[tokio::test]
+async fn a_read_carries_the_texts_of_its_first_statements_as_far_as_they_fit() {
+    let database = &poll(&[]).context.target;
+    let carried = async |store: Store, ids: &[&str]| {
+        let leading = ids.iter().map(|id| entry(id, "10")).collect();
+        let known = super::known(&store, database, leading).await.unwrap();
+        known.iter().map(|known| known.identity().query_id.clone()).collect::<Vec<_>>()
+    };
+    let store = |third| Store {
+        known: vec![of_length("4", 1), of_length("3", third), of_length("2", 16 * 1024), of_length("1", 10)],
+        ..Store::default()
+    };
+    let rest = 32 * 1024 - 16 * 1024 - 10;
+    assert_eq!(carried(store(rest), &["1", "2", "3", "4"]).await, ["1", "2", "3"], "exactly full");
+    assert_eq!(carried(store(rest + 1), &["1", "2", "3", "4"]).await, ["1", "2", "4"], "a shorter one still fits");
+    assert_eq!(carried(store(1), &["8", "4"]).await, ["4"], "nobody has shown the other one");
+    assert!(carried(store(1), &[]).await.is_empty());
+    let broken = Store { is_broken: true, ..store(1) };
+    let unread = super::known(&broken, database, vec![entry("4", "10")]).await.err();
+    assert_eq!(unread, Some(UnreadAnswer::Stopped(CollectionStop::StorageFailed)), "that isn't the server's fault");
+    assert!(super::known(&broken, database, vec![]).await.is_ok(), "there was nothing to ask");
+}
+
+/// The same ID of another user can mean another table with the same name.
+#[tokio::test]
+async fn a_text_of_another_user_says_whose_it_is() {
+    struct Source;
+    impl DefinitionSource for Source {
+        fn scoped_definition(&self, _: &'static str, _: &impl serde::Serialize) -> Result<String> {
+            Ok("0".repeat(64))
+        }
+    }
+    let database = &poll(&[]).context.target;
+    let several = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SeveralStatements };
+    let store = Store { known: vec![of_length("4", 1), known("5", several.clone(), NOW)], ..Store::default() };
+    let leading = vec![entry("4", "10"), entry("4", "11"), entry("5", "10")];
+    let known = super::known(&store, database, leading).await.unwrap();
+    let bound: Vec<_> = known.into_iter().map(|known| known.bind(&Source).unwrap()).collect();
+    assert!(bound.iter().all(QueryDefinition::is_valid));
+    let [own, another, unusable] = &bound[..] else { panic!("one for each entry: {bound:?}") };
+    assert!(own.context.is_empty() && !is_of_another_user(&own.context));
+    assert_eq!(another.context, [("text-of-userid".to_owned(), "10".to_owned())].into());
+    assert!(is_of_another_user(&another.context));
+    assert_eq!((another.identity.clone(), &another.sql), (entry("4", "11"), &own.sql));
+    assert_eq!(unusable.sql, several, "the read says why it has no SQL");
+}
+
 #[test]
 fn the_question_stays_within_its_limits() {
     let sql = sql();

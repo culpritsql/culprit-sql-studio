@@ -234,6 +234,7 @@ impl Recipe {
                 failure: None,
                 unread_counts: Vec::new(),
                 part: None,
+                unread_texts: None,
             }
         }
     }

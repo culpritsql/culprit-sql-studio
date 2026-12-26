@@ -208,6 +208,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION)),
                 unread_counts: unread_counts.clone(),
                 part: cursor.part().map(SourcePart::Catalog),
+                unread_texts: None,
             }],
         })
     }

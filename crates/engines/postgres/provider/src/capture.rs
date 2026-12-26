@@ -43,6 +43,7 @@ impl PostgresProvider {
     ) -> PostgresSnapshotReader {
         let last = self.last_statements.clone();
         PostgresSnapshotReader::new(self.connector.clone(), recipe, subject, budget, guard, approved, last)
+            .with_seen_statements(self.seen_statements())
     }
     pub fn read_progress(
         &self,

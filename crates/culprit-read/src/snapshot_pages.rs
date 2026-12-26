@@ -39,11 +39,12 @@ impl SourceCount {
             SnapshotScope::Unavailable { source, failure } if self.rows == 0 => {
                 Ok(StateSourceCoverage::unavailable(source, failure, None))
             }
-            SnapshotScope::Available { source, complete, failure, unread_counts, part } => {
+            SnapshotScope::Available { source, complete, failure, unread_counts, part, unread_texts } => {
                 Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
                     .with_unread_counts(unread_counts)
                     .with_part(part.or_else(|| self.cut.clone()))
-                    .with_failure(failure))
+                    .with_failure(failure)
+                    .with_unread_texts(unread_texts))
             }
             SnapshotScope::Unavailable { .. } | SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
         }

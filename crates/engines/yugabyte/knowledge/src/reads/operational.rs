@@ -82,6 +82,7 @@ impl OperationalCapture {
                         failure: own_only.then(|| SourceFailure::missing(ALL_STATS)),
                         unread_counts: Vec::new(),
                         part: None,
+                        unread_texts: None,
                     });
                 }
                 Err(error)

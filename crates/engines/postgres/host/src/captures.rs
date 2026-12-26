@@ -11,7 +11,7 @@ use culprit_postgres_knowledge::{
     replication::{ReplicationPoint, ReplicationRead},
     settings::cohort::PostgresSettingsContext,
 };
-use culprit_protocol::{CollectionStop, StatementPopulation};
+use culprit_protocol::{CollectionStop, ShownStatements, StatementPopulation};
 
 pub struct PostgresPageBinding;
 
@@ -61,6 +61,11 @@ fn bind_row(
             source,
             block.key()?,
             ObservationBody::StatementCounterBlock(block),
+        )),
+        PageRow::ShownStatements(known) => TelemetryRecord::Operational(Observation::sample(
+            source,
+            ShownStatements::KEY,
+            ObservationBody::ShownStatements(Box::new(header.shown(known, description)?)),
         )),
         PageRow::StatementDefinition(original) => {
             let definition = header.statement(original, description)?;

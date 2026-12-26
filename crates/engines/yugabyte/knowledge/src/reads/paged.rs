@@ -274,6 +274,7 @@ impl PageCapture {
                 failure: None,
                 unread_counts: Vec::new(),
                 part: cut.then_some(SourcePart::FirstRows),
+                unread_texts: None,
             }],
         })
     }

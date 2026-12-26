@@ -54,6 +54,11 @@ pub enum CollectedAnalysisLimit {
     MissingQueryDefinition,
     MissingPlanDefinition,
     QueryTextUnavailable,
+    /// The server keeps only the beginning of a long statement.
+    QueryTextCut,
+    /// The server counted the statement for one user, and its SQL comes from a session of another one. Both have the same
+    /// ID, but the tables can be different ones with the same names.
+    QueryTextOfAnotherUser,
     PlanUnavailable,
     UnknownStatementOrigin,
     CounterPrecision,

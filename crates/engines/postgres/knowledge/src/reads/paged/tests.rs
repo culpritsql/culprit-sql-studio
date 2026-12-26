@@ -9,7 +9,10 @@ use crate::{
     statements::shipped_catalog,
 };
 use culprit_model::{Counter, ResetMarker};
-use culprit_protocol::{CatalogDefinitionKind, EarlierTotals, StatementCounterBlock, StatementPopulation};
+use culprit_protocol::{
+    CatalogDefinitionKind, EarlierTotals, StatementCounterBlock, StatementPopulation,
+    query_definitions::seen::SeenStatement,
+};
 
 fn request(recipe: Recipe) -> PageRequest {
     PageRequest {
@@ -159,9 +162,9 @@ fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
 /// Only statements share a record. Every other row of the server is a record of its own.
 #[test]
 fn a_page_takes_as_many_rows_as_its_records_can_carry() {
-    let budget = CollectionBudget { max_snapshot_rows: 3, page_rows: 500, ..Default::default() };
+    let budget = CollectionBudget { max_snapshot_rows: 4, page_rows: 500, ..Default::default() };
     let rows = |page| row_limit(page, &budget);
-    assert_eq!([rows(Recipe::Statements), rows(Recipe::Definitions), rows(Recipe::Replication)], [200, 3, 3]);
+    assert_eq!([rows(Recipe::Statements), rows(Recipe::Definitions), rows(Recipe::Replication)], [200, 4, 4]);
 }
 
 /// An entry can't have started after it was read. An approved read refuses such a row, because it vouches for the entry.
@@ -182,6 +185,7 @@ async fn only_an_approved_read_of_the_counters_vouches_for_the_start_of_an_entry
             acquisition,
             rows_read: 0,
             statements: Some(StatementRead::new(work, MeasurementScope::Database, None, None)),
+            unread_texts: None,
         };
         page.decode(&[row], true).is_ok()
     };
@@ -362,11 +366,69 @@ fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
 async fn a_statement_that_a_capture_left_out_has_not_started_in_the_next_one() {
     let server = metadata(150_000);
     let rows = ["1", "2"].map(|id| statement(id, "2020-01-02T00:00:00Z", "5", None));
-    for (limit, remembers) in [(1, false), (2, true)] {
+    for (limit, remembers) in [(2, false), (3, true)] {
         let budget = CollectionBudget { max_snapshot_rows: limit, ..CollectionBudget::upper_limits() };
         let request = PageRequest { budget, ..request(Recipe::Statements) };
         let (_, _, mut page) = request.describe(&mut Reader::default(), server.clone(), None).await.unwrap();
         page.decode(&rows, true).unwrap();
         assert_eq!(page.remembered().is_some(), remembers, "{limit}");
     }
+}
+
+/// What the polls have learned from sessions: the SQL of every statement but the second one.
+struct Sessions(CollectionTarget);
+
+#[async_trait::async_trait]
+impl SeenStatements for Sessions {
+    async fn known(&self, database: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        assert_eq!(*database, self.0);
+        let seen = |id: &String| SeenStatement {
+            query_id: id.clone(),
+            user_id: "10".into(),
+            seen_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap(),
+            origin: culprit_model::workload::StatementOrigin::Application,
+            monitoring_template_id: None,
+            source_text_bytes: None,
+            sql: culprit_model::plan::DefinitionPayload::from_redacted_text(format!("SELECT {id}")),
+        };
+        Ok(ids.iter().map(|id| (id != "2").then(|| seen(id))).collect())
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        panic!("a read of the counters only asks what the polls have learned")
+    }
+}
+
+/// Without their SQL, the heaviest statements of an hour were numbers that nobody could look up.
+#[tokio::test]
+async fn a_read_of_the_counters_brings_the_sql_of_its_leading_statements_with_it() {
+    let known = async |meta: &Metadata| {
+        let (page, _, mut read) =
+            request(Recipe::Statements).describe(&mut Reader::default(), meta.clone(), None).await.unwrap();
+        let row = |id, calls| statement(id, "2020-01-02T00:00:00Z", calls, None);
+        read.decode(&[row("1", "5"), row("2", "7")], false).unwrap();
+        read.decode(&[row("3", "9")], true).unwrap();
+        let sessions = Sessions(meta.database.clone().into());
+        let Some(PageRow::ShownStatements(known)) = read.known_statements(&sessions).await else {
+            panic!("somebody knows two of them")
+        };
+        assert!(page.qualify(PageRow::ShownStatements(known)).is_ok());
+        let Some(PageRow::ShownStatements(known)) = read.known_statements(&sessions).await else { panic!() };
+        known
+    };
+    let meta = metadata(180_000);
+    for (version, tables) in [(170_010, "numbers"), (180_000, "names")] {
+        let meta = metadata(version);
+        let shown = header(Recipe::Statements, &meta).shown(known(&meta).await, &Capture).unwrap();
+        assert!(shown.is_valid());
+        let texts: Vec<_> = shown.definitions.iter().map(|one| one.sql.whole_text().unwrap()).collect();
+        assert_eq!(texts, ["SELECT 3", "SELECT 1"], "most calls first");
+        assert!(shown.definitions.iter().all(|one| one.matches_source(&Capture).unwrap()));
+        assert_eq!(shown.definitions[0].context, [("queryid-tables".into(), tables.into())].into(), "{version}");
+    }
+    let restarted = Metadata { started_at: "2020-01-01T04:00:00Z".into(), ..meta.clone() };
+    let refuses = |page: PageHeader, known: Vec<_>| page.shown(known, &Capture).is_err();
+    assert!(refuses(header(Recipe::Statements, &restarted), known(&meta).await));
+    assert!(refuses(header(Recipe::Definitions, &meta), known(&meta).await));
+    let foreign = PageRow::ShownStatements(known(&meta).await);
+    assert!(header(Recipe::Statements, &restarted).qualify(foreign).is_err());
 }

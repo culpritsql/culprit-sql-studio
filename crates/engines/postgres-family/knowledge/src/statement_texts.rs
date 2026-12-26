@@ -12,7 +12,7 @@ use crate::{
     activity_point::BackendPoint, read_sql::iso_micros, session_text::TextColumns, statements::NativeStatementText,
 };
 use culprit_model::{
-    ActivityScopeBasis, ErrorDetail, GrammarProfile, Result, UtcInstant,
+    ActivityScopeBasis, ErrorDetail, GrammarProfile, NativeQueryIdentity, Result, UtcInstant,
     coverage::UnreadAnswer,
     error_detail::StatementProblem,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -22,7 +22,10 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeRow,
     activity::ActivityFrame,
-    query_definitions::seen::{SeenStatement, SeenStatements},
+    query_definitions::{
+        DefinitionSource, NativeDefinitionIdentity, QueryDefinition,
+        seen::{SeenStatement, SeenStatements},
+    },
     text_query::{ArrayParameter, TimedQuery},
 };
 use std::{
@@ -41,6 +44,10 @@ const TIME_LIMIT: Duration = Duration::from_millis(300);
 const SLOW_POLL: Duration = Duration::from_secs(1);
 /// How long an answer without the whole text of a statement counts. Another session can show more of it.
 const ASKED_AGAIN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+/// What one read of the counters carries. The texts of all its leading statements rarely need as much.
+const MAX_SHOWN_BYTES: usize = 32 * 1024;
+/// Saved with a text if the session belonged to another user than the entry of the counters.
+const USER_OF_THE_TEXT: &str = "text-of-userid";
 const TEXT: TextColumns = TextColumns { text: "query", bytes: "query_bytes", cut: "query_cut" };
 
 /// The texts of the statements in `$1`, the first ones first. Of several sessions with the same one, the shortest text
@@ -74,6 +81,62 @@ pub async fn learn<R: TimedQuery>(
     }
 }
 
+/// What a session has shown of an entry of the counters. The entry can be another user's.
+pub struct KnownStatement {
+    identity: NativeQueryIdentity,
+    seen: SeenStatement,
+}
+
+impl KnownStatement {
+    pub fn identity(&self) -> &NativeQueryIdentity {
+        &self.identity
+    }
+
+    pub fn bind(self, source: &impl DefinitionSource) -> Result<QueryDefinition> {
+        let Self { identity, seen } = self;
+        let is_own = identity.qualifiers.get("userid") == Some(&seen.user_id);
+        let another = (!is_own).then(|| (USER_OF_THE_TEXT.to_owned(), seen.user_id));
+        Ok(QueryDefinition {
+            id: identity.definition_id(source)?,
+            origin: seen.origin,
+            monitoring_template_id: seen.monitoring_template_id,
+            identity,
+            variant_family: None,
+            context: another.into_iter().collect(),
+            context_available: false,
+            source_text_bytes: seen.source_text_bytes,
+            sql: seen.sql,
+        })
+    }
+}
+
+/// The same ID of two users can mean two tables with one name, each found through the search path of its own user.
+pub(crate) fn is_of_another_user(context: &BTreeMap<String, String>) -> bool {
+    context.contains_key(USER_OF_THE_TEXT)
+}
+
+/// What is known of the statements that lead a read of the counters. The first ones come first, and a text that doesn't
+/// fit stays out. If the store fails, the counters are worth the same, and the read says why it has no SQL for them.
+pub async fn known(
+    seen: &dyn SeenStatements,
+    database: &CollectionTarget,
+    leading: Vec<NativeQueryIdentity>,
+) -> std::result::Result<Vec<KnownStatement>, UnreadAnswer> {
+    let ids: Vec<_> = leading.iter().map(|identity| identity.query_id.clone()).collect();
+    let answers = if ids.is_empty() { vec![] } else { seen.known(database, &ids).await.map_err(not_stored)? };
+    let mut left = MAX_SHOWN_BYTES;
+    let known = leading.into_iter().zip(answers).filter_map(|(identity, seen)| {
+        let seen = seen.filter(|seen| seen.query_id == identity.query_id)?;
+        left = left.checked_sub(seen.sql.shown_text().map_or(0, |text| text.len()))?;
+        Some(KnownStatement { identity, seen })
+    });
+    Ok(known.collect())
+}
+
+fn not_stored(_: culprit_model::Error) -> UnreadAnswer {
+    UnreadAnswer::Stopped(CollectionStop::StorageFailed)
+}
+
 fn has_time(frame: &ActivityFrame<BackendPoint>) -> bool {
     let took = ObservationBounds::new(&frame.context.observed_from, &frame.context.observed_until);
     frame.snapshot.cut_off().is_none() && took.is_some_and(|took| took.duration_at_most(SLOW_POLL))
@@ -85,7 +148,6 @@ async fn ask<R: TimedQuery>(
     grammar: &GrammarProfile,
     frame: &ActivityFrame<BackendPoint>,
 ) -> std::result::Result<(), UnreadAnswer> {
-    let not_stored = |_| UnreadAnswer::Stopped(CollectionStop::StorageFailed);
     let database = &frame.context.target;
     let shown = shown_most_first(&frame.rows);
     let mut unknown = unknown(seen, database, &shown, &frame.context.observed_until).await.map_err(not_stored)?;

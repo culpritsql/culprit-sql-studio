@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     ObservationBounds, Result, UtcInstant,
-    coverage::{SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadCount},
+    coverage::{SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer, UnreadCount},
     parse_utc_instant,
 };
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,8 @@ pub enum SnapshotScope {
         unread_counts: Vec<UnreadCount>,
         /// Set when the read ended before the source did, or started where an earlier one had ended.
         part: Option<SourcePart>,
+        /// Set when nobody could say the SQL of its statements. The rows are complete without it.
+        unread_texts: Option<UnreadAnswer>,
     },
     NotApplicable {
         source: String,
@@ -49,7 +51,14 @@ pub enum SnapshotScope {
 }
 impl SnapshotScope {
     pub fn complete(source: impl Into<String>) -> Self {
-        Self::Available { source: source.into(), complete: true, failure: None, unread_counts: Vec::new(), part: None }
+        Self::Available {
+            source: source.into(),
+            complete: true,
+            failure: None,
+            unread_counts: Vec::new(),
+            part: None,
+            unread_texts: None,
+        }
     }
     pub fn source(&self) -> &str {
         match self {

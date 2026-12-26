@@ -3,6 +3,7 @@
 use super::*;
 use culprit_model::{
     CaptureIdentity,
+    coverage::UnreadAnswer,
     error::ErrorCode,
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -12,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, StatementCounterSample, TelemetryRange,
-    TelemetryStream,
+    TelemetryStream, query_definitions::seen::SeenStatement,
 };
 
 const POINT: &str = "2026-11-15T10:00:00.015001Z";
@@ -174,6 +175,74 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         assert_eq!(read, [first, second]);
     }
 }
+/// Knows the SQL of the one top-level statement, or nothing because the disk is full.
+struct Sessions {
+    is_broken: bool,
+}
+
+#[async_trait::async_trait]
+impl culprit_protocol::query_definitions::seen::SeenStatements for Sessions {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        assert_eq!(ids, ["-9223372036854775808"], "a nested statement has no place");
+        if self.is_broken {
+            return Err(Error::invalid("the disk is full"));
+        }
+        let grammar = culprit_postgres_portable::PROFILE.grammar();
+        Ok(vec![Some(SeenStatement {
+            query_id: ids[0].clone(),
+            user_id: "10".into(),
+            seen_at: culprit_model::UtcInstant::parse(FROM).unwrap(),
+            origin: StatementOrigin::Application,
+            monitoring_template_id: None,
+            source_text_bytes: None,
+            sql: DefinitionPayload::sql_with_grammar("SELECT total FROM orders WHERE customer = 'Berta'", grammar),
+        })])
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        panic!("a read of the counters only asks what the polls have learned")
+    }
+}
+
+/// The server isn't asked for the texts, and a read is as good as before if nobody can say them.
+#[tokio::test]
+async fn the_sql_that_sessions_have_shown_arrives_as_the_last_record_of_a_read_and_costs_no_question() {
+    let roster = culprit_postgres_provider::native_test_support::inspection::roster();
+    for is_broken in [false, true] {
+        let request = counter_request();
+        let (reader, _) = counter_reader(&request, true).await;
+        let reader = reader.with_seen_statements(Some(Arc::new(Sessions { is_broken })));
+        let mut source = bound_source(reader, &request).unwrap();
+        let original = source.describe().await.unwrap();
+        let rows = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
+        assert_eq!(rows.len(), if is_broken { 2 } else { 3 });
+        let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
+        assert_eq!(source.query_count(), 6);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let capture = CaptureIdentity { observation_id: "counters-with-their-sql".into(), revision: None };
+        let engine = roster.require(&completed.target.engine()).unwrap();
+        let rows = rows.into_iter().map(|row| {
+            let exported = ExportedRecord::new_in(&completed, &capture, row, engine).unwrap();
+            match exported.record {
+                TelemetryRecord::Operational(row) => row,
+                other => panic!("{other:?}"),
+            }
+        });
+        let read = culprit_core::telemetry::SourceObservation::statement_counter_snapshot(&completed, rows.collect());
+        let read = read.unwrap();
+        let read = read.read(true).unwrap();
+        assert_eq!(read.points().len(), 2);
+        assert_eq!(read.shown().is_none(), is_broken);
+        let not_stored = UnreadAnswer::Stopped(CollectionStop::StorageFailed);
+        assert_eq!(read.coverage().unread_texts, is_broken.then_some(not_stored), "the report says why");
+        if let Some((record, shown)) = read.shown() {
+            let [one] = &shown.definitions[..] else { panic!("{shown:?}") };
+            assert_eq!((record, &one.identity), (2, &read.points()[0].sample().identity));
+            let sql = one.sql.whole_text().unwrap();
+            assert!(sql.contains("FROM orders") && !sql.contains("Berta"), "{sql}");
+        }
+    }
+}
+
 /// What a collector in Standard uses. It keeps the server that the read finds first.
 fn builtin_profile(request: &CollectionRequest) -> culprit_read::NativeProfileGuard {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "postgres.statement-counters").unwrap();

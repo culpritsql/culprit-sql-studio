@@ -19,8 +19,8 @@ use culprit_postgres_knowledge::statements::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQ
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{
-    EarlierTotals, StatementCounter, StatementCounterBlock, StatementCounterSample, StatementPopulation,
-    StatementsSince, UnlistedStatements,
+    EarlierTotals, ShownStatements, StatementCounter, StatementCounterBlock, StatementCounterSample,
+    StatementPopulation, StatementsSince, UnlistedStatements,
     derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope, participants::DerivedStatementIdentity},
 };
 
@@ -425,17 +425,7 @@ fn definition_capture_from(
     let records = entries
         .into_iter()
         .map(|(identity, origin, sql)| {
-            let def = QueryDefinition {
-                id: identity.definition_id(&source).unwrap(),
-                origin,
-                monitoring_template_id: None,
-                identity,
-                variant_family: None,
-                context: Default::default(),
-                context_available: false,
-                source_text_bytes: Some("64".into()),
-                sql,
-            };
+            let def = definition(&source, identity, origin, sql);
             TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(
                     "pg_stat_statements".into(),
@@ -446,6 +436,41 @@ fn definition_capture_from(
         })
         .collect();
     (source, records)
+}
+
+fn definition(
+    source: &CollectionDescription,
+    identity: NativeQueryIdentity,
+    origin: StatementOrigin,
+    sql: DefinitionPayload,
+) -> QueryDefinition {
+    QueryDefinition {
+        id: identity.definition_id(source).unwrap(),
+        origin,
+        monitoring_template_id: None,
+        identity,
+        variant_family: None,
+        context: Default::default(),
+        context_available: false,
+        source_text_bytes: Some("64".into()),
+        sql,
+    }
+}
+
+/// The same read with the SQL that sessions have shown of its statements.
+fn with_shown(
+    (mut source, mut rows): (CollectionDescription, Vec<TelemetryRecord>),
+    definitions: Vec<QueryDefinition>,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "pg_stat_statements",
+        ShownStatements::KEY,
+        culprit_core::ObservationBody::ShownStatements(Box::new(ShownStatements { definitions })),
+    )));
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+    snapshot.records = rows.len() as u32;
+    snapshot.sources = vec![StateSourceCoverage::observed("pg_stat_statements".into(), rows.len() as u32, true)];
+    (source, rows)
 }
 
 async fn seal_stream(
@@ -888,6 +913,58 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     let used: Vec<_> =
         earlier_refs.iter().map(|earlier| header.inputs.iter().any(|input| &input.capture == earlier)).collect();
     assert_eq!(used, [false, true], "the read right before is enough for two intervals that meet");
+}
+
+/// Without a capture of the server's own texts, a read of the counters stood alone and its report named nobody.
+#[tokio::test]
+async fn the_sql_that_a_session_showed_names_the_heavy_statement_of_the_read_that_carries_it() {
+    let grammar = crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar();
+    let sql = |text: &str| DefinitionPayload::sql_with_grammar(text, grammar);
+    let id = |query, user| identity_for(query, user, true, "2020-01-01T08:00:00Z");
+    let point = || {
+        let (source, _) = measured_counter_point("12:00", 1, 1., None, None);
+        let row = |id, elapsed| counter_row(id, "2020-01-01T12:00:00.500Z", 50, elapsed, 200_000, 50_000, 50);
+        (source, vec![shared(vec![row(id("101", "41"), 90_000.), row(id("102", "41"), 10_000.)])])
+    };
+    let seal = |(source, rows)| {
+        seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T12:00:00Z", "2020-01-01T12:00:02Z")
+    };
+    let source = point().0;
+    let shown = |sql| definition(&source, id("101", "41"), StatementOrigin::Application, sql);
+    let text = |output: &DerivedDiagnosis| {
+        let heavy = output.findings.iter().find(|finding| finding.finding.check == "heavy-query").expect("heavy-query");
+        heavy.case.participants.entries[0].statements[0].statement().sql.shown_text().unwrap().into_owned()
+    };
+
+    let carried = seal(with_shown(point(), vec![shown(sql("SELECT payload FROM public.orders"))])).await;
+    let output = project_with_context(&carried, &[]);
+    output.validate().unwrap();
+    assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+    assert_eq!(text(&output), "SELECT payload FROM public.orders");
+    let heavy = output.findings.iter().find(|finding| finding.finding.check == "heavy-query").unwrap();
+    let original = carried.verified_original().unwrap();
+    assert_eq!(heavy.inputs, [original.reference(0).unwrap(), original.reference(1).unwrap()], "both of one read");
+    let limits = &assessment(&output).limitations;
+    assert!(limits.contains(&Limit::MissingQueryDefinition), "nobody has shown the other one");
+    assert!(!limits.contains(&Limit::QueryTextCut) && !limits.contains(&Limit::QueryTextOfAnotherUser));
+
+    let mut cut = shown(sql("SELECT payload FROM public.orders WHERE sta").with_cut(true));
+    cut.context.insert("text-of-userid".into(), "42".into());
+    let output = project_with_context(&seal(with_shown(point(), vec![cut])).await, &[]);
+    assert_eq!(text(&output), "SELECT payload FROM public.orders WHERE sta…");
+    let limits = &assessment(&output).limitations;
+    assert!(limits.contains(&Limit::QueryTextCut) && limits.contains(&Limit::QueryTextOfAnotherUser));
+
+    let recorded = |sql| {
+        let entries = vec![(id("101", "41"), StatementOrigin::Application, sql)];
+        let at = ["2020-01-01T11:30:00Z", "2020-01-01T11:30:01Z"];
+        let (source, rows) = definition_capture_from(&source, at[0], at[1], entries);
+        seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, at[0], at[1])
+    };
+    let own = recorded(sql("SELECT payload, id FROM public.orders")).await;
+    assert_eq!(text(&project_with_context(&carried, &[&own])), "SELECT payload, id FROM public.orders");
+    let refused = recorded(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }).await;
+    assert_eq!(text(&project_with_context(&carried, &[&refused])), "SELECT payload FROM public.orders");
 }
 
 fn measured_counter_point(

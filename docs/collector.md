@@ -824,11 +824,11 @@ block traffic and recorded I/O timing from internal-table and sort-pass counts. 
 readback; missing metrics remain unknown. Matching a query ID does not attach SQL from a separately captured
 definition. No mode reconnects to the monitored database.
 
-Automatic analysis of a counter-only original currently records a `statement-counters` assessment with explicit
-missing query-definition, unknown statement-origin, execution-population and workload-denominator limitations.
-It does not run application-query findings from counters alone or report a healthy empty workload. A separate
-Activity or definition capture cannot supply those proofs merely through a matching query ID; original source IDs
-are preserved. Standard schedules the counters of PostgreSQL 14 to 18 every five minutes. It doesn't schedule statement
+Automatic analysis of these counters needs the SQL of the statements. It takes it from a capture of their definitions or
+from the capture of the counters itself, as described below. For a statement without SQL it records the limitations
+missing query definition and unknown statement origin. It does not run application-query findings from counters alone or
+report a healthy empty workload. An Activity capture cannot supply the SQL merely through a matching query ID; original
+source IDs are preserved. Standard schedules the counters of PostgreSQL 14 to 18 every five minutes. It doesn't schedule statement
 definitions, whose cost PostgreSQL doesn't bound.
 
 One read lists at most 5,000 statements of a database. A record carries up to a hundred of them, so the standard budget of
@@ -860,6 +860,28 @@ more than half a second, the next ones don't rank again: they use the limits of 
 list. MySQL 5.7 can't rank, so it lists the digests that took the most time, and the report calls that a part.
 The server's own table can be full too. Then the calls of new statements are only counted together, without a digest. The
 report says how many calls that were, and how many since the read before. They belong to all schemas of the server.
+
+PostgreSQL's counters have an ID for each statement and no SQL. To hand out one text, the server would load the file with
+the texts of all statements. So the collector learns the SQL from the sessions. After a poll it asks `pg_stat_activity`
+for the texts of the IDs that the poll saw and that it doesn't know yet, at most 50 statements and 256 KiB within 300 ms.
+It doesn't ask if the poll took more than a second or was cut off. A failure costs only the SQL, and the capture of the
+poll says why it's missing. The collector keeps the SQL of up to 5,000 statements of a database in its journal, with all
+values masked. Each read of the counters then brings the SQL of its leading statements along, as far as it's known: the 20
+with the most time and five each with the most calls, blocks, WAL and temporary blocks, together at most 32 KiB. If the
+journal can't be read, the counters arrive without the SQL, and their capture says why.
+
+Some statements stay without SQL, and the report counts their work without naming them:
+
+- A session shows only its last statement. After a transaction that is the `COMMIT`, which hides the statement before it.
+  In a test, 60 polls found the SQL for 96% of the time of the 100 heaviest statements if each was a transaction of its
+  own, and for 54% if a `COMMIT` followed.
+- If a client sends several statements at once, every session shows all of them, with the ID of the one that runs.
+- A statement that a function runs shows the call of the function.
+- The login needs `pg_read_all_stats` or `pg_monitor` to see the statements of other users.
+
+The server keeps only the beginning of a long statement, by default 1 kB (`track_activity_query_size`). The report shows
+it with an ellipsis and says that it's cut. A statement's ID is the same for every user, but two users can mean two tables
+of the same name. If the SQL comes from the session of another user than the counters, the report says so.
 
 Yugabyte points retain the observed node and native user/top-level statement context. Readback requires the same
 qualified member, process generation and observation bounds. Scan summaries attach temporary work only when one
@@ -2565,7 +2587,7 @@ fast health profile. The collector does not run application statements, EXPLAIN,
 Native snapshots retain their explicit bounds and coverage; failed reads and identity changes cannot become complete
 observations. Activity freezes and verifies its metadata before paging, preserving a capped positive prefix with
 partial coverage. It names the lock that a session waits for, and asks for the blockers only of waits that last or pile
-up. Everything else about locks is left to an investigation.
+up. Its last question is for the SQL of statements that nobody knows yet. Everything else about locks is left to an investigation.
 
 Counter values are current native totals or gauges, not fabricated time buckets. Per-entry reset timestamps are used
 when PostgreSQL exposes them; a global reset does not prove each entry's lifetime. Unknown resets cannot establish

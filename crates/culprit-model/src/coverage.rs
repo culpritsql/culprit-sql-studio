@@ -1025,6 +1025,12 @@ impl StateSourceCoverage {
         self
     }
 
+    /// The rows are complete, only the SQL of some statements isn't there.
+    pub fn with_unread_texts(mut self, unread: Option<UnreadAnswer>) -> Self {
+        self.unread_texts = unread;
+        self
+    }
+
     /// Every session is there, only the start of its wait isn't.
     pub fn with_unread_lock_waits(mut self, unread: Option<UnreadLockWaits>) -> Self {
         self.unread_lock_waits = unread;

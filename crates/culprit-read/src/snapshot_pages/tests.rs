@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{SourceState, error_detail::CollectionStop};
+use culprit_model::{SourceState, coverage::UnreadAnswer, error_detail::CollectionStop};
 
 fn batch(bytes: usize, complete: bool) -> ReadBatch<String> {
     ReadBatch { rows: vec!["x".repeat(bytes)], complete }
@@ -99,12 +99,32 @@ fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them(
             failure: None,
             unread_counts: vec![unread.clone()],
             part: None,
+            unread_texts: None,
         };
         let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
         assert!(snapshot.is_valid());
         assert_eq!(snapshot.sources[0].fully_observed(), !rows_left_out);
         assert_eq!(snapshot.sources[0].unread_counts, [unread]);
     }
+}
+
+#[test]
+fn a_source_whose_statements_have_no_sql_is_complete_and_says_why() {
+    let mut pages = SnapshotPages::new(&CollectionBudget::default(), &declaration().sources).unwrap();
+    pages.admit(batch(1, true), decode).unwrap();
+    pages.next_page().unwrap();
+    let unread_texts = Some(UnreadAnswer::Stopped(CollectionStop::StorageFailed));
+    let scope = SnapshotScope::Available {
+        source: "fixture".into(),
+        complete: true,
+        failure: None,
+        unread_counts: vec![],
+        part: None,
+        unread_texts: unread_texts.clone(),
+    };
+    let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
+    assert!(snapshot.is_valid() && snapshot.sources[0].fully_observed());
+    assert_eq!(snapshot.sources[0].unread_texts, unread_texts);
 }
 
 type Read = Vec<(u32, SourceState, Option<CollectionStop>)>;
