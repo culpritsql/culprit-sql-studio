@@ -546,7 +546,7 @@
   "check.work_share.summary.none_before": "За предыдущие {hours} ч у неё ничего такого не было.",
   "check.work_share.summary.not_compared": "Предыдущие часы не сравнивались, поэтому для этой инструкции это может быть нормой.",
   "check.work_share.summary.only_incident": "За предыдущие сутки инцидент этой инструкции был открыт {n, plural, one {# час} few {# часа} many {# часов} other {# часа}}. Из остальных часов прочитано слишком мало, чтобы сказать, что для неё обычно.",
-  "check.work_share.summary.over_day": "За последние {hours} ч на неё пришлось {least, select, yes {не менее } other {}}{share} {of} ({own} из {whole}). Culprit прочитал {read} ч из них.",
+  "check.work_share.summary.over_day": "За последние {hours, plural, one {# ч} few {# ч} many {# ч} other {# ч}} на неё пришлось {least, select, yes {не менее } other {}}{share} {of} ({own} из {whole}). Culprit прочитал {read} ч из них.",
   "check.work_share.summary.runs": "Период: {window}, выполнения: {runs}. На одно выполнение приходится {each}.",
   "check.work_share.summary.scheduled": "Это намного больше, чем за предыдущие {hours} ч, но похоже на запланированное задание: в то же время на одной из прошлых недель или в прошлом месяце было столько же.",
   "check.work_share.summary.time": "Все выполнения вместе заняли {time}, это {share} всего записанного времени выполнения.",
