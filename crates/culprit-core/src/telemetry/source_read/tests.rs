@@ -814,6 +814,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
             original: actor.as_ref().clone(),
             statement_identity: actor.statement_identity.clone(),
         }),
+        waiters: None,
     });
     assert!(enrolled.matches_focus(&gateway));
     assert_eq!(enrolled.analysis, DiagnosticAnalysisStatus::Analyzed);

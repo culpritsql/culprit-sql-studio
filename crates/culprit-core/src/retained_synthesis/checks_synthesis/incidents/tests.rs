@@ -280,10 +280,11 @@ async fn the_same_query_id_with_another_compilation_never_supplies_the_statement
     assert_eq!(shown(&[&first, &other], &episode), [text()]);
     episode.latest = other.reference(failure(&other)).unwrap();
     assert_eq!(episode.latest.native_key, episode.first.native_key);
+    let latest = episode.latest.clone();
     let Some(DiagnosticReport::OriginalObservation { observation, .. }) = &mut episode.report else {
         panic!("the row that it is about")
     };
-    observation.clone_from(&episode.latest);
+    *observation = latest;
     assert!(shown(&[&first, &other], &episode).is_empty());
 }
 
