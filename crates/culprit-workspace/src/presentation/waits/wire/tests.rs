@@ -175,7 +175,8 @@ fn assert_saved_wait_ranking(highest_wait_sql: &str, include_highest: bool) {
         for body in [json!(rows), compact] {
             let serialized = body.to_string();
             assert_eq!(serialized.contains("private-waits-b"), policy.allows_original());
-            assert_eq!(serialized.contains("sys.dm_exec_requests"), include_highest && policy.allows_original());
+            // What a call runs is a name, which everybody may see. Only its values are hidden.
+            assert_eq!(serialized.contains("sys.dm_exec_requests"), include_highest);
         }
     }
 }

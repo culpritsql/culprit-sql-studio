@@ -53,7 +53,7 @@ async fn the_answer_names_the_idle_session_that_changed_the_row() {
     let diagnosis = project(&[&history, &basis, &captured], vec![]).unwrap();
     diagnosis.validate().unwrap();
     let [incident] = diagnosis.incidents.as_slice() else { panic!() };
-    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::ActorOnly, "{:#?}", incident.case.participants);
     assert_eq!(incident.only(Role::Affected).session_id().as_deref(), Some("1"));
     let [idle] = incident.others()[..] else { panic!("{:?}", incident.case.participants) };
     assert_eq!(idle.session_id().as_deref(), Some("2"));

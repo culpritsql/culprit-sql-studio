@@ -1,7 +1,9 @@
 //! Twenty requests wait for one session, which changed a procedure and left its transaction open. When the collector asks
 //! about them, they have given up. The incident still says what the session ran and what the others waited for.
 
-use super::scripted_server::{Collector, NAMED, Owner, Reply, Script, Server, Wait, parsed, string, text, with};
+use super::scripted_server::{
+    Collector, NAMED, Owner, Reply, Script, Server, Wait, claims, parsed, string, text, with,
+};
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::fixture::{details, running};
 use culprit_mssql::row::{NativeRow, Val};
@@ -128,14 +130,15 @@ async fn an_incident_with_twenty_callers_names_the_statement_and_the_procedure()
     let episodes = delivered.incidents.iter().map(|row| string(row, "EpisodeId"));
     assert_eq!(episodes.collect::<std::collections::BTreeSet<_>>().len(), 1, "one incident for one cause");
     let details = parsed(last, "Details");
-    let everybody = details["participants"]["entries"].as_array().unwrap();
+    let participants = parsed(last, "Participants");
+    let everybody = participants.as_array().unwrap();
     let named = NAMED.to_string();
     let blocker = everybody.iter().find(|one| one["id"] == named).unwrap();
     let [ran] = blocker["statements"].as_array().unwrap().as_slice() else { panic!("{blocker:#}") };
     assert_eq!(ran["kind"], "supported", "one of its statements took the lock, and nobody knows which: {blocker:#}");
     assert!(ran.to_string().contains("ALTER PROCEDURE"), "{ran:#}");
-    let mechanism = string(last, "Mechanism");
-    assert!(mechanism.ends_with("waited for a lock on dbo.load_orders."), "{mechanism}");
+    let said = claims(last);
+    assert!(said.contains("waited for a lock on dbo.load_orders."), "{said}");
     let left_out = format!("Sessions left out: {}.", CALLERS - 11);
     let reasons = details["entry"]["reasons"].to_string();
     assert!(reasons.contains(&left_out), "nobody reads {left_out:?}: {reasons}");
