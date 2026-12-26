@@ -22,6 +22,7 @@ mod moment;
 mod poll_gaps;
 mod pressure;
 mod restore;
+mod silent;
 use super::admission_state::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
     JobState, LiveRequest, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
@@ -36,6 +37,7 @@ use focus::{FocusFamilyAdmission, FocusedAdmission};
 use moment::Moment;
 use pressure::Pressure;
 pub use pressure::{LoadCheck, RefusedBy};
+use silent::{AskedDatabase, SilentDatabases};
 
 pub(super) type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
 pub(super) type FleetTarget<N> = collector_fleet::FleetTarget<DatasetFields<N>>;
@@ -125,6 +127,11 @@ pub enum Outcome {
     /// waits. Any other read asks for much more than a poll does, so the polls go on: a poll is short, and the first
     /// one that ends this way too lets the pool wait after all.
     ReadStopped,
+    /// The read has ended, and its database gave no answer. Such a database soon rests by itself, and its pool goes on
+    /// unless another of its databases is silent as well.
+    Unanswered,
+    /// The server said that this database can't be used now, which concerns no other one.
+    DatabaseUnavailable,
     /// The read may still run, or this machine can't keep the next one. Everything in its pool waits.
     Failed,
     /// Part of the source's history was gone before it was read. The next window is past it, so this is progress.
@@ -159,6 +166,8 @@ pub enum FocusRetry {
     LocalFailure,
     /// [`Outcome::ReadStopped`].
     Stopped,
+    Unanswered,
+    DatabaseUnavailable,
     Failed,
     Pressure,
 }
@@ -173,6 +182,8 @@ enum OutcomeKind {
     /// Only the read itself failed, which says nothing about the pool.
     LocalFailure,
     Stopped,
+    Unanswered,
+    DatabaseUnavailable,
     Failed,
     Pressure,
     Skipped {
@@ -186,9 +197,12 @@ impl OutcomeKind {
     }
     fn failures_after(self, previous: u32) -> Result<u32> {
         match self {
-            Self::Failed | Self::Stopped | Self::NotStarted | Self::LocalFailure => {
-                previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
-            }
+            Self::Failed
+            | Self::Stopped
+            | Self::Unanswered
+            | Self::DatabaseUnavailable
+            | Self::NotStarted
+            | Self::LocalFailure => previous.checked_add(1).ok_or_else(|| locate_error!(state_failed())),
             Self::NotReady | Self::NoRoom | Self::Withheld | Self::AdmissionExpired | Self::Pressure => Ok(previous),
             Self::Complete | Self::Skipped { .. } => Ok(0),
         }
@@ -232,9 +246,9 @@ impl Outcome {
                 Self::NotStarted
             }
             CollectionStop::SourceUnavailable => Self::after_error(code),
-            // The server may be slow or another one by now. A long read also runs into its time limit on a healthy one,
-            // and finds a table that somebody has just changed.
-            CollectionStop::TimedOut | CollectionStop::SourceChanged => Self::ReadStopped,
+            CollectionStop::TimedOut => Self::Unanswered,
+            // The server may be another one by now, or somebody has just changed a table.
+            CollectionStop::SourceChanged => Self::ReadStopped,
             CollectionStop::Cancelled
             | CollectionStop::CancellationUnconfirmed
             | CollectionStop::Pending
@@ -247,11 +261,10 @@ impl Outcome {
             Some(
                 ErrorCode::Unsupported | ErrorCode::PermissionDenied | ErrorCode::AuthFailed | ErrorCode::NotFound,
             ) => Self::ReadUnavailable,
+            Some(ErrorCode::ConnectionFailed | ErrorCode::Timeout) => Self::Unanswered,
             // A server without memory or connections says no more than that the query failed.
             Some(
-                ErrorCode::ConnectionFailed
-                | ErrorCode::Timeout
-                | ErrorCode::QueryFailed
+                ErrorCode::QueryFailed
                 | ErrorCode::Internal
                 | ErrorCode::InvalidInput
                 | ErrorCode::ConfirmationRequired,
@@ -278,6 +291,10 @@ impl Outcome {
             Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
             Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
             Self::ReadStopped | Self::FocusedRetry { reason: FocusRetry::Stopped, .. } => OutcomeKind::Stopped,
+            Self::Unanswered | Self::FocusedRetry { reason: FocusRetry::Unanswered, .. } => OutcomeKind::Unanswered,
+            Self::DatabaseUnavailable | Self::FocusedRetry { reason: FocusRetry::DatabaseUnavailable, .. } => {
+                OutcomeKind::DatabaseUnavailable
+            }
             Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
             Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,
             Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
@@ -329,6 +346,7 @@ pub struct Scheduler<N> {
     held: BTreeSet<String>,
     /// Targets that aren't what their progress belongs to. Each waits alone.
     held_targets: BTreeSet<String>,
+    silent: SilentDatabases,
     families: BTreeMap<String, Duration>,
     /// When a kind of question last had an answer about a statement in this run, by the family of the question.
     statements: BTreeMap<(String, String), Duration>,
@@ -441,6 +459,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             resources,
             held: BTreeSet::new(),
             held_targets: BTreeSet::new(),
+            silent: SilentDatabases::default(),
             families,
             statements: BTreeMap::new(),
             questions: BTreeMap::new(),
@@ -462,6 +481,9 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// The resource that this connection's reads share with others, if this shard reads it.
     pub fn resource_of(&self, connection: &str) -> Option<&str> {
         self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
+    }
+    fn is_shared(&self, resource: &str) -> bool {
+        self.routes.values().filter(|route| route.resource == resource).nth(1).is_some()
     }
     /// Whether this shard reads anything of this resource.
     pub fn reads_from(&self, resource: &str) -> bool {
@@ -615,6 +637,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 }
                 let index = self.static_index(key)?;
                 let completion = self.completion(index, now, &outcome, cost, load)?;
+                self.silent.learn(outcome.kind(), AskedDatabase::by_schedule(&completion.job.job), now);
                 self.resources.insert(completion.job.job.resource.clone(), completion.resource);
                 if let Some(due) = completion.family_due {
                     self.families.insert(completion.job.job.family.clone(), due);
@@ -695,7 +718,10 @@ impl<N: Clone + Eq> Scheduler<N> {
             (spacing.batch, spacing.focus) = (ScheduleClass::poll_gap(), ScheduleClass::poll_gap());
         }
         let reservation = native_reservation(&schedule.budget);
-        let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation, is_poll)?;
+        let asked = AskedDatabase::by_schedule(&pending.job);
+        let for_pool = self.silent.for_pool(kind, asked, self.is_shared(&pending.job.resource));
+        let mut resource =
+            self.resource_completion(&pending.job.resource, now, for_pool, spacing, reservation, is_poll)?;
         if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
             resource.refused_question &= is_poll;
@@ -703,7 +729,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 resource.retry_due = now.saturating_add(early_retry::POOL_GAP);
             }
         }
-        resource.learn(kind, load, pending.asked(), now);
+        resource.learn(for_pool, load, pending.asked(), now);
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
     }
@@ -852,6 +878,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             .max(self.families.get(&pending.job.family).copied().unwrap_or_default())
             .max(self.early_turn(pending))
             .max(self.load_allows_at(pending))
+            .max(self.silent.rests_until(&pending.job.target))
     }
     fn pool_ready_for(&self, pending: &ScheduledJob<N>) -> Duration {
         self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {

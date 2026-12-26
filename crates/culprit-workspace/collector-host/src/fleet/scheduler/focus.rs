@@ -353,6 +353,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending
             .due
             .max(pool.map_or(Duration::ZERO, |state| state.pressure.rests_until(self.asked(&pending.job))))
+            .max(self.silent.rests_until(&pending.job.target))
             .max(family.map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }))
     }
     /// What a poll has just found can be over in seconds, and a poll without cached plans asks for a rest of ten and more.
@@ -388,7 +389,11 @@ impl<N: Clone + Eq> Scheduler<N> {
                 pending.source_work = SourceWorkState::Quiescent;
             }
             Outcome::FocusedRetry {
-                reason: FocusRetry::LocalFailure | FocusRetry::Stopped,
+                reason:
+                    FocusRetry::LocalFailure
+                    | FocusRetry::Stopped
+                    | FocusRetry::Unanswered
+                    | FocusRetry::DatabaseUnavailable,
                 source_work: SourceWorkState::Unconfirmed,
                 ..
             } => {
@@ -442,10 +447,12 @@ impl<N: Clone + Eq> Scheduler<N> {
             family.first_due = after(cadence::FIRST_FOLLOWUP_REST)?;
         }
         let postponed = self.active.as_ref().map_or(Duration::ZERO, |work| work.postponed);
+        let asked = AskedDatabase::by_question(&pending.job);
+        let for_pool = self.silent.for_pool(kind, asked, self.is_shared(&pending.job.resource));
         let mut resource = self.resource_completion(
             &pending.job.resource,
             now,
-            kind,
+            for_pool,
             cadence::Spacing::focused(&pending.job.budget, self.elapsed(now)?, cost, postponed),
             native_reservation(&pending.job.budget),
             false,
@@ -458,7 +465,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         if reached || matches!(kind, OutcomeKind::Pressure) {
             resource.refused_question = !reached;
         }
-        resource.learn(kind, load, self.asked(&pending.job), now);
+        resource.learn(for_pool, load, self.asked(&pending.job), now);
         Ok(FocusCompletion { pending, resource, family })
     }
     pub(super) fn finish_focus(
@@ -470,6 +477,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         load: &LoadCheck,
     ) -> Result<()> {
         let completion = self.focus_completion(key, now, outcome, cost, load)?;
+        self.silent.learn(outcome.kind(), AskedDatabase::by_question(&completion.pending.job), now);
         self.resources.insert(completion.pending.job.resource.clone(), completion.resource);
         self.focused_families.insert(completion.pending.job.family.clone(), completion.family);
         self.focused.insert(key.into(), completion.pending);

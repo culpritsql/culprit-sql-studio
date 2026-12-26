@@ -515,7 +515,7 @@ mod tests {
                 assert!(matches!(
                     (source_work, retry.outcome),
                     (Some(SourceWorkState::NotStarted), Outcome::NotStarted)
-                        | (Some(SourceWorkState::Quiescent), Outcome::ReadStopped)
+                        | (Some(SourceWorkState::Quiescent), Outcome::Unanswered)
                 ));
                 assert_ne!(retry.event.status, CollectionStatus::Complete);
                 assert_eq!(retry.event.error_code, Some(ErrorCode::Timeout));

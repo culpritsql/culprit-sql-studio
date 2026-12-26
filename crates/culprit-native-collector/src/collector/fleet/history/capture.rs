@@ -266,7 +266,15 @@ fn was_tried_in_vain(result: &WorkResult) -> bool {
     event.work == FleetWork::Capture
         && result.changed.is_none()
         && event.status != CollectionStatus::Incomplete(CollectionStop::Cancelled)
-        && matches!(result.outcome, Outcome::Failed | Outcome::ReadStopped | Outcome::ReadFailed | Outcome::NotReady)
+        && matches!(
+            result.outcome,
+            Outcome::Failed
+                | Outcome::ReadStopped
+                | Outcome::Unanswered
+                | Outcome::DatabaseUnavailable
+                | Outcome::ReadFailed
+                | Outcome::NotReady
+        )
         && !never_connected
 }
 

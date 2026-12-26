@@ -3,6 +3,7 @@ use super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{TelemetryCollection, collector_fleet::ActivityPolicy};
 pub(super) mod pools;
+mod silent;
 
 /// These rules must hold without knowing any engine, so an engine's own dataset is only a name here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -58,7 +59,7 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     }
     let ended = Some(SourceWorkState::Quiescent);
     assert!(matches!(Outcome::after_stop(CollectionStop::Cancelled, None, ended), Outcome::Failed));
-    assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::ReadStopped));
+    assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::Unanswered));
     let before_start = Some(SourceWorkState::NotStarted);
     assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
     let unavailable = Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start);
@@ -75,7 +76,7 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     }
     let failed =
         Outcome::after_stop(CollectionStop::SourceUnavailable, Some(ErrorCode::ConnectionFailed), before_start);
-    assert!(matches!(failed, Outcome::ReadStopped));
+    assert!(matches!(failed, Outcome::Unanswered));
 }
 
 #[test]
@@ -94,7 +95,6 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
         Stop::Pending,
         Stop::Cancelled,
         Stop::CancellationUnconfirmed,
-        Stop::TimedOut,
         Stop::SourceChanged,
         Stop::StorageFailed,
         Stop::SourceUnavailable,
@@ -126,8 +126,12 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
     for stop in shared {
         assert_eq!(waits(stop, failed, settled), RESOURCE_GAP, "{stop:?}");
     }
+    // Without an answer it can be only this database, so another one of the pool is asked first.
+    assert_eq!(waits(Stop::TimedOut, Some(ErrorCode::Timeout), settled), seconds(2));
+    assert_eq!(waits(Stop::SourceUnavailable, Some(ErrorCode::ConnectionFailed), settled), seconds(2));
     for source_work in [None, Some(SourceWorkState::Active), Some(SourceWorkState::Unconfirmed)] {
-        for stop in own.into_iter().chain(shared).chain(busy).chain([Stop::SourceNotReady, Stop::AdmissionExpired]) {
+        let others = [Stop::TimedOut, Stop::SourceNotReady, Stop::AdmissionExpired];
+        for stop in own.into_iter().chain(shared).chain(busy).chain(others) {
             for code in [failed, Some(ErrorCode::PermissionDenied)] {
                 assert_eq!(waits(stop, code, source_work), RESOURCE_GAP, "{stop:?} {source_work:?}");
             }

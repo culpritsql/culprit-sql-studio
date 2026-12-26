@@ -14,7 +14,8 @@ impl<N> ScheduledJob<N> {
     /// nothing against the next try gets one: no refusal, no answer that would be the same again, no busy server and no
     /// read that may still run.
     pub(super) fn early_retry(&self, outcome: &Outcome, usual: Duration) -> Option<Duration> {
-        if !matches!(outcome.kind(), OutcomeKind::Stopped) {
+        let kind = outcome.kind();
+        if !matches!(kind, OutcomeKind::Stopped | OutcomeKind::Unanswered | OutcomeKind::DatabaseUnavailable) {
             return None;
         }
         let wait = FIRST_RETRY.saturating_mul(1 << self.failures.saturating_sub(1).min(10));
