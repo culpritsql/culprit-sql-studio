@@ -1,7 +1,7 @@
 use super::*;
-use crate::blocking::made_up_engine::event_receipt;
-use culprit_check_kit::test_support::profile::engine;
-use culprit_model::QueryHash;
+use crate::{blocking::made_up_engine::event_receipt, test_grammar::STATEMENT_GRAMMAR};
+use culprit_check_kit::test_support::profile::{ID, PROFILE};
+use culprit_model::{Profile, QueryHash, Roster};
 
 const AT: Option<&str> = Some("2026-10-11T11:00:00Z");
 
@@ -43,6 +43,18 @@ fn two_updates(at: Option<&str>) -> Deadlock {
     let processes = vec![process("61", None), victim];
     let resources = vec![wanted("shop.orders", "62", "61"), wanted("shop.items", "61", "62")];
     Deadlock::new("fixture", at.map(Into::into), processes, resources)
+}
+
+/// The made-up engine, with a grammar that knows an UPDATE. Without one, a whole statement is masked.
+fn engine() -> Engine {
+    static KNOWS_UPDATES: Profile = Profile { grammar: &STATEMENT_GRAMMAR, ..PROFILE };
+    Roster::new([&KNOWS_UPDATES], &[]).unwrap().require(&ID).unwrap()
+}
+
+/// At least so many bytes long. Its names are short, because a very long one is masked.
+fn long_update(table: &str, bytes: usize) -> String {
+    let column = "amount_of_the_item + ";
+    format!("UPDATE {table} SET state = {}id", column.repeat(bytes.div_ceil(column.len())))
 }
 
 fn of(graph: &Deadlock) -> DerivedParticipants {
@@ -145,11 +157,10 @@ fn sql_of(taken: &DerivedParticipants, session: &str) -> DerivedStatement {
 #[test]
 fn both_sessions_and_both_locks_stay_however_long_the_statements_are() {
     let mut graph = two_updates(AT);
-    // Each of them fits alone, and both together don't. One of 100,000 bytes fits nowhere. A name of only hexadecimal
-    // digits would be masked as a value.
+    // Each of them fits alone, and both together don't. One of 100,000 bytes fits nowhere.
     for (own, other) in [(65_000, 65_000), (100_000, 100_000), (100_000, 10)] {
-        graph.processes[0].statement = Some(format!("UPDATE shop.items SET state = {}", "x".repeat(own)));
-        graph.processes[1].statement = Some(format!("UPDATE shop.orders SET state = {}", "y".repeat(other)));
+        graph.processes[0].statement = Some(long_update("shop.items", own));
+        graph.processes[1].statement = Some(long_update("shop.orders", other));
         for process in &mut graph.processes {
             process.query_hash = process.session.as_deref().and_then(|session| QueryHash::read(&hash(session)));
         }
