@@ -19,9 +19,8 @@ pub struct DiagnosticUpdate<Episode, Intent> {
 /// Work selected by an authenticated native observation. The queue opens no database connection.
 #[derive(Clone, Copy)]
 pub enum RetainedRoute<'a> {
-    VerifyParents,
     PairedActivity(&'a DiagnosticCaptureRef),
-    AttachContext(&'a crate::DiagnosticEvidenceRef),
+    AttachContext,
     QualifyQuestions,
 }
 

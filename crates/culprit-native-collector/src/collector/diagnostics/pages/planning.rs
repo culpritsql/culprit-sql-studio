@@ -16,13 +16,12 @@ pub(in crate::collector::diagnostics) fn qualify(
 ) -> Option<Result<BTreeSet<DiagnosisRefusal>>> {
     match route {
         RetainedRoute::QualifyQuestions => Some(source_read::qualify(input, assignment, update)),
-        RetainedRoute::AttachContext(_) => {
+        RetainedRoute::AttachContext => {
             Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
         }
         RetainedRoute::PairedActivity(_) => {
             Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update))
         }
-        RetainedRoute::VerifyParents => None,
     }
 }
 

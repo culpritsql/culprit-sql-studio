@@ -4,9 +4,8 @@ export_bindings!(DiagnosticSignal, EngineSignal, EngineDiagnosis, DiagnosticEpis
 
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error, ExportedRecord, FocusedSnapshotHeader,
-    PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize, SnapshotCaptureHeader, SourceObservation,
-    SourceReadStages, TS, TelemetryRecord,
+    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error, ExportedRecord, FocusedSnapshotHeader, Result,
+    Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
@@ -22,12 +21,11 @@ use culprit_model::{
 
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
-use culprit_mssql::request_work::page_waits::capture::AskedRequests;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    ActivityCondition, CollectionTarget, NativeRecordIdentity, SourcePartition,
     activity::SessionKind,
     blocking::{Contended, LongRuns, WaitHead},
     collector_fleet::ActivityPolicy,
@@ -54,24 +52,6 @@ pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 25;
 pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-
-pub type PageSelectionPrerequisite<'a> = culprit_protocol::PagePrerequisite<
-    'a,
-    DiagnosticCaptureRef,
-    NativeReadContext,
-    AskedRequests,
-    PageWaitWriterFocus,
-    PageTaskHolderFocus,
->;
-
-pub type PageFocusPrerequisite<'a> = culprit_protocol::PagePrerequisite<
-    'a,
-    ActivityRequestFocus,
-    NativeReadContext,
-    AskedRequests,
-    PageWaitWriterFocus,
-    PageTaskHolderFocus,
->;
 
 pub type DiagnosticScope = culprit_protocol::diagnostic_scope::DiagnosticScope<DiagnosticSourceKind>;
 impl CollectionDescription {

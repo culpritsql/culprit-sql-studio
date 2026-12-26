@@ -5,7 +5,7 @@ use crate::telemetry::focus::page_task_signal;
 use crate::telemetry::{
     ActivityFrameEvidence, CollectionDescription, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusPlan,
     DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticObservationUpdate, DiagnosticOriginalRow,
-    DiagnosticRevision, DiagnosticSignal, plan_page_task_holder_focus,
+    DiagnosticRevision, DiagnosticSignal, is_proven, plan_page_task_holder_focus,
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_INPUTS};
@@ -90,7 +90,12 @@ fn check_population(
         if !intent.matches_result_source(source) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        intent.focus.verify_page_population_frame(original)?;
+        if !is_proven(&intent.focus, original, None)? {
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "delivery.diagnostic_mssql.population.original_frame_matches"
+            ));
+        }
     }
     Ok(())
 }

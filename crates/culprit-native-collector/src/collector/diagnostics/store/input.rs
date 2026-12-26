@@ -5,7 +5,6 @@ use crate::collector::{
     outbox::{ChosenInput, PassedOver, SelectedInput, UnusableAnswer, is_missing, queue_room},
 };
 use culprit_collector_host::outbox::room::{Entrant, Kept, QueueRoom, Space};
-use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
@@ -15,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
 use culprit_protocol::{
     CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
-    TelemetryStream,
+    TelemetryStream, own_focus::BuildsOn,
 };
 mod rows;
 pub(super) use rows::RowSelection;
@@ -510,55 +509,6 @@ impl CaptureStore {
         Ok(())
     }
 
-    pub(super) fn verify_page_writer_focus(&mut self, focus: &PageWaitWriterFocus) -> Judged<()> {
-        self.page_writer_contexts(focus).map(|_| ())
-    }
-
-    /// The original frame is authenticated before native page capture. Its member/role are never filled later.
-    pub(super) fn verified_page_task_activity(&mut self, activity: &DiagnosticCaptureRef) -> Judged<DiagnosticInput> {
-        if !activity.is_valid() {
-            return Err(rule_broken!());
-        }
-        let original = self.diagnostic_input(&activity.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        if original.parent != *activity
-            || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
-        {
-            return Err(rule_broken!());
-        }
-        let frame = original.activity_frame()?;
-        if !MssqlDiagnosticFocus::supports_page_task_population(&frame) {
-            return Err(rule_broken!(culprit_model::Error::new(
-                culprit_model::ErrorCode::Unsupported,
-                culprit_model::message!("collection.unsupported"),
-            )));
-        }
-        if !frame.read_complete() {
-            return Err(rule_broken!());
-        }
-        Ok(original)
-    }
-
-    pub(super) fn verify_page_task_holder_focus(&mut self, focus: &PageTaskHolderFocus) -> Judged<()> {
-        if !focus.is_valid() {
-            return Err(rule_broken!());
-        }
-        let parent =
-            self.diagnostic_input(&focus.participant.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        let frame = parent.activity_frame()?;
-        let (source, row) = self.diagnostic_reference(&focus.page)?;
-        source.authenticates_task_holder(focus, &row.record, &frame).then_some(()).ok_or_else(|| rule_broken!())
-    }
-
-    pub(super) fn page_writer_contexts(&mut self, focus: &PageWaitWriterFocus) -> Judged<Vec<DiagnosticEvidenceRef>> {
-        if !focus.is_valid() {
-            return Err(rule_broken!());
-        }
-        let original = &focus.waiter.participant;
-        let parent = self.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        let frame = parent.activity_frame()?;
-        let (source, row) = self.diagnostic_reference(&focus.page)?;
-        Ok(source.writer_blocking_contexts(focus, &row.record, &frame)?)
-    }
     pub(crate) fn verify_source_read_parent(
         &mut self,
         focus: &SourceReadFocus,
@@ -607,7 +557,11 @@ impl CaptureStore {
                     return Err(rule_broken!());
                 }
             }
-            _ => self.verify_activity_focus(intent)?,
+            focus => {
+                if self.verify_built_from(focus)?.is_none() {
+                    self.verify_focus_parent(focus.activity_participant().ok_or_else(|| rule_broken!())?)?;
+                }
+            }
         }
         if let Some(owner) = &intent.shared_owner {
             let (source, row) = self.diagnostic_reference(owner)?;
@@ -833,8 +787,10 @@ fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: I
     }
 
     let owner = format!("focus:{id}");
-    if let Some(activity) = input.source.page_wait_targets().and_then(|capture| capture.original_activity) {
-        capture_journal::pin(tx, &owner, &activity.capture.observation_id)?;
+    if let Some(from) = input.source.own_scope().and_then(BuildsOn::built_from) {
+        for capture in [&from.poll.capture].into_iter().chain(from.row.map(|row| &row.capture)) {
+            capture_journal::pin(tx, &owner, &capture.observation_id)?;
+        }
     }
     let observed;
     let focus = if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())? {
@@ -924,4 +880,4 @@ impl CaptureStore {
     }
 }
 
-mod page_focus;
+mod built_from;

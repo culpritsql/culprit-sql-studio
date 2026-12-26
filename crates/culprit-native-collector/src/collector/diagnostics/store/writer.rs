@@ -13,6 +13,7 @@ use culprit_protocol::{
     blocking::ShortWait,
     collector_diagnostics::{CheckedTransition, forget_oldest},
     diagnostic_revision::RevisionEvidence,
+    own_focus::BuildsOn,
 };
 mod originals;
 use crate::collector::{diagnostics::with_less, ledger};
@@ -392,12 +393,12 @@ impl Files {
             self.verify_investigation_intent(intent)?;
         }
         let current_rows = current.rows.iter().map(|row| &row.reference).collect::<HashSet<_>>();
-        let paired_original = if !only_ends
-            && let Some(activity) = current.source.page_wait_targets().and_then(|capture| capture.original_activity)
-        {
-            Some(self.verified_page_task_activity(activity)?)
-        } else {
-            None
+        // An answer about one request is checked below, with the report that it gives. An answer about every request of a
+        // poll can also open incidents, and their first evidence is in that poll.
+        let whole_poll = current.source.own_scope().filter(|_| !only_ends && current.source.focus().is_none());
+        let paired_original = match whole_poll {
+            Some(scope) => self.verify_built_from(scope)?,
+            None => None,
         };
         let original_frame = paired_original.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
         let mut recovery_frame = None;
@@ -451,9 +452,9 @@ impl Files {
                     if !matches!(report, DiagnosticReport::OriginalObservation { .. }) && focus.is_none() {
                         return Err(rule_broken!());
                     }
-                    if let Some(holders) = source.page_task_holder_focus() {
-                        self.verify_page_task_holder_focus(holders)?;
-                    } else if source.page_wait_writer_focus().is_none()
+                    // A report that goes back to a later row is checked with that row and the whole poll below.
+                    let from = source.own_scope().and_then(BuildsOn::built_from);
+                    if from.is_none_or(|from| from.row.is_none())
                         && let Some(focus) = focus
                     {
                         self.verify_focus_parent(focus)?;

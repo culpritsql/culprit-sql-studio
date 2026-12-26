@@ -12,8 +12,10 @@ use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCapturePolicy;
+use culprit_protocol::own_focus::{BuildsOn, BuiltFrom};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 use std::collections::{BTreeMap, BTreeSet};
+mod built_from;
 mod originals;
 mod replication_pressure;
 mod source_reads;
@@ -427,7 +429,7 @@ async fn authenticate_investigation_intent(
     intent: &DiagnosticInvestigationIntent,
     authenticated: &mut BTreeSet<String>,
 ) -> Result<()> {
-    let native = intent.focus.page_prerequisite();
+    let native = intent.focus.built_from();
     let shared = intent.shared_owner.as_deref();
     let recorded = matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. });
     let source_read = matches!(intent.focus, DiagnosticFocus::SourceRead { .. });
@@ -450,8 +452,8 @@ async fn authenticate_investigation_intent(
     if source_read {
         source_reads::authenticate(store, intent).await?;
     }
-    if let Some(native) = native {
-        pages::authenticate(native, store, contract, intent).await?;
+    if let Some(from) = native {
+        built_from::authenticate(store, contract, &intent.focus, &from).await?;
     }
     if let Some(owner) = shared {
         let parent = load_diagnostic_evidence(store, intent.focus.parent()).await?;
@@ -465,21 +467,6 @@ async fn authenticate_investigation_intent(
     }
     authenticated.insert(key);
     Ok(())
-}
-
-async fn authenticate_page_writer_focus(
-    store: &dyn RecoveryRead<NativeRange>,
-    contract: &culprit_evidence::delivery::contract::Contract,
-    focus: &PageWaitWriterFocus,
-) -> Result<Vec<DiagnosticEvidenceRef>> {
-    let original = focus.waiter.participant();
-    let parent = load_diagnostic_input(store, &range_id_for(contract, &original.parent.capture)?).await?;
-    verify_reference(parent.range().manifest(), &original.parent)?;
-    let rows = input_rows(&parent)?;
-    let activity = activity_rows(&rows)?;
-    let frame = ActivityFrameEvidence::new(&parent.range().manifest().source, &activity, true)?;
-    let page = load_diagnostic_evidence(store, &focus.page).await?;
-    page.source().writer_blocking_contexts(focus, &page.record().record, &frame)
 }
 
 fn activity_rows<'a>(rows: &'a [(DiagnosticEvidenceRef, &'a ExportedRecord)]) -> Result<Vec<ActivityFrameRow<'a>>> {
@@ -554,5 +541,3 @@ fn invalid() -> culprit_model::Error {
 
 #[cfg(test)]
 mod tests;
-
-mod pages;

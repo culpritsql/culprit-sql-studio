@@ -1,13 +1,15 @@
 //! The page report determines which authenticated activity frame and earlier page point are needed.
 //! Storage supplies those originals. Local and recovered records go through the same proof.
 use super::super::ReportRows;
-use super::{ActivityFrameEvidence, CollectionDescription, DeliveryProblem, Result};
-use crate::telemetry::{ActivityObservation, TelemetryRecord};
 use crate::{
     Observation, ObservationBody,
     facts::EngineFact,
-    telemetry::{DiagnosticEpisode, DiagnosticSignal, EngineDiagnosis, EngineSignal, SourceObservation},
+    telemetry::{
+        ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticEpisode, DiagnosticSignal,
+        EngineDiagnosis, EngineSignal, SourceObservation, TelemetryRecord,
+    },
 };
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_mssql::diagnostic_report::{PageEvidence, ReportObservation};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::diagnostic_revision::RevisionEpisode;

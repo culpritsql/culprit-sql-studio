@@ -37,7 +37,7 @@ pub(crate) fn diagnostic_route<'a>(
     if matches!(intent.map(|intent| &intent.focus), Some(DiagnosticFocus::RecordedExecution { .. })) {
         return Ok(database.then_some(RecordedExecution));
     }
-    if matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
+    if source.is_poll() {
         return Ok((database && intent.is_none()).then_some(Activity));
     }
     // A shared worker read is bound by the exact target, member, epoch and question above.

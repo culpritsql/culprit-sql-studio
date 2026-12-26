@@ -868,8 +868,8 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
     use crate::telemetry::{PageWaitWriterFocus, TelemetryCollection};
     use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
     use culprit_protocol::{
-        PagePrerequisite,
         collection_selection::SelectionTarget,
+        own_focus::BuildsOn,
         source_observation::{ScopeProof, SnapshotProof},
     };
 
@@ -916,8 +916,7 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
         candidates: vec![],
     })));
     assert_eq!(writers.selection_activity_focus(), Some(&request));
-    let Some(PagePrerequisite::Writers(waiting)) = writers.page_prerequisite() else {
-        panic!("the page the request waited for")
-    };
-    assert_eq!(waiting.waiter, wait);
+    let from = writers.built_from().unwrap();
+    assert_eq!((from.poll, from.row), (request.parent.capture_ref(), Some(&request.parent)));
+    assert!(memory.built_from().is_none(), "its request is the only row that it goes back to");
 }

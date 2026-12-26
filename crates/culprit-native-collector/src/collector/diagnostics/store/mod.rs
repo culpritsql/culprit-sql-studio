@@ -19,7 +19,6 @@ mod input;
 pub(super) use input::QuarantinedInput;
 pub(crate) mod journal;
 mod original_history;
-mod page_selection;
 pub(crate) mod retirement;
 mod returning;
 mod runtime;

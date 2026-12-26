@@ -206,10 +206,9 @@ pub use diagnostics::{
     DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
     DiagnosticSourceKind, EngineCondition, EngineConditionSource, EngineDiagnosis, EngineIncident, EngineSignal,
-    MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, OriginalObservationVerdict, PageFocusPrerequisite,
-    PageSelectionPrerequisite, PostgresDiagnosticSignal, ProviderIncident, ProviderIncidentSource,
-    ReportActivityEvidence, diagnostic_original_input_qualification, diagnostic_original_observed_until,
-    diagnostic_original_source_kind, original_revision,
+    MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, OriginalObservationVerdict, PostgresDiagnosticSignal,
+    ProviderIncident, ProviderIncidentSource, ReportActivityEvidence, diagnostic_original_input_qualification,
+    diagnostic_original_observed_until, diagnostic_original_source_kind, original_revision,
 };
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{

@@ -136,7 +136,14 @@ impl WriterInvestigation {
         for (candidate, row) in focus.candidates.iter_mut().zip(&input.rows[1..]) {
             candidate.parent = row.reference.clone();
         }
-        let contexts = files.page_writer_contexts(&focus).unwrap();
+        let selected = culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::PageWaitWritersSelection(Box::new(focus.clone())),
+        );
+        let poll = files.verify_built_from(&selected).unwrap().unwrap();
+        let contexts = page_input
+            .source
+            .writer_blocking_contexts(&focus, &page_input.rows[0].row.record, &poll.activity_frame().unwrap())
+            .unwrap();
         assert_eq!(contexts.len(), 2, "all original MARS contexts are retained, including candidate overlap");
         let page_rows = page_input.original_rows();
         let mut explained = analyze_diagnostic_page_wait(

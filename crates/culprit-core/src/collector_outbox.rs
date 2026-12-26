@@ -5,8 +5,9 @@ use crate::telemetry::{CollectionDescription, DiagnosticFocus, ObservationRefere
 use crate::telemetry::{DiagnosticInvestigationIntent, DiagnosticInvestigationLineage};
 use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{
-    PagePrerequisite, ReferenceCoverage,
+    ReferenceCoverage,
     collector_outbox::{CaptureReadDomain, CaptureReferences, RecordReferences},
+    own_focus::BuildsOn,
 };
 
 impl RecordReferences<TelemetryRecord> for ObservationReferences {
@@ -40,10 +41,9 @@ impl CaptureReadDomain for BuiltinCaptureFiles {
                 visit(&reference.capture);
             }
         }
-        if let Some(PagePrerequisite::Tasks { activity, .. }) =
-            request.selection.snapshot_target().and_then(crate::facts::EngineFact::page_prerequisite)
-        {
-            visit(&activity.capture);
+        if let Some(from) = request.selection.snapshot_target().and_then(BuildsOn::built_from) {
+            visit(&from.poll.capture);
+            from.row.into_iter().for_each(|row| visit(&row.capture));
         }
     }
 

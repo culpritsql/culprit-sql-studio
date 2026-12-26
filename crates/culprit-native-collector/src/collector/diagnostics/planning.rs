@@ -77,7 +77,7 @@ pub(super) fn qualify_questions(
             Ok(BTreeSet::new())
         };
     };
-    if !matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
+    if !input.source.is_poll() {
         return Ok(BTreeSet::new());
     }
     let mut rows = BTreeMap::new();

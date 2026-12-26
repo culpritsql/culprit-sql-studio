@@ -34,38 +34,13 @@ pub(super) async fn authenticate_episode(
     Ok(())
 }
 
-pub(super) async fn authenticate_focus(
-    store: &dyn RecoveryRead<NativeRange>,
-    contract: &culprit_evidence::delivery::contract::Contract,
-    focus: &PageTaskHolderFocus,
-) -> Result<()> {
-    let (original, recovered) = originals(store, contract, &focus.participant.parent, &focus.page).await?;
-    let Some(point) = recovered.record().record.operational().and_then(|row| row.body.page_wait()) else {
-        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.page_wait_row_present"));
-    };
-    let rows = input_rows(&original)?;
-    let activity = activity_rows(&rows)?;
-    let frame = ActivityFrameEvidence::new(&original.range().manifest().source, &activity, true)?;
-    if !focus.matches_activity_frame(&frame) || !focus.matches_page(recovered.source(), point, &focus.page) {
-        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.focus.authenticated_originals_match"));
-    }
-    Ok(())
-}
-
 async fn originals(
     store: &dyn RecoveryRead<NativeRange>,
     contract: &culprit_evidence::delivery::contract::Contract,
     parent: &DiagnosticEvidenceRef,
     page: &DiagnosticEvidenceRef,
 ) -> Result<(RecoveredDiagnosticInput, RecoveredDiagnosticEvidence)> {
-    let original = load_diagnostic_input(store, &range_id_for(contract, &parent.capture)?).await?;
-    verify_reference(original.range().manifest(), parent)?;
-    if !matches!(
-        original.range().manifest().source.observation,
-        SourceObservation::Activity { header: None, scope: None, .. }
-    ) {
-        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.activity_family"));
-    }
+    let original = built_from::whole_poll(store, contract, &parent.capture_ref()).await?;
     let recovered = load_diagnostic_evidence(store, page).await?;
     let Some(original_activity) = recovered.source().page_wait_targets() else {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.page_wait_capture_present"));

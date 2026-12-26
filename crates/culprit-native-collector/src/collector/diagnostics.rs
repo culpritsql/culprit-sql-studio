@@ -1,5 +1,6 @@
 //! Offline analysis runs on sealed evidence. This module has no provider, credential or native query dependency.
 use culprit_protocol::recipes::recipe_catalog_is_valid;
+mod built_from;
 mod heavy_statements;
 pub(crate) use heavy_statements::follow_hour;
 mod later_history;
@@ -41,11 +42,10 @@ use culprit_core::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
-    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision, DiagnosticSourceKind,
-    ExportedRecord, FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector,
-    RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus, SourceReadQuestion,
-    SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
-    plan_page_task_holder_focus,
+    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticRevision, DiagnosticSourceKind, ExportedRecord,
+    FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecordedExecutionFocus,
+    ScheduledCollection, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord,
+    diagnostic_original_source_kind, plan_page_task_holder_focus,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
@@ -54,6 +54,7 @@ use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{
     CollectionSubject, CollectionTarget,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    own_focus::BuildsOn,
 };
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_digest,
@@ -611,14 +612,7 @@ enum FollowUp {
     Analyzed(Box<Result<Diagnosis>>),
 }
 
-struct FollowUpContext<'a> {
-    outbox: &'a mut Outbox,
-    input: &'a DiagnosticInput,
-    policies: &'a DiagnosticPolicies,
-    recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
-    cancellation: &'a CancellationToken,
-}
-
+/// An answer that its engine made out of a whole poll is analyzed together with that poll.
 async fn native_follow_up(
     outbox: &mut Outbox,
     input: &DiagnosticInput,
@@ -626,11 +620,15 @@ async fn native_follow_up(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
 ) -> Judged<FollowUp> {
-    let Some(route) = input.source.retained_diagnostic_route() else {
+    let Some((scope, from)) = input.source.own_scope().and_then(|scope| Some((scope, scope.built_from()?))) else {
         return Ok(FollowUp::Standard);
     };
-    let context = FollowUpContext { outbox, input, policies, recovery, cancellation };
-    pages::follow_up(route, context).await
+    let Some(poll) = built_from::poll(outbox, &input.connection, scope, &from, recovery, cancellation).await? else {
+        return Ok(FollowUp::WaitingForParent);
+    };
+    let now = culprit_collector::clock::now().to_rfc3339();
+    let analyzed = analyze(input, &policies.for_input(input)?, &now, Some(&poll.activity_frame()?));
+    Ok(FollowUp::Analyzed(Box::new(analyzed)))
 }
 
 async fn verify_focus_parent(

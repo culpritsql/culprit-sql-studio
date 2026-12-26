@@ -166,6 +166,16 @@ impl ManualArchive {
     }
 }
 
+async fn authenticate_question(
+    store: &ObjectRecoveryStore,
+    contract: &Contract,
+    focus: &PageTaskHolderFocus,
+) -> Result<()> {
+    let question = DiagnosticFocus::own(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(focus.clone()) });
+    let from = question.built_from().unwrap();
+    super::super::built_from::authenticate(store, contract, &question, &from).await
+}
+
 fn request(selection: CollectionSelection) -> CollectionRequest {
     CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() }
 }
@@ -178,7 +188,7 @@ async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cann
         ObjectRecoveryStore::open(FileObjects::at(&fixture.root.path().join("recovery")), fixture.contract.clone())
             .await
             .unwrap();
-    super::super::task_holders::authenticate_focus(&cold, &fixture.contract, &fixture.focus).await.unwrap();
+    authenticate_question(&cold, &fixture.contract, &fixture.focus).await.unwrap();
     let episode = DiagnosticEpisode::start(
         fixture.original.source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
@@ -248,7 +258,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
     let mut focus = fixture.focus.clone();
     focus.page = reference;
     assert!(focus.is_valid());
-    assert!(super::super::task_holders::authenticate_focus(&fixture.store, &fixture.contract, &focus).await.is_err());
+    assert!(authenticate_question(&fixture.store, &fixture.contract, &focus).await.is_err());
 }
 
 #[tokio::test]
