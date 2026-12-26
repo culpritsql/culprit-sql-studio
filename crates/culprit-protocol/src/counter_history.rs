@@ -249,26 +249,29 @@ impl<ScopeSource, T> AdjacentCounters<ScopeSource, T> {
         .then_some(&before.readings)
     }
 
-    /// The readings of the captures before this one, the oldest first. `None` unless each of them leads to the next one,
-    /// and the last one to this. Journal pins and archive participants can be read in either order, so the native clocks
-    /// decide it.
-    pub fn following<'a>(&'a self, before: impl IntoIterator<Item = &'a Self>) -> Option<Vec<&'a T>> {
-        let mut before: Vec<_> = before.into_iter().collect();
-        before.sort_by_key(|capture| capture.bounds.end());
+    /// The readings of the captures before this one, if each of them leads to the next one and the last one to this. A
+    /// recorded change names every capture by its part in it, so nobody puts them in another order here.
+    pub fn following<'a>(&'a self, before: &[&'a Self]) -> Option<Vec<&'a T>> {
         let next = before.iter().copied().skip(1).chain([self]);
         before.iter().zip(next).map(|(capture, next)| next.previous(capture)).collect()
     }
 }
 
 impl<ScopeSource, T: AdjacentCounterReadings> AdjacentCounters<ScopeSource, T> {
+    /// Journal pins and archive participants can be read in either order, so the native clocks decide it.
     pub fn changes_since<'a>(&'a self, before: impl IntoIterator<Item = &'a Self>) -> Vec<T::Change> {
-        self.following(before).map_or_else(Vec::new, |before| self.readings.changes_after(&before))
+        let mut before: Vec<_> = before.into_iter().collect();
+        before.sort_by_key(|capture| capture.bounds.end());
+        self.following(&before).map_or_else(Vec::new, |before| self.readings.changes_after(&before))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AdjacentCounters, CounterHistory, HistoryBoundary, HistoryWindow, StateSnapshotDescription};
+    use super::{
+        AdjacentCounterReadings, AdjacentCounters, CounterHistory, HistoryBoundary, HistoryWindow,
+        StateSnapshotDescription,
+    };
     use crate::{
         SourcePartition, TelemetryRange,
         diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
@@ -347,6 +350,15 @@ mod tests {
         AdjacentCounters::new(&Arc::new(scope), sample(start, end).observation_bounds().unwrap(), start.to_owned())
     }
 
+    /// What it saw before.
+    impl AdjacentCounterReadings for String {
+        type Change = String;
+
+        fn changes_after(&self, before: &[&Self]) -> Vec<String> {
+            before.iter().map(|&start| start.clone()).collect()
+        }
+    }
+
     /// The engine gets what its counters said before, and never has to ask whether something lies in between.
     #[test]
     fn earlier_captures_come_oldest_first_and_only_without_a_gap() {
@@ -356,9 +368,12 @@ mod tests {
         let second = at("2026-01-15T00:10:00Z", "2026-01-15T00:11:00Z");
         let now = at("2026-01-15T00:20:00Z", "2026-01-15T00:21:00Z");
         let starts = ["2026-01-15T00:00:00Z", "2026-01-15T00:10:00Z"];
-        assert_eq!(now.following([&second, &first]).unwrap(), starts);
-        assert_eq!(now.following([&first, &second]).unwrap(), starts);
-        assert!(now.following([]).unwrap().is_empty());
+        assert_eq!(now.following(&[&first, &second]).unwrap(), starts);
+        assert!(now.following(&[&second, &first]).is_none(), "a recorded change names them the wrong way round");
+        assert!(now.following(&[]).unwrap().is_empty());
+        for in_any_order in [[&first, &second], [&second, &first]] {
+            assert_eq!(now.changes_since(in_any_order), starts);
+        }
 
         let long_ago = at("2026-01-14T22:00:00Z", "2026-01-14T22:01:00Z");
         let overlapping = at("2026-01-15T00:10:30Z", "2026-01-15T00:12:00Z");
@@ -368,8 +383,11 @@ mod tests {
             (&overlapping, "it ran at the same time as another one"),
             (&elsewhere, "another source"),
         ] {
-            assert!(now.following([gap, &second]).is_none(), "{reason}");
+            assert!(
+                now.following(&[gap, &second]).is_none() && now.changes_since([gap, &second]).is_empty(),
+                "{reason}"
+            );
         }
-        assert!(second.following([&now]).is_none(), "a later one");
+        assert!(second.following(&[&now]).is_none(), "a later one");
     }
 }

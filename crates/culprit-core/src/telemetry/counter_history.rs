@@ -166,7 +166,7 @@ impl CounterIncidentInterval<'_> {
         let Some((after, before)) = later.counter_frame().zip(before.collect::<Option<Vec<_>>>()) else {
             return Ok(false);
         };
-        Ok(after.following(before).is_some_and(|before| self.lies_between(after.readings(), &before)))
+        Ok(after.following(&before).is_some_and(|before| self.lies_between(after.readings(), &before)))
     }
 
     pub(in crate::telemetry) fn matches_frame(self, capture: &DiagnosticOriginalEvidence) -> bool {
