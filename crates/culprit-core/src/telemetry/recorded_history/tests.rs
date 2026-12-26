@@ -3,7 +3,7 @@ use super::{
     TelemetryRecord, UtcInstant,
 };
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
-use culprit_model::{DatabaseIdentity, NativeIdentity, SourceContinuity};
+use culprit_model::{DatabaseIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::StatementPopulation;
 
 /// A read of a server's counters between these two times.
@@ -20,7 +20,7 @@ fn counters(address: &str, system: &str, epoch: &str, [from, until]: [&str; 2]) 
             observed_from: from.into(),
             observed_until: until.into(),
             records: 0,
-            sources: vec![],
+            sources: vec![StateSourceCoverage::collected("counters".into(), 0)],
         }),
     }
 }

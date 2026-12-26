@@ -72,8 +72,9 @@ mod tests {
         let mut another = original.clone();
         another.id = culprit_model::FindingId::new(&original.check, "different").unwrap();
         assert!(rows.admit(original, id(), another.clone(), case(), evidence()).is_err());
-        assert!(rows.admit(&another, id(), another.clone(), case(), evidence()).is_err());
-        assert_eq!(rows.finish().len(), 1);
+        // What there is room for is decided later, so another finding is another row.
+        rows.admit(&another, id(), another.clone(), case(), evidence()).unwrap();
+        assert_eq!(rows.finish().iter().map(|row| &row.finding.id).collect::<Vec<_>>(), [&original.id, &another.id]);
     }
 
     /// 256 links take most of a saved row. The rest has to be enough for the longest statement that it may hold.

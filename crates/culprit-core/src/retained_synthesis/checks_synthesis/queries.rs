@@ -369,7 +369,10 @@ mod tests {
             ObservationBody::StatementCounters(sample) => (**sample).clone(),
             _ => panic!("one statement in each row"),
         });
-        let samples = samples.collect::<Vec<_>>();
+        let mut samples = samples.collect::<Vec<_>>();
+        // The statements of one record were read at the same moment.
+        let read_at = samples[0].observed_at.clone();
+        samples.iter_mut().for_each(|sample| sample.observed_at = read_at.clone());
         let [first, second] = [0, 1].map(|at| samples[at].identity.clone());
         let block = culprit_protocol::StatementCounterBlock { samples, earlier: None };
         let key = block.key().unwrap();
