@@ -7,6 +7,14 @@ export type EventHistoryDescription = { from: string, until: string, observed_at
  */
 retained_from: string | null, 
 /**
+ * Set when the read stopped early: only what happened before this instant has been read.
+ */
+read_until?: string, 
+/**
+ * Where the next read of this source goes on. Only the source itself can interpret it.
+ */
+next?: string, 
+/**
  * False unless the native source establishes continuity throughout the requested history.
  */
 history_complete: boolean, 

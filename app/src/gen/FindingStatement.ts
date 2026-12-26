@@ -13,6 +13,11 @@ statement: StatementFamily,
  */
 shares: Array<RecordedShare>, 
 /**
+ * The same over the hours of the last day that were read as a whole. Also a kind of work of which it did most only in
+ * all of them together, if it had a large part of it in this hour too. The largest share is the first.
+ */
+over_day: Array<RecordedShare>, 
+/**
  * `None` also when nobody compared the hours.
  */
 call_pattern: CallPattern | null, 

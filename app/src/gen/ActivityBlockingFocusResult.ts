@@ -5,6 +5,7 @@ import type { BlockingRequestState } from "./BlockingRequestState";
 import type { ChainAnswer } from "./ChainAnswer";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
+import type { MissingPart } from "./MissingPart";
 
 export type ActivityBlockingFocusResult<Row> = { focus: ActivityRequestFocus<Row>, 
 /**
@@ -14,7 +15,11 @@ left_out?: number,
 /**
  * What the server said about those whom the question named. It doesn't need the chain to be there still.
  */
-answers?: Array<ChainAnswer>, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
+answers?: Array<ChainAnswer>, 
+/**
+ * The parts that it asked for and didn't get. Who waited for whom doesn't depend on them.
+ */
+missing?: Array<MissingPart>, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
 /**
  * Final request guard, separate from the earlier native point and from incident recovery.
  */

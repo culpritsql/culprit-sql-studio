@@ -7,5 +7,10 @@ import type { CurrentExecutionPrerequisite } from "./CurrentExecutionPrerequisit
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { NativeActivityIdentity } from "./NativeActivityIdentity";
 import type { NativeQueryIdentity } from "./NativeQueryIdentity";
+import type { QueryIdGeneration } from "./QueryIdGeneration";
 
-export type MssqlPrerequisite<Row> = { "kind": "compilation-admission", report: CompilationAdmissionReport, } | { "kind": "observed-log-rate-wait" } | { "kind": "observed-cleanup-boundary", session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "observed-query-history-failure", query: NativeQueryIdentity, } | { "kind": "observed-worker-queue" } | { "kind": "observed-current-execution-request" } & CurrentExecutionPrerequisite<Row> | { "kind": "observed-client-output-wait", request: ActivityRequestFocus<Row>, } | { "kind": "observed-current-request-plan", observation: DiagnosticEvidenceRef, context: CachedStatementContext, observed_from: string, observed_until: string, } | { "kind": "observed-statements", statements: Array<CachedStatementLocator>, };
+export type MssqlPrerequisite<Row> = { "kind": "compilation-admission", report: CompilationAdmissionReport, } | { "kind": "observed-log-rate-wait" } | { "kind": "observed-cleanup-boundary", session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "observed-query-history-failure", query: NativeQueryIdentity, 
+/**
+ * The ID of the query means this one only there.
+ */
+query_ids: QueryIdGeneration, } | { "kind": "observed-worker-queue" } | { "kind": "observed-current-execution-request" } & CurrentExecutionPrerequisite<Row> | { "kind": "observed-client-output-wait", request: ActivityRequestFocus<Row>, } | { "kind": "observed-current-request-plan", observation: DiagnosticEvidenceRef, context: CachedStatementContext, observed_from: string, observed_until: string, } | { "kind": "observed-statements", statements: Array<CachedStatementLocator>, };

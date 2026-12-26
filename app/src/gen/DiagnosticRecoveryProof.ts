@@ -12,4 +12,12 @@ since: UtcInstant,
 /**
  * When the last of them ended.
  */
-until: UtcInstant, };
+until: UtcInstant, } | { "kind": "history-replaced", 
+/**
+ * Of the first hour with the new IDs that was read.
+ */
+capture: DiagnosticCaptureRef, 
+/**
+ * When this hour ended.
+ */
+at: UtcInstant, };

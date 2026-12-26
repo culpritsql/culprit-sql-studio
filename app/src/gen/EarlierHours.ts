@@ -7,14 +7,18 @@ import type { UtcInstant } from "./UtcInstant";
  */
 export type EarlierHours = { compared: HourCompared, 
 /**
- * So many hours before it were looked at, and so many of them were read as a whole.
+ * It was compared with so many hours before it, and so many of them were read as a whole.
  */
 hours: number, read: number, 
 /**
- * The most that it can have done in one of them.
+ * So many more were left out, because an incident of the statement was open in them.
+ */
+in_incident: number, 
+/**
+ * The most that it can have done in one of the hours that it was compared with.
  */
 highest: number, 
 /**
- * When it last did about as much before these hours, or when its schedule last did. `None` if nobody saw that.
+ * When it last did about as much before this time, or when its schedule last did. `None` if nobody saw that.
  */
 last: UtcInstant | null, };

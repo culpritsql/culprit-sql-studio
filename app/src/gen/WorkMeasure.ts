@@ -4,4 +4,4 @@ import type { WaitClass } from "./WaitClass";
 /**
  * One kind of work that a source adds up for each statement.
  */
-export type WorkMeasure = { "kind": "elapsed" } | { "kind": "cpu" } | { "kind": "calls" } | { "kind": "rows" } | { "kind": "logical-reads" } | { "kind": "physical-reads" } | { "kind": "wait", class: WaitClass, };
+export type WorkMeasure = { "kind": "elapsed" } | { "kind": "cpu" } | { "kind": "calls" } | { "kind": "rows" } | { "kind": "logical-reads" } | { "kind": "physical-reads" } | { "kind": "log-bytes" } | { "kind": "temporary-bytes" } | { "kind": "planning" } | { "kind": "io" } | { "kind": "wait", class: WaitClass, };

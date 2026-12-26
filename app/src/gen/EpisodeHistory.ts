@@ -28,7 +28,8 @@ source_reads: Stages, issue: DiagnosticAnalysisIssue | null, first_seen_at: UtcI
  */
 recovery: DiagnosticRecoveryProof | null, 
 /**
- * How often the polls saw a wait that comes and goes. Every other incident lasts until a poll misses it.
+ * How often the polls saw a wait that comes and goes, or how often the work of a statement was over and started
+ * again. Every other incident lasts until a poll misses it.
  */
 recurrence?: Recurrence, 
 /**

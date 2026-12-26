@@ -6,6 +6,22 @@ import type { RecordedWaits } from "./RecordedWaits";
  */
 export type RecordedTotals = { rows: number | null, logical_reads: number | null, physical_reads: number | null, 
 /**
+ * Bytes written to the transaction log.
+ */
+log_bytes: number | null, 
+/**
+ * Bytes written to temporary files. It isn't the space that they took at any one time.
+ */
+temporary_bytes: number | null, 
+/**
+ * Time spent on finding a plan, for a source that doesn't count it in the time of the runs.
+ */
+planning_ms: number | null, 
+/**
+ * Time spent on reading and writing data files, for a source that measures it apart from other waits.
+ */
+io_ms: number | null, 
+/**
  * `None` when some of the period's waits are missing or can't be counted.
  */
 waits: RecordedWaits | null, };

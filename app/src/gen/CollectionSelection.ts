@@ -6,7 +6,11 @@ import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { SnapshotInput } from "./SnapshotInput";
 import type { Dataset } from "./protocol/Dataset";
 
-export type CollectionSelection<D, Row, Target, Focus, Execution> = { "kind": "query-history", from: string, until: string, } | { "kind": "resource-history", from: string, until: string, } | { "kind": "deadlock-history", from: string, until: string, } | { "kind": "activity", focus?: ActivityRequestFocus<Row>, 
+export type CollectionSelection<D, Row, Target, Focus, Execution> = { "kind": "query-history", from: string, until: string, } | { "kind": "resource-history", from: string, until: string, } | { "kind": "deadlock-history", from: string, until: string, 
+/**
+ * Where the read before this one said that it goes on.
+ */
+after?: string, } | { "kind": "activity", focus?: ActivityRequestFocus<Row>, 
 /**
  * The others of a chain, whose statements the read also brings.
  */

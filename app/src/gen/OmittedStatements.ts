@@ -5,7 +5,11 @@ import type { StatementId } from "./StatementId";
 /**
  * The statements that aren't listed.
  */
-export type OmittedStatements = { statements: number, work: RecordedWork, 
+export type OmittedStatements = { statements: number, 
+/**
+ * Without the ones that other statements called, because the source counts their work in their callers too.
+ */
+work: RecordedWork, 
 /**
  * The part of this work that can belong to a listed statement, because nobody knows whose it is.
  */
