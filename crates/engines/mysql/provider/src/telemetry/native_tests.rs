@@ -34,6 +34,7 @@ use culprit_read::FrozenStream;
 mod application_locks;
 mod innodb_waits;
 mod live_plan;
+mod lock_events;
 mod second_look;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
