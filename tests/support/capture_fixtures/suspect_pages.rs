@@ -108,7 +108,9 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
             culprit_model::UtcInstant::parse(ACQUISITION_TIME).unwrap(),
         )
         .unwrap();
-        vec![TelemetryRecord::Operational(point.into())]
+        let (source, key) = (point.source.as_str().to_owned(), point.key.clone());
+        let fact = culprit_core::facts::MssqlFact::SuspectPages(Box::new(point));
+        vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(source, key, fact.into()))]
     } else {
         Vec::new()
     };

@@ -37,7 +37,8 @@ fn at_work(mut record: TelemetryRecord, session: &str, plan: &str) -> TelemetryR
         statement_handle: None,
         statement_context: None,
         plan_hash: Some(plan.into()),
-        reserved_memory_bytes: None,
+        plan_handle: None,
+        query_memory: None,
     };
     actor.session_context = Some(Box::new(running_mssql_session(actor, Some(request))));
     assert!(actor.is_valid());
