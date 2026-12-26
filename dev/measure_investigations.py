@@ -221,7 +221,6 @@ END;""")
 
     def recorded(self, name):
         """Each read's own events: those between its two marks that the login of the marks didn't cause."""
-        self.sql("ALTER EVENT SESSION measured ON SERVER STATE = STOP;")
         lines = self.sql(READ_EVENTS.replace("{name}", name)).splitlines()
         rows = [parsed(line) for line in lines if line.startswith("<event")]
         reads, current = {}, None
@@ -335,7 +334,7 @@ FIRSTS = 5
 STATISTICS_DUE = """SET NOCOUNT ON; DECLARE @k int = 0, @sql nvarchar(max);
 WHILE @k < 1500 BEGIN SET @k += 1; SET @sql = CONCAT(N'CREATE TABLE app.passing_', @k, N'(id int PRIMARY KEY, a int NOT NULL DEFAULT 1, b int NOT NULL DEFAULT 2, c int UNIQUE);
  DROP TABLE app.passing_', @k, N';'); EXEC (@sql); END;"""
-STATES = ("calm", "statistics_due", "blocked_300", "blocked_600", "blocked_1000", "cpu_60", "cpu_85", "cpu_100", "no_free_workers", "query_memory_full", "log_full")
+STATES = ("calm", "statistics_due", "no_free_workers", "blocked_300", "blocked_600", "blocked_1000", "cpu_60", "cpu_85", "cpu_100", "query_memory_full", "log_full")
 
 
 @contextmanager
@@ -356,7 +355,10 @@ def shortage(server, program, state):
         finally:
             server.sql(workers(0))
     elif state == "no_free_workers":
-        # Some never give their worker back, as in a chain of locks. The others give the next one a turn.
+        # Some never give their worker back, as in a chain of locks. The others give the next one a turn. The server keeps the
+        # workers that it already has, so after a state with more of them nobody would wait.
+        if int(server.value("SELECT SUM(current_workers_count) FROM sys.dm_os_schedulers")) > 200:
+            raise RuntimeError("this server has more workers than the limit allows: measure this state on a fresh one")
         held = ("measured held", 60, "once", "UPDATE app.locked SET value = @n WHERE id = 1")
         turns = ("measured turns", 150, "loop", "WAITFOR DELAY '00:00:00.200'")
         server.sql(workers(128))
@@ -432,10 +434,14 @@ def send(server, harness, reads, rounds, login="sa"):
     """Run the native test once, and return what each read answered."""
     settings = {"port": server.port, "database": "measured", "login": login, "rounds": rounds, "budget": BUDGET,
                 "reads": reads, "targets": targets(server), "window": window(server)}
-    done = subprocess.run([harness, TEST, "--exact", "--ignored", "--nocapture"], capture_output=True, text=True,
-                          env={**os.environ, "CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
-                               "CULPRIT_INVESTIGATION_COST": json.dumps(settings), "CULPRIT_COST_SA_PASSWORD": server.password,
-                               "CULPRIT_COST_READER_PASSWORD": server.others, "CULPRIT_COST_MARKER_PASSWORD": server.others})
+    for _ in range(3):
+        done = subprocess.run([harness, TEST, "--exact", "--ignored", "--nocapture"], capture_output=True, text=True,
+                              env={**os.environ, "CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
+                                   "CULPRIT_INVESTIGATION_COST": json.dumps(settings), "CULPRIT_COST_SA_PASSWORD": server.password,
+                                   "CULPRIT_COST_READER_PASSWORD": server.others, "CULPRIT_COST_MARKER_PASSWORD": server.others})
+        # On a busy server the test can run out of time before its first read, when it asks the server who it is.
+        if not done.returncode or "COST " in done.stdout:
+            break
     if done.returncode:
         said = (done.stdout[-3000:] + done.stderr[-3000:]).replace(server.password, "[redacted]").replace(server.others, "[redacted]")
         raise RuntimeError(f"the native test failed: {said}")
@@ -649,9 +655,9 @@ class Stages:
     run that is stopped."""
 
     def __init__(self, server, harness, keep):
-        self.server, self.harness, self.keep, self.found, self.sent = server, harness, keep, {}, {}
+        self.server, self.harness, self.keep, self.found, self.sent, self.unread = server, harness, keep, {}, {}, []
 
-    def run(self, name, chosen, rounds, *, detail=False, login="sa", past_the_check=False):
+    def run(self, name, chosen, rounds, *, detail=False, login="sa", past_the_check=False, read_back=True):
         """Send the chosen reads through Culprit, or what they sent before once more, past the check that stops them on a busy server."""
         if not any(chosen.values()):
             return
@@ -661,12 +667,27 @@ class Stages:
         server.record(file, detail)
         with server.processors(busy := {}):
             answers = again(server, {read: self.sent[read] for read in chosen}, rounds) or [] if past_the_check else send(server, self.harness, chosen, rounds, login)
-        events = server.recorded(file)
+        server.sql("ALTER EVENT SESSION measured ON SERVER STATE = STOP;")
         kept = {row[0]: [float(number) for number in row[1:]] for row in map(str.split, server.value(KEPT).splitlines())}
-        for read in (read for read, wanted in chosen.items() if wanted):
+        of = {read: [row["answer"] for row in answers if row["read"] == read] for read, wanted in chosen.items() if wanted}
+        for read, own in of.items():
+            self.found.setdefault(read, {})[name] = {"answers": own}
+        self.unread.append((name, file, of, kept, busy))
+        return self.read_back() if read_back else None
+
+    def read_back(self):
+        """What the server wrote down in each stage. That takes a busy server minutes, so it can wait until the shortage is over."""
+        events = None
+        while self.unread:
+            events = self.read_stage(*self.unread.pop(0))
+        return events
+
+    def read_stage(self, name, file, answers, kept, busy):
+        server, events = self.server, self.server.recorded(file)
+        for read, answered in answers.items():
             own = [events[key] for key in sorted(events) if key[0] == read]
-            stage = summary(own, [row["answer"] for row in answers if row["read"] == read], server.tables, kept)
-            self.found.setdefault(read, {})[name] = {**stage, **busy, "tempdb_kb": tempdb_kb(server, stage["templates"])}
+            stage = summary(own, answered, server.tables, kept)
+            self.found[read][name] = {**stage, **busy, "tempdb_kb": tempdb_kb(server, stage["templates"])}
         self.keep({"reads": self.found})
         print(f"  {name}: {sum(len(events[key]) for key in events)} events of {len(events)} runs, processors {busy['cpu_percent']} percent busy", flush=True)
         return events
@@ -727,23 +748,24 @@ INSERT tempdb.dbo.measured_pace VALUES('00:00:00.999');""", database="measured")
         for state in states:
             with shortage(server, program, state):
                 with Watch(server, SHORT) as watch:
-                    events = stages.run(state, chosen, rounds)
+                    events = stages.run(state, chosen, rounds, read_back=state == "calm")
                     if state == "calm":
                         stages.remember(events)
-                    stages.run(f"{state}_past_the_check", stages.refused(state), rounds, past_the_check=True)
+                    stages.run(f"{state}_past_the_check", stages.refused(state), rounds, past_the_check=True, read_back=False)
                     if state == "query_memory_full":
-                        stages.run(state, about_memory, rounds)
+                        stages.run(state, about_memory, rounds, read_back=False)
                     # Only a statement that isn't compiled yet finds out that the statistics are due and can't be written.
                     for again_first in range(FIRSTS if state == "log_full" else 0):
-                        stages.run(f"{state}_first_{again_first + 1}", chosen, 1)
+                        stages.run(f"{state}_first_{again_first + 1}", chosen, 1, read_back=False)
                 conditions[state] = json.loads(watch.said)
                 if state != "query_memory_full" and any(about_memory.values()):
                     with Load(server, program, [large_grants()]):
-                        stages.run(state, about_memory, rounds)
+                        stages.run(state, about_memory, rounds, read_back=False)
                 if state == "calm":
                     stages.run("detail", chosen, 1, detail=True)
                     with Load(server, program, [large_grants()]):
                         stages.run("detail", about_memory, 1, detail=True)
+            stages.read_back()
             print(f"  {state}: {watch.said}", flush=True)
     return {"conditions": conditions, "reads": stages.found,
             "told": {read: {state: told(stage) for state, stage in found.items() if state != "detail"} for read, found in stages.found.items()}}
