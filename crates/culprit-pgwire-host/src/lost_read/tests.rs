@@ -12,7 +12,10 @@ use culprit_protocol::{
 };
 use culprit_read::slow_record::SlowRecord;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
@@ -104,7 +107,13 @@ async fn a_session_is_written_down_before_its_first_read() {
 #[tokio::test]
 async fn an_engine_adds_a_setting_of_its_own_to_the_setup_without_another_question() {
     for (engine, own) in [(YUGABYTE, 1), (POSTGRES, 0)] {
-        let server = server(Reply::Row("session", "1".into()), Reply::Empty).await;
+        let logins = AtomicU32::new(0);
+        // Each session has the number that its own login got. With the number of another one it wouldn't be written down.
+        let script = move |sql: &str| match sql.contains("who") {
+            true => Reply::Row("session", (logins.fetch_add(1, Ordering::Relaxed) + 1).to_string()),
+            false => Reply::Empty,
+        };
+        let server = Arc::new(Server::start(script).await);
         let connector = loopback_of(engine, server.port);
         let journal = Journal::of(&server);
         connector.journal_sessions(journal.clone());
