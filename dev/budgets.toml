@@ -89,6 +89,13 @@ one-engine-settings = 174
 "crates/culprit-native-collector" = 1
 "crates/culprit-workspace" = 10
 
+# Texts in shared packages and in the app that name an engine or a part that only one engine has, such as Query Store
+# (`named`), and texts that choose their words by the engine (`chosen`): a seventh engine would get the words of `other`
+# there without anyone noticing. The goal for both is 0, and `chosen` has reached it. An engine's own sentence belongs to
+# its package, and a shared one takes the name from the roster.
+[limits.engine-texts]
+"named" = 40
+
 # Uses of names that only one engine needs, though the name doesn't say so. Whoever finds another one adds it to NEUTRAL
 # in dev/budgets.py.
 [limits.neutral-names]
@@ -125,6 +132,69 @@ one-engine-settings = 174
 "crates/recovery/culprit-blob-s3" = 8
 "crates/telemetry/culprit-store-adx" = 8
 "crates/telemetry/culprit-store-clickhouse" = 3
+
+# Texts of shared packages and of the app that name an engine on purpose, below the reason why they may. Every other one
+# counts in engine-texts. A text without a good reason here belongs to its engine, or takes the name as an argument.
+[texts-that-may-name-an-engine]
+"It says what one check reads on each engine, in the list of all checks that a person sees before choosing a database." = [
+  "check.connection_churn.info.description",
+  "check.deadlocks.info.description",
+  "check.failing_query.info.description",
+  "check.held_cleanup.info.description",
+  "check.large_rows.info.description",
+  "check.log_volume.info.description",
+  "check.operational_errors.info.description",
+  "check.regression.info.description",
+  "check.replica_lag.info.description",
+  "check.untrusted_constraint.info.description",
+  "check.worker_pressure.info.description",
+]
+"It lists what a person can open, paste, find or ask for, before an engine is known." = [
+  "cli.scan.native_failures",
+  "cli.scan.task_space",
+  "cli.scan.workload_population",
+  "engine.deadlocks.none_found_hint",
+  "native_events.import.title",
+  "native_events.mcp.description",
+  "native_events.mcp_xel.description",
+  "native_logs.cli.input_format",
+  "ui.connections.first_run.azure_text",
+  "ui.connections.first_run.new_text",
+  "ui.connections.from_azure_title",
+  "ui.deadlocks.dropzone.detail",
+  "ui.discover_panel.azure.heading",
+]
+"It names a cloud service, whose name contains the engine's." = [
+  "engine.cloud.not_cloud_hint",
+  "model.platform.settings.mariadb_cloud",
+  "provider.pgwire.connect.entra_host",
+]
+"It names the archive that a person chose, or the library behind Culprit's own files. Neither is the database that is looked at." = [
+  "cli.error.sqlite_code",
+  "delivery.cli.replicated",
+  "delivery.cli.replicated_requires_clickhouse",
+  "ui.archives.clickhouse",
+]
+"Only a view or a provider file of that engine in the app says it." = [
+  "ui.beyond_time.docdb.no_heap",
+  "ui.beyond_time.docdb.tablets",
+  "ui.clickhouse.archive",
+  "ui.clickhouse.no_samples",
+  "ui.clickhouse.retention_scope",
+  "ui.connection_security.sqlite",
+  "ui.deadlocks.postgres_counter",
+  "ui.docdb_work.title",
+  "ui.docdb_work.wait_ms",
+  "ui.extended_events.card.error_title",
+  "ui.extended_events.title.default",
+  "ui.operational_health.sqlite_wal",
+  "ui.page_server_reads.scope",
+  "ui.page_waits.basis.tempdb_primary",
+  "ui.table_header.chunks_note",
+  "ui.trends.runs_from_query_store",
+  "ui.what_changed.source_query_store",
+  "ui.workload_unlock.reads_only.query_store",
+]
 
 [loosened]
 guard-lines = { to = 17810, reason = "The guard for changed rules goes on with what the last run of a pull request left. Before, a large one never got to its largest packages. And only culprit-checks may decide how far a cause is known. That guard and its tests are 72 lines. And only tests may switch on what leads past the usual start of an engine's adapter: 18 lines. And only culprit-checks and Core may build the answer to a case, so that no surface has a second one: 24 lines. And only an engine's adapter may build captures through Core: 32 lines. And nobody counts the rows of a capture by hand: 20 lines. And that guard has to know an empty value of each new type that a rule returns: one line. And one test needs somebody who makes a wait on a real server: two lines. And a digest that could confirm a guess withholds itself or has a reason not to, and only a surface writes for a reader: 134 lines. And the guard that silences the answers of an engine has to find them in that engine's own package: five lines. And an ID that somebody is shown never covers a digest, on which a hidden value could be guessed: 55 lines. And a handle of SQL Server, which holds a hash of a text with its values, always has the type that withholds it: 36 lines." }

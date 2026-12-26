@@ -1,6 +1,7 @@
 """A limit only goes down, whichever way someone tries to raise it."""
 from contextlib import redirect_stdout
 import io
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -60,7 +61,7 @@ class BudgetHistory(unittest.TestCase):
 
     def test_exact_counts_pass(self):
         self.assertEqual(self.check(), (False, "check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, engine-lines 0, "
-                                               "engine-packages 0, guard-lines 10, name-lookups 0, neutral-names 0, one-engine-code 0, one-engine-questions 0, "
+                                               "engine-packages 0, engine-texts 0, guard-lines 10, name-lookups 0, neutral-names 0, one-engine-code 0, one-engine-questions 0, "
                                                "one-engine-settings 0, secret-openings 0\n"
                                                "Without a limit: 0 more lines in shared files that use the packages of only one engine.\n"))
 
@@ -397,6 +398,17 @@ class OneEngine(unittest.TestCase):
         self.assertEqual(settings(same.replace("1", "2"), same.replace("1", "3"), same), 0)
         self.assertEqual(settings(same.replace(", ", ",\n    ").replace(" }", ",\n}"), same, same), 0)
         self.assertEqual(settings(same.replace("deep_roots: false, ", ""), same, same), 1)
+
+    def test_a_shared_text_that_names_an_engine_counts_unless_it_has_a_reason(self):
+        self.write(budgets.ROSTER, json.dumps({"oak": {"label": "Oak", "products": [{"label": "Acorn"}]}}))
+        self.write("crates/engines/oak/locales/en.json", json.dumps({"oak.name": "Oak reads it"}))
+        shared = {"_meta": {"name": "Oak"}, "a": "Oak reads it", "b": {"one": "One Acorn", "other": "Many"}, "c": "Oaks read it",
+                  "d": "{engine, select, elm {Elsewhere} oak {Here} other {Nowhere}}", "e": "{timed, select, yes {In oak} other {}}"}
+        self.write("crates/clock/locales/clock/en.json", json.dumps(shared))
+        self.write(budgets.BUDGET, "")
+        self.assertEqual(budgets.engine_texts(self.root), {"named": 2, "chosen": 1})
+        self.write(budgets.BUDGET, '[texts-that-may-name-an-engine]\n"It lists what can be opened" = ["a", "c"]\n')
+        self.assertEqual(budgets.engine_texts(self.root), {"named": 1, "chosen": 1, "allowed-for-nothing": 1})
 
     def test_every_file_of_settings_is_there(self):
         for name in budgets.SETTINGS:

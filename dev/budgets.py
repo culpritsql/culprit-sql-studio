@@ -7,6 +7,7 @@ two need the full Git history.
 
     python3 -B dev/budgets.py
 """
+import json
 import re
 import subprocess
 import sys
@@ -52,6 +53,9 @@ NEUTRAL = {
     "OperationalSpace", "SuspectPages", "TuningFact", "TuningObservation", "configured_log_rates", "instance_resources"}
 # The library behind the files that Culprit itself writes.
 OWN_TOOLS = re.compile(r"\b(?:rusqlite|SQLITE_\w+|SqliteFailure)\b")
+# The names of all products, and next to them what only one engine has: its history or its storage.
+ROSTER = "app/src/gen/engines.json"
+ONE_ENGINE_PARTS = {"Query Store", "DocDB", "InnoDB"}
 SECRET = "crates/culprit-model/src/secret.rs"
 # The methods of `Secret`, also ones added later. All but `is_empty` hand out or copy what it holds.
 OPENS = re.compile(r"\bfn\s+(?!is_empty\b)(\w+)[^;{(]*\(\s*(?:&\s*)?(?:mut\s+)?self\b")
@@ -252,6 +256,28 @@ def neutral_names(root):
     return lines
 
 
+def engine_texts(root):
+    """English texts of shared packages and of the app that name an engine, or that choose their words by the engine."""
+    if not (root / ROSTER).is_file():
+        return {}
+    roster = json.loads((root / ROSTER).read_text(encoding="utf-8"))
+    names = ONE_ENGINE_PARTS | {listed["label"] for engine in roster.values() for listed in [engine, *engine["products"]]}
+    named = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, sorted(names)))})(?!\w)")
+    chosen = re.compile(rf",\s*select\s*,.*?\b(?:{'|'.join(roster)})\s*\{{", re.S)
+    found = {"named": set(), "chosen": set()}
+    for name in tracked(root, "crates", "app/locales"):
+        if not name.endswith("/en.json") or "/locales/" not in name or name.startswith("crates/engines/"):
+            continue
+        for key, text in json.loads((root / name).read_text(encoding="utf-8")).items():
+            words = json.dumps(text, ensure_ascii=False) if key != "_meta" else ""
+            found["named"].update([key] if named.search(words) else [])
+            found["chosen"].update([key] if chosen.search(words) else [])
+    allowed = tomllib.loads((root / BUDGET).read_text(encoding="utf-8")).get("texts-that-may-name-an-engine", {})
+    allowed = {key for keys in allowed.values() for key in keys}
+    return +Counter({"named": len(found["named"] - allowed), "chosen": len(found["chosen"]),
+                     "allowed-for-nothing": len(allowed - found["named"])})
+
+
 def one_engine_questions(root):
     """Functions of Core's native traits that one engine answers itself, while every other keeps the default."""
     def functions(blocks, code):
@@ -314,7 +340,8 @@ def one_engine_settings(root):
 
 COUNTS = {"check-names-as-text": check_names_as_text, "clock-files": clock_files,
           "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists,
-          "engine-lines": engine_lines, "engine-packages": engine_packages, "guard-lines": guard_lines,
+          "engine-lines": engine_lines, "engine-packages": engine_packages, "engine-texts": engine_texts,
+          "guard-lines": guard_lines,
           "name-lookups": name_lookups, "neutral-names": neutral_names,
           "one-engine-code": one_engine_code,
           "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
