@@ -3,7 +3,7 @@ use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
     DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
-use crate::telemetry::DiagnosticReport;
+use crate::telemetry::EngineDiagnosis;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 
 /// The caller authenticates the admitted intent and its exact original Activity/page prerequisites. This pure
@@ -31,12 +31,6 @@ pub fn analyze_diagnostic_page_writers(
     checkpoint.apply(
         focus.references(),
         |before| before.analysis.needs_work() && before.matches_page_wait_writer_focus(focus),
-        |before| {
-            let previous = match &before.report {
-                Some(DiagnosticReport::Native(report)) => Some(report),
-                _ => None,
-            };
-            Ok(focus.writer_analysis(snapshot, row, previous))
-        },
+        |before| Ok(focus.writer_analysis(snapshot, row, before.native_report()).map(EngineDiagnosis::from)),
     )
 }

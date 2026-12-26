@@ -1,7 +1,7 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, focused_checkpoint, invalid};
 use crate::telemetry::{
-    CollectionDescription, DiagnosticInvestigationIntent, DiagnosticOriginalRow, SourceObservation,
+    CollectionDescription, DiagnosticInvestigationIntent, DiagnosticOriginalRow, EngineDiagnosis, SourceObservation,
 };
 use culprit_model::error::Result;
 use culprit_protocol::DiagnosticCaptureRef;
@@ -60,7 +60,7 @@ pub fn analyze_diagnostic_page_wait(
                 }
                 _ => Vec::new(),
             };
-            Ok(result.page_analysis(source, input, row, contexts))
+            Ok(result.page_analysis(source, input, row, contexts).map(EngineDiagnosis::from))
         },
     )?;
     super::blocking::with_texts_remembered(update, result.read(input).as_ref())

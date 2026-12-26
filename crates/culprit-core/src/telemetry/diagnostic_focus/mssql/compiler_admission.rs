@@ -3,7 +3,7 @@ use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
     DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
-use crate::telemetry::{ActivityCompilationAdmissionFocusResult, StateSnapshotDescription};
+use crate::telemetry::{ActivityCompilationAdmissionFocusResult, EngineDiagnosis, StateSnapshotDescription};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 
 struct CompilerCapture<'a> {
@@ -62,7 +62,7 @@ pub fn analyze_diagnostic_compilation_admission(
     let update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.owes_primary_analysis() && before.matches_compilation_admission_focus(&result.focus),
-        |_| Ok(result.compiler_analysis(snapshot, input, report.as_ref())),
+        |_| Ok(result.compiler_analysis(snapshot, input, report.as_ref()).map(EngineDiagnosis::from)),
     )?;
     super::super::blocking::with_texts_remembered(update, result.read(input).as_ref())
 }

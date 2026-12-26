@@ -29,6 +29,12 @@ impl<Report> FocusResult<Report> {
         Self { has_gaps: true, ..self }
     }
 
+    /// An engine answers with a report of its own. The incident keeps it as one of all engines' reports.
+    pub fn map<Shared>(self, shared: impl FnOnce(Report) -> Shared) -> FocusResult<Shared> {
+        let Self { analysis, issue, report, has_gaps, answer } = self;
+        FocusResult { analysis, issue, report: report.map(shared), has_gaps, answer }
+    }
+
     pub fn analyzed(report: Report) -> Self {
         Self::new(DiagnosticAnalysisStatus::Analyzed, None, Some(report))
     }
