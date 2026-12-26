@@ -430,6 +430,9 @@ impl CollectorHealth {
             SourceNotice::Unusable { connection, .. } => self.with(|state| {
                 state.unusable.insert(connection.clone());
             }),
+            SourceNotice::Usable { connection } => self.with(|state| {
+                state.unusable.remove(connection);
+            }),
             // Only the log names a record.
             SourceNotice::Unreadable(_) => Ok(()),
         }

@@ -936,6 +936,9 @@ fn connections_of_which_nothing_is_read_have_a_count_of_their_own() {
         health.source_notice(&notice).unwrap();
         assert_eq!(unusable(), "culprit_collector_unusable_connections 1");
     }
+    let right = SourceNotice::Usable { connection: "private-unusable-canary".into() };
+    health.source_notice(&right).unwrap();
+    assert_eq!(unusable(), "culprit_collector_unusable_connections 0");
 }
 
 #[test]

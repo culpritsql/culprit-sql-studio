@@ -1440,7 +1440,9 @@ its name. If nobody knows which right is missing, the kind is `not-known`.
 A saved connection that can't be used stops only its own targets. That can be a missing connection, one of an engine
 that this build lacks, or a sign-in that can't work unattended. The start names each such target in a gap
 `connection-unusable` with the cause, sends nothing to its server and goes on with all others. Correct the connection
-and restart the collector. If no connection can be used, the start ends with the first cause. Set an alert on the
+and restart the collector. If no connection can be used, the start ends with the first cause. A connection that the
+start accepts, but that can't say which reads its engine has, is still read, and the collector asks it again after each
+of its reads. Once it can say so, the event `connection-usable` names it and the metric leaves it out. Set an alert on the
 metric `culprit_collector_unusable_connections`: it counts only the connections of which nothing is read, and `/ready`
 doesn't show them. The metric `culprit_collector_monitoring_gaps` counts their targets together with every read that
 isn't enrolled or that a server refuses.

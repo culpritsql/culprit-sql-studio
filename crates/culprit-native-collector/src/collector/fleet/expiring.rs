@@ -7,6 +7,7 @@ use culprit_model::Result;
 use std::{collections::BTreeMap, time::Duration};
 
 /// How long the servers keep what a schedule reads, by its key in the journal. Without a declared time it isn't here.
+#[derive(Default)]
 pub(super) struct Retention(BTreeMap<String, TimeDelta>);
 
 impl Retention {
@@ -27,6 +28,7 @@ fn left(read_until: &str, keeps: TimeDelta, wall: DateTime<Utc>) -> Result<Optio
 impl FleetRunner<'_> {
     /// After a start, what every schedule has read before.
     pub(super) async fn restore_retention(&mut self) -> Result<()> {
+        self.retention = Retention::declared(&self.declared, &self.scheduler);
         let mut noted = Ok(());
         for key in self.retention.0.keys().cloned().collect::<Vec<_>>() {
             // One that nobody can read here costs no other its place.

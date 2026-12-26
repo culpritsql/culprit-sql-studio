@@ -229,6 +229,13 @@ fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
             ));
             Ok(())
         }
+        SourceNotice::Usable { connection } if out.format() == Format::Json => {
+            out.event(serde_json::json!({"kind": "connection-usable", "connection": connection}))
+        }
+        SourceNotice::Usable { connection } => {
+            out.done(&culprit_model::t!("collector.source.connection_usable", connection = connection));
+            Ok(())
+        }
         SourceNotice::Changed(change) if out.format() == Format::Json => {
             print_database("database-changed", change, out)
         }
@@ -1448,11 +1455,16 @@ mod tests {
         use super::*;
         let notice = SourceNotice::Unusable { connection: "orders".into(), cause: "Its password is missing.".into() };
         let output = tempfile::tempfile().unwrap();
-        print_notice(&notice, &Out::plain(Format::Json, Some(output.try_clone().unwrap()))).unwrap();
-        let expected = serde_json::json!({
-            "kind": "connection-unusable", "connection": "orders", "cause": "Its password is missing.",
-        });
-        assert_eq!(read_events(output), [expected]);
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        print_notice(&notice, &out).unwrap();
+        print_notice(&SourceNotice::Usable { connection: "orders".into() }, &out).unwrap();
+        let expected = [
+            serde_json::json!({
+                "kind": "connection-unusable", "connection": "orders", "cause": "Its password is missing.",
+            }),
+            serde_json::json!({"kind": "connection-usable", "connection": "orders"}),
+        ];
+        assert_eq!(read_events(output), expected);
     }
     #[test]
     fn standard_monitoring_count_messages_cover_zero_one_and_many_through_the_actual_catalog() {

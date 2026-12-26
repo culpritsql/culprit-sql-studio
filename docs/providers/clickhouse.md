@@ -19,7 +19,7 @@ culprit conn add ch-local --env dev --url 'clickhouse://culprit_reader@127.0.0.1
 
 | Capability | ClickHouse provider behavior |
 |---|---|
-| Transport & TLS | Speaks ClickHouse's HTTP(S) interface (`8443` default, `sslmode=verify-full` with optional `sslrootcert`); native TCP ports `9000` / `9440` use a different wire protocol and are not used |
+| Transport & TLS | Speaks ClickHouse's HTTP(S) interface (`8443` default, `sslmode=verify-full` with optional `sslrootcert`); native TCP ports `9000` / `9440` use a different wire protocol and are not used. An older server such as 23.8 takes a request on its port for PostgreSQL clients (`9005`) and never answers, so Culprit can't know whether the statement runs and blocks the connection; enter the HTTP port instead, `8443` with TLS or `8123` without |
 | Node & database scope | Each connection inspects **one node and one database**; for predictable replica coverage behind a load balancer, save a connection per node or use a session-affine endpoint |
 | Authentication | Dedicated password (stored in OS keychain or `--password-env`) or explicitly configured passwordless reader; cloud IAM/Entra tokens and SSH jump-host forwarding (`--ssh`) are refused |
 | Session safety | Sends read-only execution settings with every HTTP request, resource ceilings with its own reads and a time limit with yours, and maintains a dedicated HTTP session ID through final identity verification |

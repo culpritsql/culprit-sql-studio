@@ -206,7 +206,8 @@ pub struct FleetRunner<'a> {
     retention: expiring::Retention,
     unobserved: unobserved::Unobserved,
     resting: resting::RestingPools,
-    /// By connection, what is wrong with it. Each is named once.
+    declared: declared::Declared,
+    /// By connection, what is wrong with it. Each is named once, and once more when it can be used.
     unusable: BTreeMap<String, String>,
 }
 impl<'a> FleetRunner<'a> {
@@ -220,8 +221,6 @@ impl<'a> FleetRunner<'a> {
         let mut scheduler = Scheduler::new(inventory, shard)?;
         let connections = inventory.targets.iter().filter(|target| target.shard == shard);
         let connections = connections.map(|target| target.connection.as_str()).collect::<BTreeSet<_>>();
-        let declared = declared::Declared::new(backend, connections.iter().copied());
-        declared.tell_uses(&mut scheduler)?;
         journal.validate_assignment(inventory, shard)?;
         let refusal = |connection: &&str| Some((connection.to_string(), backend.validate_target(connection).err()?));
         let mut unusable = connections.iter().filter_map(refusal).collect::<BTreeMap<_, _>>();
@@ -230,22 +229,25 @@ impl<'a> FleetRunner<'a> {
             return Err(error.clone());
         }
         let mut diagnostics = crate::collector::diagnostics::DiagnosticPolicies::from_inventory(inventory, shard)?;
-        for connection in diagnostics.connections().into_iter().map(str::to_owned).collect::<Vec<_>>() {
-            if unusable.contains_key(&connection) {
+        let mut declared = declared::Declared::default();
+        for connection in &connections {
+            if unusable.contains_key(*connection) {
                 continue;
             }
-            // What is wrong with the reads of one engine costs only its connections.
-            let recipes = declared.recipes(&connection);
-            if let Err(error) = recipes.and_then(|recipes| diagnostics.set_recipes(&connection, recipes)) {
-                unusable.insert(connection, error);
+            // What is wrong with the reads of one engine costs only its connections. Only one whose polls can raise
+            // questions needs the list.
+            if let Err(error) = declared.ask(backend, connection, &mut diagnostics)
+                && diagnostics.connections().contains(connection)
+            {
+                unusable.insert((*connection).to_owned(), error);
             }
         }
+        declared.tell_uses(&mut scheduler)?;
         outbox.records().reads_connections(connections.len() - unusable.len());
         Ok(Self {
             backend,
             journal,
             storage: CaptureStorage::local(outbox),
-            retention: expiring::Retention::declared(&declared, &scheduler),
             scheduler,
             started: tokio::time::Instant::now(),
             initialized: false,
@@ -254,8 +256,10 @@ impl<'a> FleetRunner<'a> {
             investigations: investigations::Investigations::new(inventory, shard),
             holds: holds::Holds::default(),
             between: between::Between::default(),
+            retention: expiring::Retention::default(),
             unobserved: unobserved::Unobserved::default(),
             resting: resting::RestingPools::default(),
+            declared,
             unusable: unusable.into_iter().map(|(connection, error)| (connection, error.message)).collect(),
         })
     }
@@ -359,8 +363,10 @@ impl<'a> FleetRunner<'a> {
         if cancellation.is_cancelled() {
             return Ok(summary);
         }
-        for (connection, cause) in std::mem::take(&mut self.unusable) {
-            told(notice(&SourceNotice::Unusable { connection, cause }))?;
+        if !self.initialized {
+            for (connection, cause) in self.unusable.clone() {
+                told(notice(&SourceNotice::Unusable { connection, cause }))?;
+            }
         }
         self.initialize(is_service, |retry| planned(PlannedWait::Retry(retry))).await?;
         self.check_holds(max_work, None, &mut notice).await?;
@@ -454,6 +460,10 @@ impl<'a> FleetRunner<'a> {
             }
             self.save_completion().await.map_err(Ended::unrecorded)?;
             result.event.times = times.until_now();
+            let usable = records.turn(Stage::Schedule, is_service, self.ask_again(&job)).await?;
+            if let Some(connection) = usable.flatten() {
+                told(notice(&SourceNotice::Usable { connection }))?;
+            }
             let noted = self.note_what_is_read(&job).await;
             records.turn(Stage::Schedule, is_service, noted).await?;
             let noted = self.tell_resting_pools().await;

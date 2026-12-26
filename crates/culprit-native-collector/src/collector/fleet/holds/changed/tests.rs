@@ -24,7 +24,10 @@ fn kind(notice: &SourceNotice) -> (&'static str, String, Option<String>) {
         SourceNotice::Accepted(change) => {
             ("accepted", change.database.connection.clone(), change.database.found.incarnation.clone())
         }
-        SourceNotice::Wait(_) | SourceNotice::Unreadable(_) | SourceNotice::Unusable { .. } => {
+        SourceNotice::Wait(_)
+        | SourceNotice::Unreadable(_)
+        | SourceNotice::Unusable { .. }
+        | SourceNotice::Usable { .. } => {
             panic!("no read was lost")
         }
     }

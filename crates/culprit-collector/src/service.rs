@@ -186,6 +186,10 @@ pub enum SourceNotice {
         connection: String,
         cause: String,
     },
+    /// It couldn't be used before, and its settings are right now.
+    Usable {
+        connection: String,
+    },
     /// Only this database waits, and only a person can end the wait.
     Changed(DatabaseChange),
     /// Somebody accepted the new database, so it is read from the beginning.

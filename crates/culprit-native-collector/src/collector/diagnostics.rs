@@ -145,6 +145,10 @@ impl DiagnosticPolicies {
         }
         Ok(())
     }
+    #[cfg(test)]
+    pub(crate) fn recipes_of(&self, connection: &str) -> Option<&[RecipeDescriptor]> {
+        self.assignments.iter().find(|assignment| assignment.connection == connection)?.recipes.as_deref()
+    }
     pub(crate) fn set_crowded(&mut self, connections: &std::collections::BTreeSet<String>) {
         for assignment in &mut self.assignments {
             assignment.crowded = connections.contains(&assignment.connection);

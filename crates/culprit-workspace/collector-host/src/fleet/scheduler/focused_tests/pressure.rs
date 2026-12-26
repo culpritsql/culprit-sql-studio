@@ -630,7 +630,7 @@ fn a_read_and_a_question_that_add_nothing_to_a_shortage_go_on_while_the_others_r
     let told = |scheduler: &mut Scheduler| {
         let read = scheduler.periodic_jobs().find(|job| job.schedule.id == "history").unwrap().key.clone();
         scheduler.read_uses(&read, NOTHING).unwrap();
-        scheduler.question_uses("frugal", NOTHING);
+        scheduler.question_uses(BTreeMap::from([("frugal".to_owned(), NOTHING)]));
         assert!(scheduler.read_uses("another", NOTHING).is_err());
     };
     assert_eq!(resting(told), (seconds(0), seconds(0)));

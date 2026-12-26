@@ -86,6 +86,11 @@ impl ServiceRecords {
         self.connections.store(connections, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// One that couldn't be used before.
+    pub fn reads_another_connection(&self) {
+        self.connections.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Keeps the piece with its reason and says what becomes of it. Somebody hears of the first failure and of the end.
     pub async fn failed(&self, failed: Failed<'_>, error: &Error) -> Result<Fate> {
         let now = culprit_collector::clock::now().timestamp_millis();

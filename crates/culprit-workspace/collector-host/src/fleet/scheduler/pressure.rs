@@ -333,9 +333,9 @@ impl<N: Clone + Eq> Scheduler<N> {
         Ok(())
     }
 
-    /// The same for the questions of this recipe.
-    pub fn question_uses(&mut self, recipe_id: &str, uses: ReadUse) {
-        self.question_uses.insert(recipe_id.to_owned(), uses);
+    /// The same for all questions, by their recipe. A recipe that isn't here adds to every load.
+    pub fn question_uses(&mut self, uses: BTreeMap<String, ReadUse>) {
+        self.question_uses = uses;
     }
 
     #[cfg(any(test, feature = "test-support"))]

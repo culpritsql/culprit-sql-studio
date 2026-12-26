@@ -38,6 +38,7 @@ impl Run {
             SourceNotice::Wait(wait) => Some(wait),
             SourceNotice::Unreadable(_)
             | SourceNotice::Unusable { .. }
+            | SourceNotice::Usable { .. }
             | SourceNotice::Changed(_)
             | SourceNotice::Accepted(_) => None,
         });
