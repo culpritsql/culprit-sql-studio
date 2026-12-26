@@ -98,7 +98,7 @@ culprit_knowledge_roster::engine_followups! {
     #[ts(export)]
     #[derive(culprit_model::EngineOwners)]
     #[engine_owners(owner = Self::owner)]
-    pub enum SourceReadPrerequisite { #[ts(inline)] ObservedReadableSecondaryReader, }
+    pub enum SourceReadPrerequisite { ObservedReadableSecondaryReader, }
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]

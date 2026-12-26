@@ -377,6 +377,7 @@ fn export_protocol_declarations() {
     crate::secondary_recovery::SecondaryRecoveryPoint::<(), ()>::export(&config).unwrap();
     crate::secondary_recovery::ReadableSecondaryRecoveryReport::<()>::export(&config).unwrap();
     crate::secondary_recovery::RecoveryReaderRole::export(&config).unwrap();
+    crate::secondary_recovery::SecondaryReader::<()>::export(&config).unwrap();
     crate::maintenance::MaintenanceClassification::export(&config).unwrap();
     crate::maintenance::MaintenanceClassificationIssue::export(&config).unwrap();
     crate::maintenance::MaintenanceDirection::export(&config).unwrap();
