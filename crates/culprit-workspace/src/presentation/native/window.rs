@@ -126,7 +126,7 @@ fn answers(listed: &RankedAnswers) -> Vec<String> {
             Some(ListedStatements::Ring(ListedRing { first, more })) => {
                 for member in first {
                     paragraphs.push(sentences(&words::member_of_ring(member)));
-                    paragraphs.extend(member.sql.as_deref().map(statement));
+                    paragraphs.extend(member.sql.as_deref().map(lines));
                 }
                 paragraphs.extend(words::more_in_ring(*more).map(|more| more.render()));
             }

@@ -60,7 +60,7 @@ impl Asked {
         install(&mut runtime.fixture.outbox, &analysis).await;
         assert!(runtime.enroll().await);
         let [incident] = owed(&runtime).await.try_into().expect("one incident");
-        let mut asked = Self { runtime, incident: incident.id, seen, fail, analysis, published: Vec::new() };
+        let mut asked = Self { runtime, incident: incident.id.clone(), seen, fail, analysis, published: Vec::new() };
         asked.analyze().await;
         assert_eq!(asked.told().len(), 1, "a reader knows the incident before anybody asks");
         asked
