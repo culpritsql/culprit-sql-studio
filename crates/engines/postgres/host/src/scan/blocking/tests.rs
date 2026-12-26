@@ -4,7 +4,7 @@ use culprit_protocol::activity::BlockingClosureStatus;
 
 use culprit_postgres_knowledge::{
     backend_activity::poll_sql,
-    family::activity::{LockWaits, query_layout},
+    family::activity::{LockWaits, UserNames, ViewColumns, query_layout},
 };
 
 fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::ActivityEvidence {
@@ -95,16 +95,17 @@ fn assert_unresolved(frame: &ActivityFrame, index: usize, pid: u32) {
 
 #[test]
 fn native_root_database_filter_precedes_limit_for_postgres_and_shared_ysql_layouts() {
-    for (query_id, backends, extra, lock_waits) in [
-        (true, "'client backend'", "", LockWaits::Dated),
+    let view = |query_id, user_names| ViewColumns { query_id, user_names };
+    for (columns, backends, extra, lock_waits) in [
+        (view(true, UserNames::InView), "'client backend'", "", LockWaits::Dated),
         (
-            false,
+            view(false, UserNames::LookedUp),
             "'client backend','yb-conn-mgr worker connection'",
             ",a.yb_backend_xid::text AS transaction_id",
             LockWaits::Hidden,
         ),
     ] {
-        let sql = query_layout(query_id, backends, extra, lock_waits, 3);
+        let sql = query_layout(columns, backends, extra, lock_waits, 3);
         let selected_database = sql
             .find("AND datid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())")
             .unwrap();

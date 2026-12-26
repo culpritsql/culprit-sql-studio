@@ -2,7 +2,7 @@
 
 pub mod local;
 use crate::family::{
-    activity::{self, ActivityRow, LockWaits},
+    activity::{self, ActivityRow, LockWaits, UserNames, ViewColumns},
     session_text::TextColumns,
 };
 use culprit_model::{
@@ -17,13 +17,21 @@ const BACKENDS: &str = "'client backend','yb-conn-mgr worker connection'";
 /// A session that waits for the row of another transaction shows `RPCWait: TableWrite` here, like any other write.
 /// Only `yb_lock_status` and the session history know better.
 const LOCK_WAITS: LockWaits = LockWaits::Hidden;
+/// The view looks for the user of each session in the catalog, which other servers can have. Medians of 15 polls on
+/// YugabyteDB 2026.1.2 with one server, in milliseconds:
+///
+/// | sessions, users | name from the view | looked up by number |
+/// |---|---|---|
+/// | 143, 2 | 51 | 2.8 |
+/// | 283, 22 | 127 to 233 | 7.7 |
+const COLUMNS: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::LookedUp };
 
 pub fn selected_query(limit: usize) -> String {
-    activity::query_layout(false, BACKENDS, ",a.yb_backend_xid::text AS transaction_id", LOCK_WAITS, limit)
+    activity::query_layout(COLUMNS, BACKENDS, ",a.yb_backend_xid::text AS transaction_id", LOCK_WAITS, limit)
 }
 
 pub fn target_query(pid: u32) -> String {
-    activity::target_query(false, pid, "'client backend'", "")
+    activity::target_query(COLUMNS, pid, "'client backend'", "")
 }
 
 /// Guarded local backend signal. Bound `$1::text[]` carries `[backend_start, node]` for Terminate
@@ -111,7 +119,7 @@ fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
         "{relation} WHERE datid={database_oid} AND backend_type IN ({BACKENDS})
          AND COALESCE(application_name,'') <> 'culprit'"
     );
-    activity::metadata_query(false, &extras, &activity::most_useful_first(&sessions, LOCK_WAITS), LIVE_ROWS + 1, "")
+    activity::metadata_query(COLUMNS, &extras, &activity::most_useful_first(&sessions, LOCK_WAITS), LIVE_ROWS + 1, "")
 }
 
 /// Presentation fields remain available when a visible backend has no qualified request generation.
@@ -360,6 +368,10 @@ mod tests {
             assert!(sql.contains("count(*) OVER () AS rows_in_scope,NULL::bigint AS waiting_rows FROM"), "{sql}");
             assert!(sql.find("ORDER BY").unwrap() < sql.find(" LIMIT ").unwrap(), "{sql}");
             assert!(sql.contains(",a.rows_in_scope::text AS rows_in_scope,a.waiting_rows::text AS waiting_rows"));
+            assert!(
+                sql.contains("pg_get_userbyid") && !sql.contains("a.usename"),
+                "nobody goes through the users: {sql}"
+            );
         }
     }
 

@@ -124,7 +124,7 @@ pub async fn observe_limited_array<R: QueryRead>(
 
 /// The actor selector shared by the focused readers and the declared safety templates.
 pub(crate) fn actor_query(version: u32, pid: u32, extra: &str) -> String {
-    target_query(version >= 140_000, pid, "'client backend'", extra)
+    target_query(shared::view_columns(version), pid, "'client backend'", extra)
 }
 
 pub fn query(version: u32, limit: usize) -> String {

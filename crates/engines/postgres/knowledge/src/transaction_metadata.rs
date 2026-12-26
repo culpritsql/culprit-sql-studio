@@ -141,7 +141,7 @@ pub fn query(version: u32, focus_pid: u32, limit: usize) -> Result<String> {
         ORDER BY (a.pid={focus_pid}) DESC,a.pid"#
     );
     Ok(metadata_query(
-        true,
+        crate::backend_activity::view_columns(version),
         ",a.native_backend_id::text AS native_backend_id,a.native_cached_subxids::text AS native_cached_subxids,a.native_overflowed::text AS native_overflowed,(SELECT native_slrus FROM slru_points) AS native_slrus",
         &selection,
         limit,

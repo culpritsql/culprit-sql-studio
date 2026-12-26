@@ -403,8 +403,37 @@ pub fn last_statement_columns() -> String {
     format!(",{}", LAST_STATEMENT.select(&format!("a.{LEFT_OPEN}"), MAX_LAST_STATEMENT_BYTES))
 }
 
+/// What the activity view of an engine's servers offers. Each engine says it.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewColumns {
+    pub query_id: bool,
+    pub user_names: UserNames,
+}
+
+/// Where the name of a session's user comes from. Both ways give the same names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserNames {
+    /// The view has it. For that it goes through the users.
+    InView,
+    /// The server looks it up by the user's number, and remembers it for the other sessions of the same user.
+    /// https://www.postgresql.org/docs/current/functions-info.html#FUNCTIONS-INFO-CATALOG
+    LookedUp,
+}
+
+impl UserNames {
+    fn column(self) -> &'static str {
+        match self {
+            Self::InView => "a.usename",
+            // For a user that is gone, the function gives this text instead of a name.
+            Self::LookedUp => {
+                "NULLIF(pg_catalog.pg_get_userbyid(a.usesysid)::text,'unknown (OID='||a.usesysid::text||')')"
+            }
+        }
+    }
+}
+
 pub fn query_layout(
-    query_id: bool,
+    columns: ViewColumns,
     backend_types: &str,
     extra_columns: &str,
     lock_waits: LockWaits,
@@ -420,7 +449,7 @@ pub fn query_layout(
         LockWaits::Shown | LockWaits::Hidden => ("", String::new()),
     };
     metadata_query(
-        query_id,
+        columns,
         &format!("{extra_columns}{}{}{age}", counted_columns(), last_statement_columns()),
         &most_useful_first(&sessions, lock_waits),
         limit,
@@ -428,9 +457,9 @@ pub fn query_layout(
     )
 }
 
-pub fn target_query(query_id: bool, pid: u32, backend_types: &str, extra_columns: &str) -> String {
+pub fn target_query(columns: ViewColumns, pid: u32, backend_types: &str, extra_columns: &str) -> String {
     metadata_query(
-        query_id,
+        columns,
         extra_columns,
         &format!(
             "SELECT * FROM pg_catalog.pg_stat_activity WHERE pid={pid} AND pid<>pg_catalog.pg_backend_pid()
@@ -442,13 +471,14 @@ pub fn target_query(query_id: bool, pid: u32, backend_types: &str, extra_columns
     )
 }
 
-pub fn metadata_query(query_id: bool, extra_columns: &str, selection: &str, limit: usize, ctes: &str) -> String {
+pub fn metadata_query(columns: ViewColumns, extra_columns: &str, selection: &str, limit: usize, ctes: &str) -> String {
     let limit = super::bounded_rows(u32::try_from(limit).unwrap_or(u32::MAX));
-    let query_id = if query_id { "a.query_id::text" } else { "NULL::text" };
+    let query_id = if columns.query_id { "a.query_id::text" } else { "NULL::text" };
+    let user = columns.user_names.column();
     format!(
         "WITH {ctes}stamp AS (SELECT pg_catalog.clock_timestamp() AS at)
         SELECT {} AS observed_at,a.pid::text AS pid,{} AS backend_start,{} AS query_start,{} AS transaction_start,
-        a.datid::text AS database_oid,a.datname AS database,a.backend_type,a.usename AS username,a.application_name,
+        a.datid::text AS database_oid,a.datname AS database,a.backend_type,{user} AS username,a.application_name,
         coalesce(a.client_hostname,pg_catalog.host(a.client_addr)) AS host,coalesce(a.state,a.backend_type) AS state,
         a.wait_event_type,a.wait_event,{} AS elapsed_ms,{} AS transaction_ms,{} AS idle_ms,
         {query_id} AS query_id{extra_columns}
@@ -639,12 +669,27 @@ mod tests {
         }
     }
 
+    const VIEW: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::InView };
+
+    #[test]
+    fn a_users_name_comes_from_the_view_or_from_the_function_and_a_user_that_is_gone_has_none() {
+        let (view, function) = ("a.usename AS username", "pg_get_userbyid(a.usesysid)");
+        for (user_names, own, other) in [(UserNames::InView, view, function), (UserNames::LookedUp, function, view)] {
+            let sql = query_layout(ViewColumns { user_names, ..VIEW }, "'client backend'", "", LockWaits::Hidden, 501);
+            assert!(sql.contains(own) && !sql.contains(other), "{sql}");
+        }
+        assert!(UserNames::LookedUp.column().starts_with("NULLIF("), "a text about a missing user is no name");
+        for (query_id, column) in [(true, "a.query_id::text AS query_id"), (false, "NULL::text AS query_id")] {
+            assert!(target_query(ViewColumns { query_id, ..VIEW }, 7, "'client backend'", "").contains(column));
+        }
+    }
+
     #[test]
     fn a_poll_orders_and_counts_before_its_limit_and_reads_no_blocking_function() {
         for (lock_waits, counts_waiters, dates_them) in
             [(LockWaits::Dated, true, true), (LockWaits::Shown, true, false), (LockWaits::Hidden, false, false)]
         {
-            let sql = query_layout(false, "'client backend'", "", lock_waits, 501);
+            let sql = query_layout(VIEW, "'client backend'", "", lock_waits, 501);
             let place = |part: &str| sql.find(part).unwrap_or_else(|| panic!("{part} is missing in {sql}"));
             let classes = ["wait_event_type='Lock' THEN 0", "THEN 1", "'active'", "ELSE 3 END", "LIMIT 501"].map(place);
             assert!(classes.is_sorted() && place("ORDER BY") < classes[0], "{sql}");
@@ -662,7 +707,7 @@ mod tests {
         assert_eq!(LOCK_WAIT_STARTS.matches("AS MATERIALIZED").count(), 1, "one look at the locks for all of them");
         assert!(lock_wait_columns().contains("->a.pid::text->>0"), "each session finds its own wait by its key");
         assert!(!lock_wait_columns().contains(".pid=a.pid"), "nobody goes through the list of the waits");
-        let one = target_query(false, 7, "'client backend'", "");
+        let one = target_query(VIEW, 7, "'client backend'", "");
         assert!(!one.contains(ROWS_IN_SCOPE) && !one.contains("ORDER BY"));
     }
 
@@ -746,7 +791,7 @@ mod tests {
 
     #[test]
     fn a_poll_asks_for_the_last_statement_of_open_transactions_only() {
-        let sql = query_layout(false, "'client backend'", "", LockWaits::Shown, 501);
+        let sql = query_layout(VIEW, "'client backend'", "", LockWaits::Shown, 501);
         let open = "CASE WHEN a.state IN ('idle in transaction','idle in transaction (aborted)')";
         assert!(sql.contains(&format!(
             "{open} AND pg_catalog.octet_length(a.query)<=4096 THEN a.query END AS last_statement,"

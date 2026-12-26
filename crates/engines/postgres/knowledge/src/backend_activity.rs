@@ -313,11 +313,19 @@ pub type BlockingRead = culprit_protocol::activity::NativeBlockingRead<
 /// The first release with `pg_locks.waitstart`.
 pub const DATED_LOCK_WAITS: u32 = 140_000;
 
+/// PostgreSQL joins all users once, so looking up each name would save nothing.
+pub fn view_columns(version: u32) -> crate::family::activity::ViewColumns {
+    crate::family::activity::ViewColumns {
+        query_id: version >= 140_000,
+        user_names: crate::family::activity::UserNames::InView,
+    }
+}
+
 /// The sessions of the database, the most useful ones first.
 pub fn poll_sql(version: u32, limit: usize) -> String {
     use crate::family::activity::{LockWaits, query_layout};
     query_layout(
-        version >= 140_000,
+        view_columns(version),
         "'client backend'",
         "",
         if version >= DATED_LOCK_WAITS { LockWaits::Dated } else { LockWaits::Shown },
@@ -356,7 +364,7 @@ pub fn poll_blockers_sql(version: u32, limit: usize) -> String {
         crate::family::activity::BOUND_TARGETS_CTE
     );
     crate::family::activity::metadata_query(
-        version >= 140_000,
+        view_columns(version),
         &format!(
             ",a.owner_pid::text AS owner_pid,a.blockers::text AS blockers,
             pg_catalog.array_to_json(a.blocking_waiters)::text AS blocking_waiters{}",
@@ -378,7 +386,7 @@ pub fn blocking_owner_context_sql(version: u32, owners: &std::collections::BTree
         crate::family::activity::BOUND_TARGETS_CTE
     );
     crate::family::activity::metadata_query(
-        version >= 140_000,
+        view_columns(version),
         ",pg_catalog.array_to_json(a.blocking_waiters)::text AS blocking_waiters",
         "SELECT a.*,c.blocking_waiters FROM pg_catalog.pg_stat_activity a JOIN owner_context c ON c.owner_pid=a.pid WHERE a.pid<>pg_catalog.pg_backend_pid()",
         owners.len() + 1,

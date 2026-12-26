@@ -94,7 +94,7 @@ async fn original() -> SessionActionTarget {
     let before = Context::observe(&mut reader, &meta).await.unwrap().unwrap();
     let frame = native::activity::observe_rows(
         &mut reader,
-        &native::activity::target_query(true, 42, "'client backend'", ""),
+        &native::activity::target_query(crate::backend_activity::view_columns(180_000), 42, "'client backend'", ""),
         &meta.database_oid_string(),
         &CollectionBudget::default(),
     )

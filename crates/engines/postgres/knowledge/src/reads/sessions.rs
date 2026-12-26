@@ -114,7 +114,12 @@ pub async fn interrupt_from<R: QueryRead>(
     let before = Context::observe(reader, &metadata).await?.ok_or_else(SessionActionTarget::unavailable)?;
     let frame = native::activity::observe_rows(
         reader,
-        &native::activity::target_query(metadata.version >= 140_000, pid, "'client backend'", ""),
+        &native::activity::target_query(
+            crate::backend_activity::view_columns(metadata.version),
+            pid,
+            "'client backend'",
+            "",
+        ),
         &metadata.database_oid_string(),
         budget,
     )
