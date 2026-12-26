@@ -298,23 +298,6 @@ fn primary_analysis_and_child_debt_remain_independent_and_cannot_advance_in_one_
 }
 
 #[test]
-fn a_child_only_signal_does_not_acquire_phantom_primary_debt_after_its_stage_stops() {
-    let value = super::log_rates::original_log_wait();
-    let enrolled = value.episode.enroll_source_read(value.focus.clone()).unwrap();
-    let stopped = enrolled
-        .transition_source_read(
-            &value.focus,
-            SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::Unsupported },
-        )
-        .unwrap();
-    assert_eq!(stopped.analysis, DiagnosticAnalysisStatus::Pending);
-    assert!(!stopped.has_owed_question());
-    let mut invented_primary = stopped.clone();
-    invented_primary.analysis = DiagnosticAnalysisStatus::Analyzed;
-    assert!(DiagnosticRevision::between(Some(&stopped), invented_primary, "2020-01-01T12:00:04Z").is_err());
-}
-
-#[test]
 fn recovery_retires_completed_partial_primary_without_faking_complete_analysis_or_erasing_unknown_debt() {
     let original = original();
     assert_eq!(original.episode.analysis, DiagnosticAnalysisStatus::Partial);

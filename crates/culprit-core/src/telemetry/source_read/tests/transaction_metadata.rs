@@ -1,9 +1,9 @@
 //! Canonical model originals exercise two observations; none qualifies native source cost.
 use super::{
-    CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticInvestigationIntent,
-    DiagnosticLifecycle, DiagnosticRevision, NativeIdentity, RecipeAdmission, RecipeCostScope, SourceObservation,
-    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
+    CollectionBudget, DatabaseIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
+    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRevision, NativeIdentity, RecipeAdmission,
+    RecipeCostScope, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
@@ -394,6 +394,21 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
     let (later, source, row, reference) = fresh(&trial, "2020-01-01T12:02:20Z", 5);
     assert_eq!(later.source_reads.get(focus.question), Some(&first));
     assert!(SourceReadFocus::from_followup_input(focus.question, &later, &source, &reference, &row).unwrap().is_none());
+}
+#[test]
+fn a_child_only_signal_does_not_acquire_phantom_primary_debt_after_its_stage_stops() {
+    let trial = trial();
+    let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
+    let focus = continuation(&episode, &source, &row, &reference);
+    let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
+    let stopped = enrolled
+        .transition_source_read(&focus, SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::Unsupported })
+        .unwrap();
+    assert_eq!(stopped.analysis, DiagnosticAnalysisStatus::Pending);
+    assert!(!stopped.has_owed_question());
+    let mut invented_primary = stopped.clone();
+    invented_primary.analysis = DiagnosticAnalysisStatus::Analyzed;
+    assert!(DiagnosticRevision::between(Some(&stopped), invented_primary, "2020-01-01T12:01:12Z").is_err());
 }
 #[test]
 fn recovery_stops_unstarted_continuation_without_erasing_first_or_clearing_inflight_work() {
