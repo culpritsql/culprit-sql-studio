@@ -8,6 +8,7 @@ use culprit_model::{
     catalog_key,
     coverage::sources,
     engine_access::CheckPlans,
+    plan::deadlock::RepeatedDeadlock,
     resources::{Pressure, Signal, SignalUnit},
     wait_resources::RepeatedWait,
     workload::{
