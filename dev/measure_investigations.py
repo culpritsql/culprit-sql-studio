@@ -3,7 +3,7 @@
 
 usage: python3 -B dev/measure_investigations.py OUTPUT.json [--sizes small,medium,large] [--rounds 5] [--reads ID,...] [--record]
 
-The reads go through Culprit's own reader (`investigation_cost.rs` in Workspace), and the numbers are the server's own:
+The reads go through Culprit's own reader (`investigation_cost.rs` in SQL Server's host package), and the numbers are the server's own:
 an Extended Events session records each statement that Culprit sent. Nothing here judges a number: `--record` writes the worst
 ones to `measured_cost.json`, and the test beside that file holds each approval against them.
 """

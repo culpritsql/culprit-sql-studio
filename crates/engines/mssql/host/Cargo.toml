@@ -39,6 +39,7 @@ culprit-mssql-provider = { workspace = true, features = ["native-test-support"] 
 culprit-native-collector = { workspace = true, features = ["test-support"] }
 culprit-plans.workspace = true
 culprit-process.workspace = true
+culprit-protocol = { workspace = true, features = ["native-test-support"] }
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
