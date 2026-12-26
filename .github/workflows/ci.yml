@@ -384,6 +384,9 @@ jobs:
       # The real program with a real archive and a real warehouse, killed while its queue is full.
       - name: Kill the collector with a full queue, start it again and count what arrives
         run: python3 -B dev/smoke-restart.py
+      # The log leaves the machine by itself. A warehouse quotes the row that it can't take.
+      - name: Refuse the collector with a customer's row and look for it in all that the collector says
+        run: python3 -B dev/smoke-refusals.py
 
   dependencies:
     name: Dependencies
