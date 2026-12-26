@@ -129,7 +129,8 @@ async fn a_session_that_waits_in_get_lock_is_the_head_of_a_chain_for_nobody() {
         vec![
             (List::On, PLAIN, named, format!("Observed: {named}")),
             (List::On, BY_VARIABLE, named, format!("Observed: {named}")),
-            (List::TooLate, PLAIN, named, format!("DepthLimit: {doubt}")),
+            (List::TooLate, PLAIN, named, format!("Observed: {named}")),
+            (List::TooLate, INSIDE, likely, format!("Observed: {likely}")),
             (List::TooLate, BY_VARIABLE, noted, format!("DepthLimit: {doubt}")),
             (List::Off, PLAIN, named, format!("Observed: {named}")),
             (List::Off, INSIDE, likely, format!("Observed: {likely}")),

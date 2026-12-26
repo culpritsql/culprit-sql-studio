@@ -16,7 +16,7 @@ use culprit_model::{
 use culprit_protocol::{ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, TransactionWaitOwner};
 
 use crate::{
-    activity::{APPLICATION_LOCK_STATE, waiting_on_lock},
+    activity::{waiting_on_lock, waits_for_the_application},
     invalid,
     metadata_locks::conflicts::{Effect, FLUSH, Listed, MAYBE_FLUSH, OPEN, OPENED, QUEUED, waits_for_flushed_tables},
     reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text},
@@ -501,6 +501,8 @@ pub struct SelectedLockEdge {
     pub proof: Proof,
     /// Whether it waits for such a lock itself, so that somebody else is in front of both.
     pub owner_waits: bool,
+    /// Whether it does so in `GET_LOCK()`. A server says who has the lock with a certain name.
+    pub owner_in_get_lock: bool,
     pub blocker: Blocker,
     pub waiter_thread: u64,
     /// `None` for a transaction in which no session works.
@@ -605,14 +607,16 @@ pub fn decode_selected_edge(
         [pair.resource, pair.object, pair.mode] = awaited(kind, pair.object.take(), &request);
     }
     let state = row.native_text("blocker_state")?;
-    let owner_waits = in_front == InFront::ComesFirst
-        || state.is_some_and(|state| state == APPLICATION_LOCK_STATE || waiting_on_lock(Some(&state), false).is_some());
+    let owner_in_get_lock = state.as_deref().is_some_and(waits_for_the_application);
+    let owner_waits =
+        in_front == InFront::ComesFirst || owner_in_get_lock || waiting_on_lock(state.as_deref(), false).is_some();
     let proof = if listed { Proof::Listed } else { Proof::Unclear };
     Ok(Some(SelectedLockEdge {
         pair,
         in_front,
         proof,
         owner_waits,
+        owner_in_get_lock,
         blocker,
         waiter_thread,
         owner_thread,

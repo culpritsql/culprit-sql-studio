@@ -19,13 +19,21 @@ pub(super) struct Roster {
     /// The threads whose own statement said which lock they wait for.
     by_name: BTreeSet<u64>,
 }
-/// How the server says who has a metadata lock.
+/// What the server can say about who has a metadata lock.
 #[derive(Clone, Copy)]
-pub(super) enum Record<'a> {
-    /// It lists them all.
-    List,
-    /// It doesn't, and only says who has the lock with a certain name. Those are the locks of `GET_LOCK()`.
-    Names { root_waits: bool, grammar: &'a culprit_model::GrammarProfile },
+pub(super) struct Record<'a> {
+    /// Whether it lists them. A lock that somebody took before the list was turned on is missing there.
+    is_list: bool,
+    /// Whether the request itself waits in `GET_LOCK()`. Only those locks have a name, and the server says who has the one
+    /// with a certain name.
+    root_in_get_lock: bool,
+    grammar: &'a culprit_model::GrammarProfile,
+}
+impl<'a> Record<'a> {
+    pub fn of(is_list: bool, root: &participants::Frame, grammar: &'a culprit_model::GrammarProfile) -> Self {
+        let root_in_get_lock = root.rows.iter().any(|row| crate::activity::waits_for_the_application(&row.state));
+        Self { is_list, root_in_get_lock, grammar }
+    }
 }
 /// Paired selected native edge rosters retain their original acquisition order.
 pub(super) struct RosterPair {
@@ -66,6 +74,15 @@ impl Roster {
     fn waiting_owners(&self) -> BTreeSet<u64> {
         self.edges.iter().filter(|edge| edge.owner_waits).filter_map(|edge| edge.owner_thread).collect()
     }
+    /// Who waits in `GET_LOCK()` without a listed holder.
+    fn unlisted_in_get_lock(&self, root: Option<u64>) -> Vec<u64> {
+        let owners = self.edges.iter().filter(|edge| edge.owner_in_get_lock).filter_map(|edge| edge.owner_thread);
+        let mut threads: BTreeSet<_> = owners.chain(root).collect();
+        for edge in self.edges.iter().filter(|edge| edge.proof == Proof::Listed) {
+            threads.remove(&edge.waiter_thread);
+        }
+        threads.into_iter().collect()
+    }
     /// Whether somebody may be in the way whom these edges don't name.
     pub fn unclear(&self) -> bool {
         self.unclear.iter().any(|edge| !self.edges.iter().any(|named| named.owner() == edge.owner()))
@@ -99,23 +116,19 @@ pub(super) async fn read<R: QueryRead>(
     let mut roster =
         Roster { edges: Vec::new(), limited: false, unclear: Vec::new(), unnamed: false, by_name: BTreeSet::new() };
     roster.add(selected::rows(reader, meta, root, limit).await?, &[thread])?;
-    match record {
-        Record::List => {
-            roster.add(selected::metadata(reader, meta, &[thread], limit).await?, &[thread])?;
-            // Whoever is in front of this request and waits as well says who is at the head.
-            let threads = Vec::from_iter(roster.waiting_owners());
-            if !threads.is_empty() {
-                roster.add(selected::metadata(reader, meta, &threads, limit).await?, &threads)?;
-            }
+    if record.is_list {
+        roster.add(selected::metadata(reader, meta, &[thread], limit).await?, &[thread])?;
+        // Whoever is in front of this request and waits as well says who is at the head.
+        let threads = Vec::from_iter(roster.waiting_owners());
+        if !threads.is_empty() {
+            roster.add(selected::metadata(reader, meta, &threads, limit).await?, &threads)?;
         }
-        Record::Names { root_waits, grammar } => {
-            let threads = Vec::from_iter(roster.waiting_owners().into_iter().chain(root_waits.then_some(thread)));
-            if !threads.is_empty() {
-                let answer = selected::by_name(reader, meta, &threads, grammar).await?;
-                roster.by_name = answer.edges.iter().map(|edge| edge.waiter_thread).collect();
-                roster.add(answer, &threads)?;
-            }
-        }
+    }
+    let threads = roster.unlisted_in_get_lock(record.root_in_get_lock.then_some(thread));
+    if !threads.is_empty() {
+        let answer = selected::by_name(reader, meta, &threads, record.grammar).await?;
+        roster.by_name = answer.edges.iter().map(|edge| edge.waiter_thread).collect();
+        roster.add(answer, &threads)?;
     }
     Ok(roster)
 }

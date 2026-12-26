@@ -216,13 +216,14 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     assert_eq!((activity.budget.statement_timeout_ms, activity.budget.total_timeout_ms), (1000, 5000));
     let blocking = declarations().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
     assert_eq!(blocking.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
-    // A question takes 35. Only if whoever is in front waits for such a lock too, 4 more find the head of the queue.
-    assert_eq!((blocking.budget.max_queries, blocking.budget.max_snapshot_rows), (40, MAX_BLOCKING_PARTICIPANTS));
+    // A question takes 35. Only if whoever is in front waits for such a lock too, 4 more find the head of the queue, and 8
+    // more ask who has the lock of a `GET_LOCK()` that the server doesn't list.
+    assert_eq!((blocking.budget.max_queries, blocking.budget.max_snapshot_rows), (48, MAX_BLOCKING_PARTICIPANTS));
     assert_eq!((blocking.budget.statement_timeout_ms, blocking.budget.total_timeout_ms), (1000, 5000));
     let metadata = declarations().into_iter().find(|recipe| recipe.id == "mysql.metadata-lock-context").unwrap();
     assert_eq!(metadata.selector, SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector());
     assert!(matches!(metadata.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!((metadata.budget.max_queries, metadata.budget.max_snapshot_rows), (44, MAX_BLOCKING_PARTICIPANTS));
+    assert_eq!((metadata.budget.max_queries, metadata.budget.max_snapshot_rows), (52, MAX_BLOCKING_PARTICIPANTS));
     assert_eq!((metadata.budget.statement_timeout_ms, metadata.budget.total_timeout_ms), (1000, 5000));
     let distribution = declarations().into_iter().find(|recipe| recipe.id == "mysql.runtime-distributions").unwrap();
     assert_eq!((distribution.budget.max_queries, distribution.budget.total_timeout_ms), (24, 10_000));

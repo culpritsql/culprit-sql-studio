@@ -11,7 +11,10 @@ use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
 };
-use culprit_mysql_knowledge::{reads::capture::blocking::METADATA_MAX_QUERIES, source_question::MysqlQuestion};
+use culprit_mysql_knowledge::{
+    reads::capture::blocking::{METADATA_MAX_QUERIES, QUERIES_BY_NAME},
+    source_question::MysqlQuestion,
+};
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -92,7 +95,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     let strict = Box::pin(crate::registry::mysql_server_tests::strict_refusal(
         &fixture.specification,
         &selected.manifest.request,
-        SENT - 1,
+        METADATA_MAX_QUERIES - QUERIES_BY_NAME - 1,
     ))
     .await?;
     eprintln!("owned metadata context phase: release original actors and capture ended refusal");
@@ -228,7 +231,8 @@ fn require_native_context(
     capture: &Captured,
     answer: &MetadataLockContextAnswer,
 ) -> Result<()> {
-    if capture.manifest.source_queries != SENT
+    // One request waits in front of the one that is asked about, and nobody waits in `GET_LOCK()`.
+    if capture.manifest.source_queries != METADATA_MAX_QUERIES - QUERIES_BY_NAME
         || capture.manifest.request.budget.max_queries != METADATA_MAX_QUERIES
         || capture.manifest.request.budget.page_rows != 1
         || answer.evidence.status != MetadataQueueStatus::Unavailable

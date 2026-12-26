@@ -476,7 +476,7 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries_and_names_its_h
     }
     behind_an_alter(&mut reader, [7, 10]);
     let capture = observe_blocking(&mut reader).await.unwrap();
-    assert_eq!((reader.query_count(), MAX_QUERIES), (39, 40));
+    assert_eq!((reader.query_count(), MAX_QUERIES), (39, 48));
     assert_eq!(reader.io.queries[8].1, [Value::UInt(103)], "only the one in front is asked about");
     assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
     let behind = |id: &str| {
@@ -521,7 +521,7 @@ async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_th
     // The server lists no prepared transaction, so it's one that a crash left open.
     reader.io.replies.push_back(Ok(vec![]));
     let capture = observe_blocking(&mut reader).await.unwrap();
-    assert_eq!((reader.query_count(), MAX_QUERIES), (40, 40));
+    assert_eq!((reader.query_count(), MAX_QUERIES), (40, 48));
     let [waiter, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
     let [ActivityWaitOwner::Session { id, .. }, ActivityWaitOwner::Transaction { native_id, .. }] =
         waiter.wait.as_ref().unwrap().owners.as_slice()
@@ -533,40 +533,47 @@ async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_th
         [ActivityWaitOwner::Session { id, .. }] if id == "3"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
-/// The server keeps no list of metadata locks. Its answers about the two names cost what the list would.
+/// The server keeps no list of metadata locks, or somebody turned it on after the session took its lock.
 #[cfg(test)]
 #[tokio::test]
 async fn whoever_has_the_lock_of_a_get_lock_is_named_within_the_declared_queries() {
-    let (_, mut reader) = row_lock(false).await;
-    reader.io.replies[4] = Ok(vec![Rec::from_values(vec![("enabled", "NO".into())])]);
-    let named = metadata_edge().with_fields(&[
-        ("session", 2u64.into()),
-        ("requesting_native_thread", 102u64.into()),
-        ("blocking", 3u64.into()),
-        ("blocking_native_thread", 103u64.into()),
-        ("resource", "USER LEVEL LOCK".into()),
-        ("object", Value::Null),
-        ("blocker_mode", "EXCLUSIVE".into()),
-    ]);
-    for (edges, sessions, at) in [(9, 11, "2020-01-01T06:00:01.300000Z"), (6, 8, "2020-01-01T06:00:01.200000Z")] {
-        let state = [("state", "User lock".into()), ("observed_at", at.into())];
-        let queued = actor::in_transaction(actor::row_with(2, "Query", true, &state), 420, 90_000, None);
-        let head = actor::row_with(3, "Sleep", false, &[("observed_at", at.into())]);
-        let rows = reader.io.replies[sessions].as_mut().unwrap();
-        rows.truncate(1);
-        rows.extend([queued, head]);
-        reader.io.replies[edges] = Ok(vec![row_edge().with_fields(&[("blocker_state", "User lock".into())])]);
-        reader.io.replies[edges + 1] = Ok(vec![actor::text(2, 3, "SELECT GET_LOCK('order 4711', 30)")]);
-        reader.io.replies.insert(edges + 2, Ok(vec![named.with_fields(&[])]));
+    for (has_list, queries) in [(false, 39), (true, 47)] {
+        let (_, mut reader) = row_lock(false).await;
+        reader.io.replies[4] =
+            Ok(vec![Rec::from_values(vec![("enabled", if has_list { "YES" } else { "NO" }.into())])]);
+        let named = metadata_edge().with_fields(&[
+            ("session", 2u64.into()),
+            ("requesting_native_thread", 102u64.into()),
+            ("blocking", 3u64.into()),
+            ("blocking_native_thread", 103u64.into()),
+            ("resource", "USER LEVEL LOCK".into()),
+            ("object", Value::Null),
+            ("blocker_mode", "EXCLUSIVE".into()),
+        ]);
+        for (edges, sessions, at) in [(9, 11, "2020-01-01T06:00:01.300000Z"), (6, 8, "2020-01-01T06:00:01.200000Z")] {
+            let state = [("state", "User lock".into()), ("observed_at", at.into())];
+            let queued = actor::in_transaction(actor::row_with(2, "Query", true, &state), 420, 90_000, None);
+            let head = actor::row_with(3, "Sleep", false, &[("observed_at", at.into())]);
+            let rows = reader.io.replies[sessions].as_mut().unwrap();
+            rows.truncate(1);
+            rows.extend([queued, head]);
+            reader.io.replies[edges] = Ok(vec![row_edge().with_fields(&[("blocker_state", "User lock".into())])]);
+            let listed = (0..if has_list { 2 } else { 0 }).map(|_| Ok(vec![]));
+            let text = actor::text(2, 3, "SELECT GET_LOCK('order 4711', 30)");
+            reader.io.replies.remove(edges + 1);
+            for (index, answer) in (edges + 1..).zip(listed.chain([Ok(vec![text]), Ok(vec![named.with_fields(&[])])])) {
+                reader.io.replies.insert(index, answer);
+            }
+        }
+        let capture = observe_blocking(&mut reader).await.unwrap();
+        assert_eq!((reader.query_count(), MAX_QUERIES), (queries, 48));
+        let [_, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
+        assert!(matches!(queued.wait.as_ref().unwrap().owners.as_slice(),
+            [ActivityWaitOwner::Session { id, .. }] if id == "3"));
+        assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
+        assert!(!format!("{:?}", capture.frame.rows).contains("4711"), "an application makes the name up");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
-    let capture = observe_blocking(&mut reader).await.unwrap();
-    assert_eq!((reader.query_count(), MAX_QUERIES), (39, 40));
-    let [_, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
-    assert!(matches!(queued.wait.as_ref().unwrap().owners.as_slice(),
-        [ActivityWaitOwner::Session { id, .. }] if id == "3"));
-    assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
-    assert!(!format!("{:?}", capture.frame.rows).contains("4711"), "an application makes the name up");
-    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]
 #[tokio::test]

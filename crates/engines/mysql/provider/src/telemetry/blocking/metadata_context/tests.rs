@@ -78,7 +78,7 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries() {
     behind_an_alter(&mut reader, [7, 11]);
     let observed = observe_blocking(&mut reader).await.unwrap();
     assert_eq!(observed.closure.status, BlockingClosureStatus::Observed);
-    assert_eq!((reader.query_count(), METADATA_MAX_QUERIES), (43, 44));
+    assert_eq!((reader.query_count(), METADATA_MAX_QUERIES), (43, 52));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]

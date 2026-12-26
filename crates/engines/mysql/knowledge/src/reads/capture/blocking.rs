@@ -3,11 +3,14 @@ use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
 // paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
 // Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue. A server without a
-// list of metadata locks needs neither those nor the metadata edges4. There, paired texts4 and owners4 say who has the lock
-// of a `GET_LOCK()`.
-// A row can also belong to a transaction without a session. One query more says what that is called, and without room for it
-// the whole question would fail.
-pub const MAX_QUERIES: u32 = 40;
+// list of metadata locks needs neither those nor the metadata edges4. A row can also belong to a transaction without a
+// session. One query more says what that is called, and without room for it the whole question would fail.
+pub const MAX_QUERIES: u32 = 40 + QUERIES_BY_NAME;
+/// Paired texts4 and owners4. They are sent only if somebody waits in `GET_LOCK()` and the list doesn't have whoever has
+/// that lock, because somebody turned the list on after that, or because there is none. Then nothing else names the
+/// session that everybody waits for. A question of 47 queries took 0.3 to 0.9 seconds on MariaDB 11.8 and MySQL 8.4, on
+/// 8.4 also with 1,000 other sessions that each had such a lock.
+pub const QUERIES_BY_NAME: u32 = 8;
 // Explicit deep ticket endpoints each pay PREPARE + execute.
 pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;
@@ -291,12 +294,7 @@ async fn observe<R: QueryRead>(
     if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
         return Err(without_metadata_locks());
     }
-    let record = if metadata_locks {
-        edges::Record::List
-    } else {
-        let in_get_lock = |row: &MysqlActivityPoint| crate::activity::waits_for_the_application(&row.state);
-        edges::Record::Names { root_waits: root.rows.iter().any(in_get_lock), grammar }
-    };
+    let record = edges::Record::of(metadata_locks, &root, grammar);
     let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
     let first = participants::selected(reader, meta, &selection.ids, &root.at).await?;

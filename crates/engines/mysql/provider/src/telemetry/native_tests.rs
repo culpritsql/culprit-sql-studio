@@ -413,7 +413,9 @@ async fn follow_up(
     let request = BlockingRequest::from_origin(culprit_mysql_knowledge::activity::SOURCE, origin, None).unwrap();
     let selection = CaptureSelection::Blocking(Box::new(request));
     let mut reader = frozen_reader(provider, selection, &bounded_budget(&CollectionBudget::default()));
+    let began = std::time::Instant::now();
     let frame = reader.observe().await;
+    eprintln!("the question about a lock: {} statements in {:?}", reader.query_count(), began.elapsed());
     assert_eq!(reader.verify().await.unwrap(), frame.is_ok());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let FrozenCapture::Blocking(answer) = frame? else { panic!("native blocking capture") };

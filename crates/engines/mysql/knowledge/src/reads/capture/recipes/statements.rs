@@ -58,19 +58,13 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
     Ok(statements)
 }
 
-pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements {
-    let mut statements = lock_statements(read, server)?;
-    statements.push(crate::application_locks::in_front_query(read.budget().max_snapshot_rows as usize)?);
-    Ok(statements)
-}
-
 pub(super) fn metadata_locks(read: &ReadDeclaration, server: Server<'_>) -> Statements {
-    let mut statements = lock_statements(read, server)?;
+    let mut statements = blocking(read, server)?;
     statements.push(tickets::ticket_query(locks::ticket_limit(&read.budget())));
     Ok(statements)
 }
 
-fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Statements {
+pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let participants = read.budget().max_snapshot_rows;
     let edges = locks::edge_limit(participants) + 1;
     let mut statements = instrumented_context(server);
@@ -83,6 +77,7 @@ fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     statements.push(sessions::selected_participants_query(participants, participants + 1)?);
     statements.push(native::activity::payload::texts_query(participants)?);
     statements.push(native::locks::prepared::list_sql(server.flavor).into());
+    statements.push(crate::application_locks::in_front_query(participants)?);
     Ok(statements)
 }
 

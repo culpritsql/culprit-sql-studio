@@ -51,13 +51,15 @@ struct Host {
     many_digests: bool,
     /// A transaction without a session has the row that somebody waits for.
     prepared_owner: bool,
-    /// The server keeps no list of metadata locks, and whoever is in front of the request waits in `GET_LOCK()`.
+    /// Whoever is in front of the request waits in `GET_LOCK()`, and the server doesn't list who has that lock.
     in_get_lock: bool,
+    /// It lists only the metadata locks that somebody took since then.
+    late_list: bool,
 }
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 9] {
+    fn cases(version: &'static str) -> [Self; 10] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -69,6 +71,7 @@ impl Host {
             Self { many_digests: true, ..usual },
             Self { prepared_owner: true, ..usual },
             Self { in_get_lock: true, ..usual },
+            Self { in_get_lock: true, late_list: true, ..usual },
         ]
     }
 
@@ -160,8 +163,10 @@ impl Session {
             lock_capture::selected_lock_query(self.host.flavor(), self.host.version, family, 1)
                 .is_ok_and(|query| shape(&query) == shape(sql))
         };
+        let without_list = self.host.in_get_lock && !self.host.late_list;
+        let in_get_lock = |edge: Rec| edge.with_fields(&[("blocker_state", "User lock".into())]);
         Ok(match sql {
-            lock_capture::METADATA_INSTRUMENT_SQL if self.host.in_get_lock => vec![named("enabled", "NO")],
+            lock_capture::METADATA_INSTRUMENT_SQL if without_list => vec![named("enabled", "NO")],
             identity::UPTIME_SHOW_SQL if self.host.uptime_denied => {
                 return Err(Error::new(ErrorCode::PermissionDenied, "denied"));
             }
@@ -201,10 +206,14 @@ impl Session {
             }
             _ if sql == crate::request_work::statement_query() => vec![request::statement(&[])],
             _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
+            _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) && self.host.in_get_lock => {
+                let asks_for_the_request = parameters == [Value::UInt(101)];
+                asks_for_the_request.then(|| in_get_lock(edge())).into_iter().collect()
+            }
             _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) => vec![edge()],
-            _ if edges(SelectedLockFamily::Data) && self.host.in_get_lock => {
+            _ if edges(SelectedLockFamily::Data) && without_list => {
                 let owner = [("requesting_transaction_id", 421u64.into()), ("blocking_transaction_id", 420u64.into())];
-                vec![edge().with_fields(&owner).with_fields(&[("blocker_state", "User lock".into())])]
+                vec![in_get_lock(edge().with_fields(&owner))]
             }
             _ if edges(SelectedLockFamily::Data) => {
                 Vec::from_iter(self.host.prepared_owner.then(|| row_edge(0u64, Value::Null)))
@@ -213,11 +222,7 @@ impl Session {
             _ if sql.contains("IS_USED_LOCK") => vec![],
             _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
             _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => {
-                vec![if self.host.in_get_lock {
-                    waiter().with_fields(&[("state", "updating".into())])
-                } else {
-                    waiter()
-                }]
+                vec![if without_list { waiter().with_fields(&[("state", "updating".into())]) } else { waiter() }]
             }
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
                 .into_iter()
@@ -590,7 +595,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
 #[test]
 fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
     assert!(ReadKind::Activity.declared().is_profiled_baseline());
-    for (kind, queries) in [(ReadKind::Blocking, 40), (ReadKind::MetadataLocks, 44)] {
+    for (kind, queries) in [(ReadKind::Blocking, 48), (ReadKind::MetadataLocks, 52)] {
         assert!(kind.declared().is_guarded() && !kind.declared().is_profiled_baseline());
         assert_eq!(kind.declared().budget().max_queries, queries);
     }
