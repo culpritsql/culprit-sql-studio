@@ -102,7 +102,8 @@ fn request(recipe: &RecipeDescriptor, subject: RecipeSubject) -> CollectionReque
             TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
             other => panic!("the collector doesn't schedule {other:?}"),
         },
-        budget: recipe.budget.clone(),
+        // What a collector without a budget of its own allows. The driver refuses each statement beyond it.
+        budget: CollectionBudget::default().intersection(&recipe.budget),
     }
 }
 
