@@ -86,11 +86,11 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         .find(|row| row.finding.check == "clickhouse-health")
         .expect("retained ClickHouse failure");
     assert_eq!(retained.inputs.len(), 5);
-    assert!(retained.finding.summary.contains("5 observations"));
+    assert!(retained.finding.summary.contains("the statement failed this way in 5 of its 5 runs"));
     assert!(retained.finding.summary.contains("TOO_MANY_PARTS"));
     assert!(retained.finding.fix.is_some());
     let live = scan_report.findings.iter().find(|row| row.id == retained.finding.id).unwrap();
-    assert!(live.summary.contains("5 observations"));
+    assert!(live.summary.contains("the statement failed this way in 5 of its 5 runs"));
     assert!(live.summary.contains("TOO_MANY_PARTS"));
     assert!(live.summary.contains("failed-insert-again"));
     assert!(live.summary.contains("node-a") && live.summary.contains("sales"));
