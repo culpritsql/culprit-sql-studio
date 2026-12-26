@@ -37,7 +37,7 @@ impl ClosingHour {
     pub fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
         let asks = |what: &str| sql.contains(what);
         let definition = |row: NativeRow| definition(row, sql, parameters);
-        let rows = if let Some(rows) = about_the_database(sql, *self.plans.last().unwrap(), now) {
+        let rows = if let Some(rows) = about_the_database(sql, self.plans.last().copied(), now) {
             rows
         } else if asks("runtime_stats_interval_id AS id") {
             let ends = [
@@ -113,8 +113,9 @@ impl ClosingHour {
     }
 }
 
-/// What Query Store says about itself, whatever its hours have.
-pub(super) fn about_the_database(sql: &str, newest_plan: i64, now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
+/// What Query Store says about itself, whatever its hours have. One that was just cleared has no plan, so it has no row
+/// for the newest one.
+pub(super) fn about_the_database(sql: &str, newest_plan: Option<i64>, now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
     let asks = |what: &str| sql.contains(what);
     let row = if asks("AS metadata_from") {
         NativeRow::of(&[("observed_at", Val::Text(utc(now))), ("metadata_from", Val::Null)])
@@ -123,7 +124,7 @@ pub(super) fn about_the_database(sql: &str, newest_plan: i64, now: DateTime<Utc>
     } else if asks("FROM sys.query_store_replicas") {
         replica_row(1, 1, None)
     } else if asks("plan_id FROM sys.query_store_plan ORDER BY plan_id DESC") {
-        NativeRow::of(&[("plan_id", Val::Int(newest_plan))])
+        return Some(newest_plan.map(|plan| NativeRow::of(&[("plan_id", Val::Int(plan))])).into_iter().collect());
     } else if asks("avg_instance_cpu_percent") {
         replace(&pressure(), &[("sample_at", Val::Text(utc(now))), ("observed_at", Val::Text(utc(now)))])
     } else {

@@ -60,7 +60,7 @@ impl RecordedHours {
     /// None is a statement that has nothing to do with Query Store.
     pub fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
         let asks = |what: &str| sql.contains(what);
-        let newest_plan = self.queries.iter().map(|query| query.plan).max().unwrap();
+        let newest_plan = self.queries.iter().map(|query| query.plan).max();
         let own = self.on_own_server.then(|| about_the_server(sql, now)).flatten();
         if let Some(rows) = own.or_else(|| about_the_database(sql, newest_plan, now)) {
             return Some(rows);
