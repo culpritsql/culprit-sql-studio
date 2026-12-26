@@ -117,6 +117,7 @@ pub fn seen_again(
             samples: case.samples.saturating_add(1),
             polls: case.polls.saturating_add(since(&case.last, watch).polls),
             most_waiting: case.most_waiting.max(waiters),
+            waiting: case.waiting.saturating_add(waiters),
             last: watch.reached,
             ..case.clone()
         },
@@ -125,6 +126,7 @@ pub fn seen_again(
             samples: 1,
             polls: 1,
             most_waiting: waiters,
+            waiting: waiters,
             last: watch.reached,
             earlier: watch.ended.iter().rev().find(|ended| ended.resource == *resource).cloned(),
         },
@@ -161,6 +163,9 @@ pub fn how_often(case: &WaitRecurrence) -> Vec<Message> {
         polls = count(case.polls),
         waiting = count(case.most_waiting)
     )];
+    if case.samples > 1 {
+        said.push(message!("view.recurring.waits", waits = count(case.waiting)));
+    }
     if let Some(earlier) = &case.earlier {
         let time = MessageValue::Timestamp(earlier.last_seen_at.as_str().into());
         said.push(message!("view.recurring.earlier", time = time));

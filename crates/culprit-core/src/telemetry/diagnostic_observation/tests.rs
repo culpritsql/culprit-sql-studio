@@ -283,16 +283,16 @@ fn everybody_who_waits_for_one_page_is_one_incident_until_it_was_quiet_for_fifte
     };
     let seen = |episode: &DiagnosticEpisode| {
         let case = episode.seen_waits().unwrap();
-        (case.samples, case.polls, case.most_waiting)
+        (case.samples, case.polls, case.most_waiting, case.waiting)
     };
-    assert_eq!((request(&opened.first).as_str(), seen(opened)), ("52", (1, 1, 3)));
+    assert_eq!((request(&opened.first).as_str(), seen(opened)), ("52", (1, 1, 3, 3)));
 
     let quiet = observe(&frame(2, vec![], true), Some(&first.checkpoint));
     assert!(quiet.revisions.is_empty(), "one poll without the wait says nothing");
     let later = observe(&frame(3, vec![page_waiter("70", 5)], true), Some(&quiet.checkpoint));
     let [goes_on] = later.checkpoint.episodes.as_slice() else { panic!("the same incident goes on") };
     assert_eq!((&goes_on.id, goes_on.lifecycle), (&opened.id, DiagnosticLifecycle::Active));
-    assert_eq!((request(&goes_on.latest).as_str(), seen(goes_on)), ("70", (2, 3, 3)));
+    assert_eq!((request(&goes_on.latest).as_str(), seen(goes_on)), ("70", (2, 3, 3, 4)));
 
     let last_seen = goes_on.last_seen_at.clone();
 

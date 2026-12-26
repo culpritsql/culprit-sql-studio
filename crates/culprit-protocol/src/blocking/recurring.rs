@@ -126,6 +126,8 @@ pub struct WaitRecurrence {
     pub polls: u32,
     /// The largest number of requests that waited for it in one poll.
     pub most_waiting: u32,
+    /// The requests of all these polls together. One that was still waiting at the next poll counts again.
+    pub waiting: u32,
     /// Where the polls were when they last saw it.
     pub last: WatchMark,
     /// The case of the same resource that ended before this one began.
@@ -209,6 +211,7 @@ impl WaitRecurrence {
         self.resource.is_valid()
             && (1..=self.polls).contains(&self.samples)
             && self.most_waiting > 0
+            && self.waiting >= self.most_waiting.max(self.samples)
             && self.last.polls > 0
             && self.earlier.as_ref().is_none_or(EndedCase::is_valid)
     }
@@ -223,6 +226,7 @@ impl WaitRecurrence {
             && self.samples.saturating_add(1) == next.samples
             && self.polls < next.polls
             && self.most_waiting <= next.most_waiting
+            && self.waiting < next.waiting
     }
 }
 
@@ -240,6 +244,7 @@ mod tests {
             samples: 3,
             polls: 9,
             most_waiting: 4,
+            waiting: 7,
             last: WatchMark { polls: 20, covered_ms: Counter::new(60_000) },
             earlier: None,
         }
@@ -252,6 +257,8 @@ mod tests {
             WaitRecurrence { samples: 10, ..seen() },
             WaitRecurrence { samples: 0, ..seen() },
             WaitRecurrence { most_waiting: 0, ..seen() },
+            WaitRecurrence { waiting: 3, ..seen() },
+            WaitRecurrence { samples: 8, ..seen() },
             WaitRecurrence { last: WatchMark { polls: 0, covered_ms: Counter::new(0) }, ..seen() },
         ] {
             assert!(!wrong.is_valid(), "{wrong:?}");
@@ -260,7 +267,7 @@ mod tests {
 
     #[test]
     fn the_record_only_grows_and_only_when_the_wait_is_seen_again() {
-        let again = WaitRecurrence { samples: 4, polls: 12, most_waiting: 6, ..seen() };
+        let again = WaitRecurrence { samples: 4, polls: 12, most_waiting: 6, waiting: 13, ..seen() };
         assert!(seen().may_become(&again, true) && seen().may_become(&seen(), false));
         assert!(!seen().may_become(&again, false), "nobody saw the wait");
         let mut elsewhere = again.clone();
@@ -270,6 +277,7 @@ mod tests {
             WaitRecurrence { samples: 5, ..again.clone() },
             WaitRecurrence { polls: 9, ..again.clone() },
             WaitRecurrence { most_waiting: 3, ..again.clone() },
+            WaitRecurrence { waiting: 7, ..again.clone() },
             elsewhere,
         ] {
             assert!(!seen().may_become(&wrong, true), "{wrong:?}");

@@ -73,7 +73,10 @@ fn a_page_that_is_contended_for_three_hours_is_one_case_that_says_how_often_it_w
     let mut polls = Polls::default();
     polls.every_minute(0..180, |minute| if minute % 14 == 0 { Seen(1 + minute as u32 / 14) } else { Quiet });
     assert_eq!(polls.open(), (1, 13, 169), "the last sample was in minute 168");
-    assert_eq!(polls.open.unwrap().1.most_waiting, 13);
+    let (_, case) = polls.open.as_ref().unwrap();
+    assert_eq!((case.most_waiting, case.waiting), (13, (1..=13).sum()));
+    let said = how_often(case);
+    assert_eq!(said[1].render(), "In all of these samples together, 91 requests waited for it.");
     assert!(polls.ended.is_empty());
 }
 
@@ -87,6 +90,8 @@ fn a_case_ends_after_fifteen_quiet_minutes_and_a_later_one_names_it() {
     polls.every_minute(16..17, |_| Seen(2));
     let (id, later) = polls.open.as_ref().unwrap();
     assert_eq!((*id, later.samples, later.polls, later.most_waiting), (2, 1, 1, 2));
+    assert_eq!(later.waiting, 2, "it counts anew");
+    assert_eq!(how_often(later).len(), 2, "one sample says it already, and the other sentence names the earlier case");
     assert_eq!(later.earlier.as_ref().map(|earlier| earlier.id.as_str()), Some("1"));
 }
 
