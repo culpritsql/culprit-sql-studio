@@ -29,7 +29,12 @@ pub(super) async fn read_live(
     let reject = DesktopError::for_call(asked_for);
     let connections = ws.connections();
     let connection = target.select(&connections).map_err(reject)?;
-    ws.execution().live(&connection).await.map(culprit_workspace::PreparedLive::into_live).map_err(reject)
+    let execution = ws.execution();
+    let read = match asked_for {
+        Some(true) => execution.live_now(&connection).await,
+        _ => execution.live(&connection).await,
+    };
+    read.map(culprit_workspace::PreparedLive::into_live).map_err(reject)
 }
 #[tauri::command]
 pub(crate) async fn dashboard_live(

@@ -27,6 +27,8 @@ type Props = {
   actionsNote: string | null;
   onInterrupt: (request: SessionActionRequest) => Promise<SessionActionOutcome>;
   onLocate: (session: string) => void;
+  /** Asks the server at once, also while the view waits to list the locks again. Null while the view is paused. */
+  onRefresh: (() => void) | null;
 };
 
 function headLabel({ head_kind, tree }: BlockingChain): string {
@@ -45,9 +47,14 @@ function headLabel({ head_kind, tree }: BlockingChain): string {
 }
 
 /** Every chain, biggest first: a calm card with the head blocker, the story, and the tree of who waits behind whom. */
-export function BlockingChains({ blocking, connection, route, actions, actionsNote, onInterrupt, onLocate }: Props) {
+export function BlockingChains({ blocking, connection, route, actions, actionsNote, onInterrupt, onLocate, onRefresh }: Props) {
   return (
     <div className="block-chains" role="group" aria-label={t("ui.blocking_chains.label", { count: blocking.waiting })}>
+      {blocking.note && (
+        <p className="block-note muted">
+          {blocking.note} {onRefresh && <button type="button" className="btn small" onClick={onRefresh}>{t("ui.common.refresh")}</button>}
+        </p>
+      )}
       {blocking.chains.map((chain, i) => (
         <ChainCard key={chain.tree.key} chain={chain} connection={connection} route={route} actions={actions} actionsNote={actionsNote} onInterrupt={onInterrupt} onLocate={onLocate} defaultOpen={i < 2} />
       ))}
@@ -55,7 +62,7 @@ export function BlockingChains({ blocking, connection, route, actions, actionsNo
   );
 }
 
-function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt, onLocate, defaultOpen }: Omit<Props, "blocking"> & { chain: BlockingChain; defaultOpen: boolean }) {
+function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt, onLocate, defaultOpen }: Omit<Props, "blocking" | "onRefresh"> & { chain: BlockingChain; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const [adviceOpen, setAdviceOpen] = useState(false);
   const [clamped, setClamped] = useState(false);

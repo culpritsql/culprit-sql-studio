@@ -558,7 +558,10 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
     for session in sessions {
         live_session(session, policy);
     }
-    for chain in blocking.iter_mut().flat_map(|blocking| &mut blocking.chains) {
+    let Some(culprit_core::Blocking { chains, waiting, note }) = blocking else { return };
+    public(waiting);
+    *note = note.as_ref().map(|note| policy.report_text(note));
+    for chain in chains {
         let culprit_core::BlockingChain {
             head,
             head_kind,

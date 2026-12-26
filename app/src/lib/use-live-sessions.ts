@@ -17,7 +17,7 @@ type LiveFrame = {
   failure: LiveFailure | null;
 };
 
-/** A manual resume or explicit return to Sessions authorizes details on just the first read. */
+/** A manual resume, an explicit return to Sessions or a refresh by hand authorizes details on just the first read. */
 export function liveFailure(reason: unknown, requested: boolean): LiveFailure {
   return requested ? operationError(reason) : { error: errorMessage(reason) };
 }
@@ -39,6 +39,11 @@ export function useLiveSessions(connection: string, active: boolean) {
   };
   const returningToSessions = () => {
     requested.current = !paused && !hidden;
+  };
+
+  const refreshByHand = () => {
+    requested.current = !stopped;
+    refresh();
   };
 
   useEffect(() => {
@@ -67,5 +72,5 @@ export function useLiveSessions(connection: string, active: boolean) {
   }, [connection, stopped, revision]);
 
   const age = frame.state ? Math.max(0, Math.round((now - Date.parse(frame.state.taken_at)) / 1000)) : null;
-  return { ...frame, age, paused, hidden, togglePolling, returningToSessions, refresh };
+  return { ...frame, age, paused, hidden, togglePolling, returningToSessions, refresh, refreshByHand };
 }

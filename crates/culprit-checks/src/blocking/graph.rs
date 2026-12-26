@@ -93,7 +93,7 @@ impl<'a, Native: Clone> Graph<'a, Native> {
                 .then_with(|| b.waiters.cmp(&a.waiters))
                 .then_with(|| a.tree.key.cmp(&b.tree.key))
         });
-        Some(Blocking { chains, waiting: has_parent.len() as u32 })
+        Some(Blocking { chains, waiting: has_parent.len() as u32, note: None })
     }
 
     fn node<C: BlockingClassifier + ?Sized>(

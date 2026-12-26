@@ -395,6 +395,11 @@ mod telemetry_model {
             self.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
         }
 
+        /// Everything that a reader has to know about this answer. What concerns the chains comes first.
+        pub fn all_notes(&self) -> impl Iterator<Item = &culprit_model::i18n::ReportText> {
+            self.blocking.iter().filter_map(|blocking| blocking.note.as_ref()).chain(&self.notes)
+        }
+
         /// Whether someone who waits may be missing: the read has limitations that concern blocking, or a session waits
         /// and the read names no other session that it waits for.
         pub fn blocking_incomplete(&self) -> bool {

@@ -5,7 +5,7 @@ import type { LiveState } from "../gen/LiveState";
 import { blockingEvidence } from "../test/blocking";
 import { t } from "./i18n";
 
-function markup(live: LiveState): string {
+function markup(live: LiveState, onRefresh: (() => void) | null = null): string {
   return renderToStaticMarkup(<BlockingChains
     blocking={live.blocking!}
     connection="pg-demo"
@@ -14,6 +14,7 @@ function markup(live: LiveState): string {
     actionsNote={live.session_actions_note}
     onInterrupt={async () => "signal-sent"}
     onLocate={() => {}}
+    onRefresh={onRefresh}
   />).replaceAll("&#x27;", "'");
 }
 
@@ -29,6 +30,17 @@ test("qualified blocker details and actions come from the projected context rath
   expect(html).not.toContain("replacement-program");
   expect(html).toContain(t("ui.blocking_chains.cancel.button"));
   expect(html).toContain(t("ui.blocking_chains.terminate.button"));
+});
+
+test("locks from an earlier list say so above the chains, with a way to ask at once unless the view is paused", () => {
+  const live = blockingEvidence();
+  expect(markup(live, () => {})).not.toContain("block-note");
+  live.blocking!.note = "Culprit reads the next one in 12 s.";
+  const html = markup(live, () => {});
+  expect(html.indexOf("Culprit reads the next one in 12 s.")).toBeLessThan(html.indexOf("original_request_30"));
+  expect(html).toContain(`>${t("ui.common.refresh")}</button>`);
+  expect(markup(live)).toContain("Culprit reads the next one in 12 s.");
+  expect(markup(live)).not.toContain(`>${t("ui.common.refresh")}</button>`);
 });
 
 test("an unqualified head retains native topology without SQL, client details, inferred state or actions", () => {

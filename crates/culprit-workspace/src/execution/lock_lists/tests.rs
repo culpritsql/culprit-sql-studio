@@ -29,16 +29,20 @@ impl Live {
     /// The sessions whose locks Live names without another list, or None if it has to ask for one.
     fn shown(&self, at: Duration, sessions: &[Session]) -> Option<Vec<String>> {
         let profile = builtin_roster().require(&engine_ids::MSSQL).unwrap();
-        let last = self.lists.last(ROUTE, profile.spec(), sessions, self.start + at)?;
+        let last = self.lists.last(Look::Refresh, ROUTE, profile.spec(), sessions, self.start + at)?;
         Some(last.locks.unwrap().into_iter().map(|lock| lock.session).collect())
     }
 
     /// A list that cost so much processor time.
     fn listed(&self, at: Duration, sessions: &[Session], cpu_ms: Option<u64>) {
+        self.listed_for(Look::Refresh, at, sessions, cpu_ms);
+    }
+
+    fn listed_for(&self, look: Look, at: Duration, sessions: &[Session], cpu_ms: Option<u64>) {
         let waits = sessions.iter().map(|session| LockWait { session: session.id.clone(), ..Default::default() });
         let listed = ListedLocks { waits: waits.collect(), cost: ReadCost { cpu_ms, ..Default::default() } };
         let read = (self.start + at, self.start + at + Duration::from_millis(500));
-        assert!(self.lists.keep(ROUTE, "2026-12-26T14:00:00Z", Ok(listed), read).is_ok());
+        assert!(self.lists.keep(look, ROUTE, "2026-12-26T14:00:00Z", Ok(listed), read).is_ok());
     }
 }
 
@@ -101,16 +105,33 @@ fn a_new_wait_for_a_definition_brings_one_more_list_and_then_the_source_rests_ag
     }
 }
 
+/// Whoever asks gets a new list. The view goes on with that one, and it still has the early one for a new wait.
+#[test]
+fn a_look_that_somebody_asks_for_never_shows_an_earlier_list() {
+    let live = Live::new();
+    let waiting = |seconds| sessions(&[("61", "LCK_M_X", seconds)]);
+    live.listed(S(0), &waiting(5), Some(400));
+    let profile = builtin_roster().require(&engine_ids::MSSQL).unwrap();
+    let asked = live.lists.last(Look::Asked, ROUTE, profile.spec(), &waiting(8), live.start + S(3));
+    assert!(asked.is_none());
+    live.listed_for(Look::Asked, S(3), &waiting(8), Some(400));
+    assert_eq!(live.shown(S(22), &waiting(27)), Some(vec!["61".into()]), "it rests from the newer one");
+    assert_eq!(live.shown(S(5), &sessions(&[("62", "LCK_M_SCH_M", 1)])), None);
+}
+
 #[test]
 fn a_list_that_failed_keeps_its_reason_while_the_source_rests() {
     let live = Live::new();
     let late = Error::new(ErrorCode::Timeout, "late");
     let read = (live.start, live.start + S(4));
-    assert!(live.lists.keep(ROUTE, "2026-12-26T14:00:00Z", Err(late.clone()), read).is_err());
+    assert!(live.lists.keep(Look::Refresh, ROUTE, "2026-12-26T14:00:00Z", Err(late.clone()), read).is_err());
     let profile = builtin_roster().require(&engine_ids::MSSQL).unwrap();
     let waiting = sessions(&[("61", "LCK_M_X", 9)]);
-    let last = |at| live.lists.last(ROUTE, profile.spec(), &waiting, live.start + at);
+    let last = |at| live.lists.last(Look::Refresh, ROUTE, profile.spec(), &waiting, live.start + at);
     assert_eq!(last(S(7)).unwrap().locks.unwrap_err().message, late.message);
     assert!(last(S(8)).is_none(), "as long as it took");
-    assert!(live.lists.last("b", profile.spec(), &waiting, live.start + S(7)).is_none(), "another source");
+    assert!(
+        live.lists.last(Look::Refresh, "b", profile.spec(), &waiting, live.start + S(7)).is_none(),
+        "another source"
+    );
 }

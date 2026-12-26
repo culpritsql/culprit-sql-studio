@@ -207,6 +207,10 @@ pub struct Blocking<Native> {
     pub chains: Vec<BlockingChain<Native>>,
     /// Distinct session identities waiting on another session, across all chains.
     pub waiting: u32,
+    /// What a reader has to know before the chains, such as that their locks are from an earlier list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<ReportText>,
 }
 
 #[cfg(test)]

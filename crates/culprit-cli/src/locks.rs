@@ -51,7 +51,7 @@ pub fn parse_since(text: &str) -> Result<f64> {
 }
 
 pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    let prepared = ws.execution().live(&ws.connections().select(connection)?).await?;
+    let prepared = ws.execution().live_now(&ws.connections().select(connection)?).await?;
     let live = prepared.view();
     if out.format() == Format::Json {
         out.value(&records::blocking(live));

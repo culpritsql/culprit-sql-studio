@@ -164,6 +164,10 @@
   overflow-y: auto;
 }
 
+.block-note {
+  margin: 0;
+}
+
 .block-card {
   position: relative;
   padding: 12px 14px 10px 18px;

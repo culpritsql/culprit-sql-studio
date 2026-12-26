@@ -60,7 +60,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
   const canDeadlocks = canOpenDeadlocks(owner);
   const activeTab = useStore((state) => canDeadlocks ? state.liveTab : "sessions");
   const recentDeadlocks = useStore((s) => databaseDeadlockGraphCount(currentReport(s)?.snapshot.deadlocks));
-  const { state, failure, census, history, age, paused, hidden, togglePolling, returningToSessions, refresh } =
+  const { state, failure, census, history, age, paused, hidden, togglePolling, returningToSessions, refresh, refreshByHand } =
     useLiveSessions(connection, activeTab === "sessions");
   const error = failure?.error;
   const detail = useSessionDetail(census, activeTab === "sessions");
@@ -164,6 +164,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           actionsNote={state.session_actions_note}
           onInterrupt={interrupt}
           onLocate={locate}
+          onRefresh={paused || hidden ? null : refreshByHand}
         />
       ) : (
         <LiveCalm state={state} active={census.active} stopped={paused || hidden} />

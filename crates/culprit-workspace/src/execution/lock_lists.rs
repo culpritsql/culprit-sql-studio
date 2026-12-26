@@ -34,6 +34,15 @@ struct Listed {
     locks: Result<Vec<LockWait>>,
 }
 
+/// Why Live looks at a server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// Somebody asked for it, so it never shows an earlier list.
+    Asked,
+    /// The view goes on by itself.
+    Refresh,
+}
+
 /// What Live shows while the source rests.
 pub(super) struct LastList {
     pub locks: Result<Vec<LockWait>>,
@@ -61,7 +70,17 @@ impl Listed {
 
 impl LockLists {
     /// The last list, if the source still rests from it. One new wait for a definition is reason enough to list them once more.
-    pub(super) fn last(&self, route: &str, profile: &Profile, sessions: &[Session], now: Instant) -> Option<LastList> {
+    pub(super) fn last(
+        &self,
+        look: Look,
+        route: &str,
+        profile: &Profile,
+        sessions: &[Session],
+        now: Instant,
+    ) -> Option<LastList> {
+        if look == Look::Asked {
+            return None;
+        }
         let mut lists = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
         lists.retain(|_, listed| now < listed.rests_until);
         let listed = lists.get(route)?;
@@ -84,6 +103,7 @@ impl LockLists {
     /// Keeps what a list said that was asked for at `began` and is there `now`.
     pub(super) fn keep(
         &self,
+        look: Look,
         route: &str,
         taken_at: &str,
         listed: Result<ListedLocks>,
@@ -93,7 +113,7 @@ impl LockLists {
         let (rest, _) = rest_after(now.saturating_duration_since(began), cost);
         let locks = listed.map(|listed| listed.waits);
         let mut lists = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
-        let early = lists.get(route).is_some_and(|before| began < before.rests_until);
+        let early = look == Look::Refresh && lists.get(route).is_some_and(|before| began < before.rests_until);
         let kept = Listed {
             began,
             rests_until: now + rest.min(LONGEST_REST),

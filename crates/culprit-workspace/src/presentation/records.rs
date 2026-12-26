@@ -86,7 +86,7 @@ pub fn live(live: &LiveState, limit: usize) -> Result<Value> {
         "taken_at": live.taken_at,
         "waiting": live.waiting(),
         "incomplete": live.blocking_incomplete(),
-        "notes": live.notes,
+        "notes": live.all_notes().collect::<Vec<_>>(),
         "sessions_total": live.sessions.len(),
         "sessions": rows(sessions.into_iter().take(limit).map(value).collect(), SESSION)?,
         "waits": rows(live.waits.iter().map(value).collect(), &["category", "wait_type", "wait_ms"])?,
@@ -102,7 +102,7 @@ pub fn blocking(live: &LiveState) -> Value {
         "waiting": live.waiting(),
         "chains": live.blocking.as_ref().map(|blocking| &blocking.chains[..]).unwrap_or_default(),
         "incomplete": live.blocking_incomplete(),
-        "notes": live.notes,
+        "notes": live.all_notes().collect::<Vec<_>>(),
     })
 }
 

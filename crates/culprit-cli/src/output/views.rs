@@ -479,7 +479,7 @@ impl Out {
                 t!("cli.live.blocked", n = waiting, count = waiting.to_string())
             ));
         }
-        for note in &live.notes {
+        for note in live.all_notes() {
             self.line(t!("cli.live.limitation", note = note));
         }
         if let Some(census) = &live.session_census {

@@ -286,11 +286,16 @@ async fn an_expensive_list_of_locks_stays_in_view_with_its_time_and_a_cheap_one_
         let second = f.ws.execution().live(&connection).await.unwrap().into_live();
         assert_eq!(f.lists.load(Ordering::SeqCst), lists, "{tag}");
         assert!(first.notes.is_empty() && first.blocking.is_some());
-        assert_eq!(second.blocking, first.blocking, "the same waits, with the same lock");
+        let (now, before) = (second.blocking.as_ref().unwrap(), first.blocking.as_ref().unwrap());
+        assert_eq!(now.chains, before.chains, "the same waits, with the same lock");
         assert_eq!(second.finished.blocking_incomplete, first.finished.blocking_incomplete, "nobody is missing");
-        let since = second.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>();
-        assert_eq!(since.len(), 2 - lists, "{since:?}");
-        assert!(since.iter().all(|note| note.contains("the list of locks is expensive for this server")), "{since:?}");
+        assert_eq!(second.all_notes().count(), 2 - lists);
+        assert!(second.all_notes().all(|note| {
+            note.as_str().contains("the list of locks is expensive for this server. Culprit reads the next one in ")
+        }));
+        let asked = f.ws.execution().live_now(&connection).await.unwrap().into_live();
+        assert_eq!(f.lists.load(Ordering::SeqCst), lists + 1, "somebody asked for it");
+        assert_eq!(asked.all_notes().count(), 0);
     }
 }
 
