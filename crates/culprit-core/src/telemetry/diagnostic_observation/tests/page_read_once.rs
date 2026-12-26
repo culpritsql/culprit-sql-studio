@@ -80,11 +80,7 @@ fn a_page_whose_wait_is_over_is_shown_and_asked_about_again() {
         let next = observe(&frame(3, vec![page_waiter("70", 5)], true), Some(&checkpoint));
         assert_eq!(next.checkpoint.episodes[0].analysis, DiagnosticAnalysisStatus::Pending);
         let page_wait = RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait));
-        assert_eq!(
-            next.checkpoint.episodes[0].native_primary_questions(),
-            [Some(page_wait), None],
-            "nobody knows a page"
-        );
+        assert_eq!(next.checkpoint.episodes[0].primary_questions(), [page_wait], "nobody knows a page");
         let [(_, focus)] = next.focuses.as_slice() else { panic!("the next request that waits is asked about") };
         assert_eq!(focus.page_wait().unwrap().participant.original.key.session.id, "70");
         assert!(focus.cannot_wait(&next.checkpoint.episodes[0]), "this wait can end at any moment too");

@@ -3,7 +3,7 @@ use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderFixture;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_core::telemetry::EngineDiagnosis;
-use culprit_core::telemetry::EngineFocus;
+use culprit_core::telemetry::{EngineFocus, plan_from_later_row};
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
@@ -58,7 +58,7 @@ impl Scenario {
         let page_capture = harness.capture(Frame { source: page_source, records: page_rows }).await;
         let page =
             harness.outbox.diagnostic_input(&page_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
-        let DiagnosticFocusPlan::Ready(question) = plan_page_task_holder_focus(
+        let DiagnosticFocusPlan::Ready(question) = plan_from_later_row(
             &page.source,
             &page.rows[0].row.record,
             &page.rows[0].reference,

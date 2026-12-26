@@ -2,7 +2,7 @@
 use crate::{
     dataset::{FocusedSelection, MssqlDataset},
     diagnostic_report::MssqlDiagnosticReport,
-    diagnostic_signal::MssqlDiagnosticSignal,
+    diagnostic_signal::{BEFORE_CURRENT_WORK, MssqlDiagnosticSignal},
     facts::MssqlFact,
     focused_recipe::{self, MssqlFocusedRecipeKind, diagnostic::MssqlDiagnosticFocus},
     request_work::{
@@ -10,17 +10,19 @@ use crate::{
             capture::{can_be_asked, waiting_tasks},
             focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
         },
-        participant::MssqlRequestFocus,
+        participant::{MssqlRequestFocus, waits_for_its_workers},
     },
 };
-use culprit_model::{Result, StateSourceCoverage, i18n::Message, locate_error};
+use culprit_model::{ActivityScopeBasis, Result, StateSourceCoverage, i18n::Message, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
     activity::{
-        ActivityLock, ActivityRequestFocus, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession,
-        SnapshotSelectionFocus,
+        ActivityFocusSource, ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, ActivityWaitFocus, AskedChain,
+        RequestPoint, RequestSession, RequestWork, SnapshotSelectionFocus,
     },
     collection_selection::{CollectionSelection, SnapshotInput},
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
+    diagnostic_revision::FocusPlan,
     own_focus::{AskingIncident, FocusedQuestion, QuestionRead},
 };
 
@@ -123,6 +125,44 @@ where
 
     fn finding(&self, found: Option<u32>) -> Option<Message> {
         self.counted().map(|(_, left_out)| focused_recipe::waiting_tasks(found, left_out))
+    }
+
+    fn next(incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>) -> Vec<MssqlFocusedRecipeKind> {
+        if incident.is_slow_request() {
+            return vec![BEFORE_CURRENT_WORK];
+        }
+        incident.own_signal().map(|signal| signal.primary_questions(incident.own_answer())).unwrap_or_default()
+    }
+
+    fn about_request<Source: ActivityFocusSource>(
+        incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>,
+        request: std::result::Result<ActivityRequestFocus<Self::Request>, MissingIdentity>,
+        seen: &Self::Request,
+        poll: Option<&ActivityFrameEvidence<'_, Self::Request, Source>>,
+    ) -> Result<FocusPlan<Self>> {
+        if incident.is_slow_request() {
+            return poll.map_or(Ok(FocusPlan::NotRequired), |poll| about_tasks(request, seen, poll));
+        }
+        let Some(signal) = incident.own_signal() else { return Ok(FocusPlan::NotRequired) };
+        if matches!(signal, MssqlDiagnosticSignal::PageWait { .. }) {
+            let plan = signal.plan_page_wait(incident.scope().native_epoch.is_some(), request, seen);
+            return Ok(plan.bind(|focus| Self::PageWait { focus, waiters: None }));
+        }
+        let Some(about) = signal.question_about_request() else { return Ok(FocusPlan::NotRequired) };
+        let focus = match request {
+            Ok(focus) => focus,
+            Err(part) => return Ok(part.into()),
+        };
+        if let Some(part) = focus.partition.missing_part() {
+            return Ok(part.into());
+        }
+        if seen.scope != ActivityScopeBasis::RequestDatabase {
+            return Ok(MissingIdentity::Database.into());
+        }
+        if seen.work() == RequestWork::Unnamed {
+            return Ok(MissingIdentity::Statement.into());
+        }
+        Ok(FocusPlan::Ready(Box::new(about(Box::new(focus)))))
     }
 
     fn is_asked_by(&self, incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>) -> bool {
@@ -250,6 +290,41 @@ where
         });
         waiting_tasks(&request.original.key, sources, pages)
     }
+}
+
+/// The tasks of everybody in the poll. Only a request that waits for its workers there has tasks worth asking about.
+fn about_tasks<N: RequestSession, L: ActivityLock, Source: ActivityFocusSource>(
+    request: std::result::Result<ActivityRequestFocus<RequestPoint<N, L>>, MissingIdentity>,
+    seen: &RequestPoint<N, L>,
+    poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+) -> Result<FocusPlan<MssqlDiagnosticFocus<RequestPoint<N, L>>>>
+where
+    RequestPoint<N, L>: Clone,
+{
+    if !poll.read_complete() {
+        return Ok(FocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    }
+    if !waits_for_its_workers(seen) {
+        return Ok(FocusPlan::NotRequired);
+    }
+    let focus = match request {
+        Ok(focus) => focus,
+        Err(part) => return Ok(part.into()),
+    };
+    let context = poll.context();
+    if !focus.is_page_wait_tasks_focus(context) {
+        let of_request = match focus.statement_identity {
+            None => MissingIdentity::Statement,
+            Some(_) => MissingIdentity::Database,
+        };
+        return Ok(context.missing_part().unwrap_or(of_request).into());
+    }
+    let original_requests = MssqlDiagnosticFocus::page_wait_task_requests(poll)?.asked_about(&focus.original.key);
+    Ok(FocusPlan::Ready(Box::new(MssqlDiagnosticFocus::PageWaitTasks {
+        focus: Box::new(focus),
+        original_context: Box::new(context.clone()),
+        original_requests,
+    })))
 }
 
 /// Anybody who waits for the page can be asked about it.

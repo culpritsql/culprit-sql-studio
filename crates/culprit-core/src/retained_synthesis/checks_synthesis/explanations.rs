@@ -493,9 +493,9 @@ struct SeenInPoll {
     hit_most_often: Option<Message>,
 }
 
-/// An incident about one task starts at its page. The request belongs to the poll that the page was read for.
+/// An incident that no poll shows starts at the row of a later read. The request belongs to the poll that this read was for.
 fn opened_in(episode: &DiagnosticEpisode) -> &DiagnosticEvidenceRef {
-    episode.signal.task_point().map_or(&episode.first, |point| point.parent)
+    episode.signal.seen_by_read().map_or(&episode.first, |seen| seen.request)
 }
 
 /// The trouble may still be there, so the answer keeps what to do about it. But nobody has looked since.

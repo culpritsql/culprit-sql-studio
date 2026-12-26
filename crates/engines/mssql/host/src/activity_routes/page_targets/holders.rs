@@ -118,7 +118,7 @@ impl RetainedScenario {
 
     fn plan(&self, receipts: bool) -> DiagnosticFocusPlan {
         let (record, reference) = super::retained_page(&self.page_source, &self.page);
-        plan_page_task_holder_focus(&self.page_source, &record, &reference, &self.frame(receipts)).unwrap()
+        plan_from_later_row(&self.page_source, &record, &reference, &self.frame(receipts)).unwrap()
     }
 }
 

@@ -3,10 +3,12 @@
 export_bindings!(DiagnosticSignal, EngineSignal, EngineDiagnosis, DiagnosticEpisode,);
 
 use super::{
-    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error, ExportedRecord, FocusedSnapshotHeader, Result,
-    Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
+    ActivityCaptureHeader, ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize,
+    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error, ExportedRecord,
+    FocusedSnapshotHeader, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
+    TelemetryRecord,
 };
+use crate::facts::EngineFact;
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
     own_signals::OwnSignal,
@@ -198,7 +200,7 @@ culprit_knowledge_roster::engine_signals! {
     /// A signal that only its own engine has. Its fields already say which one it is.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
     #[serde(untagged)]
-    pub enum EngineSignal
+    pub enum EngineSignal about ActivityObservation, shown by EngineFact, read from CollectionDescription
 }
 
 impl Trouble for DiagnosticSignal {
@@ -357,8 +359,8 @@ impl DiagnosticSignal {
         self.request_condition() == Some(ActivityCondition::LongRunning)
     }
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
-        if let Some(task) = self.task_point() {
-            return task.page == reference;
+        if let Some(seen) = self.seen_by_read() {
+            return seen.row == reference;
         }
         match self {
             Self::OriginalObservation { condition, native_key } => {

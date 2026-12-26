@@ -8,6 +8,7 @@ use super::{
 use crate::telemetry::EngineFocus;
 use crate::telemetry::{ActivityFrameEvidence, DiagnosticFocusPlan, MssqlDiagnosticFocus};
 use culprit_protocol::activity::{AnswerPart, AskedChain, ChainAnswer, ChainAnswers, MissingPart, MissingReason};
+use culprit_protocol::collector_diagnostics::WholePoll;
 
 type Poll = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -29,7 +30,7 @@ fn question(checkpoint: &DiagnosticCheckpoint, poll: &Poll) -> (ActivityWaitFocu
     let [episode] = checkpoint.episodes.as_slice() else { panic!("one page, one incident") };
     let rows = poll.2.iter().map(|(reference, row)| (reference, row));
     let frame = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
-    let DiagnosticFocusPlan::Ready(question) = episode.plan_original_population_focus(&frame).unwrap() else {
+    let DiagnosticFocusPlan::Ready(question) = episode.plan_from_poll(WholePoll::Latest, &frame).unwrap() else {
         panic!("the incident still asks about its page")
     };
     assert!(question.is_valid());

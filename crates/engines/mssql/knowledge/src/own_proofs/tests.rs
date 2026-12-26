@@ -42,15 +42,14 @@ impl Poll {
         self.receipts[0].capture_ref()
     }
 
+    /// Whether every capture fits that the engine asks for. That they also belong together is the host's to say.
     fn proves(&self, built: &impl Provable<ActivitySource, MssqlActivityPoint, Fact>, read: Option<&PageRead>) -> bool {
         let poll = frame(&self.source, &self.rows, &self.receipts, self.complete);
-        let row = read.map(|read| LaterRow {
-            source: &read.source,
-            scope: &read.scope,
-            reference: &read.reference,
-            fact: &read.fact,
-        });
-        built.is_proven_by(&poll, row.as_ref()).unwrap()
+        let from_read = built.built_from().is_some_and(|from| from.row.is_some());
+        assert!(from_read || read.is_none_or(|read| !built.is_shown_by_row(&read.row())), "it goes back to no read");
+        from_read == read.is_some()
+            && read.is_none_or(|read| built.is_shown_by_row(&read.row()))
+            && built.is_shown_by_poll(&poll).unwrap()
     }
 
     /// What a question about every request of the poll names, with the request of session 42 as the one that asks.
@@ -73,6 +72,10 @@ struct PageRead {
 }
 
 impl PageRead {
+    fn row(&self) -> LaterRow<'_, ActivitySource, Fact> {
+        LaterRow { source: &self.source, scope: &self.scope, reference: &self.reference, fact: &self.fact }
+    }
+
     fn page(&mut self) -> &mut NativePageWait {
         let Fact::PageWait(page) = &mut self.fact else { unreachable!() };
         page
@@ -248,6 +251,9 @@ fn the_tasks_of_a_poll_are_asked_about_with_exactly_the_requests_that_it_saw() {
     };
     assert!(shown(&poll, &context, &named));
     assert!(poll.proves(&answered, None));
+    let page = holders(&poll).1;
+    assert!(!question(&context, &named).is_shown_by_row(&page.row()), "it goes back to a poll and to no page");
+    assert!(!answered.is_shown_by_row(&page.row()));
     for from in
         [question(&context, &named).built_from(), selected(&context, &named).built_from(), answered.built_from()]
     {

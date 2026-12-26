@@ -1,7 +1,7 @@
 //! A focused native lookup names one authenticated original participant, never a new broad population.
 
 use super::{ActivityObservation, CollectionDescription, Deserialize, Result, Serialize, TS};
-use culprit_model::{ActivityScopeBasis, ObservationBounds, error_detail::CollectionStop};
+use culprit_model::{ObservationBounds, error_detail::CollectionStop};
 use culprit_protocol::activity::{ActivityFocusSource, OriginalActivity};
 use culprit_protocol::{
     ActivitySnapshotDescription, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, TelemetryStream,
@@ -19,8 +19,7 @@ mod recorded;
 pub use recorded::{RecordedExecutionFocus, RecordedExecutionLookup};
 mod question;
 pub use mssql::MssqlDiagnosticFocus;
-pub(crate) use plan::page_task_signal;
-pub use plan::{DiagnosticFocusPlan, PageWaitFocusPlan, plan_page_task_holder_focus, plan_page_wait_writer_focus};
+pub use plan::{DiagnosticFocusPlan, QuestionStart, plan_from_later_row};
 pub use question::{DiagnosticFocus, EngineFocus};
 
 pub type ActivityCompilationAdmissionFocusResult =

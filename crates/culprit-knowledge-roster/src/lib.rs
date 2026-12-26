@@ -1655,7 +1655,7 @@ macro_rules! engine_kept {
 /// Declare the closed union of the signals that only their own engine has, and what they answer.
 #[macro_export]
 macro_rules! engine_signals {
-    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, shown by $Fact:ident, read from $Source:ident) => {
         $(#[$meta])*
         $vis enum $union {
             Mssql($crate::mssql::diagnostic_signal::MssqlDiagnosticSignal),
@@ -1674,6 +1674,12 @@ macro_rules! engine_signals {
             }
             fn general_question(&self) -> ::culprit_check_kit::own_signals::GeneralQuestion {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::general_question(own), }
+            }
+            fn seen_by_read(&self) -> ::std::option::Option<::culprit_protocol::own_focus::SeenByRead<'_>> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::seen_by_read(own), }
+            }
+            fn fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), }
             }
         }
 
@@ -1732,6 +1738,29 @@ macro_rules! engine_signals {
             fn from(any: &'a $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $union::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::BuildsOn for $union {
+            fn built_from(&self) -> Option<::culprit_protocol::own_focus::BuiltFrom<'_>> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), Self::Postgres(_) => None, }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::Provable<$Source, $Request, $Fact> for $union {
+            fn is_shown_by_poll(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<bool> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), Self::Postgres(_) => Ok(false), }
+            }
+
+            fn is_shown_by_row(&self, row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), Self::Postgres(_) => false, }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::FromLaterRow<$Source, $Request, $Fact> for $union {
+            fn from_later_row(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<::culprit_protocol::diagnostic_revision::FocusPlan<Self>> {
+                if let Some(plan) = ::culprit_protocol::own_focus::from_own_row::<_, _, _, _, $crate::mssql::diagnostic_signal::MssqlDiagnosticSignal>(row, poll)? { return Ok(plan.bind(|own| Self::Mssql(*own))); }
+                Ok(::culprit_protocol::diagnostic_revision::FocusPlan::NotRequired)
             }
         }
     };
@@ -2021,6 +2050,16 @@ macro_rules! engine_focuses {
                 match self { Self::Mssql(own) => ::culprit_protocol::own_focus::FocusedQuestion::is_asked_by(own, incident), }
             }
 
+            pub(crate) fn next(engine: &::culprit_model::EngineId, incident: &$Incident) -> Vec<$Recipe> {
+                if *engine == $crate::mssql::ID { return <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::next(incident).into_iter().map($Recipe::Mssql).collect(); }
+                Vec::new()
+            }
+
+            pub(crate) fn about_request(engine: &::culprit_model::EngineId, incident: &$Incident, request: ::std::result::Result<::culprit_protocol::activity::ActivityRequestFocus<$Request>, ::culprit_protocol::collector_fleet::MissingIdentity>, seen: &$Request, poll: Option<&::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>>) -> ::culprit_model::Result<::culprit_protocol::diagnostic_revision::FocusPlan<Self>> {
+                if *engine == $crate::mssql::ID { return Ok(<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::FocusedQuestion>::about_request(incident, request, seen, poll)?.bind(|own| Self::Mssql(*own))); }
+                Ok(::culprit_protocol::diagnostic_revision::FocusPlan::NotRequired)
+            }
+
             pub(crate) fn selection(&self, partition: Option<&::culprit_protocol::SourcePartition>) -> Option<$Selection> {
                 match self { Self::Mssql(own) => ::culprit_protocol::own_focus::QuestionRead::selection(own, partition, $Fact::Mssql), }
             }
@@ -2092,8 +2131,12 @@ macro_rules! engine_focuses {
         }
 
         impl ::culprit_protocol::own_focus::Provable<$Source, $Request, $Fact> for $union {
-            fn is_proven_by(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>, row: Option<&::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>>) -> ::culprit_model::Result<bool> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_proven_by_own(own, poll, row), }
+            fn is_shown_by_poll(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<bool> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), }
+            }
+
+            fn is_shown_by_row(&self, row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), }
             }
         }
 
@@ -2104,8 +2147,19 @@ macro_rules! engine_focuses {
         }
 
         impl ::culprit_protocol::own_focus::Provable<$Source, $Request, $Fact> for $Fact {
-            fn is_proven_by(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>, row: Option<&::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>>) -> ::culprit_model::Result<bool> {
-                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_proven_by_own(own, poll, row), Self::Postgres(_) | Self::Yugabyte(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Clickhouse(_) => Ok(false), }
+            fn is_shown_by_poll(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<bool> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll), Self::Postgres(_) | Self::Yugabyte(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Clickhouse(_) => Ok(false), }
+            }
+
+            fn is_shown_by_row(&self, row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_shown_by_own_row::<_, $Request, _, _>(own, row), Self::Postgres(_) | Self::Yugabyte(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Clickhouse(_) => false, }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::FromLaterRow<$Source, $Request, $Fact> for $union {
+            fn from_later_row(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>) -> ::culprit_model::Result<::culprit_protocol::diagnostic_revision::FocusPlan<Self>> {
+                if let Some(plan) = ::culprit_protocol::own_focus::from_own_row::<_, _, _, _, $crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>>(row, poll)? { return Ok(plan.bind(|own| Self::Mssql(*own))); }
+                Ok(::culprit_protocol::diagnostic_revision::FocusPlan::NotRequired)
             }
         }
     };

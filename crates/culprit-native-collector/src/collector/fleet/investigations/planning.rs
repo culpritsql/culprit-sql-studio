@@ -35,10 +35,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
-mod page_tasks;
 mod source_reads;
-mod task_holders;
-mod writers;
+mod starts;
 
 const MAX_CHECKPOINTS_PER_PASS: usize = 8;
 const MAX_EPISODES_PER_PASS: usize = 128;
@@ -101,7 +99,7 @@ struct EvidencePlanner<'a> {
     journal: &'a FleetJournal,
     recovery: Option<&'a dyn RecoveryStore<NativeRange>>,
     round: &'a Round,
-    population_frames: BTreeMap<OriginalDigest, DiagnosticInput>,
+    polls: BTreeMap<OriginalDigest, Box<DiagnosticInput>>,
     execution_owners: BTreeMap<String, SourceReadExecutionScope>,
 }
 
@@ -268,10 +266,10 @@ pub(super) async fn after_read(
 ) -> Result<Vec<PreparedInvestigation>> {
     let binding = round.targets.first().and_then(|target| round.bindings.get(&target.id));
     let live = |episode: &&DiagnosticEpisode| {
-        // A task that waits for a page was seen once, and nothing tells whether it still waits. An incident from before
-        // the server restarted says so.
+        // What no poll shows was seen once, and nothing tells whether it goes on. An incident from before the server
+        // restarted says so.
         let current = episode.lifecycle == DiagnosticLifecycle::Active
-            || episode.signal.task_point().is_some()
+            || episode.signal.seen_by_read().is_some()
             || binding.is_some_and(|binding| !binding.matches_episode(&episode.scope));
         let owes = episode.signal.activity_key().is_some() && !episode.has_answer() || episode.owes_live_question();
         current && owes && !queued.contains(&episode.id)
@@ -354,7 +352,7 @@ impl<'a> Questions<'a> {
                 journal,
                 recovery,
                 round,
-                population_frames: BTreeMap::new(),
+                polls: BTreeMap::new(),
                 execution_owners: BTreeMap::new(),
             },
             targets,
@@ -387,7 +385,11 @@ impl<'a> Questions<'a> {
         episode: &DiagnosticEpisode,
         mut place: Option<&mut PlanningPosition>,
     ) -> Result<bool> {
-        let available = possible_questions(episode);
+        let (primary, too_many) = within_room(episode.primary_questions());
+        if let (Some(error), Some(target)) = (too_many, self.targets.first()) {
+            lose_question(outbox, &target.connection, &episode.scope.target, &episode.id, &error);
+        }
+        let available = possible_questions(episode, primary);
         if !episode.has_owed_question() || available.is_empty() {
             return Ok(true);
         }
@@ -711,13 +713,13 @@ impl<'a> Questions<'a> {
 }
 
 /// The general questions come first, except when a follow-up can't wait for them.
-fn possible_questions(episode: &DiagnosticEpisode) -> Vec<EpisodeQuestion<'_>> {
+fn possible_questions(episode: &DiagnosticEpisode, primary: Vec<RecipeSelector>) -> Vec<EpisodeQuestion<'_>> {
     let engine = episode.scope.target.engine();
     let (urgent, others): (Vec<_>, Vec<_>) = episode
         .source_read_admission_order()
         .into_iter()
         .partition(|stage| stage.focus.question.is_urgent(engine.clone()));
-    let primary = primary_questions(episode).into_iter().flatten().map(EpisodeQuestion::Primary);
+    let primary = primary.into_iter().map(EpisodeQuestion::Primary);
     urgent
         .into_iter()
         .map(EpisodeQuestion::Followup)
@@ -726,14 +728,13 @@ fn possible_questions(episode: &DiagnosticEpisode) -> Vec<EpisodeQuestion<'_>> {
         .collect()
 }
 
-fn primary_questions(episode: &DiagnosticEpisode) -> [Option<RecipeSelector>; MAX_PRIMARY_STAGES_PER_EPISODE] {
-    if let Some(selector) = episode.signal.recorded_execution_selector() {
-        return [Some(selector), None];
-    }
-    if episode.signal.asks_about_those_involved() {
-        return [Some(RecipeSelector::Focused(FocusedRecipeKind::Blocking)), None];
-    }
-    episode.native_primary_questions()
+/// An incident has room for only so many general questions. If its engine names more, the first ones stay, and the error
+/// says that some are never asked.
+fn within_room(mut primary: Vec<RecipeSelector>) -> (Vec<RecipeSelector>, Option<Error>) {
+    let too_many = primary.len() > MAX_PRIMARY_STAGES_PER_EPISODE;
+    primary.truncate(MAX_PRIMARY_STAGES_PER_EPISODE);
+    let error = || locate_error!(DeliveryProblem::Capacity.error(), "investigation.primary_questions");
+    (primary, too_many.then(error))
 }
 
 fn route_key(target: &FleetTarget, selector: &RecipeSelector) -> Result<(String, Vec<u8>)> {
@@ -782,22 +783,25 @@ fn select_route(
     Ok(SelectedRoute { recipe, component, revision: revision.into() })
 }
 
+/// What was read before, for a question that needs it. An archive that doesn't answer is asked again in a later round.
+fn resolved<T>(read: Result<Option<T>>) -> Planned<T> {
+    match read {
+        Ok(found) => found.ok_or(Unasked::NotNow),
+        Err(error) if unreachable(&error) => Err(Unasked::NotNow),
+        Err(error) if evidence_unavailable(&error) => Err(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable)),
+        Err(error) => Err(error.into()),
+    }
+}
+
 impl EvidencePlanner<'_> {
-    /// The row that a question is about. An archive that doesn't answer is asked again in a later round.
+    /// The row that a question is about.
     async fn original(
         &self,
         outbox: &mut Outbox,
         target: &FleetTarget,
         reference: &DiagnosticEvidenceRef,
     ) -> Planned<(CollectionDescription, ExportedRecord)> {
-        match resolve_evidence(outbox, &target.connection, reference, self.recovery, self.round).await {
-            Ok(original) => original.ok_or(Unasked::NotNow),
-            Err(error) if unreachable(&error) => Err(Unasked::NotNow),
-            Err(error) if evidence_unavailable(&error) => {
-                Err(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))
-            }
-            Err(error) => Err(error.into()),
-        }
+        resolved(resolve_evidence(outbox, &target.connection, reference, self.recovery, self.round).await)
     }
 
     /// Only the connection that recorded an original may ask about it. Without the proof the queue refuses the read, and
@@ -822,21 +826,6 @@ impl EvidencePlanner<'_> {
             }
             Err(error) => Err(error.into()),
         }
-    }
-
-    /// The whole poll of a row that was just read.
-    async fn poll(&self, outbox: &mut Outbox, reference: &DiagnosticEvidenceRef) -> Planned<DiagnosticInput> {
-        let id = &reference.capture.observation_id;
-        let input = match outbox.diagnostic_input(id, DIAGNOSTIC_CONTROLLER_VERSION).await {
-            Err(error) if evidence_unavailable(&error) => {
-                return Err(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable));
-            }
-            input => input?,
-        };
-        if input.parent != reference.capture_ref() {
-            return Err(rule_broken!(DeliveryProblem::Integrity.error()).into());
-        }
-        Ok(input)
     }
 
     async fn question(

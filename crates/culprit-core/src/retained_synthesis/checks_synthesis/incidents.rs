@@ -145,8 +145,8 @@ fn contributes_to_episode(
     if primary.is_some() && !episode.report_matches_observation(source, row) {
         return Ok(false);
     }
-    if let Some(matches) = episode.matches_task_input(reference, source, &row.record) {
-        return Ok(matches);
+    if let Some(contradicted) = episode.is_contradicted_by(reference, source, &row.record) {
+        return Ok(!contradicted);
     }
     if let Some(report) = &episode.report
         && report.prerequisite() == Some(reference)

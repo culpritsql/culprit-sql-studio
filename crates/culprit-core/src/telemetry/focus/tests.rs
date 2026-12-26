@@ -1,7 +1,6 @@
 use super::{
-    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus,
-    ActivityWaitFocusResult, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, SourcePartition,
-    TelemetryStream,
+    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityWaitFocus, ActivityWaitFocusResult,
+    CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, TelemetryStream,
 };
 use crate::telemetry::ActivityObservation;
 use crate::telemetry::EngineFocus;
@@ -10,8 +9,8 @@ use crate::telemetry::{
     SourceObservation, StateSnapshotDescription,
 };
 use crate::telemetry::{NativeDataset, PageWaitObservation};
-use culprit_model::NativeIdentity;
 use culprit_model::identity::SessionLifecycle;
+use culprit_model::{ActivityScopeBasis, NativeIdentity};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };

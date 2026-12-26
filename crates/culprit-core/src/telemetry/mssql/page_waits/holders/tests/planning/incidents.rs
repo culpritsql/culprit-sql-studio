@@ -6,8 +6,8 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate, DiagnosticOriginalRow,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation, SourceReadQuestion,
-    StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders, observe_diagnostic_activity,
-    observe_diagnostic_page_tasks,
+    StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders, is_proven,
+    observe_diagnostic_activity, observe_diagnostic_later_read,
 };
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
@@ -23,7 +23,7 @@ use culprit_protocol::{
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {
-    observe_diagnostic_page_tasks(
+    observe_diagnostic_later_read(
         &scenario.page_source,
         &scenario.page_ref.capture_ref(),
         &[DiagnosticOriginalRow { reference: &scenario.page_ref, record: &scenario.page_record() }],
@@ -75,7 +75,7 @@ fn task_populations_bind_every_row_to_the_declared_input_before_opening_an_episo
     let input = scenario.page_ref.capture_ref();
     let frame = scenario.frame(true);
     let analyze = |rows: &[DiagnosticOriginalRow<'_>]| {
-        observe_diagnostic_page_tasks(&scenario.page_source, &input, rows, &frame, None, "2026-11-13T10:02:00Z", None)
+        observe_diagnostic_later_read(&scenario.page_source, &input, rows, &frame, None, "2026-11-13T10:02:00Z", None)
     };
     let record = scenario.page_record();
     let row = || DiagnosticOriginalRow { reference: &scenario.page_ref, record: &record };
@@ -114,7 +114,7 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
         DiagnosticOriginalRow { reference: &second.page_ref, record: &second.page_record() },
     ];
     let analyze = |rows: &[DiagnosticOriginalRow<'_>], previous: Option<&DiagnosticCheckpoint>| {
-        observe_diagnostic_page_tasks(&first.page_source, &input, rows, &frame, previous, "2026-11-13T10:02:00Z", None)
+        observe_diagnostic_later_read(&first.page_source, &input, rows, &frame, previous, "2026-11-13T10:02:00Z", None)
     };
     let update = analyze(&rows, None).unwrap();
     assert_eq!(update.revisions.len(), 2);
@@ -219,7 +219,7 @@ fn missing_original_authority_or_rows_stays_unavailable_without_becoming_an_empt
         }
         scenario.rebind_frame();
         scenario.rebind_page();
-        let update = observe_diagnostic_page_tasks(
+        let update = observe_diagnostic_later_read(
             &scenario.page_source,
             &scenario.page_ref.capture_ref(),
             &[DiagnosticOriginalRow { reference: &scenario.page_ref, record: &scenario.page_record() }],
@@ -587,8 +587,12 @@ fn a_task_whose_page_the_login_may_not_see_opens_an_incident_that_names_the_miss
     assert!(!named(&busy));
 
     let (frame, record) = (scenario.frame(true), scenario.page_record());
+    // The archive asks the same before it takes the incident.
     let admits = |episode: &crate::telemetry::DiagnosticEpisode| {
-        episode.verify_new_episode_scope(&scenario.page_source, &record, &scenario.page_ref, Some(&frame)).is_ok()
+        let proven = is_proven(&episode.signal, &frame, Some((&scenario.page_source, &record))).unwrap();
+        let fits = episode.verify_new_episode_scope(&scenario.page_source, &record, &scenario.page_ref, Some(&frame));
+        assert_eq!(proven, fits.is_ok());
+        proven
     };
     assert!(admits(episode));
     let mut other = episode.clone();

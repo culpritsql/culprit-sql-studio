@@ -3,14 +3,10 @@ use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
-use crate::telemetry::{ActivityFrameEvidence, DiagnosticEpisode, DiagnosticSignal, RecipeSelector};
+use crate::telemetry::{ActivityFrameEvidence, DiagnosticEpisode, DiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
-use culprit_protocol::{
-    NativeRecordIdentity,
-    activity::AskedChain,
-    collector_diagnostics::{PairedFocusRequirement, WholePoll},
-    collector_fleet::MissingIdentity,
-};
+use culprit_model::ActivityKey;
+use culprit_protocol::{activity::AskedChain, collector_fleet::MissingIdentity};
 
 impl DiagnosticEpisode {
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {
@@ -25,43 +21,20 @@ impl DiagnosticEpisode {
         }
     }
 
-    /// What a question needs besides the row that it is about.
-    pub fn paired_focus_requirement(&self, selector: &RecipeSelector) -> Option<PairedFocusRequirement<'_>> {
-        self.page_focus_requirement().or_else(|| {
-            let activity_evidence = match selector.whole_poll()? {
-                WholePoll::First => &self.first,
-                WholePoll::Latest => &self.latest,
-            };
-            Some(PairedFocusRequirement::OriginalPopulation { activity_evidence })
-        })
-    }
-
-    /// Plans a question that needs every row of the poll that opened the incident, or saw it last.
-    pub fn plan_original_population_focus(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
-        match self.signal {
-            DiagnosticSignal::Activity { .. } => self.plan_page_wait_tasks_focus(frame),
-            _ => self.plan_with_the_others(frame),
-        }
-    }
-
     /// The question also names the others of the chain, or those who wait for the same, because a server can still name
     /// their statements when they are gone.
-    fn plan_with_the_others(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
-        let NativeRecordIdentity::Activity(key) = &self.latest.native_key else {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        let seen = frame.row(key).filter(|seen| seen.reference == Some(&self.latest));
-        let seen = seen.ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-        let plan = self.plan_focus(frame.source(), seen.observation, &self.latest)?;
-        let DiagnosticFocusPlan::Ready(mut question) = plan else { return Ok(plan) };
-        let contended = self.signal.contended();
-        let others = culprit_checks::blocking::rest_of_the_chain(&frame.into(), key, contended.as_ref());
+    pub(super) fn name_the_others(
+        &self,
+        question: &mut DiagnosticFocus,
+        asked: &ActivityKey,
+        poll: &ActivityFrameEvidence<'_>,
+    ) {
         // A question about a lock also asks who has it. Any other would only bring the same texts again.
         let brings_more = matches!(self.signal, DiagnosticSignal::LockWait { .. });
         if brings_more || !self.has_every_text && self.answers.is_empty() {
-            question.ask_about(others);
+            let contended = self.signal.contended();
+            question.ask_about(culprit_checks::blocking::rest_of_the_chain(&poll.into(), asked, contended.as_ref()));
         }
-        Ok(DiagnosticFocusPlan::Ready(question))
     }
 
     pub(super) fn plan_blocking_focus(

@@ -89,8 +89,8 @@ pub(super) fn points_worth_a_case<T>(
     is_open: impl Fn(&str) -> bool,
 ) -> impl Iterator<Item = (DiagnosticEpisode, T)> {
     let candidates = points.iter().map(|(point, _)| {
-        let waited = point.signal.task_point().map(|task| task.waited());
-        let waiting = waited.map(|(key, waited)| Waiting::one(key, waited)).unwrap_or_default();
+        let seen = point.signal.seen_by_read();
+        let waiting = seen.map(|seen| Waiting::one(seen.key, seen.waited)).unwrap_or_default();
         Candidate { wait: &point.signal, waiting, is_open: is_open(&point.id) }
     });
     let worth = worth_opening(&candidates.collect::<Vec<_>>(), &BTreeSet::new());

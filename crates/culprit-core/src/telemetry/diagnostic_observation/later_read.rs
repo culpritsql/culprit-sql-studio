@@ -1,29 +1,31 @@
-//! One authenticated page population may identify several independent task points.
-//! A reused task address never joins separate incidents.
+//! What no poll shows, a later read can find for several requests of one poll. Each row is an incident of its own, and
+//! the same row number in another read says nothing about it.
 use crate::telemetry::diagnostic_observation::{invalid, waits::points_worth_a_case};
-use crate::telemetry::focus::page_task_signal;
 use crate::telemetry::{
     ActivityFrameEvidence, CollectionDescription, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusPlan,
     DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticObservationUpdate, DiagnosticOriginalRow,
-    DiagnosticRevision, DiagnosticSignal, is_proven, plan_page_task_holder_focus,
+    DiagnosticRevision, DiagnosticSignal, is_proven, plan_from_later_row,
 };
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_INPUTS};
+use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_INPUTS,
+    diagnostic_revision::FocusPlan, own_focus::BuildsOn,
+};
 use std::collections::BTreeMap;
 
-/// The storage owner authenticates both original captures. The trigger's own history names this capture, and its general
-/// question goes on whatever the tasks show.
-pub fn observe_diagnostic_page_tasks(
+/// The storage owner authenticates the read and the poll that it was for. The history of the incident that asked for the
+/// read names it, and its general question goes on whatever the read shows.
+pub fn observe_diagnostic_later_read(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
     rows: &[DiagnosticOriginalRow<'_>],
-    original: &ActivityFrameEvidence<'_>,
+    poll: &ActivityFrameEvidence<'_>,
     previous: Option<&DiagnosticCheckpoint>,
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticObservationUpdate> {
     DiagnosticCheckpoint::check_observation(previous, &source.target, input, analyzed_at)?;
-    check_population(source, input, rows, original, intent)?;
+    check_read(source, input, rows, poll, intent)?;
     let prior = previous.map(|checkpoint| checkpoint.episodes.as_slice()).unwrap_or_default();
     let by_id = prior.iter().map(|episode| (episode.id.as_str(), episode)).collect::<BTreeMap<_, _>>();
     let (mut points, mut revisions, mut focuses) = (Vec::new(), Vec::new(), Vec::new());
@@ -31,9 +33,10 @@ pub fn observe_diagnostic_page_tasks(
         if row.reference.row_ordinal as usize != ordinal || !row.reference.belongs_to(input) {
             return Err(locate_error!(invalid()));
         }
-        let plan = plan_page_task_holder_focus(source, row.record, row.reference, original)?;
-        let Some(signal) = page_task_signal(source, row.record, row.reference, original)? else { continue };
-        points.push((start_task_episode(original, signal, row.reference)?, plan));
+        let plan: DiagnosticFocusPlan = plan_from_later_row(source, row.record, row.reference, poll)?;
+        let signal = plan_from_later_row(source, row.record, row.reference, poll)?;
+        let FocusPlan::Ready(signal) = signal else { continue };
+        points.push((start(poll, *signal, row.reference)?, plan));
     }
     for (mut point, plan) in points_worth_a_case(points, |id| by_id.contains_key(id)) {
         match plan {
@@ -58,54 +61,49 @@ pub fn observe_diagnostic_page_tasks(
     }
     let mut episodes = prior.to_vec();
     let (watch, ended, recorded) = previous.map(DiagnosticCheckpoint::remembered).unwrap_or_default();
-    // A task without a question left belongs to the history alone.
+    // One without a question left belongs to the history alone.
     let open = revisions.iter().map(|revision| &revision.episode).filter(|episode| episode.retained_in_checkpoint());
     episodes.extend(open.cloned());
     let commit = DiagnosticFocusUpdate::publish(&source.target, input, watch, ended, recorded, episodes, revisions)?;
     Ok(commit.with_focuses(focuses))
 }
 
-fn check_population(
+fn check_read(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
     rows: &[DiagnosticOriginalRow<'_>],
-    original: &ActivityFrameEvidence<'_>,
+    poll: &ActivityFrameEvidence<'_>,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<()> {
     if rows.len() > MAX_DIAGNOSTIC_INPUTS {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
-    let activity = source
-        .page_wait_targets()
-        .and_then(|capture| capture.original_activity)
-        .ok_or_else(|| locate_error!(invalid()))?;
+    let from = source.own_scope().and_then(BuildsOn::built_from).ok_or_else(|| locate_error!(invalid()))?;
     if source.captured_range()?.scope_id != input.source_scope_id
         || source.observation.snapshot().is_none_or(|snapshot| snapshot.records as usize != rows.len())
-        || original.source().captured_range()?.scope_id != activity.source_scope_id
-        || original.capture_ref().as_ref().is_some_and(|actual| actual != activity)
+        || !poll.belongs_to(&from.poll)
     {
         return Err(locate_error!(invalid()));
     }
-    if let Some(intent) = intent {
-        if !intent.matches_result_source(source) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
-        if !is_proven(&intent.focus, original, None)? {
-            return Err(locate_error!(
-                DeliveryProblem::Integrity.error(),
-                "delivery.diagnostic_mssql.population.original_frame_matches"
-            ));
-        }
+    let Some(intent) = intent else { return Ok(()) };
+    if !intent.matches_result_source(source) {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    }
+    if !is_proven(&intent.focus, poll, None)? {
+        return Err(locate_error!(
+            DeliveryProblem::Integrity.error(),
+            "delivery.diagnostic_later_read.poll_shows_question"
+        ));
     }
     Ok(())
 }
 
-fn start_task_episode(
-    frame: &ActivityFrameEvidence<'_>,
+fn start(
+    poll: &ActivityFrameEvidence<'_>,
     signal: DiagnosticSignal,
-    page: &DiagnosticEvidenceRef,
+    row: &DiagnosticEvidenceRef,
 ) -> Result<DiagnosticEpisode> {
-    let observed_at = signal.task_point().map(|point| culprit_model::UtcInstant::parse(point.observed_at()));
-    let observed_at = observed_at.and_then(|at| at.ok()).ok_or_else(|| locate_error!(invalid()))?;
-    DiagnosticEpisode::start(frame.source().diagnostic_scope()?, signal, observed_at, page.clone())
+    let observed_at = signal.seen_by_read().and_then(|seen| UtcInstant::parse(seen.observed_at).ok());
+    let observed_at = observed_at.ok_or_else(|| locate_error!(invalid()))?;
+    DiagnosticEpisode::start(poll.source().diagnostic_scope()?, signal, observed_at, row.clone())
 }

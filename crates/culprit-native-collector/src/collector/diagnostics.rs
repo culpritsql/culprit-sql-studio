@@ -25,7 +25,7 @@ mod whole_input;
 pub(crate) use transition::set_analysis;
 pub(crate) use transition::{close_general_question, defer_question, leave_unasked, record_investigation};
 pub(crate) use unobserved::stop_observing;
-use whole_input::whole_input;
+pub(crate) use whole_input::whole_input;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod test_support;
@@ -46,7 +46,7 @@ use culprit_core::telemetry::{
     DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticRevision, DiagnosticSourceKind, ExportedRecord,
     FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecordedExecutionFocus,
     ScheduledCollection, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord,
-    diagnostic_original_source_kind, plan_page_task_holder_focus,
+    diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;

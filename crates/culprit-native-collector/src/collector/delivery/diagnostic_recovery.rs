@@ -27,7 +27,6 @@ use culprit_evidence::delivery::{
 pub(crate) use originals::authenticate_original_capture;
 pub use originals::authenticate_original_history;
 pub(super) use staged::validate_staged;
-mod task_holders;
 
 const MAX_DIAGNOSTIC_RECOVERY_BYTES: u64 = 16 * 1024 * 1024;
 pub struct RecoveredDiagnosticInput {

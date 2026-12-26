@@ -185,7 +185,7 @@ pub use diagnostic_observation::a_second_earlier;
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
     HeavyStatementEvidence, OriginalEvidence, ReplicationHistoryFrame, RequestWaitObservation, can_change_incidents,
-    observe_diagnostic_activity, observe_diagnostic_original, observe_diagnostic_page_tasks,
+    observe_diagnostic_activity, observe_diagnostic_later_read, observe_diagnostic_original,
 };
 pub(crate) use diagnostics::logged_failure;
 pub use diagnostics::{
@@ -200,9 +200,9 @@ pub use diagnostics::{
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
-    ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, EngineFocus, MssqlDiagnosticFocus,
-    PageWaitFocusPlan, ProvableHere, RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, is_proven,
-    originals_of_read, plan_page_task_holder_focus, plan_page_wait_writer_focus,
+    ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, EngineFocus, MssqlDiagnosticFocus, ProvableHere,
+    QuestionStart, RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, is_proven, originals_of_read,
+    plan_from_later_row,
 };
 pub use focused_request::FocusedRequestResult;
 pub use identity::ExportedRecord;

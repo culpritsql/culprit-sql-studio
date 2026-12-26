@@ -34,7 +34,7 @@ impl EvidencePlanner<'_> {
                 self.execution_owners.insert(source_focus.key().map_err(Rejected::Rule)?, execution);
                 Ok(focus)
             }
-            plan => writers::ready(plan),
+            plan => starts::ready(plan),
         }
     }
 }

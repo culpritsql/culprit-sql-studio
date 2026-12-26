@@ -1346,10 +1346,54 @@ def render_knowledge_union(manifest: Manifest) -> str:
             ]
         return [*rows, "    };"]
 
+    OWN = "::culprit_protocol::own_focus"
+    POLL = "::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>"
+
+    def proven(union: str, engines: list[tuple[str, bool]]) -> list[str]:
+        """Whoever asks a question says what it is made from, and checks it. An engine without one has nothing to check."""
+        def arms(call: str, nothing: str) -> str:
+            without = " | ".join(f"Self::{variant}(_)" for variant, asks in engines if not asks)
+            return " ".join([*(f"Self::{variant}(own) => {call}," for variant, asks in engines if asks),
+                             *([f"{without} => {nothing},"] if without else [])])
+
+        return [
+            "",
+            f"        impl {OWN}::BuildsOn for {union} {{",
+            f"            fn built_from(&self) -> Option<{OWN}::BuiltFrom<'_>> {{",
+            f"                match self {{ {arms(f'{OWN}::BuildsOn::built_from(own)', 'None')} }}",
+            "            }",
+            "        }",
+            "",
+            f"        impl {OWN}::Provable<$Source, $Request, $Fact> for {union} {{",
+            f"            fn is_shown_by_poll(&self, poll: &{POLL}) -> ::culprit_model::Result<bool> {{",
+            f"                match self {{ {arms(f'{OWN}::is_shown_by_poll_of::<_, _, $Fact, _>(own, poll)', 'Ok(false)')} }}",
+            "            }",
+            "",
+            f"            fn is_shown_by_row(&self, row: &{OWN}::LaterRow<'_, $Source, $Fact>) -> bool {{",
+            f"                match self {{ {arms(f'{OWN}::is_shown_by_own_row::<_, $Request, _, _>(own, row)', 'false')} }}",
+            "            }",
+            "        }",
+        ]
+
+    def from_later_rows(union: str, asking: list[tuple[str, str]]) -> list[str]:
+        """Only the engine that read the row makes something out of it."""
+        plan = "::culprit_protocol::diagnostic_revision::FocusPlan"
+        return [
+            "",
+            f"        impl {OWN}::FromLaterRow<$Source, $Request, $Fact> for {union} {{",
+            f"            fn from_later_row(row: &{OWN}::LaterRow<'_, $Source, $Fact>, poll: &{POLL}) -> ::culprit_model::Result<{plan}<Self>> {{",
+            *(f"                if let Some(plan) = {OWN}::from_own_row::<_, _, _, _, {path}>(row, poll)? {{ return Ok(plan.bind(|own| Self::{variant}(*own))); }}"
+              for variant, path in asking),
+            f"                Ok({plan}::NotRequired)",
+            "            }",
+            "        }",
+        ]
+
     def signals() -> list[str]:
         """The signals that only one engine has, and the full match over them. What a signal answers is its owner's."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.signal}")
                   for owner in owners if owner.knowledge.signal]
+        asking = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.signal}") for owner in owners if owner.knowledge.focus]
         contract = "::culprit_check_kit::own_signals"
         trouble = "::culprit_check_kit::incident_limit"
 
@@ -1362,7 +1406,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "/// Declare the closed union of the signals that only their own engine has, and what they answer.",
             "#[macro_export]",
             "macro_rules! engine_signals {",
-            "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, shown by $Fact:ident, read from $Source:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
             *(f"            {variant}({path})," for variant, path in having),
@@ -1373,6 +1417,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("activity_key(&self) -> &::culprit_model::ActivityKey", f"{contract}::OwnSignal::activity_key(own)"),
             *answer(f"name(&self) -> {contract}::SignalName", f"{contract}::OwnSignal::name(own)"),
             *answer(f"general_question(&self) -> {contract}::GeneralQuestion", f"{contract}::OwnSignal::general_question(own)"),
+            *answer(f"seen_by_read(&self) -> ::std::option::Option<{OWN}::SeenByRead<'_>>", f"{contract}::OwnSignal::seen_by_read(own)"),
+            *answer("fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool", f"{contract}::OwnSignal::fits_scope(own, scope)"),
             "        }",
             "",
             *(line for variant, path in having for line in (
@@ -1392,6 +1438,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
                     f"{trouble}::Trouble::contended(own)"),
             "        }",
             *lifts("$union", having),
+            *proven("$union", [(variant, (variant, path) in asking) for variant, path in having]),
+            *from_later_rows("$union", asking),
             "    };",
             "}",
         ]
@@ -1799,7 +1847,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
     def focuses() -> list[str]:
         """The questions that only one engine asks about a request of a poll. What they are about is their owner's."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge) for owner in owners if owner.knowledge.focus]
-        form, wire = "::culprit_protocol::own_focus", "::culprit_protocol"
+        form, wire = OWN, "::culprit_protocol"
+        plan = f"{wire}::diagnostic_revision::FocusPlan"
         question, read = f"{form}::FocusedQuestion", f"{form}::QuestionRead"
         paths = [(variant, f"{module}::{knowledge.focus}<$Request>") for variant, module, knowledge in having]
         about = f"focus: &{wire}::activity::SnapshotSelectionFocus<$Request>, partition: Option<&{wire}::SourcePartition>"
@@ -1807,6 +1856,17 @@ def render_knowledge_union(manifest: Manifest) -> str:
         def answer(head: str, call: str) -> list[str]:
             arms = " ".join(f"Self::{variant}(own) => {call.replace('{variant}', variant)}," for variant, _ in paths)
             return [f"            pub(crate) fn {head} {{", f"                match self {{ {arms} }}", "            }", ""]
+
+        def about_incident(head: str, call: str, nothing: str) -> list[str]:
+            """Only the engine of the incident may answer."""
+            return [
+                f"            pub(crate) fn {head} {{",
+                *(f"                if *engine == {module}::ID {{ return {call.replace('{variant}', knowledge_variant).replace('{path}', path)}; }}"
+                  for (knowledge_variant, module, _), (_, path) in zip(having, paths)),
+                f"                {nothing}",
+                "            }",
+                "",
+            ]
 
         def by(head: str, value: str, union: str, call: str) -> list[str]:
             """Only the engine that owns the value may answer."""
@@ -1819,28 +1879,6 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "                }",
                 "            }",
                 "",
-            ]
-
-        def proven(union: str, engines: list[tuple[str, bool]]) -> list[str]:
-            """Whoever asks a question says what it is made from, and checks it. An engine without one has nothing to check."""
-            def arms(call: str, nothing: str) -> str:
-                without = " | ".join(f"Self::{variant}(_)" for variant, asks in engines if not asks)
-                return " ".join([*(f"Self::{variant}(own) => {call}," for variant, asks in engines if asks),
-                                 *([f"{without} => {nothing},"] if without else [])])
-
-            return [
-                "",
-                f"        impl {form}::BuildsOn for {union} {{",
-                f"            fn built_from(&self) -> Option<{form}::BuiltFrom<'_>> {{",
-                f"                match self {{ {arms(f'{form}::BuildsOn::built_from(own)', 'None')} }}",
-                "            }",
-                "        }",
-                "",
-                f"        impl {form}::Provable<$Source, $Request, $Fact> for {union} {{",
-                f"            fn is_proven_by(&self, poll: &{wire}::activity::ActivityFrameEvidence<'_, $Request, $Source>, row: Option<&{form}::LaterRow<'_, $Source, $Fact>>) -> ::culprit_model::Result<bool> {{",
-                f"                match self {{ {arms(f'{form}::is_proven_by_own(own, poll, row)', 'Ok(false)')} }}",
-                "            }",
-                "        }",
             ]
 
         return [
@@ -1869,6 +1907,10 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("missing_right(&self) -> Option<::culprit_model::i18n::Message>", f"{question}::missing_right(own)"),
             *answer("finding(&self, found: Option<u32>) -> Option<::culprit_model::i18n::Message>", f"{question}::finding(own, found)"),
             *answer("is_asked_by(&self, incident: &$Incident) -> bool", f"{question}::is_asked_by(own, incident)"),
+            *about_incident("next(engine: &::culprit_model::EngineId, incident: &$Incident) -> Vec<$Recipe>",
+                            f"<{{path}} as {question}>::next(incident).into_iter().map($Recipe::{{variant}}).collect()", "Vec::new()"),
+            *about_incident(f"about_request(engine: &::culprit_model::EngineId, incident: &$Incident, request: ::std::result::Result<{wire}::activity::ActivityRequestFocus<$Request>, {wire}::collector_fleet::MissingIdentity>, seen: &$Request, poll: Option<&{POLL}>) -> ::culprit_model::Result<{plan}<Self>>",
+                            f"Ok(<{{path}} as {question}>::about_request(incident, request, seen, poll)?.bind(|own| Self::{{variant}}(*own)))", f"Ok({plan}::NotRequired)"),
             *answer(f"selection(&self, partition: Option<&{wire}::SourcePartition>) -> Option<$Selection>", f"{read}::selection(own, partition, $Fact::{{variant}})"),
             *answer("found(&self, sources: &[::culprit_model::StateSourceCoverage], rows: &[&$Fact]) -> ::culprit_model::Result<Option<u32>>",
                     f"{{ let own_rows: Vec<_> = rows.iter().filter_map(|fact| match fact {{ $Fact::{{variant}}(own) => Some(own), _ => None }}).collect(); {read}::found(own, sources, &own_rows) }}"),
@@ -1884,6 +1926,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *lifts("$union", paths),
             *proven("$union", [(variant, True) for variant, _ in paths]),
             *proven("$Fact", [(owner.variant, bool(owner.knowledge.focus)) for owner in owners]),
+            *from_later_rows("$union", paths),
             "    };",
             "}",
         ]

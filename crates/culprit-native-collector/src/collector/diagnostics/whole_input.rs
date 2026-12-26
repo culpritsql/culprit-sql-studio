@@ -5,7 +5,7 @@ use culprit_evidence::delivery::heads::capture_reference;
 use culprit_protocol::DiagnosticCaptureRef;
 
 /// It stays here until the caller's step is over, see `Outbox::finish_step`. None if the caller waits no longer.
-pub(super) async fn whole_input(
+pub(crate) async fn whole_input(
     outbox: &mut Outbox,
     whole: EvidenceRead<'_>,
     reference: &DiagnosticCaptureRef,

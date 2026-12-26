@@ -3,13 +3,14 @@
 
 use crate::{
     CollectionSubject, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
-    activity::{ActivityFrameEvidence, ActivityRequestFocus, AskedChain, SnapshotSelectionFocus},
+    activity::{ActivityFocusSource, ActivityFrameEvidence, ActivityRequestFocus, AskedChain, SnapshotSelectionFocus},
     collection_selection::CollectionSelection,
-    diagnostic_revision::NativeAnswer,
+    collector_fleet::MissingIdentity,
+    diagnostic_revision::{FocusPlan, NativeAnswer},
     diagnostic_scope::DiagnosticScope,
     own_rows::Lends,
 };
-use culprit_model::{Result, StateSourceCoverage, i18n::Message};
+use culprit_model::{ActivityKey, Counter, Result, StateSourceCoverage, i18n::Message};
 
 /// What a question of this engine found, as the engine reports it.
 pub trait OwnAnswer: NativeAnswer {
@@ -63,6 +64,17 @@ pub trait FocusedQuestion: Sized {
     /// The words for what [`QuestionRead::found`] counted.
     fn finding(&self, found: Option<u32>) -> Option<Message>;
 
+    /// The engine's own questions that the incident still has, in the order in which they are asked. A question that
+    /// every engine can ask isn't among them.
+    fn next(incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>) -> Vec<Self::Recipe>;
+    /// The question about a request that a poll saw. `request` is what the host could make out of the row, and `seen` the
+    /// row itself. `poll` is there if the question needs every request of the poll, as its recipe says.
+    fn about_request<Source: ActivityFocusSource>(
+        incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>,
+        request: std::result::Result<ActivityRequestFocus<Self::Request>, MissingIdentity>,
+        seen: &Self::Request,
+        poll: Option<&ActivityFrameEvidence<'_, Self::Request, Source>>,
+    ) -> Result<FocusPlan<Self>>;
     /// Whether this incident may ask it. The host checks the incident itself.
     fn is_asked_by(&self, incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>) -> bool;
 
@@ -116,7 +128,7 @@ pub struct BuiltFrom<'a> {
     pub row: Option<&'a DiagnosticEvidenceRef>,
 }
 
-/// A question of an engine, or a fact that names what a read of it was for.
+/// A question or a signal of an engine, or a fact that names what a read of it was for.
 pub trait BuildsOn {
     /// `None` if it names no earlier capture, or only one row of a poll. The host checks such a row itself.
     fn built_from(&self) -> Option<BuiltFrom<'_>>;
@@ -141,24 +153,58 @@ impl<'a, Source, Fact> LaterRow<'a, Source, Fact> {
     }
 }
 
-/// The engine's check of its own question or fact against the captures that it was made from.
+/// The engine's check of its own question, signal or fact against the captures that it was made from. Each capture is
+/// checked by itself, because a report can have only one of them. One that fits proves nothing yet: only the host says
+/// that something is proven, after it has every capture that [`BuildsOn::built_from`] names and has made sure that they
+/// belong together.
 pub trait Provable<Source, Request, Fact>: BuildsOn {
-    /// Whether these captures show it. The host has made sure that they are the ones that [`BuildsOn::built_from`] names.
-    /// If they show something else, the answer is `false`. An error is only for damaged data: whoever gets one can't
-    /// tell that the question itself was wrong, and an answer gets lost behind it.
-    fn is_proven_by(
-        &self,
-        poll: &ActivityFrameEvidence<'_, Request, Source>,
-        row: Option<&LaterRow<'_, Source, Fact>>,
-    ) -> Result<bool>;
+    /// Whether the poll shows what it says about it. An error is only for damaged data: whoever gets one can't tell that
+    /// the question itself was wrong, and an answer gets lost behind it.
+    fn is_shown_by_poll(&self, poll: &ActivityFrameEvidence<'_, Request, Source>) -> Result<bool>;
+    /// Whether the row of the later read does. `false` for whatever goes back to a poll alone.
+    fn is_shown_by_row(&self, row: &LaterRow<'_, Source, Fact>) -> bool;
 }
 
-/// Let the engine check it with a row of the host. A row of another engine shows nothing of it.
-pub fn is_proven_by_own<Source, Request, Fact: Lends<Own>, Own>(
+/// Let the engine check it against a poll of a host that has the engine's facts among its own.
+pub fn is_shown_by_poll_of<Source, Request, Fact: Lends<Own>, Own>(
     built: &impl Provable<Source, Request, Own>,
     poll: &ActivityFrameEvidence<'_, Request, Source>,
-    row: Option<&LaterRow<'_, Source, Fact>>,
 ) -> Result<bool> {
-    let Some(row) = row else { return built.is_proven_by(poll, None) };
-    row.of().map_or(Ok(false), |own| built.is_proven_by(poll, Some(&own)))
+    built.is_shown_by_poll(poll)
+}
+
+/// Let the engine check it against a row of the host. A row of another engine shows nothing of it.
+pub fn is_shown_by_own_row<Source, Request, Fact: Lends<Own>, Own>(
+    built: &impl Provable<Source, Request, Own>,
+    row: &LaterRow<'_, Source, Fact>,
+) -> bool {
+    row.of().is_some_and(|own| built.is_shown_by_row(&own))
+}
+
+/// What an engine makes out of a row of a later read: a further question, or an incident of its own.
+pub trait FromLaterRow<Source, Request, Fact>: Provable<Source, Request, Fact> + Sized {
+    /// `poll` is the one that the read was for. Captures that contradict each other are an error.
+    fn from_later_row(
+        row: &LaterRow<'_, Source, Fact>,
+        poll: &ActivityFrameEvidence<'_, Request, Source>,
+    ) -> Result<FocusPlan<Self>>;
+}
+
+/// `None` if another engine read the row.
+pub fn from_own_row<Source, Request, Fact: Lends<Own>, Own, Made: FromLaterRow<Source, Request, Own>>(
+    row: &LaterRow<'_, Source, Fact>,
+    poll: &ActivityFrameEvidence<'_, Request, Source>,
+) -> Result<Option<FocusPlan<Made>>> {
+    row.of().map(|own| Made::from_later_row(&own, poll)).transpose()
+}
+
+/// A wait that no poll shows. A later read found it for a request that a poll had seen.
+pub struct SeenByRead<'a> {
+    /// The request in its poll.
+    pub request: &'a DiagnosticEvidenceRef,
+    /// The row of the later read.
+    pub row: &'a DiagnosticEvidenceRef,
+    pub key: &'a ActivityKey,
+    pub waited: Option<Counter>,
+    pub observed_at: &'a str,
 }

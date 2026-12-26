@@ -207,9 +207,9 @@ fn only_a_page_that_was_found_in_time_leads_to_its_writers() {
         blocking_contexts: vec![],
         after_wait,
     });
-    assert_eq!(signal.primary_questions(None), [Some(Recipe::PageWait), None]);
-    assert_eq!(signal.primary_questions(Some(&in_time)), [Some(Recipe::PageWaitWriters), Some(Recipe::PageWait)]);
-    assert_eq!(signal.primary_questions(Some(&late)), [Some(Recipe::PageWait), None]);
+    assert_eq!(signal.primary_questions(None), [Recipe::PageWait]);
+    assert_eq!(signal.primary_questions(Some(&in_time)), [Recipe::PageWaitWriters, Recipe::PageWait]);
+    assert_eq!(signal.primary_questions(Some(&late)), [Recipe::PageWait]);
     assert_eq!((in_time.leads_on_from(), late.leads_on_from()), (Some(&observation), None));
     assert!(in_time.came_in_time() && !late.came_in_time());
 }
@@ -238,7 +238,7 @@ fn a_signal_declares_the_reads_of_its_first_questions() {
         .map(|signal| (signal, None))
         .chain(Signal::pages(&page).flat_map(|signal| [(signal.clone(), None), (signal, Some(&known))]))
     {
-        for question in signal.primary_questions(report).into_iter().flatten() {
+        for question in signal.primary_questions(report) {
             let reads =
                 DECLARED.iter().filter(|read| matches!(read.selects, Selects::Focused(kind) if kind == question));
             for read in reads {

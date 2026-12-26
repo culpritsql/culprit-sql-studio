@@ -225,16 +225,19 @@ impl<'a> StagedDiagnostics<'a> {
         let original_sources = &mut self.original_sources;
         let shared_references = &mut self.shared_references;
         let accepted = self.accepted.as_ref();
-        let mut authenticated_tasks = BTreeSet::new();
+        let mut authenticated_signals = BTreeSet::new();
         for episode in
             references.diagnostic_revisions.iter().map(|revision| &revision.episode).chain(&checkpoint.episodes)
         {
             let accepted = accepted.and_then(|accepted| accepted.incident(episode));
             if accepted.is_none()
-                && episode.signal.task_point().is_some()
-                && authenticated_tasks.insert(episode.id.clone())
+                && let Some(from) = episode.signal.built_from()
+                && authenticated_signals.insert(episode.id.clone())
             {
-                task_holders::authenticate_episode(store, &manifest.contract, episode).await?;
+                let poll = built_from::authenticate(store, &manifest.contract, &episode.signal, &from).await?;
+                if poll.range().manifest().source.diagnostic_scope()? != episode.scope {
+                    return Err(locate_error!(invalid(), "delivery.staged_diagnostics.signal_scope_matches"));
+                }
             }
             for (stage, capture) in episode.source_reads.iter().filter_map(|stage| Some((stage, stage.result()?))) {
                 if accepted.is_some_and(|before| before.source_read_captures().any(|known| known == capture)) {

@@ -9,7 +9,7 @@ use crate::request_work::page_waits::{
         plan::coordinator,
     },
 };
-use culprit_model::{ActivityKey, Counter, NativeIdentity, ObservationBounds, Result, i18n::Message};
+use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, Result, i18n::Message};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{
     DiagnosticEvidenceRef,
@@ -20,6 +20,7 @@ use culprit_protocol::{
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_revision::FocusPlan,
     diagnostic_scope::DiagnosticScope,
+    own_focus::SeenByRead,
 };
 
 #[derive(Clone, Copy)]
@@ -33,48 +34,45 @@ pub struct TaskPoint<'a> {
 }
 
 impl<'a> TaskPoint<'a> {
-    /// The request of the task, and how long the task had waited.
-    pub fn waited(&self) -> (&'a ActivityKey, Option<Counter>) {
-        (self.actor, self.task.wait_duration_ms)
-    }
-
     pub fn observed_at(&self) -> &str {
         &self.task.observed_at
     }
 
-    /// The coordinator can be waiting on something else. Its statement token and
-    /// observed database role still have to match the task's original request.
-    pub fn matches_parent<Source, N, L>(
-        &self,
-        scope: &DiagnosticScope<Source>,
-        source: &impl ActivityFocusSource,
-        request: &RequestPoint<N, L>,
-    ) -> bool {
-        let Some(activity) = source.original_activity() else { return false };
-        let (target, partition) = source.target_partition();
-        scope.target.same_resource(target)
-            && scope.partition == *partition
-            && scope.source == activity.source
-            && scope.native_epoch == activity.snapshot.epoch
-            && activity.scope_id == self.parent.source_scope_id
-            && activity.snapshot.database_writable == Some(self.database_writable)
-            && ObservationBounds::new(&activity.snapshot.at, self.observed_at()).is_some()
-            && &request.key == self.actor
-            && request.statement_identity.as_ref() == Some(self.statement)
+    pub fn seen_by_read(&self) -> SeenByRead<'a> {
+        SeenByRead {
+            request: self.parent,
+            row: self.page,
+            key: self.actor,
+            waited: self.task.wait_duration_ms,
+            observed_at: &self.task.observed_at,
+        }
     }
 
-    pub fn matches_page<Source, N, L>(
+    /// The coordinator can be waiting on something else. Its statement token and observed database role still have to match
+    /// the task's original request. A poll that lost other rows can show that too.
+    pub(crate) fn is_shown_by_poll<Source: ActivityFocusSource, N: RequestSession, L: ActivityLock>(
         &self,
-        scope: &DiagnosticScope<Source>,
-        source: &impl PageCapture<RequestPoint<N, L>>,
-        row: &PageWaitObservation<RequestPoint<N, L>>,
+        poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     ) -> bool {
-        source.target_partition() == (&scope.target, &scope.partition)
-            && source.contains_page(row, self.page)
+        let native = poll.native();
+        poll.row(self.actor).is_some_and(|seen| {
+            seen.reference == Some(self.parent) && seen.observation.statement_identity.as_ref() == Some(self.statement)
+        }) && native.database_writable == Some(self.database_writable)
+            && ObservationBounds::new(&native.at, self.observed_at()).is_some()
+    }
+
+    pub(crate) fn is_shown_by_page<N, L>(
+        &self,
+        source: &impl PageCapture<RequestPoint<N, L>>,
+        page: &PageWaitObservation<RequestPoint<N, L>>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool {
+        reference == self.page
+            && source.contains_page(page, reference)
             && matches_task_origin(source, self.parent, Some(self.database_writable))
-            && &row.request.key == self.actor
-            && row.waiting_statement() == Some(self.statement)
-            && row.task_wait.as_ref() == Some(self.task)
+            && &page.request.key == self.actor
+            && page.waiting_statement() == Some(self.statement)
+            && page.task_wait.as_ref() == Some(self.task)
     }
 
     /// What the login lacks, if that is why nobody could tell who holds the page.

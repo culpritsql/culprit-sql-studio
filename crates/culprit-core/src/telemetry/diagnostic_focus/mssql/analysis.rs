@@ -4,7 +4,7 @@ use super::{
     analyze_diagnostic_page_writers,
 };
 use crate::telemetry::FocusedAnalysis;
-use crate::telemetry::{FocusedAnalysisInput, observe_diagnostic_page_tasks};
+use crate::telemetry::{FocusedAnalysisInput, observe_diagnostic_later_read};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{MAX_DIAGNOSTIC_INPUTS, collector_diagnostics::RetainedRoute};
 
@@ -38,7 +38,7 @@ fn tasks(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) ->
     if input.rows.len() > MAX_DIAGNOSTIC_INPUTS {
         return Err(culprit_model::locate_error!(DeliveryProblem::Capacity.error()));
     }
-    let update = observe_diagnostic_page_tasks(
+    let update = observe_diagnostic_later_read(
         input.source,
         input.capture,
         input.rows,

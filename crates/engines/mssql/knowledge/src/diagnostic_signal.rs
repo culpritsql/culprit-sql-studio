@@ -10,6 +10,8 @@ use culprit_protocol::activity::{ActivityPoint, CodeIdentity};
 use culprit_protocol::blocking::Contended;
 use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
+use culprit_protocol::diagnostic_scope::DiagnosticScope;
+use culprit_protocol::own_focus::SeenByRead;
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};
@@ -17,7 +19,7 @@ use std::borrow::Cow;
 use ts_rs::TS;
 
 mod focus;
-pub use focus::BEFORE_CURRENT_WORK;
+pub(crate) use focus::BEFORE_CURRENT_WORK;
 pub mod original;
 mod tasks;
 pub use tasks::TaskPoint;
@@ -168,14 +170,24 @@ impl OwnSignal for MssqlDiagnosticSignal {
             Self::PageTaskWait { .. } => GeneralQuestion::AboutItsEvidence,
             // No poll shows a text, and the other question of these two reads none of whoever has gone on.
             Self::LogRateGovernance { .. } | Self::WorkerStarvation { .. } => GeneralQuestion::AboutThoseInvolved,
-            _ => match self.primary_questions(None)[0]
-                .map(|first| crate::focused_recipe::rules(first).recipe.whole_poll)
+            _ => match self
+                .primary_questions(None)
+                .first()
+                .map(|first| crate::focused_recipe::rules(*first).recipe.whole_poll)
             {
                 Some(Some(WholePoll::Latest)) => GeneralQuestion::AboutTheRequestAndOthers,
                 Some(_) => GeneralQuestion::AboutTheRequest,
                 None => GeneralQuestion::Nothing,
             },
         }
+    }
+
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
+        self.task_point().map(|point| point.seen_by_read())
+    }
+
+    fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool {
+        self.task_point().is_none_or(|point| point.belongs_to(scope))
     }
 
     fn name(&self) -> SignalName {

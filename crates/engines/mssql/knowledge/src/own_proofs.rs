@@ -1,6 +1,7 @@
-//! Which earlier captures SQL Server's questions, and the facts that name what a read was for, are made from, and what
-//! those captures have to show.
+//! Which earlier captures SQL Server's questions and signals, and the facts that name what a read was for, are made from,
+//! and what those captures have to show.
 use crate::{
+    diagnostic_signal::MssqlDiagnosticSignal,
     facts::MssqlFact,
     focused_recipe::diagnostic::MssqlDiagnosticFocus,
     request_work::page_waits::{
@@ -21,7 +22,7 @@ use culprit_protocol::{
 };
 
 /// A row that a later read of SQL Server found.
-type OwnLaterRow<'a, N, L, Source, Row> = LaterRow<'a, Source, MssqlFact<RequestPoint<N, L>, Source, Row>>;
+pub(crate) type OwnLaterRow<'a, N, L, Source, Row> = LaterRow<'a, Source, MssqlFact<RequestPoint<N, L>, Source, Row>>;
 
 /// What a question, or a read for it, says about earlier captures.
 enum Basis<'a, Request> {
@@ -59,32 +60,36 @@ impl<N: RequestSession, L: ActivityLock> Basis<'_, RequestPoint<N, L>>
 where
     RequestPoint<N, L>: Clone + PartialEq,
 {
-    fn is_shown_by<Source, Row>(
+    fn is_shown_by_poll<Source: PageCapture<RequestPoint<N, L>>>(
         &self,
         poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-        row: Option<&OwnLaterRow<'_, N, L, Source, Row>>,
-    ) -> Result<bool>
-    where
-        Source: PageCapture<RequestPoint<N, L>>,
-    {
-        let page =
-            row.and_then(|row| if let MssqlFact::PageWait(page) = row.fact { Some((row, &**page)) } else { None });
+    ) -> Result<bool> {
         Ok(match self {
             Self::Request(focus) => poll.row(&focus.original.key).is_some_and(|seen| {
                 seen.reference.is_some_and(|reference| focus.matches_parent(poll.source(), seen.observation, reference))
             }),
-            Self::Writers(focus) => page.is_some_and(|(row, page)| {
-                focus.matches_activity_frame(poll)
-                    && focus.matches_page(row.source, page, row.reference)
-                    && was_found_for(row, page, &focus.waiter.participant)
-            }),
-            Self::Holders(focus) => page.is_some_and(|(row, page)| {
-                matches!(row.scope, MssqlFact::PageWaitTargetsScope { .. })
-                    && focus.matches_activity_frame(poll)
-                    && focus.matches_page(row.source, page, row.reference)
-            }),
+            Self::Writers(focus) => focus.matches_activity_frame(poll),
+            Self::Holders(focus) => focus.matches_activity_frame(poll),
             Self::Tasks(tasks) => tasks.are_shown_by(poll)?,
         })
+    }
+
+    fn is_shown_by_row<Source: PageCapture<RequestPoint<N, L>>, Row>(
+        &self,
+        row: &OwnLaterRow<'_, N, L, Source, Row>,
+    ) -> bool {
+        let MssqlFact::PageWait(page) = row.fact else { return false };
+        match self {
+            Self::Writers(focus) => {
+                focus.matches_page(row.source, page, row.reference)
+                    && was_found_for(row, page, &focus.waiter.participant)
+            }
+            Self::Holders(focus) => {
+                matches!(row.scope, MssqlFact::PageWaitTargetsScope { .. })
+                    && focus.matches_page(row.source, page, row.reference)
+            }
+            Self::Request(_) | Self::Tasks(_) => false,
+        }
     }
 }
 
@@ -188,15 +193,15 @@ where
     RequestPoint<N, L>: Clone + PartialEq,
     Source: PageCapture<RequestPoint<N, L>>,
 {
-    fn is_proven_by(
-        &self,
-        poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-        row: Option<&OwnLaterRow<'_, N, L, Source, Row>>,
-    ) -> Result<bool> {
+    fn is_shown_by_poll(&self, poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>) -> Result<bool> {
         match self.basis() {
-            Some(basis) if self.is_valid() => basis.is_shown_by(poll, row),
+            Some(basis) if self.is_valid() => basis.is_shown_by_poll(poll),
             _ => Ok(false),
         }
+    }
+
+    fn is_shown_by_row(&self, row: &OwnLaterRow<'_, N, L, Source, Row>) -> bool {
+        self.is_valid() && self.basis().is_some_and(|basis| basis.is_shown_by_row(row))
     }
 }
 
@@ -207,12 +212,41 @@ where
     RequestPoint<N, L>: Clone + PartialEq,
     Source: PageCapture<RequestPoint<N, L>>,
 {
-    fn is_proven_by(
-        &self,
-        poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-        row: Option<&LaterRow<'_, Source, Self>>,
-    ) -> Result<bool> {
-        self.basis().map_or(Ok(false), |basis| basis.is_shown_by(poll, row))
+    fn is_shown_by_poll(&self, poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>) -> Result<bool> {
+        self.basis().map_or(Ok(false), |basis| basis.is_shown_by_poll(poll))
+    }
+
+    fn is_shown_by_row(&self, row: &LaterRow<'_, Source, Self>) -> bool {
+        self.basis().is_some_and(|basis| basis.is_shown_by_row(row))
+    }
+}
+
+/// A task's wait for a page. Every other signal comes from the poll itself.
+impl BuildsOn for MssqlDiagnosticSignal {
+    fn built_from(&self) -> Option<BuiltFrom<'_>> {
+        self.task_point().map(|point| BuiltFrom { poll: point.parent.capture_ref(), row: Some(point.page) })
+    }
+}
+
+impl<N, L, Source, Row> Provable<Source, RequestPoint<N, L>, MssqlFact<RequestPoint<N, L>, Source, Row>>
+    for MssqlDiagnosticSignal
+where
+    N: RequestSession,
+    L: ActivityLock,
+    RequestPoint<N, L>: Clone + PartialEq,
+    Source: PageCapture<RequestPoint<N, L>>,
+{
+    fn is_shown_by_poll(&self, poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>) -> Result<bool> {
+        Ok(self.task_point().is_some_and(|point| point.is_shown_by_poll(poll)))
+    }
+
+    fn is_shown_by_row(&self, row: &OwnLaterRow<'_, N, L, Source, Row>) -> bool {
+        let (MssqlFact::PageWaitTargetsScope { original_activity: Some(_), .. }, MssqlFact::PageWait(page)) =
+            (row.scope, row.fact)
+        else {
+            return false;
+        };
+        self.task_point().is_some_and(|point| point.is_shown_by_page(row.source, page, row.reference))
     }
 }
 

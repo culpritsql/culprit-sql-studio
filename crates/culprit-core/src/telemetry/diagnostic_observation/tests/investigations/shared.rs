@@ -12,8 +12,8 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::diagnostic_observation::tests::focus_frame;
 use crate::telemetry::{
-    ActivityObservation, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
-    DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner, PageWaitFocusPlan,
+    ActivityObservation, DiagnosticCheckpoint, DiagnosticFocusPlan, DiagnosticInvestigationEvent,
+    DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner,
     analyze_diagnostic_page_wait,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -599,12 +599,12 @@ fn delayed_middle_parent_keeps_exact_evidence_without_clearing_a_newer_positive_
     let second = observe(&middle, Some(&shared.checkpoint));
     let third = observe(&baseline(3, true, &shared.member), Some(&second.checkpoint));
     shared.scenario.episode = third.checkpoint.episodes[0].clone();
-    let PageWaitFocusPlan::Ready(focus) =
-        shared.scenario.episode.plan_page_wait_focus(&middle.0, &middle.2[0].1, &middle.2[0].0).unwrap()
+    let DiagnosticFocusPlan::Ready(question) =
+        shared.scenario.episode.plan_focus(&middle.0, &middle.2[0].1, &middle.2[0].0).unwrap()
     else {
         panic!()
     };
-    shared.scenario.focus = *focus;
+    shared.scenario.focus = question.page_wait().unwrap().clone();
     let intent = shared.intent();
     let (source, capture) = result(&shared, &intent);
     let update = analyze_diagnostic_page_wait(

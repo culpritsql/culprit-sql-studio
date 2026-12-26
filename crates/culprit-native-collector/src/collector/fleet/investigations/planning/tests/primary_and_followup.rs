@@ -27,7 +27,7 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
         assert!(episode.is_valid());
         let stage = episode.source_reads.get(fixture.focus.question).unwrap();
         assert_eq!(
-            possible_questions(&episode),
+            roster(&episode),
             vec![
                 EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                     culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks
@@ -51,7 +51,7 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
             )
             .unwrap();
         assert_eq!(
-            possible_questions(&terminal),
+            roster(&terminal),
             vec![
                 EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                     culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks
@@ -73,11 +73,11 @@ fn completed_primary_remains_settled_while_the_same_finite_roster_keeps_a_child(
         episode.plan_focus(&fixture.basis_source, original, &episode.first).unwrap(),
         DiagnosticFocusPlan::NotRequired
     );
-    let roster = possible_questions(&episode);
-    assert_eq!(roster.len(), MAX_PRIMARY_STAGES_PER_EPISODE + 1);
-    assert!(matches!(roster.last(), Some(EpisodeQuestion::Followup(stage))
+    let questions = roster(&episode);
+    assert_eq!(questions.len(), MAX_PRIMARY_STAGES_PER_EPISODE + 1);
+    assert!(matches!(questions.last(), Some(EpisodeQuestion::Followup(stage))
         if stage.focus == fixture.focus));
-    assert!(roster.len() <= MAX_PRIMARY_STAGES_PER_EPISODE + SourceReadQuestion::COUNT);
+    assert!(questions.len() <= MAX_PRIMARY_STAGES_PER_EPISODE + SourceReadQuestion::COUNT);
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn only_a_postgres_standby_asks_about_recovery_before_it_asks_what_the_query_doe
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
     for (engine, recovery_first) in [(POSTGRES, true), (MSSQL, false)] {
         let original = crate::capture_fixtures::readable_secondary_recovery::readable_secondary_original(engine);
-        let general = possible_questions(&original.episode);
+        let general = roster(&original.episode);
         assert!(matches!(general.as_slice(), [EpisodeQuestion::Primary(_), ..]), "{general:?}");
         assert!(general.iter().all(|question| matches!(question, EpisodeQuestion::Primary(_))), "{general:?}");
 
@@ -93,6 +93,6 @@ fn only_a_postgres_standby_asks_about_recovery_before_it_asks_what_the_query_doe
         let recovery = EpisodeQuestion::Followup(on_standby.source_reads.get(original.focus.question).unwrap());
         let mut expected = general;
         expected.insert(if recovery_first { 0 } else { expected.len() }, recovery);
-        assert_eq!(possible_questions(&on_standby), expected);
+        assert_eq!(roster(&on_standby), expected);
     }
 }

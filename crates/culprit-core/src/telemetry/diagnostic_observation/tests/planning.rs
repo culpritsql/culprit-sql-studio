@@ -4,8 +4,7 @@ use super::{
     DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, ExportedRecord, MeasurementScope, NativeIdentity,
     SourceObservation, TelemetryRecord, actor, digest, frame, lock_wait_actor, observe,
 };
-use crate::telemetry::ActivityWaitFocus;
-use crate::telemetry::PageWaitFocusPlan;
+use crate::telemetry::{ActivityWaitFocus, DiagnosticFocus, DiagnosticFocusPlan};
 use culprit_protocol::collector_fleet::MissingIdentity;
 
 type Baseline = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
@@ -16,11 +15,10 @@ fn restore(checkpoint: &DiagnosticCheckpoint) -> DiagnosticCheckpoint {
 
 fn ready(episode: &DiagnosticEpisode, baseline: &Baseline) -> ActivityWaitFocus {
     let (reference, original) = &baseline.2[0];
-    let PageWaitFocusPlan::Ready(focus) = episode.plan_page_wait_focus(&baseline.0, original, reference).unwrap()
-    else {
+    let DiagnosticFocusPlan::Ready(question) = episode.plan_focus(&baseline.0, original, reference).unwrap() else {
         panic!("the retained original still owes a qualified page question")
     };
-    *focus
+    question.page_wait().unwrap().clone()
 }
 
 /// Fixture changes describe another authenticated native capture, rather than modifying a row under its old receipt.
@@ -145,8 +143,8 @@ fn missing_native_identity_is_a_typed_unavailable_question_not_a_malformed_posit
         pending.analysis = DiagnosticAnalysisStatus::Pending;
         pending.issue = None;
         assert_eq!(
-            pending.plan_page_wait_focus(&baseline.0, &baseline.2[0].1, &baseline.2[0].0).unwrap(),
-            PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity { part }),
+            pending.plan_focus(&baseline.0, &baseline.2[0].1, &baseline.2[0].0).unwrap(),
+            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity { part }),
             "{missing}",
         );
     }
@@ -191,7 +189,7 @@ fn another_source_population_scope_or_epoch_cannot_borrow_a_retained_question() 
             }
         }
         rebind(&mut other);
-        assert!(episode.plan_page_wait_focus(&other.0, &other.2[0].1, &other.2[0].0).is_err(), "{changed}");
+        assert!(episode.plan_focus(&other.0, &other.2[0].1, &other.2[0].0).is_err(), "{changed}");
     }
 }
 
@@ -209,10 +207,11 @@ fn another_request_can_answer_for_the_same_page_and_nobody_for_another_one() {
             _ => row.wait.as_mut().unwrap().identified_resources[0].native.id = "5:1:100".into(),
         }
         let other = frame(2, vec![row], true);
-        let plan = episode.plan_page_wait_focus(&other.0, &other.2[0].1, &other.2[0].0);
+        let plan = episode.plan_focus(&other.0, &other.2[0].1, &other.2[0].0);
         assert_eq!(plan.is_err(), changed == "resource", "{changed}");
-        if let Ok(PageWaitFocusPlan::Ready(focus)) = plan {
-            assert_eq!(focus.participant().original, other.2[0].1, "the question is about the request that it names");
+        if let Ok(DiagnosticFocusPlan::Ready(question)) = plan {
+            let asked = &question.page_wait().unwrap().participant.original;
+            assert_eq!(*asked, other.2[0].1, "the question is about the request that it names");
         }
     }
     for sequence in [0, 4] {
@@ -225,7 +224,7 @@ fn another_request_can_answer_for_the_same_page_and_nobody_for_another_one() {
         snapshot.observed_until = at.clone();
         snapshot.at = at;
         rebind(&mut outside);
-        assert!(episode.plan_page_wait_focus(&outside.0, &outside.2[0].1, &outside.2[0].0).is_err());
+        assert!(episode.plan_focus(&outside.0, &outside.2[0].1, &outside.2[0].0).is_err());
     }
 }
 
@@ -236,11 +235,11 @@ fn a_modified_native_payload_cannot_use_the_original_receipt_even_with_the_same_
     let episode = &observed.checkpoint.episodes[0];
     let mut changed = baseline.2[0].1.clone();
     changed.elapsed_ms = Some(culprit_model::Counter::new(999));
-    assert!(episode.plan_page_wait_focus(&baseline.0, &changed, &baseline.2[0].0).is_err());
+    assert!(episode.plan_focus(&baseline.0, &changed, &baseline.2[0].0).is_err());
     let mut receipt = baseline.2[0].0.clone();
     receipt.payload_sha256 = digest(b"another-native-payload").into();
     assert!(receipt.is_valid());
-    assert!(episode.plan_page_wait_focus(&baseline.0, &baseline.2[0].1, &receipt).is_err());
+    assert!(episode.plan_focus(&baseline.0, &baseline.2[0].1, &receipt).is_err());
 }
 
 #[test]
@@ -265,14 +264,14 @@ fn native_question_planning_does_not_promote_cost_qualification_or_repeat_termin
     terminal.analysis = DiagnosticAnalysisStatus::Unresolved;
     terminal.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
     assert_eq!(
-        terminal.plan_page_wait_focus(&baseline.0, &baseline.2[0].1, &baseline.2[0].0).unwrap(),
-        PageWaitFocusPlan::NotRequired,
+        terminal.plan_focus(&baseline.0, &baseline.2[0].1, &baseline.2[0].0).unwrap(),
+        DiagnosticFocusPlan::NotRequired,
     );
     let locks = frame(1, vec![lock_wait_actor()], true);
     let observed = observe(&locks, None);
-    assert_eq!(
-        observed.checkpoint.episodes[0].plan_page_wait_focus(&locks.0, &locks.2[0].1, &locks.2[0].0).unwrap(),
-        PageWaitFocusPlan::NotRequired,
+    let plan = observed.checkpoint.episodes[0].plan_focus(&locks.0, &locks.2[0].1, &locks.2[0].0).unwrap();
+    assert!(
+        matches!(plan, DiagnosticFocusPlan::Ready(question) if matches!(*question, DiagnosticFocus::Blocking { .. }))
     );
 }
 

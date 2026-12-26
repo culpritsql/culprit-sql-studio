@@ -255,21 +255,9 @@ fn apply(
         .ok_or_else(|| rule_broken!(DeliveryProblem::Integrity.error()))?;
     let episodes = input.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
     let Some(episode) = episodes.into_iter().find(|episode| episode.id == episode_id) else { return Ok(()) };
-    let task_question = if let Some(task) = episode.signal.task_point() {
-        if task.parent != parent {
-            return Err(rule_broken!(DeliveryProblem::Integrity.error()));
-        }
-        let (source, native) = files.diagnostic_reference(task.page)?;
-        let plan = plan_page_task_holder_focus(&source, &native.record, task.page, &input.activity_frame()?)
-            .map_err(Rejected::Rule)?;
-        match plan {
-            DiagnosticFocusPlan::Ready(focus) => Some(focus),
-            _ => return Err(rule_broken!(DeliveryProblem::Integrity.error())),
-        }
-    } else {
-        None
-    };
-    if task_question.as_ref().is_some_and(|focus| !episode.matches_focus(focus)) {
+    // Whatever no poll shows is saved with the poll that its read was for.
+    let is_from_read = files.verify_built_from(&episode.signal)?.is_some();
+    if is_from_read && episode.signal.seen_by_read().is_none_or(|seen| seen.request != parent) {
         return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
     let matches_parent = match &change {
@@ -287,7 +275,7 @@ fn apply(
         },
         #[cfg(any(test, feature = "test-support"))]
         AnalysisChange::Unfocused { .. } => {
-            task_question.is_some()
+            is_from_read
                 || matches!(
                     episode.plan_focus(
                         &input.source,

@@ -15,6 +15,24 @@ mod primary_and_followup;
 mod task_holders;
 mod writers;
 
+/// What a round goes through for this incident.
+fn roster(episode: &DiagnosticEpisode) -> Vec<EpisodeQuestion<'_>> {
+    let (primary, too_many) = within_room(episode.primary_questions());
+    assert!(too_many.is_none(), "no engine names more than there is room for");
+    possible_questions(episode, primary)
+}
+
+#[test]
+fn an_engine_that_names_more_questions_than_an_incident_has_room_for_loses_the_last_ones_and_says_so() {
+    let named = [FocusedRecipeKind::Blocking, FocusedRecipeKind::CurrentRequestWork, FocusedRecipeKind::Blocking];
+    let named = named.map(RecipeSelector::Focused);
+    let (asked, too_many) = within_room(named[..2].to_vec());
+    assert!(asked == named[..2] && too_many.is_none());
+    let (asked, too_many) = within_room(named.to_vec());
+    assert_eq!(asked, named[..2]);
+    assert!(rule_of(&too_many.unwrap()).contains("investigation.primary_questions"));
+}
+
 #[tokio::test]
 async fn sealed_original_and_cost_evidence_prepare_one_verified_candidate_without_native_work() {
     let mut harness = Harness::new(1).await;
@@ -39,10 +57,7 @@ async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualifie
     let episodes = &page.checkpoints[0].episodes;
     let [episode] = episodes.as_slice() else { panic!("one native lock question, without invented timed symptoms") };
     assert!(matches!(episode.signal, DiagnosticSignal::LockWait { .. }));
-    assert_eq!(
-        possible_questions(episode),
-        [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Blocking))]
-    );
+    assert_eq!(roster(episode), [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Blocking))]);
     assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(harness.backend.components.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);

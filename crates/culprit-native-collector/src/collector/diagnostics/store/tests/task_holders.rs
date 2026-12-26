@@ -2,7 +2,7 @@ use super::shared::seal;
 use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
-use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus};
+use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus, plan_from_later_row};
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, identity::NativeIdentity, plan::digest,
 };
@@ -191,7 +191,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     .unwrap();
     let input = original(&mut files, None);
     let page = answer_about_the_tasks(&mut files, &input);
-    let DiagnosticFocusPlan::Ready(question) = plan_page_task_holder_focus(
+    let DiagnosticFocusPlan::Ready(question) = plan_from_later_row(
         &page.source,
         &page.rows[0].row.record,
         &page.rows[0].reference,

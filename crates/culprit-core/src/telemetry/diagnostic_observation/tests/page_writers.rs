@@ -13,7 +13,7 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS,
     PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
-    analyze_diagnostic_page_writers, plan_page_wait_writer_focus,
+    analyze_diagnostic_page_writers, plan_from_later_row,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusUpdate};
 use crate::telemetry::{DiagnosticOriginalRow, EngineDiagnosis};
@@ -217,16 +217,19 @@ fn frame_evidence(baseline: &Baseline, read_complete: bool) -> ActivityFrameEvid
     ActivityFrameEvidence::new(&baseline.0, &rows, read_complete).unwrap()
 }
 
+fn writers_of(
+    source: &CollectionDescription,
+    page: &PageWaitObservation,
+    reference: &DiagnosticEvidenceRef,
+    poll: &ActivityFrameEvidence<'_>,
+) -> culprit_model::Result<DiagnosticFocusPlan> {
+    plan_from_later_row(source, &super::page_record(page), reference, poll)
+}
+
 fn writer_focus(scenario: &Scenario) -> PageWaitWriterFocus {
     let frame = frame_evidence(&scenario.baseline, true);
     let DiagnosticFocusPlan::Ready(focus) = scenario.mapped.checkpoint.episodes[0]
-        .plan_page_wait_writers(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &scenario.page_ref,
-            &scenario.original,
-            &frame,
-        )
+        .plan_from_later_row(&scenario.page_source, &super::page_record(&scenario.page), &scenario.page_ref, &frame)
         .unwrap()
     else {
         panic!("a mapped qualified rowstore page owes a distinct writer question")
@@ -383,14 +386,7 @@ fn a_waiter_between_commands_leaves_only_the_other_requests_as_possible_writers(
 
     let alone = scenario_of(waiter, 0, Some(true));
     assert_eq!(
-        plan_page_wait_writer_focus(
-            &alone.page_source,
-            &super::page_record(&alone.page),
-            &alone.page_ref,
-            &alone.original,
-            &frame_evidence(&alone.baseline, true),
-        )
-        .unwrap(),
+        writers_of(&alone.page_source, &alone.page, &alone.page_ref, &frame_evidence(&alone.baseline, true)).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable),
         "nobody is left to ask about, and no later request is asked instead"
     );
@@ -412,8 +408,7 @@ fn a_page_wait_whose_statement_text_is_hidden_has_no_writer_question() {
     let (reference, page) = &focused.2[0];
     let frame = frame_evidence(&scenario.baseline, true);
     assert_eq!(
-        plan_page_wait_writer_focus(&focused.0, &super::page_record(page), reference, &scenario.original, &frame)
-            .unwrap(),
+        writers_of(&focused.0, page, reference, &frame).unwrap(),
         DiagnosticFocusPlan::from(culprit_protocol::collector_fleet::MissingIdentity::Statement),
     );
 }
@@ -439,8 +434,7 @@ fn a_mapped_header_for_another_page_cannot_start_a_writer_investigation() {
     );
     let frame = frame_evidence(&scenario.baseline, true);
     assert_eq!(
-        plan_page_wait_writer_focus(&focused.0, &super::page_record(page), reference, &scenario.original, &frame)
-            .unwrap(),
+        writers_of(&focused.0, page, reference, &frame).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
     );
 }
@@ -456,14 +450,7 @@ fn unknown_original_updateability_cannot_authorize_or_advertise_a_writer_questio
         Err(DiagnosticAnalysisIssue::EvidenceUnavailable)
     );
     assert_eq!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &scenario.page_ref,
-            &scenario.original,
-            &frame,
-        )
-        .unwrap(),
+        writers_of(&scenario.page_source, &scenario.page, &scenario.page_ref, &frame).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable),
     );
     let mut known = writer_focus(&scenario_with_role(2, Some(true)));
@@ -517,7 +504,7 @@ fn unsupported_outside_io_and_allocation_questions_do_not_become_missing_role_wr
         let frame = frame_evidence(&baseline, true);
         let (reference, page) = &focused.2[0];
         assert_eq!(
-            plan_page_wait_writer_focus(&focused.0, &super::page_record(page), reference, original, &frame).unwrap(),
+            writers_of(&focused.0, page, reference, &frame).unwrap(),
             DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
             "{kind} retains its independent original question, without acquiring writer scope or a role",
         );
@@ -534,42 +521,15 @@ fn another_page_receipt_or_modified_original_frame_cannot_authorize_a_writer_que
     let frame = frame_evidence(&scenario.baseline, true);
     let mut receipt = scenario.page_ref.clone();
     receipt.payload_sha256 = digest(b"changed mapped page").into();
-    assert!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &receipt,
-            &scenario.original,
-            &frame
-        )
-        .is_err()
-    );
+    assert!(writers_of(&scenario.page_source, &scenario.page, &receipt, &frame).is_err());
     let mut other = scenario.baseline.clone();
     other.2[0].1.statement_identity = Some(NativeIdentity::new("replacement-statement"));
     rebind(&mut other);
     let other_frame = frame_evidence(&other, true);
-    assert!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &scenario.page_ref,
-            &scenario.original,
-            &other_frame,
-        )
-        .is_err()
-    );
+    assert!(writers_of(&scenario.page_source, &scenario.page, &scenario.page_ref, &other_frame).is_err());
     let mut other_page = scenario.page.clone();
     other_page.target.as_mut().unwrap().header.page_id += 1;
-    assert!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&other_page),
-            &scenario.page_ref,
-            &scenario.original,
-            &frame,
-        )
-        .is_err()
-    );
+    assert!(writers_of(&scenario.page_source, &other_page, &scenario.page_ref, &frame).is_err());
 }
 
 #[test]
@@ -579,14 +539,7 @@ fn a_missing_original_on_an_incomplete_archive_is_unavailable_without_substituti
     incomplete.2.remove(0);
     let frame = frame_evidence(&incomplete, false);
     assert_eq!(
-        plan_page_wait_writer_focus(
-            &scenario.page_source,
-            &super::page_record(&scenario.page),
-            &scenario.page_ref,
-            &scenario.original,
-            &frame
-        )
-        .unwrap(),
+        writers_of(&scenario.page_source, &scenario.page, &scenario.page_ref, &frame).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable),
     );
     assert_eq!(scenario.mapped.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Active);
@@ -1007,11 +960,10 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
     assert!(!finished.has_owed_question());
     assert_eq!(
         finished
-            .plan_page_wait_writers(
+            .plan_from_later_row(
                 &scenario.page_source,
                 &super::page_record(&scenario.page),
                 &scenario.page_ref,
-                &scenario.original,
                 &frame_evidence(&scenario.baseline, true),
             )
             .unwrap(),

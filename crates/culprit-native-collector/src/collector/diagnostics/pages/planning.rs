@@ -68,7 +68,7 @@ fn qualify_task_questions(
     for episode in &mut update.checkpoint.episodes {
         if episode.analysis.needs_work()
             && episode.latest.capture_ref() == input.parent
-            && episode.signal.task_point().is_some()
+            && episode.signal.seen_by_read().is_some()
             && let Some(issue) = reason_after_poll(episode, declared_issue(recipe))
         {
             (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Deferred, Some(issue));

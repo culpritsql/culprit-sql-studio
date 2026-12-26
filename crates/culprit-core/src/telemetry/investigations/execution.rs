@@ -144,7 +144,7 @@ impl DiagnosticInvestigationIntent {
         self.is_valid()
             && episode.is_valid()
             && episode.scope == *scope
-            && episode.signal.task_point().is_some_and(|point| point.parent.belongs_to(&focus.parent.capture_ref()))
+            && episode.signal.seen_by_read().is_some_and(|seen| seen.request.belongs_to(&focus.parent.capture_ref()))
     }
 
     /// Native result facts must retain this exact question and the separately admitted execution generation.

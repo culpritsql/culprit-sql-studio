@@ -388,19 +388,39 @@ class EngineRosterTests(unittest.TestCase):
 
     def test_every_engine_that_asks_a_question_checks_what_it_is_made_from(self):
         text = roster.render_knowledge_union(self.manifest)
-        questions = text.split("macro_rules! engine_focuses")[1].split("macro_rules!")[0]
+        questions, signals = (text.split(f"macro_rules! engine_{name}")[1].split("macro_rules!")[0] for name in ("focuses", "signals"))
         asking = [owner.variant for owner in self.manifest.owners if owner.knowledge.focus]
         silent = [owner.variant for owner in self.manifest.owners if not owner.knowledge.focus]
-        self.assertTrue(asking and silent)
-        for union, without in (("$union", []), ("$Fact", silent)):
-            for contract, call, nothing in (("BuildsOn", "BuildsOn::built_from(own)", "None"),
-                                            ("Provable<$Source, $Request, $Fact>", "is_proven_by_own(own, poll, row)", "Ok(false)")):
-                own = questions.split(f"::{contract} for {union} {{")[1].split("\n        }\n")[0]
+        own_signal_alone = [owner.variant for owner in self.manifest.owners if owner.knowledge.signal and not owner.knowledge.focus]
+        self.assertTrue(asking and silent and own_signal_alone)
+        checks = (("fn built_from(", "BuildsOn::built_from(own)", "None"),
+                  ("fn is_shown_by_poll(", "is_shown_by_poll_of::<_, _, $Fact, _>(own, poll)", "Ok(false)"),
+                  ("fn is_shown_by_row(", "is_shown_by_own_row::<_, $Request, _, _>(own, row)", "false"))
+        for macro, union, without in ((questions, "$union", []), (questions, "$Fact", silent), (signals, "$union", own_signal_alone)):
+            own = "".join(part.split("\n        }\n")[0] for contract in ("BuildsOn", "Provable<$Source, $Request, $Fact>")
+                          for part in macro.split(f"::{contract} for {union} {{")[1:])
+            for method, call, nothing in checks:
+                self.assertEqual(own.count(method), 1, (union, method))
+                answers = own.split(method)[1].split("            }")[0]
                 for variant in asking:
-                    self.assertIn(f"Self::{variant}(own) => ::culprit_protocol::own_focus::{call},", own, (union, contract))
+                    self.assertIn(f"Self::{variant}(own) => ::culprit_protocol::own_focus::{call},", answers, (union, method))
                 nobody = " | ".join(f"Self::{variant}(_)" for variant in without)
-                self.assertEqual(own.count(f"{nobody} => {nothing}," if nobody else "(_)"), 1 if nobody else 0, (union, contract))
-                self.assertNotIn(" _ =>", own, "a new engine has to say whether it asks")
+                self.assertEqual(answers.count(f"{nobody} => {nothing}," if nobody else "(_)"), 1 if nobody else 0, (union, method))
+                self.assertNotIn(" _ =>", answers, "a new engine has to say whether it asks")
+
+    def test_only_the_engine_of_an_incident_plans_its_own_questions(self):
+        text = roster.render_knowledge_union(self.manifest)
+        questions, signals = (text.split(f"macro_rules! engine_{name}")[1].split("macro_rules!")[0] for name in ("focuses", "signals"))
+        for owner in self.manifest.owners:
+            asks = 1 if owner.knowledge.focus else 0
+            module, own = f"$crate::{owner.tag.replace('-', '_')}", owner.variant
+            for call in ("next(incident)", "about_request(incident, request, seen, poll)"):
+                planned = [line for line in questions.splitlines() if f"if *engine == {module}::ID " in line and call in line]
+                self.assertEqual([f"::{own}" in line for line in planned], [True] * asks, (owner.tag, call))
+            for macro, made in ((questions, f"{owner.knowledge.focus}<$Request>"), (signals, owner.knowledge.signal)):
+                lines = [line for line in macro.splitlines() if f"from_own_row::<_, _, _, _, {module}::" in line]
+                self.assertEqual([f"{module}::{made}>(row, poll)" in line and f"Self::{own}(*own)" in line for line in lines],
+                                 [True] * asks, (owner.tag, made))
 
     def test_an_answer_counts_only_for_a_signal_of_its_own_engine(self):
         text = roster.render_knowledge_union(self.manifest)

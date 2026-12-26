@@ -321,12 +321,12 @@ async fn question(
             Focused::PageWaitWriters => {
                 let waiter = page_wait(&activity, false)?;
                 let selection =
-                    CollectionSelection::focused_wait_snapshot(dataset(MssqlDataset::PageWaitTargets), waiter.clone());
+                    CollectionSelection::focused_wait_snapshot(dataset(MssqlDataset::PageWaitTargets), waiter);
                 let page = Box::pin(captures.capture(selection, &cancellation)).await?;
                 let [record] = page.records.as_slice() else { return Err(missing("the page wait has ended")) };
                 let reference = page.reference(0)?;
                 let plan = activity.with_activity_frame(|frame| {
-                    plan_page_wait_writer_focus(page.source()?, &record.record, &reference, &waiter, frame)
+                    plan_from_later_row(page.source()?, &record.record, &reference, frame)
                 })?;
                 let DiagnosticFocusPlan::Ready(focus) = plan else { return Err(missing("no writer of this page")) };
                 focus.activity_selection().ok_or_else(|| missing("no question about writers"))?
@@ -337,7 +337,7 @@ async fn question(
                 for (ordinal, record) in pages.records.iter().enumerate() {
                     let reference = pages.reference(ordinal)?;
                     let plan = activity.with_activity_frame(|frame| {
-                        plan_page_task_holder_focus(pages.source()?, &record.record, &reference, frame)
+                        plan_from_later_row(pages.source()?, &record.record, &reference, frame)
                     })?;
                     if let DiagnosticFocusPlan::Ready(focus) = plan {
                         selected = focus.activity_selection();

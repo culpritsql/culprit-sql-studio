@@ -22,14 +22,14 @@ use culprit_protocol::{
 #[cfg(any(test, feature = "test-support"))]
 mod earlier_poll;
 mod heavy_statements;
-mod mssql;
+mod later_read;
 mod originals;
 mod replication_pressure;
 mod waits;
 #[cfg(any(test, feature = "test-support"))]
 pub use earlier_poll::a_second_earlier;
 pub use heavy_statements::{HeavyStatementEvidence, can_change_incidents};
-pub use mssql::observe_diagnostic_page_tasks;
+pub use later_read::observe_diagnostic_later_read;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
 pub use replication_pressure::ReplicationHistoryFrame;
 pub(in crate::telemetry) use waits::lock_waits;

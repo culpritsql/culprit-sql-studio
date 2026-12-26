@@ -3,7 +3,7 @@ use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, DiagnosticFocus, DiagnosticFocusPlan,
-    ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_page_task_holder_focus,
+    ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_from_later_row,
 };
 use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
 use culprit_model::error::Result;
@@ -15,6 +15,7 @@ use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 mod incidents;
+mod proofs;
 
 struct Scenario {
     source: CollectionDescription,
@@ -147,7 +148,7 @@ impl Scenario {
         ActivityFrameEvidence::new(&self.source, &rows, complete).unwrap()
     }
     fn plan(&self, complete: bool) -> Result<DiagnosticFocusPlan> {
-        plan_page_task_holder_focus(&self.page_source, &self.page_record(), &self.page_ref, &self.frame(complete))
+        plan_from_later_row(&self.page_source, &self.page_record(), &self.page_ref, &self.frame(complete))
     }
 }
 

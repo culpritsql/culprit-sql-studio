@@ -12,7 +12,8 @@ use culprit_core::evidence::RangeManifest;
 use culprit_model::plan::digest;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
-    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy,
+    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, collector_diagnostics::WholePoll,
+    collector_fleet::ActivityPolicy,
 };
 
 struct ManualArchive {
@@ -144,7 +145,7 @@ impl ManualArchive {
             .collect::<Vec<_>>();
         let frame = ActivityFrameEvidence::new(&fixture.activity_source, &activity, true).unwrap();
         let DiagnosticFocusPlan::Ready(question) =
-            plan_page_task_holder_focus(&fixture.page_source, &exported.record, &reference, &frame).unwrap()
+            plan_from_later_row(&fixture.page_source, &exported.record, &reference, &frame).unwrap()
         else {
             panic!()
         };
@@ -173,7 +174,7 @@ async fn authenticate_question(
 ) -> Result<()> {
     let question = DiagnosticFocus::own(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(focus.clone()) });
     let from = question.built_from().unwrap();
-    super::super::built_from::authenticate(store, contract, &question, &from).await
+    super::super::built_from::authenticate(store, contract, &question, &from).await.map(drop)
 }
 
 fn request(selection: CollectionSelection) -> CollectionRequest {
@@ -204,8 +205,11 @@ async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cann
     )
     .unwrap();
     assert!(episode.is_valid());
+    let from = episode.signal.built_from().unwrap();
     assert!(
-        super::super::task_holders::authenticate_episode(&fixture.store, &fixture.contract, &episode).await.is_err(),
+        super::super::built_from::authenticate(&fixture.store, &fixture.contract, &episode.signal, &from)
+            .await
+            .is_err(),
         "None is useful manual evidence, never a pre-native paired incident declaration"
     );
 }
@@ -286,7 +290,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         })
         .unwrap();
     let frame = ActivityFrameEvidence::new(source, &activity, true).unwrap();
-    let DiagnosticFocusPlan::Ready(question) = episode.plan_page_wait_tasks_focus(&frame).unwrap() else {
+    let DiagnosticFocusPlan::Ready(question) = episode.plan_from_poll(WholePoll::First, &frame).unwrap() else {
         panic!("actual sealed long-running participant")
     };
     // The independent cost fields are structural fixture data only. This read-only test authenticates original

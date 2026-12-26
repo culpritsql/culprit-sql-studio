@@ -51,11 +51,12 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
             )
         })
         .unwrap();
-    let PageWaitFocusPlan::Ready(focus) =
-        episode.plan_page_wait_focus(&original.source, row, &original.rows[0].reference).unwrap()
+    let DiagnosticFocusPlan::Ready(question) =
+        episode.plan_focus(&original.source, row, &original.rows[0].reference).unwrap()
     else {
         panic!()
     };
+    let focus = question.page_wait().unwrap();
     let mut source = fixture.page_source;
     let mut records = fixture.page_rows;
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };

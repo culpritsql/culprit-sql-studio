@@ -16,23 +16,23 @@ use culprit_protocol::{
 
 /// A task waits for a page only for moments, while the work of the whole request goes on. So the tasks come before the
 /// general question about a long-running request, and that one follows in any case.
-pub const BEFORE_CURRENT_WORK: MssqlFocusedRecipeKind = MssqlFocusedRecipeKind::PageWaitTasks;
+pub(crate) const BEFORE_CURRENT_WORK: MssqlFocusedRecipeKind = MssqlFocusedRecipeKind::PageWaitTasks;
 
 type QuestionAboutRequest<Row> = fn(Box<ActivityRequestFocus<Row>>) -> MssqlDiagnosticFocus<Row>;
 
 impl MssqlDiagnosticSignal {
     /// Once the page is known, prefer investigating its writers before repeating the wait lookup.
-    pub fn primary_questions(&self, report: Option<&MssqlDiagnosticReport>) -> [Option<MssqlFocusedRecipeKind>; 2] {
+    pub fn primary_questions(&self, report: Option<&MssqlDiagnosticReport>) -> Vec<MssqlFocusedRecipeKind> {
         use MssqlFocusedRecipeKind as Recipe;
         match self {
-            Self::PageTaskWait { .. } => [Some(Recipe::PageTaskHolders), None],
-            Self::RequestMemory { .. } => [Some(Recipe::RequestMemory), None],
-            Self::CompilationAdmission { .. } => [Some(Recipe::CompilationAdmission), None],
+            Self::PageTaskWait { .. } => vec![Recipe::PageTaskHolders],
+            Self::RequestMemory { .. } => vec![Recipe::RequestMemory],
+            Self::CompilationAdmission { .. } => vec![Recipe::CompilationAdmission],
             Self::PageWait { .. } if report.is_some_and(|report| report.leads_on_from().is_some()) => {
-                [Some(Recipe::PageWaitWriters), Some(Recipe::PageWait)]
+                vec![Recipe::PageWaitWriters, Recipe::PageWait]
             }
-            Self::PageWait { .. } => [Some(Recipe::PageWait), None],
-            Self::WorkerStarvation { .. } | Self::LogRateGovernance { .. } => [None, None],
+            Self::PageWait { .. } => vec![Recipe::PageWait],
+            Self::WorkerStarvation { .. } | Self::LogRateGovernance { .. } => Vec::new(),
         }
     }
 

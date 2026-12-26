@@ -1,13 +1,17 @@
 //! What an engine says about earlier captures is checked by the engine itself, against the captures that the host loaded.
-use super::{ActivityObservation, CollectionDescription, DiagnosticFocus, Result};
+use super::{ActivityObservation, CollectionDescription, DiagnosticEvidenceRef, DiagnosticFocus, EngineFocus, Result};
 use crate::{
     facts::EngineFact,
-    telemetry::{ActivityFrameEvidence, SourceObservation, TelemetryRecord},
+    telemetry::{
+        ActivityFrameEvidence, DiagnosticEpisode, DiagnosticSignal, EngineSignal, SourceObservation, TelemetryRecord,
+    },
 };
 use culprit_model::CaptureIdentity;
 use culprit_protocol::{
-    DiagnosticEvidenceRef,
-    own_focus::{BuildsOn, BuiltFrom, LaterRow, Provable},
+    DiagnosticCaptureRef,
+    activity::ActivityFrameRow,
+    diagnostic_revision::FocusPlan,
+    own_focus::{BuildsOn, BuiltFrom, FromLaterRow, LaterRow, Provable},
 };
 
 /// The captures that a read goes back to. The ledger keeps them until the read has its diagnosis. A question names its
@@ -28,29 +32,53 @@ impl<T: Provable<CollectionDescription, ActivityObservation, EngineFact>> Provab
 /// The host itself checks what a question starts from that every engine can ask.
 impl BuildsOn for DiagnosticFocus {
     fn built_from(&self) -> Option<BuiltFrom<'_>> {
-        match self {
-            Self::Engine(question) => question.built_from(),
-            Self::RecordedExecution { .. }
-            | Self::SourceRead { .. }
-            | Self::Blocking { .. }
-            | Self::CurrentRequestWork { .. } => None,
-        }
+        self.of_its_engine()?.built_from()
     }
 }
 
 impl Provable<CollectionDescription, ActivityObservation, EngineFact> for DiagnosticFocus {
-    fn is_proven_by(
-        &self,
+    fn is_shown_by_poll(&self, poll: &ActivityFrameEvidence<'_>) -> Result<bool> {
+        self.of_its_engine().map_or(Ok(false), |question| question.is_shown_by_poll(poll))
+    }
+
+    fn is_shown_by_row(&self, row: &LaterRow<'_, CollectionDescription, EngineFact>) -> bool {
+        self.of_its_engine().is_some_and(|question| question.is_shown_by_row(row))
+    }
+}
+
+/// The host itself checks a signal that every engine can have.
+impl BuildsOn for DiagnosticSignal {
+    fn built_from(&self) -> Option<BuiltFrom<'_>> {
+        self.of_its_engine()?.built_from()
+    }
+}
+
+impl Provable<CollectionDescription, ActivityObservation, EngineFact> for DiagnosticSignal {
+    fn is_shown_by_poll(&self, poll: &ActivityFrameEvidence<'_>) -> Result<bool> {
+        self.of_its_engine().map_or(Ok(false), |signal| signal.is_shown_by_poll(poll))
+    }
+
+    fn is_shown_by_row(&self, row: &LaterRow<'_, CollectionDescription, EngineFact>) -> bool {
+        self.of_its_engine().is_some_and(|signal| signal.is_shown_by_row(row))
+    }
+}
+
+/// Only an engine makes something out of a row of a later read.
+impl FromLaterRow<CollectionDescription, ActivityObservation, EngineFact> for DiagnosticFocus {
+    fn from_later_row(
+        row: &LaterRow<'_, CollectionDescription, EngineFact>,
         poll: &ActivityFrameEvidence<'_>,
-        row: Option<&LaterRow<'_, CollectionDescription, EngineFact>>,
-    ) -> Result<bool> {
-        match self {
-            Self::Engine(question) => question.is_proven_by(poll, row),
-            Self::RecordedExecution { .. }
-            | Self::SourceRead { .. }
-            | Self::Blocking { .. }
-            | Self::CurrentRequestWork { .. } => Ok(false),
-        }
+    ) -> Result<FocusPlan<Self>> {
+        Ok(EngineFocus::from_later_row(row, poll)?.bind(|question| Self::Engine(*question)))
+    }
+}
+
+impl FromLaterRow<CollectionDescription, ActivityObservation, EngineFact> for DiagnosticSignal {
+    fn from_later_row(
+        row: &LaterRow<'_, CollectionDescription, EngineFact>,
+        poll: &ActivityFrameEvidence<'_>,
+    ) -> Result<FocusPlan<Self>> {
+        Ok(EngineSignal::from_later_row(row, poll)?.bind(|signal| Self::Engine(*signal)))
     }
 }
 
@@ -68,7 +96,7 @@ impl CollectionDescription {
         }
     }
 
-    fn later_row<'a>(
+    pub(super) fn later_row<'a>(
         &'a self,
         reference: &'a DiagnosticEvidenceRef,
         record: &'a TelemetryRecord,
@@ -79,7 +107,8 @@ impl CollectionDescription {
 }
 
 /// Whether these are the captures that `built` names, and show what it says. The caller loads them, and makes sure that
-/// each is whole and has the content that its reference names.
+/// each is whole and has the content that its reference names. Nothing else proves it: a capture alone can only
+/// contradict it.
 pub fn is_proven(
     built: &impl ProvableHere,
     poll: &ActivityFrameEvidence<'_>,
@@ -89,6 +118,50 @@ pub fn is_proven(
     if !poll.source().is_poll() || !poll.belongs_to(&from.poll) || from.row.is_some() != row.is_some() {
         return Ok(false);
     }
-    let Some((reference, (source, record))) = from.row.zip(row) else { return built.is_proven_by(poll, None) };
-    source.later_row(reference, record).map_or(Ok(false), |row| built.is_proven_by(poll, Some(&row)))
+    if let Some((reference, (source, record))) = from.row.zip(row) {
+        let row = source.later_row(reference, record).filter(|row| was_read_for(row, poll, &from.poll));
+        if !row.is_some_and(|row| built.is_shown_by_row(&row)) {
+            return Ok(false);
+        }
+    }
+    built.is_shown_by_poll(poll)
+}
+
+/// Each capture alone can fit, and still belong to another incident. The later read names the poll that it was for, if
+/// it was for a certain one, and it ran on the same server.
+fn was_read_for(
+    row: &LaterRow<'_, CollectionDescription, EngineFact>,
+    poll: &ActivityFrameEvidence<'_>,
+    named: &DiagnosticCaptureRef,
+) -> bool {
+    (&row.source.target, &row.source.partition) == (&poll.source().target, &poll.source().partition)
+        && row.scope.built_from().is_none_or(|read| read.poll == *named)
+}
+
+impl DiagnosticEpisode {
+    /// Whether one of the captures that its signal was made from contradicts it, also when the other one isn't here.
+    /// `None` if it wasn't made from this row. A capture that doesn't contradict it proves nothing, see [`is_proven`].
+    pub(crate) fn is_contradicted_by(
+        &self,
+        reference: &DiagnosticEvidenceRef,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<bool> {
+        let seen = self.signal.seen_by_read()?;
+        let fits = if reference == seen.request {
+            record.activity_observation().is_some_and(|observation| {
+                let row = ActivityFrameRow { observation, reference: Some(reference) };
+                let poll = ActivityFrameEvidence::new(source, &[row], false);
+                source.is_poll()
+                    && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
+                    && poll.and_then(|poll| self.signal.is_shown_by_poll(&poll)).unwrap_or(false)
+            })
+        } else if reference == seen.row {
+            (&source.target, &source.partition) == (&self.scope.target, &self.scope.partition)
+                && source.later_row(reference, record).is_some_and(|row| self.signal.is_shown_by_row(&row))
+        } else {
+            return None;
+        };
+        Some(!fits)
+    }
 }

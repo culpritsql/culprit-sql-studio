@@ -63,6 +63,17 @@ impl DiagnosticFocus {
         Self::Engine(question.into())
     }
 
+    /// `None` for a question that every engine can ask.
+    pub(super) fn of_its_engine(&self) -> Option<&EngineFocus> {
+        match self {
+            Self::Engine(question) => Some(question),
+            Self::RecordedExecution { .. }
+            | Self::SourceRead { .. }
+            | Self::Blocking { .. }
+            | Self::CurrentRequestWork { .. } => None,
+        }
+    }
+
     fn origin(&self) -> Origin<'_> {
         match self {
             Self::RecordedExecution { focus } => Origin::Execution(focus),
@@ -73,13 +84,7 @@ impl DiagnosticFocus {
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::Engine(question) => Some(question.owner()),
-            Self::RecordedExecution { .. }
-            | Self::SourceRead { .. }
-            | Self::Blocking { .. }
-            | Self::CurrentRequestWork { .. } => None,
-        }
+        self.of_its_engine().map(EngineFocus::owner)
     }
 
     /// The request that the question is about, as a poll saw it.
@@ -114,7 +119,7 @@ impl DiagnosticFocus {
     }
     /// The request that justifies a question about every request of its poll.
     pub fn population_participant(&self) -> Option<&ActivityRequestFocus> {
-        let Self::Engine(question) = self else { return None };
+        let question = self.of_its_engine()?;
         question.whole_poll().map(|_| question.participant())
     }
     pub(super) fn ask_about(&mut self, others: AskedChain) {

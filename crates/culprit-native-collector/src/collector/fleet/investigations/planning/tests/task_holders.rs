@@ -10,7 +10,7 @@ async fn a_task_point_prepares_only_its_holder_question_from_the_two_exact_origi
     let mut harness = paired_harness().await;
     let episode = task_episode(&harness).await;
     assert_eq!(
-        possible_questions(&episode),
+        roster(&episode),
         [EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
             culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders
         )))]
@@ -69,7 +69,7 @@ async fn missing_original_task_page_never_chooses_a_current_actor_or_opens_a_sou
         journal: &harness.journal,
         recovery: None,
         round: &round,
-        population_frames: BTreeMap::new(),
+        polls: BTreeMap::new(),
         execution_owners: BTreeMap::new(),
     };
     let focus = evidence

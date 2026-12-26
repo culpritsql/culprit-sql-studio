@@ -4,6 +4,7 @@
 
 use crate::incident_limit::Trouble;
 use culprit_model::{ActivityKey, i18n::Message};
+use culprit_protocol::{diagnostic_scope::DiagnosticScope, own_focus::SeenByRead};
 
 /// How the history of incidents names a signal.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,4 +38,8 @@ pub trait OwnSignal: Trouble {
     fn activity_key(&self) -> &ActivityKey;
     fn name(&self) -> SignalName;
     fn general_question(&self) -> GeneralQuestion;
+    /// What it is about, if no poll shows that. It happened at one moment, so no poll can tell when it is over.
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>>;
+    /// Whether an incident of this source can have it.
+    fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool;
 }
