@@ -99,7 +99,7 @@ fn original() -> SnapshotDraft {
     };
     assert!(retention.is_valid());
     pressure.native.wait_counters = Some(Box::new(WaitCounterSnapshot {
-        pool_current: None,
+        scope: None,
         context: None,
         sources: vec![StateSourceCoverage::collected(SOURCE.into(), 0)],
         observations: vec![],

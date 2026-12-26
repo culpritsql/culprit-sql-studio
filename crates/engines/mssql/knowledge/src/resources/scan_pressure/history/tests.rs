@@ -1,4 +1,16 @@
-use super::{sources, wait_snapshot, waits};
+use super::{WaitCounterSnapshot, sources, wait_snapshot, waits};
+use crate::facts::MssqlFact;
+use culprit_protocol::wait_semantics::{counters::WaitCounterRead, snapshot::OwnWaitCounters};
+use std::convert::Infallible;
+
+/// What a host asks of the counters of a scan: the rules for every engine, those for these waits, and the engine's proof.
+fn holds_up(counters: &WaitCounterSnapshot<Infallible>) -> bool {
+    let WaitCounterSnapshot { scope, context, sources, observations, read_complete } = counters;
+    let read = WaitCounterRead::checked(context.as_ref(), sources, observations, *read_complete);
+    scope.is_none()
+        && observations.iter().all(|row| row.matches_mechanism(&waits::RULES))
+        && read.is_some_and(|read| MssqlFact::<(), (), ()>::proves(None, &read))
+}
 
 #[test]
 fn wait_snapshot_preserves_scope_unknown_reset_and_inconsistent_wait_totals() {
@@ -28,7 +40,7 @@ fn wait_snapshot_preserves_scope_unknown_reset_and_inconsistent_wait_totals() {
             ]),
             Some(collector_context.clone()),
         );
-        assert!(bound.checked_for(&crate::ID, &waits::RULES).is_some());
+        assert!(holds_up(&bound));
         assert_eq!(bound.context.as_ref(), Some(&collector_context));
         assert!(bound.read_complete);
         assert_eq!(bound.sources[0].records, 4);
@@ -57,7 +69,7 @@ fn wait_snapshot_preserves_scope_unknown_reset_and_inconsistent_wait_totals() {
         let expected_state = coverage.state;
         let bound = wait_snapshot(result, None);
         assert_eq!(bound.sources, vec![coverage]);
-        assert!(bound.checked_for(&crate::ID, &waits::RULES).is_some());
+        assert!(holds_up(&bound));
         assert_eq!(bound.sources[0].state, expected_state);
         assert_eq!(bound.sources[0].stopped, expected_stop);
         assert!(bound.observations.is_empty());
@@ -66,7 +78,7 @@ fn wait_snapshot_preserves_scope_unknown_reset_and_inconsistent_wait_totals() {
 
     // Signal wait exceeding total wait is retained as raw input with resource_wait_time_ms() == None.
     let inconsistent = wait_snapshot(Ok(vec![sample("WRITELOG", MeasurementScope::Server, 1, 1, 2)]), None);
-    assert!(inconsistent.checked_for(&crate::ID, &waits::RULES).is_some());
+    assert!(holds_up(&inconsistent));
     assert_eq!(inconsistent.observations[0].wait_time_ms, culprit_model::Counter::new(1));
     assert_eq!(inconsistent.observations[0].signal_wait_time_ms, culprit_model::Counter::new(2));
     assert_eq!(inconsistent.observations[0].resource_wait_time_ms(), None);

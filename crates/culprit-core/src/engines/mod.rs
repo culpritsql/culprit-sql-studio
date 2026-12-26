@@ -35,6 +35,7 @@ pub(crate) mod statements;
 mod tests;
 #[cfg(test)]
 mod value_admission_tests;
+pub(crate) mod wait_counters;
 pub(crate) mod waits;
 
 pub(crate) use culprit_portable_roster::PlanView;
@@ -43,8 +44,7 @@ pub(crate) use native::native_spec_for_id;
 pub use native::{
     CommitLogIncreases, NativeChecks, NativeCommitPipeline, NativeDiagnosticInputs, NativeEngineSpec,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
-    NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, SharingGap,
-    native_spec,
+    NativeRequests, NativeScan, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, SharingGap, native_spec,
 };
 pub use own_policies::own_policies;
 pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};

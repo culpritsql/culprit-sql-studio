@@ -1,5 +1,5 @@
-//! Match wait counters to their original pool authority or the current scan namespace.
-use crate::{SnapshotDraft as Snapshot, telemetry::WaitCounterSnapshot};
+//! Match wait counters to the scope they were read with, or to the current scan's namespace.
+use crate::{SnapshotDraft as Snapshot, engines, telemetry::WaitCounterSnapshot};
 use culprit_model::{EngineId, Error, Result, locate_error, t};
 use culprit_protocol::{ObservationReadContext, reports::wait_counter_report::WaitCounterReport};
 
@@ -7,9 +7,10 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
     let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.wait_counters.as_deref()) else {
         return Ok(None);
     };
-    // The original pool authority remains shared history. A later database scan cannot rebind it.
-    if let Some(authority) = &read.pool_current {
-        return explain(read, authority.before.pool.engine.clone()).map(Some);
+    // Counters with a scope of their own stay the history of what they were read from. A later scan of a database can't
+    // claim them.
+    if let Some(scope) = &read.scope {
+        return explain(read, scope.engine()).map(Some);
     }
     let comparison = read
         .context
@@ -25,9 +26,15 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
     Ok(Some(report))
 }
 
+/// The engine that recorded the counters, if the read says so.
+pub(crate) fn recorded_owner(read: &WaitCounterSnapshot) -> Option<EngineId> {
+    let of_context = || Some(read.context.as_ref()?.native()?.target.engine());
+    read.scope.as_ref().map(|scope| scope.engine()).or_else(of_context)
+}
+
 pub fn explain(read: &WaitCounterSnapshot, engine: EngineId) -> Result<WaitCounterReport> {
     let counters = crate::telemetry::checked_wait_counters(read, &engine).ok_or_else(|| locate_error!(invalid()))?;
-    let limitations = read.pool_current.iter().flat_map(|authority| authority.wait_limitations());
+    let limitations = read.scope.iter().flat_map(|scope| engines::wait_counters::limitations(scope));
     culprit_checks::views::wait_counters::explain(counters, limitations)
 }
 

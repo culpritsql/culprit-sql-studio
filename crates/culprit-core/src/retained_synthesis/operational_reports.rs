@@ -78,6 +78,7 @@ pub fn explain_in(
         | LocalCaptureAnalysisKind::RuntimeFragments
         | LocalCaptureAnalysisKind::QueryWaitFragments
         | LocalCaptureAnalysisKind::SessionCensus
+        | LocalCaptureAnalysisKind::WaitCounters
         | LocalCaptureAnalysisKind::CatalogObjects
         | LocalCaptureAnalysisKind::CatalogMeasurements
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),

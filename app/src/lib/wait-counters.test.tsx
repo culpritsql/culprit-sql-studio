@@ -95,7 +95,7 @@ test("Health keeps raw wait evidence visible when its exact explanation is unava
   data.snapshot.pressure = partial<Pressure>({
     signals: [],
     wait_counters: {
-      pool_current: null,
+      scope: null,
       context: view.context,
       sources: [{ source: "waits", state: "partial", records: 10, complete_scope: false, error_code: null, stopped: null }],
       observations: view.entries.map((entry) => entry.observation), read_complete: false,

@@ -6,7 +6,6 @@ pub(super) mod page_followup;
 pub mod page_server_reads;
 pub(super) mod page_waits;
 pub(super) mod statement_grants;
-pub(super) mod wait_counters;
 
 pub(in crate::retained_synthesis) fn retained_plan_incident(
     definition: &crate::telemetry::ObjectDefinitionRecord,

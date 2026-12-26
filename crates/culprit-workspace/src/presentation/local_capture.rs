@@ -56,7 +56,8 @@ pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDis
         | Kind::StatementWork
         | Kind::MaintenanceProgress
         | Kind::Storage
-        | Kind::SessionCensus => false,
+        | Kind::SessionCensus
+        | Kind::WaitCounters => false,
         Kind::Mssql(kind) => mssql::allows_analysis(kind),
         Kind::Engine(kind) => engine_report::allows_analysis(kind),
     }
@@ -121,6 +122,10 @@ fn public_json_inner(analysis: LocalCapturedAnalysis, policy: Option<SqlDisclosu
         LocalCapturedAnalysis::Replication(analysis) => {
             requires_query_grant(policy)?;
             replication::captured(&analysis)?
+        }
+        LocalCapturedAnalysis::WaitCounters(analysis) => {
+            requires_query_grant(policy)?;
+            super::waits::wire::wait_counters::captured(&analysis)?
         }
         LocalCapturedAnalysis::History(analysis) => engine_report::history_with(&analysis, policy)?,
         LocalCapturedAnalysis::Mssql(native) => mssql::captured_with(native, policy)?,

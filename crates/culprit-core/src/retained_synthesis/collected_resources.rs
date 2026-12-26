@@ -28,7 +28,6 @@ pub use cleanup::{cleanup, cleanup_in};
 pub use mssql::compilation::compilation_in;
 pub use mssql::completed_spills::{completed_spills, completed_spills_in};
 pub use mssql::labelled_sections::labelled_section_in;
-pub use mssql::wait_counters::{wait_counters, wait_counters_in};
 mod engine_report;
 pub use engine_report::engine_report_in;
 mod focused_requests;
@@ -56,6 +55,8 @@ mod query_runtime_fragments;
 pub use mssql::page_followup::{page_task_holders, page_task_holders_in, page_wait_writers};
 pub use mssql::statement_grants::{statement_grants, statement_grants_in};
 pub use query_runtime_fragments::{query_runtime_fragments, query_runtime_fragments_in};
+mod wait_counters;
+pub use wait_counters::{wait_counters, wait_counters_in};
 
 /// Catalog details from the same verified original used for historical analysis.
 pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<culprit_model::GenericSection> {

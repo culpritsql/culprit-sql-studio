@@ -19,7 +19,7 @@ pub(super) fn bind_pressure(readings: PressureReadings) -> Pressure {
         base: readings.base,
         native: PressureNative {
             resource_counters: readings.resource_counters,
-            wait_counters: readings.wait_counters.map(Box::new),
+            wait_counters: readings.wait_counters.map(|read| Box::new(read.bind())),
             replication: readings.replication.map(|read| {
                 Box::new(ReplicationSnapshot {
                     context: read.context.into(),

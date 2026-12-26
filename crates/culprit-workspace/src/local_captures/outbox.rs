@@ -307,6 +307,31 @@ fn explain_replication(capture: CompletedSnapshot) -> Result<LocalReplication> {
     })
 }
 
+fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters> {
+    let rows = capture
+        .records()
+        .iter()
+        .enumerate()
+        .map(|(index, record)| {
+            let TelemetryRecord::WaitCounter(row) = &record.record else { return Err(invalid()) };
+            Ok((row.clone(), capture.reference(index)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let (rows, references) = rows.into_iter().unzip();
+    let engine = capture.source().target.engine();
+    let read = Box::new(capture.source().wait_counters(rows, capture.is_read_complete())?);
+    let report = Box::new(culprit_core::analysis::wait_counters::explain(&read, engine.clone())?);
+    Ok(LocalWaitCounters {
+        engine,
+        read,
+        report,
+        references,
+        collected_from: capture.collected_from().into(),
+        collected_until: capture.collected_until().into(),
+        bytes_read: capture.bytes_read(),
+    })
+}
+
 fn check(operation: &OperationHandle) -> Result<()> {
     if operation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
@@ -393,6 +418,9 @@ fn explain_snapshot(
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
         LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native, owner, roster),
+        LocalCaptureAnalysisKind::WaitCounters => {
+            explain_wait_counters(capture).map(|read| LocalCapturedAnalysis::WaitCounters(Box::new(read)))
+        }
         LocalCaptureAnalysisKind::CatalogObjects | LocalCaptureAnalysisKind::CatalogMeasurements => {
             let section = culprit_core::retained_synthesis::collected_evidence::catalogs::catalog_section_in(
                 capture.source(),

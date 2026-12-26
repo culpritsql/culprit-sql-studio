@@ -69,6 +69,7 @@ pub enum LocalCapturedAnalysis {
     Blocking(Box<LocalBlockingAnalysis>),
     SessionCensus(Box<LocalSessionCensus>),
     Replication(Box<LocalReplication>),
+    WaitCounters(Box<LocalWaitCounters>),
     /// A history that a server keeps itself, in the rows of its own engine.
     History(Box<LocalOwnHistory>),
     Mssql(MssqlCapturedAnalysis),
@@ -86,6 +87,7 @@ impl LocalCapturedAnalysis {
             Self::Blocking(_) => LocalCaptureAnalysisKind::Blocking,
             Self::SessionCensus(_) => LocalCaptureAnalysisKind::SessionCensus,
             Self::Replication(_) => LocalCaptureAnalysisKind::Replication,
+            Self::WaitCounters(_) => LocalCaptureAnalysisKind::WaitCounters,
             Self::History(history) => LocalCaptureAnalysisKind::Engine(history.report().kind()),
         }
     }
@@ -110,6 +112,7 @@ impl LocalCapturedAnalysis {
             }
             Self::SessionCensus(census) => Ok(census.original.source.target.engine()),
             Self::Replication(replication) => Ok(replication.source.target.engine()),
+            Self::WaitCounters(counters) => Ok(counters.engine.clone()),
             Self::History(history) => Ok(history.read().description.target.engine()),
         }
     }

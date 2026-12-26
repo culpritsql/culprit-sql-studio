@@ -148,12 +148,14 @@ pub trait ShareRows {
     fn outcome(&mut self, source: &mut SourceOutcome);
 }
 
-pub fn redact_wait_counters<Authority: crate::wait_semantics::snapshot::WaitCounterAuthority>(
-    mut read: Box<crate::wait_semantics::snapshot::WaitCounterSnapshot<Authority>>,
+/// A read with a scope of its own is about something that other databases share. A shared copy of a scan has no place to
+/// say so, and leaves it out.
+pub fn redact_wait_counters<Scope: crate::wait_semantics::snapshot::WaitCounterScope>(
+    mut read: Box<crate::wait_semantics::snapshot::WaitCounterSnapshot<Scope>>,
     engine: &culprit_model::EngineId,
     wait_rules: &crate::wait_semantics::WaitRules,
-) -> Result<Box<crate::wait_semantics::snapshot::WaitCounterSnapshot<Authority>>> {
-    if read.checked_for(engine, wait_rules).is_none() || read.pool_current.is_some() {
+) -> Result<Box<crate::wait_semantics::snapshot::WaitCounterSnapshot<Scope>>> {
+    if read.checked_for(engine, wait_rules).is_none() || read.scope.is_some() {
         return Err(CollectionStop::InvalidPage.error());
     }
     if let Some(ObservationReadContext::Native { context }) = &mut read.context {

@@ -22,7 +22,6 @@ native_analyses!(
     sections Section(LabelledSection) => section_datasets, crate::analysis::labelled::explain_admitted;
     specialized {
         PageServerReads => Plan::QueryRuntime,
-        WaitCounters => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))]),
     },
     snapshots {
         Compilation(CompilationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))],

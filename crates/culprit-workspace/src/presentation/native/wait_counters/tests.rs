@@ -3,7 +3,6 @@ use crate::capture_fixtures::wait_counters::WaitCounterCase;
 use crate::capture_fixtures::wait_counters::wait_counter_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::t;
-use culprit_mssql::resources::pool;
 use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
 
 fn report(case: WaitCounterCase) -> WaitCounterReport {
@@ -15,7 +14,7 @@ fn report(case: WaitCounterCase) -> WaitCounterReport {
             row
         })
         .collect();
-    let read = pool::wait_counter_snapshot(&source, rows, true).unwrap();
+    let read = source.wait_counters(rows, true).unwrap();
     culprit_core::analysis::wait_counters::explain(&read, source.target.engine()).unwrap()
 }
 
@@ -61,7 +60,7 @@ fn pool_native_corpus_keeps_shared_scope_unqualified_tiers_and_exact_counts_in_b
                 row
             })
             .collect();
-        let read = pool::wait_counter_snapshot(&source, rows, true).unwrap();
+        let read = source.wait_counters(rows, true).unwrap();
         let report = culprit_core::analysis::wait_counters::explain(&read, source.target.engine()).unwrap();
         let text = wait_counters(&report);
         for limitation in &report.limitations {

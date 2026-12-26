@@ -80,9 +80,6 @@ mod wait_counter_snapshot {
 
 pub type RecordedChangeCaptureHistories =
     culprit_mssql::operations::change_capture::history::RecordedChangeCaptureHistories<super::CapturedOperationalRead>;
-pub type WaitCounterSnapshot = culprit_protocol::wait_semantics::snapshot::WaitCounterSnapshot<
-    culprit_mssql::resources::pool::MssqlPoolCurrentAuthority,
->;
 pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<super::ActivityObservation>;
 pub type MssqlWorkerStarvationPoint =
     culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<super::ActivityObservation>;

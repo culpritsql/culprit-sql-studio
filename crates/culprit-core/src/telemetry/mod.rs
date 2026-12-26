@@ -77,7 +77,6 @@ pub use mssql::{
     MssqlPageTaskHolderPoint, MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus,
     PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus,
     PageWaitWriterObservation, RecordedChangeCaptureHistories, RequestMemorySnapshot, StatementGrantSnapshot,
-    WaitCounterSnapshot,
 };
 #[cfg(test)]
 mod native_failures;
@@ -236,7 +235,7 @@ pub use statement_counters::StatementCounterSnapshot;
 pub type CollectionResource = culprit_protocol::CollectionResource<TelemetryCollection>;
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
 pub use tuning::{TuningFact, TuningObservation};
-pub use wait_semantics::{WaitCounterBinding, checked_wait_counters};
+pub use wait_semantics::{WaitCounterBinding, WaitCounterSnapshot, checked_wait_counters};
 
 /// Only admitted focused selections can choose a recipe or a scope.
 enum FocusedSnapshot<'a> {

@@ -1,6 +1,6 @@
 //! One confirmed wait and counter read supplies every history projection and its coverage.
 use super::signals::{connection_reuse_signals, counter_signals, wait_total_signals};
-use super::{MssqlPoolCurrentAuthority, PressureReadings as PressureReading, WaitCounterSnapshot};
+use super::{PressureReadings as PressureReading, WaitCounterSnapshot};
 use crate::activity::waits;
 use crate::catalog::reads::server_start::ServerStart;
 use crate::probe::reads::Probe;
@@ -8,6 +8,7 @@ use crate::resources::reads::performance;
 use crate::sources;
 use culprit_model::waits::WaitStat;
 use culprit_model::{Coverage, SignalScope};
+use std::convert::Infallible;
 
 /// Independent reads contribute their own coverage even when another acquisition fails.
 pub struct CollectedPressure {
@@ -79,7 +80,7 @@ pub fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure
 fn wait_snapshot(
     rows: culprit_model::Result<Vec<crate::activity::WaitSample>>,
     context: Option<culprit_protocol::ObservationReadContext>,
-) -> WaitCounterSnapshot<MssqlPoolCurrentAuthority> {
+) -> WaitCounterSnapshot<Infallible> {
     use culprit_model::StateSourceCoverage;
     use culprit_protocol::CollectionStop;
     let (coverage, observations) = match rows {
@@ -96,7 +97,7 @@ fn wait_snapshot(
             Vec::new(),
         ),
     };
-    WaitCounterSnapshot { pool_current: None, context, sources: vec![coverage], observations, read_complete: true }
+    WaitCounterSnapshot { scope: None, context, sources: vec![coverage], observations, read_complete: true }
 }
 
 #[cfg(test)]

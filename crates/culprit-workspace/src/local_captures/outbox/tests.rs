@@ -569,7 +569,7 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
         LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
         LocalCaptureAnalysisKind::RuntimeFragments,
         LocalCaptureAnalysisKind::QueryWaitFragments,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::WaitCounters),
+        LocalCaptureAnalysisKind::WaitCounters,
         LocalCaptureAnalysisKind::CatalogObjects,
         LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(
             culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
@@ -705,7 +705,7 @@ async fn default_analyze_authorized_and_workspace_analyze_local_capture_enforce_
     let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
     // Variants whose `captured_engine()` previously returned `None` (R41-H8) plus Complete SourceOverhead.
     let kinds = [
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::WaitCounters),
+        LocalCaptureAnalysisKind::WaitCounters,
         LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::PageServerReads),
         LocalCaptureAnalysisKind::IncidentHistory,
         LocalCaptureAnalysisKind::QueryWaitFragments,

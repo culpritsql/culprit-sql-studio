@@ -57,7 +57,6 @@ impl NativeEngineSpec for Seventh {
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
-        samples: NativeSamples,
         scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,

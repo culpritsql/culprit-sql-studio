@@ -7,14 +7,12 @@ use culprit_mssql_portable::capture::LabelledSection;
 pub enum MssqlCapturedAnalysis {
     PageServerReads(Box<LocalPageServerReads>),
     PoolSettings(Box<LocalPoolSettings>),
-    WaitCounters(Box<LocalWaitCounters>),
 }
 impl MssqlCapturedAnalysis {
     pub(crate) fn kind(&self) -> MssqlCaptureAnalysis {
         match self {
             Self::PageServerReads(_) => MssqlCaptureAnalysis::PageServerReads,
             Self::PoolSettings(_) => MssqlCaptureAnalysis::Section(LabelledSection::PoolSettings),
-            Self::WaitCounters(_) => MssqlCaptureAnalysis::WaitCounters,
         }
     }
 
@@ -24,7 +22,6 @@ impl MssqlCapturedAnalysis {
         let carried = match self {
             Self::PoolSettings(pool) => pool.read().description.target.engine(),
             Self::PageServerReads(reads) => reads.engine.clone(),
-            Self::WaitCounters(counters) => counters.engine.clone(),
         };
         if carried != owner {
             return Err(culprit_model::error_detail::DeliveryProblem::InvalidContract.error());
@@ -36,13 +33,11 @@ impl MssqlCapturedAnalysis {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::WaitCounterSnapshot;
     use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadReport};
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
-    use culprit_protocol::{ObservationReadContext, reports::wait_counter_report::WaitCounterReport};
 
     #[test]
-    fn page_server_reads_and_wait_counters_reject_foreign_engine_captures() {
+    fn page_server_reads_reject_foreign_engine_captures() {
         let make_page_reads = |engine: culprit_model::EngineId| {
             MssqlCapturedAnalysis::PageServerReads(Box::new(LocalPageServerReads {
                 engine,
@@ -74,42 +69,5 @@ mod tests {
         assert_eq!(make_page_reads(MSSQL.clone()).captured_engine().unwrap(), MSSQL);
         assert!(make_page_reads(POSTGRES.clone()).captured_engine().is_err());
         assert!(make_page_reads(MYSQL.clone()).captured_engine().is_err());
-
-        let make_wait_counters = |engine: culprit_model::EngineId| {
-            let context = ObservationReadContext::Collector {
-                observed_from: "2026-01-01T00:00:00Z".into(),
-                observed_until: "2026-01-01T00:00:01Z".into(),
-            };
-            MssqlCapturedAnalysis::WaitCounters(Box::new(LocalWaitCounters {
-                engine,
-                read: Box::new(WaitCounterSnapshot {
-                    pool_current: None,
-                    context: Some(context.clone()),
-                    sources: vec![],
-                    observations: vec![],
-                    read_complete: true,
-                }),
-                report: Box::new(WaitCounterReport {
-                    context: Some(context),
-                    sources: vec![],
-                    read_complete: true,
-                    native_rows: 0,
-                    observed_rows: 0,
-                    presented_rows: 0,
-                    entries_limited: false,
-                    title: culprit_model::i18n::ReportText::display_only(String::new()),
-                    summary: String::new(),
-                    limitations: vec![],
-                    entries: vec![],
-                }),
-                references: vec![],
-                collected_from: "2026-01-01T00:00:00Z".into(),
-                collected_until: "2026-01-01T00:00:01Z".into(),
-                bytes_read: 0,
-            }))
-        };
-        assert_eq!(make_wait_counters(MSSQL.clone()).captured_engine().unwrap(), MSSQL);
-        assert!(make_wait_counters(POSTGRES).captured_engine().is_err());
-        assert!(make_wait_counters(MYSQL).captured_engine().is_err());
     }
 }

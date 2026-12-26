@@ -1,8 +1,8 @@
-//! Source scope, native sample admission and publication of diagnostic evidence.
+//! Source scope and publication of diagnostic evidence.
 
 use super::Mssql;
-use crate::engines::{NativeDiagnosticInputs, NativeOperationalPublication, NativeSamples, NativeSourceScope};
-use culprit_mssql::{publication_references, resources::pool};
+use crate::engines::{NativeDiagnosticInputs, NativeOperationalPublication, NativeSourceScope};
+use culprit_mssql::publication_references;
 
 impl NativeDiagnosticInputs for Mssql {
     fn query_history_namespace(
@@ -41,16 +41,6 @@ impl NativeSourceScope for Mssql {
         code: culprit_model::ErrorCode,
     ) -> bool {
         culprit_mssql::database_identity::profile::is_empty_profile_probe(metrics, first, code)
-    }
-}
-
-impl NativeSamples for Mssql {
-    fn wait_counter_fits_source(
-        &self,
-        row: &culprit_protocol::wait_semantics::WaitCounterObservation,
-        source: &crate::telemetry::CollectionDescription,
-    ) -> bool {
-        pool::wait_fits_source(row, source)
     }
 }
 

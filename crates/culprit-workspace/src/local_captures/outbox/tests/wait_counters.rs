@@ -2,7 +2,6 @@ use super::*;
 use crate::capture_fixtures::wait_counters::PoolWaitCounterCase;
 use crate::capture_fixtures::wait_counters::pool_wait_counter_evidence;
 use culprit_model::{error::Result, limits::OperationGuard};
-use culprit_mssql::resources::pool;
 use culprit_protocol::TelemetryStream;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalWaitCounters>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -11,13 +10,11 @@ async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Re
             route: Some(fixture_route(connection)),
             connection,
             observation_id: id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::WaitCounters,
-            ),
+            analysis: LocalCaptureAnalysisKind::WaitCounters,
             operation: guard.handle(),
         })
         .await?;
-    let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::WaitCounters(result)) = result else { panic!() };
+    let LocalCapturedAnalysis::WaitCounters(result) = result else { panic!() };
     Ok(result)
 }
 #[tokio::test]
@@ -32,7 +29,7 @@ async fn pool_waits_use_completed_original_snapshot_receipts_and_never_an_operat
         )
         .unwrap();
         let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
-        assert_eq!(result.read().pool_current.as_deref(), pool::recorded_authority(&source).unwrap());
+        assert_eq!(result.read().scope.as_deref(), source.recorded_scope());
         assert_eq!(result.bytes_read(), fixture.original_bytes());
         assert_eq!(result.collected_from(), fixture.manifest.started_at);
         assert_eq!(Some(result.collected_until()), fixture.manifest.finished_at.as_deref());
@@ -77,9 +74,7 @@ async fn pool_wait_originals_refuse_foreign_connection_cancellation_limits_and_e
                 route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: id,
-                analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::WaitCounters
-                ),
+                analysis: LocalCaptureAnalysisKind::WaitCounters,
                 operation
             })
             .await

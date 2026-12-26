@@ -4,13 +4,13 @@ use crate::facts::{
     snapshot::{FactIn, OwnSource},
 };
 use culprit_model::{
-    EngineId, MeasurementScope, NativeIdentity, ResetMarker, Result, SharedResourceIdentity, SharedResourceKind,
+    MeasurementScope, NativeIdentity, ResetMarker, Result, SharedResourceIdentity, SharedResourceKind,
     StateSourceCoverage,
     time::{ObservationBounds, SourceContinuity, canonical_time},
 };
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
-    own_rows::HostRow, saved_report::OwnRead, wait_semantics::WaitCounterObservation,
+    own_rows::HostRow, saved_report::OwnRead,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -26,16 +26,11 @@ pub use queries::{
     SETTINGS_LAYOUT_SQL, current_pool_identity_query, pool_current_settings_query, pool_identity_query,
     pool_settings_membership_query,
 };
-pub use wait_counters::snapshot as wait_counter_snapshot;
 
 pub const MSSQL_POOL_CURRENT_SOURCE: &str = "azure-pool-wait-counter-state";
 
 pub fn is_mssql_pool_shared_target(target: &CollectionTarget) -> bool {
     matches!(target, CollectionTarget::Shared(pool) if pool.engine == crate::ID && pool.kind == SharedResourceKind::Pool)
-}
-
-pub fn requires_pool_wait_authority(owner: &EngineId, scope: MeasurementScope) -> bool {
-    owner == &crate::ID && scope == MeasurementScope::Pool
 }
 
 /// Whose counters a read of a pool has. They live in the process that serves the pool and go with it. If the server
@@ -312,23 +307,6 @@ fn proven_authority<'a, Request, Source, Row, D: PartialEq>(
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(Some(authority))
-}
-
-/// Whether a capture may hold this wait. A wait of a pool needs the capture's proof of the pool.
-pub fn wait_fits_source(row: &WaitCounterObservation, source: &impl OwnSource) -> bool {
-    let (target, _) = source.target_partition();
-    if target.engine() != crate::ID || wait_counters::recorded_header(source).is_none() {
-        return false;
-    }
-    match recorded_authority(source) {
-        Ok(Some(authority)) => {
-            authority.accepts_wait_counter(&row.source, row.scope, &row.reset)
-                && row.is_valid()
-                && row.matches_mechanism(&crate::wait_policy::RULES)
-        }
-        Ok(None) => !(is_mssql_pool_shared_target(target) || requires_pool_wait_authority(&target.engine(), row.scope)),
-        Err(_) => false,
-    }
 }
 
 #[cfg(test)]

@@ -88,6 +88,7 @@ pub enum LocalCaptureAnalysisKind {
     CatalogMeasurements,
     Blocking,
     SessionCensus,
+    WaitCounters,
     #[serde(untagged)]
     Mssql(MssqlCaptureAnalysis),
     /// A report that only its own engine has.
@@ -113,6 +114,7 @@ impl LocalCaptureAnalysisKind {
             Self::CatalogMeasurements,
             Self::Blocking,
             Self::SessionCensus,
+            Self::WaitCounters,
         ]
         .into_iter()
         .chain(MssqlCaptureAnalysis::all().map(Self::Mssql))
@@ -137,6 +139,7 @@ impl LocalCaptureAnalysisKind {
             Self::CatalogMeasurements => Plan::Snapshot(&[Dataset::Statistics, Dataset::Sequences]),
             Self::Blocking => Plan::Blocking,
             Self::SessionCensus => Plan::Activity,
+            Self::WaitCounters => Plan::Snapshot(crate::engines::wait_counters::datasets()),
             Self::Mssql(kind) => kind.read_plan(),
             Self::Engine(kind) if kind.history().is_some() => Plan::ResourceSamples,
             Self::Engine(kind) => Plan::Snapshot(kind.datasets()),

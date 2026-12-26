@@ -410,7 +410,7 @@ fn a_question_that_a_capture_did_not_ask_is_refused_and_the_refusal_names_its_ow
         memory::recorded_context(&source).unwrap_err(),
         managed_instance::recorded_history(&source).unwrap_err(),
         pool::settings::recorded_rows(&source, [], true).map(|_| ()).unwrap_err(),
-        pool::wait_counter_snapshot(&source, Vec::new(), true).unwrap_err(),
+        source.wait_counters(Vec::new(), true).unwrap_err(),
     ];
     let reason = CollectionStop::InvalidPage.error().code;
     let mut places = std::collections::BTreeSet::new();

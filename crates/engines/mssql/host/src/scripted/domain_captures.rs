@@ -27,7 +27,7 @@ use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_mssql::{
     native_failures::extended_events::MssqlExtendedEventKind,
     operations::queues::QueueKind,
-    resources::{pool, processor::MssqlProcessCpuPoint, schedulers::MSSQL_SCHEDULER_FIELDS},
+    resources::{processor::MssqlProcessCpuPoint, schedulers::MSSQL_SCHEDULER_FIELDS},
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
@@ -810,7 +810,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
         assert!(row.mechanism.is_some(), "{name}");
     }
     assert_eq!(db_counters.iter().find(|row| row.wait_type == "LCK_M_S").unwrap().mechanism, None);
-    assert!(pool::wait_counter_snapshot(&description, db_counters, true).unwrap().is_valid());
+    assert!(description.wait_counters(db_counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
@@ -880,7 +880,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     assert_eq!(inconsistent.wait_time_ms, Counter::new(1));
     assert_eq!(inconsistent.signal_wait_time_ms, Counter::new(2));
     assert_eq!(inconsistent.resource_wait_time_ms(), None);
-    assert!(pool::wait_counter_snapshot(&description, server_counters, true).unwrap().is_valid());
+    assert!(description.wait_counters(server_counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
@@ -953,7 +953,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     assert_eq!(pool_wait.scope, MeasurementScope::Pool);
     assert_eq!(pool_wait.reset, ResetMarker::Unknown);
     assert_eq!(pool_wait.wait_type, "LCK_M_S");
-    assert!(pool::wait_counter_snapshot(&description, vec![pool_wait], true).unwrap().is_valid());
+    assert!(description.wait_counters(vec![pool_wait], true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

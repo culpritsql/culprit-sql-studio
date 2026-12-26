@@ -16,9 +16,7 @@ pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
     match kind {
         MssqlCaptureAnalysis::Section(section) => labelled(section).agent == AgentView::Masked,
         MssqlCaptureAnalysis::PageServerReads => true,
-        MssqlCaptureAnalysis::WaitCounters
-        | MssqlCaptureAnalysis::Compilation
-        | MssqlCaptureAnalysis::CompletedSpills => false,
+        MssqlCaptureAnalysis::Compilation | MssqlCaptureAnalysis::CompletedSpills => false,
     }
 }
 
@@ -115,10 +113,6 @@ pub(super) fn captured_with(analysis: crate::MssqlCapturedAnalysis, policy: Opti
             bytes_read: analysis.bytes_read(),
         }
         .with_report(kind, shown_section(analysis.report(), policy))?,
-        MssqlCapturedAnalysis::WaitCounters(analysis) => {
-            super::requires_query_grant(policy)?;
-            wire::wait_counters::captured(&analysis)?
-        }
     })
 }
 

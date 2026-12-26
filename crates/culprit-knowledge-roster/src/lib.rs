@@ -419,6 +419,13 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // The exact counters of its waits, and whose they are.
+    (wait_counters, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
     // What the machines below the server had left, for an engine that measures them.
     (machines, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
@@ -518,6 +525,11 @@ macro_rules! each_engine {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),
             $each($crate::postgres::ID, $($union)+::Postgres),
+        ]
+    };
+    (wait_counters, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
         ]
     };
     (incidents, [$($union:tt)+], $each:ident) => {

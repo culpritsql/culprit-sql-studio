@@ -14,9 +14,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn requests(&self) -> &dyn NativeRequests;
 
-    /// Create the native projector for one authenticated set of retained catalogs.
-    fn samples(&self) -> &dyn NativeSamples;
-
     fn scan(&self) -> &dyn NativeScan;
 
     /// Header-qualified setting observations are independent of plain setting snapshots.
@@ -34,7 +31,6 @@ mod publication;
 mod query_history;
 pub(super) mod registry;
 mod requests;
-mod samples;
 mod scan;
 mod settings;
 mod snapshot_redaction;
@@ -47,7 +43,6 @@ pub use pressure::NativePressure;
 pub use publication::NativeOperationalPublication;
 pub use query_history::{NativePageSummarizer, NativeQueryHistory};
 pub use requests::NativeRequests;
-pub use samples::NativeSamples;
 pub use scan::NativeScan;
 pub use settings::NativeSettings;
 pub use snapshot_redaction::{NativeSnapshotRedaction, SharingGap};
@@ -80,7 +75,6 @@ impl NativeEngineSpec for Portable {
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         requests: NativeRequests,
-        samples: NativeSamples,
         scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,

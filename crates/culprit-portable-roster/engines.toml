@@ -91,6 +91,7 @@ gaps = "What a scan lacks before the shared checks can judge it."
 settings_reads = "A read of the settings that the engine's own checks need whole."
 retries = "How often the server repeated a statement by itself."
 waits = "What the engine records about waiting that no other engine does."
+wait_counters = "The exact counters of its waits, and whose they are."
 machines = "What the machines below the server had left, for an engine that measures them."
 request_signals = "Troubles that only this engine sees in a request which a poll showed."
 members = "Members of a replication group, each in a capture that was read on one of them."
@@ -122,7 +123,7 @@ settings = "catalog::settings::MssqlSettingsFormat"
 lock = "activity::locks::MssqlActivityLock"
 cached_statement = "plan_cache::runtime::CachedStatementIdentity"
 over = ["Activity", "Source", "Row"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "wait_counters"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 interval = "resources::managed_instance::MssqlManagedInstanceResourceSample"
