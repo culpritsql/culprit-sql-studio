@@ -8,8 +8,12 @@ use crate::{
     labelled::{Attach, SharedRows, labelled},
     operations::storage::FILE_CAPACITY,
     plan_cache::runtime::read::StatementSource,
-    redact::snapshot::cached_runtime_disposition,
-    resources::{managed_instance::MssqlManagedInstanceResourceSample, space::report},
+    redact::{redact_instance_resources, snapshot::cached_runtime_disposition},
+    resources::{
+        instance::INSTANCE_RESOURCES_SOURCE, log_rates::CONFIGURED_LOG_RATES_SOURCE,
+        managed_instance::MssqlManagedInstanceResourceSample, space::report,
+    },
+    sources::CURRENT_REQUEST_MEMORY,
 };
 use culprit_model::{
     DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result,
@@ -24,7 +28,7 @@ use culprit_protocol::{
     capture_history::RecordedRead,
     captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
     own_rows::{HostRow, LendsMut},
-    redact::{FactShareDisposition, ShareRows},
+    redact::{FactShareDisposition, ShareRows, redact_read_context},
     required_answers::{ReplacedPart, RequiredAnswers},
     settings::SettingObservation,
 };
@@ -148,6 +152,21 @@ where
                 read.is_valid(),
                 (5, DATABASE_PROPERTIES_SOURCE),
                 message!("view.database_properties.invalid"),
+            ),
+            Self::RequestMemory(read) => valid_read(
+                read.share_for_database(&database.database, request).is_ok(),
+                (8, CURRENT_REQUEST_MEMORY.name),
+                message!("view.request_memory.invalid_capture"),
+            ),
+            Self::InstanceResourcesRead(read) => valid_read(
+                redact_instance_resources(read).is_ok(),
+                (9, INSTANCE_RESOURCES_SOURCE),
+                message!("view.instance_resources.invalid"),
+            ),
+            Self::ConfiguredLogRatesRead(read) => valid_read(
+                read.redact_for_sharing(redact_read_context).is_ok(),
+                (10, CONFIGURED_LOG_RATES_SOURCE),
+                message!("view.configured_log_rates.invalid"),
             ),
             _ => self.redact_native_for_sharing(database, host, request, compiler_row),
         }

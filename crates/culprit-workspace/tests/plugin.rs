@@ -471,8 +471,15 @@ impl ProviderReads for SharedResourceReplay {
         snapshot.options = Some(options.clone());
         match self.evidence {
             SharedResourceEvidence::Instance => {
-                snapshot.pressure.get_or_insert_with(Default::default).native.instance_resources =
-                    Some(Box::new(instance_resources_read()));
+                // By hand, because the setter refuses another engine's scan before its boundary can.
+                snapshot.observations.push(culprit_core::Observation::new(
+                    culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE.into(),
+                    culprit_model::MeasurementScope::Server,
+                    culprit_core::ObservationBody::Engine(
+                        culprit_core::facts::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read()))
+                            .into(),
+                    ),
+                ));
             }
             SharedResourceEvidence::MemoryClerks => {
                 culprit_mssql::facts::scan::set_saved_section(
@@ -618,7 +625,7 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_c
     let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::Instance).await.unwrap();
     let snapshot = &report.snapshot;
     assert_shared_resource_fallbacks(snapshot, 0);
-    assert!(snapshot.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap().is_valid());
+    assert!(culprit_mssql::facts::scan::instance_resources(snapshot).unwrap().is_valid());
     assert!(snapshot.source_outcome(culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE).is_none());
 }
 

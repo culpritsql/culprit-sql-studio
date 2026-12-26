@@ -144,8 +144,7 @@ fn scanned_rows<'a>(snapshot: &'a Snapshot, source: &str, attached: bool) -> Res
         outcome: snapshot.sources.iter().find(|outcome| outcome.source == source),
         attached,
         counters: pressure.and_then(|native| native.resource_counters.as_deref()).unwrap_or_default(),
-        log_rates: pressure
-            .and_then(|native| native.configured_log_rates.as_deref())
+        log_rates: scan::configured_log_rates(snapshot)
             .map(|read| (read, snapshot.compare_target_namespace(&read.context.target))),
         suspect_pages: snapshot.mssql_suspect_pages(),
     })

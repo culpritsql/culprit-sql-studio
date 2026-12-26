@@ -132,7 +132,6 @@ fn a_report_shows_the_exact_configured_limits_only_when_the_scan_has_them() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database.clone());
-    snapshot.pressure.get_or_insert_with(Default::default).native.configured_log_rates = None;
     let absent = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -141,7 +140,7 @@ fn a_report_shows_the_exact_configured_limits_only_when_the_scan_has_them() {
     };
     assert!(absent.sections.section("configured_log_rates").is_none());
 
-    snapshot.pressure.as_mut().unwrap().native.configured_log_rates = Some(Box::new(read));
+    culprit_mssql::facts::scan::set_configured_log_rates(&mut snapshot, Some(Box::new(read))).unwrap();
     let present = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();

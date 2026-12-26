@@ -10,7 +10,7 @@ import type { CleanupEvidence, CleanupRead } from "./CleanupEvidence";
 import { ConnectionOutcomes } from "./ConnectionOutcomes";
 import { EvidenceOrIssue } from "./EvidenceOrIssue";
 import { GroupPanels, HEALTH_GROUPS, type HealthGroup, type HealthLayout, healthGroupLabel, type SectionGroups, sectionGroup } from "./health-groups";
-import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
+import { type RequestMemoryEvidence, RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { observationReadIssue } from "./ObservationList";
 import { OperationalHealth, hasOperationalHealth, type OperationalHealthPanels } from "./OperationalHealth";
 import { portableSections } from "./ReportSections";
@@ -33,6 +33,7 @@ export type HealthPresentation = {
   hasReadIssue: boolean;
   failures: NativeFailureViewEvidence | null;
   failurePanel?: ReactNode;
+  requests: RequestMemoryEvidence | null;
   sessions: SessionMemorySnapshot | null;
   cleanupReads: CleanupRead[];
   renderCleanup: (props: Omit<ComponentProps<typeof CleanupEvidence>, "matchFact">) => ReactNode;
@@ -48,7 +49,7 @@ export function readSharedHealth(report: Report, pressure: Pressure | null, pres
   const failures = presentation.failures;
   const jobsAssessed = report.sections.some((section) => section.kind === "jobs");
   const explicitFailureSource = sources.some((outcome) => outcome.source === (failures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
-  const requests = snapshot.pressure?.request_memory;
+  const requests = presentation.requests;
   const sessions = presentation.sessions;
   const retention = pressure?.retention ?? null;
   const cleanupReads = presentation.cleanupReads;

@@ -4,7 +4,7 @@ use culprit_model::engine_access::EngineAccess;
 use culprit_mssql::memory_queue::QueuePoint;
 
 pub(super) fn qualified(snapshot: &Snapshot, access: EngineAccess) -> Option<QueuePoint> {
-    let captured = snapshot.pressure.as_ref()?.native.request_memory.as_ref()?;
+    let captured = culprit_mssql::facts::scan::request_memory(snapshot)?;
     if !snapshot.compare_target_namespace(&captured.context.target).allows_comparison() {
         return None;
     }

@@ -63,12 +63,13 @@ fn snapshot(rows: Vec<ExecutionGrantObservation>) -> Snapshot {
     snapshot.waits.clear();
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.signals.clear();
-    pressure.native.request_memory = Some(RequestMemorySnapshot {
+    let read = RequestMemorySnapshot {
         source: "current request memory".into(),
         observed_at: context.observed_from.clone(),
         context,
         observations: rows,
-    });
+    };
+    culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(read)).unwrap();
     snapshot.sources.retain(|source| source.source != "current request memory");
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
@@ -91,7 +92,7 @@ fn unassociated(mut row: ExecutionGrantObservation) -> ExecutionGrantObservation
     row
 }
 fn captured(snapshot: &mut Snapshot) -> &mut RequestMemorySnapshot {
-    snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap()
+    culprit_mssql::facts::scan::request_memory_mut(snapshot).unwrap()
 }
 fn finding_at_point(snapshot: &Snapshot) -> Option<Finding> {
     super::super::memory_queue(snapshot).into_iter().find(|finding| finding.id.as_str().contains(":recorded:"))

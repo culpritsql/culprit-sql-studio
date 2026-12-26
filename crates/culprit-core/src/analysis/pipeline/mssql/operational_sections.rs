@@ -82,7 +82,7 @@ fn explained_request_memory(
     snapshot: &mut super::Snapshot,
     access: culprit_model::engine_access::EngineAccess,
 ) -> Option<MemoryParticipantsReport> {
-    let captured = snapshot.pressure.as_ref()?.native.request_memory.as_ref()?;
+    let captured = culprit_mssql::facts::scan::request_memory(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid_for_database(&snapshot.server.database) {
         let rows: Vec<_> = captured.observations.iter().collect();

@@ -18,12 +18,9 @@ pub(super) fn bind_pressure(readings: PressureReadings) -> Pressure {
     Pressure {
         base: readings.base,
         native: PressureNative {
-            instance_resources: readings.instance_resources,
-            configured_log_rates: readings.configured_log_rates,
             resource_counters: readings.resource_counters,
             wait_counters: readings.wait_counters.map(Box::new),
             grants: readings.grants.into_iter().map(bind_statement_grants).collect(),
-            request_memory: readings.request_memory.map(bind_request_memory),
             replication: readings.replication.map(|read| {
                 Box::new(ReplicationSnapshot {
                     context: read.context.into(),
@@ -36,7 +33,7 @@ pub(super) fn bind_pressure(readings: PressureReadings) -> Pressure {
     }
 }
 
-fn bind_request_memory(read: NativeRequestMemory) -> RequestMemorySnapshot {
+pub(super) fn bind_request_memory(read: NativeRequestMemory) -> RequestMemorySnapshot {
     RequestMemorySnapshot {
         context: read.context,
         source: read.source,

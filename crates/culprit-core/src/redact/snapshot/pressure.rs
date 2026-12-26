@@ -49,7 +49,6 @@ impl SnapshotShare<'_> {
     }
 
     pub(super) fn resource_counters(&self, shared: &mut Snapshot) {
-        self.own_read(shared, |native| &mut native.instance_resources);
         let Some(pressure) = &mut shared.pressure else { return };
         let Some(counters) = pressure.native.resource_counters.take() else { return };
         match self.redaction.resource_counters(counters, self.own.counters.known_property) {
@@ -62,8 +61,7 @@ impl SnapshotShare<'_> {
         }
     }
 
-    pub(super) fn log_rates_and_connections(&self, shared: &mut Snapshot) {
-        self.own_read(shared, |native| &mut native.configured_log_rates);
+    pub(super) fn connection_history(&self, shared: &mut Snapshot) {
         project_read(
             shared,
             |native| &mut native.connection_outcomes,
@@ -84,19 +82,6 @@ impl SnapshotShare<'_> {
 
     pub(super) fn memory_grants(&self, shared: &mut Snapshot) {
         let grammar = self.profile.grammar();
-        project_read(
-            shared,
-            |native| &mut native.request_memory,
-            crate::source_id::CURRENT_REQUEST_MEMORY,
-            culprit_model::message!("view.request_memory.invalid_capture"),
-            |mut grants| {
-                grants.share_for_database(&self.original.server.database, |request| {
-                    request.redact_for_grammar(grammar);
-                    request.hide_context_for_sharing();
-                })?;
-                Ok(grants)
-            },
-        );
         if let Some(pressure) = &mut shared.pressure {
             self.redaction.statement_grants(&mut pressure.native.grants, grammar);
         }

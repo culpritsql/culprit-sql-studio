@@ -131,10 +131,8 @@ test("original grant output-wait details use the shared qualified request and wi
       const state = getState();
       if (state.report.status !== "ready") throw new Error("A ready fixture report is required");
       const report = structuredClone(state.report.report);
-      report.snapshot.pressure = {
-        uptime_hours: null, signals: [], grants: [], oldest_transaction: null, files: [], replicas: [], cpus: null, numa_nodes: null,
-        request_memory: evidence,
-      };
+      report.snapshot.pressure = null;
+      report.snapshot.observations = [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "request-memory", data: evidence } } } }];
       setNative(report, { kind: "request_memory", body: view });
       report.snapshot.sources = [{ source: evidence.source, state: view.source_state ?? "partial", reason: null }];
       setState({ report: { ...state.report, report } });

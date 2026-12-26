@@ -79,7 +79,7 @@ where
                 crate::redact::redact_extended_events(evidence);
                 FactShareDisposition::Keep
             }
-            // The host redacts these with its own capture types.
+            // `redact_for_sharing` answers for these before it asks here.
             Self::ManagedInstanceResources(_)
             | Self::PoolSettings(_)
             | Self::IndexedViewOriginal(_)
@@ -89,6 +89,9 @@ where
             | Self::NumaNodes(_)
             | Self::FullTextPopulation(_)
             | Self::DatabasePerformanceCounters(_)
+            | Self::RequestMemory(_)
+            | Self::InstanceResourcesRead(_)
+            | Self::ConfiguredLogRatesRead(_)
             | Self::ChangeCapture(_)
             | Self::Section { .. }
             | Self::Storage(_)

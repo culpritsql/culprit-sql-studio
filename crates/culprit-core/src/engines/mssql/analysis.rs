@@ -11,20 +11,14 @@ impl NativeScan for Mssql {
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::SnapshotOptIn::*;
         match opt_in {
-            RequestMemory => {
-                snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.request_memory.is_some())
-            }
+            RequestMemory => scan::request_memory(snapshot).is_some(),
             PageWaitTargets => scan::page_waits(snapshot).is_some(),
             TaskSpace => scan::task_space(snapshot).is_some(),
             MemoryFailures => scan::memory_failures(snapshot).is_some(),
             NativeFailures => scan::extended_events(snapshot).is_some() || scan::agent_jobs(snapshot).is_some(),
             SharedResources => {
                 let answers = |source: &str| SharedResources.sources_of(&culprit_mssql::ID).contains(&source);
-                snapshot
-                    .pressure
-                    .as_ref()
-                    .and_then(|pressure| pressure.native.instance_resources.as_deref())
-                    .is_some_and(|read| answers(&read.source.source) && read.is_valid())
+                scan::instance_resources(snapshot).is_some_and(|read| answers(&read.source.source) && read.is_valid())
                     || scan::saved_section(snapshot, LabelledSection::MemoryClerks).is_some_and(|read| {
                         read.description.target.engine() == snapshot.server.engine
                             && crate::analysis::labelled::captured_coverage(LabelledSection::MemoryClerks, read)

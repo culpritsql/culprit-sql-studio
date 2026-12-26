@@ -19,7 +19,8 @@ export function instanceResourceHealthReport(name: keyof typeof nativeCases = "e
       server: { engine: "mssql" },
       resources: [],
       sources: [{ source: "instance-resources", state: report.source_state, reason: null }],
-      pressure: { instance_resources: read, signals: [], files: [], replicas: [], grants: [] },
+      observations: [{ source: "instance-resources", scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "instance-resources-read", data: read } } } }],
+      pressure: null,
     },
   });
 }

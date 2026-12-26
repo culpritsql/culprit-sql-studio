@@ -22,11 +22,11 @@ use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
 use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
 use crate::request_work::workers::{MssqlWorkerRequest, MssqlWorkerStarvationPoint};
 use crate::request_work::{
-    memory::ExecutionGrantObservation,
+    memory::{ExecutionGrantObservation, RequestMemorySnapshot},
     task_space::{TaskSpaceObservation, TaskSpaceSnapshot},
 };
 use crate::resources::files::MssqlDatabaseFile;
-use crate::resources::instance::MssqlInstanceResourceObservation;
+use crate::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MssqlInstanceResourceObservation};
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
 use crate::resources::readable_history::MssqlReadableResourceHistory;
 use crate::resources::session_read::MssqlSessionReadWork;
@@ -67,7 +67,7 @@ use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransacti
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState, Sample};
 use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
-use crate::resources::log_rates::ConfiguredLogRateLimits;
+use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::MssqlQuestion;
 use crate::workload_advice::AutomaticTuningOption;
@@ -141,6 +141,13 @@ pub enum MssqlFact<Request, Source, Row> {
     TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
     CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
     DatabasePerformanceCounters(Box<RecordedRead<CapturedSnapshotRead<Source, Row>>>),
+    /// Which requests hold memory for their queries or wait for it. Only a scan that was asked for it has it,
+    /// so a missing read never means that no request waited.
+    RequestMemory(Box<RequestMemorySnapshot<Request>>),
+    /// What the whole server has and uses, kept as read also when it can't be judged for this database.
+    InstanceResourcesRead(Box<InstanceResourceRead>),
+    /// The log rates that were configured when the scan ran. They say nothing about past use or throttling.
+    ConfiguredLogRatesRead(Box<ConfiguredLogRateRead>),
 
     // Operational sample rows
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
@@ -437,6 +444,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::DatabasePerformanceCounters(_) => {
                 Some((resources::PERFORMANCE_COUNTERS.id, MeasurementScope::Database))
             }
+            Self::RequestMemory(_) => Some((crate::sources::CURRENT_REQUEST_MEMORY.name, MeasurementScope::Server)),
+            Self::InstanceResourcesRead(_) => Some((INSTANCE_RESOURCES_SOURCE, MeasurementScope::Server)),
+            Self::ConfiguredLogRatesRead(_) => Some((CONFIGURED_LOG_RATES_SOURCE, MeasurementScope::Database)),
             _ => None,
         }
     }
@@ -557,6 +567,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::Cleanup(_)
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
+            | Self::RequestMemory(_)
+            | Self::InstanceResourcesRead(_)
+            | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_) => {}
             // What a read was asked. A request in it comes from a row that is already in the archive.
             Self::SourceQuestion(_)
@@ -656,6 +669,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::DatabasePropertiesRead(_)
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
+            | Self::RequestMemory(_)
+            | Self::InstanceResourcesRead(_)
+            | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_)
             | Self::DatabasePerformanceCounters(_)
             | Self::MssqlCleanupHorizon(_)
@@ -731,6 +747,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::Cleanup(_)
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
+            | Self::RequestMemory(_)
+            | Self::InstanceResourcesRead(_)
+            | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_) => FactShareDisposition::Keep,
             // Bare samples, questions and selections are private to the read that interprets them.
             Self::SourceQuestion(_)
@@ -909,6 +928,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::Cleanup(_)
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
+            | Self::RequestMemory(_)
+            | Self::InstanceResourcesRead(_)
+            | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_) => {}
             // What a read was asked. A request in it comes from a row that is already in the archive.
             Self::SourceQuestion(_)
@@ -1304,6 +1326,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::DatabasePropertiesRead(_)
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
+            | Self::RequestMemory(_)
+            | Self::InstanceResourcesRead(_)
+            | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_)
             | Self::DatabasePerformanceCounters(_)
             | Self::MssqlCleanupTransaction(_)

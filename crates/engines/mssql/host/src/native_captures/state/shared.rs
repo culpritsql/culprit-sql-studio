@@ -308,7 +308,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         .await
         .and_then(|input| input.compose(member.engine(), &roster))
         .unwrap();
-    assert!(not_requested.pressure.as_ref().and_then(|pressure| pressure.native.instance_resources.as_ref()).is_none());
+    assert!(culprit_mssql::facts::scan::instance_resources(&not_requested).is_none());
     let not_requested_shared_counters = not_requested
         .pressure
         .as_ref()
@@ -336,7 +336,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         .and_then(|input| input.compose(member.engine(), &roster))
         .unwrap();
     let pressure = shared.pressure.as_ref().unwrap();
-    let scan_instance = pressure.native.instance_resources.as_ref().unwrap();
+    let scan_instance = culprit_mssql::facts::scan::instance_resources(&shared).unwrap();
     assert!(scan_instance.read_complete);
     assert!(scan_instance.observation.as_ref().is_some_and(|point| point.is_valid()));
     let scan_counters = pressure.native.resource_counters.as_deref().unwrap();

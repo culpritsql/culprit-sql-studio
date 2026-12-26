@@ -22,6 +22,7 @@ import {
   pageWaits as pageWaitsRead,
   processCpuOriginals,
   queryCompilation,
+  requestMemory,
   storageRead as storageReadOf,
   taskSpace as taskSpaceRead,
 } from "./facts";
@@ -126,6 +127,7 @@ export const health = Object.freeze<HealthReader>({
       s.pageServerIssue,
     ].some(Boolean);
   },
+  extractRequestMemory: requestMemory,
   extractCleanupReads: cleanupReads,
   matchCleanupFact: (body?: ObservationBody) => {
     if (body?.kind !== "engine" || body.data.engine !== "mssql") return null;

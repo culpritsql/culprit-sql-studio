@@ -1058,7 +1058,7 @@ mod tests {
             culprit_mssql::test_support::request_memory::observation("61", ExecutionGrantState::Granted);
         culprit_mssql::test_support::request_memory::associated(&mut grant);
         grant.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
-        snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
+        let read = RequestMemorySnapshot {
             context: NativeReadContext {
                 target: culprit_model::identity::DatabaseIdentity::server(
                     snapshot.server.engine.clone(),
@@ -1076,7 +1076,8 @@ mod tests {
             source: grant.source.clone(),
             observed_at: grant.observed_at.clone(),
             observations: vec![grant.clone()],
-        });
+        };
+        culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(read)).unwrap();
         let mut page: crate::telemetry::PageWaitObservation =
             culprit_mssql::test_support::page_waits::waiting("61", WaitResourceKind::MemoryPage);
         page.request.database = Some(snapshot.server.database.clone());
@@ -1107,7 +1108,7 @@ mod tests {
         assert!(valid.sections.request_memory().is_some() && valid.sections.page_waits().is_some());
 
         let mut foreign = snapshot.clone();
-        foreign.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0]
+        culprit_mssql::facts::scan::request_memory_mut(&mut foreign).unwrap().observations[0]
             .request
             .as_mut()
             .unwrap()
@@ -1136,7 +1137,7 @@ mod tests {
             Some("foreign-database-canary")
         );
 
-        let grant = &mut snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0];
+        let grant = &mut culprit_mssql::facts::scan::request_memory_mut(&mut snapshot).unwrap().observations[0];
         grant.request = None;
         grant.scope = None;
         grant.request_association = RequestGrantAssociation::InsufficientEvidence;

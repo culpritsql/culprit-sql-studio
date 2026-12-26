@@ -16,12 +16,14 @@ use culprit_mssql::{
     catalog::{database_properties::DATABASE_PROPERTIES_SOURCE, projection::CatalogRows},
     cleanup::capture::CleanupSample,
     operations::storage::{FILE_CAPACITY, OperationalScan},
+    resources::{instance::INSTANCE_RESOURCES_SOURCE, log_rates::CONFIGURED_LOG_RATES_SOURCE},
     scan::MssqlScanOriginals,
     snapshot_facts::MssqlSnapshotFacts,
+    sources::CURRENT_REQUEST_MEMORY,
     suspect_pages::SuspectPagesRead,
 };
 
-use super::pressure::bind_pressure;
+use super::pressure::{bind_pressure, bind_request_memory};
 
 pub(super) fn attach(
     native: &mut SnapshotNative,
@@ -79,7 +81,26 @@ pub(super) fn attach(
             .map(|sample| ResourceSample::from_measurement(bind_resource_measurement(sample.measurement_fields())))
             .collect(),
     );
-    if let Some(readings) = originals.pressure {
+    if let Some(mut readings) = originals.pressure {
+        if let Some(read) = readings.instance_resources.take() {
+            record(native, INSTANCE_RESOURCES_SOURCE, MeasurementScope::Server, MssqlFact::InstanceResourcesRead(read));
+        }
+        if let Some(read) = readings.configured_log_rates.take() {
+            record(
+                native,
+                CONFIGURED_LOG_RATES_SOURCE,
+                MeasurementScope::Database,
+                MssqlFact::ConfiguredLogRatesRead(read),
+            );
+        }
+        if let Some(read) = readings.request_memory.take() {
+            record(
+                native,
+                CURRENT_REQUEST_MEMORY.name,
+                MeasurementScope::Server,
+                MssqlFact::RequestMemory(Box::new(bind_request_memory(read))),
+            );
+        }
         let pressure = bind_pressure(readings);
         base.pressure = Some(pressure.base);
         native.pressure = Some(pressure.native);

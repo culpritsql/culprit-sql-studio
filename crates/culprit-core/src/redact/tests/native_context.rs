@@ -256,7 +256,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     });
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.native.grants = vec![read.clone()];
-    pressure.native.request_memory = Some(requests.clone());
+    culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(requests.clone())).unwrap();
     snapshot.workload.as_mut().unwrap().contributors = Some(contributors);
     assert!(
         serde_json::to_string(&snapshot).unwrap().contains("NEW-PRIVATE"),
@@ -284,7 +284,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     assert_eq!(shared_read.observations[0].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(shared_read.observations[1].statement, read.observations[1].statement);
     assert!(shared_read.observations[0].statement.is_valid());
-    let shared_requests = pressure.native.request_memory.as_ref().unwrap();
+    let shared_requests = culprit_mssql::facts::scan::request_memory(&shared).unwrap();
     assert!(shared_requests.is_valid());
     assert_eq!(shared_requests.observations, requests.observations);
     assert_eq!(shared_requests.context.target, shared_read.description.target);
@@ -311,7 +311,7 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
     assert!(read.is_valid() && requests.is_valid());
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.native.grants = vec![read.clone()];
-    pressure.native.request_memory = Some(requests);
+    culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(requests)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let pressure = shared.pressure.as_ref().unwrap();
     assert!(matches!(
@@ -322,7 +322,7 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
         pressure.native.grants[0].observations[0].total_used_kibibytes,
         read.observations[0].total_used_kibibytes
     );
-    let current = pressure.native.request_memory.as_ref().unwrap();
+    let current = culprit_mssql::facts::scan::request_memory(&shared).unwrap();
     assert!(!current.context.has_qualified_local_owner());
     assert_eq!(current.observations[0].granted_kibibytes, Some(Counter::new(4096)));
     assert_eq!(current.observations[0].scope, None);

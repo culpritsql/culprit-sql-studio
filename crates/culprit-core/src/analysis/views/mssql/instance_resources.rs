@@ -63,7 +63,7 @@ fn snapshot_resources(snapshot: &Snapshot) -> InstanceSnapshot<'_> {
     InstanceSnapshot {
         engine: &snapshot.server.engine,
         sources: &snapshot.sources,
-        aggregate: native.and_then(|read| read.instance_resources.as_deref()),
+        aggregate: scan::instance_resources(snapshot),
         counters: native.and_then(|read| read.resource_counters.as_deref()).unwrap_or_default(),
     }
 }

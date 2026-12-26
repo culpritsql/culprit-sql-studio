@@ -28,7 +28,7 @@ fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outco
         observations: vec![],
     };
     assert!(read.is_valid());
-    snapshot.pressure.get_or_insert_with(Default::default).native.request_memory = Some(read);
+    culprit_mssql::facts::scan::set_request_memory(&mut snapshot, Some(read)).unwrap();
     snapshot.sources.clear();
     let note_count = snapshot.notes.len();
     let request = SnapshotOptions { collect_request_memory: true, ..Default::default() };
@@ -39,7 +39,7 @@ fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outco
     assert!(snapshot.sources.is_empty(), "the typed empty read answers the opt-in");
     assert_eq!(snapshot.notes.len(), note_count);
 
-    snapshot.pressure.as_mut().unwrap().native.request_memory = None;
+    culprit_mssql::facts::scan::set_request_memory(&mut snapshot, None).unwrap();
     record_unreported_optional_sources_in(&mut snapshot, &request, owner);
     let [outcome] = snapshot.sources.as_slice() else { panic!("one unavailable backstop") };
     assert_eq!((outcome.source.as_str(), outcome.state), (source_id::CURRENT_REQUEST_MEMORY, SourceState::Unavailable));

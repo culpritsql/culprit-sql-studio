@@ -19,11 +19,15 @@ use crate::{
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
     query_store::compilation::{baseline::CompilationBaseline, capture::CompilationSnapshot},
     request_work::{
-        compiler::snapshot::CompilerAdmissionSnapshot, page_waits::PageWaitSnapshot, task_space::TaskSpaceSnapshot,
+        compiler::snapshot::CompilerAdmissionSnapshot, memory::RequestMemorySnapshot, page_waits::PageWaitSnapshot,
+        task_space::TaskSpaceSnapshot,
     },
     resources::{
-        instance::INSTANCE_RESOURCES_SOURCE, managed_instance::MssqlManagedInstanceResourceSample,
-        numa_nodes::MSSQL_CPU_NODES_SOURCE, space::read::StorageRead,
+        instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead},
+        log_rates::ConfiguredLogRateRead,
+        managed_instance::MssqlManagedInstanceResourceSample,
+        numa_nodes::MSSQL_CPU_NODES_SOURCE,
+        space::read::StorageRead,
     },
 };
 use culprit_model::{MeasurementScope, Result, ScanReference, SourceOutcome, coverage::sources::INDEXES};
@@ -99,6 +103,12 @@ places! {
         set set_compiler_admission(CompilerAdmissionSnapshot<RowOf<Scan>>);
     DatabasePerformanceCounters(SavedIn<Scan>) => database_performance_counters,
         edit database_performance_counters_mut, set set_database_performance_counters(SavedIn<Scan>);
+    RequestMemory(RequestMemorySnapshot<RequestOf<Scan>>) => request_memory,
+        edit request_memory_mut, set set_request_memory(RequestMemorySnapshot<RequestOf<Scan>>);
+    InstanceResourcesRead(InstanceResourceRead) => instance_resources,
+        set set_instance_resources(Box<InstanceResourceRead>);
+    ConfiguredLogRatesRead(ConfiguredLogRateRead) => configured_log_rates,
+        set set_configured_log_rates(Box<ConfiguredLogRateRead>);
 }
 
 /// How the original reads of the cached statements ended, also those that brought no admitted counters.

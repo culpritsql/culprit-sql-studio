@@ -9,7 +9,7 @@ use crate::catalog::index_operations::contention::{
 use crate::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 use crate::query_store::compilation::{CompileHistory, baseline::CompilationBaseline};
 use crate::snapshot_facts::MssqlSnapshotFacts;
-use culprit_model::own_facts::{ShareOwn, ShareRead};
+use culprit_model::own_facts::ShareOwn;
 use culprit_model::redact::{public, redact_native_identity, redact_resource_identity};
 use culprit_model::sql::ProseSource;
 use culprit_model::{GrammarProfile, Result, hide_secrets, i18n::Message, message, native_counters::NativeCounterSet};
@@ -22,8 +22,7 @@ use crate::read_sources::resources::{MEMORY_CLERKS, PERFORMANCE_COUNTERS};
 use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
 use crate::request_work::page_waits::{MappedPageIdentity, MappedPageTarget, PageScopeAdmission, PageTargetScope};
-use crate::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
-use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
+use crate::resources::instance::InstanceResourceRead;
 use crate::resources::memory_clerks::memory_clerk_candidate;
 use crate::resources::performance::{
     DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
@@ -106,22 +105,14 @@ pub fn redact_hyperscale_replica(replica: &mut MssqlHyperscaleReplica) {
     hide_secrets(&mut replica.replica_database_name);
 }
 
-impl ShareRead for Box<InstanceResourceRead> {
-    const SOURCE: &'static str = INSTANCE_RESOURCES_SOURCE;
-
-    fn refusal() -> Message {
-        message!("view.instance_resources.invalid")
+pub fn redact_instance_resources(read: &mut InstanceResourceRead) -> Result<()> {
+    if !read.is_valid() {
+        return Err(CollectionStop::InvalidPage.error());
     }
-
-    fn share(mut self, _: &str) -> Result<Self> {
-        if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        if let ObservationReadContext::Native { context } = &mut self.context {
-            redact_read_context(context);
-        }
-        self.is_valid().then_some(self).ok_or_else(|| CollectionStop::InvalidPage.error())
+    if let ObservationReadContext::Native { context } = &mut read.context {
+        redact_read_context(context);
     }
+    read.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
 pub fn redact_page_target(target: &mut MappedPageTarget) -> bool {
@@ -276,19 +267,6 @@ fn redact_tuning_advice(tuning: &mut crate::workload_advice::TuningAdvice, gramm
     }
 }
 
-impl ShareRead for Box<ConfiguredLogRateRead> {
-    const SOURCE: &'static str = CONFIGURED_LOG_RATES_SOURCE;
-
-    fn refusal() -> Message {
-        message!("view.configured_log_rates.invalid")
-    }
-
-    fn share(mut self, _: &str) -> Result<Self> {
-        self.redact_for_sharing(redact_read_context)?;
-        Ok(self)
-    }
-}
-
 pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot) {
     for row in &mut evidence.observations {
         row.redact_for_sharing();
@@ -346,7 +324,8 @@ mod tests {
     fn a_shared_log_rate_keeps_its_database_its_values_and_its_clocks() {
         let original = configured_log_rate_read();
         assert!(original.is_valid_read(true));
-        let shared = original.clone().share("app").unwrap();
+        let mut shared = original.clone();
+        shared.redact_for_sharing(redact_read_context).unwrap();
         assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&original).unwrap());
     }
 
@@ -354,11 +333,11 @@ mod tests {
     fn sharing_does_not_repair_a_foreign_original_namespace_or_invalid_rate() {
         let mut foreign = configured_log_rate_read();
         foreign.observation.as_mut().unwrap().database_incarnation = "another-original-database".into();
-        assert!(foreign.share("app").is_err());
+        assert!(foreign.redact_for_sharing(redact_read_context).is_err());
 
         let mut invalid = configured_log_rate_read();
         invalid.observation.as_mut().unwrap().instance_bytes_per_second = Some(Counter::new(u64::MAX));
-        assert!(invalid.share("app").is_err());
+        assert!(invalid.redact_for_sharing(redact_read_context).is_err());
     }
 
     #[test]

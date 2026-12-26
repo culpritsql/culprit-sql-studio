@@ -42,7 +42,7 @@ fn private_instance_read() -> InstanceResourceRead {
 fn snapshot_with_instance_read(read: InstanceResourceRead) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.pressure.get_or_insert_with(crate::Pressure::default).native.instance_resources = Some(Box::new(read));
+    culprit_mssql::facts::scan::set_instance_resources(&mut snapshot, Some(Box::new(read))).unwrap();
     snapshot
 }
 
@@ -54,7 +54,7 @@ fn a_shared_instance_read_is_shown_as_it_was_taken() {
     let snapshot = snapshot_with_instance_read(read.clone());
     let original = serde_json::to_value(&snapshot).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let retained = shared.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap();
+    let retained = culprit_mssql::facts::scan::instance_resources(&shared).unwrap();
     assert!(retained.is_valid());
     assert_eq!(serde_json::to_value(retained).unwrap(), serde_json::to_value(&read).unwrap());
     assert_eq!(
@@ -76,7 +76,7 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
     assert!(read.observation.as_deref().unwrap().key().is_err(), "an invalid point cannot establish a native record");
     let original = snapshot_with_instance_read(read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert!(shared.pressure.as_ref().unwrap().native.instance_resources.is_none());
+    assert!(culprit_mssql::facts::scan::instance_resources(&shared).is_none());
     let gap = shared.sources.iter().find(|source| source.source == INSTANCE_RESOURCES_SOURCE).unwrap();
     assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.instance_resources.invalid").as_str()));
@@ -87,5 +87,5 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
         .unwrap(),
         serde_json::to_value(&shared).unwrap()
     );
-    assert!(original.pressure.as_ref().unwrap().native.instance_resources.is_some());
+    assert!(culprit_mssql::facts::scan::instance_resources(&original).is_some());
 }

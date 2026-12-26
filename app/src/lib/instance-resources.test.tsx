@@ -102,7 +102,7 @@ test("scheduler renderer bounds malformed extra rows and fields and renders nati
 test("Health withholds a healthy empty state when an original scheduler source has no admitted explanation", () => {
   const report = instanceResourceHealthReport();
   removeDetail(report, "instance_resources");
-  report.snapshot.pressure = null;
+  report.snapshot.observations = [];
   report.snapshot.sources = [{ source: "schedulers", state: "collected", reason: null }];
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(html).toContain(t("view.instance_resources.invalid"));

@@ -99,7 +99,7 @@ impl SnapshotShare<'_> {
         let statement_work = shared.take_statement_work();
 
         self.observation_rows(shared);
-        self.log_rates_and_connections(shared);
+        self.connection_history(shared);
         let redacted_statement_work = statement_work.map(|read| {
             // Invalid original evidence must remain an explicit gap after masking, also when it names no source.
             let source = match read.source.as_str() {

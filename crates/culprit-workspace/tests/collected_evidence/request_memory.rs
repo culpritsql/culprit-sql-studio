@@ -108,12 +108,13 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         state: coverage.state,
         reason: None,
     });
-    scan.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
+    let read = RequestMemorySnapshot {
         context: source.snapshot_read_context().unwrap(),
         source: coverage.source.clone(),
         observed_at: native.observed_from.clone(),
         observations: observations(rows).into_iter().cloned().collect(),
-    });
+    };
+    culprit_mssql::facts::scan::set_request_memory(&mut scan, Some(read)).unwrap();
     scan
 }
 
