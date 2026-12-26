@@ -1229,7 +1229,10 @@ Rules every source follows:
   statistics reset, a database restored or reopened since, MariaDB's userstat turned on. The read of the counters dates
   them (`IndexStat::counters_since`): PostgreSQL by `stats_reset`, SQL Server by the oldest use still on record, which
   is no older than the counters and needs no right to see the server's start. What can't be dated proves nothing before
-  the scan. The scans add what they saw
+  the scan. The counters of a table and the totals of a server bring their own start the same way
+  (`TableStat::counted_from`, `Signal::counted_from`), so no check borrows the server's uptime. A check that says "at
+  least so many a day" divides by the longest time that they can have counted. One that says "nobody used it" takes the
+  shortest time that is sure. The scans add what they saw
   (`culprit-core/src/analysis/history/indexes.rs::date_new_indexes`). When scans couldn't list the indexes and no
   earlier list settles what came meanwhile, every index may be as new as the scan after. Absence waits a week from then.
 
@@ -1695,6 +1698,12 @@ The [case](../crates/culprit-checks/src/case/doubts.rs) settles all of them afte
 Missing evidence never raises a severity, clears a problem or creates a finding. [One test](../crates/culprit-core/src/analysis/checks/missing_evidence.rs)
 analyzes every demo scan again without each value and each source it has, so a check that reads more than its
 declaration names fails there. The test also lists the checks that report nothing in any demo, which it can't judge.
+
+A check whose number no reader gives is silent and looks fine, and its own tests fill that number by hand. So
+[three more tests](../crates/culprit-core/src/analysis/checks/missing_evidence/reach.rs) read the source of the readers.
+Neither a saved scan nor a test of an engine may hold what no reader of that engine writes. And each check has to report
+on each engine that runs it, from a scan with only what the readers of that engine write. What is left stands on a list
+with its reason.
 
 | Rule | Where |
 |---|---|

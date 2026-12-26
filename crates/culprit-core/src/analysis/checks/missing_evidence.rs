@@ -26,6 +26,8 @@ use serde_json::{Value, json};
 use crate::{Finding, Report, SnapshotDraft};
 
 mod fixtures;
+mod given;
+mod reach;
 
 /// Few, so the other tests of a run aren't slowed down.
 const THREADS: usize = 4;
@@ -105,6 +107,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         | "posture"
         | "query compilation"
         | "sequence_capacity"
+        | "server-set-up"
         | "standby_conflicts"
         | "statement-runtime-cache"
         | "subscription_errors"
@@ -128,12 +131,12 @@ fn is_read_by(observation: &Value, source: &str) -> bool {
         || OBSERVATION_SOURCES.iter().any(|(kind, name)| *name == source && json!(kind) == data["fact"]["data"]["kind"])
 }
 
-/// `None` when the scan can't be read: the type of the missing value has no way to say "unknown".
-fn analyze(scan: Value) -> Option<Report> {
-    let snapshot: SnapshotDraft = serde_json::from_value(scan).ok()?;
+/// An error when the scan can't be read: the type of the missing value has no way to say "unknown".
+fn analyze(scan: Value) -> serde_json::Result<Report> {
+    let snapshot: SnapshotDraft = serde_json::from_value(scan)?;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    Some(crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap())
+    Ok(crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap())
 }
 
 enum Loss {
@@ -511,7 +514,7 @@ fn less_evidence_never_makes_a_report_say_more() {
         for _ in 0..THREADS {
             scope.spawn(|| {
                 while let Some((demo, loss)) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let Some(report) = analyze(demo.without(loss)) else {
+                    let Ok(report) = analyze(demo.without(loss)) else {
                         assert!(matches!(loss, Loss::Value(_)), "{} can't be read {loss}", demo.name);
                         continue;
                     };
@@ -587,7 +590,7 @@ fn harmless_changes_fix_nothing() {
                 } else {
                     rows.reverse();
                 }
-                let Some(after) = analyze(scan) else {
+                let Ok(after) = analyze(scan) else {
                     problems.insert(format!("{}: {place} can't be read, one more: {one_more}", demo.name));
                     continue;
                 };

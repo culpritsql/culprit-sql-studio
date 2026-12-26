@@ -1311,6 +1311,7 @@ dependencies = [
  "culprit-yugabyte-knowledge",
  "culprit-yugabyte-portable",
  "flate2",
+ "proc-macro2",
  "serde",
  "serde_json",
  "tokio",
