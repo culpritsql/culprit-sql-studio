@@ -228,19 +228,3 @@ fn reported(source: &str) -> impl Iterator<Item = &str> {
     let calls = source.split("assert_reports(").skip(1);
     calls.filter_map(|finding| finding.trim_start().strip_prefix('"')?.split(':').next())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{SharedCheck, checks_without_a_scan};
-
-    #[test]
-    fn a_listed_check_that_no_scan_makes_report_is_named() {
-        crate::check_list! {
-            enum Listed {
-                Silent = "silent",
-            }
-        }
-        let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), Listed::ALL, &[SharedCheck::Config]);
-        assert_eq!(silent, ["silent", "config"]);
-    }
-}

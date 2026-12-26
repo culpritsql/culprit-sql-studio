@@ -146,7 +146,7 @@ impl<'a> IncidentExplanations<'a> {
         &self,
         episode: &DiagnosticEpisode,
         roster: &Roster,
-        rankings: &dyn ReportPartsBuilder,
+        rankings: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     ) -> Result<JudgedExplanation> {
         let hour = queries::HourSources { rankings, polls: &[] };
         self.explain(episode, self.select_report(episode)?, roster, Some(hour))

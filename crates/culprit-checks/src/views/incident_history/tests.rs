@@ -210,8 +210,8 @@ fn an_incident_that_nobody_observes_says_when_it_was_last_seen_and_not_that_it_i
         let revision = after(&opened(), |history| history.lifecycle = lifecycle);
         let entry = imported(&revision, true).entries.remove(0);
         let last = MessageValue::Timestamp(entry.last_seen_at.to_string());
-        let reason = message!("view.incident_history.no_longer_observed", last = last).render();
-        (entry.phase.to_string(), entry.reasons.contains(&reason))
+        let reason = message!("view.incident_history.no_longer_observed", last = last);
+        (entry.phase.to_string(), entry.reasons.contains(&reason.into()))
     };
     let (phase, says_why) = told(DiagnosticLifecycle::NoLongerObserved);
     let expected = "Its database is no longer read, so nobody knows whether the trouble is over.";

@@ -69,7 +69,7 @@ pub trait NativeSessionDetails: Sized {
 }
 
 /// What one transaction has written to the log of its database.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransactionLog {
     pub bytes: Counter,
     /// The server opened the transaction for the statement that the session runs now, so nothing else has written in it.
