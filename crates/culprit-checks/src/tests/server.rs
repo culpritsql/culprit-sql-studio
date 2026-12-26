@@ -1,6 +1,6 @@
 use culprit_check_kit::{
     Contributed,
-    connection_churn::ConnectionChurnRule,
+    connection_churn::{AcceptedConnections, ConnectionChurnRule},
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
     test_support::profile::PROFILE,
     test_support::{ScanFixture, assert_reports, findings, severity},
@@ -37,7 +37,9 @@ const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 static CHURN: ConnectionChurnRule = ConnectionChurnRule {
     reported_from: |_| Some(10.0),
     kept_open: |evidence| evidence.session_length().is_some_and(|seconds| seconds >= 60.0),
-    accepted: |connections| format!("{} accepted {} connections", connections.product, connections.rate),
+    accepted: |AcceptedConnections { product, ago, rate }| {
+        t!("check.connection_churn.accepted.postgres", engine = product, ago = ago, rate = rate)
+    },
     explain: |_| t!("check.connection_churn.detail.postgres"),
     fix: |_, _| Fix { summary: t!("check.connection_churn.fix.postgres"), sql: None, cost: None },
 };

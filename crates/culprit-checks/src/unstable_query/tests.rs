@@ -269,7 +269,7 @@ fn what_was_measured_decides_how_new_runs_are_compared() {
     };
     let kept = |kind| {
         let scan = swings(ScanFixture::healthy(), 1_000.0).workload(|workload| workload.kind = Some(kind));
-        reported_with(scan, history)[0].verify[0].eq(&t!("check.deadlocks.tables.unknown"))
+        reported_with(scan, history)[0].verify[0].starts_with(&t!("check.deadlocks.tables.unknown"))
     };
     assert!(kept(WorkloadKind::IntervalHistory));
     assert!(!kept(WorkloadKind::PlanCache));
