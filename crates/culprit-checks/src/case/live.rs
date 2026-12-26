@@ -3,7 +3,7 @@
 use super::{Case, JudgedCase, who};
 use crate::blocking::{SeenAt, taking_part};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, EngineId, GrammarProfile, NativeActivityIdentity, NativeIdentity, Result,
+    ActivityKey, ActivityScopeBasis, Counter, EngineId, GrammarProfile, NativeActivityIdentity, Result,
     i18n::ReportText,
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -13,10 +13,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, Look, NativeRecordIdentity, Session,
     SessionStatementContext,
-    activity::{
-        ActivityFrameEntry, ActivityIndex, ActivitySessionContext, ActivityWait, LockWait, NativeSessionDetails,
-        PreviousRequest, RequestPoint, RunKey, RunningRequest,
-    },
+    activity::{ActivityFrameEntry, ActivityIndex, ActivityWait, LockWait, PreviousRequest, RequestPoint},
     blocking::{BlockNode, Blocking, BlockingChain, BlockingClassifier, HeadKind},
     derived_diagnosis::{
         DerivedCase,
@@ -126,43 +123,8 @@ fn around(
     Ok(taken)
 }
 
-type Row = RequestPoint<NoDetails, Infallible>;
-
 /// A live view has nothing that only one engine has.
-#[derive(Clone, Debug)]
-enum NoDetails {}
-
-impl NativeSessionDetails for NoDetails {
-    fn fits_engine(&self, _: &EngineId) -> bool {
-        match *self {}
-    }
-    fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
-        match *self {}
-    }
-    fn open_transaction(&self) -> Option<&str> {
-        match *self {}
-    }
-    fn plan_id(&self) -> Option<&str> {
-        match *self {}
-    }
-    fn history_name(&self) -> Option<NativeIdentity> {
-        match *self {}
-    }
-    fn remembers_ended_work(&self) -> bool {
-        match *self {}
-    }
-
-    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
-        match *self {}
-    }
-
-    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
-        match *self {}
-    }
-    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
-        match *self {}
-    }
-}
+type Row = RequestPoint<Infallible, Infallible>;
 
 /// Stands for a session that the server names only by its number. It never leaves this file.
 const ONLY_IN_THIS_LOOK: &str = "only-in-this-look";

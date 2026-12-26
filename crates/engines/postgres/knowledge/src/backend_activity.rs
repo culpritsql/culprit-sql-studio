@@ -10,9 +10,10 @@ use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     CollectionStop, NativeRow, Session, SessionStatementContext,
     activity::{
-        ActivityDetailStatus, ActivityLock, ActivityPoint, ActivitySession, ActivitySessionContext, ActivityWaitOwner,
-        CountedSessions, LockWait, MissingPart, NativeSessionDetails, SessionKind,
+        ActivityDetailStatus, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner, CountedSessions,
+        LockWait, MissingPart, NativeSessionDetails, RequestPoint, SessionKind,
     },
+    own_rows::Lends,
 };
 use family_knowledge::{
     activity::{self, ActivityRow},
@@ -21,10 +22,6 @@ use family_knowledge::{
 use std::{cmp::Reverse, collections::BTreeSet, future::Future};
 
 pub type BackendPoint = ActivityPoint<BackendSample, PostgresLockPoint>;
-/// Extract an original backend from a captured family session without accepting a foreign arm.
-pub trait CapturedBackend: NativeSessionDetails {
-    fn as_backend(&self) -> Option<&BackendSample>;
-}
 
 impl TransactionActor for BackendPoint {
     fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
@@ -36,11 +33,9 @@ impl TransactionActor for BackendPoint {
     }
 }
 
-impl<N: CapturedBackend, L: ActivityLock> TransactionActor
-    for ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>
-{
+impl<N: NativeSessionDetails + Lends<BackendSample>, L: ActivityLock> TransactionActor for RequestPoint<N, L> {
     fn transaction_witness(&self) -> Option<ActorWitness<'_>> {
-        transaction_witness(self, self.session_context.as_deref()?.native.as_deref()?.as_backend()?)
+        transaction_witness(self, self.session_context.as_deref()?.native.as_deref()?.lend()?)
     }
 
     fn transaction_database_matches(&self, database: &str) -> bool {

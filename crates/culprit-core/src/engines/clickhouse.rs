@@ -39,7 +39,6 @@ impl NativeEngineSpec for ClickHouse {
         retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
         scan: NativeScan,
-        session_census: NativeCensus,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         statements: NativeStatementCounters,

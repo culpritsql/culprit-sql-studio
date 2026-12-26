@@ -38,10 +38,6 @@ impl NativeEngineSpec for Postgres {
         Box::new(culprit_postgres_knowledge::catalog_scan::archive::Archive::default())
     }
 
-    fn session_census(&self) -> &dyn super::NativeCensus {
-        &super::postgres_family::SessionCensus
-    }
-
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         Some(self)
     }

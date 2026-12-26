@@ -1,9 +1,11 @@
-use super::{ActivityKey, ActivitySessionContext, SessionNativeContext};
+use super::{ActivitySessionContext, SessionNativeContext};
 use crate::telemetry::CapturedActivity;
+use culprit_model::ActivityKey;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::identity::SessionLifecycle;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
+use culprit_protocol::activity::NativeSessionDetails as _;
 
 fn fixture_context(native: SessionNativeContext, idle: bool) -> (ActivityKey, ActivitySessionContext) {
     let postgres = matches!(native, SessionNativeContext::Postgres(_));
@@ -382,7 +384,7 @@ fn a_shared_session_names_the_databases_it_works_in() {
     for session in [SessionNativeContext::Postgres(postgres()), SessionNativeContext::Mysql(mysql())] {
         let (key, mut context) = fixture_context(session, false);
         assert!(context.is_valid_for(&key, false));
-        context.native.as_deref_mut().unwrap().redact_for_sharing();
+        context.native.as_deref_mut().unwrap().hide_for_sharing();
         assert!(context.is_valid_for(&key, false));
         match context.native.as_deref().unwrap() {
             SessionNativeContext::Postgres(postgres) => {
@@ -399,7 +401,7 @@ fn a_shared_session_names_the_databases_it_works_in() {
         }
         let mut reopened: ActivitySessionContext =
             serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
-        reopened.native.as_deref_mut().unwrap().redact_for_sharing();
+        reopened.native.as_deref_mut().unwrap().hide_for_sharing();
         assert_eq!(reopened, context);
     }
 }

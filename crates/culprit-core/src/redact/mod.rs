@@ -8,6 +8,7 @@ use crate::model::SnapshotDraft as Snapshot;
 use crate::{FindingFacts, finding::Finding};
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::redact::{is_state_word, public};
+use culprit_protocol::activity::NativeSessionDetails as _;
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
 mod connection_outcomes;
@@ -81,7 +82,7 @@ pub(crate) fn redact_activity_context_for_sharing(observation: &mut crate::telem
             library.hide_secrets();
         }
         if let Some(native) = session.native.as_deref_mut() {
-            native.redact_for_sharing();
+            native.hide_for_sharing();
         }
     }
 }

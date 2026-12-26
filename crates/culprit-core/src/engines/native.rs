@@ -31,9 +31,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn scan(&self) -> &dyn NativeScan;
     fn sections(&self) -> &dyn NativeSections;
 
-    /// Census fields are portable unless this owner supplies native session evidence.
-    fn session_census(&self) -> &dyn NativeCensus;
-
     /// Header-qualified setting observations are independent of plain setting snapshots.
     fn settings(&self) -> Option<&dyn NativeSettings>;
     fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction;
@@ -43,7 +40,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
 mod cached_plans;
 mod catalog;
-mod census;
 mod checks;
 mod cleanup;
 mod commit_pipeline;
@@ -68,7 +64,6 @@ mod source_scope;
 mod statements;
 pub use cached_plans::NativeCachedPlans;
 pub use catalog::NativeCatalogPolicy;
-pub use census::NativeCensus;
 pub use checks::NativeChecks;
 pub use cleanup::NativeCleanup;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
@@ -142,7 +137,6 @@ impl NativeEngineSpec for Portable {
         samples: NativeSamples,
         scan: NativeScan,
         sections: NativeSections,
-        session_census: NativeCensus,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         statements: NativeStatementCounters,

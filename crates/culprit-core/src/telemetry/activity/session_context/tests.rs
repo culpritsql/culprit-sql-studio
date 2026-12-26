@@ -1,4 +1,5 @@
-use super::{ActivityKey, ActivitySessionContext, SessionNativeContext};
+use super::{ActivitySessionContext, SessionNativeContext};
+use culprit_model::ActivityKey;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::identity::SessionLifecycle;
 use culprit_mssql::activity::session_context::{

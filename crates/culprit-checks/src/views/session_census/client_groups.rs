@@ -1,7 +1,9 @@
 //! Group only a consistent session across all its current requests, using one original activity census.
-use super::{ActivityFrameEvidence, ClientReports};
-use culprit_model::{Counter, UtcInstant, format, t, time::parse_local_time};
-use culprit_protocol::activity::ActivityFrameEntry;
+use super::{ActivityFrameEvidence, ClientReports, own_part, shared_part};
+use culprit_check_kit::own_session::{OwnSession, RecentPolicy, SessionClient, SessionRow, SessionTimes};
+use culprit_model::{ClientName, Counter, UtcInstant, format, plan::ActivityClient, t, time::parse_local_time};
+use culprit_protocol::activity::{ActivityFrameEntry, RequestPoint};
+use culprit_protocol::own_rows::Lends;
 use culprit_protocol::reports::session_census_report::{
     RecentClientDisposition, SessionCensusClientGroup, SessionCensusClientGroups, SessionCensusField as Field,
     SessionClientDatabase, SessionClientGroupKey,
@@ -11,18 +13,9 @@ use std::collections::BTreeMap;
 pub const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;
 mod recent;
 
-/// Source-owned recency and connection details are optional. Missing evidence is never an observed zero.
-pub struct RecentPolicy<R> {
-    pub window_ms: u32,
-    pub reported_label_policy: &'static str,
-    pub combine: fn(R, R) -> Option<R>,
-    pub disposition: fn(&R) -> RecentClientDisposition,
-    pub append_fields: fn(&mut Vec<Field>, &[&R]),
-}
-
-pub struct ClientObservation<'a, R> {
-    pub facts: SessionFacts<'a>,
-    pub recent: Option<R>,
+pub(super) struct ClientObservation<'a, R> {
+    facts: SessionFacts<'a>,
+    recent: Option<R>,
 }
 
 struct ClientSession<'a, R> {
@@ -32,19 +25,12 @@ struct ClientSession<'a, R> {
 }
 
 #[derive(PartialEq, Eq)]
-pub struct SessionFacts<'a> {
-    pub key: SessionClientGroupKey,
-    pub times: SessionTimes<'a>,
-    pub elapsed_ms: Option<&'a str>,
-    pub logical_reads: Option<Counter>,
-    pub writes: Option<Counter>,
-}
-
-#[derive(PartialEq, Eq, Clone, Copy)]
-pub enum SessionTimes<'a> {
-    OffsetFree { login: &'a str, last_end: Option<&'a str> },
-    BackendUtc { started: &'a str },
-    Unavailable,
+struct SessionFacts<'a> {
+    key: SessionClientGroupKey,
+    times: SessionTimes<'a>,
+    elapsed_ms: Option<&'a str>,
+    logical_reads: Option<Counter>,
+    writes: Option<Counter>,
 }
 
 struct Group<'source, 'session, R> {
@@ -52,7 +38,32 @@ struct Group<'source, 'session, R> {
     requests: u32,
 }
 
-pub fn explain<'a, Row: ActivityFrameEntry + 'a, R, Source>(
+/// What one row says of the client that its session belongs to. `None` if the engine can't say.
+pub(super) fn observed<'a, Own, Native, Lock, R>(
+    row: &'a RequestPoint<Native, Lock>,
+    recent: Option<fn(&'a Own, &SessionRow<'a>) -> R>,
+) -> Option<ClientObservation<'a, R>>
+where
+    Own: OwnSession,
+    Native: Lends<Own>,
+{
+    let own = own_part::<Own, _, _>(row)?;
+    let shared = shared_part(row);
+    let SessionClient { database, times, elapsed_ms } = own.client(&shared)?;
+    // Clean the names before they are the key, or two groups with different passwords would look the same.
+    let client = row.client.as_ref().map(ActivityClient::shown).unwrap_or_default();
+    let library = row.session_context.as_deref()?.client_library.as_ref().map(ClientName::shown);
+    let facts = SessionFacts {
+        key: SessionClientGroupKey { database, host: client.host, application: client.application, library },
+        times,
+        elapsed_ms,
+        logical_reads: row.session_counters.logical_reads,
+        writes: row.session_counters.writes,
+    };
+    Some(ClientObservation { facts, recent: recent.map(|of| of(own, &shared)) })
+}
+
+pub(super) fn explain<'a, Row: ActivityFrameEntry + 'a, R, Source>(
     frame: &ActivityFrameEvidence<'a, Row, Source>,
     project: impl Fn(&'a Row) -> Option<ClientObservation<'a, R>>,
     policy: Option<RecentPolicy<R>>,

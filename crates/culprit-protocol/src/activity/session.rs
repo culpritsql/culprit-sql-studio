@@ -6,6 +6,7 @@ use culprit_model::{
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -23,11 +24,12 @@ pub struct ActivitySessionContext<Native> {
     pub native: Option<Box<Native>>,
 }
 
-/// Engine-specific consistency rules for the facts observed together in one session row.
+/// What an engine says of its own part of a session row. The host's union of all engines' parts passes each question on.
 pub trait NativeSessionDetails: Sized {
     /// Native details can only establish a generation for the selected owner.
     fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool;
-    fn is_valid_in(&self, context: &ActivitySessionContext<Self>, key: &ActivityKey, idle: bool) -> bool;
+    /// Whether the facts observed together in one row agree. The context may hold this part inside the host's union.
+    fn is_valid_in<Host>(&self, context: &ActivitySessionContext<Host>, key: &ActivityKey, idle: bool) -> bool;
     fn has_established_generation(&self, _key: &ActivityKey) -> bool {
         false
     }
@@ -62,6 +64,107 @@ pub trait NativeSessionDetails: Sized {
     fn reserved_memory(&self) -> Option<Counter>;
     /// What the open transaction has written to the log so far, if the server says it.
     fn transaction_log(&self) -> Option<TransactionLog>;
+    /// Hide what a shared copy may not show. An ordinary export keeps it.
+    fn hide_for_sharing(&mut self);
+}
+
+/// For an engine that says nothing of its own about a session.
+impl NativeSessionDetails for Infallible {
+    fn fits_engine(&self, _: &culprit_model::EngineId) -> bool {
+        match *self {}
+    }
+
+    fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
+        match *self {}
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        match *self {}
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        match *self {}
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        match *self {}
+    }
+
+    fn plan_id(&self) -> Option<&str> {
+        match *self {}
+    }
+
+    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+        match *self {}
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        match *self {}
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        match *self {}
+    }
+
+    fn hide_for_sharing(&mut self) {
+        match *self {}
+    }
+}
+
+/// A reader's own session, before the host adds what all engines record alike. The rest of the row says what it does.
+pub trait BareSession: NativeSessionDetails {
+    fn lifecycle_of(key: &ActivityKey, idle: bool) -> SessionLifecycle;
+}
+
+impl<S: BareSession> ActivitySession for S {
+    fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool {
+        let context = ActivitySessionContext::<Infallible>::without_details(S::lifecycle_of(key, idle));
+        self.is_valid_in(&context, key, idle)
+    }
+
+    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
+        self.has_established_generation(key)
+    }
+
+    fn key_has_session_generation_authority(key: &ActivityKey) -> bool {
+        S::key_has_established_generation(key)
+    }
+
+    fn open_transaction(&self) -> Option<&str> {
+        NativeSessionDetails::open_transaction(self)
+    }
+
+    fn last_request(&self) -> Option<(&str, &str)> {
+        NativeSessionDetails::last_request(self)
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        NativeSessionDetails::counted_waiters(self)
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        NativeSessionDetails::unseen_owner(self, transaction)
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        NativeSessionDetails::history_name(self)
+    }
+
+    fn remembers_ended_work(&self) -> bool {
+        NativeSessionDetails::remembers_ended_work(self)
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        NativeSessionDetails::run_keys(self, request)
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        NativeSessionDetails::reserved_memory(self)
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        NativeSessionDetails::transaction_log(self)
+    }
 }
 
 /// What one transaction has written to the log of its database.
@@ -73,6 +176,18 @@ pub struct TransactionLog {
 }
 
 impl<Native> ActivitySessionContext<Native> {
+    /// A session of which only its state is known.
+    pub fn without_details(lifecycle: SessionLifecycle) -> Self {
+        Self {
+            lifecycle,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: None,
+        }
+    }
+
     pub fn map_native<Bound>(self, bind: impl FnOnce(Native) -> Bound) -> ActivitySessionContext<Bound> {
         ActivitySessionContext {
             lifecycle: self.lifecycle,

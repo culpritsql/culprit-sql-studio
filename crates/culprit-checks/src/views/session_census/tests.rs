@@ -1,5 +1,6 @@
 use super::{ActivityCounters, CounterLifetime, append_counter_fields};
 
+mod own;
 mod reads;
 
 #[test]

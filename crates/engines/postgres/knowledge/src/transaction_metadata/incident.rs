@@ -4,7 +4,7 @@ use super::{
     PostgresSlruChange, PostgresTransactionMetadata, SlruEndpoint, TransactionActor, TransactionMetadataAnswer,
     invalid, report,
 };
-use crate::backend_activity::CapturedBackend;
+use crate::family::activity_point::BackendSample;
 use culprit_model::{
     ActivityKey, Result, SourceState,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
@@ -14,11 +14,12 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
-    activity::{ActivityLock, RequestPoint},
+    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{DerivedActor, DerivedParticipant, DerivedWhen},
     },
+    own_rows::Lends,
     reports::incident_history_report::IncidentHistoryEvidence,
 };
 
@@ -90,7 +91,7 @@ impl CounterFollowup<'_> {
 impl TransactionMetadataAnswer {
     /// A session whose cache overflowed is shown with what it ran then. An observed xmin
     /// holder can only supply a session and client, never its current SQL.
-    pub fn retained_explanation<N: CapturedBackend + Clone, L: ActivityLock>(
+    pub fn retained_explanation<N: NativeSessionDetails + Lends<BackendSample> + Clone, L: ActivityLock>(
         &self,
         point: Option<&PostgresTransactionMetadata<RequestPoint<N, L>>>,
         continuation: CounterFollowup<'_>,

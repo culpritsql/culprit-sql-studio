@@ -564,7 +564,7 @@ mod tests {
         fn fits_engine(&self, _: &culprit_model::EngineId) -> bool {
             false
         }
-        fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+        fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
             true
         }
         fn has_established_generation(&self, key: &ActivityKey) -> bool {
@@ -593,6 +593,7 @@ mod tests {
         fn plan_id(&self) -> Option<&str> {
             None
         }
+        fn hide_for_sharing(&mut self) {}
     }
 
     struct DefaultNative;
@@ -601,7 +602,7 @@ mod tests {
         fn fits_engine(&self, _: &culprit_model::EngineId) -> bool {
             false
         }
-        fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+        fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
             true
         }
         fn open_transaction(&self) -> Option<&str> {
@@ -627,6 +628,7 @@ mod tests {
         fn plan_id(&self) -> Option<&str> {
             None
         }
+        fn hide_for_sharing(&mut self) {}
     }
 
     fn key(generation: &str) -> ActivityKey {

@@ -379,7 +379,8 @@ macro_rules! ask_engines {
 }
 
 /// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
-/// Of an engine whose server counts its statements, `$each` gets the type that knows these counters.
+/// Of an engine whose server counts its statements, `$each` gets the type that knows these counters. For sessions it
+/// gets the type of what the engine records about one.
 #[macro_export]
 macro_rules! each_engine {
     (failures, [$($union:tt)+], $each:ident) => {
@@ -423,6 +424,14 @@ macro_rules! each_engine {
             $each::<$crate::postgres::synthesis::statement_counters::Statements>(),
             $each::<$crate::yugabyte::statement_report::NodeStatements>(),
             $each::<$crate::mysql::digest_history::CountedDigests>(),
+        ]
+    };
+    (session, $each:ident) => {
+        [
+            $each::<$crate::mssql::activity::session_context::MssqlSessionContext>($crate::mssql::ID),
+            $each::<$crate::postgres::family::activity_point::BackendSample>($crate::postgres::ID),
+            $each::<$crate::postgres::family::activity_point::BackendSample>($crate::yugabyte::ID),
+            $each::<$crate::mysql::session_context::MysqlSessionContext>($crate::mysql::ID),
         ]
     };
 }
@@ -1723,6 +1732,89 @@ macro_rules! engine_signals {
             fn from(any: &'a $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $union::Postgres(own) => Some(own), _ => None }
+            }
+        }
+    };
+}
+
+/// Declare the closed union of what only its own engine records about a session, and what it answers.
+#[macro_export]
+macro_rules! engine_sessions {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::activity::session_context::MssqlSessionContext),
+            Postgres($crate::postgres::family::activity_point::BackendSample),
+            Mysql($crate::mysql::session_context::MysqlSessionContext),
+        }
+
+        // A key alone never says which engine it belongs to. So the union leaves that answer out, and it stays a no.
+        impl ::culprit_protocol::activity::NativeSessionDetails for $union {
+            fn fits_engine(&self, engine: &::culprit_model::EngineId) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::fits_engine(own, engine), }
+            }
+            fn is_valid_in<Host>(&self, context: &::culprit_protocol::activity::ActivitySessionContext<Host>, key: &::culprit_model::ActivityKey, idle: bool) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::is_valid_in(own, context, key, idle), }
+            }
+            fn has_established_generation(&self, key: &::culprit_model::ActivityKey) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::has_established_generation(own, key), }
+            }
+            fn open_transaction(&self) -> ::std::option::Option<&str> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::open_transaction(own), }
+            }
+            fn last_request(&self) -> ::std::option::Option<(&str, &str)> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::last_request(own), }
+            }
+            fn counted_waiters(&self) -> ::std::option::Option<::culprit_protocol::activity::CountedWaiters> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), }
+            }
+            fn unseen_owner(&self, transaction: &str) -> ::std::option::Option<&::culprit_model::derived_diagnosis::DerivedUnseen> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, transaction), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, transaction), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, transaction), }
+            }
+            fn history_name(&self) -> ::std::option::Option<::culprit_model::NativeIdentity> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::history_name(own), }
+            }
+            fn remembers_ended_work(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::remembers_ended_work(own), }
+            }
+            fn plan_id(&self) -> ::std::option::Option<&str> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::plan_id(own), }
+            }
+            fn run_keys(&self, request: ::culprit_protocol::activity::RunningRequest<'_>) -> Vec<::culprit_protocol::activity::RunKey> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::run_keys(own, request), }
+            }
+            fn reserved_memory(&self) -> ::std::option::Option<::culprit_model::Counter> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::reserved_memory(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::reserved_memory(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::reserved_memory(own), }
+            }
+            fn transaction_log(&self) -> ::std::option::Option<::culprit_protocol::activity::TransactionLog> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::transaction_log(own), }
+            }
+            fn hide_for_sharing(&mut self) {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::hide_for_sharing(own), }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::activity::session_context::MssqlSessionContext> for $union {
+            fn lend(&self) -> Option<&$crate::mssql::activity::session_context::MssqlSessionContext> {
+                match self { Self::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::family::activity_point::BackendSample> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::family::activity_point::BackendSample> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mysql::session_context::MysqlSessionContext> for $union {
+            fn lend(&self) -> Option<&$crate::mysql::session_context::MysqlSessionContext> {
+                match self { Self::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<::core::convert::Infallible> for $union {
+            fn lend(&self) -> Option<&::core::convert::Infallible> {
+                None
             }
         }
     };

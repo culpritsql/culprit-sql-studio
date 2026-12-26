@@ -32,7 +32,7 @@ impl NativeSessionDetails for Details {
     fn fits_engine(&self, _: &culprit_model::EngineId) -> bool {
         true
     }
-    fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+    fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
         true
     }
     fn open_transaction(&self) -> Option<&str> {
@@ -58,6 +58,7 @@ impl NativeSessionDetails for Details {
     fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
         vec![]
     }
+    fn hide_for_sharing(&mut self) {}
 }
 
 const FIRST: &str = "2027-01-10T08:00:00Z";

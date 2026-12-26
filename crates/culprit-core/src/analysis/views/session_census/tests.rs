@@ -1,4 +1,4 @@
-use super::{SessionCensusEntry, SessionNativeContext, explain};
+use super::{SessionNativeContext, explain};
 use crate::telemetry::{ActivityCensusRead, ActivityEvidence, SourceObservation};
 use culprit_checks::views::session_census::MAX_CENSUS_PRESENTED_ROWS;
 use culprit_model::{
@@ -7,9 +7,13 @@ use culprit_model::{
 };
 use culprit_model::{SourceState, t};
 use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
-use culprit_protocol::{activity::ActivityCounters, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    activity::ActivityCounters, collector_fleet::ActivityPolicy, reports::session_census_report::SessionCensusEntry,
+};
 
-pub(super) fn recorded() -> ActivityCensusRead {
+mod client_groups;
+
+fn recorded() -> ActivityCensusRead {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/session-census.native.json"

@@ -102,7 +102,7 @@ impl NativeSessionDetails for Details {
     fn fits_engine(&self, _: &EngineId) -> bool {
         true
     }
-    fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+    fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
         true
     }
     fn open_transaction(&self) -> Option<&str> {
@@ -143,6 +143,7 @@ impl NativeSessionDetails for Details {
     fn transaction_log(&self) -> Option<TransactionLog> {
         self.transaction_log
     }
+    fn hide_for_sharing(&mut self) {}
 }
 
 /// A captured session. Its lock has no native detail unless a test supplies its own kind of lock.

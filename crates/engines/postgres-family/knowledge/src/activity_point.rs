@@ -12,8 +12,8 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop,
     activity::{
-        ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivitySessionContext, ActivityWait,
-        ActivityWaitClass, CountedSessions, CountedWaiters, RunKey, RunningRequest,
+        ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySessionContext, ActivityWait,
+        ActivityWaitClass, BareSession, CountedSessions, CountedWaiters, NativeSessionDetails, RunKey, RunningRequest,
     },
 };
 use std::collections::BTreeMap;
@@ -61,30 +61,11 @@ fn is_name(text: &str) -> bool {
 }
 
 impl BackendSample {
-    /// The server doesn't name the plan of a statement that still runs.
-    pub fn plan_id(&self) -> Option<&str> {
-        None
-    }
-
-    /// The server measures the statement that the client sent. A text with several of them is measured as a whole and has
-    /// the ID of the one that runs, which is rare.
-    pub fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
-        RunKey::of_statement(request.query_hash).into_iter().collect()
-    }
-
-    pub fn fits_engine(engine: &culprit_model::EngineId) -> bool {
-        matches!(engine.as_str(), "postgres" | "yugabyte")
-    }
-
     fn validate_admission_context(
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
     ) -> culprit_model::OwnerWalkResult {
-        visitor.check_context(Self::fits_engine)
-    }
-
-    pub fn redact_for_sharing(&mut self) {
-        culprit_model::hide_secrets(&mut self.database_name);
+        visitor.check_context(is_of_the_family)
     }
 
     pub fn lifecycle(idle: bool) -> SessionLifecycle {
@@ -92,32 +73,17 @@ impl BackendSample {
     }
 
     pub fn is_client_backend(&self) -> bool {
-        is_client_backend(self.backend_type.as_deref())
+        self.backend_type.as_deref() == Some("client backend")
     }
 
     pub fn client_database_oid(&self) -> Option<&str> {
         self.database_oid.as_deref().filter(|_| self.is_client_backend())
     }
+}
 
-    pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
-        (self.database_oid.as_deref(), self.database_name.as_deref(), None)
-    }
-
-    pub fn client_database(&self) -> Option<culprit_protocol::reports::session_census_report::SessionClientDatabase> {
-        client_database(self.backend_type.as_deref(), self.database_oid.as_deref(), self.database_name.as_deref())
-    }
-
-    pub fn append_census_fields(
-        &self,
-        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
-        key: &ActivityKey,
-    ) {
-        append_census_fields(fields, key, self.backend_type.as_deref());
-    }
-
-    pub fn fits_session(&self, lifecycle: SessionLifecycle, key: &ActivityKey, idle: bool) -> bool {
-        lifecycle == Self::lifecycle(idle) && self.is_valid(key, idle)
-    }
+/// YugabyteDB's sessions are PostgreSQL's backends, and both engines save them alike.
+fn is_of_the_family(engine: &culprit_model::EngineId) -> bool {
+    matches!(engine.as_str(), "postgres" | "yugabyte")
 }
 
 /// Put a participant and its locks into the types of the host that keeps them. Neither engine reads the age of a login
@@ -130,14 +96,8 @@ pub fn bind_backend<Native, Lock, HostLock>(
     let lifecycle = BackendSample::lifecycle(point.idle);
     point.map_native(
         |backend| {
-            Some(Box::new(ActivitySessionContext {
-                lifecycle,
-                login_age_ms: None,
-                last_request_end_age_ms: None,
-                client_library: None,
-                client_process_id: None,
-                native: Some(Box::new(native(backend))),
-            }))
+            let native = Some(Box::new(native(backend)));
+            Some(Box::new(ActivitySessionContext { native, ..ActivitySessionContext::without_details(lifecycle) }))
         },
         lock,
     )
@@ -145,42 +105,6 @@ pub fn bind_backend<Native, Lock, HostLock>(
 
 pub fn key_has_established_generation(key: &ActivityKey) -> bool {
     key.is_valid() && culprit_model::time::is_canonical_utc_instant(&key.session.generation)
-}
-
-pub fn is_client_backend(backend_type: Option<&str>) -> bool {
-    backend_type == Some("client backend")
-}
-
-pub fn client_database(
-    backend_type: Option<&str>,
-    database_oid: Option<&str>,
-    database_name: Option<&str>,
-) -> Option<culprit_protocol::reports::session_census_report::SessionClientDatabase> {
-    use culprit_protocol::reports::session_census_report::SessionClientDatabase;
-    if !is_client_backend(backend_type) {
-        return None;
-    }
-    Some(SessionClientDatabase::Backend {
-        native_id: database_oid.filter(|id| *id != "0")?.to_owned(),
-        name: database_name.map(str::to_owned),
-    })
-}
-
-pub fn append_census_fields(
-    fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
-    key: &ActivityKey,
-    backend_type: Option<&str>,
-) {
-    use culprit_model::t;
-    use culprit_protocol::reports::session_census_report::SessionCensusField as Field;
-    fields.extend([
-        Field::text("backend_type", t!("view.session_census.field.backend_type"), backend_type.map(str::to_owned)),
-        Field::text(
-            "backend_started_utc",
-            t!("view.session_census.field.backend_start"),
-            Some(key.session.generation.clone()),
-        ),
-    ]);
 }
 
 pub fn valid_backend(
@@ -201,9 +125,25 @@ pub fn valid_backend(
 
 impl culprit_protocol::activity::SingleEngineSession for BackendSample {}
 
-impl ActivitySession for BackendSample {
-    fn is_valid(&self, key: &ActivityKey, _: bool) -> bool {
-        valid_backend(self.database_oid.as_deref(), self.database_name.as_deref(), self.backend_type.as_deref(), key)
+impl BareSession for BackendSample {
+    fn lifecycle_of(_: &ActivityKey, idle: bool) -> SessionLifecycle {
+        Self::lifecycle(idle)
+    }
+}
+
+impl NativeSessionDetails for BackendSample {
+    fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
+        is_of_the_family(engine)
+    }
+
+    fn is_valid_in<Host>(&self, context: &ActivitySessionContext<Host>, key: &ActivityKey, idle: bool) -> bool {
+        context.lifecycle == Self::lifecycle(idle)
+            && valid_backend(
+                self.database_oid.as_deref(),
+                self.database_name.as_deref(),
+                self.backend_type.as_deref(),
+                key,
+            )
             && self.transaction.as_deref().is_none_or(is_name)
             && self.waiters.is_none_or(|counted| counted.at_least > 0 || counted.longest_ms.is_none())
             && self.unseen_owners.len() <= MAX_UNSEEN_OWNERS
@@ -215,7 +155,8 @@ impl ActivitySession for BackendSample {
                     }
             })
     }
-    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
+
+    fn has_established_generation(&self, key: &ActivityKey) -> bool {
         key_has_established_generation(key)
     }
 
@@ -250,8 +191,19 @@ impl ActivitySession for BackendSample {
         None
     }
 
+    /// The server doesn't name the plan of a statement that still runs.
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// The server measures the statement that the client sent. A text with several of them is measured as a whole and has
+    /// the ID of the one that runs, which is rare.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
-        Self::run_keys(self, request)
+        RunKey::of_statement(request.query_hash).into_iter().collect()
+    }
+
+    fn hide_for_sharing(&mut self) {
+        culprit_model::hide_secrets(&mut self.database_name);
     }
 }
 

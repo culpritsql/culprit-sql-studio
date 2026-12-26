@@ -37,7 +37,7 @@ impl NativeSessionDetails for Session {
     fn fits_engine(&self, engine: &EngineId) -> bool {
         *engine == ID
     }
-    fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+    fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
         true
     }
     fn has_established_generation(&self, _: &ActivityKey) -> bool {
@@ -66,6 +66,7 @@ impl NativeSessionDetails for Session {
     fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
         vec![]
     }
+    fn hide_for_sharing(&mut self) {}
 }
 
 impl RequestSession for Session {

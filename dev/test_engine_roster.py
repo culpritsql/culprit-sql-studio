@@ -424,6 +424,22 @@ class EngineRosterTests(unittest.TestCase):
                 answered = 0 if part == "diagnostics" else own
                 self.assertEqual(union.count(f"Self::{owner.variant}(own) => "), answered, (part, owner.tag))
 
+    def test_engines_that_record_a_session_alike_share_one_variant_and_each_answers_the_census(self):
+        text = roster.render_knowledge_union(self.manifest)
+        union = text.split("macro_rules! engine_sessions")[1].split("macro_rules!")[0]
+        census = text.split("    (session, $each:ident)")[1].split("\n    };")[0]
+        recorded = {owner.tag: f"$crate::{owner.tag}::{owner.knowledge.session}" for owner in self.manifest.owners if owner.knowledge.session}
+        self.assertIn("postgres", recorded)
+        for owner in self.manifest.owners:
+            own, path = owner.knowledge.session, recorded.get(owner.knowledge.session_of or owner.tag)
+            self.assertEqual(union.count(f"            {owner.variant}({path}),"), 1 if own else 0, owner.tag)
+            self.assertEqual(union.count(f"own_rows::Lends<{path}> for $union "), 1 if path else 0, owner.tag)
+            self.assertEqual(census.count(f"$each::<{path}>($crate::{owner.tag}::ID),"), 1 if path else 0, owner.tag)
+        nobody = deepcopy(self.data)
+        next(row for row in nobody["engines"] if row["tag"] == "yugabyte")["knowledge"]["session_of"] = "sqlite"
+        with self.assertRaisesRegex(ValueError, "session_of must name an engine with a session of its own"):
+            roster.parse_manifest(nobody)
+
     def test_each_engine_has_a_place_only_where_it_knows_something_alone(self):
         unions = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_kept")[1]
         for place in roster.KEPT:
@@ -457,6 +473,9 @@ class EngineRosterTests(unittest.TestCase):
             ({"runs": {"time": "jobs::RunTime"}}, "runs must be the path of a Rust type"),
             ({"runs": {"identity": "jobs::Run", "status": "jobs::Status"}}, "runs must be the path of a Rust type"),
             ({"kept": {"table": "table()"}}, "table must be the path of a Rust type"),
+            ({"session": "session"}, "session must be the path of a Rust type"),
+            ({"session": "sessions::Session", "session_of": "mysql"}, "session_of must stand alone"),
+            ({"session": None, "session_of": "sqlite"}, "session must be the path of a Rust type"),
             ({"kept": {"column": "Column"}}, "kept must name types for scan, table, index, query"),
             ({"conditions": {"family": "conditions::Family"}}, "conditions must be the path of a Rust type"),
             ({"conditions": {"condition": "own()"}}, "conditions must be the path of a Rust type"),

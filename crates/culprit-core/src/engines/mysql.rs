@@ -14,7 +14,6 @@ impl NativeEngineSpec for Mysql {
         incidents: NativeIncidentReports,
         operational: NativeOperationalReports,
         scan: NativeScan,
-        session_census: NativeCensus,
     }
 
     super::decline_policies! {
@@ -90,50 +89,6 @@ impl super::NativeScan for Mysql {
             NativeFailures => mysql::error_log(snapshot).is_some() || mysql::scheduled_events(snapshot).is_some(),
             RequestMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
         }
-    }
-}
-
-impl super::NativeCensus for Mysql {
-    fn census_participant_databases<'a>(
-        &self,
-        row: &'a crate::telemetry::ActivityObservation,
-    ) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>) {
-        let Some(crate::telemetry::SessionNativeContext::Mysql(native)) =
-            row.session_context.as_deref().and_then(|ctx| ctx.native.as_deref())
-        else {
-            return (None, None, None);
-        };
-        native.census_databases()
-    }
-
-    fn append_session_census_fields(
-        &self,
-        row: &crate::telemetry::ActivityObservation,
-        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
-    ) {
-        if let Some(crate::telemetry::SessionNativeContext::Mysql(native)) =
-            row.session_context.as_deref().and_then(|ctx| ctx.native.as_deref())
-        {
-            native.append_census_fields(fields);
-        }
-    }
-
-    fn project_session_client<'a>(
-        &self,
-        row: &'a crate::telemetry::ActivityObservation,
-    ) -> Option<culprit_checks::views::session_census::client_groups::SessionFacts<'a>> {
-        use culprit_checks::views::session_census::client_groups::SessionTimes;
-        let context = row.session_context.as_deref()?;
-        let crate::telemetry::SessionNativeContext::Mysql(native) = context.native.as_deref()? else {
-            return None;
-        };
-        Some(crate::analysis::views::session_census::build_session_facts(
-            row,
-            context,
-            native.client_database(row.command.as_deref())?,
-            SessionTimes::Unavailable,
-            None,
-        ))
     }
 }
 

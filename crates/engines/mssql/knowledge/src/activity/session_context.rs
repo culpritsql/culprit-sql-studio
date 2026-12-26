@@ -103,56 +103,11 @@ pub struct MssqlSessionTransaction {
     pub log_bytes: Option<Counter>,
 }
 impl MssqlSessionContext {
-    /// SQL Server gives a statement without a plan, such as WAITFOR, a hash of zeros.
-    pub fn plan_id(&self) -> Option<&str> {
-        let hash = self.request.as_ref()?.plan_hash.as_deref()?;
-        hash.bytes().any(|digit| digit != b'0').then_some(hash)
-    }
-
-    pub fn redact_for_sharing(&mut self) {
-        culprit_model::hide_secrets(&mut self.session_database_name);
-    }
-
     fn validate_admission_context(
         &self,
         visitor: &mut culprit_model::engine_owners::OwnerVisitor<'_, culprit_model::EngineId>,
     ) -> culprit_model::engine_owners::OwnerWalkResult {
         visitor.check_or_claim_owner(&crate::ID)
-    }
-
-    pub fn is_valid_for<Native>(
-        &self,
-        context: &ActivitySessionContext<Native>,
-        key: &ActivityKey,
-        idle: bool,
-    ) -> bool {
-        let lifecycle = context.lifecycle;
-        self.idle_connection.as_ref().is_none_or(|connection| {
-            idle && key.request.is_none()
-                && !self.has_current_request
-                && self.login_established
-                && connection.is_valid()
-        }) && identifier(&self.native_state)
-            && lifecycle == MssqlSessionContext::lifecycle_from_native_state(&self.native_state)
-            && self.tds_protocol_version.as_deref().is_none_or(native_integer_code)
-            && self.elapsed_ms.as_deref().is_none_or(native_integer_code)
-            && self.database_context_is_valid(key.request.is_some())
-            && context.client_process_id.as_deref().is_none_or(native_integer_code)
-            && self.times.is_valid()
-            && self.request.as_ref().is_none_or(|request| key.request.is_some() && request.is_valid())
-            && self.transaction.as_ref().is_none_or(MssqlSessionTransaction::is_valid)
-            && self.times.login_without_offset == key.session.generation
-            && self.login_established
-                == MssqlSessionContext::login_is_established(&self.times.login_without_offset, lifecycle)
-            && (self.login_established || context.login_age_ms.is_none())
-            && (context.last_request_end_age_ms.is_none() || self.times.last_request_end_without_offset.is_some())
-            && (self.login_established || key.request.is_none())
-            && idle != self.has_current_request
-            && (key.request.is_none() || self.has_current_request)
-            && self
-                .request_connection_id
-                .as_deref()
-                .is_none_or(|id| key.request.is_some() && native_connection_token(id))
     }
 
     fn associated_database_id(&self) -> Option<&str> {
@@ -211,8 +166,34 @@ impl NativeSessionDetails for MssqlSessionContext {
         engine == &crate::ID
     }
 
-    fn is_valid_in(&self, context: &ActivitySessionContext<Self>, key: &ActivityKey, idle: bool) -> bool {
-        self.is_valid_for(context, key, idle)
+    fn is_valid_in<Host>(&self, context: &ActivitySessionContext<Host>, key: &ActivityKey, idle: bool) -> bool {
+        let lifecycle = context.lifecycle;
+        self.idle_connection.as_ref().is_none_or(|connection| {
+            idle && key.request.is_none()
+                && !self.has_current_request
+                && self.login_established
+                && connection.is_valid()
+        }) && identifier(&self.native_state)
+            && lifecycle == MssqlSessionContext::lifecycle_from_native_state(&self.native_state)
+            && self.tds_protocol_version.as_deref().is_none_or(native_integer_code)
+            && self.elapsed_ms.as_deref().is_none_or(native_integer_code)
+            && self.database_context_is_valid(key.request.is_some())
+            && context.client_process_id.as_deref().is_none_or(native_integer_code)
+            && self.times.is_valid()
+            && self.request.as_ref().is_none_or(|request| key.request.is_some() && request.is_valid())
+            && self.transaction.as_ref().is_none_or(MssqlSessionTransaction::is_valid)
+            && self.times.login_without_offset == key.session.generation
+            && self.login_established
+                == MssqlSessionContext::login_is_established(&self.times.login_without_offset, lifecycle)
+            && (self.login_established || context.login_age_ms.is_none())
+            && (context.last_request_end_age_ms.is_none() || self.times.last_request_end_without_offset.is_some())
+            && (self.login_established || key.request.is_none())
+            && idle != self.has_current_request
+            && (key.request.is_none() || self.has_current_request)
+            && self
+                .request_connection_id
+                .as_deref()
+                .is_none_or(|id| key.request.is_some() && native_connection_token(id))
     }
 
     fn has_established_generation(&self, key: &ActivityKey) -> bool {
@@ -221,8 +202,10 @@ impl NativeSessionDetails for MssqlSessionContext {
             && Self::key_has_established_generation(key)
     }
 
+    /// SQL Server gives a statement without a plan, such as WAITFOR, a hash of zeros.
     fn plan_id(&self) -> Option<&str> {
-        Self::plan_id(self)
+        let hash = self.request.as_ref()?.plan_hash.as_deref()?;
+        hash.bytes().any(|digit| digit != b'0').then_some(hash)
     }
 
     fn reserved_memory(&self) -> Option<Counter> {
@@ -264,6 +247,10 @@ impl NativeSessionDetails for MssqlSessionContext {
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
         let level = self.request.as_ref().and_then(|running| running.nest_level.as_deref()?.parse().ok());
         level.map(|level| crate::request_work::run_keys(level, request)).unwrap_or_default()
+    }
+
+    fn hide_for_sharing(&mut self) {
+        culprit_model::hide_secrets(&mut self.session_database_name);
     }
 }
 

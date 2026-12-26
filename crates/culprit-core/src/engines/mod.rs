@@ -37,7 +37,6 @@ mod native;
 mod own_policies;
 pub(crate) mod place;
 pub(crate) mod postgres;
-mod postgres_family;
 pub(crate) mod replication;
 pub(crate) mod sqlite;
 mod statement_reports;
@@ -50,11 +49,11 @@ pub(crate) mod yugabyte;
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use native::{
-    CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCatalogPolicy, NativeCensus, NativeCheckEvidence,
-    NativeChecks, NativeCleanup, NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes,
-    NativeEngineSpec, NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports,
-    NativePageSummarizer, NativePressure, NativeQueryHistory, NativeRequests, NativeRetainedSettings, NativeSamples,
-    NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, NativeStatementCounters,
+    CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCatalogPolicy, NativeCheckEvidence, NativeChecks,
+    NativeCleanup, NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec,
+    NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports, NativePageSummarizer,
+    NativePressure, NativeQueryHistory, NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan,
+    NativeSections, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, NativeStatementCounters,
     PreparedSettings, RetainedJobContext, SharingGap, native_spec,
 };
 pub(crate) use native::{EngineEvidence, native_spec_for_id, recorded_capability_label};

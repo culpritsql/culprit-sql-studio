@@ -1,8 +1,7 @@
 //! What a saved capture of PostgreSQL recorded about its read. Only a read of TimescaleDB's jobs does so in a snapshot.
 
 use crate::{
-    backend_activity::CapturedBackend, facts::PostgresFact, family::activity_point::BackendSample,
-    timescale::jobs::evidence::TimescaleJobsMetadata,
+    facts::PostgresFact, family::activity_point::BackendSample, timescale::jobs::evidence::TimescaleJobsMetadata,
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -12,6 +11,7 @@ use culprit_protocol::{
         RequestSession,
     },
     collection_selection::Selected,
+    own_rows::Lends,
     scheduler::SchedulerOriginal,
     source_observation::{
         ActivityScope, CollectionSource, PublishedScope, ScopeProof, ScopedRead, SnapshotProof, published,
@@ -87,7 +87,7 @@ where
 impl<N, L, Row, Focused, Focus, Counters, Replica> ActivityScope<ActivityBlockingFocusResult<RequestPoint<N, L>>>
     for PostgresFact<Row, Focused, RequestPoint<N, L>, Focus, Counters, Replica>
 where
-    N: RequestSession + CapturedBackend,
+    N: RequestSession + Lends<BackendSample>,
     L: ActivityLock,
 {
     type Row = RequestPoint<N, L>;
@@ -111,7 +111,8 @@ where
     ) -> bool {
         let Self::BlockingMaintenanceProgress(point) = self else { return false };
         let original = &result.focus.original;
-        let backend = original.session_context.as_ref().and_then(|context| context.native.as_deref()?.as_backend());
+        let backend: Option<&BackendSample> =
+            original.session_context.as_ref().and_then(|context| context.native.as_deref()?.lend());
         result.focus.statement_identity.as_ref().is_some_and(|statement| {
             point.matches_focused_blocking_waiter(
                 &snapshot.at,

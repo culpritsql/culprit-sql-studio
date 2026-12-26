@@ -82,6 +82,9 @@ class Knowledge:
     conditions: Conditions | None
     runs: Runs | None
     counted: str | None
+    # The type of what only this engine records about a session, or the engine whose type it shares.
+    session: str | None
+    session_of: str | None
     kept: dict[str, str]
 
 
@@ -163,18 +166,19 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
     focus, diagnosis, counted = row.get("focus"), row.get("diagnosis"), row.get("counted")
+    session, session_of = row.get("session"), row.get("session_of")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe), ("focus", focus),
-                        ("diagnosis", diagnosis), ("counted", counted),
+                        ("diagnosis", diagnosis), ("counted", counted), ("session", session),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -205,12 +209,14 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if "runs" in row and (not isinstance(runs, dict) or not {"identity"} <= runs.keys() <= {"identity", "time", "diagnostics"}
                           or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in runs.values())):
         raise ValueError(f"{tag}: runs must be the path of a Rust type, identity, and may have a time and diagnostics")
+    if session and session_of:
+        raise ValueError(f"{tag}: session_of must stand alone, because the other engine names the type")
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
-                     Runs(**runs) if runs else None, counted, kept)
+                     Runs(**runs) if runs else None, counted, session, session_of, kept)
 
 
 def parse_owner(row: object) -> Owner:
@@ -289,6 +295,11 @@ def parse_manifest(data: dict) -> Manifest:
     answered = {group for owner in owners for group in owner.knowledge.answers}
     if answered != groups.keys():
         raise ValueError(f"answer groups without a declaration or an engine: {', '.join(sorted(answered ^ groups.keys()))}")
+
+    recorded = {owner.tag for owner in owners if owner.knowledge.session}
+    for owner in owners:
+        if owner.knowledge.session_of and owner.knowledge.session_of not in recorded:
+            raise ValueError(f"{owner.tag}: session_of must name an engine with a session of its own")
 
     docs = data["union_docs"]
     if not isinstance(docs, dict) or docs.keys() != set(UNION_NAMES):
@@ -595,6 +606,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
         """The same type where the host's own types aren't known."""
         over = ", ".join("()" for _ in owner.knowledge.over)
         return f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}" + (f"<{over}>" if over else "")
+
+    def session_path(owner: Owner) -> str:
+        """What the engine records about a session. An engine that shares another one's record names that engine."""
+        whose = next(other for other in owners if other.tag == (owner.knowledge.session_of or owner.tag))
+        return f"$crate::{whose.tag.replace('-', '_')}::{whose.knowledge.session}"
 
     lines = [
         "//! Generated by dev/engine-roster.py from engines.toml.",
@@ -1425,6 +1441,63 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def sessions() -> list[str]:
+        """What only its own engine records about a session. Engines that record the same share one variant."""
+        having = [(owner.variant, session_path(owner)) for owner in owners if owner.knowledge.session]
+        form = "::culprit_protocol::activity"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {form}::NativeSessionDetails::{call}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+
+        def lends(own: str, body: str) -> list[str]:
+            return [
+                "",
+                f"        impl ::culprit_protocol::own_rows::Lends<{own}> for $union {{",
+                f"            fn lend(&self) -> Option<&{own}> {{",
+                f"                {body}",
+                "            }",
+                "        }",
+            ]
+
+        return [
+            "",
+            "/// Declare the closed union of what only its own engine records about a session, and what it answers.",
+            "#[macro_export]",
+            "macro_rules! engine_sessions {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in having),
+            "        }",
+            "",
+            "        // A key alone never says which engine it belongs to. So the union leaves that answer out, and it stays a no.",
+            f"        impl {form}::NativeSessionDetails for $union {{",
+            *answer("fits_engine(&self, engine: &::culprit_model::EngineId) -> bool", "fits_engine(own, engine)"),
+            *answer(f"is_valid_in<Host>(&self, context: &{form}::ActivitySessionContext<Host>, key: &::culprit_model::ActivityKey, idle: bool) -> bool",
+                    "is_valid_in(own, context, key, idle)"),
+            *answer("has_established_generation(&self, key: &::culprit_model::ActivityKey) -> bool", "has_established_generation(own, key)"),
+            *answer("open_transaction(&self) -> ::std::option::Option<&str>", "open_transaction(own)"),
+            *answer("last_request(&self) -> ::std::option::Option<(&str, &str)>", "last_request(own)"),
+            *answer(f"counted_waiters(&self) -> ::std::option::Option<{form}::CountedWaiters>", "counted_waiters(own)"),
+            *answer("unseen_owner(&self, transaction: &str) -> ::std::option::Option<&::culprit_model::derived_diagnosis::DerivedUnseen>",
+                    "unseen_owner(own, transaction)"),
+            *answer("history_name(&self) -> ::std::option::Option<::culprit_model::NativeIdentity>", "history_name(own)"),
+            *answer("remembers_ended_work(&self) -> bool", "remembers_ended_work(own)"),
+            *answer("plan_id(&self) -> ::std::option::Option<&str>", "plan_id(own)"),
+            *answer(f"run_keys(&self, request: {form}::RunningRequest<'_>) -> Vec<{form}::RunKey>", "run_keys(own, request)"),
+            *answer("reserved_memory(&self) -> ::std::option::Option<::culprit_model::Counter>", "reserved_memory(own)"),
+            *answer(f"transaction_log(&self) -> ::std::option::Option<{form}::TransactionLog>", "transaction_log(own)"),
+            *answer("hide_for_sharing(&mut self)", "hide_for_sharing(own)"),
+            "        }",
+            *(line for variant, path in having for line in (
+                *lends(path, f"match self {{ Self::{variant}(own) => Some(own), _ => None }}"),
+            )),
+            *lends("::core::convert::Infallible", "None"),
+            "    };",
+            "}",
+        ]
+
     def gauges() -> list[str]:
         """The numbers of each engine's replication that grow while a replica falls behind. What they mean is its owner's."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.gauge}")
@@ -1818,7 +1891,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
     lines.extend([
         "",
         "/// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.",
-        "/// Of an engine whose server counts its statements, `$each` gets the type that knows these counters.",
+        "/// Of an engine whose server counts its statements, `$each` gets the type that knows these counters. For sessions it",
+        "/// gets the type of what the engine records about one.",
         "#[macro_export]",
         "macro_rules! each_engine {",
     ])
@@ -1838,6 +1912,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
     lines.append("        [")
     lines.extend(f"            $each::<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.counted}>(),"
                  for owner in owners if owner.knowledge.counted)
+    lines.extend(["        ]", "    };"])
+    lines.append("    (session, $each:ident) => {")
+    lines.append("        [")
+    lines.extend(f"            $each::<{session_path(owner)}>($crate::{owner.tag.replace('-', '_')}::ID),"
+                 for owner in owners if owner.knowledge.session or owner.knowledge.session_of)
     lines.extend(["        ]", "    };"])
     lines.append("}")
     if any(owner.knowledge.reports for owner in owners):
@@ -1863,6 +1942,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
     ])
     if any(owner.knowledge.signal for owner in owners):
         lines.extend(signals())
+    if any(owner.knowledge.session for owner in owners):
+        lines.extend(sessions())
     if any(owner.knowledge.gauge for owner in owners):
         lines.extend(gauges())
     if any(owner.knowledge.recipe for owner in owners):

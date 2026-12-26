@@ -8,7 +8,7 @@ use culprit_protocol::activity::ActivityCounters;
 use culprit_protocol::reports::session_census_report::SessionCensusClientGroup;
 
 fn read() -> ActivityCensusRead {
-    let mut read = super::super::tests::recorded();
+    let mut read = super::recorded();
     let native = native(&mut read.observations[0]);
     native.session_database_id = Some("7".into());
     native.session_database_name = Some("original-session-db".into());

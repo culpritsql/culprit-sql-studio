@@ -3,7 +3,9 @@ use culprit_model::{
     ActivityKey, Counter, Result,
     identity::{SessionLifecycle, valid_activity_label},
 };
-use culprit_protocol::activity::{RunKey, RunningRequest};
+use culprit_protocol::activity::{
+    ActivitySessionContext, BareSession, NativeSessionDetails, RunKey, RunningRequest, TransactionLog,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -43,58 +45,6 @@ impl MysqlSessionContext {
         Some(Counter::new(began?.get().saturating_sub(self.last_statement_ms?.get())))
     }
 
-    /// The server doesn't name the plan of a statement that still runs.
-    pub fn plan_id(&self) -> Option<&str> {
-        None
-    }
-
-    /// The server measures each statement on its own, also one in a procedure.
-    pub fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
-        RunKey::of_statement(request.query_hash).into_iter().collect()
-    }
-
-    pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
-        (None, self.default_database.as_deref(), None)
-    }
-
-    pub fn client_database(
-        &self,
-        command: Option<&str>,
-    ) -> Option<culprit_protocol::reports::session_census_report::SessionClientDatabase> {
-        use culprit_protocol::reports::session_census_report::SessionClientDatabase;
-        if !self.is_client_thread(command) {
-            return None;
-        }
-        Some(SessionClientDatabase::CurrentDefault { name: self.default_database.clone()? })
-    }
-
-    pub fn append_census_fields(
-        &self,
-        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
-    ) {
-        use culprit_model::t;
-        use culprit_protocol::reports::session_census_report::SessionCensusField as Field;
-        fields.extend([
-            Field::text("thread_type", t!("view.session_census.field.thread_type"), self.thread_type.clone()),
-            Field::text("thread_name", t!("view.session_census.field.thread_name"), self.thread_name.clone()),
-            Field::text(
-                "session_default_schema",
-                t!("view.session_census.field.default_schema"),
-                self.default_database.clone(),
-            ),
-            Field::text(
-                "current_statement_schema",
-                t!("view.session_census.field.request_schema"),
-                self.request_schema.clone(),
-            ),
-        ]);
-    }
-
-    pub fn redact_for_sharing(&mut self) {
-        culprit_model::hide_secrets(&mut self.default_database);
-        culprit_model::hide_secrets(&mut self.request_schema);
-    }
-
     fn validate_admission_context(
         &self,
         visitor: &mut culprit_model::engine_owners::OwnerVisitor<'_, culprit_model::EngineId>,
@@ -127,7 +77,22 @@ impl MysqlSessionContext {
             && self.thread_name.as_deref() == Some("thread/sql/one_connection")
             && matches!(command, Some("Query" | "Execute" | "Sleep"))
     }
-    pub fn is_valid_for(&self, lifecycle: SessionLifecycle, key: &ActivityKey, idle: bool) -> bool {
+}
+
+impl culprit_protocol::activity::SingleEngineSession for MysqlSessionContext {}
+
+impl BareSession for MysqlSessionContext {
+    fn lifecycle_of(key: &ActivityKey, idle: bool) -> SessionLifecycle {
+        Self::lifecycle(idle, key.request.is_some())
+    }
+}
+
+impl NativeSessionDetails for MysqlSessionContext {
+    fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
+        *engine == crate::ID
+    }
+
+    fn is_valid_in<Host>(&self, context: &ActivitySessionContext<Host>, key: &ActivityKey, idle: bool) -> bool {
         self.default_database
             .as_deref()
             .is_none_or(|value| !value.is_empty() && value.len() <= MAX_NATIVE_DATABASE_NAME_BYTES)
@@ -142,25 +107,11 @@ impl MysqlSessionContext {
             && key.request.as_ref().is_none_or(|request| {
                 native_unsigned(&request.id).is_some() && native_unsigned(&request.generation).is_some()
             })
-            && lifecycle == Self::lifecycle(idle, key.request.is_some())
-    }
-    pub fn has_established_generation(&self, key: &ActivityKey) -> bool {
-        Self::key_has_established_generation(key)
+            && context.lifecycle == Self::lifecycle_of(key, idle)
     }
 
-    pub fn key_has_established_generation(key: &ActivityKey) -> bool {
+    fn has_established_generation(&self, key: &ActivityKey) -> bool {
         key.is_valid() && positive(&key.session.generation)
-    }
-}
-impl culprit_protocol::activity::SingleEngineSession for MysqlSessionContext {}
-
-impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
-    fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool {
-        self.is_valid_for(Self::lifecycle(idle, key.request.is_some()), key, idle)
-    }
-
-    fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
-        self.has_established_generation(key)
     }
 
     /// The poll reads nothing about transactions.
@@ -178,16 +129,27 @@ impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
         false
     }
 
-    fn reserved_memory(&self) -> Option<culprit_model::Counter> {
+    fn reserved_memory(&self) -> Option<Counter> {
         None
     }
 
-    fn transaction_log(&self) -> Option<culprit_protocol::activity::TransactionLog> {
+    fn transaction_log(&self) -> Option<TransactionLog> {
         None
     }
 
+    /// The server doesn't name the plan of a statement that still runs.
+    fn plan_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// The server measures each statement on its own, also one in a procedure.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
-        Self::run_keys(self, request)
+        RunKey::of_statement(request.query_hash).into_iter().collect()
+    }
+
+    fn hide_for_sharing(&mut self) {
+        culprit_model::hide_secrets(&mut self.default_database);
+        culprit_model::hide_secrets(&mut self.request_schema);
     }
 }
 

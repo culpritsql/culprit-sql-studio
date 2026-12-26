@@ -1,36 +1,60 @@
 //! Display a native session and its separately observed primary connection without inferring one from a request.
 use super::{MssqlIdleSessionConnection, MssqlSessionContext};
-use culprit_model::t;
+use culprit_check_kit::own_session::{
+    OwnSession, RecentClients, RecentPolicy, SessionClient, SessionDatabases, SessionRow, SessionTimes,
+};
+use culprit_model::{i18n::Message, t};
 use culprit_protocol::reports::session_census_report::{SessionCensusField as Field, SessionClientDatabase};
 
-pub mod recent;
+mod recent;
+use recent::RecentSession;
 
-impl MssqlSessionContext {
-    pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
-        (
-            self.session_database_id.as_deref(),
-            self.session_database_name.as_deref(),
-            self.request_database_id.as_deref(),
-        )
+impl OwnSession for MssqlSessionContext {
+    type Recent<'a> = RecentSession<'a>;
+
+    fn databases(&self) -> SessionDatabases<'_> {
+        SessionDatabases {
+            session_id: self.session_database_id.as_deref(),
+            session_name: self.session_database_name.as_deref(),
+            request_id: self.request_database_id.as_deref(),
+        }
     }
 
     /// A reported zero remains visible on the original row but cannot identify a database for aggregation.
-    pub fn client_database(&self) -> Option<SessionClientDatabase> {
-        Some(SessionClientDatabase::CurrentSession {
-            native_id: self.associated_database_id()?.into(),
-            name: self.session_database_name.clone(),
+    fn client<'a>(&'a self, _: &SessionRow<'a>) -> Option<SessionClient<'a>> {
+        Some(SessionClient {
+            database: SessionClientDatabase::CurrentSession {
+                native_id: self.associated_database_id()?.into(),
+                name: self.session_database_name.clone(),
+            },
+            times: SessionTimes::OffsetFree {
+                login: &self.times.login_without_offset,
+                last_end: self.times.last_request_end_without_offset.as_deref(),
+            },
+            elapsed_ms: self.elapsed_ms.as_deref(),
         })
     }
 
-    pub fn idle_connection_limitation(&self) -> Option<culprit_model::i18n::Message> {
+    fn limitation(&self) -> Option<Message> {
         self.idle_connection.as_ref().map(|_| culprit_model::message!("view.session_census.idle_connection.limit"))
     }
 
-    pub fn append_census_fields(&self, fields: &mut Vec<Field>) {
-        if let Some(connection) = &self.idle_connection {
-            fields.extend(connection.census_fields());
-        }
-        fields.extend([
+    fn recent<'a>() -> Option<RecentClients<'a, Self, RecentSession<'a>>> {
+        Some(RecentClients {
+            of: Self::recent_session,
+            policy: RecentPolicy {
+                window_ms: recent::COMPLETION_WINDOW_MS,
+                reported_label_policy: recent::REPORTED_LABEL_POLICY,
+                combine: RecentSession::combine,
+                disposition: RecentSession::disposition,
+                append_fields: |fields, sessions| RecentSession::append_group_fields(fields, sessions.iter().copied()),
+            },
+        })
+    }
+
+    fn fields(&self, _: &SessionRow<'_>) -> Vec<Field> {
+        let connection = self.idle_connection.iter().flat_map(MssqlIdleSessionConnection::census_fields);
+        let session = [
             Field::number(
                 "session_elapsed_ms",
                 t!("view.session_census.field.session_elapsed"),
@@ -80,7 +104,8 @@ impl MssqlSessionContext {
                 t!("view.session_census.field.request_connection"),
                 self.request_connection_id.clone(),
             ),
-        ]);
+        ];
+        connection.chain(session).collect()
     }
 }
 

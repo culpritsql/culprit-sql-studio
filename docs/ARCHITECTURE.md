@@ -76,9 +76,11 @@ An engine lists its own implementations in `provide_policies!`. Use an explicit 
 shared policy or for state constructed per request. A portable-only engine keeps the defaults.
 
 Owners implement [NativeSettings](../crates/culprit-core/src/engines/native/settings.rs) for typed
-settings and [NativeCensus](../crates/culprit-core/src/engines/native/census.rs) for native session
-fields and client grouping. The portable census adds no native fields. PostgreSQL and YugabyteDB
-share the projection of their PostgreSQL session context.
+settings. What only one engine records about a session is a type of its Knowledge, which `session` in
+`engines.toml` names. That type answers [OwnSession](../crates/culprit-check-kit/src/own_session.rs) for
+the census: the databases, the fields of its own and the client that a session belongs to. PostgreSQL and
+YugabyteDB record the same, so their family answers once. The census of an engine without such a type
+still counts its sessions.
 
 The same registration supplies [NativeDigest](../crates/culprit-core/src/engines/native/digest.rs)
 and [NativeReplication](../crates/culprit-core/src/engines/native/replication.rs). Digest comparisons

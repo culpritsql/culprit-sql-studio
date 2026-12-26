@@ -9,7 +9,6 @@ mod diagnostics;
 mod digest;
 mod history;
 mod operations;
-mod sessions;
 mod sharing;
 pub(crate) mod suspect_pages;
 
@@ -33,7 +32,6 @@ impl NativeEngineSpec for Mssql {
         requests: NativeRequests,
         samples: NativeSamples,
         scan: NativeScan,
-        session_census: NativeCensus,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
     }

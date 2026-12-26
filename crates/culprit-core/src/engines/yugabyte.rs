@@ -38,10 +38,6 @@ impl NativeEngineSpec for Yugabyte {
         Box::new(culprit_yugabyte_knowledge::catalog_scan::archive::Archive::default())
     }
 
-    fn session_census(&self) -> &dyn super::NativeCensus {
-        &super::postgres_family::SessionCensus
-    }
-
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
     }
