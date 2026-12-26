@@ -58,21 +58,36 @@ pub fn recorded<'a, Server: CountedServer>(
     Ok(Some(RecordedInterval { whole, queries, undescribed, unlisted }))
 }
 
-/// Each of them can be another entry of a listed statement, such as the one of another user.
+/// Nobody knows which statements these are. So each of them can have more entries among the listed ones, such as those of
+/// another user, but none of them did more than the highest.
 fn not_listed<Server: CountedServer>(interval: &StatementInterval<'_>) -> Option<OmittedStatements> {
-    let mut rest = OmittedStatements::nothing();
-    rest.add(&sum::<Server>(interval.unlisted)?, false);
-    rest.add_nested(&sum::<Server>(interval.nested)?, false);
-    rest.statements = interval.unlisted.statements.saturating_add(interval.nested.statements);
-    Some(rest)
+    let (work, unidentified) = all_and_highest::<Server>(interval.unlisted)?;
+    let (nested, unidentified_nested) = all_and_highest::<Server>(interval.nested)?;
+    // The same statement can have run on its own and for another one.
+    let mut highest = unidentified.clone();
+    highest.add(&unidentified_nested);
+    let statements = interval.unlisted.statements.saturating_add(interval.nested.statements);
+    Some(OmittedStatements {
+        statements,
+        work,
+        unidentified,
+        nested,
+        unidentified_nested,
+        highest,
+        same_hash: Vec::new(),
+    })
 }
 
-fn sum<Server: CountedServer>(rest: &UnlistedStatements) -> Option<RecordedWork> {
+fn all_and_highest<Server: CountedServer>(rest: &UnlistedStatements) -> Option<(RecordedWork, RecordedWork)> {
     if rest.statements == 0 {
-        return Some(RecordedWork::nothing());
+        return Some((RecordedWork::nothing(), RecordedWork::nothing()));
     }
-    Some(match rest.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions) {
-        Some(calls) => work::<Server>(calls.total.exact_real()?, &rest.totals, None, rest.extent),
+    Some((sum::<Server>(&rest.totals, rest.extent)?, sum::<Server>(&rest.highest, rest.extent)?))
+}
+
+fn sum<Server: CountedServer>(totals: &[StatementCounter], extent: WorkExtent) -> Option<RecordedWork> {
+    Some(match totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions) {
+        Some(calls) => work::<Server>(calls.total.exact_real()?, totals, None, extent),
         // Nobody knows how much of their totals is new.
         None => RecordedWork { extent: WorkExtent::AtLeast, ..RecordedWork::nothing() },
     })

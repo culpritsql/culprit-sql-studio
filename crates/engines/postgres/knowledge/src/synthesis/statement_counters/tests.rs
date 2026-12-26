@@ -435,10 +435,32 @@ fn a_nested_statement_without_a_text_is_left_out_and_not_forgotten() {
 }
 
 #[test]
+fn an_unlisted_statement_did_no_more_than_the_largest_of_them() {
+    let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
+    let since = population.since.as_mut().unwrap();
+    since.unlisted =
+        UnlistedStatements { statements: 20, totals: work(60), highest: work(9), ..since.unlisted.clone() };
+    since.nested = UnlistedStatements { statements: 4, totals: work(30), highest: work(20), ..since.nested.clone() };
+    let listed = listed(&population.observed_at);
+    let rows = rows(&listed);
+    let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
+    let intervals = point.intervals(None);
+    let recorded =
+        recorded::<Statements>(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
+    let rest = recorded.unlisted.unwrap();
+    assert_eq!((rest.statements, rest.work.calls, rest.nested.calls), (24, 60.0, 30.0));
+    let parts = [&rest.unidentified, &rest.unidentified_nested];
+    assert_eq!(parts.map(|part| (part.calls, part.elapsed_ms)), [(9.0, Some(90.0)), (20.0, Some(200.0))]);
+    assert_eq!((rest.highest.calls, rest.highest.elapsed_ms), (29.0, Some(290.0)), "one of them can have done both");
+    assert_eq!(recorded.whole.work.calls, 78.0, "the whole still has the work of all");
+}
+
+#[test]
 fn the_work_of_statements_that_nobody_can_compare_is_never_nothing() {
     let (context, mut population) = (context(3, 4), all(time(1, 30), time(3, 30)));
     let unlisted = &mut population.since.as_mut().unwrap().unlisted;
-    (unlisted.totals, unlisted.without_earlier, unlisted.extent) = (vec![], 1, WorkExtent::AtLeast);
+    (unlisted.totals, unlisted.highest) = (vec![], vec![]);
+    (unlisted.without_earlier, unlisted.extent) = (1, WorkExtent::AtLeast);
     let listed = listed(&population.observed_at);
     let rows = rows(&listed);
     let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
