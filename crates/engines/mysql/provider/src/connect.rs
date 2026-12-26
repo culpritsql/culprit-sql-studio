@@ -9,6 +9,7 @@ use culprit_model::{
     i18n::Message,
     t,
 };
+use culprit_mysql_knowledge::activity::ACCESS_DENIED;
 use culprit_mysql_knowledge::reads::capture::recipes::rights;
 #[cfg(test)]
 use culprit_protocol::connection::AuthKind;
@@ -758,6 +759,14 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
     }
 }
 
+/// The answer to a statement on a session that the server has let in. "Access denied" isn't about the password there: MySQL
+/// says it if somebody asks for the plan of another login's statement.
+pub fn map_statement_error(error: mysql_async::Error) -> Error {
+    let refused = matches!(&error, mysql_async::Error::Server(server) if u32::from(server.code) == ACCESS_DENIED);
+    let error = map_error(error);
+    if refused { Error { code: ErrorCode::PermissionDenied, hint: None, ..error } } else { error }
+}
+
 /// A prepared explain can ask for parameters before the driver dispatches it.
 pub(crate) fn map_explain_error(error: mysql_async::Error) -> Error {
     if matches!(error, mysql_async::Error::Driver(DriverError::StmtParamsMismatch { .. })) {
@@ -766,7 +775,7 @@ pub(crate) fn map_explain_error(error: mysql_async::Error) -> Error {
             .with_hint(culprit_model::message!("provider.mysql.explain.parameters_hint"))
             .attach_native_detail(error.to_string());
     }
-    map_error(error)
+    map_statement_error(error)
 }
 
 pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
@@ -1108,6 +1117,8 @@ mod tests {
             mysql_async::Error::Server(mysql_async::ServerError { code, message: "m".into(), state: "HY000".into() })
         };
         assert_eq!(map_error(server(1045)).code, ErrorCode::AuthFailed);
+        let refused = map_statement_error(server(1045));
+        assert_eq!((refused.code, refused.hint), (ErrorCode::PermissionDenied, None), "the login itself is fine");
         assert_eq!(map_error(server(1142)).code, ErrorCode::PermissionDenied);
         assert_eq!(map_error(server(3024)).code, ErrorCode::Timeout);
         assert_eq!(map_error(server(1049)).code, ErrorCode::NotFound);

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     cancellation,
-    connect::{Flavor, SESSION_SETUP, Session, map_error},
+    connect::{Flavor, SESSION_SETUP, Session, map_statement_error},
 };
 use culprit_mysql_knowledge::lost_read;
 use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind as SentKind};
@@ -290,7 +290,8 @@ impl Phase<'_> {
                 if !cancellation::response_completed(&result) {
                     *self.shutdown = SourceShutdown::Unconfirmed;
                 }
-                let result = confirm_shutdown(*self.shutdown, result.map_err(map_error).and_then(|result| result));
+                let result =
+                    confirm_shutdown(*self.shutdown, result.map_err(map_statement_error).and_then(|result| result));
                 // A limit can be signalled during this same final poll, before a later protocol error returns.
                 let mut outcome = limits.try_recv().ok().map(ReadTaskOutcome::stopped).unwrap_or_default();
                 outcome.failed = result.is_err();

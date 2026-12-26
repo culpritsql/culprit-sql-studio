@@ -507,6 +507,12 @@ pub fn live_plan_supported(flavor: crate::reads::Flavor, version: &str) -> bool 
     flavor != crate::reads::Flavor::Mariadb || flavor.version_at_least(version, [10, 9, 0])
 }
 
+/// The server's "access denied". On a session that it has let in, it's about the plan of another login's statement.
+pub const ACCESS_DENIED: u32 = 1045;
+/// The statement has no plan: 3012 on MySQL, 1933 on MariaDB. A statement that waits for a table has none yet, and an
+/// `ALTER TABLE` never has one.
+pub const WITHOUT_A_PLAN: [u32; 2] = [3012, 1933];
+
 pub fn live_plan_sql(flavor: crate::reads::Flavor, session: u64) -> String {
     match flavor {
         crate::reads::Flavor::Mysql => format!("EXPLAIN FORMAT=JSON FOR CONNECTION {session}"),

@@ -1,8 +1,10 @@
 //! Existing interactive display and optional native plan inspection; no application statement is executed.
 use super::*;
-use crate::reads::acquire::native_plan::MysqlPlan;
-use culprit_model::Counter;
+use crate::activity::{ACCESS_DENIED, WITHOUT_A_PLAN};
+use crate::reads::{acquire::native_plan::MysqlPlan, session::missing_reason};
 use culprit_model::{
+    Counter, Error,
+    error::DatabaseCode,
     format,
     i18n::{Message, ReportText},
     message,
@@ -15,12 +17,35 @@ fn no_operator_progress() -> Message {
     message!("provider.mysql.progress.no_operator_progress")
 }
 
-/// [`no_operator_progress`], when the plan it is executing couldn't be read either (the server's `error`).
 fn plan_unavailable(error: &str) -> Message {
-    Message::paragraph(vec![
-        no_operator_progress(),
-        message!("provider.mysql.progress.plan_unavailable", error = error),
-    ])
+    message!("provider.mysql.progress.plan_unavailable", error = error)
+}
+
+/// Why there's no plan. MariaDB says how far the operators are only with the plan, so there's nothing to add.
+fn without_plan(flavor: Flavor, why: Message) -> PlanEvidence {
+    let note = match flavor {
+        Flavor::Mysql => Message::paragraph(vec![no_operator_progress(), why]),
+        Flavor::Mariadb => why,
+    };
+    PlanEvidence { note: Some(note.into()), ..Default::default() }
+}
+
+/// Only the query for the plan failed, so the answer keeps the rest. Any other error ends it.
+fn plan_refused(flavor: Flavor, error: Error) -> Result<PlanEvidence> {
+    let number = match error.diagnostic().and_then(|detail| detail.native_code()) {
+        Some(DatabaseCode::Number(number)) => Some(number),
+        _ => None,
+    };
+    let said = error.message.clone();
+    if !optional(&error) {
+        missing_reason(error)?;
+    }
+    let why = match (flavor, number) {
+        (_, Some(number)) if WITHOUT_A_PLAN.contains(&number) => message!("provider.mysql.progress.no_plan"),
+        (Flavor::Mysql, Some(ACCESS_DENIED)) => message!("provider.mysql.progress.plan_of_another_login"),
+        _ => plan_unavailable(&said),
+    };
+    Ok(without_plan(flavor, why))
 }
 
 fn mariadb_no_analyze() -> Message {
@@ -66,19 +91,7 @@ pub(super) async fn plan<R: QueryRead>(
     let sql = crate::activity::live_plan_sql(flavor, session);
     let record = match reader.explain(&sql).await {
         Ok(record) => record,
-        Err(error) if optional(&error) => {
-            return Ok(PlanEvidence {
-                note: Some(
-                    match flavor {
-                        Flavor::Mysql => plan_unavailable(&error.message),
-                        Flavor::Mariadb => mariadb_no_analyze(),
-                    }
-                    .into(),
-                ),
-                ..Default::default()
-            });
-        }
-        Err(error) => return Err(error),
+        Err(error) => return plan_refused(flavor, error),
     };
     let Some(json) = record.and_then(|record| record.first_text()) else {
         return Ok(PlanEvidence::default());
@@ -95,9 +108,7 @@ pub(super) async fn plan<R: QueryRead>(
         policy,
     ) {
         Ok(plan) => plan,
-        Err(error) => {
-            return Ok(PlanEvidence { note: Some(plan_unavailable(&error.message).into()), ..Default::default() });
-        }
+        Err(error) => return Ok(without_plan(flavor, plan_unavailable(&error.message))),
     };
     plan.edit_portable(|plan| {
         plan.raw = None;
@@ -176,10 +187,13 @@ mod tests {
                      has examined so far. ALTER TABLE and other long statements report stage progress when \
                      performance_schema stage events are on.";
         assert_eq!(no_operator_progress().render(), mysql);
+        let note = |flavor, why| without_plan(flavor, why).note.unwrap().as_str().to_owned();
+        let unknown = plan_unavailable("Unknown thread id: 42");
         assert_eq!(
-            plan_unavailable("Unknown thread id: 42").render(),
+            note(Flavor::Mysql, unknown.clone()),
             format!("{mysql} Its plan couldn't be shown: Unknown thread id: 42")
         );
+        assert_eq!(note(Flavor::Mariadb, unknown), "Its plan couldn't be shown: Unknown thread id: 42");
         assert_eq!(
             mariadb_no_analyze().render(),
             "MariaDB reports a running statement's operators through SHOW ANALYZE, which needs MariaDB 10.9 or newer. \

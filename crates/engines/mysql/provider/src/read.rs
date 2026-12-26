@@ -82,19 +82,20 @@ impl QueryRead for Borrowed<'_> {
             prepared: false,
         };
         if request.parameters.is_empty() {
-            let result = self.0.query_iter(crate::rows::tagged(sql)).await.map_err(crate::connect::map_error)?;
+            let result =
+                self.0.query_iter(crate::rows::tagged(sql)).await.map_err(crate::connect::map_statement_error)?;
             owned::drain(result, &request, &progress, limits, RowOutput::buffered())
                 .await
-                .map_err(crate::connect::map_error)?
+                .map_err(crate::connect::map_statement_error)?
         } else {
             let result = self
                 .0
                 .exec_iter(crate::rows::tagged(sql), crate::rows::wire_parameters(&request.parameters))
                 .await
-                .map_err(crate::connect::map_error)?;
+                .map_err(crate::connect::map_statement_error)?;
             owned::drain(result, &request, &progress, limits, RowOutput::buffered())
                 .await
-                .map_err(crate::connect::map_error)?
+                .map_err(crate::connect::map_statement_error)?
         }
     }
 }

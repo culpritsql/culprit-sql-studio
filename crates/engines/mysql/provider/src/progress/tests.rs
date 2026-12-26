@@ -351,6 +351,34 @@ async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_
     }
 }
 
+/// An `ALTER TABLE`, a `SELECT` that waits for its table, and a statement of another login.
+#[tokio::test]
+async fn a_live_plan_that_the_server_refuses_costs_only_the_plan() {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure as Kind};
+    let refused = |code, kind, number| Error::database(code, kind, Some(DatabaseCode::Number(number)));
+    let look = async |version: &str, member: &str, error: Error| {
+        let mut replies = bound(BEFORE, version, Some(member), false, 100, true);
+        replies.extend([Ok(vec![statement(&[])]), Ok(vec![stage(&[])]), Err(error), Ok(vec![statement(&[])])]);
+        replies.extend(bound(AFTER, version, Some(member), false, 100, true));
+        let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
+        query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true).await
+    };
+    let no_plan = culprit_model::t!("provider.mysql.progress.no_plan");
+    let of_another = culprit_model::t!("provider.mysql.progress.plan_of_another_login");
+    for (version, member, code, kind, number, why) in [
+        ("8.4.0", UUID, ErrorCode::QueryFailed, Kind::Other, 3012, &no_plan),
+        ("11.8.9-MariaDB", UID, ErrorCode::QueryFailed, Kind::Other, 1933, &no_plan),
+        ("8.4.0", UUID, ErrorCode::PermissionDenied, Kind::Permission, 1045, &of_another),
+    ] {
+        let live = look(version, member, refused(code, kind, number)).await.unwrap();
+        assert_eq!(live.running, Some(true), "{number}");
+        assert!(live.plan.is_none() && live.phase.is_some() && live.elapsed_ms.is_some(), "{number}");
+        assert!(live.note.as_deref().unwrap().ends_with(why), "{number}: {:?}", live.note);
+    }
+    let lost = Error::database(ErrorCode::ConnectionFailed, Kind::Unavailable, None);
+    assert_eq!(look("8.4.0", UUID, lost).await.err().unwrap().code, ErrorCode::ConnectionFailed);
+}
+
 #[tokio::test]
 async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_completion() {
     let json = r#"{"query_block":{"select_id":1,"r_loops":1,"r_total_time_ms":5,"table":{"table_name":"orders","access_type":"ALL","rows":100,"r_loops":1,"r_rows":10,"filtered":100,"r_filtered":100}}}"#;

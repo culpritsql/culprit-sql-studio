@@ -33,6 +33,7 @@ use culprit_read::FrozenStream;
 
 mod application_locks;
 mod innodb_waits;
+mod live_plan;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
     crate::MysqlProvider::new(&fixture_spec()).unwrap()
