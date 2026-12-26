@@ -3,7 +3,7 @@ use crate::case::{
     Case, JudgedCase, Role, Statement, Status,
     tests::{FIRST, LATER, affected, case, edge, head, look, native, responsible, seen, supported, with},
 };
-use culprit_model::i18n::Message;
+use culprit_model::{derived_diagnosis::DerivedWaitBasis, finding::Confidence, i18n::Message};
 use culprit_protocol::derived_diagnosis::participants::{
     DerivedParticipant, DerivedStatementProof, DerivedWaitEdge, DerivedWhen,
 };
@@ -69,6 +69,32 @@ fn a_ring_is_told_in_the_order_in_which_each_waited_for_the_next() {
         "These three statements waited for each other in a circle, so none could go on. They belong to Session 62, Session 63 \
          and Session 61."
     );
+}
+
+/// A server that reports a deadlock has seen the ring itself. If somebody else puts it together from single waits, one of
+/// them can have been over before the next one was read.
+#[test]
+fn a_ring_is_certain_if_the_server_reported_all_of_it() {
+    use DerivedWaitBasis::{DeadlockReport, EngineReported, LockPair};
+    for (bases, sure) in [
+        ([DeadlockReport, DeadlockReport], Confidence::High),
+        ([DeadlockReport, EngineReported], Confidence::Medium),
+        ([LockPair, LockPair], Confidence::Medium),
+        ([EngineReported, EngineReported], Confidence::Medium),
+    ] {
+        let mut ring = waiting([victim("62"), member("61")], &[("62", "61", FIRST), ("61", "62", FIRST)]);
+        for (wait, basis) in ring.participants.edges.iter_mut().zip(bases) {
+            wait.basis = basis;
+        }
+        let judged = ring.judge(ANYBODY);
+        assert_eq!((judged.verdict.status, judged.verdict.confidence.level), (Status::Ring, sure), "{bases:?}");
+    }
+    // Somebody who waited for a member took no part in it.
+    let waits = [("60", "61", FIRST), ("62", "61", FIRST), ("61", "62", FIRST)];
+    let mut ring = waiting([affected("60"), victim("62"), member("61")], &waits);
+    let members = ring.participants.edges.iter_mut().filter(|wait| wait.waiter != "60");
+    members.for_each(|wait| wait.basis = DeadlockReport);
+    assert_eq!(ring.judge(ANYBODY).verdict.confidence.level, Confidence::High);
 }
 
 /// Whoever had proven something about one of them had proven it for one wait. In a ring that settles nothing.

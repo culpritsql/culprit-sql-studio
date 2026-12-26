@@ -594,7 +594,7 @@ pub(super) fn unproven(reason: &DerivedUnproven) -> Message {
 /// Why it is said that others waited for the blocker, if the server didn't say so itself.
 pub(super) fn concluded(basis: DerivedWaitBasis, blocker: Message) -> Option<Message> {
     match basis {
-        DerivedWaitBasis::EngineReported | DerivedWaitBasis::LockPair => None,
+        DerivedWaitBasis::EngineReported | DerivedWaitBasis::LockPair | DerivedWaitBasis::DeadlockReport => None,
         DerivedWaitBasis::Concluded => Some(message!("view.case.wait.concluded", blocker = blocker)),
         DerivedWaitBasis::OnlyCandidate => Some(message!("view.case.wait.only_candidate", blocker = blocker)),
     }

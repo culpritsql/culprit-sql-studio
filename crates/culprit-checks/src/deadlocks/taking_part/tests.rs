@@ -87,7 +87,7 @@ fn both_sessions_and_both_locks_are_named_and_nobody_is_the_head() {
         other => panic!("{other:?}"),
     };
     assert_eq!(taken.edges.iter().map(place).collect::<Vec<_>>(), [("keylock".into(), 1), ("keylock".into(), 2)]);
-    assert_eq!(edge.basis, DerivedWaitBasis::LockPair);
+    assert_eq!(edge.basis, DerivedWaitBasis::DeadlockReport);
 }
 
 /// PostgreSQL's log has only the statement of the session that it rolled back.
@@ -98,7 +98,7 @@ fn a_session_without_its_statement_takes_part_and_a_missing_lock_mode_stays_unkn
     let taken = of(&graph);
     assert!(taken.get("61").unwrap().statements.is_empty());
     let edge = &taken.edges[0];
-    assert_eq!((edge.held_mode.as_deref(), edge.basis), (None, DerivedWaitBasis::EngineReported));
+    assert_eq!((edge.held_mode.as_deref(), edge.basis), (None, DerivedWaitBasis::DeadlockReport));
 }
 
 /// The statement that waited isn't the one that took the lock.

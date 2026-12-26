@@ -62,15 +62,17 @@ pub(super) fn verdict(case: &Case, waits: Waits, rule: Responsibility) -> CaseVe
     CaseVerdict {
         status,
         headline: headline(case, status, &waits),
-        confidence: DerivedConfidence { level: level(status), reasons: reasons(case, status, rule) },
+        confidence: DerivedConfidence { level: level(status, case), reasons: reasons(case, status, rule) },
         impact: waits.impact,
     }
 }
 
-/// How sure the reader can be of who or what is responsible.
-fn level(status: Status) -> Confidence {
+/// How sure the reader can be of who or what is responsible. A deadlock that the server reported is its own verdict.
+fn level(status: Status, case: &Case) -> Confidence {
+    let is_reported = |(when, ring): (&DerivedWhen, Vec<_>)| case.participants.server_reported(&ring, when);
     match status {
         Status::StatementConfirmed | Status::PartConfirmed => Confidence::High,
+        Status::Ring if case.participants.last_ring().is_some_and(is_reported) => Confidence::High,
         Status::Narrowed | Status::CandidatesOnly | Status::Ring | Status::ActorOnly => Confidence::Medium,
         Status::Unestablished => Confidence::Low,
     }

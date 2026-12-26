@@ -611,6 +611,7 @@ fn strength_of(basis: DerivedWaitBasis) -> u8 {
         DerivedWaitBasis::Concluded => 1,
         DerivedWaitBasis::EngineReported => 2,
         DerivedWaitBasis::LockPair => 3,
+        DerivedWaitBasis::DeadlockReport => 4,
     }
 }
 

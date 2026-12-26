@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{DiagnosticCaptureRef, NativeRecordIdentity};
 use culprit_model::{
-    identity::NativeActivityIdentity, parse_utc_instant, time::ObservationBounds, wait_resources::ObservedWaitResource,
+    derived_diagnosis::DerivedWaitBasis, identity::NativeActivityIdentity, parse_utc_instant, time::ObservationBounds,
+    wait_resources::ObservedWaitResource,
 };
 use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::BTreeSet};
@@ -305,6 +306,17 @@ impl DerivedParticipants {
         let looks = self.entries.iter().flat_map(|entry| &entry.roles).map(|at| &at.when);
         let rings = looks.map(|when| (when, self.ring_at(when))).filter(|(_, ring)| !ring.is_empty());
         rings.max_by(|(one, _), (other, _)| one.in_order(other))
+    }
+
+    /// Whether the server itself reported that these waited for each other. If not, the ring follows from waits that were
+    /// read one by one, and one of them can have been over when the next one was read.
+    pub fn server_reported(&self, ring: &[&DerivedParticipant], when: &DerivedWhen) -> bool {
+        let is_member = |id: &str| ring.iter().any(|one| one.id() == id);
+        let among_them = |edge: &&DerivedWaitEdge| {
+            when.is_look_at(&edge.observed_at) && is_member(&edge.waiter) && edge.blocker_id().is_some_and(is_member)
+        };
+        let mut waits = self.edges.iter().filter(among_them).peekable();
+        waits.peek().is_some() && waits.all(|edge| edge.basis == DerivedWaitBasis::DeadlockReport)
     }
 
     fn waited_for_by<'a>(&'a self, id: &'a str, when: &'a DerivedWhen) -> impl Iterator<Item = &'a str> {

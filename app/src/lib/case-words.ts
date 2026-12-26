@@ -79,6 +79,7 @@ const TRANSACTION: Record<TransactionWaitOwner, string> = {
 const CONCLUDED: Record<DerivedWaitBasis, string | null> = {
   "engine-reported": null,
   "lock-pair": null,
+  "deadlock-report": null,
   concluded: key("view.case.wait.concluded"),
   "only-candidate": key("view.case.wait.only_candidate"),
 };

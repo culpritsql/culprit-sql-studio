@@ -174,7 +174,6 @@ impl Case<'_> {
 
     /// `None` if one end isn't listed, or if nobody knows when it was.
     fn edge(&self, wait: &Wait<'_>, waiter: Option<String>, holder: Option<String>) -> Option<DerivedWaitEdge> {
-        let held_mode = text(wait.held.mode.as_ref());
         // The server's own name of a lock can hold the key of a row or a value that the application chose.
         let resource = DerivedWaitResource::GraphLock { lock: wait.lock.kind.clone(), place: wait.place };
         Some(DerivedWaitEdge {
@@ -183,8 +182,8 @@ impl Case<'_> {
             observed_at: self.at.clone()?,
             wait_type: None,
             mode: text(wait.waited.mode.as_ref()),
-            basis: if held_mode.is_some() { DerivedWaitBasis::LockPair } else { DerivedWaitBasis::EngineReported },
-            held_mode,
+            basis: DerivedWaitBasis::DeadlockReport,
+            held_mode: text(wait.held.mode.as_ref()),
             resource: (!wait.lock.kind.is_empty()).then_some(resource),
             object: text(wait.lock.object.as_ref()),
             index: text(wait.lock.index.as_ref()),

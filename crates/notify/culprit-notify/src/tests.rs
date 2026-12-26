@@ -1340,10 +1340,13 @@ fn an_alert_calls_a_statement_responsible_only_if_its_case_has_proven_it() {
             "This batch may be responsible, not confirmed. Which of its statements it was isn't known",
         ),
         (Kind::Possible, "One of a few statements that may be responsible"),
-        (Kind::InRing, "One of the statements that waited for each other. None of them alone is responsible"),
+        (
+            Kind::InRing,
+            "This statement and at least one more waited for each other, so none could go on. None of them alone is responsible",
+        ),
         (
             Kind::InRingBatch,
-            "One of the batches that waited for each other. Which of its statements waited isn't known",
+            "This batch and at least one more waited for each other, so none could go on. Which of its statements waited isn't known",
         ),
         (Kind::Suffered, "This statement waited or failed"),
         (Kind::Current, "A session that took part was running this statement"),

@@ -642,6 +642,8 @@ pub enum DerivedWaitBasis {
     EngineReported,
     /// One held the lock that the other asked for, in the same reading of the locks.
     LockPair,
+    /// The server reported these waits itself, as a deadlock that it ended. Nobody had to put them together.
+    DeadlockReport,
     /// The server said on which part of an object it waited, and everybody there whose blocker it named waited for the
     /// same one.
     Concluded,
@@ -655,7 +657,7 @@ impl DerivedWaitBasis {
     pub const fn is_concluded(self) -> bool {
         match self {
             Self::Concluded | Self::OnlyCandidate => true,
-            Self::EngineReported | Self::LockPair => false,
+            Self::EngineReported | Self::LockPair | Self::DeadlockReport => false,
         }
     }
 }
