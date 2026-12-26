@@ -193,16 +193,6 @@ pub async fn changed_change_feed_task_or_table_group_cannot_borrow_the_original_
         let altered: MssqlChangeFeedObservation = serde_json::from_value(details.clone()).unwrap();
         assert!(altered.is_valid());
         rows[index][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(rows.into_iter().map(|row| vec![row]).collect());
-        let result = fixture
-            .reader()
-            .read_capture(
-                &fixture.range,
-                &[EvidenceFamily::OperationalSamples],
-                EvidenceReadBudget { page_rows: 1, ..budget() },
-                Some(fixture.recovery.as_ref()),
-            )
-            .await;
-        assert!(result.is_err(), "{pointer}");
+        assert_changes_cost_only_themselves(&fixture, &[EvidenceFamily::OperationalSamples], &rows).await;
     }
 }

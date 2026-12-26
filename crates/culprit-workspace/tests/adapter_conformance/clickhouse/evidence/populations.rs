@@ -42,7 +42,8 @@ async fn changed_population_catalog_or_tuple_in_the_completion_never_replaces_th
         "/observation/data/population_catalog/populations/0/identity/id",
     ] {
         let (source, records) = crate::capture_fixtures::query_populations::query_population_evidence();
-        let mut fixture = Fixture::new_for_stream(source, records, TelemetryStream::QueryRuntime).await;
+        let streams = FAMILIES.iter().map(|family| family.stream()).collect::<Vec<_>>();
+        let mut fixture = Fixture::new_for_streams(source, records, &streams).await;
         let column = fixture
             .catalog
             .publication()

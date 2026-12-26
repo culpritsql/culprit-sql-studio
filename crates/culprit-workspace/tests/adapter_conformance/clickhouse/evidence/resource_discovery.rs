@@ -194,7 +194,7 @@ async fn window_headers_use_the_existing_clickhouse_query_with_bound_observation
     }
 }
 #[tokio::test]
-async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_refused() {
+async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_left_out() {
     let (source, output) = crate::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(true);
     let fixture = Fixture::new_for_streams(
         source,
@@ -221,12 +221,13 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
         Fixture::new_for_streams(source, rows, &[TelemetryStream::QueryRuntime, TelemetryStream::QueryWaits]).await;
     request.recovery_store_id = raw.range.store_id().into();
     raw.query.replies.lock().unwrap().push_back(vec![raw.publication.clone()]);
-    assert!(
-        raw.reader
-            .resource_candidates(&raw.range.manifest().contract, &request, EvidenceReadBudget::default())
-            .await
-            .is_err()
-    );
+    let page = raw
+        .reader
+        .resource_candidates(&raw.range.manifest().contract, &request, EvidenceReadBudget::default())
+        .await
+        .unwrap();
+    assert!(page.candidates.is_empty(), "a read of the server is no analysis");
+    assert_eq!(page.damaged.told().unwrap().rows, 1);
 }
 
 #[tokio::test]

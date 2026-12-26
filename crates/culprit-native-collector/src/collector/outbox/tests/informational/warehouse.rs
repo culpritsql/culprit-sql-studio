@@ -45,8 +45,11 @@ impl Warehouse {
         for rows in [vec![row.clone(), row.clone()], vec![row.clone(), conflict.clone()], vec![conflict]] {
             *self.publications.lock().unwrap() = rows;
             assert_eq!(sink.publication_visible(publication, range).await.unwrap_err().detail, integrity);
-            let replay = reader.read_metadata(range, EvidenceReadBudget::default()).await;
-            assert_eq!(replay.unwrap_err().detail, integrity);
+            // The writer stops. A reader is told of it, and takes what the capture says of itself from the manifest.
+            let replay = reader.read_metadata(range, EvidenceReadBudget::default()).await.unwrap();
+            let [gap] = replay.gaps() else { panic!("one gap: {:?}", replay.gaps()) };
+            assert_eq!((gap.reason, &gap.batch_id), (EvidenceGapReason::Damaged, &None));
+            assert_eq!(replay.source(), &range.manifest().source);
         }
 
         *self.publications.lock().unwrap() = vec![row];

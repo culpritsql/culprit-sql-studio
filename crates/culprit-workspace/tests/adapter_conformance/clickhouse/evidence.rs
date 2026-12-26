@@ -2,7 +2,6 @@ use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::indexes::{ProjectionIndexWriter, ProjectionIndexes};
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_model::{
-    error_detail::DeliveryProblem,
     identity::SharedResourceKind,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
 };

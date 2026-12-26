@@ -1,9 +1,6 @@
 use super::*;
 use culprit_model::Counter;
-use culprit_model::{
-    error_detail::DeliveryProblem,
-    waits::{LogRateGovernanceReason, WaitMechanism},
-};
+use culprit_model::waits::{LogRateGovernanceReason, WaitMechanism};
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use std::sync::atomic::Ordering;
 
@@ -66,8 +63,7 @@ async fn changed_output_mechanism_raw_wait_or_current_grant_body_cannot_borrow_o
         let column = schema.columns().iter().position(|field| field.name == column).unwrap();
         let mut rows = fixture.rows.clone();
         rows[0][column] = value;
-        fixture.replies(vec![rows]);
-        assert_projection_rejected(&fixture, family).await;
+        assert_changes_cost_only_themselves(&fixture, &[family], &rows).await;
     }
     for (pointer, value) in [
         ("/request/wait/native_type", json!("RESOURCE_SEMAPHORE")),
@@ -86,8 +82,7 @@ async fn changed_output_mechanism_raw_wait_or_current_grant_body_cannot_borrow_o
         let mut details: Value = serde_json::from_str(rows[0][column].as_str().unwrap()).unwrap();
         *details.pointer_mut(pointer).unwrap() = value;
         rows[0][column] = json!(serde_json::to_string(&details).unwrap());
-        fixture.replies(vec![rows]);
-        assert_projection_rejected(&fixture, family).await;
+        assert_changes_cost_only_themselves(&fixture, &[family], &rows).await;
     }
 }
 
@@ -148,23 +143,4 @@ async fn missing_output_counter_or_grant_holder_remains_an_original_counted_gap_
         assert!(fixture.query.replies.lock().unwrap().is_empty());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
-}
-
-async fn assert_projection_rejected(fixture: &Fixture, family: EvidenceFamily) {
-    *fixture.recovery.fault.lock().unwrap() = Fault::None;
-    let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
-    let error = fixture
-        .reader
-        .read_capture(
-            &fixture.range,
-            &[family],
-            EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
-            Some(fixture.recovery.as_ref()),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
-    assert_eq!(fixture.query.requests.lock().unwrap().len(), 3);
-    assert!(fixture.query.replies.lock().unwrap().is_empty());
 }

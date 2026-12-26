@@ -216,7 +216,7 @@ async fn fleet_ranking_decodes_the_physical_json_string_without_changing_the_ver
 }
 
 #[tokio::test]
-async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_refused() {
+async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_left_out() {
     let (source, output) = crate::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(true);
     let fixture = Fixture::new(source, output.into_records().collect()).await;
     let mut request = request();
@@ -234,7 +234,9 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
     let raw = Fixture::new(source, rows).await;
     request.recovery_store_id = raw.range.store_id().into();
     raw.query.replies.lock().unwrap().push_back(Reply::Rows(vec![raw.publication.clone()]));
-    assert!(raw.reader().resource_candidates(&raw.range.manifest().contract, &request, budget()).await.is_err());
+    let page = raw.reader().resource_candidates(&raw.range.manifest().contract, &request, budget()).await.unwrap();
+    assert!(page.candidates.is_empty(), "a read of the server is no analysis");
+    assert_eq!(page.damaged.told().unwrap().rows, 1);
 }
 
 #[tokio::test]
