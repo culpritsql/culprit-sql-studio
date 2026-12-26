@@ -878,13 +878,14 @@ fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
     assert!(lost.lose_history(&intent, at).unwrap().is_none());
 }
 
-/// The collector writes this without a sample, so the saved incident alone has to prove it.
+/// The collector writes this without a new sample, so the saved incident alone has to prove it.
 #[test]
 fn an_incident_of_a_database_that_nobody_reads_ends_once_and_claims_nothing() {
     let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
     let ended = scenario.episode.stop_observing(at).unwrap().unwrap();
-    assert!(ended.is_valid() && ended.inputs.is_empty());
+    assert!(ended.is_valid());
     let episode = &ended.episode;
+    assert_eq!(ended.inputs, std::slice::from_ref(&episode.latest), "only the sample that saw the trouble last");
     assert_eq!((episode.lifecycle, &episode.recovery), (DiagnosticLifecycle::NoLongerObserved, &None));
     let unread = DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None };
     assert_eq!((episode.analysis, &episode.issue), (DiagnosticAnalysisStatus::Unresolved, &Some(unread)));
