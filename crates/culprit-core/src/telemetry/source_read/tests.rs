@@ -132,7 +132,6 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     // query-global history body or substitutes for the original Activity receipt.
     let TelemetryRecord::Activity(original_actor) = &row.record else { panic!() };
     let gateway = super::super::compiler_admission::tests::gateway("2", 3);
-    let crate::ObservationBody::CounterSet(gateway_set) = &gateway.body else { panic!() };
     let waiter = CompilerWaiterObservation {
         observed_at: "2020-01-01T12:00:02Z".into(),
         request: original_actor.as_ref().clone(),
@@ -170,7 +169,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                     observed_until: "2020-01-01T12:00:02Z".into(),
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::Observed,
-                    gateways: vec![gateway_set.identity.clone()],
+                    gateways: 1,
                     waiters: None,
                 }),
             }),

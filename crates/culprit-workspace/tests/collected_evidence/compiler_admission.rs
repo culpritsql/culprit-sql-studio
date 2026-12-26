@@ -138,7 +138,7 @@ async fn native_partial_empty_and_unavailable_outcomes_stay_distinct_from_a_comp
                 panic!()
             };
             result.membership = CompilationAdmissionMembership::NotObserved;
-            result.gateways.clear();
+            result.gateways = 0;
         }
         let native = native(&mut source);
         native.records = records.len() as u32;

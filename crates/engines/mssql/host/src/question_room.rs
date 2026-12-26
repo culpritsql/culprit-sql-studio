@@ -16,7 +16,6 @@ use culprit_model::{
 use culprit_mssql::{
     plan_cache::runtime::CachedStatementLocator,
     request_work::{
-        compiler::MAX_FOCUSED_COMPILER_GATEWAYS,
         execution_profile::MssqlParallelExchangeWait,
         page_waits::{
             capture::{ActivityRequestSelector, AskedRequests, MAX_ASKED_REQUESTS},
@@ -79,15 +78,15 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
         DiagnosticFocus::Blocking { .. } => MAX_ANSWER_BYTES,
         DiagnosticFocus::CurrentRequestWork { .. } | DiagnosticFocus::RecordedExecution { .. } => identities(2),
         DiagnosticFocus::Mssql(focus) => match focus {
-            // The page or the memory stands in the rows of the capture. This is what everybody ran whom the question names.
-            MssqlDiagnosticFocus::PageWait { .. } => MAX_ANSWER_BYTES,
+            // The page, the memory and the gateways stand in the rows of the capture. This is what everybody ran whom the
+            // question names.
+            MssqlDiagnosticFocus::PageWait { .. } | MssqlDiagnosticFocus::CompilationAdmission { .. } => {
+                MAX_ANSWER_BYTES
+            }
             MssqlDiagnosticFocus::RequestMemory { .. } => MAX_ANSWER_BYTES + identities(2),
             MssqlDiagnosticFocus::PageWaitWriters { .. }
             | MssqlDiagnosticFocus::PageTaskHolders { .. }
             | MssqlDiagnosticFocus::PageWaitTasks { .. } => identities(4),
-            MssqlDiagnosticFocus::CompilationAdmission { .. } => {
-                MAX_ANSWER_BYTES + identities(MAX_FOCUSED_COMPILER_GATEWAYS)
-            }
         },
         // What it found is in the rows of the capture.
         DiagnosticFocus::SourceRead { .. } => identities(4),

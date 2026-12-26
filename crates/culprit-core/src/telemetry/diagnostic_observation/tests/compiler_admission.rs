@@ -89,14 +89,7 @@ fn captured(
                     } else {
                         CompilationAdmissionMembership::NotObserved
                     },
-                    gateways: if observed {
-                        vec![match &rows[1].body {
-                            crate::ObservationBody::CounterSet(counters) => counters.identity.clone(),
-                            _ => panic!(),
-                        }]
-                    } else {
-                        vec![]
-                    },
+                    gateways: u32::from(observed),
                     waiters: None,
                 }),
             }),

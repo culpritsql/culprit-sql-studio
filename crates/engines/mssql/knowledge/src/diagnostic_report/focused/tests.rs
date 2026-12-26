@@ -31,7 +31,7 @@ fn a_question_that_came_too_late_says_so_and_one_without_an_answer_does_not() {
                 Some(_) => CompilationAdmissionMembership::NotObserved,
                 None => CompilationAdmissionMembership::Unverified,
             },
-            gateways: vec![],
+            gateways: 0,
             waiters: None,
         };
         let memory = ActivityRequestMemoryFocusResult {

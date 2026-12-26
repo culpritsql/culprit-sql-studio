@@ -46,7 +46,7 @@ pub(super) fn focused_frame(
     let at = (chrono::DateTime::parse_from_rfc3339(&focus.original_observed_at).unwrap()
         + chrono::Duration::seconds(1))
     .to_rfc3339();
-    let mut gateways = Vec::new();
+    let mut gateways = 0;
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { panic!() };
         match &mut row.body {
@@ -57,7 +57,7 @@ pub(super) fn focused_frame(
                 waiter.observed_at = at.clone();
                 row.key = waiter.key().unwrap();
             }
-            culprit_core::ObservationBody::CounterSet(counters) => gateways.push(counters.identity.clone()),
+            culprit_core::ObservationBody::CounterSet(_) => gateways += 1,
             _ => panic!(),
         }
     }

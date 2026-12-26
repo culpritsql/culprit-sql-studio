@@ -107,7 +107,6 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
             culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
         )),
     ))];
-    let mut gateways = Vec::new();
     for (pool, gate, active, waiting, threshold) in
         [("2", "Big Gateway", 1, 3, "-1"), ("3", "Small Gateway", 2, 0, "9007199254740993")]
     {
@@ -136,7 +135,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         let native = NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
-            identity: identity.clone(),
+            identity,
             scope: MeasurementScope::Server,
             counters,
             properties: [
@@ -153,7 +152,6 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         .unwrap();
         assert!(row.compiler_gateway_facts().is_ok());
         records.push(TelemetryRecord::Operational(row));
-        gateways.push(identity);
     }
     let source = CollectionDescription {
         target: focus.target.clone(),
@@ -178,7 +176,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
                     observed_until: at.into(),
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::Observed,
-                    gateways,
+                    gateways: records.len() as u32 - 1,
                     waiters: None,
                 }),
             },

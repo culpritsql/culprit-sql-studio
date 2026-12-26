@@ -607,7 +607,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
                     observed_until: "2020-01-01T00:00:02Z".into(),
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::NotObserved,
-                    gateways: vec![],
+                    gateways: 0,
                     waiters: None,
                 }),
             }),

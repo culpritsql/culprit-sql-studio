@@ -6,9 +6,7 @@ use crate::request_work::{
     participant::{MssqlRequestFocus, RequestObservation},
 };
 use crate::{facts::snapshot::SnapshotSample, read_sources::query_store::COMPILATION_GATEWAYS};
-use culprit_model::{
-    NativeIdentity, Result, SourceFailure, coverage::StateSourceCoverage, identity::FocusedRequestMembership,
-};
+use culprit_model::{Result, SourceFailure, coverage::StateSourceCoverage, identity::FocusedRequestMembership};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::StateSnapshotDescription;
 use culprit_protocol::activity::{
@@ -68,7 +66,7 @@ impl CompilerRead {
             observed_until: self.context.observed_until.clone(),
             source: FocusSourceState::Matched,
             membership,
-            gateways: self.gateways.iter().map(|sample| sample.identity().clone()).collect(),
+            gateways: self.gateways.len() as u32,
             waiters: AskedTexts::said(self.texts.take(), focus, waiters),
         }
     }
@@ -121,8 +119,9 @@ pub struct ActivityCompilationAdmissionFocusResult<Row> {
     pub observed_until: String,
     pub source: FocusSourceState,
     pub membership: CompilationAdmissionMembership,
-    /// Exact independently read gateway roster. Membership of the affected request in these pools is unknown.
-    pub gateways: Vec<NativeIdentity>,
+    /// How many gateways the server has. The rows name them, because many resource pools have no room in the file that
+    /// describes the capture. Which pool the request belongs to is unknown.
+    pub gateways: u32,
     /// What the server said about those who waited in the poll, also if nobody waits any more. `None` if nobody asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -152,7 +151,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
             &self.observed_from,
             &self.observed_until,
             self.membership == CompilationAdmissionMembership::Observed,
-            &self.gateways,
+            self.gateways,
         )
     }
 
@@ -230,7 +229,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
             && matches!(snapshot.sources.as_slice(), [coverage] if coverage.source == COMPILATION_GATEWAYS.id)
             && crate::request_work::compiler::validates_focused_admission_header(
                 snapshot.records,
-                self.gateways.len(),
+                self.gateways as usize,
                 self.membership == CompilationAdmissionMembership::Observed,
                 &snapshot.observed_from,
                 &snapshot.observed_until,

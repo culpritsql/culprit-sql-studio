@@ -74,11 +74,8 @@ impl CompilerParticipants {
         self.repeated |= !self.gateways.insert(identity.clone());
     }
 
-    pub fn matches(&self, expects_waiter: bool, gateways: &[NativeIdentity]) -> bool {
-        !self.repeated
-            && self.waiter == expects_waiter
-            && self.gateways.len() == gateways.len()
-            && self.gateways.iter().all(|identity| gateways.contains(identity))
+    pub fn matches(&self, expects_waiter: bool, gateways: u32) -> bool {
+        !self.repeated && self.waiter == expects_waiter && self.gateways.len() == gateways as usize
     }
 }
 
@@ -382,22 +379,22 @@ mod participant_tests {
     use super::{CompilerParticipants, NativeIdentity};
 
     #[test]
-    fn only_the_recorded_waiter_and_distinct_gateway_set_match() {
+    fn only_the_recorded_waiter_and_as_many_distinct_gateways_match() {
         let first = NativeIdentity::new("first");
         let second = NativeIdentity::new("second");
         let mut read = CompilerParticipants::default();
-        assert!(read.matches(false, &[]));
+        assert!(read.matches(false, 0));
         read.record_waiter();
         read.record_gateway(&first);
         read.record_gateway(&second);
-        assert!(read.matches(true, &[second.clone(), first.clone()]));
-        assert!(!read.matches(true, &[first.clone(), first.clone()]));
+        assert!(read.matches(true, 2));
+        assert!(!read.matches(true, 1) && !read.matches(true, 3) && !read.matches(false, 2));
         read.record_gateway(&first);
-        assert!(!read.matches(true, &[first, second]));
+        assert!(!read.matches(true, 2), "the same gateway came twice");
         let mut waiters = CompilerParticipants::default();
         waiters.record_waiter();
         waiters.record_waiter();
-        assert!(!waiters.matches(true, &[]));
+        assert!(!waiters.matches(true, 0));
     }
 
     #[test]

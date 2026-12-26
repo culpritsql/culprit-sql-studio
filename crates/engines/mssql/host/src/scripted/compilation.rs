@@ -153,7 +153,7 @@ fn prerequisite(original: &ActivityRequestFocus) -> DiagnosticEvidenceRef {
                     observed_until: FIRST.into(),
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::Observed,
-                    gateways: vec![],
+                    gateways: 0,
                     waiters: None,
                 }),
             },
