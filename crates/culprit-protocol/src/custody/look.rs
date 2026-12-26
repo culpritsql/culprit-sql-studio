@@ -161,7 +161,7 @@ mod tests {
         let shown = counters.row(operational(ShownStatements::KEY), 1).unwrap();
         for text in [&listed, &shown] {
             assert!(has_its_definition(&sql, &[counted.clone(), text.clone()]));
-            assert!(!has_its_definition(&sql, &[text.clone()]), "a text measures nothing");
+            assert!(!has_its_definition(&sql, std::slice::from_ref(text)), "a text measures nothing");
             assert!(!has_its_definition(&sql, &[row(&counters, 0), text.clone()]), "a history has its own texts");
             assert!(!has_its_definition(&sql, &[counted.clone(), captured(text)]), "one is in a scan");
         }

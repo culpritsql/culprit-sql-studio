@@ -45,8 +45,11 @@ async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_o
     assert!(sql.ends_with("OPTION(MAXDOP 1)"));
 }
 
-/// One change at a time that puts a number at its limit, and what that number measures.
-fn full() -> [(Vec<(&'static str, Val)>, &'static [LimitedResource]); 9] {
+/// What changes in a read, and what the changed numbers measure.
+type AtLimit = (Vec<(&'static str, Val)>, &'static [LimitedResource]);
+
+/// One change at a time that puts a number at its limit.
+fn full() -> [AtLimit; 9] {
     [
         (vec![("runnable_tasks", Val::Int(2))], &[Cpu]),
         (vec![("worker_queue", Val::Int(1))], &[Workers]),
