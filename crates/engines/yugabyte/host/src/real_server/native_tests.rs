@@ -265,7 +265,9 @@ async fn a_poll_names_who_holds_a_lock_and_counts_who_waits_for_it() {
             .connect_unsettled_for_test(culprit_pgwire_host::INTERACTIVE)
             .await
             .unwrap();
-        client.batch_execute(&format!("SET application_name='{name}'")).await.unwrap();
+        // The connector opens every session read-only, and these three have to write.
+        let setup = format!("SET default_transaction_read_only=off; SET application_name='{name}'");
+        client.batch_execute(&setup).await.unwrap();
         client
     };
     let owner = session("culprit_telemetry_owner").await;
