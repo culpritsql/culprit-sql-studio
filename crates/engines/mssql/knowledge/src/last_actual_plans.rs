@@ -22,7 +22,10 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
         MssqlCheck::LastActualPlans,
         Category::Configuration,
-        &[Requirement::Settings, Requirement::Query(QueryMeasure::Work)],
+        &[
+            Requirement::SettingsGroup(crate::read_sources::catalog::SCOPED_SETTINGS.id),
+            Requirement::Query(QueryMeasure::Work),
+        ],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.last_actual_plans.info.title"),
             description: culprit_model::t!("check.last_actual_plans.info.description"),

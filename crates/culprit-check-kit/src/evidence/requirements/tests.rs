@@ -23,8 +23,8 @@ use culprit_model::{
 };
 
 use super::{
-    EVERY_SETTING, EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, PostureMeasure,
-    QueryMeasure, Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
+    EvidenceContribution, EvidencePolicy, NeededBy, NoEvidenceContribution, Observation, PostureMeasure, QueryMeasure,
+    Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
     index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
     variance_is_measured,
 };
@@ -1152,7 +1152,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     let settings_base = assemble(f);
 
     struct SettingsContribution {
-        sources: &'static [(&'static str, &'static [&'static str])],
+        sources: &'static [(&'static str, NeededBy)],
         applicable: bool,
     }
     impl EvidenceContribution<SnapshotBase> for SettingsContribution {
@@ -1163,7 +1163,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
             (!self.applicable).then(|| LocalizedText::engine("role qualification missing"))
         }
     }
-    let every = SettingsContribution { sources: &[("engine-extra-settings", EVERY_SETTING)], applicable: false };
+    let every = SettingsContribution { sources: &[("engine-extra-settings", NeededBy::Every)], applicable: false };
     assert!(matches!(assess_in(&[Requirement::Settings], &settings_base, access), CheckEvidence::Available));
     assert!(matches!(
         assess_with(&[Requirement::Settings], &settings_base, access, &every, None),
@@ -1184,14 +1184,15 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         let contribution = SettingsContribution { sources, applicable: true };
         assess_with(&configuration, &settings_base, access, &contribution, None)
     };
-    let CheckEvidence::AllBut { findings, reason } = judged(&[("engine-extra-settings", &["x"]), ("others", &["y"])])
+    let CheckEvidence::AllBut { findings, reason } =
+        judged(&[("engine-extra-settings", NeededBy::Only(&["x"])), ("others", NeededBy::Only(&["y"]))])
     else {
         panic!("only x is in doubt")
     };
     assert_eq!(findings.iter().map(|finding| finding.as_str()).collect::<Vec<_>>(), ["config:x"]);
     assert_eq!(reason.text(), "extra settings denied");
-    assert!(matches!(judged(&[("others", &["y"])]), CheckEvidence::Available));
-    assert!(matches!(judged(&[("engine-extra-settings", EVERY_SETTING)]), CheckEvidence::Insufficient(_)));
+    assert!(matches!(judged(&[("others", NeededBy::Only(&["y"]))]), CheckEvidence::Available));
+    assert!(matches!(judged(&[("engine-extra-settings", NeededBy::Every)]), CheckEvidence::Insufficient(_)));
 
     // A source that the engine has must say what became of it. Another engine's name says nothing.
     struct Declared(&'static [Source]);

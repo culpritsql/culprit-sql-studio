@@ -26,17 +26,23 @@ use crate::{
     workload_family::PLAN_CACHE_SUBJECT,
 };
 
-/// A source without which no setting can be judged.
-pub const EVERY_SETTING: &[&str] = &[];
+/// Which settings can't be judged without a source, named by their findings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NeededBy {
+    Every,
+    Only(&'static [&'static str]),
+    /// The source is one of the reads that the list of settings is put together from. Without it the list is
+    /// incomplete, but only its own settings stay open.
+    Group(&'static [&'static str]),
+}
 
 /// What an engine declares about its own evidence for the portable rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EvidencePolicy {
     /// Every source of this engine. A scan has to say what became of each one that a rule asks for.
     pub declared: &'static [Source],
-    /// Engine-specific sources that settings are judged by, each with the settings that need it. Without the source only
-    /// those stay open.
-    pub settings_sources: &'static [(&'static str, &'static [&'static str])],
+    /// Engine-specific sources that settings are judged by, each with the settings that need it.
+    pub settings_sources: &'static [(&'static str, NeededBy)],
     /// Sources that qualify the operational counter population on this engine.
     pub operational_sources: &'static [&'static str],
     /// Engine-specific source ID that bounds per-node index-usage resets when
@@ -182,6 +188,8 @@ pub enum Requirement<'a> {
     /// say that all of them are fine.
     Replicas,
     Settings,
+    /// Settings that all come from this group of the list, where the engine reads the list in groups.
+    SettingsGroup(&'a str),
     /// Native configuration cases may need a separately qualified same-read server role.
     ConfigurationApplicability,
     Deadlocks,
@@ -442,17 +450,39 @@ fn reason_of(outcome: &SourceOutcome, unexplained: impl FnOnce() -> Message) -> 
     outcome.reason.clone().unwrap_or_else(|| unexplained().into())
 }
 
+fn settings_are_incomplete<S: ScanEvidenceSource + ?Sized>(s: &S) -> bool {
+    source_outcome(s.sources(), sources::SETTINGS).is_some_and(|list| list.state == SourceState::Partial)
+}
+
+/// Why this part of the settings wasn't read. A list that is whole needs no word about its parts.
+fn group_gap<S: ScanEvidenceSource + ?Sized>(s: &S, group: &str) -> Option<LocalizedText> {
+    settings_are_incomplete(s).then(|| source_gap(s.sources(), &[group])).flatten()
+}
+
+/// The list can be incomplete because of groups that the engine names. Those stay open by themselves.
+fn settings_gap<S: ScanEvidenceSource + ?Sized>(s: &S, policy: EvidencePolicy) -> Option<LocalizedText> {
+    let mut groups = policy.settings_sources.iter().filter(|(_, needed)| matches!(needed, NeededBy::Group(_)));
+    let named = groups.any(|(group, _)| group_gap(s, group).is_some());
+    gap(s, policy, &[sources::SETTINGS]).filter(|_| !named)
+}
+
 /// A source that only some settings need leaves the others judged.
 fn settings_in_doubt<S: ScanEvidenceSource + ?Sized>(s: &S, policy: EvidencePolicy) -> CheckEvidence {
-    let mut open = Vec::new();
+    let mut open = BTreeSet::new();
     let mut reason = None;
-    for (source, only) in policy.settings_sources.iter().filter(|(_, only)| !only.is_empty()) {
-        if let Some(why) = gap(s, policy, &[source]) {
-            open.extend(only.iter().map(|setting| FindingId::new(&SharedCheck::Config.id(), setting)));
+    for (source, needed) in policy.settings_sources {
+        let (why, settings) = match needed {
+            NeededBy::Every => continue,
+            NeededBy::Only(settings) => (gap(s, policy, &[source]), settings),
+            NeededBy::Group(settings) => (group_gap(s, source), settings),
+        };
+        if let Some(why) = why {
+            open.extend(settings.iter());
             reason.get_or_insert(why);
         }
     }
-    match (reason, open.into_iter().collect()) {
+    let open = open.into_iter().map(|setting| FindingId::new(&SharedCheck::Config.id(), setting));
+    match (reason, open.collect()) {
         (None, _) => CheckEvidence::Available,
         (Some(reason), Ok(findings)) => CheckEvidence::AllBut { findings, reason },
         (Some(reason), Err(_)) => CheckEvidence::Insufficient(reason),
@@ -874,16 +904,25 @@ impl Requirement<'_> {
                 let gap = source_gap(s.sources(), &[sources::REPLICATION]);
                 Insufficient(gap.unwrap_or_else(|| message!("evidence.incomplete_coverage").into()))
             }
-            Self::Settings if !s.has_settings() => insufficient(message!("evidence.no_settings")),
+            Self::Settings | Self::SettingsGroup(_) if !s.has_settings() => {
+                insufficient(message!("evidence.no_settings"))
+            }
+            Self::SettingsGroup(group) => {
+                let read = source_outcome(s.sources(), group)
+                    .is_some_and(|group| matches!(group.state, SourceState::Collected | SourceState::Empty));
+                group_gap(s, group)
+                    .or_else(|| gap(s, policy, &[sources::SETTINGS]).filter(|_| !(read && settings_are_incomplete(s))))
+                    .map_or(Available, Insufficient)
+            }
             Self::Deadlocks if s.deadlocks().is_none() => insufficient(message!("evidence.no_deadlocks")),
             Self::ConfigurationApplicability => match contribution.configuration_applicability_problem(s) {
                 Some(problem) => Insufficient(problem),
                 None => settings_in_doubt(s, policy),
             },
-            Self::Settings => gap(s, policy, &[sources::SETTINGS])
+            Self::Settings => settings_gap(s, policy)
                 .or_else(|| {
-                    let sources = policy.settings_sources.iter();
-                    sources.filter(|(_, only)| only.is_empty()).find_map(|(source, _)| gap(s, policy, &[source]))
+                    let mut every = policy.settings_sources.iter().filter(|(_, needed)| *needed == NeededBy::Every);
+                    every.find_map(|(source, _)| gap(s, policy, &[source]))
                 })
                 .or_else(|| {
                     gap(s, policy, &[sources::TABLES, sources::CATALOG, sources::STATISTICS, sources::WORKLOAD])

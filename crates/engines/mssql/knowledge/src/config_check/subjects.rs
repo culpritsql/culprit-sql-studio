@@ -14,6 +14,14 @@ pub(super) const COST_THRESHOLD: &str = "cost-threshold-for-parallelism";
 pub(super) const LEGACY_CARDINALITY: &str = "legacy-cardinality-estimation";
 pub(crate) const MAXDOP: &str = "maxdop";
 
+/// The findings that each group of settings decides.
+pub(crate) const OF_THE_DATABASE: &[&str] =
+    &[READ_COMMITTED_SNAPSHOT, AUTO_CREATE_STATISTICS, AUTO_UPDATE_STATISTICS, COMPATIBILITY_LEVEL];
+/// A database that allows one processor has no parallel plans, so its own limit also decides about the threshold.
+pub(crate) const OF_THE_SCOPED_CONFIGURATION: &[&str] = &[LEGACY_CARDINALITY, MAXDOP, COST_THRESHOLD];
+pub(crate) const OF_THE_SERVER: &[&str] = &[COST_THRESHOLD, MAXDOP];
+pub(crate) const OF_QUERY_STORE: &[&str] = &[QUERY_STORE, QUERY_STORE_SIZE, QUERY_STORE_CAPTURE, QUERY_STORE_WAITS];
+
 /// Use the same keys that the producer passes to setting_decision. An ordinary
 /// field named after a composite subject cannot substitute for its evidence.
 pub fn includes_field(subject: &str, catalog: SettingsCatalog, field: &str) -> bool {

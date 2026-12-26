@@ -4,8 +4,10 @@ use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{
     EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy, StatisticsMaintenance,
 };
-use culprit_check_kit::evidence::requirements::EvidencePolicy;
+use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy};
 use culprit_mssql_portable as portable;
+
+use crate::read_sources::{catalog, query_store};
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
     insight_rules: crate::plan_labels::PLAN_RULES,
@@ -79,10 +81,16 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     declared: crate::sources::ALL,
     // Only this case needs more than the settings themselves: the number of processors.
-    settings_sources: &[(
-        crate::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,
-        &[crate::config_check::subjects::MAXDOP],
-    )],
+    settings_sources: &[
+        (
+            crate::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,
+            NeededBy::Only(&[crate::config_check::subjects::MAXDOP]),
+        ),
+        (catalog::DATABASE_SETTINGS.id, NeededBy::Group(crate::config_check::subjects::OF_THE_DATABASE)),
+        (catalog::SCOPED_SETTINGS.id, NeededBy::Group(crate::config_check::subjects::OF_THE_SCOPED_CONFIGURATION)),
+        (catalog::SERVER_SETTINGS.id, NeededBy::Group(crate::config_check::subjects::OF_THE_SERVER)),
+        (query_store::QUERY_STORE_SETTINGS.id, NeededBy::Group(crate::config_check::subjects::OF_QUERY_STORE)),
+    ],
     operational_sources: &[],
     per_node_index_usage_source: None,
     counts_cancelled_runs: true,

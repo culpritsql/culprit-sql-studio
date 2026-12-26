@@ -630,7 +630,9 @@ culprit_check_kit::diagnose!(MssqlConfigDiagnosis);
 
 #[cfg(test)]
 mod tests {
+    use crate::catalog::settings::SettingsCatalog;
     use culprit_check_kit::test_support::ScanFixture;
+    use std::collections::BTreeSet;
 
     use super::*;
 
@@ -682,6 +684,111 @@ mod tests {
             assert!(matches!(without(&source), CheckEvidence::Available), "{}", source.name);
         }
         assert!(matches!(without(&SETTINGS), CheckEvidence::Insufficient(_)));
+    }
+
+    fn bad_settings(without: Option<SettingsCatalog>) -> ScanFixture {
+        use SettingsCatalog::{Database, Scoped, Server};
+        let rows = [
+            (Database, "is_read_committed_snapshot_on", "0"),
+            (Database, "is_auto_create_stats_on", "0"),
+            (Database, "is_auto_update_stats_on", "0"),
+            (Database, "compatibility_level", "100"),
+            (Scoped, "LEGACY_CARDINALITY_ESTIMATION", "1"),
+            (Scoped, "MAXDOP", "0"),
+            (Server, "max degree of parallelism", "0"),
+            (Server, "cost threshold for parallelism", "5"),
+        ];
+        let read = rows.into_iter().filter(|(group, ..)| Some(*group) != without);
+        let fixture = crate::tests::healthy()
+            .pressure(|pressure| pressure.cpus = Some(16.0))
+            .with(|fields| fields.server.version = "16.0.1000.6".into());
+        read.fold(fixture, |fixture, (group, name, value)| {
+            fixture.with(|fields| {
+                let scope = if group == Server { "server" } else { "database" };
+                let (name, value) = (name.into(), value.into());
+                fields.settings.push(culprit_model::catalog::Setting {
+                    name,
+                    value,
+                    default_value: None,
+                    scope: scope.into(),
+                });
+            })
+        })
+    }
+
+    #[test]
+    fn a_group_of_settings_names_every_finding_that_its_rows_decide() {
+        use SettingsCatalog::{Database, Scoped, Server};
+        let found = |without| {
+            let fixture = bad_settings(without).admit();
+            let cases = settings(&fixture.scan()).into_iter().chain(health(fixture.base()));
+            cases.map(|case| evidence(case).subject_key.to_string()).collect::<BTreeSet<_>>()
+        };
+        let all = found(None);
+        assert_eq!(all.len(), 7, "{all:?}");
+        for (group, own, assumed) in [
+            (Database, subjects::OF_THE_DATABASE, None),
+            // Without the database's own limit, the threshold is judged as if there was none.
+            (Scoped, subjects::OF_THE_SCOPED_CONFIGURATION, Some(subjects::COST_THRESHOLD)),
+            (Server, subjects::OF_THE_SERVER, None),
+        ] {
+            let own: BTreeSet<_> = own.iter().map(|subject| (*subject).to_owned()).collect();
+            let gone: BTreeSet<_> = &all - &found(Some(group));
+            assert_eq!(&own - &gone, assumed.into_iter().map(str::to_owned).collect(), "{group:?}");
+            assert!(gone.is_subset(&own), "{group:?}: {gone:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_of_settings_that_was_not_read_leaves_the_others_judged() {
+        use crate::sources::{DATABASE_SETTINGS, QUERY_STORE_SETTINGS, SCOPED_SETTINGS, SERVER_SETTINGS};
+        use culprit_check_kit::{evidence::requirements::*, settings::CONFIGURATION};
+        use culprit_model::{SourceState, check_evidence::CheckEvidence, engine_access::EngineAccess};
+        struct Declared;
+        impl EvidenceContribution<SnapshotBase> for Declared {
+            fn policy(&self) -> EvidencePolicy {
+                EvidencePolicy { declared: &[], ..crate::analysis_policy::EVIDENCE_POLICY }
+            }
+        }
+        let judged = |requires: &[Requirement<'_>], list, group: Option<&culprit_model::Source>| {
+            let fixture = bad_settings(None).source(crate::sources::SETTINGS.name, list);
+            let fixture = [DATABASE_SETTINGS, SCOPED_SETTINGS, SERVER_SETTINGS, QUERY_STORE_SETTINGS]
+                .iter()
+                .fold(fixture, |fixture, source| {
+                    let unread = group.is_some_and(|group| group == source);
+                    let state = if unread { SourceState::Unavailable } else { SourceState::Collected };
+                    fixture.source(source.name, state)
+                })
+                .admit();
+            let access = EngineAccess::admitted(fixture.scan().engine());
+            assess_with(requires, fixture.base(), access, &Declared, None)
+        };
+        let configuration = CONFIGURATION.requires;
+        for (group, open) in [
+            (DATABASE_SETTINGS, subjects::OF_THE_DATABASE),
+            (SCOPED_SETTINGS, subjects::OF_THE_SCOPED_CONFIGURATION),
+            (SERVER_SETTINGS, subjects::OF_THE_SERVER),
+            (QUERY_STORE_SETTINGS, subjects::OF_QUERY_STORE),
+        ] {
+            let evidence = judged(configuration, SourceState::Partial, Some(&group));
+            let CheckEvidence::AllBut { findings, .. } = evidence else { panic!("{}: {evidence:?}", group.name) };
+            let named: BTreeSet<_> = findings.iter().map(|finding| finding.as_str().to_owned()).collect();
+            assert_eq!(named, open.iter().map(|subject| format!("config:{subject}")).collect(), "{}", group.name);
+            // What Culprit can show of a query is a scoped configuration.
+            let plans = judged(crate::last_actual_plans::DECLARATION.requires, SourceState::Partial, Some(&group));
+            let settings_missing =
+                matches!(&plans, CheckEvidence::Insufficient(why) if why.text().contains(group.name));
+            assert_eq!(settings_missing, group == SCOPED_SETTINGS, "{}: {plans:?}", group.name);
+        }
+        // Nobody says which part is missing, or nothing was read at all.
+        for (list, group) in [(SourceState::Partial, None), (SourceState::Unavailable, Some(&SCOPED_SETTINGS))] {
+            assert!(matches!(judged(configuration, list, group), CheckEvidence::Insufficient(_)), "{list:?}");
+        }
+        // A whole list needs no word about its groups.
+        assert!(matches!(
+            judged(configuration, SourceState::Collected, Some(&SCOPED_SETTINGS)),
+            CheckEvidence::Available
+        ));
     }
 
     #[test]
