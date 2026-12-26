@@ -3,8 +3,9 @@ use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
 // paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
 // Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue.
-// A request that waits for a row has no such queue. One query more then says what a transaction without a session is called.
-pub const MAX_QUERIES: u32 = 39;
+// A row can also belong to a transaction without a session. One query more says what that is called, and without room for it
+// the whole question would fail.
+pub const MAX_QUERIES: u32 = 40;
 // Explicit deep ticket endpoints each pay PREPARE + execute.
 pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;

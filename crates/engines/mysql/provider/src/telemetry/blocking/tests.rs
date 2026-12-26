@@ -448,7 +448,7 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries_and_names_its_h
     }
     behind_an_alter(&mut reader, [7, 10]);
     let capture = observe_blocking(&mut reader).await.unwrap();
-    assert_eq!((reader.query_count(), MAX_QUERIES), (39, 39));
+    assert_eq!((reader.query_count(), MAX_QUERIES), (39, 40));
     assert_eq!(reader.io.queries[8].1, [Value::UInt(103)], "only the one in front is asked about");
     assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
     let behind = |id: &str| {
@@ -460,6 +460,49 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries_and_names_its_h
     assert_eq!(behind("1"), [session("3", "103")]);
     assert_eq!(behind("3"), [session("2", "102")]);
     assert_eq!(behind("2"), []);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+/// Two have the row: a transaction that was prepared and has no session, and a session that waits for a table itself.
+#[cfg(test)]
+#[tokio::test]
+async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_the_declared_queries() {
+    const WAITS: &str = "Waiting for table metadata lock";
+    let (_, mut reader) = row_lock(false).await;
+    for (edges, sessions, at) in [(9, 11, "2020-01-01T06:00:01.300000Z"), (6, 8, "2020-01-01T06:00:01.200000Z")] {
+        let queued = row_edge().with_fields(&[("blocker_state", WAITS.into())]);
+        let prepared = row_edge().with_fields(&[
+            ("blocking", 0u64.into()),
+            ("blocking_native_thread", Value::Null),
+            ("blocking_transaction_id", 419u64.into()),
+            ("blocking_transaction_state", "RUNNING".into()),
+        ]);
+        reader.io.replies[edges] = Ok(vec![queued, prepared]);
+        let rows = reader.io.replies[sessions].as_mut().unwrap();
+        rows.truncate(1);
+        let working = actor::row_with(2, "Query", true, &[("state", WAITS.into()), ("observed_at", at.into())]);
+        rows.push(actor::in_transaction(working, 420, 90_000, None));
+        rows.push(actor::row_with(3, "Sleep", false, &[("observed_at", at.into())]));
+        let head = metadata_edge().with_fields(&[
+            ("session", 2u64.into()),
+            ("requesting_native_thread", 102u64.into()),
+            ("blocking", 3u64.into()),
+            ("blocking_native_thread", 103u64.into()),
+        ]);
+        reader.io.replies.insert(edges + 2, Ok(vec![head]));
+    }
+    // The server lists no prepared transaction, so it's one that a crash left open.
+    reader.io.replies.push_back(Ok(vec![]));
+    let capture = observe_blocking(&mut reader).await.unwrap();
+    assert_eq!((reader.query_count(), MAX_QUERIES), (40, 40));
+    let [waiter, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
+    let [ActivityWaitOwner::Session { id, .. }, ActivityWaitOwner::Transaction { native_id, .. }] =
+        waiter.wait.as_ref().unwrap().owners.as_slice()
+    else {
+        panic!("both that have the row")
+    };
+    assert_eq!((id.as_str(), native_id.as_str()), ("2", "trx 419"));
+    assert!(matches!(queued.wait.as_ref().unwrap().owners.as_slice(),
+        [ActivityWaitOwner::Session { id, .. }] if id == "3"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]
