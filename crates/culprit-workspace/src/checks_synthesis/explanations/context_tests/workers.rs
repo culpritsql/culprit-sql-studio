@@ -248,10 +248,9 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
             Some(revision.as_ref())
         })
         .expect("the immutable terminal revision survives canonical reopening");
-    assert!(
-        active_checkpoint(std::slice::from_ref(retained_revision)).episodes.is_empty(),
-        "an answered shared capture-point is retired only from working state"
-    );
+    let working = active_checkpoint(std::slice::from_ref(retained_revision));
+    let [open] = &working.episodes[..] else { panic!("an answer doesn't end the shortage: {:?}", working.episodes) };
+    assert_eq!((&open.id, open.lifecycle), (&retained_revision.episode.id, DiagnosticLifecycle::Active));
     assert!(
         retained_revision
             .episode
@@ -425,10 +424,8 @@ async fn unavailable_diagnostic_worker_preserves_starvation_episode_without_fals
         let diagnosis = project(&[&rev, &original], vec![]).unwrap();
         diagnosis.validate().unwrap();
         let [incident] = diagnosis.incidents.as_slice() else { panic!() };
-        assert_eq!(
-            incident.entry.lifecycle,
-            if shared { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active }
-        );
+        // The last read saw tasks waiting. A question without an answer says nothing about that, whoever they belong to.
+        assert_eq!(incident.entry.lifecycle, DiagnosticLifecycle::Active);
         assert_eq!(incident.with(Role::Affected).len(), usize::from(!shared));
         assert!(incident.others().is_empty());
         assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
