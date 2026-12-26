@@ -1,5 +1,5 @@
 //! One finite output stream and collateral lock waiter in the admitted disposable PostgreSQL database.
-use super::{actor::Actor, case, owner, specification, write_automatic_receipt};
+use super::{LOCK_WAITED_MS, actor::Actor, case, owner, specification, write_automatic_receipt};
 use crate::{
     connect::Connector,
     rows::{quote_ident, tagged},
@@ -204,6 +204,15 @@ impl OutputConsumerFixture {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         panic!("the actual native output wait and exact collateral relation edge must be observable");
+    }
+    /// Returns once the server itself shows that the victim has waited for this long.
+    pub async fn wait_until_blocked_for(&mut self, limit: Duration) {
+        let waiter = self.waiter_identity().id.parse::<i32>().unwrap();
+        loop {
+            let waited = self.observe(LOCK_WAITED_MS, &[&waiter]).await[0].get(0);
+            let Some(left) = case::left_of(limit, waited) else { return };
+            tokio::time::sleep(left).await;
+        }
     }
     pub async fn confirm_output_dependency(&mut self) {
         assert!(self.observe_output(true).await);

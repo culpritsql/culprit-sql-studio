@@ -4,6 +4,7 @@
 use super::*;
 use crate::registry::postgres::PostgresBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_core::blocking::{OutputBlockingDependency, OutputBlockingEvidence};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_model::{
@@ -22,7 +23,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,
 };
 use serde_json::json;
-use std::{future::Future, mem::size_of};
+use std::{future::Future, mem::size_of, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HISTORY_SEQUENCE: u64 = 997_000;
@@ -50,6 +51,8 @@ async fn owned_client_write_retains_a_relation_lock_and_exact_collateral_victim_
 async fn prove(fixture: &mut OutputConsumerFixture) {
     eprintln!("owned output-consumer: prepare finite actors and native dependency oracle");
     Box::pin(fixture.prepare()).await;
+    // A shorter wait opens no incident.
+    Box::pin(fixture.wait_until_blocked_for(Duration::from_millis(WaitLimit::WAIT.lasts_ms))).await;
     let mut captures = OwnedCaptures::new().unwrap();
     let basis = Box::pin(capture(fixture, &mut captures, CollectionSelection::plain_activity(), false)).await;
     let (episode, focus) = original_episode(&basis, fixture);
