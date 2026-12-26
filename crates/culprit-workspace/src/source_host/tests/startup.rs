@@ -34,8 +34,6 @@ mod one_shortage;
 mod own_server_hours;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod parallel_tasks;
-#[cfg(all(feature = "mssql", debug_assertions))]
-mod product_read;
 #[cfg(all(feature = "mssql-native-tests", debug_assertions))]
 mod real_trouble;
 mod returning_history;

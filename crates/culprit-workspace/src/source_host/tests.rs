@@ -736,6 +736,7 @@ fn offline_validation_accepts_readonly_workspace_without_writing_sidecars_or_sta
 
 mod file_feeds;
 mod monitoring;
+mod product_read;
 mod profile_resolution;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod replica_switch;

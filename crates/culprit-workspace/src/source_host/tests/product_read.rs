@@ -6,7 +6,7 @@
 use super::scripted_server::Collector;
 use crate::evidence::{EvidenceService, NamedWindowQuery};
 use culprit_collector::clock;
-use culprit_core::{WarehouseWindowReport, evidence::NativeRange, warehouse_window::WindowPublishedAnalysis};
+use culprit_core::{WarehouseWindowReport, evidence::NativeRange};
 use culprit_evidence::{
     analytical::{evidence::EvidenceReadBudget, test_support::delivered::DeliveredRows},
     delivery::recovery::reopen,
@@ -109,8 +109,8 @@ pub(super) fn opened<'p>(pages: &'p [WarehouseWindowReport], answer: &RankedAnsw
 
 /// The finding that a person sees who opens an answer, with all of its statement's IDs.
 pub(super) fn opened_finding(pages: &[WarehouseWindowReport], answer: &RankedAnswer) -> DerivedAnswer {
-    let newest = |one: &&WindowPublishedAnalysis| one.context.description.analysis_id == answer.analysis_id;
-    let published = pages.iter().flat_map(|page| &page.published).filter(newest);
+    let published = pages.iter().flat_map(|page| &page.published);
+    let published = published.filter(|one| one.context.description.analysis_id == answer.analysis_id);
     let mut same = published.flat_map(|one| &one.findings).map(|row| row.finding.answer());
     same.find(|one| one.case_id == answer.case_id).unwrap_or_else(|| panic!("nobody can open this: {answer:#?}"))
 }
