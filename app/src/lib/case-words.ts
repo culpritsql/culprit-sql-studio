@@ -5,6 +5,7 @@ import type { DerivedClaimKind } from "../gen/DerivedClaimKind";
 import type { DerivedConfidence } from "../gen/DerivedConfidence";
 import type { DerivedHistoryMatch } from "../gen/DerivedHistoryMatch";
 import type { DerivedImpact } from "../gen/DerivedImpact";
+import type { DerivedInnerLock } from "../gen/DerivedInnerLock";
 import type { DerivedLockBasis } from "../gen/DerivedLockBasis";
 import type { DerivedNarrowing } from "../gen/DerivedNarrowing";
 import type { DerivedObjectKind } from "../gen/DerivedObjectKind";
@@ -407,6 +408,12 @@ export const moreInRing = (more: number): string => t("view.case.ring.more", { n
 const isOnlyABatch = ({ sql, code }: DerivedStatement): boolean =>
   sql.state !== "available" && code?.content.kind === "batch" && code.content.text.state === "available";
 
+/** How the statement could take a lock that its text doesn't show. */
+const innerLockWords = (inner: DerivedInnerLock): string =>
+  inner.kind === "call"
+    ? t("view.case.statement.inner_call")
+    : t("view.case.statement.unnamed_object", { object: name(inner.object) });
+
 export function statementWords(known: DerivedParticipantStatement, participant: DerivedParticipant): string {
   const isBatchInRing = known.kind === "in-ring" && isOnlyABatch(known.statement);
   const words = [t(isBatchInRing ? IN_RING_BATCH : STATEMENT[known.kind], known.kind === "disputed" ? {
@@ -422,7 +429,8 @@ export function statementWords(known: DerivedParticipantStatement, participant: 
     const { proof, relations } = known.statement;
     words.push(t(proof.kind === "statement-transaction" ? LOCK[proof.basis] : PROOF[proof.kind]), seenAt(timesOf(relations)));
   }
-  const { text_from } = statementOf(known);
+  const { inner_lock, text_from } = statementOf(known);
+  if (inner_lock != null) words.push(innerLockWords(inner_lock));
   if (text_from != null) words.push(t("view.case.statement.text_from", { at: text_from.read_at }));
   return words.join(" ");
 }

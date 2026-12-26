@@ -140,6 +140,11 @@ impl DerivedParticipantStatement {
         self.statement_mut().text_from = Some(read);
     }
 
+    /// It took the lock through something that it runs or uses.
+    pub fn took_the_lock_inside(&mut self, inner: DerivedInnerLock) {
+        self.statement_mut().inner_lock = Some(inner);
+    }
+
     /// The history has the whole text of a statement whose own was cut or missing. Its match has the row of it.
     pub fn text_was_found(&mut self, text: DefinitionPayload) {
         let statement = self.statement_mut();
@@ -226,6 +231,22 @@ pub struct DerivedStatement {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub text_from: Option<DerivedEarlierText>,
+    /// Without it, the text would seem to contradict that the statement took the lock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inner_lock: Option<DerivedInnerLock>,
+}
+
+/// A statement took a lock through something that it runs or uses. What that was isn't known.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum DerivedInnerLock {
+    /// It only calls something or runs a block.
+    Call,
+    /// Others waited for this object, and the text doesn't name it.
+    Unnamed { object: String },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -235,6 +256,27 @@ pub struct DerivedStatement {
 pub struct DerivedEarlierText {
     pub read_at: String,
     pub capture: DiagnosticCaptureRef,
+}
+
+impl DerivedInnerLock {
+    /// `None` if the object has no name that may be shown.
+    fn redacted(self, grammar: &GrammarProfile) -> Option<Self> {
+        match self {
+            Self::Call => Some(Self::Call),
+            Self::Unnamed { object } => {
+                let mut name = Some(object);
+                keep_name(&mut name, grammar);
+                name.map(|object| Self::Unnamed { object })
+            }
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Call => true,
+            Self::Unnamed { object } => bounded(object),
+        }
+    }
 }
 
 impl DerivedStatement {
@@ -249,6 +291,7 @@ impl DerivedStatement {
             observed_at: None,
             history: None,
             text_from: None,
+            inner_lock: None,
         }
     }
 
@@ -289,9 +332,11 @@ impl DerivedStatement {
 
     fn redact(&mut self, grammar: &GrammarProfile) {
         self.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
-        let Self { identity, code, query_hash, history_name, object, sql, observed_at, history, text_from } = self;
+        let Self { identity, code, query_hash, history_name, object, sql, observed_at, history, text_from, inner_lock } =
+            self;
         public((identity, code, query_hash, history_name, sql, observed_at, history, text_from));
         keep_name(object, grammar);
+        *inner_lock = inner_lock.take().and_then(|inner| inner.redacted(grammar));
     }
 
     pub(super) fn texts(&self) -> impl Iterator<Item = &DefinitionPayload> {
@@ -315,6 +360,7 @@ impl DerivedStatement {
             && self.observed_at.as_deref().is_none_or(super::utc)
             && self.history.as_ref().is_none_or(DerivedHistoryMatch::is_valid)
             && self.text_from.as_ref().is_none_or(|read| read.capture.is_valid() && super::utc(&read.read_at))
+            && self.inner_lock.as_ref().is_none_or(DerivedInnerLock::is_valid)
             && match (&self.identity, &self.history) {
                 // Only the query history knows it, so the query and the text are the ones that were found there.
                 (

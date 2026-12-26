@@ -2,6 +2,7 @@
 //!
 //! It blames nobody. The end of a chain is a session, and the statement next to it is only what it ran at that moment.
 use super::earlier_texts;
+use super::inner_lock;
 use super::last_request::{took_the_lock, transaction_start};
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms, waits_for_lock};
 use crate::case::{may_be_responsible, shorten_texts};
@@ -10,7 +11,8 @@ use culprit_model::{
     ActivityKey, Counter, NativeIdentity, Result,
     coverage::QueryMemoryGap,
     derived_diagnosis::{
-        DerivedLockBasis, DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis,
+        DerivedLockBasis, DerivedObjectKind, DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen,
+        DerivedWaitBasis,
     },
     plan::{DefinitionPayload, PayloadUnavailable},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
@@ -20,15 +22,16 @@ use culprit_protocol::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{
         ActivityBlockingStatus, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession,
-        ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker,
+        ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker, LockedObject,
         NativeSessionDetails, PreviousRequest, QueryMemory, RequestCode, RequestPoint, RequestWork, SessionKind,
         WorkText,
     },
     blocking::{BlockingClassifier, Contended, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
-        DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipants, DerivedRelation, DerivedSharedWait,
-        DerivedSighting, DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount,
-        DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+        DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants,
+        DerivedRelation, DerivedSharedWait, DerivedSighting, DerivedStatementProof, DerivedStatementSupport,
+        DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS,
+        MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     },
     wait_semantics::WaitRules,
 };
@@ -606,10 +609,58 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, C: BlockingClassi
             transaction.id = row.open_transaction().map(str::to_owned);
             transaction.began = transaction_start(row, self.classifier.start_times_round_to_ms());
         }
-        Some(match self.seen.answers.lock_of(row) {
+        let shown = match self.seen.answers.lock_of(row) {
             Some((answer, read)) => with_lock(participant, answer, read.capture, &receipt),
             None => self.with_the_lock_of_its_transaction(participant, one, &shown, &receipt),
-        })
+        };
+        Some(shown.map(|participant| self.with_what_its_text_leaves_open(participant, one)))
+    }
+
+    /// If the statement took a lock that its text doesn't show, the answer says how that can be.
+    fn with_what_its_text_leaves_open(
+        &self,
+        mut participant: DerivedParticipant,
+        one: &Candidate<'_, RequestPoint<N, L>>,
+    ) -> DerivedParticipant {
+        let took_a_lock = |why: &DerivedStatementSupport| {
+            use DerivedStatementSupport::{InLastRequest, InRequest, OwnTransaction};
+            matches!(why, InRequest | InLastRequest { .. } | OwnTransaction)
+        };
+        let tables = self.locked_tables(one);
+        for known in &mut participant.statements {
+            let took_it = match known {
+                DerivedParticipantStatement::Responsible { .. } => true,
+                DerivedParticipantStatement::Supported { support, .. } => {
+                    support.iter().any(|reason| took_a_lock(&reason.why))
+                }
+                _ => false,
+            };
+            let inner = match &known.statement().sql {
+                DefinitionPayload::Available { text, is_cut: false, .. } if took_it => {
+                    inner_lock::of(text, tables.iter().map(String::as_str))
+                }
+                _ => None,
+            };
+            if let Some(inner) = inner {
+                known.took_the_lock_inside(inner);
+            }
+        }
+        participant
+    }
+
+    /// The tables for whose locks others wait behind it, as far as the server names them.
+    fn locked_tables(&self, one: &Candidate<'_, RequestPoint<N, L>>) -> Vec<String> {
+        let behind = self.groups.iter().flat_map(|group| &group.edges).filter(|edge| edge.owner == Some(&one.party));
+        let waits = behind.filter(|edge| waits_for_lock(edge.waiter)).filter_map(|edge| edge.waiter.wait.as_ref());
+        let mut tables = BTreeSet::new();
+        for wait in waits {
+            tables.extend(wait.resources.iter().flatten().filter_map(|lock| lock.object.clone()));
+            let objects =
+                wait.identified_resources.iter().filter_map(|resource| self.seen.answers.object_behind(resource));
+            let is_table = |object: &&LockedObject| matches!(object.kind, None | Some(DerivedObjectKind::Table));
+            tables.extend(objects.filter(is_table).map(|object| object.name.clone()));
+        }
+        tables.into_iter().collect()
     }
 
     /// If its transaction began with its request, this look itself shows that nothing before that request took the lock.

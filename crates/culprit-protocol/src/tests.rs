@@ -828,6 +828,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::DerivedWaitCount::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipantStatement::export(&config).unwrap();
     derived_diagnosis::participants::DerivedEarlierText::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedInnerLock::export(&config).unwrap();
     derived_diagnosis::participants::DerivedStatement::export(&config).unwrap();
     derived_diagnosis::participants::DerivedStatementIdentity::export(&config).unwrap();
     derived_diagnosis::participants::DerivedHistoryMatch::export(&config).unwrap();

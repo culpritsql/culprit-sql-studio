@@ -14,7 +14,7 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
     activity::{CodeContent, CodeIdentity, CodePhase, CountedWaiters, RequestCode},
     derived_diagnosis::participants::{
-        DerivedEarlierText, DerivedHistoryPlan, DerivedHolding, DerivedReason, DerivedSightingWait,
+        DerivedEarlierText, DerivedHistoryPlan, DerivedHolding, DerivedInnerLock, DerivedReason, DerivedSightingWait,
         DerivedSmallHolders, DerivedStatement, DerivedStatementIdentity, DerivedTransaction, DerivedWaitCount,
         HeldAmount, HeldUnit, ResponsibleStatement,
     },
@@ -656,6 +656,30 @@ fn a_text_from_an_earlier_look_says_when_it_was_read() {
     assert_eq!(earlier[..own.len()], own);
     let [read] = &earlier[own.len()..] else { panic!("{earlier:?}") };
     assert_eq!(read.render(), format!("Its text comes from an earlier look, at {LATER}."));
+}
+
+#[test]
+fn a_statement_says_how_it_can_have_a_lock_that_its_text_does_not_show() {
+    let entry = seen(None, [Role::Holder]);
+    let mut shown = DerivedStatement::new(DefinitionPayload::from_redacted_text("DELETE FROM customers".into()));
+    let own = statement(&Statement::Suffered { statement: shown.clone() }, &entry);
+    let mut added = |inner: DerivedInnerLock| {
+        shown.inner_lock = Some(inner);
+        let said = statement(&Statement::Suffered { statement: shown.clone() }, &entry);
+        assert_eq!(said[..own.len()], own);
+        let [how] = &said[own.len()..] else { panic!("{said:?}") };
+        how.render()
+    };
+    assert_eq!(
+        added(DerivedInnerLock::Call),
+        "It runs a function, a procedure or a block, and something in there took the lock. Which statement that was \
+         isn't known."
+    );
+    assert_eq!(
+        added(DerivedInnerLock::Unnamed { object: "shop.orders".into() }),
+        "Its text doesn't name shop.orders. The statement can lock it through something that it runs or uses, such as a \
+         function, a trigger, a foreign key or a view."
+    );
 }
 
 #[test]

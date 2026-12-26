@@ -24,11 +24,11 @@ use culprit_protocol::{
     derived_diagnosis::{
         DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting, ListedMember,
         participants::{
-            DerivedActor, DerivedHistoryMatch, DerivedHolding, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
-            DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation, DerivedSharedWait,
-            DerivedSighting, DerivedSmallHolders, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
-            DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen, HeldAmount,
-            HeldUnit, ResponsiblePart,
+            DerivedActor, DerivedHistoryMatch, DerivedHolding, DerivedInnerLock, DerivedNarrowing, DerivedPartProof,
+            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation,
+            DerivedSharedWait, DerivedSighting, DerivedSmallHolders, DerivedStatement, DerivedStatementIdentity,
+            DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge,
+            DerivedWhen, HeldAmount, HeldUnit, ResponsiblePart,
         },
     },
 };
@@ -407,7 +407,18 @@ pub fn statement(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
     let when = (!relations.is_empty()).then(|| seen_at(relations.into_iter().map(|relation| &relation.when)));
     let read_at = known.statement().text_from.as_ref().map(|text| MessageValue::Timestamp(text.read_at.clone()));
     let read_at = read_at.map(|at| message!("view.case.statement.text_from", at = at));
-    why(known, of).into_iter().chain(when).chain(read_at).collect()
+    let inner = known.statement().inner_lock.as_ref().map(inner_lock);
+    why(known, of).into_iter().chain(when).chain(inner).chain(read_at).collect()
+}
+
+/// How the statement could take a lock that its text doesn't show.
+fn inner_lock(inner: &DerivedInnerLock) -> Message {
+    match inner {
+        DerivedInnerLock::Call => message!("view.case.statement.inner_call"),
+        DerivedInnerLock::Unnamed { object } => {
+            message!("view.case.statement.unnamed_object", object = MessageValue::name(object))
+        }
+    }
 }
 
 pub(super) fn why(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {

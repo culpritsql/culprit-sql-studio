@@ -557,6 +557,7 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
     fill(&mut known.query_hash, later.query_hash);
     fill(&mut known.history_name, later.history_name);
     fill(&mut known.object, later.object);
+    fill(&mut known.inner_lock, later.inner_lock);
     if is_better && later.sql.is_available() {
         (known.sql, known.text_from) = (later.sql, later.text_from);
         known.observed_at = later.observed_at.or(known.observed_at);

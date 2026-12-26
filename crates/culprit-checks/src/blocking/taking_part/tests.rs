@@ -23,7 +23,8 @@ use culprit_protocol::{
         HeldLockMode, LockedObject, MAX_CHAIN_MEMBERS, MemoryQueue,
     },
     derived_diagnosis::participants::{
-        DerivedEndCount, DerivedHolding, DerivedParticipantStatement, DerivedUnproven, HeldAmount, HeldUnit,
+        DerivedEndCount, DerivedHolding, DerivedInnerLock, DerivedParticipantStatement, DerivedUnproven, HeldAmount,
+        HeldUnit,
     },
 };
 
@@ -730,13 +731,17 @@ fn held_in(transaction: &str) -> HeldLock {
 
 /// The first two of `rows` wait, and the follow-up says what the first one waited for and how the last one held it.
 fn named(rows: &[Point], held: Option<(&str, bool)>) -> DerivedParticipants {
+    named_as("shop.place_order", DerivedObjectKind::Procedure, rows, held)
+}
+
+fn named_as(name: &str, kind: DerivedObjectKind, rows: &[Point], held: Option<(&str, bool)>) -> DerivedParticipants {
     let end = rows.last().unwrap();
     let mut result = asked(rows, &[]);
     let waited_for = Some(LockedObject {
         resource: rows[0].wait.as_ref().unwrap().identified_resources[0].clone(),
-        name: "shop.place_order".into(),
+        name: name.into(),
         index: None,
-        kind: Some(DerivedObjectKind::Procedure),
+        kind: Some(kind),
         seen_at: "2026-11-13T11:00:02Z".into(),
     });
     result.chain.answers.push(ChainAnswer { waited_for, ..ChainAnswer::about(&ChainMember::of(&rows[0])) });
@@ -864,6 +869,35 @@ fn only_a_statement_that_took_the_lock_is_responsible() {
                 .all(|one| { matches!(one, DerivedParticipantStatement::Suffered { .. }) })
         );
     }
+}
+
+/// A trigger or a foreign key can lock a table that the text doesn't have. Without a word about it, the answer would look
+/// like a contradiction.
+#[test]
+fn a_lock_that_the_text_of_its_statement_does_not_show_is_explained() {
+    let inner = |end: Point, kind: DerivedObjectKind| {
+        let rows = [on_lock(behind("60", session("51"), 900), "a row"), end];
+        let taken = named_as("shop.orders", kind, &rows, None);
+        let [only] = taken.get("51").unwrap().statements.as_slice() else { panic!("{taken:?}") };
+        (matches!(only, DerivedParticipantStatement::Responsible { .. }), only.statement().inner_lock.clone())
+    };
+    let runs = |text: &str| Point { statement: DefinitionPayload::from_redacted_text(text.into()), ..request("51") };
+    let table = DerivedObjectKind::Table;
+    let unnamed = Some(DerivedInnerLock::Unnamed { object: "shop.orders".into() });
+    let deletes = || began_with_request(runs("DELETE FROM customers"));
+    assert_eq!(inner(deletes(), table), (true, unnamed.clone()));
+    assert_eq!(inner(began_with_request(runs("CALL close_shop()")), table), (true, Some(DerivedInnerLock::Call)));
+    assert_eq!(inner(began_with_request(runs("UPDATE orders")), table), (true, None));
+    let several = runs("DELETE FROM customers; COMMIT");
+    assert_eq!(inner(began_with_request(several), table), (false, unnamed), "one of them took it");
+
+    assert_eq!(inner(deletes(), DerivedObjectKind::Procedure), (true, None), "that isn't a lock on a table");
+    assert_eq!(inner(runs("DELETE FROM customers"), table), (false, None), "it isn't said to have taken the lock");
+    let mut cut = runs("DELETE FROM customers");
+    if let DefinitionPayload::Available { is_cut, .. } = &mut cut.statement {
+        *is_cut = true;
+    }
+    assert_eq!(inner(began_with_request(cut), table).1, None, "the rest can name it");
 }
 
 /// The server opened the transaction for what the session runs or ran last, so the same look shows who took the lock.

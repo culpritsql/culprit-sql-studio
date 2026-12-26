@@ -6,6 +6,7 @@ mod crowds;
 mod earlier_texts;
 mod focus;
 mod graph;
+mod inner_lock;
 mod last_request;
 mod lasting;
 mod long_runs;

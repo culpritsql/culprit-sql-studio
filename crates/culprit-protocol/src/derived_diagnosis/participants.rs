@@ -51,9 +51,9 @@ pub use parts::{DerivedPartProof, ResponsiblePart};
 pub use relations::{DerivedRelation, DerivedRolesAt, DerivedWhen, ShownFor};
 pub use resources::DerivedWaitResource;
 pub use statements::{
-    DerivedEarlierText, DerivedHistoryMatch, DerivedHistoryPlan, DerivedNarrowing, DerivedParticipantStatement,
-    DerivedReason, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport,
-    DerivedUnproven, DerivedUnprovenAt, ResponsibleStatement, forget_rows,
+    DerivedEarlierText, DerivedHistoryMatch, DerivedHistoryPlan, DerivedInnerLock, DerivedNarrowing,
+    DerivedParticipantStatement, DerivedReason, DerivedStatement, DerivedStatementIdentity, DerivedStatementProof,
+    DerivedStatementSupport, DerivedUnproven, DerivedUnprovenAt, ResponsibleStatement, forget_rows,
 };
 
 /// The description of a resource can have thousands of characters.
