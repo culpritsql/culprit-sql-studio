@@ -119,6 +119,7 @@ fn logins_that_were_not_accepted_dont_lengthen_the_rest_of_a_database_that_accep
     for (outcome, rest) in rests.into_iter().chain(slow).chain(full_again) {
         now += scheduler.wait(now);
         scheduler.take(now).unwrap().unwrap();
+        now += ATTEMPT;
         scheduler.finish(now, outcome()).unwrap();
         if rest > 0 {
             assert_eq!(scheduler.silent.rests_until("shared", "0"), now + seconds(rest));
