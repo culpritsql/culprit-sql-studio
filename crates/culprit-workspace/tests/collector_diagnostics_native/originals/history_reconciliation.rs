@@ -26,8 +26,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-const GROUPS: u32 = 64;
-const WINDOWS: u32 = 65;
+/// Five failures of each are 125 rows, and the read of failures never returns more than 128.
+const GROUPS: u32 = 25;
+const WINDOWS: u32 = 164;
 fn frame(window: u32, groups: u32) -> Frame {
     frame_of(None, window, 0..groups)
 }
@@ -67,7 +68,7 @@ fn budget() -> CollectionBudget {
         max_queries: 2,
         max_pages: 8,
         max_snapshot_rows: 512,
-        page_rows: 512,
+        page_rows: 256,
         page_bytes: 512 * 1024,
         total_bytes: 4 * 1024 * 1024,
         ..Default::default()
@@ -247,7 +248,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     assert_eq!(replayed.episode.issue, original.issue);
     assert_eq!(replayed.episode.source_reads, original.source_reads);
     assert!(replayed.episode.recovery.is_none());
-    assert_eq!(fixture.harness.calls.counts(), [66, 66, 66, 66]);
+    assert_eq!(fixture.harness.calls.counts(), [WINDOWS + 1; 4]);
 }
 #[tokio::test]
 async fn history_that_no_archive_can_be_asked_for_rests_its_input_and_names_it() {

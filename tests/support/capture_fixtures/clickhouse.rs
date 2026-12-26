@@ -3,6 +3,7 @@ use culprit_clickhouse_knowledge::evidence::{
     ClickHouseFailure, ClickHouseObservation, ClickHousePopulation, ClickHousePressureEvent, ClickHouseQueryFamily,
     ClickHouseQueryResources, ClickHouseRequestIdentity, ClickHouseViewEvent,
 };
+use culprit_clickhouse_knowledge::reads::MAX_ROWS_PER_SOURCE;
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload, time::SourceContinuity};
@@ -89,6 +90,7 @@ pub fn clickhouse_repeated_failures(families: &[u64]) -> (CollectionDescription,
     for &family in families {
         records.extend((1..=5).map(|nth| failed(family, nth)));
     }
+    assert!(records.len() <= MAX_ROWS_PER_SOURCE as usize, "a server is never asked for so many failures at once");
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     header.records = records.len() as u32;
     header.sources[0].records = header.records;
