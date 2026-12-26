@@ -44,13 +44,17 @@ fn case(statements: &[(&str, Option<History>)]) -> DerivedParticipants {
     case
 }
 
+fn matched(history: History) -> FoundStatement {
+    FoundStatement { history, text: None }
+}
+
 fn histories(case: &DerivedParticipants) -> Vec<Option<History>> {
     case.entries[0].statements.iter().map(|statement| statement.statement().history.clone()).collect()
 }
 
 /// What a case knows of its statement after a read that says `found`, or `None` if that is nothing new.
 fn after(known: Option<History>, found: History) -> Option<History> {
-    let better = with_later_history(&case(&[("s", known)]), |_, _| Some(found.clone()))?;
+    let better = with_later_history(&case(&[("s", known)]), |_, _| Some(matched(found.clone())))?;
     assert!(better.is_valid());
     histories(&better).remove(0)
 }
@@ -100,7 +104,7 @@ fn one_better_statement_is_enough_and_the_others_stay_as_they_were() {
     let before = case(&[("s", Some(family(&["41"]))), ("t", Some(ambiguous())), ("u", None)]);
     let better = with_later_history(&before, |_, statement| {
         let is_first = statement.history == Some(family(&["41"]));
-        is_first.then(|| exact("41", &[], "7"))
+        is_first.then(|| matched(exact("41", &[], "7")))
     });
     assert_eq!(histories(&better.unwrap()), [Some(exact("41", &[], "7")), Some(ambiguous()), None]);
     assert_eq!(with_later_history(&before, |_, _| None), None);
@@ -116,4 +120,35 @@ fn the_engine_is_asked_about_a_statement_together_with_whoever_ran_it() {
         None
     });
     assert_eq!(asked.get(), 1);
+}
+
+/// The beginning of a statement and its hash are enough to find it, and the history has the rest.
+#[test]
+fn a_statement_with_a_missing_or_a_cut_text_gets_the_whole_one_once() {
+    let whole = DefinitionPayload::from_redacted_text(format!("UPDATE orders SET {}", "note = ?, ".repeat(900)));
+    let mut cut = whole.clone();
+    cut.cut_to(1_024);
+    assert!(cut.is_cut_by_source() && cut.is_valid());
+    let missing = |reason| DefinitionPayload::Unavailable { reason };
+    let other = DefinitionPayload::from_redacted_text("DELETE FROM orders".into()).with_cut(true);
+    let short = DefinitionPayload::from_redacted_text("UPDATE orders SET id = ?".into());
+    let after = |known: &DefinitionPayload, history: Option<History>| {
+        let mut before = case(&[("s", history)]);
+        *before.entries[0].texts_mut().next().unwrap() = known.clone();
+        let found = FoundStatement { history: family(&["41"]), text: Some(whole.clone()) };
+        let better = with_later_history(&before, |_, _| Some(found.clone()))?;
+        assert!(better.is_valid());
+        Some(better.entries[0].statements[0].statement().sql.clone())
+    };
+    let unread = missing(PayloadUnavailable::NotCollected);
+    let kept = missing(PayloadUnavailable::KeptInOriginal);
+    for (known, expected) in [(&unread, &whole), (&cut, &whole), (&kept, &whole), (&other, &other), (&short, &short)] {
+        assert_eq!(after(known, None).as_ref(), Some(expected), "{known:?}");
+    }
+    // The next hour finds the same again. What had no room before has none now, so only a missing text is news.
+    let known = Some(family(&["41"]));
+    assert_eq!(after(&unread, known.clone()), Some(whole.clone()));
+    for no_news in [&cut, &kept, &short, &whole] {
+        assert_eq!(after(no_news, known.clone()), None, "{no_news:?}");
+    }
 }

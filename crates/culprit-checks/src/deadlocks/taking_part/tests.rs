@@ -130,3 +130,50 @@ fn a_large_deadlock_keeps_the_victim_and_counts_the_rest() {
     assert_eq!((taken.entries.len(), taken.omitted_entries), (32, 18));
     assert_eq!((edges(&taken).as_slice(), taken.omitted_edges), ([("149", Some("100"))].as_slice(), 1));
 }
+
+fn sql_of(taken: &DerivedParticipants, session: &str) -> DerivedStatement {
+    let [statement] = taken.get(session).unwrap().statements.as_slice() else { panic!("one statement") };
+    statement.statement().clone()
+}
+
+#[test]
+fn both_sessions_and_both_locks_stay_however_long_the_statements_are() {
+    let mut graph = two_updates(AT);
+    // Each of them fits alone, and both together don't. One of 100,000 bytes fits nowhere.
+    for (own, other) in [(65_000, 65_000), (100_000, 100_000), (100_000, 10)] {
+        graph.processes[0].statement = Some(format!("UPDATE shop.items SET state = {}", "a".repeat(own)));
+        graph.processes[1].statement = Some(format!("UPDATE shop.orders SET state = {}", "b".repeat(other)));
+        for process in &mut graph.processes {
+            process.query_hash = Some(format!("5F{}", process.id));
+        }
+        let taken = of(&graph);
+        assert_eq!((taken.entries.len(), taken.edges.len(), taken.omitted_entries), (2, 2, 0));
+        assert!(taken.shortens_texts, "{own} {other}");
+        for (session, table) in [("61", "shop.items"), ("62", "shop.orders")] {
+            let statement = sql_of(&taken, session);
+            assert!(statement.sql.shown_text().unwrap().contains(table));
+            assert_eq!(statement.query_hash, Some(format!("5Fprocess{session}")), "it finds the rest");
+        }
+    }
+    let short = of(&two_updates(AT));
+    assert!(!short.shortens_texts && sql_of(&short, "62").sql.whole_text().is_some());
+}
+
+/// Azure SQL Database often names the statement only by its hash. The batch around it isn't shown as the statement.
+#[test]
+fn a_statement_without_a_text_of_its_own_shows_the_batch_and_keeps_its_hash() {
+    let mut graph = two_updates(AT);
+    let batch = "SET NOCOUNT ON; UPDATE shop.items SET state = 1";
+    graph.processes[0].statement = Some(batch.into());
+    graph.processes[0].batch_handle = Some("020A".into());
+    graph.processes[0].query_hash = Some("5F61".into());
+    graph.processes[1].statement = None;
+    graph.processes[1].query_hash = Some("5F62".into());
+    let taken = of(&graph);
+    let (sent, nameless) = (sql_of(&taken, "61"), sql_of(&taken, "62"));
+    assert!(!sent.sql.is_available() && !nameless.sql.is_available());
+    let shown = sent.code.as_ref().and_then(RequestCode::batch).and_then(DefinitionPayload::whole_text);
+    assert!(shown.unwrap().starts_with("SET NOCOUNT ON; UPDATE shop.items"));
+    assert_eq!((sent.query_hash.as_deref(), nameless.query_hash.as_deref()), (Some("5F61"), Some("5F62")));
+    assert!(sent.is_known() && nameless.is_known() && nameless.code.is_none());
+}

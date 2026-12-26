@@ -1627,6 +1627,7 @@
   "view.synthesis.limit.participants": "This case is larger than what is listed here. Left out: at least {participants} participants, {waits} waits between two of them and {resources} shared resources. The rows it was made from still have them.",
   "view.synthesis.limit.proofs_disagree": "Two proofs name different statements of {who} for the same wait: {one} and {other}. At most one of them can be right, so neither is confirmed.",
   "view.synthesis.limit.readings_disagree": "Two readings of this case disagree about {who}. Both are kept, each with its time.",
+  "view.synthesis.limit.texts": "Some statements were too long for this answer. They end with “…” here, and the linked rows have more of them.",
   "view.synthesis.verify": "Check a fresh observation and the original query's work before deciding whether the problem is fixed.",
   "view.temporary_work.block_bytes": "Native bytes per block",
   "view.temporary_work.blocks.limit": "Resource totals can include planning and execution work. Parallel I/O times are not an exclusive elapsed-time component, and zero timings do not establish complete historical timing coverage.",

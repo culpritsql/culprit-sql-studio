@@ -5,7 +5,7 @@ use crate::{
         made_up_engine::{ENGINE, index, receipt, request, session_owner, waits_on},
         taking_part,
     },
-    case::{Role, Status, who, with_later_history},
+    case::{FoundStatement, Role, Status, who, with_later_history},
     work_share::WorkShareDiagnosis,
 };
 use culprit_check_kit::test_support::{ScanFixture, findings};
@@ -48,6 +48,10 @@ fn capture(at: &str) -> DiagnosticCaptureRef {
     }
 }
 
+fn matched(history: History) -> FoundStatement {
+    FoundStatement { history, text: None }
+}
+
 /// A poll in this minute saw session 60 wait for `blocker`. `ran` is what the history says about the statement of 60.
 fn seen(minute: u32, blocker: &str, waited_ms: Option<u64>, ran: Option<History>) -> SeenWait {
     let at = format!("2026-11-13T10:{minute:02}:00Z");
@@ -59,7 +63,7 @@ fn seen(minute: u32, blocker: &str, waited_ms: Option<u64>, ran: Option<History>
     let receipts: Vec<_> = rows.iter().map(receipt).collect();
     let receipts = rows.iter().zip(&receipts).map(|(row, receipt)| (row.key.clone(), receipt)).collect();
     let taken = taking_part(&SeenAt::new(&index, &receipts, &at, true), &rows[1].key, None, &ENGINE).unwrap();
-    let known = with_later_history(&taken, |entry, _| ran.clone().filter(|_| entry.is(Role::Affected)));
+    let known = with_later_history(&taken, |entry, _| ran.clone().filter(|_| entry.is(Role::Affected)).map(matched));
     SeenWait {
         at: UtcInstant::parse(&at).unwrap(),
         capture: capture(&at),
@@ -152,7 +156,8 @@ fn a_wait_of_another_statement_says_nothing_about_this_one() {
     // Session 71 ran query 51 while the other one waited for it.
     let mut other_side = seen(5, "71", Some(40), None);
     other_side.taken =
-        with_later_history(&other_side.taken, |entry, _| (!entry.is(Role::Affected)).then(|| exactly("51"))).unwrap();
+        with_later_history(&other_side.taken, |entry, _| (!entry.is(Role::Affected)).then(|| matched(exactly("51"))))
+            .unwrap();
     assert!(who_held_it_up(&case_of(&held_up(), UPDATE, &[other_side])).is_empty());
 }
 

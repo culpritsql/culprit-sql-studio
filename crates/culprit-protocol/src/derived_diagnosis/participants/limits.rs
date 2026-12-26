@@ -11,7 +11,7 @@ pub const MAX_NARROWED_STATEMENTS: usize = 16;
 /// Half of what one saved incident may have.
 pub const MAX_PARTICIPANT_BYTES: usize = 128 * 1024;
 
-/// Whether one text is short enough for a case. A longer one is only in the row that is linked beside it.
+/// Whether one text is short enough for a case. A longer one is whole only in the row that is linked beside it.
 pub fn has_room_for_text(sql: &DefinitionPayload) -> bool {
     match sql {
         DefinitionPayload::Available { text, .. } => text.len() <= MAX_DERIVED_SQL_BYTES,

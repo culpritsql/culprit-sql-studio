@@ -61,8 +61,8 @@ pub enum DefinitionPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         recompile_on_execution: Option<bool>,
-        /// The source keeps only the beginning of a long text, and this one fills its room. So it can look like another
-        /// query, and only an ID from the source says which one it is.
+        /// Only the beginning of a long text, which filled the room of its source or of the case that it was saved with. So
+        /// it can look like another query, and only an ID from the source says which one it is.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         cut_by_source: bool,
@@ -155,6 +155,17 @@ impl DefinitionPayload {
             *cut_by_source = cut;
         }
         self
+    }
+
+    /// Keeps the beginning of a longer text, and says so.
+    pub fn cut_to(&mut self, most: usize) {
+        if let Self::Available { text, sha256, cut_by_source, .. } = self
+            && text.len() > most
+        {
+            text.truncate(text.floor_char_boundary(most));
+            *sha256 = Digest::sha256(text.as_bytes());
+            *cut_by_source = true;
+        }
     }
 
     pub fn is_cut_by_source(&self) -> bool {

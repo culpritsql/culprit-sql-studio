@@ -124,6 +124,46 @@ fn attr(node: Node, name: &str) -> Option<String> {
     node.attribute(name).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
+/// What a graph says about the statement with which a process waited.
+struct Ran {
+    text: Option<String>,
+    query_hash: Option<String>,
+    batch_handle: Option<String>,
+    procedure: Option<String>,
+}
+
+impl Ran {
+    /// The first frame is the statement that waited, and the next ones called it. Azure SQL Database often gives a frame only
+    /// its hash and its handle. Then what the session sent is the only text, and it can hold more than that statement.
+    fn of(process: Node) -> Self {
+        let stack = child(process, "executionStack");
+        let mut frames =
+            stack.into_iter().flat_map(|stack| stack.children().filter(|frame| frame.has_tag_name("frame")));
+        let waited = frames.clone().next();
+        let shown = frames.find_map(|frame| text_of(frame).map(|text| (frame, text)));
+        let procedure = shown
+            .as_ref()
+            .and_then(|(frame, _)| attr(*frame, "procname"))
+            .filter(|name| !matches!(name.to_ascii_lowercase().as_str(), "adhoc" | "unknown"))
+            .and_then(|name| object_of(&name));
+        let is_its_own = shown.as_ref().is_some_and(|(frame, _)| Some(*frame) == waited);
+        Self {
+            text: shown.map(|(_, text)| text).or_else(|| child(process, "inputbuf").and_then(text_of)),
+            query_hash: waited.and_then(|frame| hex(frame, "queryhash")),
+            batch_handle: waited.filter(|_| !is_its_own).and_then(|frame| hex(frame, "sqlhandle")),
+            procedure,
+        }
+    }
+}
+
+/// As the server's views and Query Store write it. Zeros stand for one that isn't known.
+fn hex(node: Node, name: &str) -> Option<String> {
+    let value = attr(node, name)?;
+    let digits = value.strip_prefix("0x").unwrap_or(&value);
+    let is_known = digits.bytes().all(|byte| byte.is_ascii_hexdigit()) && digits.bytes().any(|byte| byte != b'0');
+    is_known.then(|| digits.to_ascii_uppercase())
+}
+
 /// Decode one supplied graph. Native adapters validate their event clock and position before calling this parser.
 pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Option<Deadlock> {
     let mut victims: Vec<String> = child(node, "victim-list")
@@ -137,19 +177,14 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
         .filter(|c| c.has_tag_name("process"))
         .map(|p| {
             let id = attr(p, "id").unwrap_or_default();
-            let frame = child(p, "executionStack").and_then(|s| {
-                s.children().filter(|f| f.has_tag_name("frame")).find_map(|f| text_of(f).map(|t| (f, t)))
-            });
-            let procedure = frame
-                .as_ref()
-                .and_then(|(f, _)| attr(*f, "procname"))
-                .filter(|n| !matches!(n.to_ascii_lowercase().as_str(), "adhoc" | "unknown"))
-                .and_then(|n| object_of(&n));
+            let ran = Ran::of(p);
             DeadlockProcess {
                 victim: victims.contains(&id),
                 session: attr(p, "spid"),
-                statement: frame.map(|(_, t)| t).or_else(|| child(p, "inputbuf").and_then(text_of)),
-                procedure,
+                statement: ran.text,
+                query_hash: ran.query_hash,
+                batch_handle: ran.batch_handle,
+                procedure: ran.procedure,
                 login: attr(p, "loginname").map(ClientName::from),
                 host: attr(p, "hostname").map(ClientName::from),
                 application: attr(p, "clientapp").map(ClientName::from),

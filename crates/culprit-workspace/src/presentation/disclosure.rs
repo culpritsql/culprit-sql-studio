@@ -1042,6 +1042,8 @@ mod tests {
             session: Some(name("session")),
             victim: true,
             statement: Some(sql("statement")),
+            query_hash: Some(name("query_hash")),
+            batch_handle: Some(name("batch_handle")),
             procedure: Some(value("procedure")),
             login: client("login"),
             host: client("host"),

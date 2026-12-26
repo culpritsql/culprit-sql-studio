@@ -104,14 +104,31 @@ fn a_deadlock_comes_back_from_its_row_unless_the_row_has_only_a_part_of_it() {
         resources,
         pattern: DeadlockPattern::Cycle,
     };
-    let read = |event: &DeadlockEvent| {
+    let row = |event: &DeadlockEvent| {
         let mut row = ProjectedRow::default();
         Deadlock::from_event(event).unwrap().append_to(&mut row).unwrap();
-        Deadlock::decode(serde_json::to_value(row).unwrap().as_object().unwrap()).unwrap()
+        serde_json::to_value(row).unwrap()
     };
-    let short = event("UPDATE dbo.Orders SET total = ?".into(), vec![resource.clone()]);
-    let Decoded::Record(found) = read(&short) else { panic!("the row has all of it") };
-    assert_eq!(*found, short);
+    let read = |event: &DeadlockEvent| Deadlock::decode(row(event).as_object().unwrap()).unwrap();
+    for statement in ["UPDATE dbo.Orders SET total = ?".to_owned(), "UPDATE dbo.Orders SET ü = ?, ".repeat(3_000)] {
+        let known = event(statement, vec![resource.clone()]);
+        let Decoded::Record(found) = read(&known) else { panic!("the row has all of it") };
+        assert_eq!(*found, known);
+        let mut other = row(&known);
+        other["Details"]["processes"][0]["statement"]["preview"] = json!("DELETE FROM dbo.Orders");
+        assert!(Deadlock::decode(other.as_object().unwrap()).is_err(), "this isn't the text that was recorded");
+    }
+    // A graph without room still names both sessions, both locks and the beginning of each statement.
+    let large = row(&event("x".repeat(200_000), vec![resource.clone()]));
+    let shown = &large["Details"]["processes"][0]["statement"];
+    assert_eq!(
+        (&large["DetailState"], &shown["bytes"], &shown["preview_truncated"]),
+        (&json!("inline"), &json!(200_000), &json!(true))
+    );
+    assert_eq!(
+        (shown["preview"].as_str().unwrap().len(), &large["Details"]["resources"][0]["object"]),
+        (1_024, &json!("dbo.Orders"))
+    );
 
     let named = |name: String| DeadlockResource { object: Some(name), ..resource.clone() };
     for part in

@@ -369,7 +369,9 @@ async fn only_explicit_recovery_restores_a_selected_native_body_and_still_authen
 /// whole window that has such an answer ends in an error.
 #[tokio::test]
 async fn a_deadlock_is_read_by_its_reference_like_every_other_row() {
-    for (statement, is_whole) in [("UPDATE dbo.Orders SET total = ?".to_owned(), true), ("x".repeat(20_000), false)] {
+    for (statement, is_whole) in
+        [("UPDATE dbo.Orders SET total = ?".to_owned(), true), ("x".repeat(20_000), true), ("x".repeat(200_000), false)]
+    {
         let (source, row) = deadlock(statement);
         let fixture = Fixture::new(source, vec![row.clone()]).await;
         let asked = [fixture.reference(TelemetryStream::DeadlockEvents, 1)];

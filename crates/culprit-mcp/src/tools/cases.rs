@@ -66,6 +66,7 @@ impl<'a> Case<'a> {
                 edges: case.omitted_edges,
                 shared_waits: case.omitted_shared_waits,
                 more_looks: case.omits_looks,
+                ends_of_texts: case.shortens_texts,
             },
         }
     }
@@ -112,6 +113,8 @@ struct NotSaved {
     shared_waits: u32,
     /// The first and the last look at whatever was seen of somebody are here.
     more_looks: bool,
+    /// Some texts were too long, and here is their beginning. The linked rows have more of them.
+    ends_of_texts: bool,
 }
 /// The start of a list, and how much of it is left out.
 #[derive(Serialize)]

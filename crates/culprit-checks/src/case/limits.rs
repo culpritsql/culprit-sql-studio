@@ -8,7 +8,8 @@ use culprit_model::{
     serialization::json_size,
 };
 use culprit_protocol::derived_diagnosis::participants::{
-    DerivedStatement, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES, has_room_for_text,
+    DerivedParticipants, DerivedStatement, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+    has_room_for_text,
 };
 use std::cmp::Reverse;
 
@@ -36,8 +37,7 @@ impl Case {
         self.keep_shared_waits();
         self.forget_rows(&rows);
         self.list_rows_once();
-        let texts = self.participants.entries.iter_mut().flat_map(DerivedParticipant::texts_mut);
-        texts.filter(|sql| !has_room_for_text(sql)).for_each(leave_in_original);
+        shorten_long_texts(&mut self.participants);
         while !self.fits() && self.shorten(&order) {}
         while !self.fits() && order.len() > 1 {
             let fewer = order.len() - 1;
@@ -60,7 +60,11 @@ impl Case {
             )
         });
         let looks = case.omits_looks.then(|| message!("view.synthesis.limit.looks"));
-        missing.into_iter().chain(looks).collect()
+        // A later reading can have brought a whole text for a short one.
+        let mut texts = case.entries.iter_mut().flat_map(DerivedParticipant::texts_mut);
+        case.shortens_texts &= texts.any(|sql| sql.is_cut_by_source());
+        let texts = case.shortens_texts.then(|| message!("view.synthesis.limit.texts"));
+        missing.into_iter().chain(looks).chain(texts).collect()
     }
 
     /// The lowest stays longest: the ends of the chains and who waited longest, then who blocks an affected session
@@ -136,8 +140,8 @@ impl Case {
         case.omitted_shared_waits = add(case.omitted_shared_waits, before - case.shared_waits.len());
     }
 
-    /// Leaves the text of the least important participant that has one in the row it comes from, its longest first. A
-    /// statement that is responsible, or one of the few that can be, is the last to go.
+    /// Cuts the text of the least important participant that has one, its longest first. When everybody has only the
+    /// beginning, those go as well. A statement that is responsible, or one of the few that can be, is the last to go.
     fn shorten(&mut self, order: &[String]) -> bool {
         let mut texts = Vec::new();
         for entry in &mut self.participants.entries {
@@ -151,13 +155,46 @@ impl Case {
                 statements.chain(narrowed.flat_map(DerivedStatement::texts_mut).map(|sql| (true, sql)))
             {
                 if let DefinitionPayload::Available { text, .. } = sql {
-                    texts.push(((!matters, place, text.len()), sql));
+                    texts.push(((!matters, text.len() > BEGINNING_BYTES, place, text.len()), sql));
                 }
             }
         }
-        let Some((_, sql)) = texts.into_iter().max_by_key(|(rank, _)| *rank) else { return false };
-        leave_in_original(sql);
+        let Some(((_, is_long, ..), sql)) = texts.into_iter().max_by_key(|(rank, _)| *rank) else { return false };
+        if is_long {
+            sql.cut_to(BEGINNING_BYTES);
+            self.participants.shortens_texts = true;
+        } else {
+            leave_in_original(sql);
+        }
         true
+    }
+}
+
+/// So much is left of a text that has no room. A person recognizes the statement by it, and its hash finds the rest.
+const BEGINNING_BYTES: usize = 1024;
+
+fn shorten_long_texts(case: &mut DerivedParticipants) {
+    for sql in case.entries.iter_mut().flat_map(DerivedParticipant::texts_mut) {
+        if !has_room_for_text(sql) {
+            sql.cut_to(BEGINNING_BYTES);
+            case.shortens_texts = true;
+        }
+    }
+}
+
+/// Makes room for everybody who took part: nobody is left out for the length of a text. The longest is cut first.
+pub(crate) fn shorten_texts(case: &mut DerivedParticipants) {
+    shorten_long_texts(case);
+    while json_size(case, MAX_PARTICIPANT_BYTES).is_err() {
+        let texts = case.entries.iter_mut().flat_map(DerivedParticipant::texts_mut);
+        let known = texts.filter_map(|sql| match &*sql {
+            DefinitionPayload::Available { text, .. } => Some((text.len(), sql)),
+            DefinitionPayload::Unavailable { .. } => None,
+        });
+        let longest = known.max_by_key(|(bytes, _)| *bytes).filter(|(bytes, _)| *bytes > BEGINNING_BYTES);
+        let Some((_, sql)) = longest else { return };
+        sql.cut_to(BEGINNING_BYTES);
+        case.shortens_texts = true;
     }
 }
 

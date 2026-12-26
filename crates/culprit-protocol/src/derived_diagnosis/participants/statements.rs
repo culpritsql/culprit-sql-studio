@@ -126,6 +126,12 @@ impl DerivedParticipantStatement {
         self.statement_mut().text_from = Some(read);
     }
 
+    /// The history has the whole text of a statement whose own was cut or missing. Its match has the row of it.
+    pub fn text_was_found(&mut self, text: DefinitionPayload) {
+        let statement = self.statement_mut();
+        (statement.sql, statement.text_from) = (text, None);
+    }
+
     pub fn found_in_history(&mut self, found: DerivedHistoryMatch) {
         self.statement_mut().history = Some(found);
     }

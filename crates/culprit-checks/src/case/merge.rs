@@ -64,6 +64,7 @@ impl Case {
         case.omitted_edges = case.omitted_edges.max(later.omitted_edges);
         case.omitted_shared_waits = case.omitted_shared_waits.max(later.omitted_shared_waits);
         case.omits_looks |= later.omits_looks;
+        case.shortens_texts |= later.shortens_texts;
         Ok(())
     }
 
@@ -415,9 +416,11 @@ fn is_same_statement(known: &Statement, later: &Statement) -> bool {
         _ => strength(known) + strength(later) > 0,
     };
     let codes = one.code.as_ref().zip(other.code.as_ref());
-    let is_named = one.identity.is_some() || codes.is_some();
+    let hashes = one.query_hash.as_ref().zip(other.query_hash.as_ref());
+    let is_named = one.identity.is_some() || codes.is_some() || hashes.is_some();
     fits && is_named
         && one.identity == other.identity
+        && hashes.is_none_or(|(one, other)| one == other)
         && codes.is_none_or(|(one, other)| is_same_code(one, other))
         && !differ(&one.sql, &other.sql)
         && !one.history.as_ref().zip(other.history.as_ref()).is_some_and(|(one, other)| found_another(one, other))
@@ -440,7 +443,7 @@ fn stronger_basis(one: DerivedLockBasis, other: DerivedLockBasis) -> DerivedLock
 }
 
 /// Two texts that were both read and aren't the same in what both show. A cut one can be the beginning of another.
-fn differ(one: &DefinitionPayload, other: &DefinitionPayload) -> bool {
+pub(super) fn differ(one: &DefinitionPayload, other: &DefinitionPayload) -> bool {
     let begins = |cut: &DefinitionPayload, longer: &DefinitionPayload| {
         cut.is_cut_by_source() && read_text(cut).zip(read_text(longer)).is_some_and(|(cut, text)| text.starts_with(cut))
     };
@@ -541,9 +544,12 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
 /// that was read for this case is worth more than the same one from an earlier read. It is in the row of the look that read
 /// it.
 fn worth_of_text(statement: &DerivedStatement) -> (Option<usize>, bool) {
-    let sql = &statement.sql;
-    let shown = if sql.is_cut_by_source() { read_text(sql).map(str::len) } else { Some(usize::MAX) };
-    (shown, statement.text_from.is_none())
+    (shown_bytes(&statement.sql), statement.text_from.is_none())
+}
+
+/// How much of the statement a text shows. A whole one shows more than any other, and a missing one the least.
+pub(super) fn shown_bytes(sql: &DefinitionPayload) -> Option<usize> {
+    read_text(sql).map(|text| if sql.is_cut_by_source() { text.len() } else { usize::MAX })
 }
 
 /// The reading that says more about the code. If it doesn't know why no statement was named, the other one may.

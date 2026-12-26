@@ -1,7 +1,7 @@
 //! What is too big to be saved with a finding costs neither the finding nor anything beside it.
 use super::*;
 use culprit_core::{DerivedFinding, telemetry::TelemetryRecord};
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::derived_diagnosis::{MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES};
 
 /// Analyze the recorded query with so many equal parts of its hour, and with another text.
@@ -77,7 +77,7 @@ async fn a_finding_that_rests_on_300_rows_costs_no_other_finding_of_its_hour() {
 }
 
 #[tokio::test]
-async fn a_finding_about_a_very_long_statement_says_where_its_text_is_and_costs_no_other_finding() {
+async fn a_finding_about_a_very_long_statement_shows_its_beginning_and_costs_no_other_finding() {
     let statement = |bytes: usize, column: &str| {
         let [start, end] = ["SELECT ", " FROM orders"];
         let room = bytes - start.len() - end.len();
@@ -101,13 +101,11 @@ async fn a_finding_about_a_very_long_statement_says_where_its_text_is_and_costs_
         assert_eq!(finding.inputs.len(), 3);
         let [participant] = finding.case.participants.entries.as_slice() else { panic!("one statement") };
         assert!(participant.receipts().any(|row| row.stream == TelemetryStream::QueryDefinitions));
-        assert_eq!(
-            participant.statements[0].statement().sql,
-            if bytes > MAX_DERIVED_SQL_BYTES {
-                DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal }
-            } else {
-                DefinitionPayload::from_redacted_text(text)
-            }
-        );
+        let mut shown = DefinitionPayload::from_redacted_text(text);
+        if bytes > MAX_DERIVED_SQL_BYTES {
+            shown.cut_to(1_024);
+        }
+        assert_eq!(participant.statements[0].statement().sql, shown);
+        assert_eq!(finding.case.participants.shortens_texts, bytes > MAX_DERIVED_SQL_BYTES);
     }
 }

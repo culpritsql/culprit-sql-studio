@@ -444,7 +444,7 @@ fn a_hundred_waiters_leave_room_for_the_head_and_are_counted() {
 }
 
 #[test]
-fn long_statements_take_the_place_of_other_waiters_and_never_that_of_the_head() {
+fn long_statements_are_cut_before_anybody_is_left_out() {
     let long = |id: u32| {
         let mut row = behind(&id.to_string(), session("51"), 900);
         row.statement = DefinitionPayload::from_redacted_text("SELECT 1 ".repeat(900));
@@ -453,8 +453,11 @@ fn long_statements_take_the_place_of_other_waiters_and_never_that_of_the_head() 
     let rows: Vec<_> = (60..90).map(long).chain([request("51")]).collect();
     let taken = read(&rows, true, &rows[0].key, None);
     assert_eq!(roles(&taken, Role::HeadBlocker), ["51"]);
-    assert!(taken.omitted_entries > 0);
-    assert_eq!(taken.entries.len() + taken.omitted_entries as usize, 31);
+    assert_eq!((taken.entries.len(), taken.omitted_entries, taken.shortens_texts), (31, 0, true));
+    let texts = taken.entries.iter().flat_map(|one| &one.statements).map(|one| &one.statement().sql);
+    let (cut, whole): (Vec<_>, Vec<_>) = texts.partition(|sql| sql.is_cut_by_source());
+    assert!(!cut.is_empty() && !whole.is_empty(), "only as many as have to be");
+    assert!(cut.iter().all(|sql| sql.shown_text().unwrap().starts_with("SELECT 1 SELECT 1")));
 }
 
 #[test]

@@ -5,7 +5,12 @@ mod body;
 
 use self::body::Body;
 use super::schema::{ProjectedRow, activity::Activity, capture::DefinitionInventory, cell};
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::DefinitionPayload};
+use culprit_model::{
+    Result,
+    error_detail::DeliveryProblem,
+    locate_error,
+    plan::{DefinitionPayload, REDACTION_VERSION, digest},
+};
 use culprit_protocol::{
     CollectionBudget, DecodedProjection as Decoded, DefinitionReference, EvidenceGapReason, QueryHistoryDescription,
     TelemetryStream,
@@ -133,18 +138,46 @@ fn preview_text(text: &str) -> &str {
     &text[..end]
 }
 
-pub(super) fn preview(text: &str) -> Map<String, Value> {
+fn preview(text: &str) -> Map<String, Value> {
+    shown(text, preview_text(text))
+}
+
+fn shown(text: &str, beginning: &str) -> Map<String, Value> {
     Map::from_iter([
         ("bytes".to_owned(), json!(text.len())),
-        ("preview".to_owned(), json!(preview_text(text))),
-        ("preview_truncated".to_owned(), json!(text.len() > MAX_PREVIEW_BYTES)),
+        ("preview".to_owned(), json!(beginning)),
+        ("preview_truncated".to_owned(), json!(beginning.len() < text.len())),
     ])
 }
 
-/// The text of such a preview. `None` if the row has only its beginning.
-pub(super) fn whole_text(reference: &Value) -> Result<Option<String>> {
-    let mut payload = reference.as_object().cloned().ok_or_else(|| locate_error!(invalid()))?;
-    restore_text(&mut payload, PayloadRetention::Preview)
+/// How much a row shows of each of its texts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    Whole,
+    Beginning,
+}
+
+/// A text inside the details of a row, with the digest of all of it.
+pub(super) fn text_in_details(text: &str, much: Shown) -> Value {
+    let mut reference = match much {
+        Shown::Whole => shown(text, text),
+        Shown::Beginning => preview(text),
+    };
+    reference.insert("sha256".to_owned(), json!(digest(text.as_bytes())));
+    reference.insert("redaction_version".to_owned(), json!(REDACTION_VERSION));
+    Value::Object(reference)
+}
+
+/// The same text as it was. `None` if the row has only its beginning.
+pub(super) fn whole_text(reference: &Value) -> Result<Option<&str>> {
+    let part = |name| reference.get(name).ok_or_else(|| locate_error!(invalid()));
+    let text = part("preview")?.as_str().ok_or_else(|| locate_error!(invalid()))?;
+    let is_cut = part("preview_truncated")?.as_bool().ok_or_else(|| locate_error!(invalid()))?;
+    let bytes = part("bytes")?.as_u64().ok_or_else(|| locate_error!(invalid()))?;
+    if is_cut != ((text.len() as u64) < bytes) || !is_cut && *part("sha256")? != digest(text.as_bytes()) {
+        return Err(locate_error!(invalid()));
+    }
+    Ok((!is_cut).then_some(text))
 }
 
 /// Distinct pointers into one logical row. The native receipt is

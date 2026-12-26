@@ -75,6 +75,9 @@ pub struct DerivedParticipants {
     /// Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
     /// stay.
     pub omits_looks: bool,
+    /// Some texts were too long for the case and have only their beginning here. The rows that are linked beside them have
+    /// more.
+    pub shortens_texts: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

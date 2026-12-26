@@ -113,7 +113,7 @@ impl Operational<ReadCell<'_>> {
 }
 
 impl Deadlock {
-    /// The event as the server recorded it. A long statement or a large graph is whole only in the recovery store.
+    /// The event as the server recorded it. Only a graph that had no room in its row is whole only in the recovery store.
     pub fn decode(values: &serde_json::Map<String, Value>) -> Result<Decoded<DeadlockEvent>> {
         let row = Self::read(values);
         if row.detail_state.text()? != "inline" {
@@ -124,10 +124,10 @@ impl Deadlock {
         for process in processes.ok_or_else(|| locate_error!(invalid()))? {
             let statement = process.get_mut("statement").ok_or_else(|| locate_error!(invalid()))?;
             if !statement.is_null() {
-                let Some(text) = whole_text(statement)? else {
-                    return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery));
+                *statement = match whole_text(statement)? {
+                    Some(text) => json!(text),
+                    None => return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)),
                 };
-                *statement = json!(text);
             }
         }
         let event = json!({

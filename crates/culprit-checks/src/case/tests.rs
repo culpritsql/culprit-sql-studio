@@ -7,6 +7,7 @@ use culprit_model::{
         DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
     },
     i18n::{Message, ReportText},
+    message,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -880,6 +881,34 @@ fn a_cut_text_belongs_to_the_statement_with_its_id_and_gives_way_to_the_one_that
     assert_eq!(texts_of(&[("s", &cut), ("another", &cut)]), two, "the same beginning isn't the same statement");
 }
 
+/// A deadlock has no other name for its statements. Read again after the query history was, each is still one.
+#[test]
+fn a_statement_with_only_its_hash_is_listed_once_and_another_hash_is_another_statement() {
+    let ran = |hash: Option<&str>, text: DefinitionPayload, history| {
+        let query_hash = hash.map(Into::into);
+        with(
+            head("61"),
+            Statement::Current { statement: DerivedStatement { query_hash, history, ..DerivedStatement::new(text) } },
+        )
+    };
+    let count = |known: DerivedParticipant, later: DerivedParticipant| {
+        let mut case = case([known]);
+        merged(&mut case, self::case([later]));
+        case.participants.entries[0].statements.len()
+    };
+    let whole = sql(&"DELETE FROM a ".repeat(200));
+    let cut = beginning(whole.whole_text().unwrap());
+    let found = Some(DerivedHistoryMatch::Family {
+        queries: vec![query("41")],
+        omitted_queries: 0,
+        evidence: vec![receipt("9")],
+    });
+    let alone = count(ran(Some("5F"), cut.clone(), None), ran(Some("5F"), cut.clone(), None));
+    assert_eq!(count(ran(Some("5F"), whole.clone(), found.clone()), ran(Some("5F"), cut.clone(), None)), alone);
+    assert_eq!(count(ran(Some("5F"), whole.clone(), found.clone()), ran(Some("60"), whole.clone(), None)), alone + 1);
+    assert_eq!(count(ran(None, whole.clone(), found), ran(None, whole, None)), alone + 1, "nothing names it");
+}
+
 #[test]
 fn two_texts_that_differ_in_what_both_show_stay_although_one_or_both_are_cut() {
     let beginning = sql("UPDATE a SET").with_cut(true);
@@ -1095,8 +1124,13 @@ fn shared_waits_are_cut_to_16_and_the_largest_stay() {
     assert!(case.participants.shared_waits.iter().all(|wait| wait.resource != page("1")));
 }
 
+/// The first 1,024 bytes, which say that they aren't all.
+fn beginning(text: &str) -> DefinitionPayload {
+    sql(&text[..1_024]).with_cut(true)
+}
+
 #[test]
-fn long_statements_go_back_to_their_rows_before_anyone_is_left_out() {
+fn long_statements_are_cut_before_anyone_is_left_out() {
     let long = |session: &str, role, waited| {
         from_row(&Point { statement: sql(&"x".repeat(60_000)), ..row(session) }, role, FIRST, Some(waited))
     };
@@ -1108,16 +1142,16 @@ fn long_statements_go_back_to_their_rows_before_anyone_is_left_out() {
     proven.statements = vec![Statement::Responsible { statement }];
     let mut case = case([long("80", Role::Context, false), long("75", Role::Affected, true), proven]);
     assert!(!case.participants.is_valid());
-    assert!(case.limit().is_empty());
+    assert_eq!(case.limit(), [message!("view.synthesis.limit.texts")]);
     assert!(case.participants.is_valid());
     let sql = |id: &str| case.participants.get(id).unwrap().statements[0].statement().sql.clone();
-    assert_eq!(sql("80"), DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal });
-    assert!(sql("61").is_available() && sql("75").is_available());
+    assert_eq!(sql("80"), beginning(&"x".repeat(60_000)));
+    assert!(sql("61").whole_text().is_some() && sql("75").whole_text().is_some());
     assert_eq!(case.participants.entries.len(), 3);
 }
 
 #[test]
-fn a_text_that_is_too_long_stays_in_its_row_and_costs_nobody_the_case() {
+fn a_text_that_is_too_long_shows_its_beginning_and_costs_nobody_the_case() {
     let texts = |case: &Case| {
         let mut entries = case.participants.entries.clone();
         entries.iter_mut().flat_map(DerivedParticipant::texts_mut).map(|text| text.clone()).collect::<Vec<_>>()
@@ -1137,9 +1171,9 @@ fn a_text_that_is_too_long_stays_in_its_row_and_costs_nobody_the_case() {
             in_code(CodeContent::Batch { text: text.clone() }),
         ] {
             assert!(texts(&case).contains(&text));
-            assert!(case.limit().is_empty(), "the text itself says where it is");
-            let gone = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
-            assert_eq!((texts(&case).contains(&text), texts(&case).contains(&gone)), (stays, !stays));
+            assert_eq!(case.limit().is_empty(), stays, "the answer says that a text is cut");
+            let cut = beginning(&"x".repeat(length));
+            assert_eq!((texts(&case).contains(&text), texts(&case).contains(&cut)), (stays, !stays));
             assert!(case.participants.is_valid());
         }
     }
@@ -1160,11 +1194,32 @@ fn what_a_blocker_runs_now_goes_before_the_few_statements_that_can_have_the_lock
     }
     let mut case = case([entry]);
     assert!(!case.participants.is_valid());
-    assert!(case.limit().is_empty());
+    assert_eq!(case.limit(), [message!("view.synthesis.limit.texts")]);
     assert!(case.participants.is_valid());
     let entry = &case.participants.entries[0];
-    assert!(!entry.statements[0].statement().sql.is_available());
-    assert!(entry.narrowed[0].statements.iter().all(|statement| statement.sql.is_available()));
+    assert_eq!(entry.statements[0].statement().sql, beginning(&"x".repeat(60_000)));
+    assert!(entry.narrowed[0].statements.iter().all(|statement| statement.sql.whole_text().is_some()));
+}
+
+/// The beginnings go too if there are so many that they would cost somebody the place. Who is responsible keeps it.
+#[test]
+fn even_the_beginning_of_a_text_goes_before_somebody_who_took_part() {
+    let ran = |number: u32| {
+        let text = sql(&format!("{number}{}", "x".repeat(2_000)));
+        let identity = Some(native(&number.to_string()));
+        Statement::Current { statement: DerivedStatement { identity, ..DerivedStatement::new(text) } }
+    };
+    let mut case = case((100..130).map(|session| {
+        let mut entry = head(&session.to_string());
+        entry.statements = (1..=4).map(ran).collect();
+        entry
+    }));
+    assert_eq!(case.limit(), [message!("view.synthesis.limit.texts")]);
+    assert!(case.participants.is_valid());
+    assert_eq!(case.participants.entries.len(), 30);
+    let gone = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
+    let texts: Vec<_> = case.participants.entries.iter_mut().flat_map(DerivedParticipant::texts_mut).collect();
+    assert!(texts.iter().any(|sql| **sql == gone) && texts.iter().any(|sql| sql.is_cut_by_source()));
 }
 
 #[test]

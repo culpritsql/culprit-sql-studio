@@ -2,7 +2,7 @@
 //! recorded query can be the statement.
 use super::*;
 use culprit_check_kit::recorded_statement::{FoundQueries, RecordedName, RecordedStatements, SeenRunning};
-use culprit_model::UtcInstant;
+use culprit_model::{UtcInstant, sql::without_parameter_list};
 use culprit_protocol::{
     derived_diagnosis::participants::DerivedStatementIdentity,
     query_definitions::{QueryDefinition, RecordedDefinitions},
@@ -19,7 +19,7 @@ pub fn find_in_history(
     participant: &DerivedParticipant,
     statement: &DerivedStatement,
     recorded: &RecordedDefinitions<'_>,
-) -> Option<History> {
+) -> Option<FoundStatement> {
     let seen_at = statement.observed_at.as_deref()?;
     let sighting = participant.sightings.iter().find(|sighting| sighting.observed_at == seen_at)?;
     if sighting.database.as_deref() != Some(recorded.database) {
@@ -44,18 +44,36 @@ pub fn find_in_history(
         let evidence = kept.iter().map(|&place| recorded.queries[place].1.clone()).collect();
         (queries, evidence, (places.len() - kept.len()) as u32)
     };
-    Some(match engine.find(&seen, &names.collect::<Vec<_>>(), recorded.complete) {
-        FoundQueries::Exact(place) => exact(engine, &seen, &recorded.queries[place], recorded),
+    let text = |places: &[usize]| same_text(places.iter().map(|&place| &recorded.queries[place].0.sql));
+    let (history, text) = match engine.find(&seen, &names.collect::<Vec<_>>(), recorded.complete) {
+        FoundQueries::Exact(place) => {
+            (exact(engine, &seen, &recorded.queries[place], recorded), text(std::slice::from_ref(&place)))
+        }
         FoundQueries::Several(places) => {
+            let text = text(&places);
             let (queries, evidence, omitted_queries) = several(places);
-            History::Ambiguous { queries, omitted_queries, evidence }
+            (History::Ambiguous { queries, omitted_queries, evidence }, text)
         }
         FoundQueries::Family(places) => {
+            let text = text(&places);
             let (queries, evidence, omitted_queries) = several(places);
-            History::Family { queries, omitted_queries, evidence }
+            (History::Family { queries, omitted_queries, evidence }, text)
         }
-        FoundQueries::NoMatch => History::NoMatch { captures: vec![recorded.capture.clone()] },
+        FoundQueries::NoMatch => (History::NoMatch { captures: vec![recorded.capture.clone()] }, None),
         FoundQueries::Unknown => return None,
+    };
+    Some(FoundStatement { history, text })
+}
+
+/// The text that all of them have. Masking has taken out the constants in which they can differ, and a server that lists the
+/// parameters of a statement before it can do so in several ways.
+fn same_text<'r>(mut texts: impl Iterator<Item = &'r DefinitionPayload>) -> Option<DefinitionPayload> {
+    let statement = |sql: &'r DefinitionPayload| sql.whole_text().map(without_parameter_list);
+    let (first, whole) = texts.next().and_then(|first| Some((statement(first)?, first)))?;
+    let is_same = texts.all(|other| statement(other) == Some(first));
+    is_same.then(|| match whole.whole_text() == Some(first) {
+        true => whole.clone(),
+        false => DefinitionPayload::from_redacted_text(first.to_owned()),
     })
 }
 

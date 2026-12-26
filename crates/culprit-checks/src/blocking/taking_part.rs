@@ -4,7 +4,7 @@
 use super::earlier_texts;
 use super::last_request::transaction_start;
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
-use crate::case::may_be_responsible;
+use crate::case::{may_be_responsible, shorten_texts};
 use culprit_model::{
     ActivityKey, Counter, Result,
     derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis},
@@ -270,8 +270,14 @@ fn log_writers<'a, N: NativeSessionDetails, L: ActivityLock>(
     running().filter(writes).filter(much).map(|row| &row.key).collect()
 }
 
-/// Long texts can use up the space of a case before the number of its participants does.
+/// What was seen of so many can use up the space of a case before their number does, even with the beginnings of their
+/// texts.
 pub(crate) fn largest_that_fits(listing: impl Fn(usize) -> Result<DerivedParticipants>) -> Result<DerivedParticipants> {
+    let listing = |most| {
+        let mut taken = listing(most)?;
+        shorten_texts(&mut taken);
+        Ok(taken)
+    };
     let mut listed = (1..=MAX_PARTICIPANTS).rev().step_by(3).map(&listing);
     listed.find(|taken| taken.as_ref().map_or(true, DerivedParticipants::is_valid)).unwrap_or_else(|| listing(1))
 }

@@ -4,15 +4,16 @@
 //! which statement took the lock that the others waited for.
 use crate::blocking::largest_that_fits;
 use culprit_model::{
-    Engine, Result, UtcInstant,
+    Engine, NativeIdentity, Result, UtcInstant,
     derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedWaitBasis},
     plan::{
-        ActivityClient, DefinitionPayload,
+        ActivityClient, DefinitionPayload, PayloadUnavailable,
         deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
     },
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef,
+    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     derived_diagnosis::participants::{
         DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants, DerivedSighting,
         DerivedStatement, DerivedWaitBlocker, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_WAIT_EDGES, text,
@@ -135,10 +136,7 @@ impl Case<'_> {
         let roles = [is_affected.then_some(Role::Affected), held_up_others.then_some(Role::IntermediateBlocker)];
         let when = self.at.clone().map_or(DerivedWhen::Unknown, DerivedWhen::look);
         let mut participant = DerivedParticipant::new(session.actor(), when, roles.into_iter().flatten());
-        let sql = |process: &DeadlockProcess| process.statement.clone().filter(|sql| !sql.trim().is_empty());
-        if let Some(sql) = session.first(sql) {
-            let mut statement = DerivedStatement::new(DefinitionPayload::sql_with_grammar(&sql, self.owner.grammar()));
-            statement.observed_at.clone_from(&self.at);
+        if let Some(statement) = session.0.iter().find_map(|process| self.waited_with(process)) {
             participant.statements.push(if is_affected {
                 DerivedParticipantStatement::Suffered { statement }
             } else {
@@ -153,6 +151,30 @@ impl Case<'_> {
             ..DerivedSighting::new(at, Some(true), self.receipt.clone())
         }));
         participant
+    }
+
+    /// The query history knows it under its hash and has its text, also if the server had only the text of the batch.
+    fn waited_with(&self, process: &DeadlockProcess) -> Option<DerivedStatement> {
+        let sql = process.statement.as_deref().filter(|sql| !sql.trim().is_empty());
+        if sql.is_none() && process.query_hash.is_none() {
+            return None;
+        }
+        let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let text = sql.map_or(missing.clone(), |sql| DefinitionPayload::sql_with_grammar(sql, self.owner.grammar()));
+        let mut statement = match &process.batch_handle {
+            Some(handle) => DerivedStatement {
+                code: Some(RequestCode {
+                    identity: CodeIdentity::new(NativeIdentity::new(handle)),
+                    content: CodeContent::Batch { text },
+                    phase: CodePhase::Unknown,
+                }),
+                ..DerivedStatement::new(missing)
+            },
+            None => DerivedStatement::new(text),
+        };
+        statement.query_hash.clone_from(&process.query_hash);
+        statement.observed_at.clone_from(&self.at);
+        Some(statement)
     }
 
     /// `None` if one end isn't listed, or if nobody knows when it was.

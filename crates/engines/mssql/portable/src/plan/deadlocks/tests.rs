@@ -41,6 +41,35 @@ fn a_shared_deadlock_shows_the_names_of_its_objects_and_procedures() {
     assert_eq!(graph.resources[1].object.as_deref(), Some("sales..orders"));
 }
 
+/// Query Store finds the statement by its hash. A text that isn't the statement's own says so.
+#[test]
+fn a_deadlock_keeps_the_hash_of_the_statement_that_waited_and_says_if_its_text_is_only_the_batch() {
+    let handle = format!("0x02{}", "0a".repeat(43));
+    let frame = |text: &str| {
+        format!(r#"<frame procname="unknown" queryhash="0xef52b103e8b9b8ca" sqlhandle="{handle}">{text}</frame>"#)
+    };
+    let caller = r#"<frame procname="adhoc" queryhash="0x01">EXECUTE dbo.close_days</frame>"#;
+    let sent = "<inputbuf>SET NOCOUNT ON; UPDATE dbo.stock_days SET open = 0</inputbuf>";
+    let batch = handle[2..].to_uppercase();
+    for (stack, text, known) in [
+        (frame("UPDATE dbo.stock_days SET open = 0"), "UPDATE dbo.stock_days SET open = 0", None),
+        (frame("\nunknown    "), "SET NOCOUNT ON; UPDATE dbo.stock_days SET open = 0", Some(&batch)),
+        (frame("unknown") + caller, "EXECUTE dbo.close_days", Some(&batch)),
+    ] {
+        let process = format!(r#"<process id="p"><executionStack>{stack}</executionStack>{sent}</process>"#);
+        let xml = format!("<deadlock><process-list>{process}</process-list></deadlock>");
+        let graph = parse_deadlock_xml(&xml, "pasted").unwrap().remove(0);
+        let [process] = graph.processes.as_slice() else { panic!("{graph:?}") };
+        assert_eq!(process.query_hash.as_deref(), Some("EF52B103E8B9B8CA"), "as Query Store writes it");
+        assert_eq!((process.statement.as_deref(), process.batch_handle.as_ref()), (Some(text), known), "{stack}");
+    }
+    // Zeros are how the server says that it knows none.
+    let unknown = r#"<deadlock><process-list><process id="p"><executionStack>
+        <frame queryhash="0x0000000000000000" sqlhandle="0x00">unknown</frame></executionStack></process></process-list></deadlock>"#;
+    let graph = parse_deadlock_xml(unknown, "pasted").unwrap().remove(0);
+    assert_eq!((&graph.processes[0].query_hash, &graph.processes[0].batch_handle), (&None, &None));
+}
+
 /// A graph prints names without their quotes.
 #[test]
 fn a_deadlock_names_a_table_that_sql_would_have_to_quote() {

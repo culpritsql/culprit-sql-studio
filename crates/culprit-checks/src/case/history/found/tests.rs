@@ -122,6 +122,16 @@ fn look_up(
     plans: &[PlanDefinition],
     complete: bool,
 ) -> Option<History> {
+    Some(found(seen, database, queries, plans, complete)?.history)
+}
+
+fn found(
+    seen: &DerivedParticipant,
+    database: &str,
+    queries: &[QueryDefinition],
+    plans: &[PlanDefinition],
+    complete: bool,
+) -> Option<FoundStatement> {
     let queries: Vec<_> = queries.iter().zip(1..).map(|(query, number)| (query, row(number))).collect();
     let plans: Vec<_> = plans.iter().zip(100..).map(|(plan, number)| (plan, row(number))).collect();
     let recorded = RecordedDefinitions { database, capture: &capture(), queries: &queries, plans: &plans, complete };
@@ -179,4 +189,29 @@ fn only_the_whole_history_of_the_database_it_ran_in_can_lack_a_statement() {
     let mut unseen = seen;
     unseen.sightings.clear();
     assert_eq!(look_up(&unseen, "shop", &own, &[], true), None);
+}
+
+/// Statements with one hash can differ in the types of their parameters. That doesn't make their text another one.
+#[test]
+fn the_queries_that_a_statement_can_be_give_it_their_text_if_they_all_have_the_same() {
+    let with = |id: &str, sql: &str| QueryDefinition {
+        sql: DefinitionPayload::from_redacted_text(sql.into()),
+        ..definition(id, "own")
+    };
+    let text = |seen: &DerivedParticipant, queries: &[QueryDefinition]| {
+        let text = found(seen, "shop", queries, &[], false).unwrap().text?;
+        Some(text.whole_text().unwrap().to_owned())
+    };
+    let (known, unknown) = (participant("41", None, "own"), participant("40", None, "own"));
+    let declared = with("41", "(@name nvarchar(4))DELETE FROM orders");
+    let same = with("42", "(@name nvarchar(9))DELETE FROM orders");
+    assert_eq!(text(&known, &[declared.clone(), same.clone()]).as_deref(), Some("DELETE FROM orders"));
+    assert_eq!(text(&unknown, &[declared.clone(), same.clone()]).as_deref(), Some("DELETE FROM orders"));
+    assert_eq!(text(&unknown, &[declared.clone(), with("42", "DELETE FROM items")]), None);
+    assert_eq!(text(&unknown, &[declared.clone(), definition("42", "own")]), None, "nobody read the other one");
+    let mut cut = declared;
+    cut.sql = cut.sql.with_cut(true);
+    assert_eq!(text(&known, &[cut]), None);
+    let none = found(&participant("40", None, "nobody"), "shop", &[same], &[], true).unwrap();
+    assert_eq!((none.history, none.text), (History::NoMatch { captures: vec![capture()] }, None));
 }

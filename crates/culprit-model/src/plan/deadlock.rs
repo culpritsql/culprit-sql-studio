@@ -23,6 +23,16 @@ pub struct DeadlockProcess {
     pub session: Option<String>,
     pub victim: bool,
     pub statement: Option<String>,
+    /// What the server calls every statement of this shape. Its query history has the statement that waited under the same
+    /// hash, with its whole text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub query_hash: Option<String>,
+    /// The server's handle of what the session sent. Only if it had no text of the statement that waited: then `statement`
+    /// is all that was sent, or the call around it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub batch_handle: Option<String>,
     /// Stored procedure or function the statement ran in.
     pub procedure: Option<String>,
     pub login: Option<ClientName>,
@@ -966,6 +976,8 @@ fn redact_participants(
             session,
             victim,
             statement,
+            query_hash,
+            batch_handle,
             procedure,
             login,
             host,
@@ -975,7 +987,7 @@ fn redact_participants(
             wait_mode,
             log_used,
         } = process;
-        public((id, session, victim, login, host, application, database, log_used));
+        public((id, session, victim, query_hash, batch_handle, login, host, application, database, log_used));
         *statement = statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
         name(procedure);
         word(isolation, disclosure::isolation);
