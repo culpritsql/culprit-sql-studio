@@ -56,8 +56,9 @@ fn covered(candidate: &IndexCandidate, schema: &str, table: &str, keys: &[String
 
 impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V, W, T> {
     fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<SuggestedSql> {
-        let kind = self.tables.unique(schema, table).and_then(|row| row.kind.as_deref());
-        IndexTarget { schema, table, kind }.create(self.server, keys, &[], None).map(Into::into)
+        let tables = self.tables.rows().iter().map(RefineTable::table_stat);
+        let target = IndexTarget::new(schema, table, self.tables.unique(schema, table), tables);
+        target.create(self.server, keys, &[], None).map(Into::into)
     }
 
     fn writes(&self, schema: &str, table: &str) -> (Option<f64>, Option<ReportText>) {

@@ -282,7 +282,8 @@ pub fn retain_application_catalog(catalog: &mut ScanCatalog, operations: &mut Sc
 
 pub fn unresolved_catalog(catalog: &mut ScanCatalog) {
     for table in &mut catalog.tables {
-        table.kind = Some(UNRESOLVED_TABLE_KIND.into());
+        // PostgreSQL's own catalog says of a partitioned table what it is.
+        table.kind.get_or_insert_with(|| UNRESOLVED_TABLE_KIND.into());
         clear_parent_counters(table);
         table.rows = None;
         table.total_bytes = None;

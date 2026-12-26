@@ -224,7 +224,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     let mut all = BTreeSet::new();
     let mut original = None;
     for interval in 0..WINDOWS {
-        let (source, derived, revisions) = fixture.process(crowded(interval)).await;
+        let (source, derived, revisions) = fixture.process(frame(interval, GROUPS)).await;
         assert_eq!(revisions.len(), GROUPS as usize);
         for revision in revisions {
             assert!(all.insert(revision.episode.original_group_key().unwrap().unwrap()));

@@ -133,11 +133,8 @@ impl<'a> IndexCatalogRows<'a> {
     where
         'a: 't,
     {
-        culprit_check_kit::IndexTarget {
-            schema,
-            table,
-            kind: self.table(schema, table).and_then(|row| row.kind.as_deref()),
-        }
+        let row = self.table(schema, table).map(|row| &row.base);
+        culprit_check_kit::IndexTarget::new(schema, table, row, self.tables.iter().map(|row| &row.base))
     }
 }
 

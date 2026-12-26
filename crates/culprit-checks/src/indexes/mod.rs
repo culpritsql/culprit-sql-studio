@@ -1,5 +1,5 @@
 //! Portable index diagnoses with the native scope and access layout supplied by the admitted host.
-use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
+use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, IndexRemoval};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, SharedCheck, Verdict, Wording, Words,
     WorstCases, severity_score,
@@ -157,11 +157,8 @@ impl<'a> AdmittedCatalog<'a> {
     where
         'a: 't,
     {
-        culprit_check_kit::IndexTarget {
-            schema,
-            table,
-            kind: self.base.table(schema, table).and_then(|row| row.kind.as_deref()),
-        }
+        let tables = self.base.fields().tables.iter();
+        culprit_check_kit::IndexTarget::new(schema, table, self.base.table(schema, table), tables)
     }
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
@@ -272,7 +269,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                         index,
                         keeper,
                         exact,
-                        row.drop_sql(profile, table_kind(row)),
+                        row.removal(profile, table_kind(row)),
                         catalog.usage,
                     ))
                     .map_case(CatalogCase::Duplicate)
@@ -338,14 +335,14 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
 culprit_check_kit::diagnose!(CatalogCheck<'_>);
 
 pub(crate) struct IndexCleanup {
-    pub(crate) sql: Option<culprit_model::AdviceSql>,
+    pub(crate) removal: IndexRemoval,
     role: FixActionKind,
 }
 
 impl Usage {
     /// Another server may read what these counters call unread, so there is no statement to run before somebody looked.
     pub(crate) fn allow(self, cleanup: IndexCleanup) -> IndexCleanup {
-        IndexCleanup { sql: cleanup.sql.filter(|_| self.counts_every_reader()), ..cleanup }
+        if self.counts_every_reader() { cleanup } else { IndexCleanup { removal: IndexRemoval::default(), ..cleanup } }
     }
 
     /// What to look at first, unless every server that serves reads was counted.
@@ -355,12 +352,8 @@ impl Usage {
 }
 
 impl SearchIndex<'_> {
-    pub(crate) fn drop_sql(
-        &self,
-        profile: &culprit_model::Profile,
-        table_kind: Option<&str>,
-    ) -> Option<culprit_model::AdviceSql> {
-        culprit_check_kit::index_findings::drop_index_for_table_in(
+    pub(crate) fn removal(&self, profile: &culprit_model::Profile, table_kind: Option<&str>) -> IndexRemoval {
+        IndexRemoval::drop_in(
             table_kind,
             self.index.schema.as_str(),
             self.index.table.as_str(),
@@ -384,9 +377,9 @@ impl SearchIndex<'_> {
                 self.index.name.as_str(),
             )
         {
-            IndexCleanup { sql: Some(sql), role: FixActionKind::AlterIndex }
+            IndexCleanup { removal: IndexRemoval::hide(sql), role: FixActionKind::AlterIndex }
         } else {
-            IndexCleanup { sql: self.drop_sql(profile, table_kind), role: FixActionKind::DropIndex }
+            IndexCleanup { removal: self.removal(profile, table_kind), role: FixActionKind::DropIndex }
         }
     }
 }
@@ -413,13 +406,21 @@ fn counter_rate_basis(measured: bool, days: f64) -> culprit_check_kit::evidence:
 
 fn shared_cleanup_role<'a>(mut actions: impl Iterator<Item = &'a IndexCleanup>) -> Option<FixActionKind> {
     let first = actions.next()?;
-    first.sql.as_ref()?;
-    actions.all(|action| action.sql.is_some() && action.role == first.role).then_some(first.role)
+    first.removal.sql.as_ref()?;
+    actions.all(|action| action.removal.sql.is_some() && action.role == first.role).then_some(first.role)
+}
+
+/// The indexes of one script are all on one table, so the first one has the warning for all of them.
+fn advise(actions: &[IndexCleanup], advice: String) -> String {
+    match actions.first() {
+        Some(first) => first.removal.advise(advice),
+        None => advice,
+    }
 }
 
 fn cleanup_script(actions: &[IndexCleanup], profile: &culprit_model::Profile) -> Option<culprit_model::SuggestedSql> {
     let syntax = profile.dialect().advice_syntax()?;
-    let statements = actions.iter().map(|action| action.sql.clone()).collect::<Option<Vec<_>>>()?;
+    let statements = actions.iter().map(|action| action.removal.sql.clone()).collect::<Option<Vec<_>>>()?;
     culprit_model::AdviceSql::join(statements, syntax.newline).map(Into::into)
 }
 

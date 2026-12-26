@@ -73,8 +73,33 @@ fn unused_hypertable_index_advice_describes_the_generated_locking_behavior() {
     assert!(
         !super::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref()).unwrap().contains("CONCURRENTLY")
     );
+    assert!(fix.summary.starts_with("TimescaleDB can't drop an index of a hypertable concurrently"), "{}", fix.summary);
     assert!(fix.summary.contains("maintenance window"));
     assert!(!fix.summary.contains("writes aren't blocked"));
+}
+
+/// The server refuses `DROP INDEX CONCURRENTLY` there, and any other drop stops everybody. The advice begins with that.
+#[test]
+fn a_duplicate_on_a_partitioned_table_says_first_who_waits_for_its_drop() {
+    let mut s = snapshot();
+    let mut events = partition(&s, "events");
+    (events.partition_of, events.kind) = (None, Some("partitioned".into()));
+    let month = partition(&s, "events_2026_08");
+    s.tables.extend([events, month]);
+    for name in ["events_tenant_idx", "events_tenant_idx1"] {
+        let mut index = index(&s, "events", name, &["tenant_id"]);
+        index.reads = Some(500.0);
+        s.indexes.push(index);
+    }
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+    let owner = roster.require(&s.server.engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap();
+    let found = report.findings.iter().find(|f| f.id.starts_with("duplicate-index:public.events.")).unwrap();
+    let fix = found.fix.as_ref().unwrap();
+    assert!(fix.summary.starts_with("Dropping an index of a partitioned table locks the table"), "{}", fix.summary);
+    let sql = super::granted_suggested(&report.snapshot.server.engine, fix.sql.as_ref()).unwrap();
+    assert!(sql.contains("SET lock_timeout = '2s';\nDROP INDEX public.events_tenant_idx"), "{sql}");
+    assert!(!sql.contains("CONCURRENTLY"), "{sql}");
 }
 
 #[test]

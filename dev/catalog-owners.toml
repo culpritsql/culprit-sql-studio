@@ -895,6 +895,7 @@ keys = [
   "common.bring_back.postgres_incomplete_untold",
   "common.bring_back.postgres_not_concurrently",
   "common.bring_back.postgres_unseen",
+  "common.new_index.postgres_partitioned",
   "common.widen_index.postgres",
   "evidence.postgres.settings_acquisition_unavailable",
   "incident.native.sequence.boundary",
@@ -980,6 +981,7 @@ keys = [
 [owners."engine.postgres.portable"]
 fragment = "crates/engines/postgres/locales/portable"
 prefixes = [
+  "core.engines.postgres.drop_index.",
   "core.engines.postgres.refresh_statistics.",
   "core.engines.postgres.refusal.",
   "core.engines.postgres.unused_index.",

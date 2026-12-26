@@ -13,7 +13,10 @@ use culprit_model::{
     plan::{INDEX_KEEPS_AT_MOST, NodeKind, PortablePlan},
 };
 
-use super::{admitted_catalog, catalog_counted_on, prepared_scans, writing::WRITES_INDEXES};
+use super::{
+    admitted_catalog, catalog_counted_on, prepared_scans,
+    writing::{LOCKED_BY_A_DROP, WARNING, WRITES_INDEXES},
+};
 use crate::indexes::{
     CatalogCheck, CatalogRule, catalog::CatalogReview, foreign_keys::ForeignKeyCheck, notes::index_notes,
     scan_heavy::ScanHeavyCheck,
@@ -112,6 +115,33 @@ fn index_checks_report() {
     assert_reports("scan-heavy:app.events", Severity::Low, full_scans(20_000.0, 1e9));
     assert_reports("unindexed-fk:app.orders(customer_id)", Severity::Medium, foreign_key(1_000_000.0, 100.0, None));
     assert_reports("unused-index:app.invoices", Severity::Low, catalog(unread(100.0 * MB), CatalogRule::Unused, 10.0));
+}
+
+/// Some tables can't lose an index while others work with them. Whoever runs the statement has to read that first.
+#[test]
+fn every_rule_says_first_that_others_wait_for_its_drop() {
+    let warning = culprit_model::i18n::Message::catalog(WARNING, &[]).render();
+    let fix = |rule, kind: Option<&str>| {
+        let fixture = ScanFixture::of(&WRITES_INDEXES).table("events", |table| {
+            (table.inserts, table.kind) = (Some(500_000.0), kind.map(Into::into));
+        });
+        let read = |reads| move |index: &mut culprit_model::catalog::IndexStat| index.reads = Some(reads);
+        let fixture = fixture
+            .index("events", "ix_same", &["same"], read(100_000.0))
+            .index("events", "ix_same_2", &["same"], read(100_000.0))
+            .index("events", "ix_day_note", &["day", "note"], read(10.0))
+            .index("events", "ix_day_state_note", &["day", "state", "note"], read(100_000.0))
+            .index("events", "ix_unread", &["unread"], read(0.0))
+            .index("events", "ix_a", &["a"], read(100_000.0))
+            .index("events", "ix_b", &["b"], read(100_000.0));
+        catalog(fixture, rule, 10.0).remove(0).fix.unwrap()
+    };
+    use CatalogRule::{Duplicate, OverIndexed, Overlapping, Unused};
+    for rule in [Duplicate, Overlapping, OverIndexed, Unused] {
+        let (waited_for, other) = (fix(rule, Some(LOCKED_BY_A_DROP)), fix(rule, None));
+        assert!(waited_for.sql.is_some() && other.sql.is_some(), "{}", other.summary);
+        assert_eq!(waited_for.summary, format!("{warning} {}", other.summary));
+    }
 }
 
 /// Another server may read the index that is barely read here.

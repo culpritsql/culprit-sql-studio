@@ -1,6 +1,7 @@
 //! Portable PostgreSQL profile and plan policy.
 
 use crate::dialect::{Postgres, RESERVED_IDENTIFIERS};
+use crate::partitioned::{IndexHead, Partitioned, Script};
 use crate::timescale::Timescale;
 use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
@@ -25,7 +26,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_postgres_family_portable as family;
+use culprit_postgres_family_portable::{self as family, PARTITIONED_TABLE_KIND};
 
 /// Settings of context `user` in pg_settings: a database's owner sets them for that database (`ALTER DATABASE … SET`),
 /// no superuser needed, so they work on a managed service too. Settings of context `superuser` (track_io_timing,
@@ -215,23 +216,28 @@ static TIMESCALE_WITHOUT_PER_CHUNK: Timescale = Timescale { per_chunk: false };
 fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments as sql;
     use culprit_model::AdviceIdentifierQuote::Engine;
+    let column = input.column.as_str();
+    let name = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
+    let trigrams = |b: &mut culprit_model::AdviceSqlBuilder| {
+        b.fragment(sql::GIN_OPEN).identifier(column, Engine).fragment(sql::GIN_CLOSE);
+    };
     let mut b = culprit_model::AdviceSql::builder();
-    b.fragment(sql::TRIGRAM_INDEX);
+    b.fragment(sql::TRIGRAM_EXTENSION).fragment(sql::family::NEWLINE);
     match input.table_kind {
         Some("timescale-unresolved") => return None,
-        Some("hypertable" | "timescale-chunk") => {}
-        _ => {
-            b.fragment(sql::CONCURRENTLY);
+        Some(PARTITIONED_TABLE_KIND) => {
+            let whole = IndexHead { name: &name, on: input.target, unique: false, partitioned: true };
+            let mut script = Script::default();
+            script.create(&whole, trigrams);
+            b.push_advice(script.build()?).fragment(sql::family::NEWLINE).fragment(sql::OTHER_PARTS);
+            return Some(b.build());
         }
-    }
-    let column = input.column.as_str();
-    let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
-    b.identifier(index, Engine)
-        .fragment(sql::family::ON_NEWLINE)
-        .relation(input.target, &sql::ADVICE_SYNTAX, Engine)
-        .fragment(sql::GIN_OPEN)
-        .identifier(column, Engine)
-        .fragment(sql::GIN_CLOSE);
+        Some("hypertable" | "timescale-chunk") => b.fragment(sql::family::CREATE_KW).fragment(sql::family::INDEX_KW),
+        _ => b.fragment(sql::family::CREATE_KW).fragment(sql::INDEX_CONCURRENTLY),
+    };
+    b.identifier(&name, Engine).fragment(sql::family::ON_NEWLINE).relation(input.target, &sql::ADVICE_SYNTAX, Engine);
+    trigrams(&mut b);
+    b.fragment(sql::family::SEMICOLON);
     Some(b.build())
 }
 
@@ -276,6 +282,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         ("hypertable", &TIMESCALE_PER_CHUNK),
         ("timescale-chunk", &TIMESCALE_PER_CHUNK),
         ("timescale-unresolved", &TIMESCALE_WITHOUT_PER_CHUNK),
+        (PARTITIONED_TABLE_KIND, &Partitioned),
     ],
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),
@@ -641,10 +648,9 @@ fn plan_work_threshold(_: PlanCostInput<'_>) -> Option<f64> {
 }
 
 fn unused_index_advice(_: ServerPolicyInput<'_>, table_kind: Option<&str>) -> String {
-    if matches!(table_kind, Some("hypertable" | "timescale-chunk" | "timescale-unresolved")) {
-        t!("core.engines.postgres.unused_index.hypertable")
-    } else {
-        t!("core.engines.postgres.unused_index.concurrently")
+    match PROFILE.table_dialect(table_kind).online_index_ddl() {
+        culprit_model::OnlineIndexDdlKind::Concurrently => t!("core.engines.postgres.unused_index.concurrently"),
+        _ => t!("core.engines.postgres.unused_index.save_definition"),
     }
 }
 

@@ -3,10 +3,13 @@
 use super::same_table;
 use crate::index_changes::{IndexChange, IndexChanges};
 use crate::indexes::catalog::{CatalogReview, IndexFinding, SearchIndex};
-use culprit_check_kit::{counter_period::CounterPeriod, index_findings::links::CatalogLinks};
+use culprit_check_kit::{
+    counter_period::CounterPeriod,
+    index_findings::{IndexRemoval, links::CatalogLinks},
+};
 use culprit_model::catalog::TableStat;
 use culprit_model::reports::advice::{CleanupKind, IndexCandidate, IndexCleanup};
-use culprit_model::{AdviceSql, IndexState, ServerInfo, format, t};
+use culprit_model::{IndexState, ServerInfo, format, t};
 use std::collections::HashSet;
 
 pub fn index_cleanups<'a>(
@@ -28,7 +31,7 @@ pub fn index_cleanups<'a>(
         |reason: String| [reason].into_iter().chain(catalog.usage.elsewhere(1)).collect::<Vec<_>>().join(" ");
     let own_period =
         |row: &SearchIndex<'_>| CounterPeriod::of_index(row.index, catalog.taken_at, catalog.usage.watched_days);
-    let drop_sql = |row: &SearchIndex<'_>| row.drop_sql(profile, table_kind(row));
+    let gone = |row: &SearchIndex<'_>| row.removal(profile, table_kind(row));
     let mut cleanups = Vec::new();
     let mut listed = HashSet::new();
     for &(position, keeper) in catalog.covered() {
@@ -52,7 +55,7 @@ pub fn index_cleanups<'a>(
             kind,
             Some(other),
             reason,
-            if keeper_unused { hide(row).sql } else { drop_sql(row) },
+            if keeper_unused { hide(row).removal } else { gone(row) },
             caveats,
             IndexFinding::Duplicate.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
@@ -74,7 +77,7 @@ pub fn index_cleanups<'a>(
             CleanupKind::Overlap,
             Some(other),
             look_elsewhere(reason),
-            catalog.usage.allow(hide(row)).sql,
+            catalog.usage.allow(hide(row)).removal,
             vec![t!("view.advisor.cleanup.overlap_caveat", index = row.index.name.as_str())],
             IndexFinding::Overlapping.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
@@ -105,7 +108,7 @@ pub fn index_cleanups<'a>(
             CleanupKind::Unused,
             None,
             look_elsewhere(reason),
-            catalog.usage.allow(hide(row)).sql,
+            catalog.usage.allow(hide(row)).removal,
             backs.into_iter().collect(),
             IndexFinding::Unused.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
@@ -130,7 +133,7 @@ pub fn index_cleanups<'a>(
                 CleanupKind::Unused,
                 None,
                 reason,
-                drop_sql(row),
+                gone(row),
                 Vec::new(),
                 IndexFinding::Invalid.link(links, row.index).map(culprit_model::FindingId::into_string),
             ));
@@ -170,7 +173,7 @@ fn cleanup<'r>(
     kind: CleanupKind,
     keeper: Option<&SearchIndex<'_>>,
     reason: String,
-    sql: Option<AdviceSql>,
+    removal: IndexRemoval,
     caveats: Vec<String>,
     finding_id: Option<String>,
 ) -> (&'r SearchIndex<'r>, IndexCleanup) {
@@ -185,8 +188,8 @@ fn cleanup<'r>(
         size_bytes: row.index.size_bytes,
         reads: row.index.reads,
         writes: row.index.writes,
-        reason: reason.into(),
-        sql: sql.map(Into::into),
+        reason: removal.advise(reason).into(),
+        sql: removal.sql.map(Into::into),
         caveats: caveats.into_iter().map(Into::into).collect(),
         finding_id,
     };

@@ -720,6 +720,7 @@ mod tests {
                     include: &[],
                     filter: Some(&filter),
                     online: Online::No,
+                    parts: &[],
                 })
                 .unwrap()
                 .render(AdviceDisclosure::Granted, dialect, spec.grammar())

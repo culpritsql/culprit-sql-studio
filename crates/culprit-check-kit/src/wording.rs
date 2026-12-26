@@ -38,10 +38,12 @@ pub struct Wording<'s> {
     tense: Tense,
 }
 
+/// The table that gets an index.
 pub struct IndexTarget<'a> {
     pub schema: &'a str,
     pub table: &'a str,
     pub kind: Option<&'a str>,
+    pub partitions: Vec<crate::index_findings::partitions::TablePartition<'a>>,
 }
 
 impl<'s> Wording<'s> {

@@ -564,6 +564,21 @@ fn the_advisor_says_what_comes_before_a_change_of_an_index() {
     assert!(new.verify.iter().all(|step| !step.contains("Look for a build")), "the other build is that one");
 }
 
+/// The list shows the statement next to its reason, so the reason begins with who has to wait for it.
+#[test]
+fn the_advisor_says_first_that_others_wait_for_a_drop() {
+    use crate::tests::writing::{LOCKED_BY_A_DROP, WARNING, WRITES_INDEXES};
+    let warning = culprit_model::i18n::Message::catalog(WARNING, &[]).render();
+    let reasons = |kind: Option<&str>| {
+        let scan = ScanFixture::of(&WRITES_INDEXES).table("orders", |table| table.kind = kind.map(Into::into));
+        let scan = read(read(scan, "ix_a", &["day"], 5.0), "ix_b", &["day", "state"], 5.0);
+        let found = cleanups(read(scan, "ix_unread", &["note"], 0.0), 10.0, Vec::new());
+        found.into_iter().map(|(_, reason, _)| reason).collect::<Vec<_>>()
+    };
+    let expected: Vec<String> = reasons(None).iter().map(|reason| format!("{warning} {reason}")).collect();
+    assert_eq!((expected.len(), reasons(Some(LOCKED_BY_A_DROP))), (2, expected));
+}
+
 /// A build that never finished leaves an index that nothing reads. Culprit removes it unless it is being rebuilt.
 #[test]
 fn an_unfinished_index_is_removed_unless_a_proposal_rebuilds_it() {

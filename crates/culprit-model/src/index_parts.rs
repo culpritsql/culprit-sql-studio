@@ -70,6 +70,19 @@ pub enum PartitionKind {
     Partitioned,
 }
 
+/// A partition that gets a part of a new index, too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewIndexPart<'a> {
+    pub schema: &'a str,
+    pub table: &'a str,
+    /// What the engine calls such a table. A partition can have partitions of its own.
+    pub kind: Option<&'a str>,
+    /// The name of its part, which is in the schema of the partition.
+    pub name: String,
+    /// The partition above it, by its place in the same list, where it comes first. `None` is the table itself.
+    pub below: Option<usize>,
+}
+
 /// The index that a part has to be attached to.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(rename_all = "kebab-case")]

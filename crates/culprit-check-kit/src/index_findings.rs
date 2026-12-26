@@ -3,6 +3,7 @@
 use crate::IndexTarget;
 
 pub mod links;
+pub mod partitions;
 pub mod write_cost;
 
 use crate::{
@@ -279,7 +280,23 @@ fn online_mode(server: &ServerInfo, profile: &Profile) -> Online {
     if supports_online_index_in(server, profile) { Online::Yes } else { Online::No }
 }
 
-impl IndexTarget<'_> {
+impl<'a> IndexTarget<'a> {
+    /// `row` is what a scan has of the table, and `tables` are all that it has.
+    pub fn new(
+        schema: &'a str,
+        table: &'a str,
+        row: Option<&'a TableStat>,
+        tables: impl Iterator<Item = &'a TableStat>,
+    ) -> Self {
+        let partitions = row.map(|row| partitions::partitions_of(tables, &row.schema, &row.name));
+        Self {
+            schema,
+            table,
+            kind: row.and_then(|row| row.kind.as_deref()),
+            partitions: partitions.unwrap_or_default(),
+        }
+    }
+
     /// Generate a prospective index from the admitted server's own dialect and edition.
     pub fn create(
         &self,
@@ -310,6 +327,7 @@ impl IndexTarget<'_> {
             include,
             filter,
             online: online_mode(server.wire(), profile),
+            parts: &partitions::parts(&self.partitions, name, keys, profile),
         })
     }
 }
@@ -318,7 +336,7 @@ impl IndexTarget<'_> {
 /// An engine that requires distribution metadata must keep its recorded SQL.
 pub fn recreate_index(
     server: culprit_model::ResolvedServer<'_>,
-    kind: Option<&str>,
+    target: IndexTarget<'_>,
     index: &culprit_model::catalog::IndexStat,
 ) -> Option<culprit_model::SuggestedSql> {
     if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
@@ -330,20 +348,34 @@ pub fn recreate_index(
             .as_ref()
             .map(|sql| culprit_model::SuggestedSql::engine_statement(format!("{};", sql.trim_end_matches(';'))));
     }
-    let target = IndexTarget { schema: &index.schema, table: &index.table, kind };
     target
         .definition(server, &index.name, index.is_unique, &index.columns, &index.include, index.filter.as_deref())
         .map(Into::into)
 }
 
-pub fn drop_index_for_table_in(
-    table_kind: Option<&str>,
-    schema: &str,
-    table: &str,
-    index: &str,
-    profile: &Profile,
-) -> Option<culprit_model::AdviceSql> {
-    profile.table_dialect(table_kind).drop_index_advice(schema, table, index)
+/// The statement that takes an index out of use, with what it does to everybody else on the table.
+#[derive(Clone, Default)]
+pub struct IndexRemoval {
+    pub sql: Option<culprit_model::AdviceSql>,
+    warning: Option<culprit_model::i18n::CatalogKey<'static>>,
+}
+
+impl IndexRemoval {
+    /// The index stays, but no query reads it any more. Nobody has to wait for that.
+    pub fn hide(sql: culprit_model::AdviceSql) -> Self {
+        Self { sql: Some(sql), warning: None }
+    }
+
+    pub fn drop_in(table_kind: Option<&str>, schema: &str, table: &str, index: &str, profile: &Profile) -> Self {
+        let dialect = profile.table_dialect(table_kind);
+        Self { sql: dialect.drop_index_advice(schema, table, index), warning: dialect.drop_index_warning() }
+    }
+
+    /// The advice that comes with the statement. If others can't go on meanwhile, it begins with that.
+    pub fn advise(&self, advice: String) -> String {
+        let warning = self.warning.map(|key| Message::catalog(key, &[]).render());
+        warning.into_iter().chain([advice]).collect::<Vec<_>>().join(" ")
+    }
 }
 
 /// Inserts establish the row counter. Some sources report only that value.

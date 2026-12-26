@@ -443,7 +443,7 @@ pub const FACT_ENUMS: &[(&str, &[&str])] = &[
             "foreign table",
             "hypertable",
             "materialized view",
-            "partitioned",
+            crate::PARTITIONED_TABLE_KIND,
             "table",
             "timescale-chunk",
             "timescale-unresolved",

@@ -4,21 +4,23 @@
 //! The server refuses to drop such an index concurrently, and any other drop takes the attached parts with it.
 
 use crate::family::invalid_index::partitions;
-use culprit_check_kit::index_findings::generated_name;
+use culprit_check_kit::index_findings::partitions::NewNames;
 use culprit_model::{
-    AdviceIdentifierQuote::Engine as Quoted, AdviceSql, MissingIndexPart, MissingIndexParts, PartOwner, PartitionKind,
-    RelationName, catalog::IndexStat, format, native_counters::MAX_NATIVE_PROPERTY_BYTES, t, version_at_least,
+    AdviceIdentifierQuote::Engine as Quoted, AdviceRelation, AdviceSql, MissingIndexPart, MissingIndexParts, PartOwner,
+    PartitionKind, RelationName, catalog::IndexStat, format, i18n::CatalogKey,
+    native_counters::MAX_NATIVE_PROPERTY_BYTES, t, version_at_least,
 };
 use culprit_postgres_portable::{
     PROFILE,
     advice_fragments::{self as sql, family},
+    partitioned::{IndexHead, MOST_PARTS, Script},
 };
+
+/// What to know before somebody runs the statements that build the index of a partitioned table.
+pub const HOW_TO_BUILD: CatalogKey<'static> = culprit_model::catalog_key!("common.new_index.postgres_partitioned");
 
 /// The column of the read, and the property of a saved index, with the missing parts.
 pub const MISSING: &str = "missing_parts";
-
-/// How many partitions the read names. It counts them all.
-const LISTED: usize = 20;
 
 /// For an index `x` of `pg_index` that is `i` in `pg_class`: the partitions of its table that have no finished part of it.
 /// A partition can be partitioned itself. Then its part exists first, and the parts of its own partitions belong to that.
@@ -66,7 +68,7 @@ pub fn missing_sql() -> String {
                          FROM pg_class w JOIN pg_namespace wn ON wn.oid = w.relnamespace WHERE w.oid = g.owner) END,
                'present', CASE WHEN g.part IS NOT NULL
                  THEN json_build_object('name', g.part_name, 'attached', g.attached, 'valid', g.valid) END
-             ) ORDER BY g.nth) FILTER (WHERE g.nth < {LISTED}), '[]'),
+             ) ORDER BY g.nth) FILTER (WHERE g.nth < {MOST_PARTS}), '[]'),
              'foreign', (SELECT json_build_object('schema', f.nspname, 'name', f.relname) FROM named f
                           WHERE f.relkind = 'f' ORDER BY f.depth, f.partition LIMIT 1),
              'attach_again', CASE WHEN count(*) = 0 AND NOT EXISTS (SELECT 1 FROM named WHERE relkind = 'f') THEN (
@@ -108,21 +110,22 @@ pub fn to_save(answer: &str) -> Option<String> {
 /// Build the parts that the read named, and attach each of them. Writes go on meanwhile. `None` if the server would
 /// refuse a statement, or if nobody read the definition.
 pub fn finish(index: &IndexStat, missing: &MissingIndexParts, server_version: &str) -> Option<AdviceSql> {
+    let mut script = Script::default();
     if let Some(again) = &missing.attach_again {
-        return Some(attach(&again.part_of, &again.part));
+        script.attach(full_name(&again.part_of), full_name(&again.part));
+        return script.build();
     }
     let definition = after_using(index.definition.as_deref()?)?;
     if missing.of_a_constraint {
         return None;
     }
     let names = names(&missing.listed, index);
-    let mut statements = Vec::new();
     for (part, own) in missing.listed.iter().zip(&names) {
         match &part.present {
-            None => statements.push(create(part, &own.name, index.is_unique, definition)),
+            None => create(&mut script, part, &own.name, index.is_unique, definition),
             Some(_) if part.awaited().is_some() => continue,
             Some(present) if present.attached && !present.valid => {
-                statements.push(rebuild(&[&own.schema, &own.name], server_version));
+                script.patiently(rebuild(&full_name(own), server_version));
             }
             Some(_) => {}
         }
@@ -130,16 +133,9 @@ pub fn finish(index: &IndexStat, missing: &MissingIndexParts, server_version: &s
             PartOwner::Index(owner) => owner,
             PartOwner::Listed(above) => names.get(usize::try_from(*above).ok()?)?,
         };
-        statements.push(attach(owner, own));
+        script.attach(full_name(owner), full_name(own));
     }
-    let mut all = AdviceSql::builder();
-    for (nth, statement) in statements.into_iter().enumerate() {
-        if nth > 0 {
-            all.fragment(family::NEWLINE);
-        }
-        all.push_advice(statement);
-    }
-    Some(all.build()).filter(|sql| !sql.parts().is_empty())
+    script.build()
 }
 
 /// What to do about the missing parts, in words. The statements of [`finish`] do it as far as they can. If nobody read
@@ -191,40 +187,29 @@ pub fn how_to_finish(index: &IndexStat, missing: Option<&MissingIndexParts>) -> 
 
 /// Each part by its name: the one it has, or a new one that no other part gets.
 fn names(parts: &[MissingIndexPart], index: &IndexStat) -> Vec<RelationName> {
-    let mut names: Vec<RelationName> = Vec::with_capacity(parts.len());
-    for part in parts {
-        let free = |name: &String| names.iter().all(|taken| taken.name != *name);
-        let new = || {
-            let name = generated_name(&PROFILE, &part.table, &index.columns);
-            let numbered = (2..).map(|nth| format!("{name}_{nth}"));
-            std::iter::once(name.clone()).chain(numbered).find(free).unwrap_or(name)
-        };
-        let name = part.present.as_ref().map_or_else(new, |present| present.name.clone());
-        names.push(RelationName { schema: part.schema.clone(), name });
+    let mut new = NewNames::new(&PROFILE, &index.columns);
+    let present = |part: &MissingIndexPart| part.present.as_ref().map(|present| present.name.clone());
+    for name in parts.iter().filter_map(present) {
+        new.keep(&name);
     }
-    names
+    let named = |part: &MissingIndexPart| RelationName {
+        schema: part.schema.clone(),
+        name: present(part).unwrap_or_else(|| new.for_table(&part.table)),
+    };
+    parts.iter().map(named).collect()
+}
+
+fn full_name(index: &RelationName) -> [&str; 2] {
+    [&index.schema, &index.name]
 }
 
 /// The part of a partition that is partitioned itself is only the place for the parts below it.
-fn create(part: &MissingIndexPart, name: &str, unique: bool, definition: &str) -> AdviceSql {
-    let (kind, on) = match part.partition {
-        PartitionKind::Partitioned => (family::INDEX_KW, sql::ON_ONLY),
-        PartitionKind::Table => (sql::INDEX_CONCURRENTLY, family::DDL_ON),
-    };
-    let mut create = AdviceSql::builder();
-    create.fragment(family::CREATE_KW);
-    if unique {
-        create.fragment(family::UNIQUE_KW);
-    }
-    create
-        .fragment(kind)
-        .identifier(name, Quoted)
-        .fragment(on)
-        .qualified_object(&[&part.schema, &part.table], &sql::ADVICE_SYNTAX, Quoted)
-        .fragment(sql::USING)
-        .expression(definition)
-        .fragment(family::SEMICOLON);
-    create.build()
+fn create(script: &mut Script, part: &MissingIndexPart, name: &str, unique: bool, definition: &str) {
+    let on = AdviceRelation::Qualified { schema: &part.schema, table: &part.table };
+    let head = IndexHead { name, on, unique, partitioned: part.partition == PartitionKind::Partitioned };
+    script.create(&head, |rest| {
+        rest.fragment(sql::USING).expression(definition);
+    });
 }
 
 pub fn rebuild(index: &[&str; 2], server_version: &str) -> AdviceSql {
@@ -235,17 +220,6 @@ pub fn rebuild(index: &[&str; 2], server_version: &str) -> AdviceSql {
         .qualified_object(index, &sql::ADVICE_SYNTAX, Quoted)
         .fragment(family::SEMICOLON);
     rebuild.build()
-}
-
-fn attach(owner: &RelationName, part: &RelationName) -> AdviceSql {
-    let mut attach = AdviceSql::builder();
-    attach
-        .fragment(sql::ALTER_INDEX)
-        .qualified_object(&[&owner.schema, &owner.name], &sql::ADVICE_SYNTAX, Quoted)
-        .fragment(sql::ATTACH_PARTITION)
-        .qualified_object(&[&part.schema, &part.name], &sql::ADVICE_SYNTAX, Quoted)
-        .fragment(family::SEMICOLON);
-    attach.build()
 }
 
 /// The method, the keys and all that follows in a definition that the server wrote. It quotes a name with a space.

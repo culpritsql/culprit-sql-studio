@@ -80,7 +80,7 @@ impl<'a> IndexTarget<'a> {
         }
         culprit_check_kit::index_findings::recreate_index(
             self.server,
-            table.and_then(|table| table.kind.as_deref()),
+            self.catalog.target(&index.schema, &index.table),
             &index.base,
         )
     }

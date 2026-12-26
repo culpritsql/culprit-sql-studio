@@ -154,9 +154,9 @@ pub(super) fn word_over_indexed(o: &OverIndexed<'_>, profile: &culprit_model::Pr
         summary: if o.idle.is_empty() {
             t!("check.over_indexed.fix.review")
         } else if o.idle.iter().all(|i| i.is_disabled) {
-            t!("check.over_indexed.fix.drop_hidden")
+            advise(&o.cleanup, t!("check.over_indexed.fix.drop_hidden"))
         } else {
-            t!("check.over_indexed.fix.hide")
+            advise(&o.cleanup, t!("check.over_indexed.fix.hide"))
         },
         sql: cleanup_script(&o.cleanup, profile),
         cost: None,

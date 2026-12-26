@@ -176,7 +176,7 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     .join(" ");
     set_label(&mut words, t!("check.unused_index.impact", size = &size));
     words.fix = Some(Fix {
-        summary: u.profile.unused_index_advice(u.server, u.table_kind),
+        summary: advise(&u.cleanup, u.profile.unused_index_advice(u.server, u.table_kind)),
         sql: cleanup_script(&u.cleanup, profile),
         cost: Some(t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });

@@ -24,7 +24,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     large_value_advice: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: crate::foreign_key_words::FOREIGN_KEYS,
-    new_index_cost: None,
+    new_index_cost: |_| None,
     modify_existing_index: crate::guidance::modify_existing_index,
     plan: &PLAN_ANALYSIS_POLICY,
     brief_rules: &portable::BRIEF_RULES,

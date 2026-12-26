@@ -286,6 +286,7 @@ mod tests {
             include: &["payload".into()],
             filter: Some("active = 1"),
             online: Online::Yes,
+            parts: &[],
         };
         assert_eq!(
             granted(Sqlite.create_index_advice(&index)),
@@ -329,6 +330,7 @@ mod tests {
                 include: &[],
                 filter: None,
                 online: Online::No,
+                parts: &[],
             };
             let advice = Sqlite.create_index_advice(&spec).unwrap();
             assert!(advice.render(AdviceDisclosure::Granted, &Sqlite, &GRAMMAR).is_err());
@@ -346,6 +348,7 @@ mod tests {
                 include: &[],
                 filter: None,
                 online: Online::No,
+                parts: &[],
             })
             .unwrap();
         let rendered = valid.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).unwrap();

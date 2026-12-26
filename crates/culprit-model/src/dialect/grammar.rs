@@ -787,6 +787,11 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// What that drop does to everybody else on the table, if they can't go on meanwhile. Advice says it first.
+    fn drop_index_warning(&self) -> Option<crate::i18n::CatalogKey<'static>> {
+        None
+    }
+
     /// Whether `name` is an engine-generated unnamed primary-key constraint identifier (e.g. SQL Server `PK__<table>__<hex>`).
     fn is_generated_primary_key_name(&self, _name: &str) -> bool {
         false

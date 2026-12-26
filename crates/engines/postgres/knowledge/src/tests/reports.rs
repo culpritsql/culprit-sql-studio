@@ -317,7 +317,9 @@ fn an_index_with_all_its_parts_is_no_failed_build() {
     let found = incomplete_index(MissingIndexParts { attach_again: Some(again), ..Default::default() }, false);
     let [finding] = &found[..] else { panic!("one finding, not {}", found.len()) };
     assert!(finding.title.contains("has all its parts"), "{}", finding.title);
-    assert_eq!(fix_of(finding).1, "ALTER INDEX app.by_day ATTACH PARTITION app.events_1_day;");
+    let attach =
+        "SET lock_timeout = '2s';\nALTER INDEX app.by_day ATTACH PARTITION app.events_1_day;\nRESET lock_timeout;";
+    assert_eq!(fix_of(finding).1, attach);
 }
 
 /// Nobody can give a foreign table an index, and queries use the parts of the others.

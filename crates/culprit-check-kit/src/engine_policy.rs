@@ -123,7 +123,8 @@ pub struct EngineAnalysisPolicy {
     pub large_value_advice: Option<&'static NativeTableAdvice>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
     pub foreign_key_words: ForeignKeyWords,
-    pub new_index_cost: Option<culprit_model::i18n::CatalogKey<'static>>,
+    /// What an index of such a kind of table costs beside its writes, and how its statements run.
+    pub new_index_cost: fn(Option<&str>) -> Option<culprit_model::i18n::CatalogKey<'static>>,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
@@ -145,7 +146,7 @@ impl EngineAnalysisPolicy {
             large_value_advice: None,
             assess_statistics: |_| StatisticsAssessment::default(),
             foreign_key_words: ForeignKeyWords::NONE,
-            new_index_cost: None,
+            new_index_cost: |_| None,
             modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
             brief_rules: &BriefRules::EMPTY,
@@ -199,8 +200,12 @@ impl AnalysisPolicies {
         self.entries.get(engine.id().as_str()).map_or(ForeignKeyWords::NONE, |policy| policy.foreign_key_words)
     }
 
-    pub fn new_index_cost(&self, server: culprit_model::ResolvedServer<'_>) -> Option<culprit_model::i18n::Message> {
-        let key = self.entries.get(server.engine().id().as_str())?.new_index_cost?;
+    pub fn new_index_cost(
+        &self,
+        server: culprit_model::ResolvedServer<'_>,
+        table_kind: Option<&str>,
+    ) -> Option<culprit_model::i18n::Message> {
+        let key = (self.entries.get(server.engine().id().as_str())?.new_index_cost)(table_kind)?;
         Some(culprit_model::i18n::Message::catalog(key, &[]))
     }
 

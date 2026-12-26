@@ -188,7 +188,8 @@ pub use ids::ConnectionName;
 pub use ids::{CheckId, FindingId, MetricKey, SourceId, StoreKind};
 pub use index_change::{IndexStep, UnfinishedIndexOperation};
 pub use index_parts::{
-    AttachedIndexPart, MissingIndexPart, MissingIndexParts, PartOwner, PartitionKind, PresentIndexPart, RelationName,
+    AttachedIndexPart, MissingIndexPart, MissingIndexParts, NewIndexPart, PartOwner, PartitionKind, PresentIndexPart,
+    RelationName,
 };
 pub use index_state::IndexState;
 pub use live_values::*;

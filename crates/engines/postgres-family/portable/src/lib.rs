@@ -18,6 +18,9 @@ use culprit_model::{
     dialect::maintenance::{group_end, invalid, name_end, word},
 };
 
+/// What a scan calls a table that is split into partitions.
+pub const PARTITIONED_TABLE_KIND: &str = "partitioned";
+
 pub fn is_catalog_schema(schema: &str) -> bool {
     ["pg_catalog", "pg_toast"].iter().any(|name| name.eq_ignore_ascii_case(schema))
 }

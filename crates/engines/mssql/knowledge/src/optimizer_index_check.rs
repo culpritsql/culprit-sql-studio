@@ -191,9 +191,9 @@ impl<'a> FilteredIndex<'a> {
                 policies.modify_existing_index(server.wire(), server.engine(), index, columns).into_fix().sql
             }
             Remainder::Index { keys, include } => {
-                IndexTarget { schema: &index.schema, table: &index.table, kind: self.table_kind }
-                    .create(server, keys, include, Some(index.filter.as_deref()?))
-                    .map(Into::into)
+                let (schema, table) = (&index.schema, &index.table);
+                let target = IndexTarget { schema, table, kind: self.table_kind, partitions: Vec::new() };
+                target.create(server, keys, include, Some(index.filter.as_deref()?)).map(Into::into)
             }
         }
     }

@@ -12,6 +12,7 @@ mod profile;
 
 #[cfg(feature = "native-profile")]
 pub use culprit_postgres_family_portable::BRIEF_RULES;
+pub use culprit_postgres_family_portable::PARTITIONED_TABLE_KIND;
 pub use dialect::{RESERVED_IDENTIFIERS, Yugabyte};
 pub use profile::{PLAN_POLICY, PROFILE, session_target};
 

@@ -121,6 +121,11 @@ pub fn sizes_sql() -> String {
     )
 }
 
+/// What a scan calls a table of this kind of `pg_class`.
+fn table_kind(relation_kind: &str) -> &'static str {
+    if relation_kind == "p" { culprit_yugabyte_portable::PARTITIONED_TABLE_KIND } else { "docdb" }
+}
+
 pub fn table(row: &impl NativeRow) -> Result<TableStat> {
     let c = Columns(row);
     let native = TableRow {
@@ -133,7 +138,7 @@ pub fn table(row: &impl NativeRow) -> Result<TableStat> {
     Ok(TableStat {
         schema: native.schema_name,
         name: native.table_name,
-        kind: Some(if native.relation_kind == "p" { "partitioned" } else { "docdb" }.into()),
+        kind: Some(table_kind(&native.relation_kind).into()),
         rows: native.planner_rows,
         has_primary_key: c.flag("pk")?,
         partition_of: c.value("parent")?.map(str::to_owned),
@@ -523,7 +528,7 @@ fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: Opti
     let schema = props.get("schema_name").filter(|name| !name.is_empty())?.clone();
     let name = props.get("name").filter(|name| !name.is_empty())?.clone();
     let has_pk = crate::family::retained_catalog::recorded_flag(props, "has_pk")?;
-    let kind = Some(if props.get("kind").is_some_and(|k| k == "p") { "partitioned".into() } else { "docdb".into() });
+    let kind = Some(table_kind(props.get("kind").map_or("", String::as_str)).into());
     Some(TableStat {
         schema,
         name,

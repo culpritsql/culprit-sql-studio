@@ -1006,6 +1006,7 @@ mod tests {
             include: &["TENANT_ID".into(), "payload".into()],
             filter: Some("[active] = 1"),
             online: Online::Yes,
+            parts: &[],
         };
         assert_eq!(
             granted(Mssql.create_index_advice(&index)),

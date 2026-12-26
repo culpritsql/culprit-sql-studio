@@ -2,7 +2,7 @@
 use culprit_check_kit::test_support::profile::{PROFILE, base_grammar};
 use culprit_model::{
     AdviceIdentifierQuote, AdviceSql, AdviceSyntax, Dialect, GrammarProfile, NewIndexSpec, OnlineIndexDdlKind, Profile,
-    declare_advice_fragments, dialect::EmptyIdentifier, profile::PlanProfile,
+    declare_advice_fragments, dialect::EmptyIdentifier, i18n::CatalogKey, profile::PlanProfile,
 };
 
 declare_advice_fragments! {
@@ -77,8 +77,36 @@ impl Dialect for Writing {
     }
 }
 
-pub(crate) static WRITES_INDEXES: Profile =
-    Profile { plan: &PlanProfile { dialect: &Writing(OnlineIndexDdlKind::None), ..*PROFILE.plan }, ..PROFILE };
+/// A table of this kind can't lose an index while others work with it.
+pub(crate) const LOCKED_BY_A_DROP: &str = "locked-by-a-drop";
+pub(crate) const WARNING: CatalogKey<'static> = culprit_model::catalog_key!("common.impact.setting");
+
+struct Locking;
+
+impl Dialect for Locking {
+    fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
+        ORDINARY.quote(ident)
+    }
+    fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<AdviceSql> {
+        ORDINARY.drop_index_advice(schema, table, index)
+    }
+    fn drop_index_warning(&self) -> Option<CatalogKey<'static>> {
+        Some(WARNING)
+    }
+    fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {
+        ORDINARY.advice_fragments()
+    }
+    fn advice_syntax(&self) -> Option<&'static AdviceSyntax> {
+        ORDINARY.advice_syntax()
+    }
+}
+
+const ORDINARY: Writing = Writing(OnlineIndexDdlKind::None);
+
+pub(crate) static WRITES_INDEXES: Profile = Profile {
+    plan: &PlanProfile { dialect: &ORDINARY, table_dialects: &[(LOCKED_BY_A_DROP, &Locking)], ..*PROFILE.plan },
+    ..PROFILE
+};
 
 /// The same engine, which builds an index beside other work when it is told to.
 pub(crate) static BUILDS_CONCURRENTLY: Profile =

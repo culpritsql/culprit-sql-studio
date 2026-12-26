@@ -10,6 +10,7 @@ use crate::{
     maintenance::{OPTIONS_SQL, storage_options},
 };
 use culprit_model::catalog::{IndexStat, TableStat, TableStorage};
+use culprit_postgres_portable::PARTITIONED_TABLE_KIND;
 
 /// Projects a PostgreSQL table `NativeCounterSet` into `TableStat`, keeping negative/uncounted row estimates as `None`.
 pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&str) -> Option<f64>) -> TableStat {
@@ -19,7 +20,7 @@ pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&st
     TableStat {
         schema: label("schema_name"),
         name: label("table_name"),
-        kind: None,
+        kind: properties.get("relation_kind").filter(|kind| *kind == "p").map(|_| PARTITIONED_TABLE_KIND.to_owned()),
         definition: None,
         rows: counter("rows").filter(|v| v.is_finite() && *v >= 0.0),
         total_bytes: counter("total_bytes"),
@@ -502,6 +503,18 @@ mod index_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An index of a partitioned table is created and dropped with other statements than any other.
+    #[test]
+    fn a_table_with_partitions_says_so() {
+        let kind = |relation: Option<&str>| {
+            let properties = relation.map(|kind| ("relation_kind".to_owned(), kind.to_owned()));
+            project_table(&properties.into_iter().collect(), |_| None).kind
+        };
+        assert_eq!(kind(Some("p")).as_deref(), Some(PARTITIONED_TABLE_KIND));
+        assert_eq!([Some("r"), Some("m"), None].map(kind), [None, None, None]);
+    }
+
     #[test]
     fn retained_sequence_projects_exact_signed_limits_only_after_first_value() {
         let mut values = BTreeMap::from([

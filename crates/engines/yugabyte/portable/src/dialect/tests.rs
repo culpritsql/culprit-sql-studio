@@ -15,6 +15,7 @@ fn indexes_preserve_range_access_and_session_actions_require_node_identity() {
         include: &[],
         filter: None,
         online: culprit_model::dialect::grammar::Online::Unknown,
+        parts: &[],
     }));
     assert!(sql.contains("(created_at ASC, id DESC)"));
     assert!(!sql.contains("CONCURRENTLY"));

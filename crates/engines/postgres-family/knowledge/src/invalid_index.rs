@@ -7,7 +7,7 @@
 //! drop would take the parts that exist with it. If only a foreign table lacks one, nobody can change that, and queries
 //! use the others: no finding. If nobody read what it lacks, that is all that can be said, and still nothing drops it.
 use culprit_check_kit::index_findings::{
-    IndexCase, IndexDecision, IndexMetric,
+    IndexCase, IndexDecision, IndexMetric, IndexRemoval,
     links::{index_subject_key, invalid_subject_key},
 };
 use culprit_check_kit::{
@@ -16,8 +16,8 @@ use culprit_check_kit::{
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{CatalogObjectRef, Confidence, FixActionKind, Subject, SubjectKind};
 use culprit_model::{
-    AdviceSql, EngineOwners, EngineRefusal, Fix, IndexState, MissingIndexParts, Result, Severity, SnapshotBase, Unit,
-    format, key, t,
+    EngineOwners, EngineRefusal, Fix, IndexState, MissingIndexParts, Result, Severity, SnapshotBase, Unit, format, key,
+    t,
 };
 
 #[derive(EngineOwners)]
@@ -95,7 +95,7 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                     Some(IndexState::Incomplete) if i.missing_parts.as_ref().is_some_and(is_told) => Way::Finish,
                     Some(IndexState::Incomplete) => Way::Untold,
                     _ if i.is_unfinished() => Way::Look,
-                    _ => Way::Drop(profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name)),
+                    _ => Way::Drop(IndexRemoval::drop_in(kind, &i.schema, &i.table, &i.name, profile)),
                 };
                 let severity = if maintained
                     && !matches!(way, Way::Untold)
@@ -144,7 +144,7 @@ fn set_label(words: &mut Words, label: String) {
 /// What is to be done with an invalid index.
 enum Way {
     /// A failed build left it behind.
-    Drop(Option<AdviceSql>),
+    Drop(IndexRemoval),
     /// Its build may still run where nobody could see it.
     Look,
     /// Partitions of its table have no part of it yet.
@@ -186,7 +186,8 @@ fn invalid_decision(v: &InvalidIndex<'_>) -> IndexDecision {
     if let Some(w) = v.writes {
         decision.metrics.push(IndexMetric::said(key!("check.unused_index.metric.table_writes"), w, Unit::Count));
     }
-    decision.facts.fix_kind = matches!(v.way, Way::Drop(Some(_))).then_some(FixActionKind::DropIndex);
+    decision.facts.fix_kind =
+        matches!(&v.way, Way::Drop(removal) if removal.sql.is_some()).then_some(FixActionKind::DropIndex);
     decision
 }
 
@@ -206,12 +207,12 @@ fn word_invalid(v: &InvalidIndex<'_>, wording: &Wording<'_>) -> Words {
         )
     };
     let mut words = match &v.way {
-        Way::Drop(sql) => Words {
+        Way::Drop(removal) => Words {
             title: t!("check.unused_index.title.invalid", index = index, table = table),
             summary: [t!("check.unused_index.summary.invalid", index = index), never_read()].join(" "),
             fix: Some(Fix {
-                summary: t!("check.unused_index.fix.invalid", table = &table_name),
-                sql: sql.clone().map(Into::into),
+                summary: removal.advise(t!("check.unused_index.fix.invalid", table = &table_name)),
+                sql: removal.sql.clone().map(Into::into),
                 cost: sized.then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
             }),
             ..Words::default()

@@ -4,6 +4,7 @@ pub mod advice_fragments;
 pub mod failure_kind;
 #[cfg(feature = "native-profile")]
 pub mod index_builds;
+pub mod partitioned;
 pub mod plan;
 
 use culprit_model::EngineId;
@@ -17,6 +18,7 @@ mod timescale;
 
 #[cfg(feature = "native-profile")]
 pub use culprit_postgres_family_portable::BRIEF_RULES;
+pub use culprit_postgres_family_portable::PARTITIONED_TABLE_KIND;
 pub use dialect::{Postgres, RESERVED_IDENTIFIERS};
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE, TIMESCALE_FRESHNESS_OPTION};
 pub use timescale::{CHUNK_TABLE_KIND, PRESERVED_TABLE_KINDS, UNRESOLVED_TABLE_KIND};

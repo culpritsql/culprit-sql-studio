@@ -477,6 +477,9 @@ pub struct NewIndexSpec<'a> {
     pub include: &'a [String],
     pub filter: Option<&'a str>,
     pub online: Online,
+    /// The partitions of the table that are known, each before its own. An engine whose server builds the parts by
+    /// itself, and lets others write meanwhile, has no use for them.
+    pub parts: &'a [crate::NewIndexPart<'a>],
 }
 
 /// Typed setting value for product-generated configuration SQL.

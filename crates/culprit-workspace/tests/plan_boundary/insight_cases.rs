@@ -188,6 +188,14 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
             "CREATE EXTENSION IF NOT EXISTS pg_trgm;\n{clause} ix_events_message_trgm\n    ON public.events USING gin (message gin_trgm_ops);"
         )), "{kind:?}, {table}, {parent:?}");
     }
+    let mut partitioned = plan(ids::POSTGRES, scan.clone());
+    crate::plan_boundary::fixture::edit(&mut partitioned, |p| {
+        p.root.object = Some("public.events".into());
+        p.root.facts_mut().table_kind = Some("partitioned".into());
+    });
+    let sql = granted_advice(partitioned.engine_id(), advice_for(&partitioned).fix_sql.as_ref()).unwrap();
+    assert!(sql.contains("ix_events_message_trgm ON ONLY public.events USING gin (message gin_trgm_ops);"), "{sql}");
+    assert!(!sql.contains("CONCURRENTLY"), "{sql}");
     let advice = advice_for(&plan(ids::YUGABYTE, scan));
     assert!(advice.fix_sql.is_none());
     assert_eq!(
