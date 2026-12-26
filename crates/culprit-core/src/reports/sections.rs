@@ -303,8 +303,6 @@ details! {
         index_configuration => IndexConfiguration(Vec<crate::IndexConfigurationReport>) via sql_server,
         indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>) via sql_server,
         numa_nodes => NumaNodes(Vec<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
-        table_full_text => TableFullText(Box<culprit_mssql_portable::reports::catalog::TableFullTextReport>) via sql_server,
-        table_temporal => TableTemporal(Box<culprit_mssql_portable::reports::catalog::TableTemporalReport>) via sql_server,
         instance_resources => InstanceResources(Box<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
         storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>) via sql_server,
         performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>) via sql_server,

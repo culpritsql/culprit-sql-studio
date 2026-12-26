@@ -15,9 +15,6 @@ use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use serde_json::{Value, json};
 
-mod table_full_text;
-mod table_temporal;
-
 use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 
 pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
@@ -31,8 +28,6 @@ pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
         MssqlCaptureAnalysis::WaitCounters
         | MssqlCaptureAnalysis::PerformanceCounters
         | MssqlCaptureAnalysis::DatabaseProperties
-        | MssqlCaptureAnalysis::TableFullText
-        | MssqlCaptureAnalysis::TableTemporal
         | MssqlCaptureAnalysis::Compilation
         | MssqlCaptureAnalysis::RequestMemory
         | MssqlCaptureAnalysis::CompletedSpills => false,
@@ -63,10 +58,6 @@ pub(super) fn snapshot_with(
             super::requires_query_grant(policy)?;
             database_properties(report)
         }
-        MssqlSnapshotReport::TableFullText(report) => {
-            super::requires_query_grant(policy)?;
-            table_full_text::value(report)
-        }
         MssqlSnapshotReport::IndexedViews(report) => match policy {
             Some(policy) => wire::indexed_views::value_with(report, policy),
             None => wire::indexed_views::local_operator_value(report),
@@ -75,10 +66,6 @@ pub(super) fn snapshot_with(
             Some(policy) => wire::index_configuration::value_with(report, policy),
             None => wire::index_configuration::local_operator_value(report),
         },
-        MssqlSnapshotReport::TableTemporal(report) => {
-            super::requires_query_grant(policy)?;
-            table_temporal::value(report)
-        }
         MssqlSnapshotReport::Compilation(report) => {
             super::requires_query_grant(policy)?;
             compilation(analysis, report)

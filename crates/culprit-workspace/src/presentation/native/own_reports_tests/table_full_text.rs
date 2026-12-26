@@ -1,37 +1,19 @@
 use super::*;
 use crate::capture_fixtures::table_full_text::TableFullTextCase;
 use crate::capture_fixtures::table_full_text::table_full_text_evidence;
-use culprit_core::telemetry::*;
-fn report(case: TableFullTextCase) -> culprit_mssql_portable::reports::catalog::TableFullTextReport {
-    let (description, records) = table_full_text_evidence(case);
-    let coverage = &description.observation.snapshot().unwrap().sources[0];
-    let source = culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
-        state: coverage.state,
-        reason: None,
-    };
-    let rows = records
-        .iter()
-        .map(|record| match record {
-            TelemetryRecord::Operational(row) => row,
-            _ => panic!(),
-        })
-        .collect::<Vec<_>>();
-    culprit_mssql::catalog::interpretation::CatalogOriginal::from_rows(
-        &description,
-        rows.iter().copied(),
-        culprit_mssql::catalog::interpretation::CatalogSource::Archive(&source),
-        true,
-    )
-    .and_then(culprit_mssql::catalog::interpretation::CatalogOriginal::full_text)
-    .unwrap()
+use culprit_mssql::catalog::tables::TableFullTextReport;
+fn report(case: TableFullTextCase) -> TableFullTextReport {
+    let (source, records) = table_full_text_evidence(case);
+    own_reports::table_full_text::explained(&source, &records)
 }
-
+fn words(report: &TableFullTextReport) -> String {
+    text(own_reports::table_full_text::finished(report.clone()))
+}
 #[test]
 fn canonical_full_text_states_remain_informational_and_native_null_is_not_false() {
     for case in TableFullTextCase::ALL {
         let report = report(case);
-        let output = table_full_text(&report);
+        let output = words(&report);
         assert!(output.contains(report.title.as_str()));
         for entry in &report.entries {
             assert!(output.contains(&entry.summary));
@@ -50,14 +32,11 @@ fn existing_three_entry_control_and_unicode_bounds_apply_to_table_catalog_contex
     report.entries = vec![entry; 9];
     report.entries[0].schema = "schema\n\u{1b}[31m".into();
     report.entries[0].table = "界".repeat(2048);
-    let output = table_full_text(&report);
+    let output = words(&report);
     assert_eq!(output.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
-    assert!(
-        output
-            .lines()
-            .filter(|line| line.starts_with("• "))
-            .all(|line| line.chars().count() <= OBSERVATION_DETAIL_CHARS + 3)
-    );
+    assert!(output.lines().filter(|line| line.starts_with("• ")).all(
+        |line| line.chars().count() <= culprit_check_kit::presentation::work_summary::OBSERVATION_DETAIL_CHARS + 3
+    ));
     assert!(!output.contains(&report.entries[0].table));
     assert!(!output.contains('\u{1b}'));
     assert!(output.contains("schema\\n\\u{1b}[31m"));

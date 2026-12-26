@@ -1,7 +1,7 @@
 //! Interpret one catalog observation with its original source, database and native keys.
 use crate::facts::{
     MssqlFact,
-    snapshot::{OwnSource, SnapshotSample},
+    snapshot::{FactIn, OwnSource, SnapshotSample},
 };
 
 use super::{
@@ -23,7 +23,7 @@ use culprit_model::{
 use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
 use culprit_protocol::{
     CollectionStop, DatasetFields, NativeReadContext, ObservedSample, SourcePartition, StateSnapshotDescription,
-    captured_snapshot::CapturedSnapshotRead,
+    captured_snapshot::CapturedSnapshotRead, own_rows::HostRow, saved_report::OwnRead,
 };
 use std::collections::BTreeSet;
 
@@ -111,6 +111,16 @@ impl<'a> CatalogOriginal<'a> {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Self::from_rows(&read.description, read.observations.iter(), source, read.read_complete)
+    }
+
+    /// One saved read, with the reason that the server gave if it stopped early.
+    pub fn from_read<Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>) -> Result<Self> {
+        let rows = read.rows.iter().map(|row| match row.own()? {
+            MssqlFact::MssqlTable(table) => Ok(CatalogObservation::Table(row.sample, table)),
+            MssqlFact::MssqlIndex(index) => Ok(CatalogObservation::Index(row.sample, index)),
+            _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
+        });
+        Self::bind(&read.header(), read.context.clone(), CatalogSource::Recorded, read.is_complete(), rows)
     }
 
     pub fn bind<D>(

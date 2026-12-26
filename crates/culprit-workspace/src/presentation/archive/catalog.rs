@@ -19,16 +19,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         )
     }
 
-    pub(super) fn table_temporal(&mut self) -> Result<()> {
-        let analysis = resources::table_temporal_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::table_temporal(&analysis.report))
-    }
-
-    pub(super) fn table_full_text(&mut self) -> Result<()> {
-        let analysis = resources::table_full_text_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::table_full_text(&analysis.report))
-    }
-
     pub(super) fn database_properties(&mut self) -> Result<()> {
         let analysis = resources::database_properties_in(self.capture, self.roster)?;
         self.output.emit(&analysis, || native::database_properties(&analysis.report))

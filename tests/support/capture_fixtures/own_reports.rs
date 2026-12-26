@@ -50,7 +50,11 @@ macro_rules! own_reports {
 
             /// What the engine makes of the capture in the archive.
             pub fn replayed(capture: &EvidenceCapture) -> CollectedResourceAnalysis<EngineReport> {
-                engine_report_in(capture, &culprit_portable_roster::builtin_roster(), KIND).unwrap()
+                explain(capture).unwrap()
+            }
+
+            pub fn explain(capture: &EvidenceCapture) -> culprit_model::Result<CollectedResourceAnalysis<EngineReport>> {
+                engine_report_in(capture, &culprit_portable_roster::builtin_roster(), KIND)
             }
 
             pub fn section(sections: &SectionSet) -> Option<&$held<$report>> {
@@ -66,5 +70,7 @@ own_reports! {
     change_feed => ChangeFeed(Vec<culprit_mssql::operations::change_feed::ChangeFeedReport>),
     columnstore_rowgroups => ColumnstoreRowgroups(Box<culprit_mssql::columnstore_rowgroups::ColumnstoreRowgroupReport>),
     full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
+    table_full_text => TableFullText(Box<culprit_mssql::catalog::tables::TableFullTextReport>),
     table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),
+    table_temporal => TableTemporal(Box<culprit_mssql::catalog::tables::TableTemporalReport>),
 }

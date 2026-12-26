@@ -97,8 +97,6 @@ fn present_selected(
         Some(Analysis::Cleanup) => view.cleanup(),
         Some(Analysis::IndexedViews) => view.indexed_views(),
         Some(Analysis::IndexConfiguration) => view.index_configuration(),
-        Some(Analysis::TableTemporal) => view.table_temporal(),
-        Some(Analysis::TableFullText) => view.table_full_text(),
         Some(Analysis::DatabaseProperties) => view.database_properties(),
         Some(Analysis::Storage) => view.storage(),
         Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),

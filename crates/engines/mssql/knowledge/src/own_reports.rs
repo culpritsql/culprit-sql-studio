@@ -19,12 +19,15 @@ pub mod performance_counters;
 pub mod query_compilation;
 pub mod request_memory;
 pub mod storage;
-pub mod table_catalog;
+mod table_catalog;
+pub mod table_full_text;
 pub mod table_memory;
+pub mod table_temporal;
 mod task_space;
 
 use crate::{
     backup_history::BackupHistoryReport,
+    catalog::tables::{TableFullTextReport, TableTemporalReport},
     columnstore_rowgroups::ColumnstoreRowgroupReport,
     facts::{
         MssqlFact,
@@ -91,11 +94,23 @@ culprit_check_kit::own_reports! {
             text: full_text_populations::text,
             shown: full_text_populations::shown,
         },
+        table_full_text => TableFullText(Box<TableFullTextReport>) {
+            own_screen: "each entry is a tag on its table",
+            header: report_sections::table_full_text,
+            text: table_full_text::text,
+            shown: table_full_text::shown,
+        },
         table_memory => TableMemory(Vec<TableMemoryReport>) {
             own_screen: "each saved read is about one table, with what the server said about it",
             header: report_sections::table_memory,
             text: table_memory::text,
             shown: table_memory::shown,
+        },
+        table_temporal => TableTemporal(Box<TableTemporalReport>) {
+            own_screen: "each entry is a tag on its table",
+            header: report_sections::table_temporal,
+            text: table_temporal::text,
+            shown: table_temporal::shown,
         },
         task_space => TaskSpace(Box<TaskSpaceReport>) {
             own_screen: "each entry is joined to its recorded task and shows the statement",
@@ -113,7 +128,9 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
         ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
         ReportDecl { slot: slot::CHANGE_FEED, explain: change_capture::scanned::<ChangeFeedReport, _> },
         ReportDecl { slot: slot::FULL_TEXT_POPULATIONS, explain: full_text_populations::scanned },
+        ReportDecl { slot: slot::TABLE_FULL_TEXT, explain: table_full_text::scanned },
         ReportDecl { slot: slot::TABLE_MEMORY, explain: table_memory::scanned },
+        ReportDecl { slot: slot::TABLE_TEMPORAL, explain: table_temporal::scanned },
         ReportDecl { slot: slot::TASK_SPACE, explain: task_space::scanned },
     ];
 }
@@ -189,6 +206,15 @@ where
             explain: full_text_populations::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::TableFullText,
+            datasets: &[DatasetFields::Tables],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("table-full-text"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: table_full_text::local }),
+            explain: table_full_text::saved,
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::TableMemory,
             datasets: &[DatasetFields::Native(MssqlDataset::TableMemory)],
             place: ReportPlace::Database,
@@ -196,6 +222,15 @@ where
             archive: Archive::Masked("table-memory"),
             local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: table_memory::local }),
             explain: table_memory::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::TableTemporal,
+            datasets: &[DatasetFields::Tables],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Original("table-temporal"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: table_temporal::local }),
+            explain: table_temporal::saved,
         },
         SavedReportDecl {
             kind: MssqlReportKind::TaskSpace,
@@ -216,6 +251,8 @@ where
                 Some(|scan, read| SavedOriginals::FullTextPopulations.append(scan, read))
             }
             MssqlReportKind::TableMemory => Some(|scan, read| SavedOriginals::TableMemory.append(scan, read)),
+            // A scan reads its tables itself.
+            MssqlReportKind::TableFullText | MssqlReportKind::TableTemporal => None,
             MssqlReportKind::BackupHistory | MssqlReportKind::ColumnstoreRowgroups | MssqlReportKind::TaskSpace => None,
         }
     }

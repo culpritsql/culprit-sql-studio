@@ -2,7 +2,6 @@ use super::*;
 use culprit_core::{EngineReport, EngineReportKind, retained_synthesis::operational_reports::explain_rows};
 use culprit_mssql::own_reports::MssqlReport;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::FullTextPopulationCase;
 use culprit_workspace::fixture_admission::recorded::full_text_population_evidence;
 #[tokio::test]
@@ -84,15 +83,7 @@ async fn wrong_family_or_missing_original_population_body_never_falls_back_to_a_
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());
     let id = &fixture.manifest.capture.observation_id;
-    assert!(
-        analyze(
-            &server,
-            id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableFullText)
-        )
-        .await
-        .0
-    );
+    assert!(analyze(&server, id, own(MssqlReportKind::TableFullText)).await.0);
     std::fs::remove_file(fixture.capture_directory.join(file)).unwrap();
     assert!(analyze(&server, id, own(MssqlReportKind::FullTextPopulations)).await.0);
     assert_eq!(calls.load(Ordering::SeqCst), 0);

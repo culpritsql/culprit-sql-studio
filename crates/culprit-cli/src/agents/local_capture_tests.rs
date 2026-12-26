@@ -476,12 +476,8 @@ async fn temporal_table_configuration_uses_original_local_action_and_canonical_f
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TableTemporal),
-        )
-        .await;
+        let (error, value) =
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::TableTemporal)).await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["historical_context"], true);
         let report = &value["table_temporal"];

@@ -66,8 +66,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         }
         Analysis::PerformanceCounters => performance_counter_evidence(PerformanceCounterCase::Exact),
         Analysis::DatabaseProperties => database_properties_evidence(DatabasePropertiesCase::Exact),
-        Analysis::TableFullText => table_full_text_evidence(TableFullTextCase::Enabled),
-        Analysis::TableTemporal => table_temporal_evidence(TableTemporalCase::Ordinary),
         Analysis::IndexConfiguration => index_configuration_evidence(IndexConfigurationCase::Mixed),
         Analysis::IndexedViews => indexed_views_evidence(IndexedViewsCase::Present),
         Analysis::InstanceResources => instance_resource_evidence(InstanceResourceCase::Exact),
@@ -82,6 +80,8 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "cdc" => cdc_evidence(CdcCase::ErrorAndProgress),
             "change-feed" => change_feed_evidence(ChangeFeedCase::ProgressAndError),
             "full-text-populations" => full_text_population_evidence(FullTextPopulationCase::Processing),
+            "table-full-text" => table_full_text_evidence(TableFullTextCase::Enabled),
+            "table-temporal" => table_temporal_evidence(TableTemporalCase::Ordinary),
             "table-memory" => table_memory_evidence(TableMemoryCase::Exact),
             "task-space" => task_space_evidence_cases().remove(0),
             "group-replication" => group_replication_evidence(GroupReplicationCase::Queued),

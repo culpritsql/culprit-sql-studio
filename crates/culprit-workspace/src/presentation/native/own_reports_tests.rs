@@ -8,7 +8,9 @@ mod cdc;
 mod change_feed;
 mod columnstore_rowgroups;
 mod full_text_populations;
+mod table_full_text;
 mod table_memory;
+mod table_temporal;
 
 /// The text of the report of one capture.
 fn text(report: EngineReport) -> String {

@@ -18,8 +18,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("index_configuration", "each entry sits with its index or heap, and lists its partitions"),
     ("indexed_views", "a list of reads, whose entries hold usage, columns and an index configuration"),
     ("numa_nodes", "a list of reads, each with several kinds of nodes"),
-    ("table_full_text", "each entry is a tag on its table"),
-    ("table_temporal", "each entry is a tag on its table"),
     ("instance_resources", "schedulers, nodes and processor use, each with its own read time"),
     ("storage", "a second block that counts the files, with its own source and limits"),
     ("performance_counters", "each entry has a second level of native details, and the ratios come below"),

@@ -3,7 +3,6 @@ use crate::presentation::text::compact_label;
 use culprit_core::{IndexStat, SnapshotDraft, TableStat};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Engine, coverage::SourceState, error::Result, t};
-use culprit_mssql_portable::reports::catalog::TableFullTextEntry;
 use culprit_portable_roster::engine_ids;
 use serde_json::{Value, json};
 
@@ -101,18 +100,12 @@ pub fn table_full_text(
         return Ok(None);
     };
     let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    let mut value = full_text_fields(entry);
+    let mut value = culprit_mssql::own_reports::table_full_text::table_fields(entry);
     let (source_reason, limitations) = report.disclosed_source_and_limitations(policy);
     value["source_state"] = json!(report.source_state);
     value["source_reason"] = json!(source_reason);
     value["limitations"] = json!(limitations);
     Ok(Some(value))
-}
-
-pub(crate) fn full_text_fields(entry: &TableFullTextEntry) -> Value {
-    json!({
-        "summary":entry.summary,"metrics":entry.metrics,"qualification":entry.qualification,"verify":entry.verify,
-    })
 }
 
 pub fn table_temporal(

@@ -20,7 +20,6 @@ use culprit_mssql::{
     query_store::compilation::report::CompilationReport, resources::instance::report::InstanceResourceReport,
 };
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
-use culprit_mssql_portable::reports::catalog::{TableFullTextReport, TableTemporalReport};
 
 use culprit_evidence::original_projection::state::reports::invalid_receipt;
 use std::sync::LazyLock;
@@ -71,10 +70,6 @@ native_analyses!(
             performance_counters_in(All, performance_counters, owner = access),
         DatabaseProperties(DatabasePropertiesReport) => &[Dataset::Operational];
             database_properties_in(All, database_properties, owner = access),
-        TableFullText(TableFullTextReport) => &[Dataset::Tables];
-            table_full_text(Sole, |rows| catalog(rows).and_then(CatalogOriginal::full_text).map_err(invalid_receipt), admitted = table_full_text_in),
-        TableTemporal(TableTemporalReport) => &[Dataset::Tables];
-            table_temporal(Sole, |rows| catalog(rows).and_then(CatalogOriginal::temporal).map_err(invalid_receipt), admitted = table_temporal_in),
         IndexConfiguration(IndexConfigurationReport) => &[Dataset::Indexes, Dataset::Tables];
             index_configuration(Sole, |rows| catalog(rows)?.configurations(), local = configuration_report::explain_capture, admitted = index_configuration_in),
         IndexedViews(IndexedViewsReport) => &[Dataset::Indexes];
