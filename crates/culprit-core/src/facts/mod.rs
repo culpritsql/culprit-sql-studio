@@ -498,20 +498,11 @@ impl crate::telemetry::SourceReadQuestion {
 }
 
 mod report_projection;
-pub(crate) use report_projection::CleanupObservation;
+pub(crate) use report_projection::cleanup_parts;
 
 impl EngineFact {
     pub(crate) fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
         ask!(jobs, self, |fact| fact.native_schedule(), None)
-    }
-
-    fn cleanup_observation(&self) -> Option<CleanupObservation<'_>> {
-        match self {
-            Self::Mssql(fact) => fact.cleanup_observation(),
-            Self::Postgres(fact) => fact.cleanup_observation(),
-            // The report on cleanup then has no row of this engine.
-            _ => None,
-        }
     }
 
     pub(crate) fn commit_observation(

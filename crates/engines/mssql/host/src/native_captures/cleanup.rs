@@ -227,10 +227,7 @@ fn report(captured: &Captured) -> Result<CleanupReport> {
             reason: None,
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::cleanup::explain(
-        culprit_core::analysis::cleanup::CleanupEvidence { retention: None, native: &native },
-        &sources,
-    )
+    culprit_core::analysis::cleanup::explain(&native, &sources)
 }
 
 struct ExpectedWork {

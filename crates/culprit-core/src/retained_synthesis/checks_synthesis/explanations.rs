@@ -608,10 +608,10 @@ impl<'a> OriginalObservation<'a> {
         } else {
             match source.observation.snapshot().map(|header| header.dataset) {
                 Some(SnapshotDataset::Cleanup) => {
-                    match record.operational().and_then(|row| row.body.cleanup_observation()) {
-                        Some(crate::facts::CleanupObservation::Horizon(_)) => Self::Cleanup,
-                        _ => return Err(locate_error!(invalid())),
+                    if !record.operational().is_some_and(crate::Observation::has_a_cleanup_incident) {
+                        return Err(locate_error!(invalid()));
                     }
+                    Self::Cleanup
                 }
                 Some(SnapshotDataset::NativeFailures) => Self::Failures(failures(original, position, peers)?),
                 Some(SnapshotDataset::Operational) => match declared_meaning(source)? {

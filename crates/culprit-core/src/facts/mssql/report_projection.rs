@@ -4,7 +4,6 @@ use culprit_model::i18n::ReportText;
 
 pub(crate) trait MssqlReportFact {
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
-    fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
     fn commit_observation(
         &self,
         original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
@@ -17,15 +16,6 @@ impl MssqlReportFact for MssqlFact {
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
         match self {
             Self::AgentJobs { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),
-            _ => None,
-        }
-    }
-
-    fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>> {
-        use crate::facts::CleanupObservation;
-        match self {
-            Self::MssqlCleanupHorizon(row) => Some(CleanupObservation::Horizon(row)),
-            Self::MssqlPersistentVersionStore(store) => Some(CleanupObservation::VersionStore(store)),
             _ => None,
         }
     }

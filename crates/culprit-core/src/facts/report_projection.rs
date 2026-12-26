@@ -1,50 +1,50 @@
 //! Project report inputs out of the concrete saved evidence union.
 
-use culprit_mssql::operations::transactions::MssqlCleanupHorizon;
-use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
-use culprit_postgres_knowledge::retention::{RetentionCoverage, RetentionObservation};
-
+use super::{EngineFact, ask};
 use crate::{Observation, ObservationBody};
-use culprit_model::{Error, Result, locate_error, t};
+use culprit_check_kit::own_cleanup::{CleanupFinding, CleanupParts, CleanupRow, OwnCleanup, invalid_cleanup};
+use culprit_model::{Error, Result, SourceOutcome, cleanup_report::CleanupReference, locate_error, t};
+use culprit_protocol::own_rows::Lends;
 
-pub(crate) enum CleanupObservation<'a> {
-    Holder(&'a RetentionObservation),
-    Coverage(&'a RetentionCoverage),
-    Horizon(&'a MssqlCleanupHorizon),
-    VersionStore(&'a culprit_mssql::operations::persistent_versions::MssqlPersistentVersionStore),
-}
-
-impl CleanupObservation<'_> {
-    pub(crate) fn is_empty_horizon(&self) -> bool {
-        matches!(self, Self::Horizon(row) if row.is_empty())
+/// What `rows` of one scan or one capture say together. Their engine explains them, and it is the same one for all.
+pub(crate) fn cleanup_parts(rows: &[&Observation], sources: &[SourceOutcome]) -> Result<CleanupParts> {
+    fn of<'a, Own: OwnCleanup>(_: &'a Own, rows: &[&'a Observation], sources: &[SourceOutcome]) -> Result<CleanupParts>
+    where
+        EngineFact: Lends<Own>,
+    {
+        let own = |row: &&'a Observation| {
+            let own = row.body.engine_fact().and_then(Lends::<Own>::lend)?;
+            own.cleanup_finding(&row.source)?;
+            Some(CleanupRow { reference: row.cleanup_reference(), own })
+        };
+        let rows = rows.iter().map(own).collect::<Option<_>>().ok_or_else(|| locate_error!(invalid_cleanup()))?;
+        Own::explain_cleanup(rows, sources)
     }
+    let Some(first) = rows.first() else { return Ok(CleanupParts::default()) };
+    let invalid = || locate_error!(invalid_cleanup());
+    ask!(cleanup, first.body.engine_fact().ok_or_else(invalid)?, |own| of(own, rows, sources), Err(invalid()))
 }
 
 impl ObservationBody {
-    pub(crate) fn cleanup_observation(&self) -> Option<CleanupObservation<'_>> {
-        self.engine_fact()?.cleanup_observation()
-    }
-
     pub(crate) fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
         self.engine_fact()?.log_file_reset()
-    }
-
-    pub(crate) fn statement_event_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
-        self.engine_fact()?.statement_event_work()
     }
 }
 
 impl Observation {
-    /// Bind each source-qualified cleanup point before using it in a scan or replayed report.
-    pub(crate) fn cleanup_point(&self) -> Option<CleanupObservation<'_>> {
-        use culprit_mssql::operations::reads::cleanup::CleanupFamily;
-        let point = self.body.cleanup_observation()?;
-        let family = match point {
-            CleanupObservation::Horizon(_) => CleanupFamily::Horizon,
-            CleanupObservation::VersionStore(_) => CleanupFamily::Persistent,
-            CleanupObservation::Holder(_) | CleanupObservation::Coverage(_) => return Some(point),
-        };
-        family.accepts_source(&self.source).then_some(point)
+    /// What this row says about cleanup, if its engine puts it into that report.
+    pub(crate) fn cleanup_finding(&self) -> Option<CleanupFinding> {
+        ask!(cleanup, self.body.engine_fact()?, |fact| fact.cleanup_finding(&self.source), None)
+    }
+
+    /// Whether the report on cleanup also explains an incident that rests on this row.
+    pub(crate) fn has_a_cleanup_incident(&self) -> bool {
+        let Some(fact) = self.body.engine_fact() else { return false };
+        ask!(cleanup, fact, |fact| fact.explains_an_incident(), false)
+    }
+
+    pub(crate) fn cleanup_reference(&self) -> CleanupReference {
+        CleanupReference { source: self.source.to_string(), observation_key: self.key.clone(), identity: None }
     }
 
     pub(crate) fn request_work_entry(

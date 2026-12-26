@@ -1,13 +1,14 @@
 //! Portable cleanup report assembly: source outcome validation, entry ordering, limitations, and summary.
 
-use culprit_check_kit::maintenance::RetentionDetails;
+use culprit_check_kit::{
+    maintenance::RetentionDetails,
+    own_cleanup::{CleanupParts, invalid_cleanup},
+};
 use culprit_model::{i18n::ReportText, message};
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    CollectorNote, Error, Result, SourceId, SourceOutcome, SourceState,
-    cleanup_report::{CleanupExplanation, CleanupReport},
-    format, locate_error, t,
+    CollectorNote, Result, SourceId, SourceOutcome, SourceState, cleanup_report::CleanupReport, format, locate_error, t,
 };
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
@@ -86,7 +87,7 @@ pub fn merge_source_outcomes(
 /// Validate cleanup source outcome bounds, control characters, and uniqueness.
 pub fn validate_source_outcomes(sources: &[SourceOutcome]) -> Result<()> {
     if sources.len() > MAX_CLEANUP_SOURCE_OUTCOMES {
-        return Err(locate_error!(invalid()));
+        return Err(locate_error!(invalid_cleanup()));
     }
     let mut outcomes = BTreeSet::new();
     for source in sources {
@@ -95,7 +96,7 @@ pub fn validate_source_outcomes(sources: &[SourceOutcome]) -> Result<()> {
             || source.source.chars().any(char::is_control)
             || !outcomes.insert(source.source.as_str())
         {
-            return Err(locate_error!(invalid()));
+            return Err(locate_error!(invalid_cleanup()));
         }
     }
     Ok(())
@@ -147,8 +148,7 @@ pub fn finish_scan(
 /// Combine each original once. A repeated source and row key across families cannot identify two entries.
 pub fn build_report(
     sources: Vec<SourceOutcome>,
-    points: Vec<CleanupExplanation>,
-    retained: RetentionDetails,
+    CleanupParts { points, retained }: CleanupParts,
     unknown_source: bool,
 ) -> Result<CleanupReport> {
     let has_points = !points.is_empty();
@@ -163,7 +163,7 @@ pub fn build_report(
         let (a, b) = (&pair[0].reference, &pair[1].reference);
         a.source == b.source && a.observation_key == b.observation_key
     }) {
-        return Err(locate_error!(invalid()));
+        return Err(locate_error!(invalid_cleanup()));
     }
     let summary = if entries.is_empty() {
         t!("view.cleanup.summary.empty")
@@ -215,14 +215,10 @@ fn limitations(
     limitations
 }
 
-pub fn invalid() -> Error {
-    Error::invalid(t!("view.cleanup.invalid"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::cleanup_report::CleanupReference;
+    use culprit_model::cleanup_report::{CleanupExplanation, CleanupReference};
 
     #[test]
     fn validate_source_outcomes_rejects_duplicates_and_oversized_lists() {
@@ -249,7 +245,7 @@ mod tests {
         let retained = RetentionDetails { coverage_unknown: true, order_unknown: true, ..Default::default() };
         let expected = limitations(&sources, true, &retained, true);
         assert_eq!(expected.len(), 9);
-        let report = build_report(sources, Vec::new(), retained, true).unwrap();
+        let report = build_report(sources, CleanupParts { retained, ..CleanupParts::default() }, true).unwrap();
         assert!(report.entries.is_empty());
         assert_eq!(report.limitations.len(), 7);
         assert_eq!(
@@ -302,7 +298,7 @@ mod tests {
                 verify: said(),
             };
             let points = originals.iter().map(entry).collect();
-            let report = build_report(Vec::new(), points, RetentionDetails::default(), false).ok()?;
+            let report = build_report(Vec::new(), CleanupParts { points, ..CleanupParts::default() }, false).ok()?;
             let named = |entry: CleanupExplanation| (entry.reference.source, entry.reference.observation_key);
             Some(report.entries.into_iter().map(named).collect::<Vec<_>>())
         };
@@ -360,11 +356,7 @@ mod tests {
         };
         let count = |mut notes: Vec<CollectorNote>| {
             let refused = BTreeSet::from(["first".to_owned()]);
-            let report = finish_scan(
-                build_report(Vec::new(), Vec::new(), RetentionDetails::default(), false),
-                &mut notes,
-                refused,
-            );
+            let report = finish_scan(build_report(Vec::new(), CleanupParts::default(), false), &mut notes, refused);
             assert!(report.unwrap().limitations.contains(&message!("view.cleanup.invalid").into()));
             notes.len()
         };
@@ -374,11 +366,7 @@ mod tests {
         assert_eq!(count(vec![note("second", invalid())]), 2);
         assert_eq!(count(vec![note("first", message!("view.cleanup.limit.point"))]), 2);
         let mut notes = Vec::new();
-        assert!(finish_scan(Err(invalid_report()), &mut notes, BTreeSet::new()).is_none());
+        assert!(finish_scan(Err(invalid_cleanup()), &mut notes, BTreeSet::new()).is_none());
         assert_eq!(notes[0].collector, "cleanup");
-    }
-
-    fn invalid_report() -> Error {
-        super::invalid()
     }
 }

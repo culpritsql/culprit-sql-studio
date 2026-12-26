@@ -70,7 +70,6 @@ impl From<RetentionObservation> for EngineFact {
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool;
 }
@@ -80,15 +79,6 @@ impl PostgresRecords for PostgresFact {
         match self {
             PostgresFact::SourceQuestion(question) => Some(SourceReadQuestion::Postgres(*question)),
             PostgresFact::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
-            _ => None,
-        }
-    }
-
-    fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>> {
-        use crate::facts::CleanupObservation;
-        match self {
-            PostgresFact::Retention(row) => Some(CleanupObservation::Holder(row)),
-            PostgresFact::RetentionCoverage(row) => Some(CleanupObservation::Coverage(row)),
             _ => None,
         }
     }

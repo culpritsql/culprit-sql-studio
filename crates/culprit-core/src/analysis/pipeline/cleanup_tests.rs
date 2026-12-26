@@ -1,5 +1,5 @@
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::cleanup::{self, CleanupEvidence};
+use crate::analysis::cleanup;
 use crate::analysis::waits::snapshot_with;
 use crate::{source_id, telemetry::*};
 use culprit_model::Counter;
@@ -20,6 +20,7 @@ use culprit_mssql::operations::{
     transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
 };
 use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
+use culprit_postgres_knowledge::cleanup_view;
 use culprit_postgres_knowledge::retention::RetentionCoverage;
 use culprit_postgres_knowledge::retention::RetentionSnapshot;
 use culprit_postgres_knowledge::retention::{
@@ -159,13 +160,17 @@ fn retention(snapshot: &Snapshot) -> Option<&RetentionSnapshot> {
 fn assert_matches_pure_view(mut snapshot: Snapshot) -> CleanupReport {
     let raw: Vec<_> = crate::facts::mssql::cleanups(&snapshot).cloned().collect();
     let retained = retention(&snapshot).cloned();
-    let expected = cleanup::explain(
-        CleanupEvidence {
-            retention: retained.as_ref(),
-            native: &raw.iter().flat_map(|read| &read.observations).collect::<Vec<_>>(),
-        },
-        &snapshot.sources,
-    )
+    let expected = match &retained {
+        Some(population) => {
+            assert!(raw.is_empty(), "a scan has the rows of one engine");
+            let parts = cleanup_view::explain_population(population, &snapshot.sources).unwrap();
+            cleanup::explain_parts(parts, &snapshot.sources)
+        }
+        None => {
+            let rows = raw.iter().flat_map(|read| &read.observations).collect::<Vec<_>>();
+            cleanup::explain(&rows, &snapshot.sources)
+        }
+    }
     .unwrap();
     let unrelated = outcome("unrelated-native-cpu", SourceState::Unavailable);
     snapshot.sources.push(unrelated.clone());
@@ -264,10 +269,7 @@ fn native_cleanup_replay_binds_each_declared_source_to_its_own_type() {
             assert!(point.is_valid(), "the original is a structurally valid operational sample");
             let accepted = name == declared || name == "embedded.cleanup-source";
             assert_eq!(read.is_valid(), accepted, "{name} carrying {declared}");
-            let report = cleanup::explain(
-                CleanupEvidence { retention: None, native: &[point] },
-                &[outcome(name, SourceState::Collected)],
-            );
+            let report = cleanup::explain(&[point], &[outcome(name, SourceState::Collected)]);
             assert_eq!(report.is_ok(), accepted, "{name} carrying {declared}");
         }
     }

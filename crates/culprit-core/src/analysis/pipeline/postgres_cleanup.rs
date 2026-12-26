@@ -1,6 +1,6 @@
 //! Bind PostgreSQL retention populations and source outcomes to the cleanup report.
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::cleanup::{self, CleanupEvidence};
+use crate::analysis::cleanup;
 use culprit_checks::views::cleanup as portable;
 use culprit_model::{SourceOutcome, cleanup_report::CleanupReport};
 use culprit_postgres_knowledge::{cleanup_view, retention::RetentionSnapshot};
@@ -30,7 +30,11 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
         let positive = native.iter().any(|row| row.source == *source);
         portable::withhold_invalid_source(&mut sources, source, positive);
     }
-    let explained = cleanup::explain(CleanupEvidence { retention, native: &native }, &sources);
+    let explained = match retention {
+        Some(population) => cleanup_view::explain_population(population, &sources)
+            .and_then(|parts| cleanup::explain_parts(parts, &sources)),
+        None => cleanup::explain(&native, &sources),
+    };
     portable::finish_scan(explained, &mut snapshot.notes, invalid)
 }
 
@@ -42,5 +46,8 @@ fn selected_sources(snapshot: &Snapshot, population: &RetentionSnapshot) -> Vec<
         .filter(|source| names.contains(source.source.as_str()) || cleanup_view::is_cleanup_source(&source.source))
         .cloned()
         .collect::<Vec<_>>();
-    cleanup::merge_sources(&selected, Some(population))
+    portable::merge_source_outcomes(
+        &selected,
+        population.sources.iter().map(|source| (source.source.as_str(), source.state)),
+    )
 }

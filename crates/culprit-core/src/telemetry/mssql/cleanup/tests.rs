@@ -1,6 +1,6 @@
 use super::CleanupSnapshot;
+use culprit_check_kit::own_cleanup::MAX_CLEANUP_ROWS;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample};
-use culprit_mssql::operations::transactions::MAX_CLEANUP_OBSERVATIONS;
 use culprit_mssql::operations::transactions::MssqlCleanupHorizon;
 
 fn captured() -> CleanupSnapshot {
@@ -55,7 +55,7 @@ fn cleanup_snapshots_reject_foreign_sources_duplicates_and_invalid_read_clocks()
 #[test]
 fn bounded_empty_cleanup_points_do_not_authorize_unrelated_operational_facts() {
     let mut captured = captured();
-    captured.observations = vec![captured.observations[0].clone(); MAX_CLEANUP_OBSERVATIONS + 1];
+    captured.observations = vec![captured.observations[0].clone(); MAX_CLEANUP_ROWS + 1];
     assert!(!captured.is_valid());
     captured.observations.clear();
     assert!(captured.is_valid(), "source outcomes still determine empty, failed or unavailable coverage");

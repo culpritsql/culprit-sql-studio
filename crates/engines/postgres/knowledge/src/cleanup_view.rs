@@ -1,7 +1,10 @@
 //! Qualify captured or replayed cleanup retainers before describing the original holders.
 use crate::retention::{MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionSourceCoverage, oldest_retention_holders};
 use crate::scan_sources::{CLEANUP_PREPARED, CLEANUP_SLOTS, OPEN_TRANSACTIONS};
-use culprit_check_kit::maintenance::RetentionDetails;
+use culprit_check_kit::{
+    maintenance::RetentionDetails,
+    own_cleanup::{CleanupParts, invalid_cleanup},
+};
 use culprit_model::coverage::consistent_source;
 use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
@@ -139,14 +142,20 @@ impl RetentionSnapshot {
     }
 }
 
+/// What a whole population says that one read of this server brought.
+pub fn explain_population(population: &RetentionSnapshot, sources: &[SourceOutcome]) -> Result<CleanupParts> {
+    let retained = retention_details(Some(population), Vec::new(), None, sources)?;
+    Ok(CleanupParts { retained, ..CleanupParts::default() })
+}
+
 /// Whole snapshots and per-row captures are alternative evidence for the same population.
-pub fn retention_details<'a>(
+pub(crate) fn retention_details<'a>(
     original: Option<&'a RetentionSnapshot>,
     mut holders: Vec<&'a RetentionObservation>,
     metadata: Option<&RetentionCoverage>,
     sources: &[SourceOutcome],
 ) -> Result<RetentionDetails> {
-    let invalid = || locate_error!(culprit_model::Error::invalid(t!("view.cleanup.invalid")));
+    let invalid = || locate_error!(invalid_cleanup());
     if let Some(snapshot) = original {
         if !holders.is_empty() || metadata.is_some() || !snapshot.is_valid() || !snapshot.agrees_with(sources) {
             return Err(invalid());

@@ -65,6 +65,7 @@ jobs = "Scheduled jobs and their last runs."
 failures = "Failures the engine wrote to its own log."
 questions = "A question about the source that a read of the current state answers."
 health = "Counters and files whose state is a health verdict."
+cleanup = "What holds cleanup back."
 maintenance = "Progress of vacuums and index builds."
 recovery = "Requests canceled on a readable secondary."
 failure_files = "Failure files opened without a server."
@@ -99,7 +100,7 @@ host = true
 package = "culprit-mssql"
 fact = "facts::MssqlFact"
 over = ["Activity", "Source", "Row"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "recovery", "failure_files", "wording", "definitions", "investigations", "replication", "scopes", "selections"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "recovery", "failure_files", "wording", "definitions", "investigations", "replication", "scopes", "selections"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
@@ -129,7 +130,7 @@ host = true
 package = "culprit-postgres-knowledge"
 fact = "facts::PostgresFact"
 over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "cleanup", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes"]
 datasets = { dataset = "source_question::PostgresDataset", question = "source_question::PostgresQuestion" }
 histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"

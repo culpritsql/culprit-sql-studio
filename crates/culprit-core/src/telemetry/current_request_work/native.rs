@@ -81,7 +81,7 @@ impl CurrentRequestWorkProfile {
         match self {
             Self::ClickHouseProcess => CURRENT_REQUEST_WORK.guidance(),
             Self::MysqlStatementEvent => culprit_mysql_knowledge::request_work::guidance(
-                rows.iter().filter_map(|row| row.body.statement_event_work()),
+                rows.iter().filter_map(|row| row.body.engine_fact()?.statement_event_work()),
             ),
             Self::MssqlRequest => culprit_mssql::request_work::guidance(),
             Self::PostgresCopy => culprit_postgres_knowledge::request_work::guidance(),

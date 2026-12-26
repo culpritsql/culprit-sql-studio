@@ -185,8 +185,6 @@ mod tests {
     }
 }
 
-pub const MAX_CLEANUP_OBSERVATIONS: usize = 10_000;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api=culprit_model)]
 pub struct CleanupSnapshot<Row> {
@@ -202,7 +200,7 @@ pub trait CleanupSample: SnapshotSample {
 
 impl<Row: CleanupSample> CleanupSnapshot<Row> {
     pub fn is_valid(&self) -> bool {
-        self.observations.len() <= MAX_CLEANUP_OBSERVATIONS
+        self.observations.len() <= culprit_check_kit::own_cleanup::MAX_CLEANUP_ROWS
             && culprit_model::ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
             && original_rows(&self.source, &self.observations, CleanupSample::is_cleanup_sample)
     }

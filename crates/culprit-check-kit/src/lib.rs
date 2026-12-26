@@ -40,6 +40,7 @@ pub mod lock_advice;
 pub mod maintenance;
 pub mod outlook;
 pub mod own_checks;
+pub mod own_cleanup;
 pub mod own_conditions;
 pub mod own_incidents;
 pub mod own_reports;

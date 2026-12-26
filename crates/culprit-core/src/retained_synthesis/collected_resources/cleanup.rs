@@ -75,11 +75,8 @@ fn from_original_impl(original: &NativeProjection<'_>, roster: Option<&Roster>) 
     if sources.is_empty() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    culprit_core::analysis::cleanup::explain(
-        culprit_core::analysis::cleanup::CleanupEvidence { retention: None, native: &observations },
-        &sources,
-    )
-    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
+    culprit_core::analysis::cleanup::explain(&observations, &sources)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }
 
 #[cfg(test)]

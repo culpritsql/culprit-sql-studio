@@ -210,6 +210,14 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // What holds cleanup back.
+    (cleanup, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Postgres($fact) => $answer,
+            _ => $none,
+        }
+    };
     // Progress of vacuums and index builds.
     (maintenance, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {

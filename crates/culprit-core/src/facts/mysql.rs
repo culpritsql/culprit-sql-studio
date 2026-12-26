@@ -19,7 +19,7 @@ pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, CapturedOperationalRead, ActivityBlockingFocusResult>;
 
 impl EngineFact {
-    pub(super) fn statement_event_work(
+    pub(crate) fn statement_event_work(
         &self,
     ) -> Option<&culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation> {
         let Self::Mysql(fact) = self else { return None };

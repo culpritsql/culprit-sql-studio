@@ -1,6 +1,6 @@
 //! Bind independent SQL Server cleanup acquisitions and qualify each source separately.
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::cleanup::{self, CleanupEvidence};
+use crate::analysis::cleanup;
 use culprit_checks::views::cleanup as portable;
 use culprit_model::{SourceOutcome, cleanup_report::CleanupReport};
 use culprit_mssql::operations::reads::cleanup::CleanupFamily;
@@ -33,7 +33,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {
         let positive = native.iter().any(|row| row.source == *source);
         portable::withhold_invalid_source(&mut sources, source, positive);
     }
-    let explained = cleanup::explain(CleanupEvidence { retention: None, native: &native }, &sources);
+    let explained = cleanup::explain(&native, &sources);
     portable::finish_scan(explained, &mut snapshot.notes, invalid)
 }
 

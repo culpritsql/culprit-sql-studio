@@ -2,6 +2,7 @@
 use crate::{
     CommitLogIncreases,
     evidence::NativeProjection,
+    facts::{EngineFact, MssqlFact},
     telemetry::{ActivityFrameEvidence, SnapshotDataset, StorageRead},
 };
 use culprit_model::{Result, error_detail::CollectionStop, locate_error};
@@ -52,9 +53,12 @@ fn record<'a>(
     match header.dataset {
         SnapshotDataset::Cleanup => {
             for (reference, point) in points {
-                let Some(crate::facts::CleanupObservation::Horizon(horizon)) = point.cleanup_point() else {
+                let Some(EngineFact::Mssql(MssqlFact::MssqlCleanupHorizon(horizon))) = point.body.engine_fact() else {
                     continue;
                 };
+                if point.cleanup_finding().is_none() {
+                    continue;
+                }
                 let coverage = header
                     .sources
                     .iter()
