@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::{
-    DiagnosticCaptureRef, ObservedSample, SourcePartition, StateSnapshotDescription,
+    DiagnosticCaptureRef, ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription,
+    activity::RequestSession,
     own_rows::{
-        MemberReads, SharedBody, StoredRow,
+        EngineRow, HostRow, KeptFact, Lends, MemberReads, SharedBody, StoredRow,
         test_support::{SavedRead as SavedCapture, SavedRow},
     },
     own_scan,
@@ -532,4 +533,90 @@ fn a_window_lists_who_holds_memory_for_a_report_that_says_so_and_never_for_anoth
     assert_eq!(window.participants(&made(RiverReport::Basin)).unwrap(), &*DAMS);
     assert_refused(window.participants(&made(RiverReport::Flood)), DeliveryProblem::Integrity);
     assert!(report(RiverReport::Flood).window.is_none());
+}
+
+/// A reading as the river's engine records it. An older one keeps the host's rows inside.
+#[derive(Clone, Debug, PartialEq)]
+enum Reading<Row> {
+    Level(u32),
+    Earlier(Vec<Row>),
+}
+
+impl<Row: HostRow> KeptFact for Reading<Row> {
+    type Row = Row;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct KeptRow {
+    source: ObservedSourceId,
+    key: String,
+    reading: Reading<KeptRow>,
+}
+
+impl KeptRow {
+    fn new(key: &str, reading: Reading<KeptRow>) -> Self {
+        Self { source: "gauges".into(), key: key.into(), reading }
+    }
+}
+
+impl StoredRow for KeptRow {
+    fn sample(&self) -> ObservedSample<'_> {
+        ObservedSample::plain(&self.source, &self.key, MeasurementScope::Database)
+    }
+    fn is_valid(&self) -> bool {
+        true
+    }
+    fn shared_body(&self) -> Option<SharedBody<'_>> {
+        None
+    }
+}
+
+impl RequestSession for Infallible {
+    fn profile_for_engine(_: &EngineId) -> Option<&'static culprit_model::Profile> {
+        None
+    }
+    fn waits_between_statements(_: &EngineId) -> bool {
+        false
+    }
+}
+
+impl HostRow for KeptRow {
+    type Session = Infallible;
+    type Lock = Infallible;
+    type Source = ();
+    fn rename(&mut self, key: String) {
+        self.key = key;
+    }
+}
+
+impl Lends<Reading<KeptRow>> for KeptRow {
+    fn lend(&self) -> Option<&Reading<KeptRow>> {
+        Some(&self.reading)
+    }
+}
+
+/// The rule of the river's engine, written once.
+fn highest<Row>(rows: &[Row]) -> Option<u32>
+where
+    Row: EngineRow + Lends<Reading<Row::Kept>>,
+    Row::Kept: Lends<Reading<Row::Kept>>,
+{
+    let level = |row: &Row| match row.lend()? {
+        Reading::Level(level) => Some(*level),
+        Reading::Earlier(rows) => highest(rows),
+    };
+    rows.iter().filter_map(level).max()
+}
+
+#[test]
+fn one_rule_reads_the_rows_of_the_host_and_those_of_a_saved_report() {
+    let rows = [
+        KeptRow::new("north", Reading::Level(3)),
+        KeptRow::new("south", Reading::Earlier(vec![KeptRow::new("south", Reading::Level(7))])),
+    ];
+    assert_eq!(highest(&rows), Some(7));
+    let lent: Vec<_> =
+        rows.iter().map(|row| ReadRow { sample: row.sample(), body: ReadBody::Own(&row.reading) }).collect();
+    assert_eq!(highest(&lent), Some(7));
+    assert_eq!(StoredRow::sample(&lent[1]).key, "south");
 }

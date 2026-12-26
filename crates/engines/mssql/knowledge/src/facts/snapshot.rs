@@ -4,7 +4,7 @@ use super::MssqlFact;
 use crate::dataset::MssqlDataset;
 use culprit_protocol::{
     ObservedSample,
-    own_rows::{HostRow, HostSource, Lends, LendsMut, StoredRow},
+    own_rows::{EngineRow, HostRow, HostSource, KeptFact, Lends, LendsMut, StoredRow},
 };
 use std::collections::BTreeSet;
 
@@ -12,6 +12,15 @@ pub use culprit_protocol::own_rows::RequestIn;
 
 /// SQL Server's facts with the types of the host that keeps them in this row.
 pub type FactIn<Row> = MssqlFact<RequestIn<Row>, <Row as HostRow>::Source, Row>;
+
+impl<Request, Source, Row: HostRow> KeptFact for MssqlFact<Request, Source, Row> {
+    type Row = Row;
+}
+
+/// A row that lends SQL Server's facts: the host's own, or what a saved report gets of it.
+pub trait FactRow: EngineRow + Lends<FactIn<<Self as EngineRow>::Kept>> {}
+
+impl<Row: EngineRow + Lends<FactIn<<Row as EngineRow>::Kept>>> FactRow for Row {}
 
 /// The host's row, as SQL Server sees it.
 pub trait OwnRow: HostRow + LendsMut<FactIn<Self>> + Sized {}
@@ -38,8 +47,8 @@ pub trait SnapshotSample {
     fn is_valid(&self) -> bool;
 }
 
-impl<Row: OwnRow> SnapshotSample for Row {
-    type NativeFact = FactIn<Row>;
+impl<Row: FactRow> SnapshotSample for Row {
+    type NativeFact = FactIn<Row::Kept>;
 
     fn native_fact(&self) -> Option<&Self::NativeFact> {
         self.lend()

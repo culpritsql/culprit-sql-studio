@@ -4,7 +4,7 @@
 use crate::{
     DatasetFields, DiagnosticCaptureRef, NativeReadContext, ObservedSample, StateSnapshotDescription,
     captured_snapshot::{CapturedSnapshotRead, OperationalSource},
-    own_rows::{FactOwner, Lends, SharedBody, StoredRow},
+    own_rows::{EngineRow, FactOwner, KeptFact, Lends, SharedBody, StoredRow},
     source_observation::CollectionSource,
 };
 use culprit_model::{
@@ -31,6 +31,31 @@ impl<'a, Fact> ReadRow<'a, Fact> {
         let ReadBody::Own(fact) = self.body else { return Err(locate_error!(broken())) };
         Ok(fact)
     }
+}
+
+impl<Fact> StoredRow for ReadRow<'_, Fact> {
+    fn sample(&self) -> ObservedSample<'_> {
+        self.sample
+    }
+
+    /// The host checks every row of a capture before it lends one.
+    fn is_valid(&self) -> bool {
+        true
+    }
+
+    fn shared_body(&self) -> Option<SharedBody<'_>> {
+        if let ReadBody::Shared(body) = self.body { Some(body) } else { None }
+    }
+}
+
+impl<Fact> Lends<Fact> for ReadRow<'_, Fact> {
+    fn lend(&self) -> Option<&Fact> {
+        if let ReadBody::Own(fact) = self.body { Some(fact) } else { None }
+    }
+}
+
+impl<Fact: KeptFact> EngineRow for ReadRow<'_, Fact> {
+    type Kept = Fact::Row;
 }
 
 /// A source with fewer rows than its read delivered.

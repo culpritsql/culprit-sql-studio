@@ -130,6 +130,22 @@ pub trait HostRow: StoredRow + Clone + PartialEq {
     fn rename(&mut self, key: String);
 }
 
+/// A row as the rules of an engine read it: the one that the host keeps, or what a saved report gets of it. An engine
+/// writes each rule once, for both.
+pub trait EngineRow: StoredRow {
+    /// The row that the host keeps. It names the host's types inside the facts.
+    type Kept: HostRow;
+}
+
+impl<Row: HostRow> EngineRow for Row {
+    type Kept = Row;
+}
+
+/// Facts whose type names the host's row that keeps them.
+pub trait KeptFact {
+    type Row: HostRow;
+}
+
 /// A request with the host's types for its session and its locks.
 pub type RequestIn<Row> = RequestPoint<<Row as HostRow>::Session, <Row as HostRow>::Lock>;
 
