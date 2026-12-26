@@ -80,13 +80,9 @@ impl RecordedHours {
         } else if asks("t.query_sql_text") && asks("(VALUES ") {
             let queries = self.queries.iter().filter(|query| asked(query.id));
             queries.map(|query| definition(self.text_of(query), sql, parameters)).collect()
-        } else if asks("p.query_plan") && asks("(VALUES ") && !self.shows_plans {
-            let queries = self.queries.iter().filter(|query| asked(query.plan));
-            queries.map(|query| NativeRow::of(&[("id", Val::Int(query.plan)), ("source_bytes", Val::Null)])).collect()
         } else if asks("p.query_plan") && asks("(VALUES ") {
             let queries = self.queries.iter().filter(|query| asked(query.plan));
-            let plan = |query: &Query| self.named(&with_text(query.plan), query, query.plan);
-            queries.map(|query| definition(plan(query), sql, parameters)).collect()
+            queries.map(|query| definition(self.plan_of(query), sql, parameters)).collect()
         } else {
             return None;
         })
@@ -179,6 +175,13 @@ impl RecordedHours {
         let own =
             [("query_text_id", Val::Int(query.id)), ("engine_internal", Val::Int(0)), ("cloud_internal", Val::Int(0))];
         self.named(&extend(&definition_row(query.sql), &own), query, query.id)
+    }
+
+    /// A plan that isn't there yet has its row and its identity, only no text.
+    fn plan_of(&self, query: &Query) -> NativeRow {
+        let row = self.named(&with_text(query.plan), query, query.plan);
+        let texts = ["source_bytes", "payload", "plan_content_digest"].map(|column| (column, Val::Null));
+        if self.shows_plans { row } else { replace(&row, &texts) }
     }
 
     /// The columns that say which query or plan a row is about.

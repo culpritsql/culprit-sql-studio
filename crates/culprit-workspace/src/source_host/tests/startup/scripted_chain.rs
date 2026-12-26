@@ -130,9 +130,14 @@ impl Chain {
     pub(super) fn recalled(&self, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
         let Some(SqlParameter::Text(asked)) = parameters.first() else { return None };
         let read_at = text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string());
+        // A question says its own number. They don't have to come in that order.
         let numbered = |element: &str| {
             let start = format!("<{element} ");
-            asked.split(&start).skip(1).map(str::to_owned).zip(0..).collect::<Vec<_>>()
+            let numbered = |question: &str| {
+                let ordinal = attribute(question, "ordinal").and_then(|ordinal| ordinal.parse().ok());
+                (question.to_owned(), ordinal.unwrap_or_else(|| panic!("{question}")))
+            };
+            asked.split(&start).skip(1).map(numbered).collect::<Vec<(_, i64)>>()
         };
         Some(if asked.starts_with("<texts>") {
             numbered("text").into_iter().map(|(wanted, ordinal)| self.text_of(&wanted, ordinal)).collect()
