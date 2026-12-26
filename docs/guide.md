@@ -121,15 +121,17 @@ gives a scan this:
 | It reads | It refuses |
 |---|---|
 | Query Store: queries, plans and their waits | Open transactions, the waits of the server, performance counters |
-| Tables, indexes, columns, statistics and constraints | The queues for query memory, compiling and workers |
-| The settings of the database and the server | Cached statements and plans, missing-index suggestions |
-| The size of the data files, damaged pages | The speed of the files, the space in tempdb and in the log, the version store |
+| Tables, indexes, columns, statistics and constraints | How often each index is used |
+| The settings of the database and the server | The queues for query memory, compiling and workers |
+| The size of the data files, damaged pages | Cached statements and plans, missing-index suggestions |
+| | The speed of the files, the space in tempdb and in the log, the version store |
 | | The other logins, and sessions without encryption |
 
 The poll for active sessions is refused as a whole. So a collector with such a login never sees who is active or who blocks
 whom, and it opens no incident about that. The poll says so and names the missing right, on SQL Server 2022 and
-2025. In a scan each refused part says "Permission denied (code 300)" and never counts as healthy. On Azure SQL Database
-the right on the database is enough for the poll.
+2025. On Azure SQL Database the right on the database is enough for the poll.
+
+A scan names the missing right once and lists what it couldn't read without it. None of that counts as healthy.
 
 ### SSH jump hosts
 
