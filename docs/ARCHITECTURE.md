@@ -608,8 +608,12 @@ visibility, declared horizon coverage and comparable distances. Database capture
 unsupported holder scopes. Session context, native transaction numbers and separate PVS reads never establish
 an originating SQL owner by themselves.
 
-Deadlock history uses one bounded native event reader and the existing graph parser. Native file/buffer positions,
-event digests and fractional timestamps identify exported events independently of redaction or retry. Interactive
+Deadlock history uses one bounded native event reader and the existing graph parser. A deadlock has one ID, wherever
+somebody reads it: in a scan, in the collector or in a file. Each engine's decoder says in a `DeadlockIdentity` by which
+numbers and times the server itself knows it, and Model makes the ID from that. Everybody may see an ID, so no value,
+statement or lock key goes in. The place in a file or a buffer isn't part of it either. If one read finds the same
+deadlock twice, a number keeps the two rows apart. Whether an event is still there unchanged is shown by a digest of
+everything that was read, which never leaves the reader. Interactive
 system_health reads can merge the ring buffer for freshness; Azure export reads an explicitly configured, bounded
 database-scoped deadlock ring buffer through the same native reader and
 rechecks exact event membership before completing a capture. The files of system_health only grow, so their export goes on
