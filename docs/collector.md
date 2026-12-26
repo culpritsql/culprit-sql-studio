@@ -2174,7 +2174,8 @@ server has started again or the file is gone. If one answer can't hold everythin
 Each deadlock is an incident of its own. The collector also keeps the times of the last day, so that one finding can say
 how often the same deadlock came back in 24 hours. Two are the same if they have the same pattern and the same tables. The
 finding begins with the third one and links the newest 20 incidents. If the server and the collector both recorded a
-deadlock, it counts once. Where a deadlock opens no incident, the finding tells it the first time.
+deadlock, it counts once. Where a deadlock opens no incident, the finding tells it the first time. A read that is missing
+can hide some, so the number is said as "at least".
 
 | Native route | Discovery | Capture | Meaning and limits |
 |---|---|---|---|

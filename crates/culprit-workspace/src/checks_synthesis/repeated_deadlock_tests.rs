@@ -70,7 +70,7 @@ fn each_deadlock_is_an_incident_and_the_third_of_a_day_is_one_finding_that_links
         assert_eq!(findings.len(), usize::from(times == 3), "{times}");
         let (id, says) = before;
         assert_eq!(says.contains("The same deadlock happened"), times > 1, "{says}");
-        let sentence = format!("The same deadlock happened {times} times in 24 hours, including this one.");
+        let sentence = format!("The same deadlock happened at least {times} times in 24 hours, including this one.");
         assert_eq!(says.contains(&sentence), times > 1, "{says}");
         told.insert(0, Digest::parse(&id).unwrap());
         for DerivedFinding { finding, inputs, .. } in findings {

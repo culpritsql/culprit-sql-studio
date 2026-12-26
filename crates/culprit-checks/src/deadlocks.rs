@@ -51,6 +51,8 @@ pub struct Pattern<'s> {
     note: Option<&'s LocalizedText>,
     /// The hours the report covers.
     since_hours: f64,
+    /// The number comes from what several reads saw. A read can be missing, so it was at least this often.
+    at_least: bool,
     /// Those that tell some of them.
     incidents: &'s [Digest],
     severity: Severity,
@@ -155,6 +157,7 @@ fn cases<'s>(
             recent_only: report.recent_only,
             note,
             since_hours,
+            at_least: of_day.is_some(),
             incidents: of_day.map_or(&[], |day| &day.incidents),
             severity: deadlock_severity(n, since_hours),
             confidence: if n > 0 { Confidence::High } else { Confidence::Medium },
@@ -340,6 +343,16 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
                 count = format::digits(dated.to_string()),
                 window = window,
                 undated = format::digits(undated.to_string()),
+                pattern = &label,
+                tables = &tables
+            )
+        } else if p.at_least {
+            t!(
+                "check.deadlocks.title.at_least",
+                who = who,
+                n = dated,
+                count = format::digits(dated.to_string()),
+                window = window,
                 pattern = &label,
                 tables = &tables
             )

@@ -27,7 +27,7 @@ fn three_hours_make_a_warning_that_names_the_thing_and_who_waited_most() {
     let findings = found([wait(3, Some(("orders-api", 2)))]);
     let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
     assert_reports("repeated-wait:2:1:122", Severity::Low, vec![finding.clone()]);
-    assert_eq!(finding.title, "Many sessions waited for a lock on page 122 at once in 3 of the last 24 hours");
+    assert_eq!(finding.title, "Many sessions waited for a lock on page 122 at once in at least 3 of the last 24 hours");
     for said in [
         "Up to 9 sessions waited",
         "In 2 of these hours, most of them came from orders-api.",

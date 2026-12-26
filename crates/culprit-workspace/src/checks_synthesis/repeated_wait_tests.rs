@@ -149,7 +149,10 @@ async fn a_page_that_many_sessions_wait_for_is_reported_in_the_third_hour_and_on
     let said = published(None, &polls).await;
     assert_eq!(counts(&said), [0, 0, 0, 1, 0]);
     let finding = &said[3][0];
-    assert_eq!(finding.title, "Many sessions waited for page 2:1:122 of tempdb at once in 3 of the last 24 hours");
+    assert_eq!(
+        finding.title,
+        "Many sessions waited for page 2:1:122 of tempdb at once in at least 3 of the last 24 hours"
+    );
     assert!(finding.summary.contains("most of them came from orders-api"), "{}", finding.summary);
     assert_eq!(finding.rows, 5, "it leads to each session that waited");
 

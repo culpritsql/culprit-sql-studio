@@ -250,7 +250,7 @@ fn after_a_day(times: u32, all_told: bool) -> Vec<Finding> {
 fn a_deadlock_that_an_incident_tells_is_no_finding_until_it_is_a_pattern() {
     assert!(after_a_day(1, true).is_empty() && after_a_day(LEAST_TIMES - 1, true).is_empty());
     let [pattern] = &after_a_day(LEAST_TIMES, true)[..] else { panic!("one pattern") };
-    let title = "Two transactions deadlocked 3 times in the last day (";
+    let title = "Two transactions deadlocked at least 3 times in the last day (";
     assert!(pattern.title.starts_with(title), "nobody has read the other two again: {}", pattern.title);
     assert_eq!((pattern.severity, pattern.impact.label.as_str()), (Severity::Medium, "3 deadlocks"));
     assert_eq!(pattern.facts.incidents, [Digest::sha256(b"newest"), Digest::sha256(b"first")]);
@@ -268,5 +268,5 @@ fn a_deadlock_that_no_incident_tells_is_a_finding_the_first_time() {
 fn an_incident_says_from_the_second_time_on_how_often_it_happened() {
     assert_eq!(incident::came_back(1), None);
     let said = incident::came_back(2).unwrap().render();
-    assert_eq!(said, "The same deadlock happened 2 times in 24 hours, including this one.");
+    assert_eq!(said, "The same deadlock happened at least 2 times in 24 hours, including this one.");
 }

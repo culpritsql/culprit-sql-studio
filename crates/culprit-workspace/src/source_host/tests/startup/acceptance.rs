@@ -498,7 +498,8 @@ async fn a_deadlock_that_comes_back_is_an_incident_each_time_and_one_finding_wit
     for revision in &delivered.incidents {
         assert!(string(revision, "Title").contains("Deadlock"), "{revision:?}");
         let claims = claims(revision);
-        let sentence = |n: &usize| format!("The same deadlock happened {n} times in 24 hours, including this one.");
+        let sentence =
+            |n: &usize| format!("The same deadlock happened at least {n} times in 24 hours, including this one.");
         let times = (1..=4).find(|n| claims.contains(&sentence(n)));
         assert_eq!(times.is_some(), claims.contains("The same deadlock happened"), "{claims}");
         said.entry(string(revision, "EpisodeId")).or_default().insert(times);
