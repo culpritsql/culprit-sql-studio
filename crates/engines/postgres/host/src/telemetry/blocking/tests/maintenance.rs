@@ -607,3 +607,16 @@ async fn absent_or_denied_progress_and_a_tight_budget_preserve_the_observed_bloc
         assert!(reader.replies.is_empty());
     }
 }
+
+#[tokio::test]
+async fn only_a_wait_that_can_be_maintenance_misses_its_progress_when_the_time_is_up() {
+    let (_directory, mut outbox) = outbox();
+    let original = original(&mut outbox, true).await;
+    let mut reader = blocking_reader("43", BACKEND);
+    reader.replies[9] = Err(CollectionStop::TimedOut.error());
+    let output = capture(&mut reader, "fixture.invalid", 9, &request(participant(&original))).await.unwrap();
+    let (_, result) = output.description.observation.focused_blocking_result().unwrap();
+    let late = [AnswerPart::Statements, AnswerPart::Progress]
+        .map(|part| MissingPart { part, reason: MissingReason::NotInTime });
+    assert_eq!((&result.chain.missing[..], reader.calls.len()), (&late[..], 10));
+}

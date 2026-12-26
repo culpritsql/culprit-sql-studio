@@ -6,7 +6,10 @@ use crate::reads::native::{
     local_context::{self, Context},
     metadata::{self, Metadata},
 };
-use crate::reads::recipes::{Releases, TELEMETRY, check_release};
+use crate::reads::{
+    progress,
+    recipes::{Releases, TELEMETRY, check_release},
+};
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -117,14 +120,17 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
         let texts = native_activity::enrich(reader, &mut frame, &keys, per_statement, grammar);
         parts.ask(AnswerPart::Statements, texts).await?;
     }
+    let database_oid = before.database_oid_string();
     if let Some(Some(row)) = last
         && request_end == BlockingRequestState::SameStatement
         && binding == FocusedRequestBinding::Matched
+        && progress::can_be_maintenance(
+            &database_oid,
+            original_database_oid,
+            row.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
+        )
     {
-        let wait = row.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
-        let database_oid = before.database_oid_string();
-        let progress =
-            crate::reads::progress::read_wait(reader, &database_oid, original_database_oid, &row.key, wait, budget);
+        let progress = progress::read_wait(reader, &database_oid, &row.key, budget);
         maintenance_progress = parts.ask(AnswerPart::Progress, progress).await?.flatten();
     }
     if let Some(profile) = profile {
