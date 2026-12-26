@@ -303,6 +303,7 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
         statement: statement_limit(budget),
         read: Duration::from_millis(budget.total_timeout_ms.into()),
         statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / QUERIES_OF_A_STATEMENT,
+        rows: budget.max_snapshot_rows as usize,
     }
 }
 

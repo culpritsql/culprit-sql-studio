@@ -28,8 +28,7 @@ struct Source {
 
 impl Source {
     fn new(recipe: Recipe, budget: &CollectionBudget) -> Self {
-        let limit = budget.max_snapshot_rows as usize;
-        let list = recipe.list_in_parts().map(|kind| TableList::new(kind, list_limits(budget), limit));
+        let list = recipe.list_in_parts().map(|kind| TableList::new(kind, list_limits(budget)));
         Self { recipe, is_open: false, rows: 0, joined: JoinedRows::default(), list }
     }
 

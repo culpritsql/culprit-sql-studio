@@ -5,7 +5,8 @@
 //! created meanwhile is read too. What is gone is named, because its rows are already saved, and whoever judges the list
 //! leaves them out. If too many tables came or went, the parts don't make one list.
 //!
-//! What identifies a table is up to its engine. A number that survives a rename is better than a name.
+//! What identifies a table is up to its engine. A number that survives a rename is better than a name. Then the rows of a
+//! renamed table are left out as well: another one can have its name now, and the same index would count twice.
 use culprit_model::{
     coverage::{ListedTables, SourcePart},
     error_detail::CollectionStop,
@@ -40,13 +41,27 @@ pub enum Ask<'a, Table> {
     New(&'a [Table]),
 }
 
-/// How long the server may work on one statement, how long the whole read may take with its pauses, and how many statements
-/// it may send for the list.
+/// A table of a list. Its order is one that the server can follow too, and two equal ones are the same table.
+pub trait ListedTable: Clone + Ord + ToString {
+    /// Whether the server still has it under this name.
+    fn has_name_of(&self, now: &Self) -> bool;
+}
+
+/// Nothing but the name says which table it is.
+impl ListedTable for String {
+    fn has_name_of(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// How long the server may work on one statement, how long the whole read may take with its pauses, how many statements it
+/// may send for the list, and how many tables or indexes a capture may save.
 #[derive(Clone, Copy, Debug)]
 pub struct ListLimits {
     pub statement: Duration,
     pub read: Duration,
     pub statements: u32,
+    pub rows: usize,
 }
 
 /// How long a statement took, and how long ago the read began when it had ended.
@@ -72,12 +87,17 @@ pub struct ListInParts<Table> {
     limits: ListLimits,
     step: Step,
     asked: u32,
-    /// Those that there were at the beginning, in their order.
+    /// Those that there were at the beginning, in their order. Each has the name that it had when its rows came.
     tables: Vec<Table>,
     /// There are more than one read lists.
     has_more: bool,
     /// Everything about the first so many tables has come.
     read: usize,
+    /// How many rows the capture has, and the table that the last one is about. Once it has no place for another row, it's
+    /// the first table that lacks one.
+    rows: usize,
+    at: Option<Table>,
+    is_full: bool,
     /// How many tables the next part has, and at most.
     size: usize,
     largest: usize,
@@ -93,7 +113,7 @@ pub struct ListInParts<Table> {
     gone: Vec<Table>,
 }
 
-impl<Table: Clone + Ord + ToString> ListInParts<Table> {
+impl<Table: ListedTable> ListInParts<Table> {
     pub fn new(limits: ListLimits) -> Self {
         Self {
             limits,
@@ -102,6 +122,9 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
             tables: Vec::new(),
             has_more: false,
             read: 0,
+            rows: 0,
+            at: None,
+            is_full: false,
             size: PART,
             largest: PART,
             to_ask: Duration::ZERO,
@@ -152,14 +175,38 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
 
     /// A row about this table has come.
     pub fn row_of(&mut self, table: &Table) {
-        if !self.came.contains(table) && self.tables.binary_search(table).is_err() {
-            self.came.insert(table.clone());
+        if self.is_full || self.at.as_ref().is_some_and(|at| at == table) {
+            return;
         }
+        match self.tables.binary_search(table) {
+            Ok(known) if !self.tables[known].has_name_of(table) => self.tables[known] = table.clone(),
+            Ok(_) => {}
+            Err(_) => drop(self.came.replace(table.clone())),
+        }
+        self.at = Some(table.clone());
+    }
+
+    /// Whether the capture has a place for this table, or for this index of it.
+    pub fn takes(&mut self, table: &Table) -> bool {
+        if self.is_full {
+            return false;
+        }
+        self.is_full = self.rows == self.limits.rows;
+        if self.is_full {
+            self.at = Some(table.clone());
+        } else {
+            self.rows += 1;
+        }
+        !self.is_full
     }
 
     /// Every row that this statement asked for has come.
     pub fn complete(&mut self, took: Took) {
         self.answered(took);
+        if self.is_full {
+            return self.cut(CollectionStop::RowLimit);
+        }
+        self.at = None;
         match self.step {
             Step::Part(end) => {
                 self.read = end;
@@ -181,13 +228,13 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
         }
     }
 
-    /// The statement ended before its last row. Nobody knows whether everything about the table `at` has come, and of those
-    /// after it, nothing has.
-    pub fn cut(&mut self, at: Option<&Table>, stopped: CollectionStop) {
+    /// The statement ended before its last row. Nobody knows whether everything about the table of the last one has come,
+    /// and of those after it, nothing has.
+    pub fn cut(&mut self, stopped: CollectionStop) {
         let (read, of) = match self.step {
             Step::New => (self.at_the_end - self.new.len(), self.at_the_end),
             _ => {
-                let before = at.map_or(0, |at| self.tables.partition_point(|table| table < at));
+                let before = self.at.as_ref().map_or(0, |at| self.tables.partition_point(|table| table < at));
                 (self.read.max(before), self.tables.len())
             }
         };
@@ -249,10 +296,10 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
         if self.has_more {
             return self.end_at(0, now.len(), CollectionStop::RowLimit);
         }
-        let has = |tables: &[Table], table: &Table| tables.binary_search(table).is_ok();
-        let created: Vec<_> = now.iter().filter(|table| !has(&self.tables, table)).cloned().collect();
-        let gone: Vec<_> = self.tables.iter().filter(|table| !has(&now, table)).cloned().collect();
-        // A rename is one change, although a name goes and another one comes.
+        let is_there = |table: &Table| now.binary_search(table).is_ok_and(|known| table.has_name_of(&now[known]));
+        let created: Vec<_> = now.iter().filter(|table| self.tables.binary_search(table).is_err()).cloned().collect();
+        let gone: Vec<_> = self.tables.iter().filter(|table| !is_there(table)).cloned().collect();
+        // A rename is one change, also if a name goes and another one comes.
         let changed = created.len().max(gone.len());
         let allowed = MAY_CHANGE.max(self.tables.len() / ONE_CHANGES_OF);
         if changed > allowed {
@@ -261,7 +308,7 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
         }
         self.at_the_end = now.len();
         // A table can also come and go between the two questions, and have rows in a part.
-        self.gone = gone.into_iter().chain(self.came.iter().filter(|table| !has(&now, table)).cloned()).collect();
+        self.gone = gone.into_iter().chain(self.came.iter().filter(|table| !is_there(table)).cloned()).collect();
         self.new = created.into_iter().filter(|table| !self.came.contains(table)).collect();
         self.ask_for_new(took);
     }
@@ -289,8 +336,47 @@ mod tests {
     use super::*;
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
-    const LIMITS: ListLimits =
-        ListLimits { statement: Duration::from_millis(900), read: Duration::from_millis(15_000), statements: 110 };
+    const LIMITS: ListLimits = ListLimits {
+        statement: Duration::from_millis(900),
+        read: Duration::from_millis(15_000),
+        statements: 110,
+        rows: 100_000,
+    };
+
+    /// Its number, and a name that a test can change.
+    #[derive(Clone, Copy, Debug)]
+    struct Numbered(u32, &'static str);
+    impl PartialEq for Numbered {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Numbered {}
+    impl PartialOrd for Numbered {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for Numbered {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            self.0.cmp(&other.0)
+        }
+    }
+    impl std::fmt::Display for Numbered {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.0.fmt(f)
+        }
+    }
+    impl ListedTable for Numbered {
+        fn has_name_of(&self, now: &Self) -> bool {
+            self.1 == now.1
+        }
+    }
+    impl ListedTable for u32 {
+        fn has_name_of(&self, _: &Self) -> bool {
+            true
+        }
+    }
 
     /// A server with numbered tables, and a clock that also counts the pauses.
     struct Server {
@@ -395,7 +481,8 @@ mod tests {
                 step: Step::Part(1_000),
                 ..list
             };
-            list.cut(at.as_ref(), CollectionStop::TimedOut);
+            at.iter().for_each(|at| list.row_of(at));
+            list.cut(CollectionStop::TimedOut);
             assert_eq!(part(&list), Some(ListedTables::First { read, of: 2_000, stopped: CollectionStop::TimedOut }));
         }
     }
@@ -463,6 +550,49 @@ mod tests {
             panic!("a part")
         };
         assert_eq!((read, stopped), (parts.iter().map(|part| u64::from(*part)).sum(), CollectionStop::QueryLimit));
+    }
+
+    #[test]
+    fn a_capture_without_a_place_for_the_next_index_ends_at_its_table() {
+        let took = Took { statement: MS(1), read: MS(10) };
+        let mut list = ListInParts::new(ListLimits { rows: 3, ..LIMITS });
+        list.tables((0..4).collect(), false, took);
+        let saved = [0, 1, 1, 2, 3].map(|table| {
+            list.row_of(&table);
+            list.takes(&table)
+        });
+        assert_eq!(saved, [true, true, true, false, false]);
+        list.complete(took);
+        assert_eq!(part(&list), Some(ListedTables::First { read: 2, of: 4, stopped: CollectionStop::RowLimit }));
+    }
+
+    /// Two tables that swap their names have one row under the same name each. Only one of them has it now.
+    #[test]
+    fn rows_under_a_name_that_their_table_no_longer_has_are_left_out_although_its_number_is_the_same() {
+        let took = Took { statement: MS(1), read: MS(10) };
+        let gone = |read: &[Numbered], now: &[Numbered]| {
+            let mut list = ListInParts::new(LIMITS);
+            let others = (10..700).map(|number| Numbered(number, "other"));
+            let all = |tables: &[Numbered]| tables.iter().copied().chain(others.clone()).collect::<Vec<_>>();
+            list.tables(all(&[Numbered(1, "orders"), Numbered(2, "orders_new")]), false, took);
+            for row in read {
+                list.row_of(row);
+            }
+            list.complete(took);
+            list.complete(took);
+            list.tables(all(now), false, took);
+            assert!(list.ask().is_none());
+            match list.part() {
+                Some(SourcePart::Tables(ListedTables::Without { gone })) => gone.clone(),
+                None => vec![],
+                part => panic!("{part:?}"),
+            }
+        };
+        let swapped = [Numbered(1, "orders_old"), Numbered(2, "orders")];
+        // The first one was read before they were swapped, and the second one before or after it.
+        assert_eq!(gone(&[Numbered(1, "orders"), Numbered(2, "orders")], &swapped), ["1"]);
+        assert_eq!(gone(&[Numbered(1, "orders"), Numbered(2, "orders_new")], &swapped), ["1", "2"]);
+        assert!(gone(&swapped, &swapped).is_empty(), "both rows have the names of now");
     }
 
     #[test]
