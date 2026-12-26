@@ -77,6 +77,8 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
         queue_size: 10,
         oldest_seconds: 0,
         absolute_delay: 0,
+        read_seconds: 0,
+        readonly_start_seconds: None,
     };
     let classify = |row: &ClickHouseReplica| ClickHouseObservation::Replica(row.clone()).incident();
     assert_eq!(classify(&replica), None);
@@ -88,6 +90,35 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
     assert_eq!(classify(&replica), Some(ClickHouseIncident::ReplicaReadOnly));
     replica.is_session_expired = 1;
     assert_eq!(classify(&replica), Some(ClickHouseIncident::ReplicaSessionExpired));
+}
+
+/// After a restart of Keeper each replica is read-only for a moment.
+#[test]
+fn a_replica_that_takes_no_writes_opens_an_incident_after_five_minutes() {
+    let opens = |lasts: Option<u64>, is_session_expired, (queue_size, absolute_delay)| {
+        let point = ClickHouseObservation::Replica(ClickHouseReplica {
+            node: "n".into(),
+            database: "d".into(),
+            table: "events".into(),
+            replica_name: "r".into(),
+            is_readonly: 1,
+            is_session_expired,
+            queue_size,
+            oldest_seconds: 0,
+            absolute_delay,
+            read_seconds: 10_000,
+            readonly_start_seconds: lasts.map(|lasts| 10_000 - lasts),
+        });
+        point.incident().unwrap().incident_limit().is_reached_by(&point.incident_extent())
+    };
+    for is_session_expired in [0, 1] {
+        assert!(!opens(Some(299), is_session_expired, (4, 900)));
+        assert!(opens(Some(300), is_session_expired, (0, 0)));
+        // An older server doesn't say for how long.
+        assert!(!opens(None, is_session_expired, (0, 900)));
+        assert!(!opens(None, is_session_expired, (4, 299)));
+        assert!(opens(None, is_session_expired, (4, 300)));
+    }
 }
 
 #[test]

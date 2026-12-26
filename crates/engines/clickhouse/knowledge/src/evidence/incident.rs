@@ -332,6 +332,11 @@ impl ClickHouseObservation {
             Self::Failure(row) => Extent::failed(1, row.family_runs),
             Self::Mutation(row) => Extent::lasting(seconds(row.created_seconds, row.last_failure_seconds)),
             Self::ReplicationTask(row) => Extent::lasting(seconds(row.created_seconds, row.attempted_seconds)),
+            Self::Replica(row) => {
+                let readonly = row.readonly_start_seconds.and_then(|start| seconds(start, row.read_seconds));
+                // An older server only says how far the replica is behind.
+                Extent::lasting(readonly.or((row.queue_size > 0).then(|| Duration::from_secs(row.absolute_delay))))
+            }
             Self::DistributedRegression(row) => row.more_time(),
             _ => Extent::times(1),
         }
@@ -426,7 +431,6 @@ impl ClickHouseIncident {
             Self::ReplicaDelay => IncidentLimit::Decided("the replica is behind by its own limit"),
             Self::DiskSpace => IncidentLimit::Once("a disk has no space left"),
             Self::DistributedSendBlocked => IncidentLimit::Once("rows don't reach the other nodes"),
-            Self::ReplicaReadOnly | Self::ReplicaSessionExpired => IncidentLimit::Once("the replica takes no writes"),
             Self::MemoryLimit
             | Self::PartsLimit
             | Self::ConcurrencyLimit
@@ -439,8 +443,11 @@ impl ClickHouseIncident {
             | Self::ReplicaUnavailable
             | Self::NetworkFailure
             | Self::ReadOnlyWrite => IncidentLimit::Failures(FailureLimit::STATEMENT),
-            // The server tries both again by itself.
-            Self::MutationFailure | Self::ReplicationRetry => IncidentLimit::STILL_FAILS,
+            // The server tries all of them again by itself. After a restart of Keeper, a replica needs a moment for its new
+            // session.
+            Self::MutationFailure | Self::ReplicationRetry | Self::ReplicaReadOnly | Self::ReplicaSessionExpired => {
+                IncidentLimit::STILL_FAILS
+            }
             Self::DistributedQueryRegression => IncidentLimit::SLOWER,
             // One insert or one report that has more work than usual is nothing. The logs don't say how many runs there
             // were, so a share can't be asked for.

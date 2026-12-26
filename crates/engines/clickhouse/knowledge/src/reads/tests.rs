@@ -111,6 +111,8 @@ fn replica(queue_size: u64) -> ClickHouseReplica {
         queue_size,
         oldest_seconds: 0,
         absolute_delay: 0,
+        read_seconds: 0,
+        readonly_start_seconds: None,
     }
 }
 
@@ -337,6 +339,20 @@ fn native_row_decoder_checks_the_byte_limit_before_parsing() {
         decode_row::<Replicas>(&too_large, &budget).unwrap_err().detail,
         CollectionStop::ByteLimit.error().detail
     );
+}
+
+/// The server names a column that a pattern chose after the function that it applied.
+#[test]
+fn a_replica_says_since_when_it_takes_no_writes_if_its_server_knows() {
+    let read = |time: serde_json::Value| {
+        let mut row = serde_json::to_value(replica(0)).unwrap();
+        row.as_object_mut().unwrap().extend(time.as_object().unwrap().clone());
+        decode_row::<Replicas>(&serde_json::to_vec(&row).unwrap(), &CollectionBudget::default()).unwrap()
+    };
+    let name = "toUnixTimestamp(readonly_start_time)";
+    assert_eq!(read(serde_json::json!({ name: 1_700_000_000 })).readonly_start_seconds, Some(1_700_000_000));
+    assert_eq!(read(serde_json::json!({ name: null })).readonly_start_seconds, None);
+    assert_eq!(read(serde_json::json!({})).readonly_start_seconds, None, "an older server");
 }
 
 #[test]

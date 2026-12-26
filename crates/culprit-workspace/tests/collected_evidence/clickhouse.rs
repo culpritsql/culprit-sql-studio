@@ -174,6 +174,8 @@ async fn retained_clickhouse_object_findings_name_their_objects_and_hide_a_part(
             queue_size: 11,
             oldest_seconds: 900,
             absolute_delay: 540,
+            read_seconds: 0,
+            readonly_start_seconds: None,
         }),
         ClickHouseObservation::Mutation(ClickHouseMutation {
             node: "node-a".into(),

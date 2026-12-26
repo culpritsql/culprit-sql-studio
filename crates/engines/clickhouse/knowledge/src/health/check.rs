@@ -287,6 +287,8 @@ mod tests {
             queue_size: 4,
             oldest_seconds: 900,
             absolute_delay: 540,
+            read_seconds: 0,
+            readonly_start_seconds: None,
         });
         for (reason, explanation) in [
             (Some(ClickHousePostponement::MergesPaused), "Merges and mutations are paused."),

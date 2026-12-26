@@ -192,6 +192,13 @@ pub struct ClickHouseReplica {
     pub queue_size: u64,
     pub oldest_seconds: u64,
     pub absolute_delay: u64,
+    /// The clock of the server when it answered.
+    pub read_seconds: u64,
+    /// Since when it takes no writes. `None` if it does, or if the server is too old to say: the column is in 24.10 and in
+    /// the later releases of 24.6 to 24.9. The read asks for it by a pattern, so without it the row has one value less.
+    #[serde(default, alias = "toUnixTimestamp(readonly_start_time)", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub readonly_start_seconds: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
