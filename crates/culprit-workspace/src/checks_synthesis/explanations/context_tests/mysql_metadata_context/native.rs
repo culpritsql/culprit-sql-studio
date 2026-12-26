@@ -27,6 +27,9 @@ use std::{
     mem::{size_of, size_of_val},
 };
 use tokio_util::sync::CancellationToken;
+/// What the question sends here. One request waits in front of the one that it's about, and every lock has a session, so
+/// nobody asks for the name of a prepared transaction.
+const SENT: u32 = METADATA_MAX_QUERIES - 1;
 struct Factory(Arc<dyn Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
@@ -89,7 +92,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     let strict = Box::pin(crate::registry::mysql_server_tests::strict_refusal(
         &fixture.specification,
         &selected.manifest.request,
-        METADATA_MAX_QUERIES - 1,
+        SENT - 1,
     ))
     .await?;
     eprintln!("owned metadata context phase: release original actors and capture ended refusal");
@@ -225,8 +228,7 @@ fn require_native_context(
     capture: &Captured,
     answer: &MetadataLockContextAnswer,
 ) -> Result<()> {
-    // One request waits in front of the one that is asked about, so all of them are sent.
-    if capture.manifest.source_queries != METADATA_MAX_QUERIES
+    if capture.manifest.source_queries != SENT
         || capture.manifest.request.budget.max_queries != METADATA_MAX_QUERIES
         || capture.manifest.request.budget.page_rows != 1
         || answer.evidence.status != MetadataQueueStatus::Unavailable
