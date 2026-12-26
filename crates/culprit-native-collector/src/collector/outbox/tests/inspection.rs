@@ -40,6 +40,24 @@ async fn metadata_inspection_keeps_the_active_owner_and_unfinished_or_unconfirme
 }
 
 #[tokio::test]
+async fn a_capture_without_a_result_says_why_and_is_not_set_aside() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, mut outbox) = box_at(&temp);
+    let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
+    let id = lease.identity().observation_id.clone();
+    lease.source_started().await.unwrap();
+    drop(lease);
+    let answer = why_no_result(&path, &mut outbox, &id).await;
+    assert!(answer.contains("its read hasn't ended"), "{answer}");
+    drop(outbox);
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+    outbox.recover().await.unwrap();
+    let answer = why_no_result(&path, &mut outbox, &id).await;
+    assert!(answer.contains("ended before it had a complete result"), "{answer}");
+    assert_eq!(outbox.status(10, None).await.unwrap().quarantined, 0);
+}
+
+#[tokio::test]
 async fn metadata_does_not_open_result_payloads_or_replace_the_sealed_manifest_receipt() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");

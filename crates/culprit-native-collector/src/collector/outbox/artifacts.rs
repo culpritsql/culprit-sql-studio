@@ -4,9 +4,12 @@ use super::saved_binding::{ManifestRead, require_matches, sealed_manifest_value}
 use super::{MANIFEST_LIMIT, problem, repository::Capture, storage};
 use crate::collector::capture::CaptureAdmission;
 use crate::collector::failure::{io_failure, io_failure_at};
+use culprit_collector::service::name_text;
 use culprit_model::locate_error;
 use culprit_model::{error_detail::OutboxProblem, plan::digest};
-use culprit_protocol::{CapturedRange, CollectionStatus, EXPORT_FORMAT_VERSION, SourceWorkState, batch_id};
+use culprit_protocol::{
+    CapturedRange, CollectionStatus, EXPORT_FORMAT_VERSION, OutboxCaptureState, SourceWorkState, batch_id,
+};
 mod read;
 use crate::collector::durable_fs;
 use crate::collector::record_verification::{
@@ -319,6 +322,26 @@ pub(super) fn damaged(error: Error, capture: &str, file: Option<&str>) -> Error 
     error
         .with_message(culprit_model::message!("outbox.damaged", file = file, observation = capture))
         .with_detail(ErrorDetail::Outbox(OutboxProblem::Integrity))
+}
+
+/// Only a capture whose read ended well has files to check. Every other one says why it has none.
+pub(super) fn check_result(capture: &Capture) -> Result<()> {
+    let observation = capture.identity.observation_id.as_str();
+    let connection = name_text(&capture.connection);
+    let message = match capture.state {
+        OutboxCaptureState::Ready => return Ok(()),
+        OutboxCaptureState::Quarantined => return Err(damaged(locate_error!(integrity()), observation, None)),
+        OutboxCaptureState::Capturing => {
+            culprit_model::message!("outbox.no_result_yet", observation = observation, connection = connection)
+        }
+        OutboxCaptureState::Evicting => {
+            culprit_model::message!("outbox.no_result_here", observation = observation, connection = connection)
+        }
+        OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted => {
+            culprit_model::message!("outbox.no_result_ended", observation = observation, connection = connection)
+        }
+    };
+    Err(locate_error!(problem(OutboxProblem::NoResult).with_message(message), "outbox.capture.has_result"))
 }
 
 fn integrity() -> culprit_model::Error {

@@ -465,6 +465,18 @@ pub(crate) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
         Outbox::create(crate::collector::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     (path, outbox)
 }
+/// What `verify` and `replay` answer for a capture that has no result. Neither may call it damaged.
+async fn why_no_result(path: &Path, outbox: &mut Outbox, observation: &str) -> String {
+    let verified = outbox.verify(observation).await.err().unwrap();
+    let destination = path.with_file_name("replay-without-a-result");
+    let admission = crate::collector::capture::test_capture_admission();
+    let replayed = Outbox::replay(admission, path, observation, &destination).await.err().unwrap();
+    assert_eq!((kind(&verified), kind(&replayed)), (OutboxProblem::NoResult, OutboxProblem::NoResult));
+    assert_eq!(verified.message, replayed.message);
+    assert!(verified.message.contains(observation) && verified.message.contains("fixture"), "{}", verified.message);
+    assert!(!destination.exists(), "a refused replay leaves nothing behind");
+    verified.message
+}
 async fn journal_fault(outbox: &Outbox, sql: &'static str) {
     outbox
         .files
@@ -946,8 +958,16 @@ async fn missing_journal_or_unknown_capture_data_never_reinitializes_history() {
     let other = temp.path().join("other");
     let mut outbox =
         Outbox::create(crate::collector::capture::test_capture_admission(), &other, OutboxLimits::default()).unwrap();
-    fs::create_dir(other.join("captures").join("unknown")).unwrap();
-    assert_eq!(kind(&outbox.recover().await.unwrap_err()), OutboxProblem::Integrity);
+    let unknown = other.join("captures").join("unknown");
+    fs::create_dir(&unknown).unwrap();
+    let refused = outbox.recover().await.unwrap_err();
+    assert_eq!(kind(&refused), OutboxProblem::Integrity);
+    assert!(refused.message.contains("`captures/unknown`"), "{}", refused.message);
+    assert!(refused.message.contains("nothing was changed"), "{}", refused.message);
+    assert!(unknown.exists());
+    // What the message advises is enough.
+    fs::rename(&unknown, temp.path().join("moved")).unwrap();
+    outbox.recover().await.unwrap();
 }
 
 #[tokio::test]

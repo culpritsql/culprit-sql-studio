@@ -85,6 +85,9 @@ pub enum OutboxProblem {
     OnlyArchiveIntact,
     UnsupportedFormat,
     MissingCapture,
+    /// Nothing is damaged, but the outbox has no complete result: the read goes on or ended early, or the outbox is
+    /// removing a copy that the archive has.
+    NoResult,
     Storage,
     InvalidLimits,
 }
@@ -112,6 +115,7 @@ impl OutboxProblem {
             Self::OnlyArchiveIntact => crate::message!("outbox.only_archive_intact"),
             Self::UnsupportedFormat => crate::message!("outbox.unsupported_format"),
             Self::MissingCapture => crate::message!("outbox.missing_capture"),
+            Self::NoResult => crate::message!("outbox.no_result"),
             Self::Storage => crate::message!("outbox.storage"),
             Self::InvalidLimits => crate::message!("outbox.invalid_limits"),
         };

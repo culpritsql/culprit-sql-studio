@@ -1,5 +1,6 @@
 //! One local owner, immutable capture artifacts and a transactional commit boundary.
 
+use culprit_collector::service::name_text;
 use culprit_model::{
     CaptureIdentity,
     error_detail::{DeliveryProblem, OutboxProblem},
@@ -507,12 +508,7 @@ impl CaptureStore {
         observer: &mut dyn artifacts::VerificationObserver,
     ) -> Result<artifacts::ValidatedCapture> {
         let id = &capture.identity.observation_id;
-        if capture.state == OutboxCaptureState::Quarantined {
-            return Err(artifacts::damaged(locate_error!(problem(OutboxProblem::Integrity)), id, None));
-        }
-        if capture.state != OutboxCaptureState::Ready {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
+        artifacts::check_result(capture)?;
         let directory = self.directory(id)?;
         let verified = match authenticated {
             Some(manifest) => artifacts::validate_authenticated_payload(
@@ -665,9 +661,7 @@ impl Files {
             false,
         )?;
         let capture = journal.capture(observation_id)?;
-        if capture.state != OutboxCaptureState::Ready {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
+        artifacts::check_result(&capture)?;
         durable_fs::create_directory(destination)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, destination))?;
         let seal = preflight_seal(&journal, &capture)?;
@@ -825,20 +819,21 @@ impl Files {
         }
         Ok(())
     }
+    /// Comes before anything is changed, and its message says so.
     fn check_inventory(&self) -> Result<()> {
         let known = self.journal.ids()?;
-        let mut seen = 0;
         let directory = self.root.join("captures");
         for entry in fs::read_dir(&directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))? {
-            seen += 1;
-            if seen > self.journal.limits().max_captures {
-                return Err(locate_error!(problem(OutboxProblem::Integrity)));
-            }
             let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
             if !entry.file_type().map_err(|io| io_failure_at(locate_error!(storage()), &io, entry.path()))?.is_dir()
                 || !entry.file_name().to_str().is_some_and(|id| known.contains(id))
             {
-                return Err(locate_error!(problem(OutboxProblem::Integrity)));
+                let entry = name_text(&entry.file_name().to_string_lossy());
+                let unlisted = culprit_model::message!("outbox.unlisted", entry = entry);
+                return Err(locate_error!(
+                    problem(OutboxProblem::Integrity).with_message(unlisted),
+                    "outbox.captures.listed"
+                ));
             }
         }
         Ok(())

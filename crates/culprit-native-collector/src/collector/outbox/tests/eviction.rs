@@ -50,6 +50,11 @@ async fn failure_after_unlink_resumes_from_durable_intent_without_clearing_sourc
     assert!(!root.path().join("outbox/captures").join(&manifest.capture.observation_id).exists());
     journal_fault(&outbox, "DROP TRIGGER fail_evict").await;
     drop(delivery);
+    let path = root.path().join("outbox");
+    let answer = why_no_result(&path, &mut outbox, &manifest.capture.observation_id).await;
+    assert!(answer.contains("Use the one in the archive"), "{answer}");
+    let inspected = Outbox::inspect_manifest(&path, &manifest.capture.observation_id).await.unwrap_err();
+    assert_eq!((kind(&inspected), inspected.message), (OutboxProblem::NoResult, answer));
     drop(outbox);
     let mut outbox =
         Outbox::open(crate::collector::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();

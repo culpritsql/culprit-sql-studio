@@ -40,6 +40,7 @@ impl Ending {
                 | OutboxProblem::OnlyArchiveIntact
                 | OutboxProblem::UnsupportedFormat
                 | OutboxProblem::MissingCapture
+                | OutboxProblem::NoResult
                 | OutboxProblem::Storage
                 | OutboxProblem::InvalidLimits => None,
             },

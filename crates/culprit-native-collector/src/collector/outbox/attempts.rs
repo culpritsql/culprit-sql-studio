@@ -89,6 +89,9 @@ pub(super) fn read_manifest_observed(
     }
     let Some((sealed, bytes)) = artifacts::manifest_observed(&directory, observer)? else {
         if sealed_sha.is_some() {
+            if capture.state == OutboxCaptureState::Evicting {
+                artifacts::check_result(capture)?;
+            }
             return Err(locate_error!(integrity()));
         }
         validate_initial_manifest_absence(&directory)?;
