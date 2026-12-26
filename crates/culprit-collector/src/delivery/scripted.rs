@@ -327,7 +327,7 @@ async fn pause(time: Duration) {
     }
 }
 
-/// Shows rows and markers only `arrival_ms` after they were sent.
+/// Shows rows and markers only `arrival_ms` after they were sent. What was sent twice arrives twice.
 pub struct ScriptedWarehouse {
     /// Added to the time that the test's clock has moved.
     pub now: AtomicI64,
@@ -352,11 +352,13 @@ pub struct ScriptedWarehouse {
     pub missing: Mutex<Option<Vec<String>>>,
     /// How often it was asked for rows.
     pub row_reads: AtomicUsize,
+    /// It takes in everything that it is sent, and shows none of it before this moment.
+    pub stalled_until: i64,
     started: Instant,
     arrival_ms: i64,
     calls: Mutex<Calls>,
     sent: Mutex<BTreeMap<String, Vec<i64>>>,
-    marked: Mutex<BTreeMap<String, i64>>,
+    marked: Mutex<BTreeMap<String, Vec<i64>>>,
 }
 #[derive(Default)]
 struct Calls {
@@ -378,6 +380,7 @@ impl ScriptedWarehouse {
             changed: Mutex::default(),
             missing: Mutex::new(Some(vec![])),
             row_reads: AtomicUsize::new(0),
+            stalled_until: 0,
             started: Instant::now(),
             arrival_ms,
             calls: Mutex::default(),
@@ -391,7 +394,11 @@ impl ScriptedWarehouse {
     }
     /// When the first marker of this range was sent.
     pub fn marked(&self, range_id: &str) -> Option<i64> {
-        self.marked.lock().unwrap().get(range_id).copied()
+        self.marked.lock().unwrap().get(range_id)?.first().copied()
+    }
+    /// How many markers of this range were sent.
+    pub fn markers(&self, range_id: &str) -> usize {
+        self.marked.lock().unwrap().get(range_id).map_or(0, Vec::len)
     }
     pub fn most_calls_at_once(&self) -> usize {
         self.calls.lock().unwrap().most
@@ -399,8 +406,8 @@ impl ScriptedWarehouse {
     fn clock(&self) -> i64 {
         self.now.load(Ordering::SeqCst) + self.started.elapsed().as_millis() as i64
     }
-    fn arrived(&self, sent_at: Option<i64>) -> bool {
-        sent_at.is_some_and(|at| at + self.arrival_ms <= self.clock())
+    fn arrived(&self, sent_at: i64) -> bool {
+        self.clock() >= self.stalled_until.max(sent_at + self.arrival_ms)
     }
     fn sign_in(&self) -> Result<()> {
         let refused = || SignIn::Warehouse.failed(Error::new(ErrorCode::AuthFailed, "no token"));
@@ -474,20 +481,20 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
         let changed = self.changed.lock().unwrap().contains(&range.manifest().range_id);
         let kind = if changed { "real" } else { "long" };
         check_answer([("Count", "long")].into_iter(), [("Count", kind)].into_iter(), 0, 1)?;
-        let first = self.sent(&range.manifest().range_id).first().copied();
-        let rows = if self.arrived(first) { range.manifest().expected_receipts().cloned().collect() } else { vec![] };
+        let copies = self.sent(&range.manifest().range_id).into_iter().filter(|sent_at| self.arrived(*sent_at));
+        let rows = copies.flat_map(|_| range.manifest().expected_receipts().cloned()).collect();
         Ok(ReceiptPage { rows, next_cursor: None, complete: true })
     }
     async fn publish(&self, range: &VerifiedRange<FixtureDomain>, _: &DeliveryAttempt) -> Result<Publication> {
         let range = range.committed();
         self.answer(&range.manifest().range_id).await?;
         let now = self.clock();
-        self.marked.lock().unwrap().entry(range.manifest().range_id.clone()).or_insert(now);
+        self.marked.lock().unwrap().entry(range.manifest().range_id.clone()).or_default().push(now);
         Ok(Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() })
     }
     async fn publication_visible(&self, publication: &Publication, _: &CommittedRange<FixtureDomain>) -> Result<bool> {
         self.answer(&publication.range_id).await?;
-        Ok(self.arrived(self.marked(&publication.range_id)))
+        Ok(self.marked(&publication.range_id).is_some_and(|sent_at| self.arrived(sent_at)))
     }
 }
 

@@ -917,3 +917,55 @@ async fn a_refused_marker_is_sent_again_and_its_rows_are_not() {
     assert_eq!(warehouse.sent(&range.range_id).len(), 1);
     assert!(warehouse.marked(&range.range_id).is_some());
 }
+
+/// The warehouse shows nothing for longer than delivery waits, and then both copies of the rows at once.
+#[tokio::test(start_paused = true)]
+async fn rows_that_arrive_only_after_they_were_sent_again_are_published_once() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.stalled_until = 380_000;
+    let mut machine = Machine::new(root.path());
+    let range = captures(1..=1).remove(0);
+    outbox.finish([range.clone()]);
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let ended = Mutex::new(vec![]);
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        ended.lock().unwrap().extend(result.ok().map(|entry| entry.phase));
+        Ok(())
+    };
+    let (result, _) = run_reporting(&mut worker, &report, sleep(secs(600))).await;
+    result.unwrap();
+    let sent = warehouse.sent(&range.range_id);
+    assert!(sent.len() == 2 && sent[1] < warehouse.stalled_until, "both copies wait: {sent:?}");
+    assert_eq!(warehouse.markers(&range.range_id), 1);
+    assert_eq!(ended.lock().unwrap().last(), Some(&DeliveryPhase::Retired));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_marker_that_was_refused_before_a_restart_is_sent_after_it_and_its_rows_are_not() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    // The transfer ends after 2 seconds, the rows are read until second 64, and then comes the marker.
+    warehouse.call_takes = secs(2);
+    warehouse.busy = Some((secs(65)..secs(67), None));
+    let mut machine = Machine::new(root.path());
+    let range = captures(1..=1).remove(0);
+    outbox.finish([range.clone()]);
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    run(&mut worker, sleep(secs(68))).await.0.unwrap();
+    drop(worker);
+    let waiting = machine.analytical.status(&range.range_id).await.unwrap();
+    assert_eq!((waiting.phase, warehouse.markers(&range.range_id)), (DeliveryPhase::PublicationPending, 0));
+
+    let mut machine = machine.restarted(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    run(&mut worker, sleep(secs(200))).await.0.unwrap();
+    drop(worker);
+    assert_eq!((warehouse.sent(&range.range_id).len(), warehouse.markers(&range.range_id)), (1, 1));
+    assert_eq!(warehouse.refusals.load(Ordering::SeqCst), 1);
+    assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().pending, 0);
+}
