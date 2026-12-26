@@ -110,7 +110,7 @@ fn s5_cut_class_and_unrecognized_leads_never_echo_secrets() {
             ("EXEC dbo.p 'secret'", "secret"),
             ("USE prod_db", "prod_db"),
             ("GRANT SELECT ON t TO alice_admin", "alice_admin"),
-            ("CREATE USER table_admin IDENTIFIED BY 'pw'", "table_admin"),
+            ("CREATE USER table_admin IDENTIFIED BY 'pw'", "'pw'"),
             ("CREATE PUBLICATION p FOR TABLE t", "PUBLICATION"),
             ("ATTACH '/var/db' AS vault", "vault"),
             ("CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO CALL log_secret(NOT char(83))", "log_secret"),

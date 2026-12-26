@@ -83,6 +83,16 @@ mod tests {
                 "DROP FUNCTION IF EXISTS app.close_day(int, text), f CASCADE",
             ),
             ("DROP TRIGGER audit ON app.orders", "DROP TRIGGER audit ON app.orders"),
+            ("CREATE DATABASE shop", "CREATE DATABASE shop"),
+            ("ALTER DATABASE shop SET app.key = 'secret'", "ALTER DATABASE shop …"),
+            ("CREATE ROLE ada LOGIN PASSWORD 'secret'", "CREATE ROLE ada …"),
+            (r#"ALTER USER "Ada" PASSWORD 'secret'"#, r#"ALTER USER "Ada" …"#),
+            ("CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION ada", "CREATE SCHEMA IF NOT EXISTS app …"),
+            ("CREATE EXTENSION IF NOT EXISTS pg_trgm", "CREATE EXTENSION IF NOT EXISTS pg_trgm"),
+            ("ALTER SERVER s OPTIONS (SET host 'secret')", "ALTER SERVER s …"),
+            ("CREATE TABLESPACE ts LOCATION '/secret'", "CREATE TABLESPACE ts …"),
+            ("ALTER SYSTEM SET app.key = 'secret'", "ALTER SYSTEM …"),
+            ("DROP ROLE ada", "DROP ROLE ada"),
         ] {
             let redacted = culprit_model::sql::redact_sql_for_grammar(sql, PROFILE.grammar());
             assert_eq!(redacted, shown);

@@ -290,9 +290,9 @@ impl Fixture {
         enrich(observer, &mut blocked, &keys, 4096, inspection::owner().grammar()).await.unwrap();
         let waiter = blocked.records[0].facts.as_ref().unwrap();
         assert_eq!(waiter.key, request_key);
-        // What follows the verb can hold a password, so the masked statement ends there.
+        // What follows the name can hold a password, so the masked statement ends there.
         let DefinitionPayload::Available { text, .. } = &waiter.statement else { panic!("{:?}", waiter.statement) };
-        assert!(text.contains("ALTER ROLE …") && !text.contains(&self.role), "{text}");
+        assert!(text.contains(&format!("ALTER ROLE {} …", quote_ident(&self.role))), "{text}");
         let sessions = blocked.records.iter().map(project).collect::<Vec<_>>();
         let blocking = culprit_core::blocking::analyze_in(
             roster.require(&culprit_postgres_portable::ID).unwrap().spec(),

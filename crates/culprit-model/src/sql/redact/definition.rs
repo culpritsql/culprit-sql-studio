@@ -1,5 +1,5 @@
-//! The beginning of a CREATE, ALTER or DROP: the words in front of the kind of the object, and for an object with a body
-//! its name. The body is hidden.
+//! The beginning of a CREATE, ALTER or DROP: the words in front of the kind of the object, and its name. What follows the
+//! name, such as a body or a password, is hidden.
 
 use super::{
     MultiModeScanner, PeekNonTrivia, RawStep, RedactLimit, StmtItem, Token, TokenKind, match_token_sequence,
@@ -62,7 +62,7 @@ fn value_at(scanner: &mut MultiModeScanner<'_, '_>, from: usize) -> Result<Optio
     Ok(Some(start..end))
 }
 
-/// The kind of an object with a body, and where the word for it ends.
+/// The kind of an object that shows only its name, and where the word for it ends.
 pub(super) fn kind_at(
     scanner: &mut MultiModeScanner<'_, '_>,
     grammar: &GrammarProfile,
@@ -100,7 +100,7 @@ impl Modifiers {
     }
 }
 
-/// Writes the name of an object with a body, and the table of a trigger. The rest of the statement is left.
+/// Writes the name of an object, and the table of a trigger. The rest of the statement is left.
 pub(super) fn write_name<'a>(
     scanner: &mut MultiModeScanner<'a, '_>,
     kind: &str,
@@ -120,7 +120,6 @@ pub(super) fn write_name<'a>(
             write(scanner, table, items, line_start)?;
         }
     }
-    items.push(StmtItem::Trivia(" "));
     Ok(())
 }
 

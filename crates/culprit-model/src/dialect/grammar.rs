@@ -75,8 +75,9 @@ pub struct GrammarProfile {
     /// Closed per-grammar modifiers allowed between `CREATE`/`ALTER`/`DROP` and the kind of an object (S5). The value of
     /// one that ends in ` =`, such as `DEFINER =`, is hidden.
     pub redact_ddl_modifiers: &'static [&'static str],
-    /// The kinds of objects with a body, such as `PROCEDURE` (uppercase ASCII). A `CREATE` or `ALTER` shows the name of the
-    /// object, and the table of a trigger, and hides the rest. A `DROP` has no value and is shown.
+    /// The kinds of objects whose definition can hold a body or a secret, such as `PROCEDURE` or `USER` (uppercase ASCII). A
+    /// `CREATE` or `ALTER` shows the name of the object, and the table of a trigger, and hides the rest. A `DROP` is shown
+    /// without its values.
     pub redact_definition_kinds: &'static [&'static str],
     /// What this engine has in front of a statement or instead of one. Where it's declared, `(@name type, ...)` can also
     /// stand before a template statement (S5). `None` for an engine that keeps no such text.

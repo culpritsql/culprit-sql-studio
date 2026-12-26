@@ -9,6 +9,7 @@ mod definition;
 
 use super::qualifiers::{Tok, TokKind, mask_parts, parts_that_name_nothing};
 use std::collections::VecDeque;
+use std::ops::ControlFlow;
 
 use super::scanner::{RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, is_guid};
 use crate::dialect::{
@@ -810,35 +811,25 @@ fn run_statements(
                     out.push_str(name);
                     shown += 1;
                 }
-                match mode {
-                    CutMode::ToEof => {
-                        // Raw non-SQL payload (e.g. COPY ... FROM STDIN) withholds to EOF.
-                        out.push_str(marker);
-                        break;
-                    }
-                    CutMode::ToTerminator => {
-                        let (outcome, skipped) =
-                            skip_until_terminator(&mut scanner, grammar, &mut prev_was_line_start)?;
-                        // The words that were shown are among the skipped ones. `COMMIT` alone hides nothing.
-                        let hidden = lead.is_empty() || skipped > shown;
-                        if hidden || matches!(outcome, SkipOutcome::Withhold) {
-                            out.push_str(marker);
-                        }
-                        match outcome {
-                            SkipOutcome::Eof => break,
-                            SkipOutcome::Withhold => break,
-                            SkipOutcome::Semicolon => {
-                                out.push(';');
-                                prev_was_line_start = false;
-                            }
-                            SkipOutcome::BatchTerminator(ws_before, word) => {
-                                out.push_str(ws_before);
-                                out.push_str(word);
-                                prev_was_line_start = false;
-                                batch_start = true;
-                            }
-                        }
-                    }
+                if matches!(mode, CutMode::ToEof) {
+                    // Raw non-SQL payload (e.g. COPY ... FROM STDIN) withholds to EOF.
+                    out.push_str(marker);
+                    break;
+                }
+                // The words that were shown are among the skipped ones. `COMMIT` alone hides nothing.
+                let hides = |skipped| lead.is_empty() || skipped > shown;
+                match leave_out_rest(&mut scanner, grammar, &mut prev_was_line_start, &mut out, marker, hides)? {
+                    ControlFlow::Break(()) => break,
+                    ControlFlow::Continue(new_batch) => batch_start = new_batch,
+                }
+                continue;
+            }
+            StmtClass::Definition => {
+                flush_statement(&items, grammar, is_name, &mut out);
+                let hides = |skipped| skipped > 0;
+                match leave_out_rest(&mut scanner, grammar, &mut prev_was_line_start, &mut out, " …", hides)? {
+                    ControlFlow::Break(()) => break,
+                    ControlFlow::Continue(new_batch) => batch_start = new_batch,
                 }
                 continue;
             }
@@ -846,7 +837,6 @@ fn run_statements(
                 let writer = call::Writer { grammar, is_name, opened, out: &mut out };
                 writer.write(call, &mut scanner, &mut items, &mut prev_was_line_start)?
             }
-            StmtClass::Definition => TemplateOutcome::CutClause(CutMode::ToTerminator),
             StmtClass::Template(mut state) => {
                 let outcome =
                     run_template_statement(&mut scanner, grammar, &mut state, &mut items, &mut prev_was_line_start)?;
@@ -892,18 +882,11 @@ fn run_statements(
                 match mode {
                     CutMode::ToEof => break,
                     CutMode::ToTerminator => {
-                        match skip_until_terminator(&mut scanner, grammar, &mut prev_was_line_start)?.0 {
-                            SkipOutcome::Eof | SkipOutcome::Withhold => break,
-                            SkipOutcome::Semicolon => {
-                                out.push(';');
-                                prev_was_line_start = false;
-                            }
-                            SkipOutcome::BatchTerminator(ws_before, word) => {
-                                out.push_str(ws_before);
-                                out.push_str(word);
-                                prev_was_line_start = false;
-                                batch_start = true;
-                            }
+                        // The mark is among the items.
+                        let line_start = &mut prev_was_line_start;
+                        match leave_out_rest(&mut scanner, grammar, line_start, &mut out, "", |_| false)? {
+                            ControlFlow::Break(()) => break,
+                            ControlFlow::Continue(new_batch) => batch_start = new_batch,
                         }
                     }
                 }
@@ -1429,8 +1412,38 @@ fn match_known_non_template_lead(
     }))
 }
 
-/// The name that follows the first words of a statement whose rest is hidden, as in `CREATE DATABASE shop`. It stays
-/// when the scan lists it.
+/// Leaves out the rest of a statement and writes `marker` when that hides something. `hides` gets the number of tokens
+/// that were left out. Breaks at the end of the text, and otherwise says whether a new batch starts.
+fn leave_out_rest(
+    scanner: &mut MultiModeScanner<'_, '_>,
+    grammar: &GrammarProfile,
+    line_start: &mut bool,
+    out: &mut String,
+    marker: &str,
+    hides: impl FnOnce(usize) -> bool,
+) -> Result<ControlFlow<(), bool>, RedactLimit> {
+    let (outcome, skipped) = skip_until_terminator(scanner, grammar, line_start)?;
+    if hides(skipped) || matches!(outcome, SkipOutcome::Withhold) {
+        out.push_str(marker);
+    }
+    let new_batch = match outcome {
+        SkipOutcome::Eof | SkipOutcome::Withhold => return Ok(ControlFlow::Break(())),
+        SkipOutcome::Semicolon => {
+            out.push(';');
+            false
+        }
+        SkipOutcome::BatchTerminator(ws_before, word) => {
+            out.push_str(ws_before);
+            out.push_str(word);
+            true
+        }
+    };
+    *line_start = false;
+    Ok(ControlFlow::Continue(new_batch))
+}
+
+/// The name that follows the first words of a statement whose rest is hidden, as in `USE shop`. It stays when the scan
+/// lists it.
 fn listed_name_after<'a>(
     scanner: &mut MultiModeScanner<'a, '_>,
     lead: &str,

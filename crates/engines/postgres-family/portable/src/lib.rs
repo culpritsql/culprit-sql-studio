@@ -423,7 +423,8 @@ pub const REDACT_TEMPLATE_LEADS: &[&str] =
 pub const REDACT_DDL_MODIFIERS: &[&str] =
     &["OR REPLACE", "TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL", "UNIQUE", "RECURSIVE", "CONSTRAINT", "EVENT"];
 
-pub const REDACT_DEFINITION_KINDS: &[&str] = &["FUNCTION", "PROCEDURE", "TRIGGER"];
+pub const REDACT_DEFINITION_KINDS: &[&str] =
+    &["FUNCTION", "PROCEDURE", "TRIGGER", "DATABASE", "SCHEMA", "USER", "ROLE", "EXTENSION", "SERVER", "TABLESPACE"];
 
 pub const REDACT_EXPLAIN_FORMS: &[&[&str]] = &[&["ANALYZE", "VERBOSE"], &["ANALYZE"], &["VERBOSE"], &[]];
 
@@ -444,21 +445,6 @@ pub const REDACT_EXPLAIN_PAREN_OPTIONS: &[&str] = &[
 
 pub const REDACT_KNOWN_NON_TEMPLATE_LEADS: &[&[&str]] = &[
     &["ALTER", "SYSTEM"],
-    &["ALTER", "DATABASE"],
-    &["ALTER", "ROLE"],
-    &["ALTER", "USER"],
-    &["CREATE", "USER"],
-    &["CREATE", "ROLE"],
-    &["CREATE", "DATABASE"],
-    &["CREATE", "EXTENSION"],
-    &["CREATE", "SERVER"],
-    &["CREATE", "TABLESPACE"],
-    &["DROP", "USER"],
-    &["DROP", "ROLE"],
-    &["DROP", "DATABASE"],
-    &["DROP", "EXTENSION"],
-    &["DROP", "SERVER"],
-    &["DROP", "TABLESPACE"],
     &["CREATE"],
     &["ALTER"],
     &["DROP"],

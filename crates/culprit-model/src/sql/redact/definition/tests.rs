@@ -3,7 +3,7 @@ use crate::dialect::GrammarProfile;
 
 fn assert_shown(cases: &[(&str, &str)]) {
     let grammar = GrammarProfile {
-        redact_definition_kinds: &["ROUTINE", "TRIGGER"],
+        redact_definition_kinds: &["ROUTINE", "TRIGGER", "REALM"],
         redact_ddl_modifiers: &["OR REPLACE", "OWNED BY =", "SAFE"],
         redact_known_non_template_leads: &[&["CREATE"], &["ALTER"], &["DROP"]],
         ..dual_mode_grammar()
@@ -28,6 +28,21 @@ fn a_definition_shows_its_kind_and_its_name_and_hides_its_body() {
         ("CREATE ROUTINE 'secret' AS 7", "CREATE ROUTINE …"),
         ("CREATE ROUTINE a. 7", "CREATE ROUTINE …"),
         ("CREATE SECRET close AS 7", "CREATE …"),
+    ]);
+}
+
+#[test]
+fn a_definition_that_is_only_a_name_hides_nothing_and_has_no_mark() {
+    assert_shown(&[
+        ("CREATE REALM shop", "CREATE REALM shop"),
+        (r#"create realm if not exists "a shop" ;"#, r#"create realm if not exists "a shop";"#),
+        ("ALTER REALM shop; CREATE REALM other; SELECT 7", "ALTER REALM shop; CREATE REALM other; SELECT ?"),
+        ("CREATE REALM shop\nLIMIT 7; CREATE REALM other", "CREATE REALM shop …; CREATE REALM other"),
+        ("CREATE REALM ada@home SECRET hunter2", "CREATE REALM ada …"),
+        ("CREATE REALM 'ada'@'home' SECRET 'hunter2'", "CREATE REALM …"),
+        ("CREATE REALM shop 'hunt", "CREATE REALM shop …"),
+        ("DROP REALM IF EXISTS shop, 'secret'", "DROP REALM IF EXISTS shop, '?'"),
+        ("CREATE REALM", "CREATE REALM"),
     ]);
 }
 

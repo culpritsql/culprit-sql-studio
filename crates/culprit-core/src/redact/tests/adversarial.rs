@@ -2608,7 +2608,8 @@ fn json_query_text_uses_statement_rules_and_refuses_duplicate_members() {
         let original = r#"{"Query Text":"CREATE USER private_login IDENTIFIED BY 'private_password'","query":"private_request private_host","Plan":{"Filter":"customer_id = 31"}}"#;
         let public = redact_native_in(original, policy);
         let parsed = serde_json::from_str::<serde_json::Value>(&public).unwrap();
-        assert!(!public.contains("private_"));
+        assert_eq!(parsed["Query Text"], "CREATE USER private_login …");
+        assert_eq!(public.matches("private_").count(), 1, "{public}");
         assert_eq!(parsed["query"], "…");
         assert_eq!(redact_native_in(&public, policy), public);
         let duplicate = r#"{"query":"SELECT 1","qu\u0065ry":"SELECT 2"}"#;
