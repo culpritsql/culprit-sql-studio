@@ -15,6 +15,12 @@ def command(arguments, *, timeout=120, **kwargs):
     return result
 
 
+def container_name(kind):
+    """On a shared machine CULPRIT_FIXTURE_PREFIX says whose container it is. Without it Docker chooses a name."""
+    prefix = os.environ.get("CULPRIT_FIXTURE_PREFIX")
+    return ["--name", f"{prefix}-{kind}"] if prefix else []
+
+
 def test_binary(package, *, integration=None, features=()):
     selection = ["--test", integration] if integration else ["--lib"]
     if features:

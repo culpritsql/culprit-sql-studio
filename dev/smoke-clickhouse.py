@@ -5,7 +5,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from telemetry_fixture import command, test_binary, run_test
+from telemetry_fixture import command, container_name, test_binary, run_test
 
 IMAGE = "clickhouse/clickhouse-server@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7"
 TESTS = (
@@ -39,7 +39,7 @@ def wait_for_engine(port):
 
 @contextmanager
 def fixture():
-    container = command(["docker", "run", "--detach", "--rm", "--label", "dev.culprit.clickhouse",
+    container = command(["docker", "run", "--detach", "--rm", *container_name("clickhouse"), "--label", "dev.culprit.clickhouse",
                          "--memory", "2g", "--cpus", "2", "--publish", "127.0.0.1::8123",
                          "--env", "CLICKHOUSE_DB=culprit_fixture", "--env", "CLICKHOUSE_USER=culprit_fixture",
                          "--env", "CLICKHOUSE_PASSWORD=owned-fixture-password",

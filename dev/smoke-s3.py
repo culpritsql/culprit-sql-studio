@@ -7,7 +7,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from telemetry_fixture import command, test_binary, run_test
+from telemetry_fixture import command, container_name, test_binary, run_test
 
 IMAGE = "rustfs/rustfs@sha256:1cfa82fb394a7c6a4ffc24f5333b52afee608d258503f94b37fcce5cc965c896"
 OWNER_LABEL = "dev.culprit.s3-recovery"
@@ -17,7 +17,7 @@ TEST = "adapter_conformance::s3::s3_conditional_checkpoint_and_streamed_payload_
 @contextmanager
 def fixture():
     container = command([
-        "docker", "run", "--detach", "--rm", "--label", OWNER_LABEL, "--memory", "1g", "--cpus", "2",
+        "docker", "run", "--detach", "--rm", *container_name("s3"), "--label", OWNER_LABEL, "--memory", "1g", "--cpus", "2",
         "--publish", "127.0.0.1::9000", "--tmpfs", "/data:rw,uid=10001,gid=10001,size=268435456",
         "--env", "RUSTFS_ACCESS_KEY=fixture-access-key", "--env", "RUSTFS_SECRET_KEY=fixture-secret-key",
         "--env", "RUSTFS_CONSOLE_ENABLE=false", "--env", "RUSTFS_UNSAFE_BYPASS_DISK_CHECK=true",
