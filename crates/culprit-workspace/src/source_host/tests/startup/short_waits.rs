@@ -9,6 +9,8 @@ use culprit_mssql::statement_texts;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+/// The read that asks about a page.
+const PAGE_READ: &str = "mssql.focused-page-wait";
 /// No waiting request of this database has a statement.
 const SHOP: &str = "shop";
 /// The other cases: a statement, no usable owner, and a session that goes on.
@@ -282,6 +284,12 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
     );
     assert!(!polled.contains(ITS_STATEMENT), "nobody asked for the statement");
     assert!(told.contains(&format!("{ITS_STATEMENT}'?'")), "a person can't see what the requests ran");
+
+    // The service's log leaves the machine by itself.
+    let queue = serde_json::to_string(&collector.queue().await).unwrap();
+    let log = collector.told.lock().unwrap().clone();
+    assert!(log.contains(PAGE_READ) && log.contains("Committed"), "the log lacks the reads or the analyses: {log}");
+    assert!(![&log, &queue].iter().any(|said| said.contains(CUSTOMER_VALUE)), "a customer's value got into the log");
 
     // However many requests wait, one poll sends the same five statements, and one follow-up its seven. If it knows
     // whom to ask what they ran, one more brings the texts of all of them.

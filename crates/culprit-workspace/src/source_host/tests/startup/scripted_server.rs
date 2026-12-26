@@ -1,6 +1,7 @@
 //! A whole collector that reads through the installed SQL Server reader. Only the server's rows, the archive and the
 //! warehouse are stand-ins, and a test reads back what they got.
 
+use super::every_analysis::WrittenDown;
 use super::scripted_chain::{Chain, attribute};
 use super::scripted_deadlock::ScriptedDeadlock;
 use super::shard::{self, Archive, Samples, Warehouse, schedule};
@@ -21,7 +22,8 @@ use culprit_mssql_provider::native_test_support::scripted::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    CollectionTarget, RecipePurpose, TelemetryStream, connection::ConnectionSpec, source_observation::SourceObservation,
+    CollectionTarget, OutboxStatus, RecipePurpose, TelemetryStream, connection::ConnectionSpec,
+    source_observation::SourceObservation,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -536,6 +538,8 @@ pub(super) struct Collector {
     pub(super) servers: Servers,
     pub(super) warehouse: Warehouse,
     pub(super) log: Samples,
+    /// Everything that the service told its log, in all processes.
+    pub(super) told: Mutex<String>,
     _root: tempfile::TempDir,
 }
 
@@ -597,7 +601,8 @@ impl Collector {
             .open(RecoveryStart::Initialize)
             .await
             .unwrap();
-        Self { config, runtime, archive, local, servers, warehouse, log: Samples::default(), _root: root }
+        let (log, told) = (Samples::default(), Mutex::default());
+        Self { config, runtime, archive, local, servers, warehouse, log, told, _root: root }
     }
 
     /// Stops as soon as the collector has this many polls of every database and one sample more.
@@ -661,7 +666,11 @@ impl Collector {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        shard::during(&self.runtime, &self.config, &self.log, script).await;
+        shard::during(&self.runtime, &self.config, &self.written_down(), script).await;
+    }
+
+    fn written_down(&self) -> WrittenDown<'_, Samples> {
+        WrittenDown { log: &self.log, text: &self.told }
     }
 
     /// Runs until there are this many samples of the one database. Polls and answers both count.
@@ -673,19 +682,23 @@ impl Collector {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         };
-        shard::during(&self.runtime, &self.config, &self.log, script).await;
+        shard::during(&self.runtime, &self.config, &self.written_down(), script).await;
     }
 
     pub(super) async fn delivers_the_rest(&self) {
-        shard::everything_is_delivered(&self.runtime, &self.config, &self.log).await;
+        shard::everything_is_delivered(&self.runtime, &self.config, &self.written_down()).await;
+    }
+
+    /// What `outbox status` tells of the queue.
+    pub(super) async fn queue(&self) -> OutboxStatus {
+        let queue = Outbox::inspect(&self.config.state.join("outbox"), 100, None).await.unwrap();
+        assert_eq!(queue.next_cursor, None);
+        queue
     }
 
     /// The captures that are still on the collector's own disk.
     pub(super) async fn local_copies(&self) -> BTreeSet<String> {
-        let state = self.config.state.join("outbox");
-        let kept = Outbox::inspect(&state, 100, None).await.unwrap();
-        assert_eq!(kept.next_cursor, None);
-        kept.entries.into_iter().map(|entry| entry.capture.observation_id).collect()
+        self.queue().await.entries.into_iter().map(|entry| entry.capture.observation_id).collect()
     }
 
     /// The same captures as the archive has them. It has all of them, so it refused none.

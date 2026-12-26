@@ -23,7 +23,7 @@ pub struct FleetHealthSchedule<'a> {
 
 /// A validated retry that is not yet due when the scheduler reopens its journal.
 /// It carries no evidence of a source attempt in the new process.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct FleetScheduleRetry<'a> {
     pub target: &'a str,
     pub schedule: &'a str,
