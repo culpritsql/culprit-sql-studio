@@ -169,10 +169,17 @@ impl History {
         source_at(&mut repeated.source, 6);
         self.harness.capture_with_budget(repeated, budget()).await
     }
-    /// The server's clock shows this second when these groups are read. The sample is diagnosed at once.
+    /// The server's clock shows this second of an hour when these groups are read. The sample is diagnosed at once.
+    /// The hour still goes on, because in one that is over every read has the same time: its end.
     async fn diagnosed_at(&mut self, groups: Range<u32>, second: u32) -> Vec<DiagnosticRevision> {
-        let mut frame = frame_of(None, 0, groups);
+        let mut frame = frame_of(None, 6, groups);
         source_at(&mut frame.source, second);
+        for record in &mut frame.records {
+            if let TelemetryRecord::QueryRuntime(run) = record {
+                run.first_execution_at = Some("2020-01-01T12:00:01Z".into());
+                run.last_execution_at = Some("2020-01-01T12:00:02Z".into());
+            }
+        }
         let native = self.harness.capture_with_budget(frame, budget()).await;
         self.archive(&native).await;
         let cancellation = CancellationToken::new();
