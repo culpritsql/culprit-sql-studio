@@ -2,7 +2,11 @@
 use culprit_check_kit::test_support::profile::{PROFILE, base_grammar};
 use culprit_model::{
     AdviceIdentifierQuote, AdviceSql, AdviceSyntax, Dialect, GrammarProfile, NewIndexSpec, OnlineIndexDdlKind, Profile,
-    declare_advice_fragments, dialect::EmptyIdentifier, i18n::CatalogKey, profile::PlanProfile,
+    declare_advice_fragments,
+    dialect::EmptyIdentifier,
+    i18n::CatalogKey,
+    profile::{CatalogProfile, PlanProfile},
+    t,
 };
 
 declare_advice_fragments! {
@@ -111,6 +115,8 @@ const ORDINARY: Writing = Writing(OnlineIndexDdlKind::None);
 
 pub(crate) static WRITES_INDEXES: Profile = Profile {
     plan: &PlanProfile { dialect: &ORDINARY, table_dialects: &[(LOCKED_BY_A_DROP, &Locking)], ..*PROFILE.plan },
+    // Every engine says what to do before an unread index goes.
+    catalog: &CatalogProfile { unused_index_advice: |_, _| t!("check.unused_index.verify.unread"), ..*PROFILE.catalog },
     ..PROFILE
 };
 
