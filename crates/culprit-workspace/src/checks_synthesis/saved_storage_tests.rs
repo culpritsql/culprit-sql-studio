@@ -164,3 +164,11 @@ async fn a_saved_disk_is_reported_when_it_is_nearly_full_and_weeks_before() {
     let [soon] = after_a_month(|day| clickhouse_disk(75 - day)).await.try_into().unwrap();
     assert_eq!(soon.title, "The disk default is full in about 25 days");
 }
+
+#[tokio::test]
+async fn a_disk_that_is_cleaned_up_every_week_is_never_reported() {
+    for weekday in 0..7 {
+        let found = after_a_month(|day| clickhouse_disk(73 - (day + weekday) % 7 * 3)).await;
+        assert!(found.is_empty(), "{weekday}: {found:?}");
+    }
+}

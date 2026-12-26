@@ -486,6 +486,20 @@ async fn a_saved_sequence_is_reported_weeks_before_its_end_if_the_days_before_sh
     assert!(found.is_empty(), "{found:?}");
 }
 
+#[tokio::test]
+async fn an_ordinary_month_with_a_bulk_load_says_nothing_about_a_sequence() {
+    // Nobody works on weekends. The load took a third of the numbers that were left, and nothing goes on at that speed.
+    let on_day = |ago: i64| match ago {
+        4 => 300_000_000,
+        _ if ago % 7 < 2 => 0,
+        _ => 1_000_000,
+    };
+    let now = 1_300_000_000;
+    let given_out = |day: i64| now - (0..day).map(on_day).sum::<i64>();
+    let found = after_a_month(|day| mssql_sequence(&given_out(day).to_string())).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// A link to a copy in another region that is this many seconds late.
 fn geo_link(lag: u64) -> Capture {
     let (source, mut rows) = replication_evidence(ReplicationCase::MssqlGeoLink);
