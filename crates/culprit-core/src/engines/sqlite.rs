@@ -30,7 +30,6 @@ pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
 impl NativeEngineSpec for Sqlite {
     super::provide_policies! {
         catalog: NativeCatalogPolicy,
-        history: NativeHistory,
     }
 
     super::decline_policies! {
@@ -41,6 +40,7 @@ impl NativeEngineSpec for Sqlite {
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
         evidence: NativeCheckEvidence,
+        history: NativeHistory,
         incidents: NativeIncidentReports,
         operational: NativeOperationalReports,
         pressure: NativePressure,
@@ -62,26 +62,6 @@ impl NativeEngineSpec for Sqlite {
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
-    }
-}
-
-impl super::NativeHistory for Sqlite {
-    fn compare_observations(&self, previous: &crate::SnapshotDraft, current: &mut crate::SnapshotDraft) {
-        if let Some(health) = crate::facts::sqlite::file_health_mut(current) {
-            health.record_baseline(
-                crate::facts::sqlite::file_health(previous),
-                culprit_model::identity::ScanReference::from(previous),
-            );
-        }
-    }
-
-    fn baseline_references(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::BaselineReference> {
-        let before = crate::facts::sqlite::file_health(snapshot).and_then(|health| health.before.as_ref());
-        let purpose = culprit_model::BaselinePurpose::Operations;
-        before
-            .map(|before| culprit_model::BaselineReference::new(purpose, &before.at, before.reference.as_ref()))
-            .into_iter()
-            .collect()
     }
 }
 

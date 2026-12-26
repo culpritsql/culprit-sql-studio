@@ -23,10 +23,6 @@ impl NativeHistory for Mssql {
         }
     }
 
-    fn baseline_references(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::BaselineReference> {
-        snapshot.mssql().map(|facts| facts.baseline_references()).unwrap_or_default()
-    }
-
     fn plan_recovery(
         &self,
         baseline: &culprit_model::reports::digest::PlanBaseline,

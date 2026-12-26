@@ -13,8 +13,9 @@ use culprit_check_kit::{
     Check, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{Result, reports::advice::IndexCandidate};
+use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate};
 use culprit_protocol::activity::{ActivityLock, RequestPoint, RequestSession};
 use std::{cell::OnceCell, sync::Arc};
 
@@ -85,6 +86,23 @@ where
         let tuning = evidence.facts().recorded.and_then(|recorded| recorded.tuning.as_ref());
         let inputs = optimizer(evidence)?;
         Ok(advisor::candidates(&inputs, evidence.server(), evidence.policies(), tuning, findings))
+    }
+}
+
+/// What SQL Server compares with an earlier scan is in the facts that a scan holds once, and already has its start.
+impl<Session, Lock, Source, Row> OwnHistory for Fact<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: 'static,
+    Row: 'static,
+{
+    fn comparison(&self) -> Option<Comparison<Self>> {
+        None
+    }
+
+    fn baselines(facts: &OwnFacts<'_, Self>) -> Vec<BaselineReference> {
+        facts.recorded.map(MssqlSnapshotFacts::baseline_references).unwrap_or_default()
     }
 }
 

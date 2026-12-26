@@ -36,6 +36,15 @@ pub struct OwnFacts<'s, Own: OwnChecks> {
     pub failures: Vec<&'s LoggedFailure>,
 }
 
+impl<'s, Own: OwnChecks> OwnFacts<'s, Own> {
+    /// The one fact of its kind. Two of them contradict each other, so neither counts.
+    pub fn only<T>(&self, read: impl Fn(&'s Own) -> Option<&'s T>) -> Option<&'s T> {
+        let mut found = self.observed.iter().filter_map(|fact| read(fact));
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
+    }
+}
+
 /// For an engine whose checks share nothing.
 pub type NothingShared<'s> = PhantomData<&'s ()>;
 

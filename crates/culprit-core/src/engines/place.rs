@@ -3,7 +3,7 @@
 //! The generated list has a place for every engine that checks something of its own. Core goes through the list, lends
 //! each engine the scan that it opened, and names none of them.
 use crate::{
-    NativeSnapshotFacts, SnapshotDraft,
+    NativeSnapshotFacts, ObservationBody, SnapshotDraft,
     analysis::checks::{KitCheck, context::CheckContext, own},
     facts::EngineFact,
 };
@@ -11,8 +11,9 @@ use culprit_check_kit::{
     Check,
     index_findings::links::CatalogLinks,
     own_checks::{CheckPlace, OwnFacts, OwnIndexAdvice},
+    own_history::OwnHistory,
 };
-use culprit_model::{CheckPlans, EngineId, Result, reports::advice::IndexCandidate};
+use culprit_model::{BaselineReference, CheckPlans, EngineId, Result, ScanReference, reports::advice::IndexCandidate};
 use std::sync::LazyLock;
 
 culprit_knowledge_roster::engine_places! {
@@ -42,6 +43,11 @@ pub(crate) trait EnginePlace: Send + Sync {
         findings: &CatalogLinks<'_>,
     ) -> Result<Vec<IndexCandidate>>;
     fn settings_check<'s>(&self, context: &CheckContext<'s>) -> Result<Option<Box<dyn Check + 's>>>;
+    /// Whether an earlier scan can give one of the engine's own facts its start.
+    fn compares(&self, snapshot: &SnapshotDraft) -> bool;
+    fn compare(&self, previous: &SnapshotDraft, current: &mut SnapshotDraft, scan: &ScanReference);
+    /// The earlier scans that the engine's own facts were compared with.
+    fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference>;
     /// The name of every check in the engine's list.
     #[cfg(test)]
     fn listed(&self) -> Vec<&'static str>;
@@ -68,7 +74,10 @@ impl<Own: OwnIndexAdvice> Place<Own> {
     }
 }
 
-impl<Own: OwnIndexAdvice> EnginePlace for Place<Own> {
+impl<Own: OwnIndexAdvice + OwnHistory> EnginePlace for Place<Own>
+where
+    EngineFact: From<Own>,
+{
     fn id(&self) -> &EngineId {
         &self.engine
     }
@@ -92,6 +101,23 @@ impl<Own: OwnIndexAdvice> EnginePlace for Place<Own> {
 
     fn settings_check<'s>(&self, context: &CheckContext<'s>) -> Result<Option<Box<dyn Check + 's>>> {
         own::engine_settings_check(self, context)
+    }
+
+    fn compares(&self, snapshot: &SnapshotDraft) -> bool {
+        self.facts(snapshot).observed.iter().any(|fact| fact.comparison().is_some())
+    }
+
+    fn compare(&self, previous: &SnapshotDraft, current: &mut SnapshotDraft, scan: &ScanReference) {
+        let earlier = self.facts(previous);
+        for row in &mut current.observations {
+            let Some(own) = row.body.engine_fact().and_then(self.fact) else { continue };
+            let Some(comparison) = own.comparison() else { continue };
+            row.body = ObservationBody::Engine(comparison(own, &earlier, scan).into());
+        }
+    }
+
+    fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference> {
+        Own::baselines(&self.facts(snapshot))
     }
 
     #[cfg(test)]

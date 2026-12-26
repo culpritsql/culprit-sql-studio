@@ -9,8 +9,9 @@ use culprit_check_kit::{
     Check, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{Result, reports::advice::IndexCandidate};
+use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate};
 use std::convert::Infallible;
 
 pub type ClickhousePrepared<'s> = NothingShared<'s>;
@@ -47,6 +48,17 @@ impl OwnIndexAdvice for ClickhouseFact {
 
     fn requested_indexes(_: &dyn OwnEvidence<'_, Self>, _: &CatalogLinks<'_>) -> Result<Vec<IndexCandidate>> {
         Ok(Vec::new())
+    }
+}
+
+/// Each row says for which minutes it counted, so none needs a start from an earlier scan.
+impl OwnHistory for ClickhouseFact {
+    fn comparison(&self) -> Option<Comparison<Self>> {
+        None
+    }
+
+    fn baselines(_: &OwnFacts<'_, Self>) -> Vec<BaselineReference> {
+        Vec::new()
     }
 }
 

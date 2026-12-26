@@ -9,8 +9,9 @@ use culprit_check_kit::{
     Check, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{Result, reports::advice::IndexCandidate};
+use culprit_model::{BaselinePurpose, BaselineReference, Result, reports::advice::IndexCandidate};
 use std::convert::Infallible;
 
 pub type SqlitePrepared<'s> = NothingShared<'s>;
@@ -35,7 +36,7 @@ impl OwnChecks for SqliteFact {
     ];
 
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
-        let broken = evidence.facts().observed.into_iter().find_map(SqliteFact::broken_foreign_keys);
+        let broken = evidence.facts().only(SqliteFact::broken_foreign_keys);
         Ok(Some(Box::new(bind_config(evidence.origin(), broken))))
     }
 }
@@ -51,6 +52,28 @@ impl OwnIndexAdvice for SqliteFact {
     }
 }
 
+impl OwnHistory for SqliteFact {
+    fn comparison(&self) -> Option<Comparison<Self>> {
+        match self {
+            Self::FileHealth(_) => Some(|fact, earlier, scan| {
+                let mut fact = fact.clone();
+                if let Self::FileHealth(health) = &mut fact {
+                    health.record_baseline(file_health(earlier), scan.clone());
+                }
+                fact
+            }),
+            Self::BrokenForeignKeys(_) => None,
+        }
+    }
+
+    fn baselines(facts: &OwnFacts<'_, Self>) -> Vec<BaselineReference> {
+        let before = file_health(facts).and_then(|health| health.before.as_ref());
+        let reference = before
+            .map(|before| BaselineReference::new(BaselinePurpose::Operations, &before.at, before.reference.as_ref()));
+        reference.into_iter().collect()
+    }
+}
+
 fn file_health<'s>(facts: &OwnFacts<'s, SqliteFact>) -> Option<&'s SqliteFileHealth> {
-    facts.observed.iter().find_map(|fact| fact.file_health())
+    facts.only(SqliteFact::file_health)
 }

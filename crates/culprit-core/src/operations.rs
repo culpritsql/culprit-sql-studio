@@ -1,16 +1,13 @@
 //! Read-only operational evidence. Each counter keeps its own scope/reset, and a comparison is made only between
 //! matching sources in scans of the same database. Missing measurements never become zero.
-use crate::SnapshotDraft as Snapshot;
+use crate::{SnapshotDraft as Snapshot, engines::place::engine_of};
 use culprit_model::measurement::CounterReading;
 
 /// Whether retained scan history can supply a baseline for any recorded counter.
 pub fn has_baseline_inputs(snapshot: &Snapshot) -> bool {
     snapshot.indexes.iter().any(|index| index.contention().is_some())
         || snapshot.counters().next().is_some()
-        || snapshot
-            .observations
-            .iter()
-            .any(|row| row.body.engine_fact().and_then(crate::facts::EngineFact::as_file_health).is_some())
+        || engine_of(&snapshot.server.engine).is_some_and(|engine| engine.compares(snapshot))
 }
 
 pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
@@ -48,7 +45,9 @@ fn compare_for_owner(previous: &Snapshot, current: &mut Snapshot, id: culprit_mo
                 reference: Some(reference.clone()),
             });
     }
-    crate::engines::native_spec_for_id(&id).history().compare_observations(previous, current);
+    if let Some(engine) = engine_of(&id) {
+        engine.compare(previous, current, &reference);
+    }
 }
 
 #[cfg(test)]

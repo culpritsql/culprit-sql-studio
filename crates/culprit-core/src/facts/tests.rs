@@ -236,7 +236,8 @@ fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_hea
     });
     let fact: EngineFact = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(serde_json::to_value(&fact).unwrap(), wire);
-    assert_eq!(fact.as_file_health().unwrap().wal_bytes, Some(0.0));
+    let EngineFact::Sqlite(own) = &fact else { panic!("the fact is not SQLite's: {fact:?}") };
+    assert_eq!(own.file_health().unwrap().wal_bytes, Some(0.0));
     assert_eq!(fact.singleton_envelope(), Some(("wal_file", culprit_model::MeasurementScope::Database)));
     assert!(fact.sample_payload().is_none());
     assert!(!Observation::engine_sample("wal_file", "health", fact.clone()).is_valid_sample());
