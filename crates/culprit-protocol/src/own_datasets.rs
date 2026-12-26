@@ -4,8 +4,8 @@
 //! facts and not for the names of its datasets, because those are declared with its portable records.
 
 use crate::{
-    CollectionSubject, DatasetFields, RetainedPointFamily, StateSnapshotDescription, TelemetryStream,
-    own_rows::FactOwner, source_observation::CollectionSource, source_read::QuestionDefinition,
+    CollectionSubject, DatasetFields, OperationalWindowRead, RetainedPointFamily, StateSnapshotDescription,
+    TelemetryStream, own_rows::FactOwner, source_observation::CollectionSource, source_read::QuestionDefinition,
 };
 use culprit_model::{Result, i18n::Message};
 
@@ -31,6 +31,12 @@ pub trait OwnDatasets: FactOwner {
 
     /// Whether one of its captures can be the original of an incident.
     fn admits_incident_original(dataset: Self::Dataset) -> bool;
+
+    /// What a period read from the warehouse takes from one of its captures, beyond what it takes from every engine.
+    fn window_read(dataset: Self::Dataset) -> Option<OperationalWindowRead>;
+
+    /// Whether one of its captures names statements that another capture, of the ones that spilled, has only by ID.
+    fn names_spilled_statements(dataset: Self::Dataset) -> bool;
 
     /// Whether the place that a read without a scope recorded fits the dataset. `None` leaves it to the shared rules.
     fn place_fits<Host: From<Self::Dataset> + PartialEq>(

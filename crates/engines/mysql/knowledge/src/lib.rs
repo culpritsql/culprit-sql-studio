@@ -90,8 +90,6 @@ pub mod innodb_history;
 pub mod innodb_purge;
 pub mod innodb_waits;
 
-pub mod warehouse_replay;
-
 pub mod lock_capture;
 pub mod member_history;
 pub mod metadata_locks;

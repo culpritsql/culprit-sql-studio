@@ -2,7 +2,7 @@
 use crate::facts::MysqlFact;
 use culprit_model::{Result, SharedResourceKind};
 use culprit_protocol::{
-    CollectionStop, CollectionSubject, RetainedPointFamily, TelemetryStream,
+    CollectionStop, CollectionSubject, OperationalWindowRead, RetainedPointFamily, TelemetryStream,
     own_datasets::{OwnDatasets, ReadHeader},
     source_observation::CollectionSource,
 };
@@ -56,6 +56,14 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         matches!(dataset, MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)
     }
 
+    fn window_read(dataset: MysqlCaptureDataset) -> Option<OperationalWindowRead> {
+        (dataset == MysqlCaptureDataset::SessionMemory).then_some(OperationalWindowRead::SessionMemory)
+    }
+
+    fn names_spilled_statements(_: MysqlCaptureDataset) -> bool {
+        false
+    }
+
     /// Reads of a group or a cluster record which member answered. One that recorded nothing has no place.
     fn place_fits<Host: From<MysqlCaptureDataset> + PartialEq>(
         dataset: MysqlCaptureDataset,
@@ -65,6 +73,26 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         match dataset {
             MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => Some(false),
             MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Facts = MysqlFact<(), (), ()>;
+
+    #[test]
+    fn only_session_memory_populates_the_session_window() {
+        let session = MysqlCaptureDataset::SessionMemory;
+        assert!(Facts::window_read(session) == Some(OperationalWindowRead::SessionMemory));
+        for other in [
+            MysqlCaptureDataset::GroupReplication,
+            MysqlCaptureDataset::RuntimeDistributions,
+            MysqlCaptureDataset::Galera,
+        ] {
+            assert!(Facts::window_read(other).is_none(), "{other:?}");
         }
     }
 }

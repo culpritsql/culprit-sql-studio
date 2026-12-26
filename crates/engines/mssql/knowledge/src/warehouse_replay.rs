@@ -1,4 +1,4 @@
-//! Native datasets and evidence eligibility for warehouse replay.
+//! Evidence eligibility for warehouse replay.
 use crate::{
     catalog::{
         columns::MssqlColumnDefinition,
@@ -13,8 +13,7 @@ use culprit_model::{
     plan::DefinitionPayload,
 };
 use culprit_protocol::{
-    CollectionTarget, DiagnosticCaptureRef, OperationalWindowRead, QueryHistoryDescription, SourcePartition,
-    WarehousePrimary,
+    CollectionTarget, DiagnosticCaptureRef, QueryHistoryDescription, SourcePartition, WarehousePrimary,
 };
 
 /// A declaration on the authenticated primary only permits opening a candidate companion.
@@ -47,25 +46,6 @@ impl PrimaryObservation<'_> {
             }
             _ => None,
         }
-    }
-}
-
-pub trait WarehouseDataset: Sized {
-    fn warehouse_operational_read(self) -> Option<OperationalWindowRead>;
-    fn warehouse_spill_definitions(self) -> bool;
-}
-
-impl WarehouseDataset for MssqlDataset {
-    fn warehouse_operational_read(self) -> Option<OperationalWindowRead> {
-        match self {
-            Self::CurrentRequestMemory => Some(OperationalWindowRead::RequestGrants),
-            Self::CachedRuntime => Some(OperationalWindowRead::CompletedSpills),
-            _ => None,
-        }
-    }
-
-    fn warehouse_spill_definitions(self) -> bool {
-        matches!(self, Self::CachedDefinitions)
     }
 }
 

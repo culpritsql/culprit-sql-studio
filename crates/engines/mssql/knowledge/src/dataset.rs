@@ -2,7 +2,7 @@
 use culprit_model::{EngineId, MeasurementScope, Result, SharedResourceKind, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility,
-    RetainedPointFamily, SourcePartition, TelemetryStream,
+    OperationalWindowRead, RetainedPointFamily, SourcePartition, TelemetryStream,
     own_datasets::{OwnDatasets, ReadHeader},
     own_rows::MemberReads,
     saved_scan::ScanUse,
@@ -89,6 +89,18 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
 
     fn admits_incident_original(dataset: MssqlDataset) -> bool {
         dataset.incident_family().is_some()
+    }
+
+    fn window_read(dataset: MssqlDataset) -> Option<OperationalWindowRead> {
+        match dataset {
+            MssqlDataset::CurrentRequestMemory => Some(OperationalWindowRead::RequestGrants),
+            MssqlDataset::CachedRuntime => Some(OperationalWindowRead::CompletedSpills),
+            _ => None,
+        }
+    }
+
+    fn names_spilled_statements(dataset: MssqlDataset) -> bool {
+        dataset == MssqlDataset::CachedDefinitions
     }
 
     fn place_fits<Host: From<MssqlDataset> + PartialEq>(
@@ -255,6 +267,20 @@ mod tests {
     }
 
     type Facts = MssqlFact<(), (), ()>;
+
+    #[test]
+    fn the_window_of_a_warehouse_takes_memory_and_spills_and_the_definitions_that_name_them() {
+        for (dataset, read) in [
+            (MssqlDataset::CurrentRequestMemory, Some(OperationalWindowRead::RequestGrants)),
+            (MssqlDataset::CachedRuntime, Some(OperationalWindowRead::CompletedSpills)),
+            (MssqlDataset::CachedDefinitions, None),
+            (MssqlDataset::QueryCompilation, None),
+        ] {
+            assert!(Facts::window_read(dataset) == read, "{dataset:?}");
+        }
+        assert!(Facts::names_spilled_statements(MssqlDataset::CachedDefinitions));
+        assert!(!Facts::names_spilled_statements(MssqlDataset::CachedRuntime));
+    }
 
     #[test]
     fn original_incident_datasets_have_one_declared_owner_and_family() {
