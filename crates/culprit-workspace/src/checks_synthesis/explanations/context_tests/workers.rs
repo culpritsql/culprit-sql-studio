@@ -403,7 +403,7 @@ async fn unavailable_diagnostic_worker_preserves_starvation_episode_without_fals
                 code: Some(ErrorCode::Timeout),
                 stopped: Some(CollectionStop::TimedOut),
             },
-            "source",
+            "late",
         ),
         (true, DiagnosticAnalysisIssue::EvidenceUnavailable, "evidence"),
     ]
