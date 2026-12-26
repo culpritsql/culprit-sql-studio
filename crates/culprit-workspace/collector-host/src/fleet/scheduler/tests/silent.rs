@@ -18,6 +18,11 @@ fn timed_out() -> Outcome {
     Outcome::after_stop(CollectionStop::TimedOut, Some(ErrorCode::Timeout), Some(SourceWorkState::Quiescent))
 }
 
+fn unavailable() -> Outcome {
+    let ended = Some(SourceWorkState::Quiescent);
+    Outcome::after_stop(CollectionStop::DatabaseUnavailable, Some(ErrorCode::ConnectionFailed), ended)
+}
+
 /// Every start by database, and every start of a poll by its name. `silent` says which reads get no answer, and how long
 /// such a read takes.
 fn run(
@@ -47,14 +52,11 @@ fn longest_gap(starts: &[Duration]) -> Duration {
 /// Once it gives no answer at all, and once its server says that it isn't available now.
 #[test]
 fn a_database_that_never_answers_rests_alone_and_the_polls_of_its_pool_keep_their_pace() {
-    let refused = || {
-        let ended = Some(SourceWorkState::Quiescent);
-        Outcome::after_stop(CollectionStop::DatabaseUnavailable, Some(ErrorCode::ConnectionFailed), ended)
-    };
     let hours = seconds(3 * 3_600);
-    for (case, takes, outcome) in
-        [("no answer", ATTEMPT, timed_out as fn() -> Outcome), ("not available", seconds(1), refused)]
-    {
+    for (case, takes, outcome) in [
+        ("no answer", ATTEMPT, timed_out as fn() -> Outcome),
+        ("not available", seconds(1), unavailable as fn() -> Outcome),
+    ] {
         let mut scheduler = Scheduler::new(&pool_of(5), "one").unwrap();
         let (all, polls) = run(&mut scheduler, hours + seconds(1_200), |job, now| {
             (job.target == "0" && now < hours).then(|| (takes, outcome()))
@@ -81,35 +83,100 @@ fn slow_reads_never_silence_a_database_whose_polls_are_answered() {
     for (poll, starts) in polls {
         assert!(longest_gap(&starts) <= seconds(90), "{poll}: {:?}", longest_gap(&starts));
     }
-    assert_eq!(scheduler.silent.rests_until("0"), Duration::ZERO);
+    assert_eq!(scheduler.silent.rests_until("shared", "0"), Duration::ZERO);
 }
 
-/// After the second database that is silent too, it is probably their server. A pool with one database can't tell.
+/// A pool with only the activity polls of its databases, and the time.
+struct Polled {
+    scheduler: Scheduler,
+    now: Duration,
+}
+
+impl Polled {
+    fn new(fleet: FleetInventory) -> Self {
+        let mut fleet = fleet;
+        fleet.targets.iter_mut().for_each(|target| target.schedules.truncate(1));
+        Self { scheduler: Scheduler::new(&fleet, "one").unwrap(), now: Duration::ZERO }
+    }
+
+    /// The database that the next poll asks. How the poll ends is up to `answers`.
+    fn poll(&mut self, answers: impl Fn(&str) -> bool) -> String {
+        self.now += self.scheduler.wait(self.now);
+        let asked = scheduled(self.scheduler.take(self.now).unwrap().unwrap()).connection;
+        let (took, outcome) = if answers(&asked) { (seconds(2), Outcome::Complete) } else { (ATTEMPT, timed_out()) };
+        self.now += took;
+        self.scheduler.finish(self.now, outcome).unwrap();
+        asked
+    }
+
+    fn rests_because_of(&self) -> Option<&PoolSilence> {
+        let mut pools = self.scheduler.resting_pools();
+        let (pool, silence) = pools.next()?;
+        assert_eq!((pool, pools.next()), ("shared", None));
+        Some(silence)
+    }
+
+    fn until_next(&self) -> Duration {
+        self.scheduler.wait(self.now)
+    }
+}
+
+/// Whoever answered in between: the first silent database still hasn't.
 #[test]
-fn a_pool_rests_as_soon_as_a_second_database_of_it_is_silent() {
-    for (databases, waits) in [(1, vec![60]), (3, vec![2, 60, 60])] {
-        let mut fleet = pool_of(databases);
-        for target in &mut fleet.targets {
-            target.schedules.truncate(1);
-        }
-        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
-        let (mut now, mut asked) = (Duration::ZERO, BTreeSet::new());
-        for wait in waits {
-            asked.insert(scheduled(scheduler.take(now).unwrap().unwrap()).target);
-            now += ATTEMPT;
-            scheduler.finish(now, timed_out()).unwrap();
-            assert_eq!(scheduler.wait(now), seconds(wait), "{databases} databases, {asked:?} asked");
-            now += seconds(wait);
-        }
-        assert_eq!(asked.len(), databases);
-        // One of them answers, so the server is there. The next one that is silent stands alone again.
-        scheduler.take(now).unwrap().unwrap();
-        scheduler.finish(now, Outcome::Complete).unwrap();
-        now += scheduler.wait(now);
-        scheduler.take(now).unwrap().unwrap();
-        scheduler.finish(now, timed_out()).unwrap();
-        let goes_on = scheduler.resources["shared"].poll_due == now + seconds(2);
-        assert_eq!(goes_on, databases > 1);
+fn a_pool_rests_when_a_second_database_is_silent_before_the_first_one_answers() {
+    let mut pool = Polled::new(pool_of(3));
+    let first = pool.poll(|_| false);
+    assert_eq!((pool.until_next(), pool.rests_because_of()), (seconds(2), None));
+    let healthy = pool.poll(|_| true);
+    let second = pool.poll(|_| false);
+    assert_eq!(BTreeSet::from([&first, &healthy, &second]).len(), 3);
+    assert_eq!(pool.until_next(), seconds(60));
+    let expected = PoolSilence { since: pool.now, databases: [first, second] };
+    assert_eq!(pool.rests_because_of(), Some(&expected));
+
+    let mut pool = Polled::new(pool_of(3));
+    let first = pool.poll(|_| false);
+    while pool.poll(|_| true) != first {}
+    pool.poll(|_| false);
+    assert!(pool.until_next() < seconds(60));
+    assert_eq!(pool.rests_because_of(), None);
+}
+
+/// It begins with one that hasn't been silent. Each try without an answer costs the pool another minute.
+#[test]
+fn after_its_rest_a_pool_goes_on_only_when_the_one_database_that_it_asks_answers() {
+    let mut pool = Polled::new(pool_of(4));
+    let silent = BTreeSet::from([pool.poll(|_| false), pool.poll(|_| false)]);
+    let because = pool.rests_because_of().cloned();
+    assert!(because.is_some());
+    let mut asked = silent.clone();
+    for _ in 0..2 {
+        assert_eq!(pool.until_next(), seconds(60));
+        assert!(asked.insert(pool.poll(|_| false)), "a silent database was asked before the others");
+        assert_eq!(pool.rests_because_of().cloned(), because);
+    }
+    // All of them are silent, so any of them may show that the server is back.
+    assert_eq!(pool.until_next(), seconds(60));
+    let back = pool.poll(|_| true);
+    assert_eq!(pool.rests_because_of(), None);
+    let next = pool.poll(|_| true);
+    assert_ne!(next, back);
+    assert!(pool.until_next() < seconds(60));
+}
+
+/// It can't tell its database from its server, so it waits for a minute after each poll, as it always did.
+#[test]
+fn a_pool_with_one_database_names_nobody_else() {
+    let mut fleet = pool_of(1);
+    // The pool as a whole is read through the same database.
+    let mut whole = pool_member(1, "shared");
+    whole.connection.clone_from(&fleet.targets[0].connection);
+    fleet.targets.push(whole);
+    let mut pool = Polled::new(fleet);
+    for _ in 0..2 {
+        pool.poll(|_| false);
+        assert!(pool.until_next() >= seconds(60));
+        assert_eq!(pool.rests_because_of(), None);
     }
 }
 
@@ -124,11 +191,11 @@ fn a_refusal_is_an_answer_and_ends_the_rest() {
         scheduler.take(now).unwrap().unwrap();
         scheduler.finish(now, timed_out()).unwrap();
         let expected = if rest == 0 { Duration::ZERO } else { now + seconds(rest) };
-        assert_eq!(scheduler.silent.rests_until("0"), expected);
+        assert_eq!(scheduler.silent.rests_until("shared", "0"), expected);
         assert!(scheduler.wait(now) >= seconds(rest));
     }
     now += scheduler.wait(now);
     scheduler.take(now).unwrap().unwrap();
     scheduler.finish(now, Outcome::ReadUnavailable).unwrap();
-    assert_eq!(scheduler.silent.rests_until("0"), Duration::ZERO);
+    assert_eq!(scheduler.silent.rests_until("shared", "0"), Duration::ZERO);
 }

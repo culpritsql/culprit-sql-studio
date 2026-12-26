@@ -1662,10 +1662,18 @@ may still run holds up the polls of the pool too.
 A timeout or a refused or lost connection means that the database gave no answer. After two such reads in a row,
 of which the first is a poll, the whole database rests for a minute, and after each further one twice as long, up
 to 15 minutes. Then one of its reads tries, and the first answer ends the rest. A refusal is an answer too. The
-other databases of its pool go on meanwhile. Only when a second one of them gives no answer either, or when the
-pool has only this one, the pool waits a minute, because then its server is probably the reason. A database that
-SQL Server reports as unavailable (error 40613, for example during a failover) rests in the same way, and its pool
-never waits for it. While a database's polls are answered, reads that run out of time back off one by one.
+other databases of its pool go on meanwhile. A database that SQL Server reports as unavailable (error 40613, for
+example during a failover) rests in the same way, and its pool goes on too. While a database's polls are answered,
+reads that run out of time back off one by one.
+
+When a second database of the pool gives no answer before the first one has given one again, their server is probably
+the reason, and the whole pool rests for a minute. Answers from other databases in between change nothing. Then the
+collector asks one database, if possible one that hasn't been silent. When it answers, the pool goes on, and the silent
+databases keep their own rests. Otherwise the pool rests for another minute. As long as two databases stay silent, each
+later try of one of them costs the pool such a rest. `collect outbox status` names each pool that rests, since when, and
+the two databases, and so does every incident whose follow-up waits for such a pool. A pool with only one database
+rests for a minute after each poll without an answer.
+
 When the collector can prove a timeout or cancellation happened before dispatch, or when only the archive failed
 and the database wasn't asked, it backs off the affected schedule and leaves existing pool timers unchanged. The same
 holds for a read that it knows it can't make there, for example because the saved connection's engine has no such read. A

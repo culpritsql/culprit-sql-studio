@@ -2583,6 +2583,7 @@ keys = [
   "view.incident_history.not_followed",
   "view.incident_history.not_planned",
   "view.incident_history.phase",
+  "view.incident_history.pool_rests",
   "view.incident_history.revision",
   "view.incident_history.selected_scope",
   "view.incident_history.shared_answer",

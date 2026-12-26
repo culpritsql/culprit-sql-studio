@@ -7,7 +7,7 @@ use super::{
 use culprit_collector_host::outbox::records::file_feeds;
 use culprit_core::telemetry::*;
 use culprit_model::{Result, error_detail::OutboxProblem, locate_error};
-use culprit_protocol::{CapturedRange, FailedStage, UnreadDatabase};
+use culprit_protocol::{CapturedRange, FailedStage};
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeCaptures;
@@ -56,7 +56,8 @@ pub(super) fn accept_file_feed(tx: &repository::CaptureTx<'_>, manifest: &Collec
 
 pub(super) fn status(
     inventory: repository::Inventory<NativeCaptures>,
-    (failed_work, unread): (Vec<FailedStage>, Vec<UnreadDatabase>),
+    failed_work: Vec<FailedStage>,
+    seen: super::service_records::SeenReads,
 ) -> OutboxStatus {
     OutboxStatus {
         outbox_id: inventory.outbox_id,
@@ -73,7 +74,8 @@ pub(super) fn status(
         charged_bytes: inventory.charged_bytes,
         dropped_context: inventory.dropped_context,
         failed_work,
-        unread,
+        unread: seen.unread,
+        resting_pools: seen.resting_pools,
         entries: inventory.entries.into_iter().map(entry).collect(),
         next_cursor: inventory.next_cursor,
     }

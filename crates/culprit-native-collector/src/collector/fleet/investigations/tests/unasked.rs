@@ -15,7 +15,7 @@ use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{
-    CollectionBudget, DiagnosisRefusal, DiagnosticAnalysisStatus, SourcePartition,
+    CollectionBudget, DiagnosisRefusal, DiagnosticAnalysisStatus, RestingPool, SourcePartition,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::{
@@ -232,6 +232,34 @@ async fn an_incident_is_written_once_for_a_poll_whatever_the_search_for_its_ques
         assert_eq!(runtime.only_issue().await, Some(CostUnqualified));
         assert_eq!(runtime.written().await, before + 1 + poll, "poll {poll}");
     }
+}
+
+/// Nothing is read from this pool, so no poll can say it.
+#[tokio::test]
+async fn an_incident_says_once_that_its_question_waits_for_a_pool_that_rests() {
+    let mut runtime = Runtime::new().await;
+    let rows = runtime.fixture.backend.activity.records.clone();
+    assert!(runtime.enroll().await);
+    let (since, databases) = ("2026-01-05T10:00:00Z".to_owned(), ["orders", "billing"].map(str::to_owned));
+    let own = runtime.fixture.inventory.targets[0].admission_group.clone();
+    let rest = |pool: &str| RestingPool { pool: pool.into(), since: since.clone(), databases: databases.clone() };
+    let before = runtime.written().await;
+    for (pool, says, written) in [
+        ("another".to_owned(), DiagnosticAnalysisIssue::Queued, before),
+        (own, DiagnosticAnalysisIssue::PoolRests { since: since.clone(), databases: databases.clone() }, before + 1),
+    ] {
+        assert!(runtime.investigations.wait_for_pools(&[rest(&pool)], 1));
+        for _ in 0..3 {
+            runtime.reconcile().await;
+            assert!(!runtime.investigations.has_more_to_tell());
+            assert_eq!((runtime.only_issue().await, runtime.written().await), (Some(says.clone()), written));
+        }
+    }
+    // The question is still in the queue, and the next poll finds it there.
+    assert!(!runtime.investigations.wait_for_pools(&[], 1));
+    assert_eq!(runtime.fixture.journal.focused_intents().await.unwrap().len(), 1);
+    runtime.next_baseline(rows).await;
+    assert_eq!(runtime.only_issue().await, Some(DiagnosticAnalysisIssue::Queued));
 }
 
 /// The queue refuses a read about an original that another connection recorded, or that came back from the archive after

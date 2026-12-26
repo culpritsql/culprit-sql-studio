@@ -9,11 +9,12 @@ use culprit_collector::{
     service::FailedWork,
 };
 use culprit_model::{Error, Result};
-use culprit_protocol::{FailedStage, UnreadDatabase};
+use culprit_protocol::{FailedStage, RestingPool, UnreadDatabase};
 
 const FAILING: &str = "failing";
 const RUNS: &str = "runs";
 const UNREAD: &str = "unread";
+const RESTING_POOLS: &str = "resting-pools";
 /// More failures than this between two reports are the same thing again.
 const MAX_UNTOLD: usize = 256;
 
@@ -60,9 +61,18 @@ pub(super) fn failed_work(journal: &Journal) -> Result<Vec<FailedStage>> {
     Ok(failed)
 }
 
-/// The databases that the collector hadn't read for a while when it looked last.
-pub(super) fn unread(journal: &Journal) -> Result<Vec<UnreadDatabase>> {
-    let saved = journal.with_conn(|conn| service::read(conn, UNREAD))?;
+/// What the collector saw of its reads when it looked last.
+pub(super) struct SeenReads {
+    pub unread: Vec<UnreadDatabase>,
+    pub resting_pools: Vec<RestingPool>,
+}
+
+pub(super) fn seen_reads(journal: &Journal) -> Result<SeenReads> {
+    Ok(SeenReads { unread: last_seen(journal, UNREAD)?, resting_pools: last_seen(journal, RESTING_POOLS)? })
+}
+
+fn last_seen<T: serde::de::DeserializeOwned>(journal: &Journal, name: &str) -> Result<Vec<T>> {
+    let saved = journal.with_conn(|conn| service::read(conn, name))?;
     // A damaged value is written again by the next change.
     Ok(saved.and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or_default())
 }
@@ -145,6 +155,10 @@ impl ServiceRecords {
     /// For a command that asks beside the collector, which can't see how the reads go.
     pub async fn unread(&self, databases: &[UnreadDatabase]) -> Result<()> {
         self.save(UNREAD, serde_json::to_string(databases).unwrap_or_default()).await
+    }
+
+    pub async fn resting_pools(&self, pools: &[RestingPool]) -> Result<()> {
+        self.save(RESTING_POOLS, serde_json::to_string(pools).unwrap_or_default()).await
     }
 
     pub fn known_runs(&self) -> Runs {

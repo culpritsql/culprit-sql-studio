@@ -353,7 +353,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending
             .due
             .max(pool.map_or(Duration::ZERO, |state| state.pressure.rests_until(self.asked(&pending.job))))
-            .max(self.silent.rests_until(&pending.job.target))
+            .max(self.silent.rests_until(&pending.job.resource, &pending.job.connection))
             .max(family.map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }))
     }
     /// What a poll has just found can be over in seconds, and a poll without cached plans asks for a rest of ten and more.
@@ -448,7 +448,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         }
         let postponed = self.active.as_ref().map_or(Duration::ZERO, |work| work.postponed);
         let asked = AskedDatabase::by_question(&pending.job);
-        let for_pool = self.silent.for_pool(kind, asked, self.is_shared(&pending.job.resource));
+        let for_pool = self.silent.for_pool(kind, asked);
         let mut resource = self.resource_completion(
             &pending.job.resource,
             now,

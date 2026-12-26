@@ -22,6 +22,7 @@ impl DiagnosticAnalysisIssue {
             }
             Self::Queued
             | Self::NoGapBetweenPolls
+            | Self::PoolRests { .. }
             | Self::GivenUp { .. }
             | Self::CostUnqualified
             | Self::PolicyChanged
@@ -69,6 +70,7 @@ impl DiagnosticAnalysisIssue {
             Self::Refused { .. } | Self::SourceUnavailable { .. } => self.may_be_asked_again(),
             Self::Queued
             | Self::NoGapBetweenPolls
+            | Self::PoolRests { .. }
             | Self::NotPlanned { .. }
             | Self::BudgetExhausted
             | Self::Interrupted => false,

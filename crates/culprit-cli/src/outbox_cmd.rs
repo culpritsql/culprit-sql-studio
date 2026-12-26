@@ -3,7 +3,7 @@ use clap::Subcommand;
 use culprit_model::error::{NamedRule, Result};
 use culprit_native_collector::collector::{
     fleet::settle_outbox,
-    outbox::{Outbox, failed_work_sentence, is_only_copy, unread_sentences},
+    outbox::{Outbox, failed_work_sentence, is_only_copy, pool_rest_sentences, unread_sentences},
 };
 use culprit_protocol::{
     DiscardedQuarantine, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery, OutboxStatus, QuarantineCounts,
@@ -159,6 +159,7 @@ fn status_lines<Request>(status: &OutboxStatus<Request>, now_ms: i64) -> impl It
         .chain(quarantine_counts_lines(&status.quarantine_rules))
         .chain(failed)
         .chain(unread_sentences(&status.unread, now_ms))
+        .chain(pool_rest_sentences(&status.resting_pools))
 }
 
 /// Why this capture waits for an operator.

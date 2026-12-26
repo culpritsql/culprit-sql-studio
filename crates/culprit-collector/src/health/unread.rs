@@ -9,7 +9,7 @@ use culprit_model::{
     i18n::MessageValue,
     message, t,
 };
-use culprit_protocol::{UnreadCause, UnreadDatabase};
+use culprit_protocol::{RestingPool, UnreadCause, UnreadDatabase};
 use std::collections::BTreeMap;
 use tokio::time::Instant;
 
@@ -138,6 +138,21 @@ pub fn sentences(unread: &[UnreadDatabase], now_ms: i64) -> Vec<String> {
         lines.push(t!("collector.ready.more_unread", count = format::count(others as f64)));
     }
     lines
+}
+
+/// The pools that rest because two of their databases gave no answer. There is one for a server, so all of them are named.
+pub fn pool_rest_sentences(pools: &[RestingPool]) -> Vec<String> {
+    let sentence = |RestingPool { pool, since, databases: [first, second] }: &RestingPool| {
+        message!(
+            "collector.pool_rests",
+            pool = name_text(pool),
+            since = MessageValue::Timestamp(since.clone()),
+            first = name_text(first),
+            second = name_text(second)
+        )
+        .render()
+    };
+    pools.iter().map(sentence).collect()
 }
 
 pub(super) fn write_metrics(

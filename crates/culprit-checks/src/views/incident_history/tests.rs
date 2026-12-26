@@ -303,6 +303,13 @@ fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
         issue_message(&DiagnosticAnalysisIssue::NoGapBetweenPolls).render(),
         "The follow-up is still waiting. There is no gap between the collector's polls that is long enough for it."
     );
+    let databases = ["orders", "billing"].map(str::to_owned);
+    assert_eq!(
+        issue_message(&DiagnosticAnalysisIssue::PoolRests { since: "2026-01-05T10:00:00Z".into(), databases }).render(),
+        "The follow-up is waiting. Nothing has been read from the pool of this database since 2026-01-05T10:00:00Z, \
+         because orders and billing gave no answer. One database of the pool is asked first, and the others follow when \
+         it answers."
+    );
 }
 
 #[test]

@@ -17,6 +17,7 @@ mod holds;
 mod investigations;
 mod journal;
 pub mod onboarding;
+mod resting;
 mod room;
 mod schedule;
 mod storage;
@@ -204,6 +205,7 @@ pub struct FleetRunner<'a> {
     between: between::Between,
     retention: expiring::Retention,
     unobserved: unobserved::Unobserved,
+    resting: resting::RestingPools,
     /// By connection, what is wrong with it. Each is named once.
     unusable: BTreeMap<String, String>,
 }
@@ -252,6 +254,7 @@ impl<'a> FleetRunner<'a> {
             between: between::Between::default(),
             retention: expiring::Retention::default(),
             unobserved: unobserved::Unobserved::default(),
+            resting: resting::RestingPools::default(),
             unusable: unusable.into_iter().map(|(connection, error)| (connection, error.message)).collect(),
         })
     }
@@ -447,6 +450,8 @@ impl<'a> FleetRunner<'a> {
             self.save_completion().await.map_err(Ended::unrecorded)?;
             result.event.times = times.until_now();
             let noted = self.note_what_is_read(&job).await;
+            records.turn(Stage::Schedule, is_service, noted).await?;
+            let noted = self.tell_resting_pools().await;
             records.turn(Stage::Schedule, is_service, noted).await?;
             told(report(&result.event))?;
             self.look_again();

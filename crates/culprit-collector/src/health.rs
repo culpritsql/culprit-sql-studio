@@ -34,7 +34,7 @@ use std::{
 };
 use tokio::time::Instant;
 use undelivered::Undelivered;
-pub use unread::sentences as unread_sentences;
+pub use unread::{pool_rest_sentences, sentences as unread_sentences};
 
 // The maximum inventory has 32,768 schedules, and each can have fourteen lines with its names in them. A
 // database has one more.

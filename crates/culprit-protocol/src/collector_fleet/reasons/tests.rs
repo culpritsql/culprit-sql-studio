@@ -38,7 +38,11 @@ fn all() -> Vec<DiagnosticAnalysisIssue> {
     let next = |issue: &Issue| {
         Some(match issue {
             Issue::Queued => Issue::NoGapBetweenPolls,
-            Issue::NoGapBetweenPolls => Issue::NotPlanned { rule: None },
+            Issue::NoGapBetweenPolls => {
+                let databases = ["orders", "billing"].map(str::to_owned);
+                Issue::PoolRests { since: "2026-01-05T10:00:00Z".into(), databases }
+            }
+            Issue::PoolRests { .. } => Issue::NotPlanned { rule: None },
             Issue::NotPlanned { .. } => Issue::CostUnqualified,
             Issue::CostUnqualified => Issue::PolicyChanged,
             Issue::PolicyChanged => Issue::MissingNativeIdentity { part: MissingIdentity::Epoch },

@@ -136,6 +136,8 @@ pub struct OutboxStatus<Req> {
     pub failed_work: Vec<FailedStage>,
     /// The databases that the collector hadn't read for a while when it looked last, the longest first.
     pub unread: Vec<UnreadDatabase>,
+    /// The pools that rested when the collector looked last, because two of their databases gave no answer.
+    pub resting_pools: Vec<RestingPool>,
     pub entries: Vec<OutboxEntry<Req>>,
     pub next_cursor: Option<String>,
 }
@@ -188,6 +190,18 @@ pub struct UnreadDatabase {
     pub since_ms: i64,
     /// None if nobody knows a reason.
     pub cause: Option<UnreadCause>,
+}
+
+/// Nothing is read from this pool. When its rest is over, one database is asked first, and the others follow only when it
+/// answers.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct RestingPool {
+    pub pool: String,
+    /// On the clock of the collector's machine.
+    pub since: String,
+    /// The connections of the two databases that gave no answer, the first one first.
+    pub databases: [String; 2],
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

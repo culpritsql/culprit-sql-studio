@@ -446,6 +446,11 @@ pub enum DiagnosticAnalysisIssue {
     Queued,
     /// The polls take so much of the time that the follow-up never fits between two of them.
     NoGapBetweenPolls,
+    /// Nothing is read from the pool of its database, because these two databases of it gave no answer.
+    PoolRests {
+        since: String,
+        databases: [String; 2],
+    },
     /// This try broke a rule: while the question was planned, or because its answer was damaged or is about something
     /// else. The collector tries again after a pause.
     NotPlanned {

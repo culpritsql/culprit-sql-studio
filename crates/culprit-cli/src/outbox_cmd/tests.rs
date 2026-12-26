@@ -161,12 +161,17 @@ fn the_status_says_in_one_line_what_failed_in_each_stage() {
 
 /// The command only sees the outbox, so the collector has left the list there.
 #[test]
-fn the_status_names_the_databases_that_the_collector_has_not_read() {
+fn the_status_names_the_databases_that_nobody_has_read_and_the_pools_that_rest() {
     let unread = culprit_protocol::UnreadDatabase {
         target: "orders".into(),
         connection: "orders".into(),
         since_ms: 0,
         cause: Some(culprit_protocol::UnreadCause::OutboxFull),
+    };
+    let resting = culprit_protocol::RestingPool {
+        pool: "sales".into(),
+        since: "2026-01-05T10:00:00Z".into(),
+        databases: ["billing", "search"].map(str::to_owned),
     };
     let status = OutboxStatus::<()> {
         outbox_id: "outbox".into(),
@@ -184,9 +189,14 @@ fn the_status_names_the_databases_that_the_collector_has_not_read() {
         dropped_context: Default::default(),
         failed_work: Vec::new(),
         unread: vec![unread],
+        resting_pools: vec![resting],
         entries: Vec::new(),
         next_cursor: None,
     };
-    let expected = "Nothing has been read from orders for 2 h. The outbox is full, so the reads wait for room.";
-    assert_eq!(status_lines(&status, 2 * 3_600_000).collect::<Vec<_>>(), [expected]);
+    let expected = [
+        "Nothing has been read from orders for 2 h. The outbox is full, so the reads wait for room.",
+        "The pool sales has rested since 2026-01-05T10:00:00Z, because billing and search gave no answer. After each rest \
+         one of its databases is asked first, and the others follow when it answers.",
+    ];
+    assert_eq!(status_lines(&status, 2 * 3_600_000).collect::<Vec<_>>(), expected);
 }

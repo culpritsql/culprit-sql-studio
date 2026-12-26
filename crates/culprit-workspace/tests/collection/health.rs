@@ -24,6 +24,7 @@ fn empty_outbox() -> OutboxStatus {
         dropped_context: Default::default(),
         failed_work: Vec::new(),
         unread: Vec::new(),
+        resting_pools: Vec::new(),
         entries: vec![],
         next_cursor: None,
     }

@@ -20,7 +20,7 @@ use culprit_collector::failing::{Failed, Fate, Stage, is_its_own, rule_of};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Error, locate_error};
 use culprit_protocol::{
-    DiagnosticCaptureRef, SourceWorkState,
+    DiagnosticCaptureRef, RestingPool, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
 };
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
@@ -35,6 +35,10 @@ pub(super) struct Maintenance {
     receipts: Option<BTreeSet<String>>,
     next_receipt_scan: Duration,
     time: Arc<RoundTime>,
+    /// The pools that rest because two of their databases gave no answer.
+    resting: Vec<RestingPool>,
+    /// So many questions still have to be looked at, because one of them may wait for such a pool.
+    untold: usize,
 }
 
 pub struct QueueOwners<'a, 'storage> {
@@ -241,6 +245,17 @@ impl Investigations {
         Ok(intents)
     }
 
+    /// Whether there is a question that may wait for one of these pools. Its incident says so after the next rounds.
+    pub fn wait_for_pools(&mut self, pools: &[RestingPool], questions: usize) -> bool {
+        self.maintenance.resting = pools.to_vec();
+        self.maintenance.untold = if pools.is_empty() { 0 } else { questions };
+        self.has_more_to_tell()
+    }
+
+    pub fn has_more_to_tell(&self) -> bool {
+        self.maintenance.untold > 0
+    }
+
     /// Clears away what answered questions leave behind, and questions that nobody needs any more.
     pub async fn reconcile(
         &mut self,
@@ -272,6 +287,7 @@ impl Investigations {
     ) -> Result<()> {
         let cancellation = &round.stopped;
         let records = owners.storage.outbox.records().clone();
+        self.maintenance.untold = self.maintenance.untold.saturating_sub(MAX_MAINTENANCE_JOBS);
         intents.retain(|intent| !intent.key().is_ok_and(|key| records.waits(Stage::AskedQuestions, &key)));
         if let Some(after) = &self.maintenance.after {
             let split = intents.partition_point(|intent| intent.key().is_ok_and(|key| key <= *after));
@@ -339,6 +355,12 @@ impl Investigations {
             && self.reconcile_source_read(owners, started, round, intent, &state.job).await?;
         if !has_result && is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
             self.cancel_stale(owners, started, round, intent, &state.job).await?;
+        }
+        let rest = self.maintenance.resting.iter().find(|pool| pool.pool == state.job.resource);
+        let still_waits = owners.scheduler.focused_state(&key).is_some_and(|state| is_idle(&state));
+        if let Some(RestingPool { since, databases, .. }) = rest.filter(|_| still_waits) {
+            let issue = DiagnosticAnalysisIssue::PoolRests { since: since.clone(), databases: databases.clone() };
+            defer_question(owners.storage.outbox, intent, issue).await?;
         }
         Ok(())
     }

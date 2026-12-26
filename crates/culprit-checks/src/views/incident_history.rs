@@ -443,6 +443,14 @@ pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
                 tries = MessageValue::Digits(tries.to_string())
             );
         }
+        DiagnosticAnalysisIssue::PoolRests { since, databases: [first, second] } => {
+            return message!(
+                "view.incident_history.pool_rests",
+                since = MessageValue::Timestamp(since.clone()),
+                first = first.as_str(),
+                second = second.as_str()
+            );
+        }
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
         DiagnosticAnalysisIssue::OnlyStatements => "statements",
         DiagnosticAnalysisIssue::SourceChanged => "changed",

@@ -37,6 +37,7 @@ use focus::{FocusFamilyAdmission, FocusedAdmission};
 use moment::Moment;
 use pressure::Pressure;
 pub use pressure::{LoadCheck, RefusedBy};
+pub use silent::PoolSilence;
 use silent::{AskedDatabase, SilentDatabases};
 
 pub(super) type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
@@ -127,8 +128,7 @@ pub enum Outcome {
     /// waits. Any other read asks for much more than a poll does, so the polls go on: a poll is short, and the first
     /// one that ends this way too lets the pool wait after all.
     ReadStopped,
-    /// The read has ended, and its database gave no answer. Such a database soon rests by itself, and its pool goes on
-    /// unless another of its databases is silent as well.
+    /// The read has ended, and its database gave no answer. The module `silent` says who rests then.
     Unanswered,
     /// The server said that this database can't be used now, which concerns no other one.
     DatabaseUnavailable,
@@ -377,7 +377,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn new(inventory: &FleetInventory<N>, shard: &str) -> Result<Self> {
         inventory.validate(shard)?;
         let targets: Vec<_> = inventory.targets.iter().filter(|target| target.shard == shard).collect();
-        let routes = targets
+        let routes: BTreeMap<_, _> = targets
             .iter()
             .map(|target| {
                 (
@@ -390,6 +390,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 )
             })
             .collect();
+        let silent = SilentDatabases::of(routes.values());
         let mut jobs = Vec::new();
         // Interleave targets before taking their second source, so catalog-heavy databases cannot monopolize a turn.
         for index in 0..MAX_TARGET_SCHEDULES {
@@ -460,7 +461,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             resources,
             held: BTreeSet::new(),
             held_targets: BTreeSet::new(),
-            silent: SilentDatabases::default(),
+            silent,
             families,
             statements: BTreeMap::new(),
             questions: BTreeMap::new(),
@@ -483,8 +484,9 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn resource_of(&self, connection: &str) -> Option<&str> {
         self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
     }
-    fn is_shared(&self, resource: &str) -> bool {
-        self.routes.values().filter(|route| route.resource == resource).nth(1).is_some()
+    /// The pools that rest because two of their databases gave no answer.
+    pub fn resting_pools(&self) -> impl Iterator<Item = (&str, &PoolSilence)> {
+        self.silent.resting_pools()
     }
     /// Whether this shard reads anything of this resource.
     pub fn reads_from(&self, resource: &str) -> bool {
@@ -720,7 +722,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         }
         let reservation = native_reservation(&schedule.budget);
         let asked = AskedDatabase::by_schedule(&pending.job);
-        let for_pool = self.silent.for_pool(kind, asked, self.is_shared(&pending.job.resource));
+        let for_pool = self.silent.for_pool(kind, asked);
         let mut resource =
             self.resource_completion(&pending.job.resource, now, for_pool, spacing, reservation, is_poll)?;
         if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
@@ -879,7 +881,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             .max(self.families.get(&pending.job.family).copied().unwrap_or_default())
             .max(self.early_turn(pending))
             .max(self.load_allows_at(pending))
-            .max(self.silent.rests_until(&pending.job.target))
+            .max(self.silent.rests_until(&pending.job.resource, &pending.job.connection))
     }
     fn pool_ready_for(&self, pending: &ScheduledJob<N>) -> Duration {
         self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {

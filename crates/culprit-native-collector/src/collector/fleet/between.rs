@@ -204,7 +204,10 @@ impl FleetRunner<'_> {
                 (!self.between.followed.is_empty(), is_full)
             }
             Piece::Hour => self.follow_hour().await?,
-            Piece::Upkeep => (false, self.reconcile(cancellation).await?),
+            Piece::Upkeep => {
+                let is_full = self.reconcile(cancellation).await?;
+                (self.investigations.has_more_to_tell(), is_full)
+            }
             Piece::Search => (false, self.search(cancellation).await?),
             Piece::Unobserved => self.end_unobserved(cancellation).await?,
         })
