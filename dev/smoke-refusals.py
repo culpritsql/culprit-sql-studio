@@ -23,6 +23,7 @@ import socketserver
 import subprocess
 import tempfile
 import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from telemetry_fixture import ROOT, command
@@ -36,6 +37,8 @@ ROW = f"UPDATE payments SET card = '{CARD}'"
 USER = "culprit_fixture"
 COLUMNS = ("TableName", "ColumnName", "ColumnType")
 FORMATS = ("json", "text")
+# How long a run may wait until the log names every refusal. Each run says how much of it was needed.
+PATIENCE = 100
 # In every run the archive refuses to be read, to be owned and to take the first captures.
 ARCHIVE = ("read refused", "owner refused", "capture refused")
 # How the warehouse and the database answer in each run, what they must have been asked, and which rule or code the log
@@ -224,7 +227,7 @@ class Collector:
     """The real program with its own folders. Everything it says is kept."""
 
     def __init__(self, program, folder, form, stores):
-        self.program, self.folder, self.form, self.said = program, folder, form, []
+        self.program, self.folder, self.form, self.said, self.waited = program, folder, form, [], 0.0
         for name in ("workspace", "state", "logs"):
             (folder / name).mkdir(parents=True)
         self.environment = {**os.environ, **restart.KEYS, "AWS_EC2_METADATA_DISABLED": "true", "CULPRIT_KEYCHAIN": "off",
@@ -266,7 +269,9 @@ class Collector:
                 def look():
                     self.look()
                     return is_done()
-                restart.wait_until("every refusal in the log", 100, look, process)
+                started = time.monotonic()
+                restart.wait_until("every refusal in the log", PATIENCE, look, process)
+                self.waited = time.monotonic() - started
                 process.send_signal(signal.SIGTERM)
                 process.wait(timeout=60)
             finally:
@@ -353,6 +358,7 @@ def verify(program, folder, columns, name, form):
         raise RuntimeError(f"{name}, {form}: {error}. Answered: {dict(stores.answered)}\n{collector.log()[-6000:]}") from error
     if repeated := [line for text in (collector.log(), *collector.said) for line in text.splitlines() if has_the_row(line)]:
         raise RuntimeError(f"{name}, {form}: the collector repeats the row of a refusal: {repeated[0][:600]}")
+    print(f"{name}, {form}: every refusal was in the log after {collector.waited:.0f} of {PATIENCE} seconds", flush=True)
     return sum(stores.answered[what] for what in stores.answered if "refused" in what or "wrong" in what)
 
 
