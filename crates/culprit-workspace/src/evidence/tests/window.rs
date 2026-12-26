@@ -480,7 +480,7 @@ async fn a_canonically_published_finding_cannot_substitute_another_original_row_
 async fn a_changed_immutable_manifest_shows_nothing_of_its_capture_and_is_counted() {
     let (fixture, request) = fixture().await;
     fixture.objects.corrupt_manifest();
-    let mut report =
+    let report =
         fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert!(report.originals.is_empty() && report.published.is_empty());
     assert!(report.workload.analysis().is_none_or(|analysis| analysis.sections.is_empty()));

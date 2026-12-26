@@ -168,7 +168,7 @@ async fn a_blocker_that_the_login_may_not_see_keeps_its_number() {
     let waiter = facts_of(&frame, 1);
     assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Known);
     let nobody_saw_when_it_began = ActivityWaitOwner::Session { id: "900".into(), generation: None };
-    assert_eq!(waiter.wait.as_ref().unwrap().owners, [nobody_saw_when_it_began.clone()]);
+    assert_eq!(waiter.wait.as_ref().unwrap().owners, std::slice::from_ref(&nobody_saw_when_it_began));
     assert_eq!(unresolved_owners(&frame), [nobody_saw_when_it_began]);
     assert_eq!(frame.records.len(), 1, "nothing is known of the other session, so it has no row");
 }

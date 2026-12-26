@@ -21,7 +21,7 @@ fn row(point: StatementRuntimeDistribution) -> Row {
     Row {
         source: ObservedSourceId::new(&point.distribution.source),
         key: point.key().unwrap(),
-        body: Body::Distribution(point),
+        body: Body::Distribution(Box::new(point)),
     }
 }
 

@@ -17,7 +17,7 @@ pub(super) type Fact = MysqlFact<(), (), ()>;
 #[derive(Clone)]
 pub(super) enum Body {
     Own(Box<Fact>),
-    Distribution(StatementRuntimeDistribution),
+    Distribution(Box<StatementRuntimeDistribution>),
 }
 
 #[derive(Clone)]
