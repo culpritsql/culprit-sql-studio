@@ -1,3 +1,4 @@
+use super::super::RouteBindings;
 use super::{
     runtime::Runtime,
     source_reads::recovery::{archive_ready, cold_start},
@@ -72,7 +73,10 @@ pub(super) async fn failed_execution(
         .with_recipes("saved-source", vec![recipe])
         .unwrap();
     drain_pending(&mut harness.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
-    harness.bindings.observe("target", &source, &harness.backend.revision).unwrap();
+    // Like the fleet: no question goes to where this source was read if nobody can prove which server that was.
+    if RouteBindings::accepts_source(&source) {
+        harness.bindings.observe("target", &source, &harness.backend.revision).unwrap();
+    }
     (Runtime::from_captured_fixture(harness).await, parent, policies)
 }
 
