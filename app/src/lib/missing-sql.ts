@@ -13,6 +13,7 @@ const REASONS: Record<PayloadUnavailable, string> = {
   "not-in-time": "evidence.cli.page_holders.sql_not_in_time",
   "being-changed": "evidence.cli.page_holders.sql_being_changed",
   "several-statements": "evidence.cli.page_holders.sql_several_statements",
+  "session-moved-on": "evidence.cli.page_holders.sql_session_moved_on",
 };
 
 /** Why a statement isn't here. The words are those of the reports. */

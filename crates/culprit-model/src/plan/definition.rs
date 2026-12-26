@@ -43,6 +43,8 @@ pub enum PayloadUnavailable {
     BeingChanged,
     /// The text that a session sent holds more than one statement, and nobody knows which of them it is.
     SeveralStatements,
+    /// The session had ended or begun something else before anybody asked for its details, and nobody else's belong here.
+    SessionMovedOn,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
