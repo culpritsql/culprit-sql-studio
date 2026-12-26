@@ -31,9 +31,10 @@ const WINDOWS: u32 = 65;
 fn frame(window: u32, groups: u32) -> Frame {
     frame_of(None, window, 0..groups)
 }
-/// Each group is a family of inserts that failed in this hour. Without a name, they belong to the database of the fixture.
+/// Each group is a family of inserts that failed in this hour, and ClickHouse names a family by a number. Without a name
+/// they belong to the database of the fixture.
 fn frame_of(database: Option<&str>, window: u32, groups: Range<u32>) -> Frame {
-    let families = groups.map(|group| format!("{window}-{group}")).collect::<Vec<_>>();
+    let families = groups.map(|group| (window * 1_000 + group + 1).to_string()).collect::<Vec<_>>();
     let (mut source, mut records) =
         clickhouse_repeated_failures(&families.iter().map(String::as_str).collect::<Vec<_>>());
     if let Some(name) = database {
@@ -184,7 +185,7 @@ async fn a_sample_from_a_clock_that_went_back_leaves_known_history_alone_and_the
     let mut fixture = History::new().await;
     let finished = fixture.diagnosed_at(0..1, 10).await.remove(0).episode;
     assert!(fixture.harness.checkpoint().await.episodes.is_empty());
-    fixture.harness.policies = Harness::new().await.policies;
+    fixture.harness.policies = asks_about_failed_queries();
     let ongoing = fixture.diagnosed_at(1..2, 20).await.remove(0).episode;
     assert_eq!(fixture.harness.checkpoint().await.episodes, std::slice::from_ref(&ongoing));
 

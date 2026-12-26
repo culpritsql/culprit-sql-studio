@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 mod page_tasks;
 mod writers;
 
-fn recipe() -> RecipeDescriptor {
+pub(super) fn recipe() -> RecipeDescriptor {
     RecipeDescriptor {
         id: "fixture.focused-page-wait".into(),
         version: 1,
@@ -28,7 +28,7 @@ fn recipe() -> RecipeDescriptor {
     }
 }
 
-fn policies(recipes: Vec<RecipeDescriptor>) -> DiagnosticPolicies {
+pub(super) fn policies(recipes: Vec<RecipeDescriptor>) -> DiagnosticPolicies {
     DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default())
         .unwrap()
         .with_recipes("fixture", recipes)

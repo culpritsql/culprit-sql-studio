@@ -4,6 +4,9 @@ use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Cas
 use crate::capture_fixtures::diagnostic_originals::{
     diagnostic_original_evidence, ysql_storage_wait, ysql_storage_wait_row,
 };
+use culprit_clickhouse_knowledge::evidence::{ClickHouseObservation, ClickhouseFact};
+use culprit_core::ObservationBody;
+use culprit_core::facts::EngineFact;
 use culprit_core::telemetry::EngineConditionSource;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
@@ -87,6 +90,12 @@ fn source_at(source: &mut CollectionDescription, second: u32) {
         }
         _ => unreachable!(),
     }
+}
+
+/// The query log is asked about one failed query, as ClickHouse's own recipe does it.
+fn asks_about_failed_queries() -> DiagnosticPolicies {
+    let selector = RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution);
+    planning::policies(vec![RecipeDescriptor { selector, ..planning::recipe() }])
 }
 
 #[test]
@@ -298,6 +307,9 @@ async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy
     ];
     for ((source, records), expected, asks) in evidence {
         let mut harness = Harness::new().await;
+        if asks {
+            harness.policies = asks_about_failed_queries();
+        }
         let budget = CollectionBudget { max_queries: 2, ..Default::default() };
         let frame = Frame { source: source.clone(), records: records.clone() };
         let first = harness.capture_with_budget(frame, budget.clone()).await;
@@ -382,7 +394,7 @@ fn a_reopened_group_preserves_its_source_positions_when_fragments_arrive_in_reve
 fn different_query_fragments_cannot_share_the_same_original_position() {
     let (source, rows, update) = original_fragments();
     let mut references = update.revisions[0].inputs.clone();
-    assert_eq!(references.len(), 2);
+    assert_eq!(references.len(), 5);
     assert_eq!(references[0].batch_id, references[1].batch_id);
     assert_ne!(references[0].record_id, references[1].record_id);
     references[1].row_ordinal = references[0].row_ordinal;
@@ -419,8 +431,12 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
     assert!(omitted.is_valid(), "individual references remain structurally valid");
     assert!(!evidence.matches_episode(&omitted), "the complete same-input population owns group admission");
     let mut changed = exports;
-    let TelemetryRecord::QueryRuntime(row) = &mut changed[0].record else { unreachable!() };
-    row.executions = culprit_model::Counter::new(8);
+    let TelemetryRecord::Operational(row) = &mut changed[0].record else { unreachable!() };
+    let ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) = &mut row.body else {
+        unreachable!()
+    };
+    let ClickHouseObservation::Failure(failure) = point.as_mut() else { unreachable!() };
+    failure.read_rows += 1;
     let originals = changed
         .iter()
         .zip(&update.revisions[0].inputs)
