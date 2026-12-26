@@ -2001,6 +2001,7 @@ keys = [
   "outbox.no_result_ended",
   "outbox.no_result_here",
   "outbox.no_result_yet",
+  "outbox.no_room",
   "outbox.only_archive_intact",
   "outbox.other_binding",
   "outbox.only_copy",

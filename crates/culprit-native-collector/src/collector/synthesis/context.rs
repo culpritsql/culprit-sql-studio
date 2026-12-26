@@ -10,9 +10,16 @@ pub const MAX_SYNTHESIS_CONTEXT_ISSUES: usize = 20;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "reason", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum SynthesisContextIssue {
-    MissingLocalOriginal { capture: DiagnosticCaptureRef },
-    UnavailableOriginal { capture: DiagnosticCaptureRef },
-    CatalogOverLimit { capture: DiagnosticCaptureRef },
+    MissingLocalOriginal {
+        capture: DiagnosticCaptureRef,
+    },
+    UnavailableOriginal {
+        capture: DiagnosticCaptureRef,
+    },
+    /// It is there, and the captures before it took all the room. Nobody has read it.
+    NoRoom {
+        capture: DiagnosticCaptureRef,
+    },
     ContextLimit,
     UnqualifiedCatalogScope,
     UnknownCatalogClock,
@@ -32,7 +39,7 @@ impl SynthesisContextIssue {
         match self {
             Self::MissingLocalOriginal { .. } => DerivedContextIssue::MissingOriginal,
             Self::UnavailableOriginal { .. } => DerivedContextIssue::UnavailableOriginal,
-            Self::CatalogOverLimit { .. } | Self::ContextLimit => DerivedContextIssue::ContextLimit,
+            Self::NoRoom { .. } | Self::ContextLimit => DerivedContextIssue::ContextLimit,
             Self::UnqualifiedCatalogScope => DerivedContextIssue::UnqualifiedCatalogScope,
             Self::UnknownCatalogClock => DerivedContextIssue::UnknownCatalogClock,
             Self::CatalogNotRetainedAsOf => DerivedContextIssue::CatalogNotRetainedAsOf,

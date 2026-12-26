@@ -304,7 +304,7 @@ mod tests {
         catalog::PhysicalCatalog,
         test_support::{FixtureRecovery, FixtureRow, JsonProjection},
     };
-    use culprit_model::{CaptureIdentity, CaptureRevision};
+    use culprit_model::{CaptureIdentity, CaptureRevision, derived_diagnosis::DerivedContextIssue};
 
     pub(super) fn receipt(observation: &str, owner: &str, epoch: &str, sequence: &str) -> DiagnosticCaptureRef {
         DiagnosticCaptureRef {
@@ -378,6 +378,19 @@ mod tests {
         }
         let twice = [RefusedOriginal { capture: here.original().clone(), why, is_intact: true, machines_at: None }];
         assert!(selected().with_refused(&twice).is_err(), "it can't be used and be refused");
+    }
+
+    #[test]
+    fn an_analysis_without_room_for_a_capture_does_not_say_that_the_capture_could_not_be_read() {
+        let fixture = fixture(1);
+        let no_room = RefusedOriginal::no_room(captured(&fixture, 0).original().clone());
+        assert!(no_room.had_no_room() && !no_room.is_intact, "nobody has read it");
+        assert_eq!(no_room.context_issue(), DerivedContextIssue::ContextLimit);
+        for why in [DeliveryProblem::Integrity.error(), DeliveryProblem::Capacity.error()] {
+            let refused = RefusedOriginal { why, ..no_room.clone() };
+            assert!(!refused.had_no_room());
+            assert_eq!(refused.context_issue(), DerivedContextIssue::UnavailableOriginal);
+        }
     }
 
     struct NestedRow(u16);

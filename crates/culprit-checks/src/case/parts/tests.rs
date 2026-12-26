@@ -6,7 +6,9 @@ use culprit_model::{
 };
 use std::collections::BTreeSet;
 
-fn parts() -> [CasePart; 13] {
+const READ_AT: &str = "2026-03-04T10:00:01Z";
+
+fn parts() -> [CasePart<'static>; 13] {
     [
         CasePart::EarlierAnswer,
         CasePart::ChainAnswer,
@@ -15,7 +17,7 @@ fn parts() -> [CasePart; 13] {
         CasePart::StatementText,
         CasePart::LaterAnswer(|why| message!("view.secondary_recovery.without_answer", why = why)),
         CasePart::Log,
-        CasePart::Machines,
+        CasePart::Machines { read_at: READ_AT },
         CasePart::Pattern,
         CasePart::QueryHistory,
         CasePart::SeenLater,
@@ -34,6 +36,7 @@ fn every_part_says_what_is_missing_and_why() {
         (OutboxProblem::MissingCapture.error(), Refusal::Unreadable, "damaged or no longer there"),
         (DeliveryProblem::UnsupportedSchema.error(), Refusal::OtherForm, "This version of Culprit can't read"),
         (DeliveryProblem::Capacity.error(), Refusal::TooLarge, "too large"),
+        (OutboxProblem::NoRoom.error(), Refusal::NoRoom, "is there, but this analysis had no room for it"),
         (Error::new(ErrorCode::Internal, "nobody knows"), Refusal::Unknown, "Culprit failed"),
     ];
     for (reason, refusal, why) in reasons {
@@ -49,7 +52,17 @@ fn every_part_says_what_is_missing_and_why() {
 /// Only what was read and found wrong takes back what an answer once said.
 #[test]
 fn what_nobody_could_read_says_nothing_against_the_content() {
-    let in_doubt = [Refusal::Contradicts, Refusal::Unknown, Refusal::Unreadable, Refusal::OtherForm, Refusal::TooLarge]
-        .map(Refusal::doubts_the_content);
-    assert_eq!(in_doubt, [true, true, false, false, false]);
+    for in_doubt in [Refusal::Contradicts, Refusal::Unknown] {
+        assert!(in_doubt.doubts_the_content(), "{in_doubt:?}");
+    }
+    for unread in [Refusal::Unreadable, Refusal::OtherForm, Refusal::TooLarge, Refusal::NoRoom] {
+        assert!(!unread.doubts_the_content(), "{unread:?}");
+    }
+}
+
+/// No link of the incident leads to a read of the machines, so only its time says which one it was.
+#[test]
+fn a_read_of_the_machines_that_is_missing_is_named_by_its_time() {
+    let said = CasePart::Machines { read_at: READ_AT }.missing(&OutboxProblem::NoRoom.error()).render();
+    assert!(said.contains(READ_AT), "{said}");
 }

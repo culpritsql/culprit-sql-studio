@@ -2,7 +2,12 @@
 use super::{CaptureDomain, ExportCapture, OriginalProjection, OriginalProjectionRecord, invalid};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
 use culprit_model::{
-    CaptureIdentity, Result, error::ReadInterval, error_detail::DeliveryProblem, locate_error, time::ObservationBounds,
+    CaptureIdentity, ErrorDetail, Result,
+    derived_diagnosis::DerivedContextIssue,
+    error::ReadInterval,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    locate_error,
+    time::ObservationBounds,
     valid_digest,
 };
 use culprit_protocol::{
@@ -158,6 +163,23 @@ pub struct RefusedOriginal {
     /// When that was, if it says what the machines below the server had left. No incident refers to such a read, so only its
     /// time says which one goes without it.
     pub machines_at: Option<ReadInterval>,
+}
+
+impl RefusedOriginal {
+    /// Nobody has looked at it: the captures before it took all the room of the analysis.
+    pub fn no_room(capture: DiagnosticCaptureRef) -> Self {
+        Self { capture, why: OutboxProblem::NoRoom.error(), is_intact: false, machines_at: None }
+    }
+
+    /// Whether nothing is known to be wrong with it.
+    pub fn had_no_room(&self) -> bool {
+        self.why.detail == Some(ErrorDetail::Outbox(OutboxProblem::NoRoom))
+    }
+
+    /// What the analysis as a whole says about it.
+    pub fn context_issue(&self) -> DerivedContextIssue {
+        if self.had_no_room() { DerivedContextIssue::ContextLimit } else { DerivedContextIssue::UnavailableOriginal }
+    }
 }
 
 /// A capture selected by its manifest, with the positions of its rows.

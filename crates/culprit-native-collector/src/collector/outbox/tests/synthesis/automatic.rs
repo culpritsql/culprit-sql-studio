@@ -803,7 +803,9 @@ async fn a_catalog_over_the_allowance_is_named_and_left_out_and_the_smaller_ones
     for attempt in attempts {
         assert_eq!(attempt.context, [original(&root, tables)]);
         let left_out = [newer, older].map(|manifest| original(&root, manifest));
-        assert_eq!(attempt.issues, left_out.map(|capture| SynthesisContextIssue::CatalogOverLimit { capture }));
+        let no_room = Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::NoRoom));
+        assert_eq!(attempt.refused, left_out.clone().map(|capture| (capture, no_room, false)));
+        assert_eq!(attempt.issues, left_out.map(|capture| SynthesisContextIssue::NoRoom { capture }));
     }
 }
 
@@ -1195,6 +1197,7 @@ mod hours;
 mod informational;
 mod later_history;
 mod machines;
+mod no_room;
 mod out_of_time;
 
 mod points;

@@ -87,7 +87,8 @@ fn is_of_the_queue(problem: OutboxProblem) -> bool {
         | OutboxProblem::OnlyArchiveIntact
         | OutboxProblem::UnsupportedFormat
         | OutboxProblem::MissingCapture
-        | OutboxProblem::NoResult => false,
+        | OutboxProblem::NoResult
+        | OutboxProblem::NoRoom => false,
     }
 }
 
@@ -147,6 +148,7 @@ mod tests {
             DeliveryProblem::UnsupportedSchema.error(),
             DeliveryProblem::Capacity.error(),
             OutboxProblem::MissingCapture.error(),
+            OutboxProblem::NoRoom.error(),
             CollectionStop::InvalidPage.error(),
             Error::invalid("a number that can't be one"),
             Error::internal("nobody knows"),

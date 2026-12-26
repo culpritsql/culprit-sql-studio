@@ -8,7 +8,7 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_yugabyte_knowledge::evidence::YB_SERVERS_METRICS_SOURCE;
 
 /// The request waits for its storage in a read that ended a second after noon.
-async fn request_waits(outbox: &mut Outbox, asks_the_nodes: bool) -> CollectionManifest {
+pub(super) async fn request_waits(outbox: &mut Outbox, asks_the_nodes: bool) -> CollectionManifest {
     let (mut source, rows) = ysql_storage_wait_evidence();
     if asks_the_nodes {
         let mut snapshot = source.observation.snapshot().unwrap().clone();
@@ -19,7 +19,7 @@ async fn request_waits(outbox: &mut Outbox, asks_the_nodes: bool) -> CollectionM
 }
 
 /// A read of the nodes at a minute before or after noon, in the database of the incident or in another one.
-async fn nodes(outbox: &mut Outbox, minute: &str, is_its_database: bool) -> CollectionManifest {
+pub(super) async fn nodes(outbox: &mut Outbox, minute: &str, is_its_database: bool) -> CollectionManifest {
     let (from, until) = (format!("2020-01-01T{minute}:00Z"), format!("2020-01-01T{minute}:01Z"));
     let left = [Node(NODE, 1 << 30, 0.9), Node(OTHER_NODE, 8 << 30, 0.2)];
     let (mut source, rows) = node_reading([&from, &until], Ok(&left));

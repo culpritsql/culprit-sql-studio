@@ -211,7 +211,7 @@ impl CompletedCaptureRead {
         Ok(())
     }
 
-    /// Reading more than this ends the whole read with an error, so optional originals are measured first.
+    /// Reading more than this ends the whole read with an error, so whatever is read beside the first one is measured before.
     pub fn has_room_for(&self, rows: u32, bytes: u64) -> bool {
         self.selected_rows.saturating_add(rows) <= self.budget.max_rows
             && self.bytes_read.saturating_add(bytes) <= self.budget.max_bytes

@@ -41,6 +41,7 @@ impl Ending {
                 | OutboxProblem::UnsupportedFormat
                 | OutboxProblem::MissingCapture
                 | OutboxProblem::NoResult
+                | OutboxProblem::NoRoom
                 | OutboxProblem::Storage
                 | OutboxProblem::InvalidLimits => None,
             },

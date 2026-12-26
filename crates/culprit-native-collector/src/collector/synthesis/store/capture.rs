@@ -186,7 +186,9 @@ impl Files {
         read.check()?;
         let input = input.without(unusable)?;
         let answers = answers::of(input.primary().records(), &diagnosis.incidents);
-        let refused_captures = input.refused().iter().map(Into::into).collect();
+        // An analysis without room is normal in a large database, and somebody who runs the collector can't repair anything.
+        let refused_captures = input.refused().iter().filter(|refused| !refused.had_no_room());
+        let refused_captures = refused_captures.map(Into::into).collect();
         let kept = Kept { hours, answers, recorded_at: input.recorded_at().into() };
         let policy = registration.map(|identity| identity.key()).transpose()?;
         let output = self

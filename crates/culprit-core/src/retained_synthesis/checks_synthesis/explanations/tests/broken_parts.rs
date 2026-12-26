@@ -56,7 +56,7 @@ fn refer(part: CasePart) -> Option<Refer> {
         // In Workspace: `a_broken_read_of_the_log_costs_the_incident_only_what_that_one_knew`
         CasePart::Log => return None,
         // `what_the_nodes_had_left_outlives_the_loss_of_its_read_and_not_what_was_wrong_in_it`
-        CasePart::Machines => return None,
+        CasePart::Machines { .. } => return None,
         // `a_deadlock_whose_read_can_not_be_used_does_not_say_how_often_it_came_back`
         CasePart::Pattern => return None,
     })
@@ -82,7 +82,7 @@ async fn a_capture_that_can_not_be_used_costs_only_the_part_that_rests_on_it() {
         CasePart::StatementText,
         CasePart::LaterAnswer(|why| message!("view.secondary_recovery.without_answer", why = why)),
         CasePart::Log,
-        CasePart::Machines,
+        CasePart::Machines { read_at: "2020-01-01T12:00:01Z" },
         CasePart::Pattern,
         CasePart::QueryHistory,
         CasePart::SeenLater,

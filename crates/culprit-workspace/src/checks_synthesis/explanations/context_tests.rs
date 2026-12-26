@@ -243,7 +243,7 @@ fn without(part: CasePart, captures: &[&EvidenceCapture]) -> DerivedIncident {
     assert!(incident.blames_no_statement());
     incident
 }
-fn tempdb_answer() -> CasePart {
+fn tempdb_answer() -> CasePart<'static> {
     CasePart::LaterAnswer(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors).without_answer())
 }
 fn goes_without(incident: &DerivedIncident, part: CasePart) -> bool {

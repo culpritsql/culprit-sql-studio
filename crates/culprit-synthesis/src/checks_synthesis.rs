@@ -62,9 +62,10 @@ where
         let selection = SelectedOriginals::check(request.originals)?.with_refused(request.refused)?;
         let (judged, roster) = (selection.primary(), request.roster);
         let mut description = description(request, judged)?;
-        let lacks_one = !selection.refused().is_empty();
-        if lacks_one && !description.context_issues.contains(&DerivedContextIssue::UnavailableOriginal) {
-            description.context_issues.push(DerivedContextIssue::UnavailableOriginal);
+        for issue in selection.refused().iter().map(RefusedOriginal::context_issue) {
+            if !description.context_issues.contains(&issue) {
+                description.context_issues.push(issue);
+            }
         }
         let projection = prepare(selection, roster)?;
         set_time(&mut description, judged.source().server_time(), projection.incidents_seen())?;
@@ -275,68 +276,128 @@ fn begins_to_fail(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SYNTHESIS_CAPTURES, replay_captures_in};
-    use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
-    use std::cell::RefCell;
+    use super::{MAX_SYNTHESIS_CAPTURES, RefusedOriginal, Replay, replay_captures_in};
+    use culprit_model::{
+        CaptureIdentity, Error, Result,
+        error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    };
+    use culprit_protocol::DiagnosticCaptureRef;
+    use std::cell::{Cell, RefCell};
+
+    fn refuse(capture: &u32, why: Error) -> Result<RefusedOriginal> {
+        let capture = DiagnosticCaptureRef {
+            capture: CaptureIdentity { observation_id: capture.to_string(), revision: None },
+            source_scope_id: String::new(),
+            manifest_sha256: String::new().into(),
+        };
+        Ok(RefusedOriginal { capture, why, is_intact: true, machines_at: None })
+    }
+
+    fn numbers(refused: &[RefusedOriginal]) -> Vec<u32> {
+        refused.iter().map(|one| one.capture.capture.observation_id.parse().unwrap()).collect()
+    }
 
     #[test]
     fn replay_keeps_caller_order_and_qualifies_every_original_before_analysis() {
         let visits = RefCell::new(Vec::new());
-        let reply = replay_captures_in(
-            &7,
-            &[&42, &11],
-            |item| {
-                visits.borrow_mut().push(*item);
-                Ok(*item)
-            },
-            |proofs| {
-                assert_eq!(visits.borrow().as_slice(), [7, 42, 11]);
-                assert_eq!(proofs, [&7, &42, &11]);
-                Ok(proofs.len())
-            },
-        )
-        .unwrap();
-        assert_eq!(reply, 3);
+        let verify = |item: &u32| {
+            visits.borrow_mut().push(*item);
+            Ok(*item)
+        };
+        let analyze = |proofs: &[&u32], refused: &[RefusedOriginal]| {
+            assert_eq!(visits.borrow().as_slice(), [7, 42, 11]);
+            assert_eq!(numbers(refused), [5], "the caller's own ones are named too");
+            Ok(proofs.iter().map(|proof| **proof).collect::<Vec<_>>())
+        };
+        let before = [refuse(&5, DeliveryProblem::Integrity.error()).unwrap()];
+        let Replay { reply, unusable } = replay_captures_in(&7, &[&42, &11], &before, verify, refuse, analyze).unwrap();
+        assert_eq!((reply, numbers(&unusable)), (vec![7, 42, 11], vec![]));
     }
 
     #[test]
-    fn failed_or_cancelled_originals_never_reach_an_observer_or_reveal_their_body() {
-        let private = "PRIVATE-RETAINED-ORIGINAL-925";
-        for failure in [CollectionStop::Cancelled.error(), DeliveryProblem::Integrity.error()] {
+    fn a_companion_whose_proof_does_not_hold_costs_only_itself() {
+        let why = DeliveryProblem::Integrity.error();
+        let verify = |item: &u32| if *item == 42 { Err(why.clone()) } else { Ok(*item) };
+        let analyze = |proofs: &[&u32], refused: &[RefusedOriginal]| {
+            assert_eq!((proofs, numbers(refused)), ([&7, &11].as_slice(), vec![42]));
+            assert_eq!(refused[0].why.detail, why.detail);
+            Ok(())
+        };
+        let replay = replay_captures_in(&7, &[&42, &11], &[], verify, refuse, analyze).unwrap();
+        assert_eq!(numbers(&replay.unusable), [42]);
+    }
+
+    /// The judged one, a store that gives nothing and a stop. None of them says anything about a capture beside it.
+    #[test]
+    fn what_no_companion_is_to_blame_for_ends_the_replay_and_reveals_no_body() {
+        for (failing, failure) in [
+            (7, DeliveryProblem::Integrity.error()),
+            (42, CollectionStop::Cancelled.error()),
+            (42, OutboxProblem::Storage.error()),
+        ] {
             let visits = RefCell::new(Vec::new());
-            let result = replay_captures_in(
-                &"primary",
-                &[&private, &"later"],
-                |item| {
-                    visits.borrow_mut().push(*item);
-                    if *item == private {
-                        return Err(failure.clone());
-                    }
-                    Ok(*item)
-                },
-                |_| -> culprit_model::Result<()> { panic!("failed selection entered analysis") },
-            );
-            let error = result.unwrap_err();
+            let verify = |item: &u32| {
+                visits.borrow_mut().push(*item);
+                if *item == failing { Err(failure.clone()) } else { Ok(*item) }
+            };
+            let analyze = |_: &[&u32], _: &[RefusedOriginal]| -> Result<()> { panic!("it was analyzed") };
+            let error = replay_captures_in(&7, &[&42, &11], &[], verify, refuse, analyze).unwrap_err();
             assert_eq!(error.detail, failure.detail);
-            assert!(!error.message.contains(private));
-            assert_eq!(visits.borrow().as_slice(), ["primary", private]);
+            assert_eq!(visits.borrow().last(), Some(&failing), "nothing after it was read");
+
+            let analyze = |_: &[&u32], _: &[RefusedOriginal]| -> Result<()> { Err(failure.clone()) };
+            let error = replay_captures_in(&7, &[&42, &11], &[], |item| Ok(*item), refuse, analyze).unwrap_err();
+            assert_eq!(error.detail, failure.detail, "an analysis that fails with the judged one alone fails");
         }
+    }
+
+    /// Whatever the analysis can't bear, wherever it stands, and also if there are several of them.
+    #[test]
+    fn a_companion_with_which_the_analysis_fails_is_found_and_left_out() {
+        let all: Vec<u32> = (1..=16).collect();
+        let context: Vec<&u32> = all[1..].iter().collect();
+        let mut wrong: Vec<Vec<u32>> = context.iter().map(|one| vec![**one]).collect();
+        wrong.extend([vec![2, 16], vec![3, 4, 9], all[1..].to_vec()]);
+        for wrong in wrong {
+            let tries = Cell::new(0);
+            let analyze = |proofs: &[&u32], refused: &[RefusedOriginal]| {
+                tries.set(tries.get() + 1);
+                assert_eq!(*proofs[0], 1, "the judged one is always there");
+                match proofs.iter().find(|proof| wrong.contains(proof)) {
+                    // The text names who it was, so that a wrong reason beside a right number is noticed.
+                    Some(one) => Err(DeliveryProblem::Integrity.error().with_message(one.to_string())),
+                    None => Ok((proofs.iter().map(|proof| **proof).collect::<Vec<_>>(), numbers(refused))),
+                }
+            };
+            let replay = replay_captures_in(&1, &context, &[], |item| Ok(*item), refuse, analyze).unwrap();
+            let left: Vec<u32> = all.iter().copied().filter(|one| !wrong.contains(one)).collect();
+            let mut found = numbers(&replay.unusable);
+            assert_eq!(replay.reply, (left, found.clone()), "an answer knows whom it misses");
+            assert!(replay.unusable.iter().all(|one| one.why.message == one.capture.capture.observation_id));
+            found.sort_unstable();
+            assert_eq!(found, wrong);
+            // One whole analysis, and for each wrong one a try with the judged one alone and at most four between.
+            assert!(tries.get() <= 1 + 6 * wrong.len(), "{} tries for {wrong:?}", tries.get());
+        }
+    }
+
+    #[test]
+    fn a_store_that_fails_while_the_wrong_one_is_looked_for_ends_the_replay() {
+        let analyze = |proofs: &[&u32], _: &[RefusedOriginal]| -> Result<()> {
+            Err(if proofs.len() == 3 { DeliveryProblem::Integrity.error() } else { OutboxProblem::Storage.error() })
+        };
+        let error = replay_captures_in(&1, &[&2, &3], &[], |item| Ok(*item), refuse, analyze).unwrap_err();
+        assert_eq!(error.detail, OutboxProblem::Storage.error().detail);
     }
 
     #[test]
     fn the_primary_counts_toward_capacity_before_proofs_are_requested() {
         let context = vec![&1; MAX_SYNTHESIS_CAPTURES];
-        let error = replay_captures_in(
-            &1,
-            &context,
-            |_| -> culprit_model::Result<()> { panic!("read past budget") },
-            |_| Ok(()),
-        )
-        .unwrap_err();
+        let read = |_: &u32| -> Result<()> { panic!("read past budget") };
+        let error = replay_captures_in(&1, &context, &[], read, refuse, |_, _| Ok(())).unwrap_err();
         assert_eq!(error.detail, DeliveryProblem::Capacity.error().detail);
-        assert_eq!(
-            replay_captures_in(&1, &context[1..], |item| Ok(*item), |proofs| Ok(proofs.len())).unwrap(),
-            MAX_SYNTHESIS_CAPTURES
-        );
+        let count = |proofs: &[&u32], _: &[RefusedOriginal]| Ok(proofs.len());
+        let replay = replay_captures_in(&1, &context[1..], &[], |item| Ok(*item), refuse, count).unwrap();
+        assert_eq!(replay.reply, MAX_SYNTHESIS_CAPTURES);
     }
 }

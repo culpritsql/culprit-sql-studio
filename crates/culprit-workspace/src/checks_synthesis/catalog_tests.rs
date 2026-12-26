@@ -1784,3 +1784,41 @@ async fn measured_catalog_rows_cannot_claim_a_different_operational_dataset() {
     assert!(ExportedRecord::new_in(&other, &capture, row, engine).is_err());
     assert!(table.record.validate_retained_native_row(&other).is_err());
 }
+
+/// Its row belongs to another engine, so no rule can read it. The statements keep everything that the other catalog says.
+#[tokio::test]
+async fn a_catalog_that_nobody_can_interpret_costs_only_itself() {
+    use crate::capture_fixtures::{
+        ReadOnlyFixture,
+        galera::{GaleraCase, galera_evidence},
+    };
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    let whole = columns(&anchor, "2020-01-01T10:01:00Z", 241).await;
+    let (at, family) = ("2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples);
+    let (source, mut rows) = table_rows(&anchor, at, false);
+    let ([TelemetryRecord::Operational(row)], (_, foreign)) =
+        (rows.as_mut_slice(), galera_evidence(GaleraCase::Queued))
+    else {
+        panic!("one table")
+    };
+    let [TelemetryRecord::Operational(foreign)] = foreign.as_slice() else { panic!("one reading of the cluster") };
+    (row.key, row.body) = (foreign.key.clone(), foreign.body.clone());
+    let broken = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(source, rows, 240, at, &[family]).await;
+    let beside = |context: &[&EvidenceCapture]| {
+        policy().synthesize_captures(&query, context, "2020-01-01T12:02:00Z", &display()).unwrap()
+    };
+    let without = beside(&[&whole]);
+    assert_eq!(without.description.inputs.len(), 2);
+    for context in [[&broken, &whole], [&whole, &broken]] {
+        let mut reply = beside(&context);
+        reply.validate().unwrap();
+        let issues = &mut reply.description.context_issues;
+        assert!(issues.contains(&DerivedContextIssue::UnavailableOriginal), "{issues:?}");
+        issues.retain(|issue| *issue != DerivedContextIssue::UnavailableOriginal);
+        assert_eq!(*issues, without.description.context_issues);
+        assert_eq!(reply.description.inputs, without.description.inputs);
+        let findings = |reply: &super::DerivedDiagnosis| serde_json::to_value(&reply.findings).unwrap();
+        assert_eq!(findings(&reply), findings(&without));
+    }
+}

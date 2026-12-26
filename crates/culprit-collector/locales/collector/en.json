@@ -164,6 +164,7 @@
   "outbox.no_result_ended": "The read of capture {observation} of {connection} ended before it had a complete result, so there is nothing to verify or replay.",
   "outbox.no_result_here": "The outbox is removing its copy of capture {observation} of {connection}, because the archive has the complete one. Use the one in the archive.",
   "outbox.no_result_yet": "Capture {observation} of {connection} has no result yet, because its read hasn't ended. If no collector is running any more, `culprit collect outbox recover` closes it.",
+  "outbox.no_room": "The analysis that needed this capture had no room for it.",
   "outbox.only_archive_intact": "The files of this capture on this machine no longer match the complete copy in the archive. The capture is quarantined and its files are kept.",
   "outbox.only_copy": "The archive has no usable copy of capture {observation} of {connection} (rule {rule}). The only one is `captures/{observation}` in the telemetry outbox, where it keeps taking up room. Copy this folder if you need its data. To free the room, stop the collector and run `culprit collect outbox discard` for {observation} with `--quarantined`.",
   "outbox.other_binding": "This capture was recorded for another saved connection, or for an earlier version of this one.",

@@ -17,6 +17,9 @@ use std::collections::BTreeSet;
 const MAX_CANDIDATES: usize = 64;
 /// Beside the judged one. Some can be missing, so more can be named than read.
 const MAX_NAMED_CAPTURES: usize = MAX_SYNTHESIS_CONTEXT_CAPTURES * 2;
+/// The reads of the machines come on top, at most one for each capture that can have opened an incident. Without its name,
+/// an incident would say that there is no such read.
+const MAX_NAMED_WITH_MACHINES: usize = MAX_NAMED_CAPTURES + MAX_SYNTHESIS_CONTEXT_CAPTURES;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,7 +37,7 @@ impl ContextPlan {
         let mut selected_keys = BTreeSet::new();
         if self.context.len() > MAX_SYNTHESIS_CONTEXT_CAPTURES
             || self.issues.len() > MAX_SYNTHESIS_CONTEXT_ISSUES
-            || self.refused.len() > MAX_NAMED_CAPTURES
+            || self.context.len() + self.refused.len() > MAX_NAMED_WITH_MACHINES
             || self.refused.iter().any(|one| !one.capture.is_valid() || self.context.contains(&one.capture))
             || canonical_time(&self.recorded_at)? != self.recorded_at
             || self
@@ -50,7 +53,7 @@ impl ContextPlan {
             || self.issues.iter().any(|issue| match issue {
                 SynthesisContextIssue::MissingLocalOriginal { capture }
                 | SynthesisContextIssue::UnavailableOriginal { capture }
-                | SynthesisContextIssue::CatalogOverLimit { capture } => !capture.is_valid(),
+                | SynthesisContextIssue::NoRoom { capture } => !capture.is_valid(),
                 _ => false,
             })
         {
@@ -143,22 +146,26 @@ impl Selection {
             self.issues.push(SynthesisContextIssue::ContextLimit);
         }
     }
+    /// Whatever the reason is, whoever rests on it learns it from here.
     fn refuse(&mut self, refused: RefusedOriginal) {
-        self.issue(SynthesisContextIssue::UnavailableOriginal { capture: refused.capture.clone() });
+        let capture = refused.capture.clone();
+        self.issue(if refused.had_no_room() {
+            SynthesisContextIssue::NoRoom { capture }
+        } else {
+            SynthesisContextIssue::UnavailableOriginal { capture }
+        });
         self.refused.push(refused);
+    }
+    fn had_no_room_for(&self, capture: &DiagnosticCaptureRef) -> bool {
+        self.refused.iter().any(|refused| refused.capture == *capture && refused.had_no_room())
     }
     /// The queue's list can't be right about these, so nobody can say whether one of them belongs here. If one was already
     /// looked at for another reason, the analysis doesn't miss it.
-    fn leave_out(&mut self, broken: Vec<RefusedOriginal>) {
+    fn leave_out(&mut self, broken: Vec<RefusedOriginal>, max_named: usize) {
         for one in broken {
-            if self.known.contains(&one.capture) {
-                continue;
+            if self.is_new(&one.capture, max_named) {
+                self.refuse(one);
             }
-            if self.known.len() > MAX_NAMED_CAPTURES {
-                return self.issue(SynthesisContextIssue::ContextLimit);
-            }
-            self.known.push(one.capture.clone());
-            self.refuse(one);
         }
     }
     /// An incident can only say that it goes without a read of the machines if it knows when that was.
@@ -172,11 +179,11 @@ impl Selection {
     }
     /// Whether nobody has asked for it yet. Two links can name one capture with two digests. Only reading it shows which of
     /// them is its own, and the wrong one must not cost the right one.
-    fn is_new(&mut self, reference: &DiagnosticCaptureRef) -> bool {
+    fn is_new(&mut self, reference: &DiagnosticCaptureRef, max_named: usize) -> bool {
         if self.known.contains(reference) {
             return false;
         }
-        if self.context.len() >= MAX_SYNTHESIS_CONTEXT_CAPTURES || self.known.len() > MAX_NAMED_CAPTURES {
+        if self.known.len() > max_named {
             self.issue(SynthesisContextIssue::ContextLimit);
             return false;
         }
@@ -211,16 +218,10 @@ impl Files {
             read.check()?;
             let reference = pending[scanned].clone();
             scanned += 1;
-            if !selection.is_new(&reference) || !self.is_there(&reference, &mut selection)? {
+            if !selection.is_new(&reference, MAX_NAMED_CAPTURES) {
                 continue;
             }
-            let capture = match self.usable_beside(&reference, read, roster)? {
-                Ok(capture) => capture,
-                Err(refused) => {
-                    selection.refuse(refused);
-                    continue;
-                }
-            };
+            let Some(capture) = self.read_beside(&reference, &mut selection, read, roster)? else { continue };
             let found = linked(&capture)?;
             if found.limited {
                 selection.issue(SynthesisContextIssue::ContextLimit);
@@ -278,14 +279,12 @@ impl Files {
             }
         }
         // Only an incident says what the machines had left. An analysis of one capture has nothing to say it beside.
-        let machines = if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
-            self.journal.with_conn(|conn| points::machines::select(conn, &primary, &selection.context))?
-        } else {
-            points::FrozenPointSelection::default()
-        };
-        // Those of the machines come first, because only they say when they were read.
-        broken.splice(..0, machines.broken);
-        let machines = machines.hints;
+        let points::FrozenPointSelection { hints: machines, broken: broken_machines, .. } =
+            if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
+                self.journal.with_conn(|conn| points::machines::select(conn, &primary, &selection.context))?
+            } else {
+                points::FrozenPointSelection::default()
+            };
         let reads_of_machines: Vec<_> = machines.iter().map(|(_, binding)| binding.clone()).collect();
         for issue in point_issues {
             selection.issue(issue);
@@ -304,35 +303,26 @@ impl Files {
         let mut has_catalog = false;
         for (kind, hint) in retained {
             read.check()?;
-            if !selection.is_new(&hint.capture) || !self.is_there(&hint.capture, &mut selection)? {
-                continue;
-            }
-            let has_room = match usable(self.has_room_for(read, &hint))? {
-                Ok(has_room) => has_room,
-                Err(why) => {
-                    selection.refuse(unreadable(hint.capture, why));
-                    continue;
-                }
+            let is_catalog = matches!(kind, RetainedContextKind::Catalog);
+            // Whatever becomes of it, one was retained. If it can't be used, the analysis says that and why.
+            has_catalog |= is_catalog && !catalog::holds_statements(&hint.source);
+            let max_named = match kind {
+                RetainedContextKind::Machines(_) => MAX_NAMED_WITH_MACHINES,
+                RetainedContextKind::Catalog | RetainedContextKind::NativePoint(_) => MAX_NAMED_CAPTURES,
             };
+            if !selection.is_new(&hint.capture, max_named) {
+                continue;
+            }
             // The newest version comes first. An older one that fits must not pass for the one that didn't.
-            if matches!(kind, RetainedContextKind::Catalog)
-                && (left_out.iter().any(|newer| newer.same_catalog(&hint)) || !has_room)
-            {
-                selection.issue(SynthesisContextIssue::CatalogOverLimit { capture: hint.capture.clone() });
-                has_catalog |= !catalog::holds_statements(&hint.source);
-                left_out.push(hint);
+            if is_catalog && left_out.iter().any(|newer| newer.same_catalog(&hint)) {
+                selection.refuse(RefusedOriginal::no_room(hint.capture));
                 continue;
             }
-            if matches!(kind, RetainedContextKind::Machines(_)) && !has_room {
-                selection.issue(SynthesisContextIssue::ContextLimit);
-                continue;
-            }
-            let capture = match self.usable_beside(&hint.capture, read, roster)? {
-                Ok(capture) => capture,
-                Err(refused) => {
-                    selection.refuse(refused);
-                    continue;
+            let Some(capture) = self.read_beside(&hint.capture, &mut selection, read, roster)? else {
+                if is_catalog && selection.had_no_room_for(&hint.capture) {
+                    left_out.push(hint);
                 }
+                continue;
             };
             if !hint.matches(&capture) {
                 // It was chosen for what the queue remembers of it, and it says something else. The memory is what's wrong.
@@ -340,17 +330,16 @@ impl Files {
                 continue;
             }
             match kind {
-                RetainedContextKind::Catalog => {
-                    has_catalog |= !catalog::holds_statements(&hint.source);
-                    selection.catalogs.push(capture.original().key()?);
-                }
+                RetainedContextKind::Catalog => selection.catalogs.push(capture.original().key()?),
                 RetainedContextKind::NativePoint(binding) | RetainedContextKind::Machines(binding) => {
                     selection.points.push(binding);
                 }
             }
             selection.context.push(capture);
         }
-        selection.leave_out(broken);
+        // Those of the machines come first, because only they say when they were read.
+        selection.leave_out(broken_machines, MAX_NAMED_WITH_MACHINES);
+        selection.leave_out(broken, MAX_NAMED_CAPTURES);
         selection.say_when_machines_were_read(&reads_of_machines)?;
         if dropped {
             selection.issue(SynthesisContextIssue::CatalogDropped);
@@ -508,6 +497,39 @@ impl Files {
         })
     }
 
+    /// The one way to read another capture for the analysis, whoever asked for it. If there is none, the selection says why:
+    /// the queue doesn't have it, nothing has room for it, or it can't be used.
+    fn read_beside(
+        &mut self,
+        reference: &DiagnosticCaptureRef,
+        selection: &mut Selection,
+        read: &mut CompletedCaptureRead,
+        roster: Option<&Roster>,
+    ) -> Result<Option<SynthesisCapture>> {
+        if !self.is_there(reference, selection)? {
+            return Ok(None);
+        }
+        let has_place = selection.context.len() < MAX_SYNTHESIS_CONTEXT_CAPTURES;
+        let has_room = match usable(self.has_room_for(read, reference))? {
+            Ok(has_room) => has_place && has_room,
+            Err(why) => {
+                selection.refuse(unreadable(reference.clone(), why));
+                return Ok(None);
+            }
+        };
+        if !has_room {
+            selection.refuse(RefusedOriginal::no_room(reference.clone()));
+            return Ok(None);
+        }
+        match self.usable_beside(reference, read, roster)? {
+            Ok(capture) => Ok(Some(capture)),
+            Err(refused) => {
+                selection.refuse(refused);
+                Ok(None)
+            }
+        }
+    }
+
     fn usable_beside(
         &mut self,
         reference: &DiagnosticCaptureRef,
@@ -542,8 +564,8 @@ impl Files {
         linked(capture).map(|_| ())
     }
 
-    fn has_room_for(&self, read: &CompletedCaptureRead, catalog: &heads::Hint) -> Result<bool> {
-        let id = &catalog.capture.capture.observation_id;
+    fn has_room_for(&self, read: &CompletedCaptureRead, reference: &DiagnosticCaptureRef) -> Result<bool> {
+        let id = &reference.capture.observation_id;
         let rows = self.journal.with_conn(|conn| capture_journal::rows_of(conn, id))?;
         let recorded = self.journal.capture(id)?;
         Ok(read.has_room_for(rows, recorded.charged_bytes))
@@ -561,3 +583,6 @@ impl Files {
         Ok(owner)
     }
 }
+
+#[cfg(test)]
+mod tests;

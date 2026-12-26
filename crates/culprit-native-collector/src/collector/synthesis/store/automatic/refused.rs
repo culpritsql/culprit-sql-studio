@@ -70,6 +70,7 @@ mod tests {
             (locate_error!(DeliveryProblem::UnsupportedSchema.error()), true),
             (Error::internal("PRIVATE-TEXT-OF-A-ROW"), true),
             (OutboxProblem::MissingCapture.error(), false),
+            (OutboxProblem::NoRoom.error(), false),
         ] {
             let machines_at = is_intact.then(|| ReadInterval { from: "one".into(), until: "two".into() });
             let refused = RefusedOriginal { capture: capture.clone(), why, is_intact, machines_at };

@@ -136,6 +136,7 @@ async fn what_the_nodes_had_left_outlives_the_loss_of_its_read_and_not_what_was_
     let roster = culprit_portable_roster::builtin_roster();
     for (why, is_intact, stays) in [
         (OutboxProblem::Integrity.error(), false, true),
+        (OutboxProblem::NoRoom.error(), false, true),
         (DeliveryProblem::UnsupportedSchema.error(), true, true),
         (DeliveryProblem::Integrity.error(), true, false),
     ] {
@@ -154,7 +155,8 @@ async fn what_the_nodes_had_left_outlives_the_loss_of_its_read_and_not_what_was_
             assert_eq!(answer.explanation.machines.as_ref(), known, "{why:?}");
             assert_eq!(reasons.len(), 1, "{reasons:?}");
             let limits = answer.explanation.limitations.iter();
-            assert_eq!(limits.filter(|limit| **limit == CasePart::Machines.missing(&why)).count(), 1, "{why:?}");
+            let missing = CasePart::Machines { read_at: BEFORE[1] }.missing(&why);
+            assert_eq!(limits.filter(|limit| **limit == missing).count(), 1, "{why:?}");
         }
     }
 }
@@ -178,7 +180,7 @@ async fn a_read_of_the_nodes_that_contradicts_itself_costs_only_what_it_says() {
     let [reason] = refused.as_slice() else { panic!("{refused:?}") };
     let said = &mut answer.explanation;
     assert_eq!(said.machines, None);
-    assert_eq!(said.limitations.pop(), Some(CasePart::Machines.missing(reason)));
+    assert_eq!(said.limitations.pop(), Some(CasePart::Machines { read_at: BEFORE[1] }.missing(reason)));
     let (mut without, _) = explained(&[&opened]);
     assert_eq!(without.explanation.machines.take(), Some(not_read()));
     assert_eq!(answer, without, "everything else stays");

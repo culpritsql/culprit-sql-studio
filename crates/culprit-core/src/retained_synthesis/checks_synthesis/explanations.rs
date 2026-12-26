@@ -402,8 +402,11 @@ impl<'a> IncidentExplanations<'a> {
             sentences.into_iter().for_each(|sentence| answer.case.add_limitation(sentence));
         }
         let machines = self.machines(episode)?;
-        machines.refused.into_iter().for_each(|reason| answer.go_without(CasePart::Machines, reason));
-        answer.add(CasePart::Machines, Ok(Some(machines.said)))?;
+        if let Some((read_at, reason)) = machines.refused {
+            answer.go_without(CasePart::Machines { read_at: &read_at }, reason);
+        }
+        // Nobody takes part in it, so nothing here can contradict it.
+        answer.case.add(machines.said)?;
         answer.observed(hit_most_often);
         let how_often = match &episode.recurrence {
             Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),

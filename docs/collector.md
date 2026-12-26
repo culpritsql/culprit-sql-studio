@@ -3416,7 +3416,7 @@ ended incidents go first, and the next answer about the incident says that an ea
 
 An incident links to its first and its latest capture. If the saved answer rests on another one, or if an original is gone,
 the new answer starts from the saved one. It keeps who took part, their SQL and their waits, and names the earlier analysis
-in `earlier`. If an original is gone, it also says so in its limits. A new proof that contradicts the earlier one confirms
+in `earlier`. If an original is gone, or if the analysis had no room for it, the new answer says so in its limits. A new proof that contradicts the earlier one confirms
 neither, and both stay named. To repeat the analysis elsewhere with the same result, give it the answer that `earlier`
 names. The metric `culprit_collector_synthesis_lost_incident_answers_total` counts analyses whose answer couldn't be saved.
 
@@ -3424,6 +3424,8 @@ An answer is put together from parts: the poll that opened the incident, the ser
 the answers to later questions, the log, the query history and the polls since then. Each part rests on captures of its
 own. A capture can be unusable: it contradicts itself or belongs to something else, this version doesn't know its form, or
 it is too large. That costs only the part that rests on it. The answer names this part and says why it's missing.
+The same goes for a capture that is there and that the analysis had no room for. Then the answer says exactly that, and not
+that the capture is damaged or that nobody read it.
 Everything else stays, above all who is responsible. Only an error of the store, such as a locked file, ends the analysis,
 and then it is tried again.
 
@@ -3444,9 +3446,16 @@ The log names the incident and each broken rule in `refused`, and
 fails, the event `synthesis-error` names its rule.
 
 An analysis judges one sample and reads other captures beside it: those that its incidents link to, the catalog and the
-points to compare with. The same rule applies to each of them, also if no incident refers to it. The log names each one
-in `refused_captures` with its rule, and `culprit_collector_synthesis_refused_captures_total` counts them. If the analysis
-is interrupted, the next try goes without the same ones. If the sample itself can't be used, its analysis fails.
+points to compare with. The same rule applies to each of them, also if no incident refers to it, and also if only the entry
+that the queue keeps about it is broken. It doesn't matter whether that shows when the capture is chosen, when it's read or
+when it's interpreted: the analysis is made again without it. The log names each one in `refused_captures` with its rule,
+and `culprit_collector_synthesis_refused_captures_total` counts them. If the analysis is interrupted, the next try goes
+without the same ones. If the sample itself can't be used, its analysis fails.
+
+One analysis reads at most 16 captures beside its sample, and at most 100,000 rows and 64 MiB. Those that the incidents
+link to come first, then the points to compare with, then the catalogs, and the reads of the machines below the server
+last. Whatever doesn't fit any more is named, up to 48 captures. Nothing is broken then, so neither the log nor the metric
+counts it.
 
 An active investigation keeps its original connection receipt in the local journal until its last
 dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to

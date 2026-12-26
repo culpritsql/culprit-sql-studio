@@ -17,8 +17,8 @@ use culprit_protocol::derived_diagnosis::DerivedMachines;
 #[derive(Default)]
 pub(super) struct HowMuchWasLeft {
     pub said: Explanation,
-    /// Why the closest read of the machines can't be used.
-    pub refused: Option<Error>,
+    /// When the closest read of the machines ended, and why it can't be used.
+    pub refused: Option<(String, Error)>,
 }
 
 impl HowMuchWasLeft {
@@ -69,7 +69,8 @@ impl IncidentExplanations<'_> {
                 let is_wrong = is_intact && Refusal::of(&reason).doubts_the_content();
                 let known = before.as_ref().and_then(|before| before.read.as_ref());
                 let holds = known.is_some_and(|known| !is_wrong || at(known) != read);
-                HowMuchWasLeft { refused: Some(reason), ..HowMuchWasLeft::known(before.filter(|_| holds)) }
+                let refused = Some((read.1.to_owned(), reason));
+                HowMuchWasLeft { refused, ..HowMuchWasLeft::known(before.filter(|_| holds)) }
             }
         })
     }

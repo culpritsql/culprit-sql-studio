@@ -45,6 +45,7 @@ fn every_other_error_costs_only_what_it_happened_to() {
         OutboxProblem::UnsupportedFormat,
         OutboxProblem::MissingCapture,
         OutboxProblem::NoResult,
+        OutboxProblem::NoRoom,
         OutboxProblem::Storage,
         OutboxProblem::InvalidLimits,
     ];

@@ -9,7 +9,7 @@ use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;
 use culprit_model::Roster;
 use culprit_model::{
-    EngineRefusal, NativeActivityIdentity,
+    NativeActivityIdentity,
     derived_diagnosis::{
         DerivedAttributionStatus, DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap,
     },
@@ -274,15 +274,6 @@ fn assert_left_out(diagnosis: &DerivedDiagnosis, foreign: &ActivityObservation) 
     assert!(!serde_json::to_string(diagnosis).unwrap().contains(sql), "the foreign statement was published");
 }
 
-/// Without the owner of a row, nobody can say what the row means. So nothing is analyzed.
-#[track_caller]
-fn assert_unknown_owner(reply: culprit_model::Result<DerivedDiagnosis>, engine: &str) {
-    assert_eq!(
-        serde_json::to_value(reply.unwrap_err()).unwrap(),
-        serde_json::to_value(culprit_model::Error::from(EngineRefusal::unknown(engine))).unwrap(),
-    );
-}
-
 #[tokio::test]
 async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let (source, rows) =
@@ -320,10 +311,12 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
 
     let primary = ReadOnlyFixture::capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
-    let reply = |roster| analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
-    assert_left_out(&reply(culprit_portable_roster::builtin_roster()).unwrap(), actor);
+    // Without the owner of a row, nobody can say what the row means. That costs its capture, and not the incident.
     let only_the_incidents = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]);
-    assert_unknown_owner(reply(only_the_incidents.unwrap()), "postgres");
+    for roster in [culprit_portable_roster::builtin_roster(), only_the_incidents.unwrap()] {
+        let reply = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
+        assert_left_out(&reply.unwrap(), actor);
+    }
 }
 
 #[tokio::test]
@@ -426,17 +419,12 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
             ReadOnlyFixture::capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;
         let display =
             DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
-        for (roster, knows_mysql) in [
-            (culprit_portable_roster::builtin_roster(), true),
-            (culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(), false),
-        ] {
-            let reply = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
-            if foreign_native && !knows_mysql {
-                assert_unknown_owner(reply, "mysql");
-            } else if foreign_database || foreign_native {
-                assert_left_out(&reply.unwrap(), actor);
+        let without_mysql = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]);
+        for roster in [culprit_portable_roster::builtin_roster(), without_mysql.unwrap()] {
+            let result = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display).unwrap();
+            if foreign_database || foreign_native {
+                assert_left_out(&result, actor);
             } else {
-                let result = reply.unwrap();
                 assert!(result.incidents[0].only(Role::Affected).actor.is_some());
             }
         }

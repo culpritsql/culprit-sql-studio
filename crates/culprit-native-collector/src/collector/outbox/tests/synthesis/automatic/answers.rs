@@ -93,7 +93,7 @@ async fn diagnose(outbox: &mut Outbox, step: &str) {
 }
 
 /// It takes two polls that see the update. The returned capture is the second one, the first original of the incident.
-async fn open_incident(outbox: &mut Outbox) -> CollectionManifest {
+pub(super) async fn open_incident(outbox: &mut Outbox) -> CollectionManifest {
     restored_diagnostics::earlier_poll(outbox, slow_update(), SourcePartition::Target).await;
     let first = eviction::activity(outbox, "2020-01-01T06:00:00Z", Some(slow_update())).await;
     diagnose(outbox, "opens").await;
