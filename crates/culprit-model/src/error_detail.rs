@@ -145,6 +145,8 @@ pub enum CollectionStop {
     SourceUnavailable,
     /// The server answered that this one database can't be used now, for example during a failover.
     DatabaseUnavailable,
+    /// The server didn't accept a connection or a login in time, so no statement was sent to it.
+    NoConnection,
     /// The requested retained window has not closed at the native source yet; retry its exact bounds.
     SourceNotReady,
     /// This machine's clock was set back. Nothing was asked, and the same window is read once the clock has passed it.
@@ -158,7 +160,7 @@ pub enum CollectionStop {
 impl CollectionStop {
     /// A cause the original read owner could record when requesting a stop.
     pub fn is_stop_request(self) -> bool {
-        !matches!(self, Self::Pending | Self::CancellationUnconfirmed)
+        !matches!(self, Self::Pending | Self::CancellationUnconfirmed | Self::NoConnection)
     }
 
     /// The time for this read hasn't come yet. Nothing went wrong, and the same window is read later.
@@ -174,6 +176,7 @@ impl CollectionStop {
             Self::ClockMovedBack => crate::message!("collection.clock_moved_back"),
             Self::DatabaseUnavailable => crate::message!("collection.database_unavailable"),
             Self::AdmissionExpired => crate::message!("collection.admission_expired"),
+            Self::NoConnection => crate::message!("collection.no_connection"),
             _ => crate::message!("collection.source_stopped"),
         }
     }

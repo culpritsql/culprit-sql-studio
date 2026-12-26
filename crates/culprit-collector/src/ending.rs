@@ -74,6 +74,7 @@ impl Ending {
                 | CollectionStop::SourceChanged
                 | CollectionStop::SourceUnavailable
                 | CollectionStop::DatabaseUnavailable
+                | CollectionStop::NoConnection
                 | CollectionStop::SourceNotReady
                 | CollectionStop::ClockMovedBack
                 | CollectionStop::StorageFailed

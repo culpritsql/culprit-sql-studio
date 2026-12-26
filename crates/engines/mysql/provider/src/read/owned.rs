@@ -158,36 +158,32 @@ impl<O: Operation> Task<O> {
         cancellation: &mut oneshot::Receiver<()>,
         shutdown: &mut SourceShutdown,
     ) -> Result<Peer> {
-        // Both raw connections perform handshake only. Every SQL setup statement below is an owned phase.
+        // Both raw connections perform handshake only, so giving them up leaves no statement behind and closes their
+        // sockets. Every SQL setup statement below is an owned phase.
         // The control route remains owned even if a caller disappears during original-response retirement.
+        let timeout = self.accounting.remaining()?;
+        let journal = self.connector.sessions.journal();
+        if let Some(journal) = &journal {
+            journal.opening().await?;
+        }
+        let connecting = self.connector.connecting();
         let connect = async {
-            if let Some(journal) = self.connector.sessions.journal() {
-                journal.opening().await?;
-            }
             let client = self.connect(false, work).await?;
             // No read runs on this one, so nobody has to ask about it later.
             let control = self.connect(true, work).await?;
             Ok(Peer { client, control, initialized: false, recorded: None })
         };
-        let timeout = self.accounting.remaining()?;
         let result = tokio::select! {
             biased;
-            _ = cancellation => {
-                *shutdown = SourceShutdown::Unconfirmed;
-                Err(CollectionStop::CancellationUnconfirmed.error())
-            }
-            result = self.accounting.time.limit(timeout, connect) => match result {
-                Some(result) => result,
-                None => {
-                    *shutdown = SourceShutdown::Unconfirmed;
-                    Err(CollectionStop::CancellationUnconfirmed.error())
-                }
-            }
+            _ = cancellation => Err(connecting.given_up(CollectionStop::Cancelled)),
+            result = self.accounting.time.limit(timeout, connect) =>
+                result.unwrap_or_else(|| Err(connecting.given_up(CollectionStop::TimedOut))),
         };
-        if result.is_err()
-            && let Some(journal) = self.connector.sessions.journal()
-        {
-            journal.login_failed();
+        if result.is_err() {
+            *shutdown = connecting.shutdown();
+            if let Some(journal) = &journal {
+                journal.nothing_sent().await;
+            }
         }
         result
     }

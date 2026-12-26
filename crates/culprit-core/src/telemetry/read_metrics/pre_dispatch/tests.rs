@@ -152,6 +152,11 @@ fn completed_login_setup_query_and_redirect_are_not_pre_dispatch_failure_proof()
         assert!(metrics.is_valid(), "{stage:?}");
         assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent), "{stage:?}");
     }
+    let mut abandoned = failed_roster(1);
+    let stopped = ReadConnectionOutcome::Stopped { reason: CollectionStop::Cancelled };
+    add_phase(&mut abandoned, ReadConnectionStage::HandshakeAndLogin, stopped);
+    assert!(abandoned.is_valid());
+    assert!(abandoned.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent), "a login is no statement");
     let mut failed_login = failed_roster(1);
     add_phase(&mut failed_login, ReadConnectionStage::HandshakeAndLogin, failure());
     assert!(failed_login.is_valid());

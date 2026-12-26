@@ -43,7 +43,6 @@ fn nothing_ends_by_itself_without_a_limit_that_the_server_confirmed() {
     assert_eq!(seconds(&RecordedSessions { unnamed: true, ..on(vec![limited()]) }), None);
     // A connection that was being set up has no confirmed limit yet.
     assert_eq!(seconds(&RecordedSessions { opening: 1, ..on(vec![limited()]) }), None);
-    assert_eq!(seconds(&RecordedSessions { logins: 1, ..on(vec![limited()]) }), Some(20), "it sent nothing");
 }
 
 #[test]
@@ -95,18 +94,6 @@ fn the_kind_of_a_statement_is_written_down_only_where_it_matters() {
 }
 
 #[test]
-fn a_login_that_never_ended_adds_no_statement_to_a_record() {
-    let one = on(vec![session("1", EndsAtLimit::All, 20 * SECOND, 0)]);
-    assert!(RecordedSessions { logins: 1, ..one.clone() }.same_statements(&one));
-    let two = on(vec![session("1", EndsAtLimit::All, 20 * SECOND, 0), session("2", EndsAtLimit::All, 20 * SECOND, 0)]);
-    let opening = RecordedSessions { opening: 1, ..one.clone() };
-    let unnamed = RecordedSessions { unnamed: true, ..one.clone() };
-    for other in [two, opening, unnamed, on(vec![session("1", EndsAtLimit::All, 21 * SECOND, 0)])] {
-        assert!(!other.same_statements(&one), "{other:?}");
-    }
-}
-
-#[test]
 fn a_session_is_listed_once_whatever_it_sends() {
     let session = session("1", EndsAtLimit::Select, 20 * SECOND, 0);
     let mut sessions = on(vec![session.clone()]);
@@ -114,6 +101,6 @@ fn a_session_is_listed_once_whatever_it_sends() {
     sessions.add(Some(session));
     assert_eq!(sessions.known.len(), 1);
     assert_eq!(seconds(&sessions), Some(20), "what was written down stays");
-    sessions.extend(RecordedSessions { opening: 1, logins: 2, ..Default::default() });
-    assert_eq!((sessions.opening, sessions.logins), (1, 2));
+    sessions.extend(RecordedSessions { opening: 1, ..Default::default() });
+    assert_eq!(sessions.opening, 1);
 }

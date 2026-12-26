@@ -99,7 +99,7 @@ pub mod slow_record {
         async fn sending(&self, _: &RecordedSession, _: StatementKind) -> Result<()> {
             Ok(())
         }
-        fn login_failed(&self) {
+        async fn nothing_sent(&self) {
             unreachable!("every login to a scripted server succeeds")
         }
         fn names(&self, session: &RecordedSession) -> bool {

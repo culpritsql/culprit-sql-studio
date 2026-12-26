@@ -550,9 +550,9 @@ async fn the_limit_and_the_kind_of_statement_are_saved_before_the_read() {
     }
 }
 
-/// A login confirms no limit, so time ends neither a read whose first login failed nor one that lost a later login.
+/// Nothing can run on it, so nobody has to ask about it, and what the server confirmed for the other sessions counts.
 #[tokio::test]
-async fn time_never_ends_a_read_with_a_login_that_failed() {
+async fn a_connection_that_sent_nothing_leaves_the_record() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
     let logins = Arc::new(EqualLogins::default());
@@ -562,17 +562,18 @@ async fn time_never_ends_a_read_with_a_login_that_failed() {
 
     let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], logins.clone()).await.unwrap();
     journal.opening().await.unwrap();
-    journal.login_failed();
-    let first = record().await;
-    assert_eq!((first.opening, first.known.len(), first.longest_statement()), (1, 0, None));
+    assert_eq!(record().await.opening, 1);
+    journal.nothing_sent().await;
+    assert_eq!(record().await, RecordedSessions::default());
     owner.confirmed_quiet().await.unwrap();
 
     let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], logins).await.unwrap();
     journal.opening().await.unwrap();
     journal.opened(Some(limited(3, EndsAtLimit::All))).await.unwrap();
-    assert!(record().await.longest_statement().is_some(), "this session would end by time");
+    let alone = record().await;
+    assert!(alone.longest_statement().is_some(), "this session ends by time");
     journal.opening().await.unwrap();
-    journal.login_failed();
-    let later = record().await;
-    assert_eq!((later.opening, later.known.len(), later.longest_statement()), (1, 1, None));
+    assert_eq!(record().await.longest_statement(), None, "a statement may run on the one that is set up");
+    journal.nothing_sent().await;
+    assert_eq!(record().await, alone);
 }

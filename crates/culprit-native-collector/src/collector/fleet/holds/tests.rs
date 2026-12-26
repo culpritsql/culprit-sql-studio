@@ -607,8 +607,8 @@ async fn the_wait_goes_on_until_the_session_of_a_lost_question_has_ended_too() {
     // The second hold takes ten minutes, and the question needs only its own five.
     assert_eq!(changed_hold(2, 3, and_a_question()).await, Some(10));
     assert_eq!(changed_hold(2, 8, and_a_question()).await, Some(8 + 5));
-    // Nothing was sent after a login that never ended.
-    assert_eq!(changed_hold(1, 3, RecordedSessions { logins: 1, ..limited(20) }).await, Some(5));
+    // A question that got no connection leaves the record as it was.
+    assert_eq!(changed_hold(1, 3, limited(20)).await, Some(5));
     assert_eq!(changed_hold(1, 3, RecordedSessions { opening: 1, ..limited(20) }).await, None);
 }
 

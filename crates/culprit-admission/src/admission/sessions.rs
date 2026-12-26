@@ -176,10 +176,9 @@ impl SessionJournal for OperationSessions {
         }
         Ok(())
     }
-    /// The record goes on saying that the connection is opening, so only an answer of the server or an acknowledgement
-    /// ends the hold. A login confirms no limit, and time may end only what has one. A question about a lost read counts
-    /// its failed logins instead, because it must not take the limit from the read that it asks about.
-    fn login_failed(&self) {}
+    async fn nothing_sent(&self) {
+        let _ = self.save(|sessions| sessions.opening = sessions.opening.saturating_sub(1)).await;
+    }
     fn names(&self, session: &RecordedSession) -> bool {
         self.sessions().names(session)
     }

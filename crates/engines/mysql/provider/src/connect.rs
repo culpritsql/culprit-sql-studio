@@ -13,12 +13,13 @@ use culprit_mysql_knowledge::reads::capture::recipes::rights;
 #[cfg(test)]
 use culprit_protocol::connection::AuthKind;
 use culprit_protocol::{
-    SourceShutdown,
+    CollectionStop, SourceShutdown,
     connection::{
         ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_ca_option,
         resolve_raw_mode, transport_error, validate_certificate_options,
     },
 };
+use culprit_read::Connecting;
 use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
@@ -467,7 +468,14 @@ impl Connector {
         flavor
     }
 
+    /// The driver answers only when the login is done, so nobody knows how far a connection got before that. In any case
+    /// no statement was sent on it: [`Bootstrap`] keeps the driver from sending any, and the settings come later.
+    pub(crate) fn connecting(&self) -> Connecting {
+        Connecting::to(format!("{}:{}", self.host, self.port))
+    }
+
     async fn open_connection(&self, bootstrap: Bootstrap, profile: Option<&NativeProfile>) -> Result<Conn> {
+        let connecting = self.connecting();
         if self.tls == Tls::Preferred && self.without_tls.holds(Instant::now()) {
             let (attempt, endpoint) = self.attempt(Tls::Disabled, bootstrap, profile).await?;
             match attempt {
@@ -481,7 +489,7 @@ impl Connector {
                     self.without_tls.forget();
                     // A server that refuses this login can be one that has TLS by now and insists on it.
                     if !matches!(error, mysql_async::Error::Server(_)) {
-                        return Err(self.connect_error(endpoint.as_ref(), error));
+                        return Err(self.connect_error(endpoint.as_ref(), &connecting, error));
                     }
                 }
             }
@@ -493,13 +501,13 @@ impl Connector {
             // client does; PREFERRED never verified the certificate, so nothing that was protected is given up.
             Err(e) if self.tls == Tls::Preferred && (no_server_tls(&e) || is_tls_handshake_error(&e)) => {
                 let (attempt, endpoint) = self.attempt(Tls::Disabled, bootstrap, profile).await?;
-                let connection = attempt.map_err(|e| self.connect_error(endpoint.as_ref(), e))?;
+                let connection = attempt.map_err(|e| self.connect_error(endpoint.as_ref(), &connecting, e))?;
                 if no_server_tls(&e) {
                     self.without_tls.remember(Instant::now(), connection.id());
                 }
                 connection
             }
-            other => other.map_err(|e| self.connect_error(endpoint.as_ref(), e))?,
+            other => other.map_err(|e| self.connect_error(endpoint.as_ref(), &connecting, e))?,
         };
         admitted(connection, profile).await
     }
@@ -563,8 +571,19 @@ impl Connector {
         }
     }
 
-    fn connect_error(&self, endpoint: Option<&ConnectionEndpoint>, error: mysql_async::Error) -> Error {
-        transport_error(endpoint, self.database_connect_error(error))
+    fn connect_error(
+        &self,
+        endpoint: Option<&ConnectionEndpoint>,
+        connecting: &Connecting,
+        error: mysql_async::Error,
+    ) -> Error {
+        let error = match error {
+            mysql_async::Error::Io(IoError::Io(io)) if io.kind() == std::io::ErrorKind::TimedOut => {
+                connecting.given_up(CollectionStop::TimedOut)
+            }
+            error => self.database_connect_error(error),
+        };
+        transport_error(endpoint, error)
     }
 
     fn database_connect_error(&self, error: mysql_async::Error) -> Error {
@@ -578,11 +597,6 @@ impl Connector {
             return mapped;
         }
         let Some(lower) = said else { return mapped };
-        if lower.contains("timed out") {
-            return mapped
-                .with_message(culprit_model::message!("provider.mysql.connect.timed_out", host = host, port = &port))
-                .with_hint(t!("provider.mysql.connect.timed_out_hint"));
-        }
         if lower.contains("refused") {
             return mapped
                 .with_message(culprit_model::message!(

@@ -51,8 +51,8 @@ impl SessionJournal for Journal {
     async fn sending(&self, _: &RecordedSession, _: StatementKind) -> Result<()> {
         unreachable!("the limit of this family ends every statement")
     }
-    fn login_failed(&self) {
-        self.write("login failed".into());
+    async fn nothing_sent(&self) {
+        self.write("nothing sent".into());
     }
     fn names(&self, _: &RecordedSession) -> bool {
         unreachable!("no session is used by two operations")

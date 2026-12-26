@@ -3,6 +3,8 @@
 mod application;
 mod capture;
 mod capture_buffer;
+mod connecting;
+pub use connecting::{Connecting, ConnectionStep};
 mod connection_accounting;
 pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
 mod declared_rights;

@@ -145,7 +145,7 @@ pub async fn ask(reader: &mut (impl QueryRead + ?Sized), sessions: &RecordedSess
     let another =
         lost.iter().any(|lost| lost.server.is_some() && lost.backend.server_started != me.backend.server_started);
     let server = if another { this_server(reader, server).await? } else { None };
-    Ok(answer(&lost, sessions.lost_a_login(), &me.backend, server.as_deref(), &seen))
+    Ok(answer(&lost, sessions.opening > 0, &me.backend, server.as_deref(), &seen))
 }
 
 /// `None` if the server refuses to say who it is.

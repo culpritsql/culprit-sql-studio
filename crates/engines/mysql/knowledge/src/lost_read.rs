@@ -172,7 +172,7 @@ impl Question {
     pub fn new(sessions: &RecordedSessions) -> std::result::Result<Self, EndUnknown> {
         let lost = sessions.known.iter().map(recorded).collect::<Option<Vec<_>>>();
         let lost = lost.filter(|_| !sessions.unnamed).ok_or(EndUnknown::Unnamed)?;
-        Ok(Self { opening: sessions.lost_a_login(), lost })
+        Ok(Self { opening: sessions.opening > 0, lost })
     }
 
     /// The statement, its parameters and its row limit. All rows but the lost ones are statements of Culprit that this

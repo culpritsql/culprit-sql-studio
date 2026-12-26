@@ -96,10 +96,9 @@ impl RecordedSession {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordedSessions {
-    /// Connections that may still be logging in or be set up. No read was sent on them.
+    /// Connections that may still be logging in or be set up. No read was sent on them. One that is given up before
+    /// anything was sent on it isn't counted any more.
     pub opening: u32,
-    /// Connections that never finished their login, so nothing at all was sent on them.
-    pub logins: u32,
     pub known: Vec<RecordedSession>,
     /// Some session has no name here: its engine doesn't give one, or the list was full.
     pub unnamed: bool,
@@ -127,17 +126,8 @@ impl RecordedSessions {
     }
     pub fn extend(&mut self, other: Self) {
         self.opening = self.opening.saturating_add(other.opening);
-        self.logins = self.logins.saturating_add(other.logins);
         self.unnamed |= other.unnamed;
         other.known.into_iter().for_each(|session| self.add(Some(session)));
-    }
-    /// Whether a connection was lost before its login ended. Its session may be on the server and has no name here.
-    pub fn lost_a_login(&self) -> bool {
-        self.opening > 0 || self.logins > 0
-    }
-    /// Whether both name the same statements. A login that never ended sent none.
-    pub fn same_statements(&self, other: &Self) -> bool {
-        (self.opening, self.unnamed, &self.known) == (other.opening, other.unnamed, &other.known)
     }
     /// Whether the next statement of this session changes what the record has to say before it is sent.
     pub fn send(&mut self, session: &RecordedSession, kind: StatementKind) -> bool {
@@ -170,9 +160,9 @@ pub trait SessionJournal: Send + Sync {
     /// This session is about to send a statement of this kind, which may start when this returns. Only a session needs
     /// it whose limit doesn't end every statement.
     async fn sending(&self, session: &RecordedSession, kind: StatementKind) -> Result<()>;
-    /// The new connection never finished its login, so nothing was sent on it. As long as the record says that it is
-    /// opening, time alone never ends the hold.
-    fn login_failed(&self);
+    /// The new connection was given up before a statement was sent on it, so it leaves nothing that could run. If the
+    /// record can't be changed, it goes on saying that the connection is opening, and that is the safe side.
+    async fn nothing_sent(&self);
     /// An open session from an earlier operation may be used again only if this record names it.
     fn names(&self, session: &RecordedSession) -> bool;
     /// The lock on this record, for a read that runs in Culprit's own process and not on a server. The read keeps it

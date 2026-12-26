@@ -12,7 +12,9 @@ use culprit_pgwire::{
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::{ReadBatch, ReadMetricsRecorder, ReaderObservation, SettledSession};
+use culprit_read::{
+    Connecting, ConnectionStep, ReadBatch, ReadMetricsRecorder, ReaderObservation, SettledSession,
+};
 use response::{ReadOutput, ReadRows};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -131,7 +133,8 @@ pub struct ReadSession {
     budget: CollectionBudget,
     time: culprit_read::ReadTime,
     queries: u32,
-    acquiring: bool,
+    /// The connection that is being opened or set up. It stays here if the caller stops waiting for it.
+    connecting: Option<Connecting>,
     initialized: bool,
     setup: SessionSetup,
     application_scope: Option<ApplicationReadScope>,
@@ -174,7 +177,7 @@ impl ReadSession {
             time: culprit_read::ReadTime::new(&budget, sessions),
             budget,
             queries: 0,
-            acquiring: false,
+            connecting: None,
             initialized: false,
             setup: SessionSetup::Telemetry,
             application_scope: None,
@@ -261,9 +264,11 @@ impl ReadSession {
             let session = IdleReader { client, suffix: self.connector.policy().statement_suffix };
             let limit = self.remaining()?;
             // A caller that gives up meanwhile leaves this statement running.
-            self.acquiring = true;
+            let connecting = self.connector.connecting();
+            connecting.reached(ConnectionStep::SettingUp);
+            self.connecting = Some(connecting);
             let written = self.time.limit(limit, self.connector.write_down(&session, self.login)).await;
-            self.acquiring = false;
+            self.connecting = None;
             let Some(written) = written else {
                 self.fence.mark_uncertain();
                 return Err(CollectionStop::CancellationUnconfirmed.error());
@@ -305,7 +310,8 @@ impl ReadSession {
     }
     async fn acquire(&mut self) -> Result<Client> {
         let timeout = self.remaining_total()?;
-        self.acquiring = true;
+        let connecting = self.connector.connecting();
+        self.connecting = Some(connecting.clone());
         let attempt = self.connection_work.as_ref().map(|work| work.begin());
         let phase = attempt.as_ref().map(|attempt| attempt.phase(culprit_protocol::ReadConnectionStage::Acquire, None));
         if let Some(attempt) = &attempt {
@@ -318,7 +324,7 @@ impl ReadSession {
             Ok((session, login))
         };
         let result = self.time.limit(timeout, dial).await;
-        self.acquiring = false;
+        self.connecting = None;
         let result = match result {
             Some(result) => result.map(|(session, login)| {
                 self.login = login;
@@ -331,11 +337,8 @@ impl ReadSession {
                 client
             }),
             None => {
-                self.fence.mark_uncertain();
-                if let Some(journal) = self.connector.sessions.journal() {
-                    journal.login_failed();
-                }
-                Err(CollectionStop::CancellationUnconfirmed.error())
+                self.connector.nothing_sent().await;
+                Err(connecting.given_up(CollectionStop::TimedOut))
             }
         };
         if let Some(phase) = phase {
@@ -467,8 +470,11 @@ impl ReadSession {
         result.map_err(|failure| failure.error)
     }
     fn admit(&self) -> Result<()> {
-        if self.closed || self.acquiring || self.active.is_some() || self.fence.is_uncertain() {
+        if self.closed || self.active.is_some() || self.fence.is_uncertain() {
             return Err(CollectionStop::CancellationUnconfirmed.error());
+        }
+        if let Some(abandoned) = &self.connecting {
+            return Err(abandoned.given_up(CollectionStop::Cancelled));
         }
         if let Some(refused) = &self.refused {
             return Err(refused.clone());
@@ -507,7 +513,7 @@ impl ReadSession {
         if !self.continues || self.profile.is_some() || !self.connection_ended() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        // A login that the deadline cuts short would close the source for every other reader.
+        // With less time than a login may take, a slow one would look like a server that accepts no connection.
         if self.remaining_total()? < CONNECT_TIMEOUT {
             return Err(CollectionStop::TimedOut.error());
         }
@@ -583,8 +589,10 @@ impl NativeRead for ReadSession {
     async fn close(&mut self) -> SourceShutdown {
         self.closed = true;
         self.streaming.take();
-        if self.acquiring {
-            self.fence.mark_uncertain();
+        match self.connecting.take() {
+            Some(abandoned) if abandoned.may_run() => self.fence.mark_uncertain(),
+            Some(_) => self.connector.nothing_sent().await,
+            None => {}
         }
         if self.active.is_some() {
             let _ = self.finish_active().await;
@@ -607,7 +615,7 @@ impl culprit_protocol::text_query::TimedQuery for ReadSession {
 impl Drop for ReadSession {
     fn drop(&mut self) {
         self.observe_work();
-        if self.acquiring || self.active.is_some() {
+        if self.active.is_some() || self.connecting.as_ref().is_some_and(Connecting::may_run) {
             self.fence.mark_uncertain();
         }
         // Dropping a JoinHandle detaches the owned task. Its caller token requests cancellation, and the task keeps

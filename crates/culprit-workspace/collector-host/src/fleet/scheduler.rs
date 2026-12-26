@@ -247,7 +247,7 @@ impl Outcome {
             }
             CollectionStop::SourceUnavailable => Self::after_error(code),
             CollectionStop::DatabaseUnavailable => Self::DatabaseUnavailable,
-            CollectionStop::TimedOut => Self::Unanswered,
+            CollectionStop::TimedOut | CollectionStop::NoConnection => Self::Unanswered,
             // The server may be another one by now, or somebody has just changed a table.
             CollectionStop::SourceChanged => Self::ReadStopped,
             CollectionStop::Cancelled

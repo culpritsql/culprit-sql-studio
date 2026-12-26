@@ -13,10 +13,10 @@ use culprit_protocol::connection::{
     resolve_flag_option, resolve_raw_mode, resolve_single_option, transport_error, validate_certificate_options,
 };
 use culprit_protocol::{
-    ReadConnectionStage, ReadConnectionUse,
+    CollectionStop, ReadConnectionStage, ReadConnectionUse,
     lost_read::{RecordedSession, SessionJournal},
 };
-use culprit_read::ReadConnectionAttemptRecorder;
+use culprit_read::{Connecting, ConnectionStep, ReadConnectionAttemptRecorder};
 use futures_util::future::BoxFuture;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
 use tokio::net::TcpStream;
@@ -328,34 +328,40 @@ async fn endpoint_for(
     transport.endpoint(host, port).await.map(Some)
 }
 
-/// Login can execute server logon triggers; session setup also sends SQL. Losing either response is native uncertainty.
+/// The settings of a session are a statement, so without their answer nobody knows whether they still run. A login is
+/// none. SQL Server can run logon triggers for it, as it does for every application, and the closed socket lets it end
+/// them.
+/// <https://learn.microsoft.com/en-us/sql/relational-databases/triggers/logon-triggers>
 struct ConnectionWork<'a> {
     pool: &'a Pool,
-    started: bool,
+    connecting: &'a Connecting,
+    answered: bool,
 }
 impl ConnectionWork<'_> {
-    fn begin_login(&mut self) {
-        self.started = true;
+    fn begin(&mut self, step: ConnectionStep) {
+        self.connecting.reached(step);
+        self.answered = false;
     }
-    /// The driver returns a server error or a redirect only after the whole answer. SQL Server answers a login
-    /// once its logon triggers have run, and the settings once their batch has, so nothing runs there any more.
-    /// A lost or incomplete answer proves nothing and closes the pool.
-    /// <https://learn.microsoft.com/en-us/sql/relational-databases/triggers/logon-triggers>
+    /// The driver returns a server error only after the whole answer, so the batch has ended. A lost or incomplete
+    /// answer proves nothing and closes the pool.
     fn answered(&mut self, error: &tiberius::error::Error) {
-        if matches!(error, tiberius::error::Error::Routing { .. } | tiberius::error::Error::Server(_)) {
-            self.confirmed();
-        }
+        self.answered |= matches!(error, tiberius::error::Error::Server(_));
     }
-    fn confirmed(&mut self) {
-        self.started = false;
+    /// The system has a limit of its own for a server that doesn't answer.
+    fn unanswered(&self, endpoint: Option<&ConnectionEndpoint>) -> Error {
+        transport_error(endpoint, self.connecting.given_up(CollectionStop::TimedOut))
     }
 }
 impl Drop for ConnectionWork<'_> {
     fn drop(&mut self) {
-        if self.started {
+        if self.connecting.may_run() && !self.answered {
             self.pool.mark_uncertain();
         }
     }
+}
+
+fn ran_out_of_time(error: &tiberius::error::Error) -> bool {
+    matches!(error, tiberius::error::Error::Io { kind: std::io::ErrorKind::TimedOut, .. })
 }
 
 async fn connect_tcp_stream(
@@ -391,8 +397,8 @@ async fn open_tcp(
     if let Some(accounting) = accounting {
         accounting.check_profile()?;
     }
-    let addr = config.get_addr();
-    let dial = endpoint.map_or_else(|| addr.clone(), |endpoint| endpoint.address.to_string());
+    work.begin(ConnectionStep::Connecting);
+    let dial = endpoint.map_or_else(|| config.get_addr(), |endpoint| endpoint.address.to_string());
     #[cfg(any(test, feature = "native-test-support"))]
     let recv_buffer_bytes = work.pool.recv_buffer_bytes;
     let tcp = native_phase(attempt, ReadConnectionStage::Transport, async {
@@ -407,13 +413,14 @@ async fn open_tcp(
         .await
         .map_err(|_| tiberius::error::Error::Io {
             kind: std::io::ErrorKind::TimedOut,
-            message: connect_timed_out(&addr),
+            message: std::io::ErrorKind::TimedOut.to_string(),
         })?
         .map_err(tiberius::error::Error::from)
     })
     .await;
     let tcp = match tcp {
         Ok(tcp) => tcp,
+        Err(error) if ran_out_of_time(&error) => return Err(work.unanswered(endpoint)),
         Err(error) => return Ok(Err(error)),
     };
     if let Err(error) = tcp.set_nodelay(true) {
@@ -435,20 +442,17 @@ async fn open_tcp(
     if let Some(accounting) = accounting {
         accounting.check_profile()?;
     }
-    work.begin_login();
+    work.begin(ConnectionStep::SigningIn);
     let connected = native_phase(
         attempt,
         ReadConnectionStage::HandshakeAndLogin,
         Box::pin(Client::connect(config, tcp.compat_write())),
     )
-    .await
-    .inspect_err(|error| work.answered(error));
-    Ok(connected.map(|client| MsClient::new(client, monitor)))
-}
-
-/// The TCP connection to `addr` didn't open in time: the message of the I/O error it becomes.
-pub(crate) fn connect_timed_out(addr: &str) -> String {
-    t!("provider.mssql.connect.timed_out", address = addr)
+    .await;
+    match connected {
+        Err(error) if ran_out_of_time(&error) => Err(work.unanswered(endpoint)),
+        connected => Ok(connected.map(|client| MsClient::new(client, monitor))),
+    }
 }
 
 /// A gateway redirected the login outside Azure SQL, where it would carry the password or token to someone else.
@@ -544,6 +548,7 @@ async fn connect(
         SessionKind::User => USER_SESSION_SETUP,
     };
     let recorded = accounting.map(|accounting| accounting.begin(setup)).transpose()?;
+    work.begin(ConnectionStep::SettingUp);
     let result = native_phase(observed, ReadConnectionStage::SessionSetup, set_up(&mut client, setup))
         .await
         .inspect_err(|error| work.answered(error))
@@ -552,7 +557,7 @@ async fn connect(
         recorded.finish(result.is_ok());
     }
     client.identity = result?;
-    work.confirmed();
+    work.answered = true;
     Ok(client)
 }
 
@@ -671,22 +676,44 @@ impl Pool {
     }
 
     /// A session for a statement a person started, which `work` has to settle.
-    pub(crate) async fn connect_for_person(&self, _work: &culprit_read::ReadWork) -> Result<MsClient> {
-        self.connect_observed(SessionKind::User, None, None).await
+    pub(crate) async fn connect_for_person(
+        &self,
+        _work: &culprit_read::ReadWork,
+        connecting: &Connecting,
+    ) -> Result<MsClient> {
+        self.connect_observed(SessionKind::User, None, None, connecting).await
     }
     /// A test's own session, which this provider doesn't track.
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) async fn connect(&self, kind: SessionKind) -> Result<MsClient> {
-        self.connect_observed(kind, None, None).await
+        self.connect_observed(kind, None, None, &self.connecting()).await
     }
     pub(crate) async fn connect_for_statistics(&self) -> Result<MsClient> {
-        self.connect_observed(SessionKind::Stats, None, None).await
+        self.connect_observed(SessionKind::Stats, None, None, &self.connecting()).await
+    }
+    /// For whoever waits for a new connection. Its caller can leave at any time and still knows how far it got.
+    pub(crate) fn connecting(&self) -> Connecting {
+        Connecting::to(self.config.get_addr())
+    }
+    /// The error of a caller that stopped waiting for `connecting`.
+    pub(crate) async fn give_up(&self, connecting: &Connecting, stop: CollectionStop) -> Error {
+        if !connecting.may_run() {
+            self.nothing_sent().await;
+        }
+        connecting.given_up(stop)
+    }
+    /// For a login that failed or that nobody waits for any more.
+    pub(crate) async fn nothing_sent(&self) {
+        if let Some(journal) = self.sessions.journal() {
+            journal.nothing_sent().await;
+        }
     }
     async fn connect_observed(
         &self,
         kind: SessionKind,
         accounting: Option<&crate::read::qualification::SetupWork>,
         observed: Option<&ReadConnectionAttemptRecorder>,
+        connecting: &Connecting,
     ) -> Result<MsClient> {
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.is_some() {
@@ -697,10 +724,18 @@ impl Pool {
         if let Some(journal) = &journal {
             journal.opening().await?;
         }
-        let mut work = ConnectionWork { pool: self, started: false };
-        let client =
-            connect(&self.config, self.transport.as_deref(), self.redirect, kind, &mut work, accounting, observed)
-                .await?;
+        let mut work = ConnectionWork { pool: self, connecting, answered: false };
+        let transport = self.transport.as_deref();
+        let client = match connect(&self.config, transport, self.redirect, kind, &mut work, accounting, observed).await
+        {
+            Ok(client) => client,
+            Err(error) => {
+                if !connecting.may_run() {
+                    self.nothing_sent().await;
+                }
+                return Err(error);
+            }
+        };
         if let Some(journal) = &journal {
             journal.opened(client.recorded()).await?;
         }
@@ -741,6 +776,7 @@ impl Pool {
         &self,
         accounting: Option<&crate::read::qualification::SetupWork>,
         observed: Option<&ReadConnectionAttemptRecorder>,
+        connecting: &Connecting,
     ) -> Result<MsClient> {
         self.ensure_available()?;
         if let Some(accounting) = accounting {
@@ -755,7 +791,7 @@ impl Pool {
         if let Some(observed) = observed {
             observed.connection_use(ReadConnectionUse::FreshConnection);
         }
-        self.connect_observed(SessionKind::Stats, accounting, observed).await
+        self.connect_observed(SessionKind::Stats, accounting, observed, connecting).await
     }
 
     pub(crate) fn put(&self, client: MsClient) {

@@ -70,15 +70,20 @@ async fn settle<T: Send>(
     mut cancelled: oneshot::Receiver<()>,
 ) -> (Result<T>, SourceShutdown) {
     let started = Instant::now();
+    let connecting = pool.connecting();
     let connected = tokio::select! {
         biased;
-        _ = &mut cancelled => Err(CollectionStop::Cancelled.error()),
-        connected = tokio::time::timeout(limit, pool.connect_for_person(worker)) =>
-            connected.unwrap_or_else(|_| Err(CollectionStop::TimedOut.error())),
+        _ = &mut cancelled => Err(CollectionStop::Cancelled),
+        connected = tokio::time::timeout(limit, pool.connect_for_person(worker, &connecting)) =>
+            connected.map_err(|_| CollectionStop::TimedOut),
+    };
+    let connected = match connected {
+        Ok(connected) => connected,
+        Err(stop) => Err(pool.give_up(&connecting, stop).await),
     };
     let mut client = match connected {
         Ok(client) => client,
-        // A login left without an answer has already closed the pool.
+        // Settings of a session that were left without an answer have already closed the pool.
         Err(error) => return (Err(error), pool.source_shutdown()),
     };
     let progress = Progress::default();

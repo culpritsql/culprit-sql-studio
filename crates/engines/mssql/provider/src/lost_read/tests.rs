@@ -242,8 +242,8 @@ impl SessionJournal for Journal {
     async fn sending(&self, _: &RecordedSession, _: StatementKind) -> culprit_model::Result<()> {
         unreachable!("SQL Server confirms no limit, so nobody asks which statements one would end")
     }
-    fn login_failed(&self) {
-        unreachable!("this provider reports no failed login")
+    async fn nothing_sent(&self) {
+        self.server.note("nothing sent");
     }
     fn names(&self, session: &RecordedSession) -> bool {
         self.named.lock().unwrap().contains(session)

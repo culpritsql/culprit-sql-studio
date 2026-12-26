@@ -126,7 +126,7 @@ impl Workspace {
         sessions: &RecordedSessions,
     ) -> Result<bool> {
         let recorded = SourceAdmission::lost_sessions(self.collection_admission_path(), observation_id).await?;
-        let unchanged = recorded.is_some_and(|(_, recorded)| recorded.same_statements(sessions));
+        let unchanged = recorded.is_some_and(|(_, recorded)| recorded == *sessions);
         if !unchanged || sessions.longest_statement().is_none() {
             return Ok(false);
         }

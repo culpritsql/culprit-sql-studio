@@ -15,7 +15,8 @@ use culprit_model::{
 };
 use culprit_protocol::connection::{ConnectionEndpoint, ConnectionSpec, ConnectionTransport, transport_error};
 use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_read::ReaderObserver;
+use culprit_model::error_detail::CollectionStop;
+use culprit_read::{Connecting, ReaderObserver};
 
 /// Wire cancellation uses a separate connection that is outside the statement's recorded acquisition.
 pub trait WireObserver: ReaderObserver<ClientReadMetrics> {
@@ -307,6 +308,12 @@ impl Connector {
         self.dial().await
     }
 
+    /// The driver answers only when the login is done, so nobody knows how far a connection got before that. In any case
+    /// it sends no statement by itself.
+    pub(crate) fn connecting(&self) -> Connecting {
+        Connecting::to(format!("{}:{}", self.host, self.port))
+    }
+
     /// A session without its settings that isn't written down yet, so nothing may be read on it.
     pub(crate) async fn dial(&self) -> Result<ObservedSession> {
         let (config, endpoint) = self.dial_config().await?;
@@ -314,18 +321,24 @@ impl Connector {
         if let Some(journal) = self.sessions.journal() {
             journal.opening().await?;
         }
+        let connecting = self.connecting();
         let lease = endpoint.as_ref().and_then(|endpoint| endpoint.attempt.clone());
         let dial =
             culprit_pgwire::connect(&config, self.tls.clone(), self.fence.clone(), self.policy.statement_suffix, lease);
-        tokio::time::timeout(CONNECT_TIMEOUT, dial)
-            .await
-            .map_err(|_| {
-                Error::new(
-                    ErrorCode::Timeout,
-                    t!("provider.pgwire.connect.timed_out", host = &self.host, port = self.port.to_string()),
-                )
-            })?
-            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))
+        let error = match tokio::time::timeout(CONNECT_TIMEOUT, dial).await {
+            Ok(Ok(session)) => return Ok(session),
+            Ok(Err(error)) if !ran_out_of_time(&error) => map_connect_error(error, self),
+            _ => connecting.given_up(CollectionStop::TimedOut),
+        };
+        self.nothing_sent().await;
+        Err(transport_error(endpoint.as_ref(), error))
+    }
+
+    /// For a login that failed or that nobody waits for any more.
+    pub(crate) async fn nothing_sent(&self) {
+        if let Some(journal) = self.sessions.journal() {
+            journal.nothing_sent().await;
+        }
     }
 }
 
@@ -472,6 +485,13 @@ fn full_message(error: &tokio_postgres::Error) -> String {
     message
 }
 
+/// The driver has a limit of its own for each address, and the system has one for a connection without an answer.
+fn ran_out_of_time(error: &tokio_postgres::Error) -> bool {
+    error.as_db_error().is_none()
+        && (io_kind(error) == Some(std::io::ErrorKind::TimedOut)
+            || full_message(error).to_ascii_lowercase().contains("timeout"))
+}
+
 fn map_connect_error(error: tokio_postgres::Error, connector: &Connector) -> Error {
     if error.as_db_error().is_some() {
         let refused = map_error(error);
@@ -486,7 +506,6 @@ fn map_connect_error(error: tokio_postgres::Error, connector: &Connector) -> Err
     let kind = io_kind(&error);
     let public_error = connection_failure(kind, &native_detail, std::error::Error::source(&error), connector);
     let class = match kind {
-        Some(std::io::ErrorKind::TimedOut) => DatabaseFailure::Timeout,
         Some(_) => DatabaseFailure::Unavailable,
         None => DatabaseFailure::Other,
     };
@@ -517,23 +536,12 @@ fn connection_failure(
     let lower = detail.to_ascii_lowercase();
     let host = &connector.host;
     let port = connector.port.to_string();
-    let timed_out = || {
-        Error::new(ErrorCode::Timeout, message!("provider.pgwire.connect.timed_out", host = host, port = &port))
-            .with_hint(message!("provider.pgwire.connect.timed_out_hint"))
-    };
-    match kind {
-        Some(std::io::ErrorKind::ConnectionRefused) => {
-            return Error::new(
-                ErrorCode::ConnectionFailed,
-                message!("provider.pgwire.connect.refused", host = host, port = &port),
-            )
-            .with_hint(message!("provider.pgwire.connect.refused_hint"));
-        }
-        Some(std::io::ErrorKind::TimedOut) => return timed_out(),
-        _ => {}
-    }
-    if lower.contains("timeout") {
-        return timed_out();
+    if kind == Some(std::io::ErrorKind::ConnectionRefused) {
+        return Error::new(
+            ErrorCode::ConnectionFailed,
+            message!("provider.pgwire.connect.refused", host = host, port = &port),
+        )
+        .with_hint(message!("provider.pgwire.connect.refused_hint"));
     }
     if lower.contains("tls") || lower.contains("certificate") || lower.contains("ssl") {
         let missing_anchor = unknown_tls_issuer(cause);

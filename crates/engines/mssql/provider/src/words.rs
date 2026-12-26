@@ -88,7 +88,7 @@ fn driver_and_server_errors() {
     assert_eq!(
         mapped(T::Io {
             kind: std::io::ErrorKind::TimedOut,
-            message: crate::conn::connect_timed_out("db.example.com:1433")
+            message: "timed out".into()
         }),
         "SQL Server did not respond in time | Check the host, port and \
          firewall, or whether the server is under heavy load."

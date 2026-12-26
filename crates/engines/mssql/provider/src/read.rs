@@ -37,10 +37,9 @@ pub(crate) use culprit_mssql_knowledge::session::one;
 use culprit_mssql_knowledge::session::{LOCK_WAIT_MS, lock_wait_ms, stops_remaining_reads};
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, CollectionStop, recipes::ReadUse};
-use culprit_read::{Ended, until_ended};
+use culprit_read::{Connecting, Ended, until_ended};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
-use tokio::time::Instant;
 
 use crate::{
     conn::{MsClient, Pool},
@@ -166,10 +165,12 @@ pub(crate) struct ReadSession {
     /// Which limit the running statement would run into first, and the one that ended the read before another began.
     next_limit: TimeLimit,
     hit_limit: Option<TimeLimit>,
-    connecting: Option<Instant>,
+    /// The new connection that a statement needed last, also when it came to nothing.
+    connecting: Option<Connecting>,
     connected_after: Option<Duration>,
     queries: u32,
     active: Option<OwnedRead>,
+    /// Whether somebody waits for that connection, or stopped waiting before it was there.
     acquiring: bool,
     cancellation_confirmed: bool,
     after_stop: AfterStop,
@@ -339,7 +340,7 @@ impl ReadSession {
             statement,
             answered: self.metrics.answered(),
             limit: self.hit_limit.or(timed_out.then_some(self.next_limit)),
-            connecting: self.connected_after.or(self.connecting.map(|began| began.elapsed())),
+            connecting: self.connected_after.or(self.connecting.as_ref().map(Connecting::took)),
             connected: self.connected_after.is_some(),
         }
     }
@@ -519,9 +520,10 @@ impl ReadSession {
 
     fn admit(&mut self) -> ReadResult<Duration> {
         self.pool.ensure_available().map_err(|_| ReadError::Stopped(CollectionStop::CancellationUnconfirmed))?;
-        if self.acquiring {
-            self.cancellation_confirmed = false;
+        if self.acquiring && !self.left_a_statement() {
+            return Err(ReadError::Stopped(CollectionStop::Cancelled));
         }
+        self.cancellation_confirmed &= !self.acquiring;
         if self.active.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
@@ -550,12 +552,13 @@ impl ReadSession {
         Ok(remaining)
     }
     async fn acquire(&mut self, timeout: Duration) -> ReadResult<MsClient> {
-        // A dropped acquire may have reached login/session setup. Without a returned driver there is no
+        // A dropped acquire may have sent the settings of the session. Without a returned driver there is no
         // acknowledgement channel, so close/admission must retain the uncertainty instead of starting replacement work.
         let generation =
             self.connection_generation.checked_add(1).ok_or(ReadError::Stopped(CollectionStop::QueryLimit))?;
         self.acquiring = true;
-        self.connecting = Some(Instant::now());
+        let connecting = self.pool.connecting();
+        self.connecting = Some(connecting.clone());
         self.connected_after = None;
         if self.admission.is_some() && self.session_setup.is_none() {
             self.acquiring = false;
@@ -564,7 +567,7 @@ impl ReadSession {
         let attempt = self.connection_work.as_ref().map(|work| work.begin());
         let phase = attempt.as_ref().map(|attempt| attempt.phase(culprit_protocol::ReadConnectionStage::Acquire, None));
         let before = self.time.remaining();
-        let acquisition = self.pool.get_observed(self.session_setup.as_ref(), attempt.as_ref());
+        let acquisition = self.pool.get_observed(self.session_setup.as_ref(), attempt.as_ref(), &connecting);
         let result = self.time.limit(timeout, acquisition).await;
         self.acquiring = false;
         let result = match result {
@@ -580,16 +583,25 @@ impl ReadSession {
                 Ok(client)
             }
             Some(Err(error)) => Err(ReadError::Source(error)),
-            None => {
+            None if connecting.may_run() => {
                 self.cancellation_confirmed = false;
                 self.pool.mark_uncertain();
                 Err(self.out_of_time())
+            }
+            None => {
+                self.hit_limit = Some(TimeLimit::Capture);
+                Err(ReadError::Source(self.pool.give_up(&connecting, CollectionStop::TimedOut).await))
             }
         };
         if let Some(phase) = phase {
             phase.finish(connection_work::outcome(&result));
         }
         result
+    }
+
+    /// Whether the caller stopped waiting for a new connection after its first statement was sent.
+    fn left_a_statement(&self) -> bool {
+        self.acquiring && self.connecting.as_ref().is_some_and(Connecting::may_run)
     }
 
     /// The whole read has used up its time before the next statement.
@@ -648,9 +660,12 @@ impl ReadSession {
     async fn settle_native(&mut self) {
         // Release both the cancellation sender and any blocked channel delivery before joining the native owner.
         self.streaming.take();
-        if self.acquiring {
+        if self.left_a_statement() {
             self.cancellation_confirmed = false;
+        } else if self.acquiring {
+            self.pool.nothing_sent().await;
         }
+        self.acquiring = false;
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.as_ref().is_some_and(scripted::Session::has_active) {
             let _ = self.finish_scripted_active().await;
@@ -683,7 +698,7 @@ impl Drop for ReadSession {
         if self.script.as_ref().is_some_and(scripted::Session::pending) {
             self.pool.mark_uncertain();
         }
-        if self.acquiring || self.active.is_some() || !self.cancellation_confirmed {
+        if self.left_a_statement() || self.active.is_some() || !self.cancellation_confirmed {
             self.pool.mark_uncertain();
         }
     }

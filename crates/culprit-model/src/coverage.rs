@@ -1910,6 +1910,7 @@ mod tests {
             CollectionStop::ClockMovedBack,
             CollectionStop::DatabaseUnavailable,
             CollectionStop::AdmissionExpired,
+            CollectionStop::NoConnection,
             CollectionStop::RowLimit,
         ] {
             let error = stop.error();

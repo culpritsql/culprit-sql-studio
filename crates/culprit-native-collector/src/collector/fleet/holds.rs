@@ -195,7 +195,7 @@ impl Holds {
                 (None, None) => wall,
             };
             let ends_at = match known {
-                Some(known) if known.sessions.same_statements(&sessions) => known.ends_at,
+                Some(known) if known.sessions == sessions => known.ends_at,
                 known => {
                     // If a question has lost a session of its own, that one gets a whole wait too.
                     let losses = if known.is_none() { self.trials.losses(group) } else { 0 };

@@ -302,8 +302,7 @@ async fn time_ends_only_a_read_whose_record_says_what_the_wait_was_for() {
         assert!(!fixture.workspace.end_lost_read(id, sessions).await);
     }
     assert_eq!(fixture.lost_read().await, id);
-    let and_a_login = RecordedSessions { logins: 1, ..confirmed };
-    assert!(fixture.workspace.end_lost_read(&id, &and_a_login).await, "a login that never ended sent nothing");
+    assert!(fixture.workspace.end_lost_read(&id, &confirmed).await);
     assert!(fixture.workspace.collection_admission_summary().await.unwrap().is_empty());
 }
 

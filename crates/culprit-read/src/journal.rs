@@ -71,13 +71,9 @@ impl SessionJournal for QuestionSessions {
         lock(&self.0).send(session, kind);
         Ok(())
     }
-    /// The next question tries again, and none of them may keep the lost read from ending at its limit.
-    fn login_failed(&self) {
+    async fn nothing_sent(&self) {
         let mut sessions = lock(&self.0);
-        if sessions.opening > 0 {
-            sessions.opening -= 1;
-            sessions.logins += 1;
-        }
+        sessions.opening = sessions.opening.saturating_sub(1);
     }
     fn names(&self, session: &RecordedSession) -> bool {
         lock(&self.0).names(session)
@@ -138,11 +134,9 @@ mod tests {
             None,
             "a statement may run on the connection that is set up"
         );
-        question.login_failed();
-        assert_eq!((question.sessions().opening, question.sessions().logins), (0, 1));
+        question.nothing_sent().await;
+        assert_eq!(question.sessions().opening, 0);
         assert!(question.sessions().longest_statement().is_some());
-        question.login_failed();
-        assert_eq!(question.sessions().logins, 1, "no other connection was opening");
     }
 
     #[test]

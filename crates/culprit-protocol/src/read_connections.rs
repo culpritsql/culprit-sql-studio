@@ -123,12 +123,17 @@ impl ReadConnectionAttempt {
             && self.reader_generation.is_none()
             && self.omitted_phases == 0
             && self.phases.iter().all(|phase| match phase.stage {
-                ReadConnectionStage::Acquire | ReadConnectionStage::HandshakeAndLogin => {
-                    matches!(phase.outcome, ReadConnectionOutcome::Failed { .. })
+                ReadConnectionStage::Acquire => matches!(phase.outcome, ReadConnectionOutcome::Failed { .. }),
+                // The acquisition can run out of time during any of these.
+                ReadConnectionStage::HandshakeAndLogin => {
+                    matches!(phase.outcome, ReadConnectionOutcome::Failed { .. } | ReadConnectionOutcome::Stopped { .. })
                 }
-                ReadConnectionStage::RouteSelection | ReadConnectionStage::Transport => {
-                    matches!(phase.outcome, ReadConnectionOutcome::Completed | ReadConnectionOutcome::Failed { .. })
-                }
+                ReadConnectionStage::RouteSelection | ReadConnectionStage::Transport => matches!(
+                    phase.outcome,
+                    ReadConnectionOutcome::Completed
+                        | ReadConnectionOutcome::Failed { .. }
+                        | ReadConnectionOutcome::Stopped { .. }
+                ),
                 ReadConnectionStage::SessionSetup | ReadConnectionStage::FirstQuery => false,
             })
     }

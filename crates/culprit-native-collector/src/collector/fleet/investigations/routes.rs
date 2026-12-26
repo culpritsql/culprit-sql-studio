@@ -138,7 +138,7 @@ impl RouteBinding {
     pub fn outlasts(&self, poll: &WorkResult) -> bool {
         let CollectionStatus::Incomplete(stopped) = poll.event.status else { return false };
         let failed_by_itself = match stopped {
-            CollectionStop::SourceChanged | CollectionStop::DatabaseUnavailable => false,
+            CollectionStop::SourceChanged | CollectionStop::DatabaseUnavailable | CollectionStop::NoConnection => false,
             CollectionStop::SourceUnavailable => matches!(
                 poll.event.error_code,
                 Some(ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Timeout)
