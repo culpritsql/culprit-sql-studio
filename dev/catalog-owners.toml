@@ -1896,6 +1896,7 @@ keys = [
   "outbox.unsupported_format",
   "outbox.work_failed",
   "outbox.work_given_up",
+  "outbox.work_out_of_time",
 ]
 
 [owners."feature.core"]

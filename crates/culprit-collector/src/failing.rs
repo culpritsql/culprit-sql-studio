@@ -5,7 +5,12 @@
 //! what works on them. Then nothing is given up, and one try now and then shows whether it works again.
 use crate::{delivery::recovery::unreachable, ending::Ending};
 use culprit_evidence::analytical::answer::has_other_columns;
-use culprit_model::{Error, error::FailureClass, error_detail::OutboxProblem, format, t, valid_digest};
+use culprit_model::{
+    Error,
+    error::FailureClass,
+    error_detail::{CollectionStop, OutboxProblem},
+    format, locate_error, t, valid_digest,
+};
 use culprit_protocol::{FailedPiece, FailedStage};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -104,6 +109,14 @@ fn is_ahead(until_ms: i64, now_ms: i64) -> bool {
 pub fn rule_of(error: &Error) -> String {
     let place = error.diagnostic().and_then(|diagnostic| diagnostic.locator());
     place.map_or_else(|| format!("{:?}", error.code), str::to_owned)
+}
+
+/// The place of all work that had no time. The code is right, and so is the piece: this machine is too slow for it now.
+const OUT_OF_TIME: &str = "work.out_of_time";
+
+/// Why a piece rests that didn't end within its limit of time.
+pub fn out_of_time() -> Error {
+    locate_error!(CollectionStop::TimedOut.error(), "work.out_of_time")
 }
 
 /// The last failures of one stage since something went well.
@@ -409,6 +422,9 @@ pub fn stages(lists: &[Failing], now_ms: i64) -> Vec<FailedStage> {
 /// What an operator reads about a stage in which something failed lately.
 pub fn sentence(failed: &FailedStage) -> Option<String> {
     let stage = failed.stage.as_str();
+    if failed.broken.as_deref() == Some(OUT_OF_TIME) {
+        return Some(t!("collector.ready.work_out_of_time", stage = stage));
+    }
     if let Some(rule) = &failed.broken {
         return Some(t!("collector.ready.work_broken", stage = stage, rule = rule.as_str()));
     }
@@ -421,6 +437,18 @@ pub fn sentence(failed: &FailedStage) -> Option<String> {
         piece = piece.as_str(),
         rule = rule.as_str()
     ))
+}
+
+/// What the log says of a piece when it fails for the first time, and when it's given up.
+pub(crate) fn told(stage: Stage, piece: &str, rule: &str, given_up: bool) -> String {
+    let stage = stage.word();
+    if !given_up {
+        return t!("outbox.work_failed", stage = stage, piece = piece, rule = rule);
+    }
+    if rule == OUT_OF_TIME {
+        return t!("outbox.work_out_of_time", stage = stage, piece = piece);
+    }
+    t!("outbox.work_given_up", stage = stage, piece = piece, rule = rule)
 }
 
 /// The list, shared by whoever works on the pieces and whoever reports about them. Its journal saves it.

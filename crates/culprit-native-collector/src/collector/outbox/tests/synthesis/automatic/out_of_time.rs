@@ -105,7 +105,7 @@ async fn after_its_last_try_the_analysis_is_given_up_and_everybody_can_see_which
     let ended = turn(&outbox, &automatic).await;
     let SynthesisTurn::Failed { primary, code, rule } = ended else { panic!("the last try: {ended:?}") };
     assert_eq!((&primary.capture.observation_id, code), (&late, ErrorCode::Timeout));
-    assert_eq!(rule, "synthesis.out_of_time");
+    assert_eq!(rule, "work.out_of_time");
     assert_eq!(told(outbox.records()), [(Stage::Synthesis, late.clone(), true)], "and the end");
     let [stage] = <[_; 1]>::try_from(outbox.status(10, None).await.unwrap().failed_work).unwrap();
     assert_eq!((stage.stage.as_str(), stage.resting, stage.given_up_today), ("synthesis", 0, 1));

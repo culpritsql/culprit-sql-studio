@@ -3408,7 +3408,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `every-read-failing` | 503 | The reads of every database fail, and none has been complete for 15 minutes. |
 | `analysis-silent` | 503 | The analysis worker hasn't reported for 30 seconds. |
 | `analysis-settings` | 503 | The saved analyses belong to other settings, so no analysis runs. |
-| `work-broken` | 503 | Everything in one stage fails at the same place in the code. The text names the stage and the place. Nothing is given up. See [what only fails](#what-ends-the-collector-and-what-only-fails). |
+| `work-broken` | 503 | Everything in one stage fails at the same place in the code. The text names the stage and the place. If the place is `work.out_of_time`, no code is wrong but this machine has no time for that work, and the text says what helps. Nothing is given up. See [what only fails](#what-ends-the-collector-and-what-only-fails). |
 | `group-held` | 200 | An earlier read of this group may still run. The other groups go on, and the hold is likely to end by itself. |
 | `reads-failing` | 200 | The reads of some databases fail. The text says how many and since when. |
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
@@ -3475,7 +3475,7 @@ this in its state directory, so a restart doesn't begin with the piece that fail
 | `search` | the search for questions | never |
 | `upkeep` | what answered questions leave behind, or the end of the incidents of one database that nobody reads any more | never |
 | `schedule` | the choice of the next read | never |
-| `synthesis` | the analysis of one sample that didn't end within 30 seconds, with the place `synthesis.out_of_time` | 6 tries. The sample stays in the archive without an analysis, and a report about that time counts it. |
+| `synthesis` | the analysis of one sample that didn't end within 30 seconds, with the place `work.out_of_time` | 6 tries. The sample stays in the archive without an analysis, and a report about that time counts it. |
 | `health` | the state that `/ready` and `/metrics` show | never |
 
 When three different pieces of a stage fail one after the other at the same place in the code, not the pieces are broken

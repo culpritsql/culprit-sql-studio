@@ -391,6 +391,35 @@ fn a_failure_is_named_by_its_place_in_the_code_or_by_its_kind() {
     assert_eq!(rule_of(&bare), format!("{:?}", bare.code));
 }
 
+/// Nobody can repair a place in the code because a machine is slow, so the operator reads what helps.
+#[test]
+fn work_without_time_asks_for_a_faster_machine_and_never_for_a_report() {
+    let mut failing = Failing::default();
+    for piece in ["a", "b", "c"] {
+        failing.failed(Failed::new(Stage::Synthesis, piece), &out_of_time(), NOW);
+    }
+    let of = |failing: &Failing| {
+        let stages = stages(std::slice::from_ref(failing), NOW);
+        sentence(stages.iter().find(|failed| failed.stage == "synthesis").unwrap()).unwrap()
+    };
+    assert!(failing.broken(Stage::Synthesis, NOW).is_some());
+    let mut said = vec![of(&failing), told(Stage::Synthesis, "a", &rule_of(&out_of_time()), true)];
+    for text in &said {
+        assert!(
+            text.contains("`synthesis`") && text.contains("more CPU") && text.contains("fewer databases"),
+            "{text}"
+        );
+    }
+    let mut broken = Failing::default();
+    for piece in ["a", "b", "c"] {
+        broken.failed(Failed::new(Stage::Synthesis, piece), &damaged(), NOW);
+    }
+    let reports = [of(&broken), told(Stage::Synthesis, "a", &rule_of(&damaged()), true)];
+    assert!(reports.iter().all(|text| text.contains("report this rule") && text.contains("outbox.test.damaged")));
+    said.push(told(Stage::Synthesis, "a", &rule_of(&out_of_time()), false));
+    assert!(said.iter().all(|text| !text.contains("report")), "{said:?}");
+}
+
 #[test]
 fn the_docs_name_each_stage_and_after_how_many_tries_a_piece_is_given_up() {
     let docs = include_str!("../../../../docs/collector.md");

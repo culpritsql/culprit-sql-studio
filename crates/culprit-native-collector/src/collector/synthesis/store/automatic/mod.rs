@@ -11,7 +11,7 @@ use crate::collector::outbox::{
 };
 use crate::collector::synthesis::*;
 use crate::collector::{answers, ledger};
-use culprit_collector::failing::{Failed, Stage, rule_of};
+use culprit_collector::failing::{Failed, Stage, out_of_time, rule_of};
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -90,8 +90,11 @@ impl OutboxDelivery {
             Attempt::OutOfTime(late) => {
                 let sample = &late.job.primary.capture.observation_id;
                 let failed = Failed::new(Stage::Synthesis, sample).of(&late.connection);
-                if records.failed(failed, &late.error).await?.is_given_up() {
-                    return self.files.run(|| move |files| files.give_up(&late.job, &late.error)).await;
+                // The same reason whatever step it was in, so that a machine without time for any analysis can be told from a
+                // sample that takes too long.
+                let error = out_of_time();
+                if records.failed(failed, &error).await?.is_given_up() {
+                    return self.files.run(|| move |files| files.give_up(&late.job, &error)).await;
                 }
                 Ok(SynthesisTurn::Deferred { reason: SynthesisDeferral::LocalBudget })
             }
@@ -203,11 +206,8 @@ impl OutboxDelivery {
                     let error = stopped.unwrap_or(error);
                     // What is known about this try must survive the end of its time.
                     if CollectionStop::from_error(&error) == CollectionStop::TimedOut {
-                        // The same name in each step, so that a machine without time for any analysis can be told from
-                        // a sample that takes too long.
-                        let error = locate_error!(CollectionStop::TimedOut.error(), "synthesis.out_of_time");
                         let connection = files.journal.capture(&job.primary.capture.observation_id)?.connection;
-                        return Ok(CaptureWork::Committed(Attempt::OutOfTime(Late { job, connection, error })));
+                        return Ok(CaptureWork::Committed(Attempt::OutOfTime(Late { job, connection })));
                     }
                     Ok(CaptureWork::Committed(Attempt::Ended(files.give_up(&job, &error)?)))
                 }
@@ -228,7 +228,6 @@ enum Attempt {
 struct Late {
     job: journal::Job<ContextPlan>,
     connection: String,
-    error: culprit_model::Error,
 }
 
 fn deferred(reason: SynthesisDeferral) -> CaptureWork<Attempt> {

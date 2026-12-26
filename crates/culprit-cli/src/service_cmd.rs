@@ -561,12 +561,7 @@ impl ServiceReporter for Reporter<'_> {
                 "kind":"work-failed","stage":stage,"piece":piece,"connection":connection,"rule":rule,"given_up":given_up
             }));
         }
-        let (stage, piece, rule) = (stage.word(), piece.as_str(), rule.as_str());
-        self.out.warning(&if *given_up {
-            culprit_model::t!("outbox.work_given_up", stage = stage, piece = piece, rule = rule)
-        } else {
-            culprit_model::t!("outbox.work_failed", stage = stage, piece = piece, rule = rule)
-        });
+        self.out.warning(&work.sentence());
         Ok(())
     }
     fn capture_quarantined(&self, observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> Result<()> {

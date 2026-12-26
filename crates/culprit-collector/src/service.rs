@@ -2,7 +2,7 @@
 use crate::{
     delivery::{journal::DeliveryJournal, recovery::EvidenceProblem, worker::DeliveryWorker},
     ending::Ended,
-    failing::{Failed, Fate, Stage, rule_of},
+    failing::{Failed, Fate, Stage, rule_of, told},
 };
 use culprit_model::{CaptureIdentity, DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
 use culprit_model::{format, t};
@@ -58,6 +58,10 @@ impl FailedWork {
             rule: rule_of(error),
             given_up: fate.is_given_up(),
         }
+    }
+
+    pub fn sentence(&self) -> String {
+        told(self.stage, &self.piece, &self.rule, self.given_up)
     }
 }
 
