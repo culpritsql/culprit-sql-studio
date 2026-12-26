@@ -1,6 +1,6 @@
 //! Bind the original SQL Server cache reader to its portable selection and host records.
 use super::*;
-use culprit_core::facts::mssql::cache_dataset;
+use crate::captures::cache_dataset;
 use culprit_mssql::{
     plan_cache::reads::capture::retained_definitions::bounded_budget, sql_parameter::SqlParameter as Parameter,
 };

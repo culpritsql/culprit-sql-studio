@@ -97,7 +97,7 @@ async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
         super::super::recipes::declarations().into_iter().find(|recipe| recipe.id == "mssql.task-space").unwrap();
     run_task_space_cost_matrix(TaskSpaceReceipts {
         recipe: serde_json::json!(recipe),
-        snapshot: |snapshot| serde_json::json!(culprit_core::facts::mssql::bind_task_space_snapshot(snapshot)),
+        snapshot: |snapshot| serde_json::json!(crate::captures::bind_task_space_snapshot(snapshot)),
     })
     .await;
 }

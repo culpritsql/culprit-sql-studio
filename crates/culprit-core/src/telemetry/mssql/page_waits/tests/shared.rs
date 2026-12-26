@@ -1,10 +1,7 @@
-use super::{PageWaitObservation, SOURCE, fixtures, observation, snapshot};
-use crate::{
-    facts::mssql::bind_page_wait,
-    telemetry::{
-        CollectionDescription, ExportedRecord, NativeDataset, SnapshotDataset, SourceObservation,
-        StateSnapshotDescription, TelemetryRecord,
-    },
+use super::{PageWaitObservation, SOURCE, bind_point, fixtures, observation, snapshot};
+use crate::telemetry::{
+    CollectionDescription, ExportedRecord, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::request_work::page_waits::{
@@ -15,11 +12,11 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition};
 
 fn shared_observation() -> PageWaitObservation {
-    bind_page_wait(fixtures::shared_observation())
+    fixtures::shared_observation().map_request(bind_point)
 }
 
 fn primary_file_observation(kind: PageWaitTargetKind) -> PageWaitObservation {
-    bind_page_wait(fixtures::primary_file_observation(kind))
+    fixtures::primary_file_observation(kind).map_request(bind_point)
 }
 
 fn source(row: &PageWaitObservation) -> CollectionDescription {

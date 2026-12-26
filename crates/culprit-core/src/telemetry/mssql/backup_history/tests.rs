@@ -2,79 +2,20 @@ use super::{CollectionDescription, Result, backup_history_context};
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
-use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::backup_history::MssqlBackupHistoryObservation;
 use culprit_mssql::backup_history::backup_history_roster_is_unique;
 use culprit_mssql::backup_history::{MAX_ROWS as MAX_MSSQL_BACKUP_HISTORY_ROWS, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE};
+use culprit_mssql::test_support::backup_history::{DATABASE, point};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::backup::{
-    MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns,
-    MssqlBackupRecord, MssqlBackupSoftware, MssqlBackupType, MssqlMsdbBackup,
+    MssqlAzureSqlBackup, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
-const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
-pub(crate) fn point() -> MssqlBackupHistoryObservation {
-    let native = NativeIdentity::new("5")
-        .qualified("kind", "sql-server-local-database-recovery-epoch")
-        .qualified("database_created_without_offset", "2019-01-01T00:00:00.0000000")
-        .qualified("database_file_guid", "native-file")
-        .qualified("database_guid", DATABASE)
-        .qualified("recovery_fork_guid", "native-fork")
-        .qualified("instance_epoch", "native-process");
-    let mut context = crate::telemetry::native_read_context::tests::read_context();
-    let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { unreachable!() };
-    *epoch = Some(digest(&serde_json::to_vec(&native).unwrap()));
-    MssqlBackupHistoryObservation {
-        scope: MssqlBackupHistoryScope {
-            profile: MssqlBackupHistoryProfile::SqlServerMsdb,
-            database_id: 5,
-            native_database: native,
-            hyperscale: None,
-        },
-        context,
-        observed_at: "2020-01-01T12:00:00.5000000Z".into(),
-        position: 1,
-        record: MssqlBackupRecord::Msdb(Box::new(MssqlMsdbBackup {
-            backup_set_id: 1,
-            backup_set_uuid: "20000000-0000-0000-0000-000000000002".into(),
-            database_guid: DATABASE.into(),
-            database_name: "owned-db".into(),
-            family_guid: None,
-            first_recovery_fork_guid: None,
-            last_recovery_fork_guid: None,
-            started_without_offset: Some("2019-12-31T21:00:00.1230000".into()),
-            finished_without_offset: None,
-            time_zone_quarter_hours: Some(127),
-            backup_type: Some(MssqlBackupType::Log),
-            size_bytes: Some("18446744073709551616".into()),
-            compressed_size_bytes: None,
-            initiator_user_name: Some("historical-login".into()),
-            server_name: None,
-            machine_name: None,
-            software: MssqlBackupSoftware { vendor_id: None, major: None, minor: None, build: None },
-            lsns: MssqlBackupLsns {
-                first: Some("9999999999999999999999999".into()),
-                last: None,
-                checkpoint: None,
-                database_backup: None,
-                differential_base: None,
-                fork_point: None,
-            },
-            flags: MssqlBackupFlags {
-                copy_only: None,
-                snapshot: None,
-                checksums: None,
-                damaged: None,
-                begins_log_chain: None,
-                incomplete_metadata: None,
-            },
-        })),
-    }
-}
-pub(crate) fn source(point: &MssqlBackupHistoryObservation) -> CollectionDescription {
+
+fn source(point: &MssqlBackupHistoryObservation) -> CollectionDescription {
     CollectionDescription {
         target: point.context.target.clone(),
         partition: point.context.partition.clone(),
@@ -126,35 +67,6 @@ fn native_decimal_lsn_timezone_unknown_and_offset_free_clocks_round_trip_exactly
     assert_eq!(record.time_zone_quarter_hours, Some(127));
     assert_eq!(record.finished_without_offset, None);
 }
-#[test]
-fn the_live_backup_binding_and_replay_require_the_same_original_row_membership() {
-    use crate::facts::mssql::bind_backup_history;
-    use culprit_mssql::backup_history::BackupHistoryFrame;
-
-    let point = point();
-    let frame = || BackupHistoryFrame {
-        context: point.context.clone(),
-        scope: point.scope.clone(),
-        coverage: StateSourceCoverage::observed(MSSQL_BACKUP_HISTORY_SOURCE.into(), 1, false),
-        records: vec![point.clone()],
-    };
-    let bound = bind_backup_history(frame()).unwrap();
-    assert_eq!(bound.description, source(&point));
-    assert_eq!(bound.records, vec![row(point.clone())]);
-
-    let mut missing = frame();
-    missing.records.clear();
-    assert!(bind_backup_history(missing).is_err());
-    let mut relabelled = frame();
-    relabelled.coverage.source = crate::source_id::SESSIONS.into();
-    assert!(bind_backup_history(relabelled).is_err());
-
-    let mut changed_role = frame();
-    changed_role.records[0].context.database_writable = Some(!point.context.database_writable.unwrap());
-    assert!(exported(&source(&point), changed_role.records[0].clone()).is_err());
-    assert!(bind_backup_history(changed_role).is_err());
-}
-
 #[test]
 fn raw_history_rows_require_exact_original_source_database_role_member_and_native_window() {
     let original = point();

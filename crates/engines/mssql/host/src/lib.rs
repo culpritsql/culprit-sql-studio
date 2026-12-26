@@ -9,6 +9,7 @@ mod assertions;
 #[path = "../../../../../tests/support/capture_fixtures/baseline_profile.rs"]
 mod baseline_profile;
 mod builtin_safety;
+mod captures;
 mod declared;
 #[cfg(test)]
 mod history_after_a_restart;
@@ -77,7 +78,7 @@ pub fn declaration() -> ProviderDeclaration {
             open: |spec, owner, request| {
                 MssqlBinding(MssqlProvider::new_in(spec, owner, None)?).qualification_source(request)
             },
-            assess: culprit_core::facts::mssql::assess_recipe_qualification,
+            assess: crate::captures::assess_recipe_qualification,
         }),
     }
 }
@@ -111,11 +112,7 @@ fn activity_approval(
     admission
         .map(|admission| {
             let guard = admission.open_guard(request)?;
-            culprit_core::facts::mssql::activity_read_approval(
-                guard,
-                admission.builtin_policy(),
-                builtin_safety::verify,
-            )
+            crate::captures::activity_read_approval(guard, admission.builtin_policy(), builtin_safety::verify)
         })
         .transpose()
 }
@@ -192,7 +189,7 @@ impl ProviderReads for MssqlBinding {
         self.0.period_stats(baseline, recent, population).await
     }
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<QueryProgress> {
-        self.0.query_progress(session, with_plan).await.and_then(culprit_core::facts::mssql::bind_progress)
+        self.0.query_progress(session, with_plan).await.and_then(crate::captures::bind_progress)
     }
     async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
         self.0.stored_plan(query_id, plan_id).await?.map(bind_plan).transpose()
@@ -219,11 +216,11 @@ impl Provider for MssqlBinding {
         self.0.interrupt_session(target, action).await
     }
     async fn live(&self) -> Result<LiveState> {
-        self.0.live().await.and_then(culprit_core::facts::mssql::bind_live)
+        self.0.live().await.and_then(crate::captures::bind_live)
     }
     async fn live_with_database(&self) -> Result<(LiveState, Option<DatabaseIdentity>)> {
         let (live, database) = self.0.live_with_database().await?;
-        Ok((culprit_core::facts::mssql::bind_live(live)?, database))
+        Ok((crate::captures::bind_live(live)?, database))
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.run(sql, limit).await
@@ -262,7 +259,7 @@ impl TelemetryProvider for MssqlBinding {
         request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         let resource = self.0.discover_resource(request.kind, &request.budget).await?;
-        culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
+        crate::captures::bind_resource_discovery(request, resource, recipes::collections_for)
     }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         match input {

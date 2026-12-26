@@ -5,8 +5,9 @@ use culprit_mssql::resources::session_read::{MssqlSessionReadInterval, NativeRea
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
+use crate::captures::LogicalBinding;
 use crate::outbox_capture;
-use culprit_core::{RecipeQualificationAssessment, facts::mssql::LogicalBinding, telemetry::*};
+use culprit_core::{RecipeQualificationAssessment, telemetry::*};
 use culprit_mssql_provider::{
     LogicalRead,
     native_test_support::{CompilationCostFixture, compilation_cost_fixture},
@@ -66,7 +67,7 @@ async fn measurement_capture_uses_nine_original_queries_and_real_same_reader_cou
     assert_eq!(interval.initial.cpu_ms, Some(culprit_model::Counter::new(10)));
     assert_eq!(interval.latest.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(17)));
     let RecipeQualificationAssessment::Refuse(gaps) =
-        culprit_core::facts::mssql::assess_recipe_qualification(&manifest, source).unwrap()
+        crate::captures::assess_recipe_qualification(&manifest, source).unwrap()
     else {
         panic!()
     };
@@ -98,7 +99,7 @@ fn native_interval(manifest: &mut CollectionManifest) -> &mut MssqlSessionReadIn
 
 fn qualification_gaps(manifest: &CollectionManifest, source: &CollectionDescription) -> Vec<RecipeQualificationGap> {
     let RecipeQualificationAssessment::Refuse(gaps) =
-        culprit_core::facts::mssql::assess_recipe_qualification(manifest, source).unwrap()
+        crate::captures::assess_recipe_qualification(manifest, source).unwrap()
     else {
         panic!("a complete numerical window cannot supply missing grant or cancellation evidence")
     };
@@ -237,7 +238,7 @@ async fn optional_self_counters_never_break_source_data_or_mint_native_measureme
     assert_eq!(work.issue, Some(NativeReadWorkIssue::MissingSession));
     assert!(work.interval.is_none());
     let RecipeQualificationAssessment::Refuse(gaps) =
-        culprit_core::facts::mssql::assess_recipe_qualification(&manifest, source).unwrap()
+        crate::captures::assess_recipe_qualification(&manifest, source).unwrap()
     else {
         panic!()
     };

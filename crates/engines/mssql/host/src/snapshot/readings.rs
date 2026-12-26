@@ -1,13 +1,11 @@
 //! Attach the families of a finished SQL Server scan to its snapshot, always in the same order.
+use crate::captures::{
+    bind_agent_inventory, bind_cleanup_horizon, bind_compilation_point, bind_compiler_gateway, bind_page_wait_snapshot,
+    bind_persistent_versions, bind_resource_measurement, bind_task_space_snapshot,
+};
 use culprit_core::{
     IndexNative, Observation, ObservationBody, ResourceSample, SnapshotNative, TableNative,
-    facts::{
-        MssqlFact,
-        mssql::{
-            bind_agent_inventory, bind_cleanup_horizon, bind_compilation_point, bind_compiler_gateway,
-            bind_page_wait_snapshot, bind_persistent_versions, bind_resource_measurement, bind_task_space_snapshot,
-        },
-    },
+    facts::MssqlFact,
     source_id,
     telemetry::{CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot},
 };

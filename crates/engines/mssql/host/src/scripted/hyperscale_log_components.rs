@@ -6,7 +6,8 @@ use culprit_model::Counter;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
-use culprit_core::{facts::mssql::LogicalBinding, telemetry::BuiltinCaptureFiles};
+use crate::captures::LogicalBinding;
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
 };

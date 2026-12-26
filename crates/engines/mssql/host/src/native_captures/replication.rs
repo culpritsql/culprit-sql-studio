@@ -32,7 +32,7 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
     }
 
     fn bind_frame(&self, frame: ReplicationFrame) -> Result<Self::Bound> {
-        culprit_core::facts::mssql::bind_replication_frame(frame)
+        crate::captures::bind_replication_frame(frame)
     }
 
     fn receipt_fields(&self, bound: &Self::Bound) -> (Value, Value, usize) {

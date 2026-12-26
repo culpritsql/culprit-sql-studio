@@ -1,5 +1,4 @@
-use super::{fixtures, snapshot};
-use crate::facts::mssql::bind_page_wait;
+use super::{bind_point, fixtures, snapshot};
 use culprit_model::Counter;
 use culprit_mssql::{
     catalog::index_operations::MssqlIndexCounter,
@@ -11,7 +10,7 @@ fn a_shared_point_keeps_its_catalog_names_with_and_without_a_target() {
     let roster = culprit_portable_roster::builtin_roster();
     for linked in [true, false] {
         let mut original = super::demo_snapshot();
-        let mut row = bind_page_wait(fixtures::with_index_operations());
+        let mut row = fixtures::with_index_operations().map_request(bind_point);
         if !linked {
             row.target = None;
             row.resolution = PageWaitResolution::ChangedMetadata;

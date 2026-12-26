@@ -1,6 +1,6 @@
 //! Open the native request that answers a declared recipe. The ordinary, built-in and baseline routes all come here.
 use super::{MssqlBinding, activity_approval, recipes};
-use culprit_core::facts::mssql::{
+use crate::captures::{
     CacheBinding, CaptureBinding, DeadlockHistoryBinding, LogicalBinding, QueryStoreHistoryBinding,
     ResourceHistoryBinding, deadlock_record_size, prepare_catalog_capture, prepare_managed_instance_capture,
 };

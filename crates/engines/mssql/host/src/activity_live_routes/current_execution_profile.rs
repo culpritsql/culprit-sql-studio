@@ -1053,7 +1053,7 @@ async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_nati
 #[tokio::test]
 async fn profile_disagrees_with_a_different_execution_role_or_native_epoch_before_opening_a_reader() {
     let selected = execution_profile_request(true, 0).await;
-    <NativeExecutionFocus as culprit_core::facts::mssql::CaptureBinding>::prepare(&selected).unwrap();
+    <NativeExecutionFocus as crate::captures::CaptureBinding>::prepare(&selected).unwrap();
     for change_role in [true, false] {
         let mut request = selected.clone();
         let CollectionSelection::SourceRead { execution, .. } = &mut request.selection else { panic!() };

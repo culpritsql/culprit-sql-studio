@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
 use super::*;
-use culprit_core::facts::mssql::{LogicalBinding, bind_activity_point};
+use crate::captures::{LogicalBinding, bind_activity_point};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest,
     time::SourceContinuity,

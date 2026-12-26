@@ -152,7 +152,12 @@ fn topology_report(rows: &[crate::Observation]) -> culprit_model::Result<()> {
 
 fn topology_rows() -> Vec<crate::Observation> {
     let topology = culprit_mssql::resources::processor::Topology::new(8, 4, 2, Some(original().1)).unwrap();
-    let rows = crate::facts::mssql::bind_processor_topology(&topology).unwrap();
+    let sample = |key, body| crate::Observation::sample(crate::source_id::PROCESSOR_TOPOLOGY, key, body);
+    let gauges = topology.gauges().into_iter();
+    let gauges = gauges.map(|gauge| sample(gauge.key.clone(), crate::ObservationBody::CounterSample(gauge)));
+    let cpu = topology.cpu_counters().unwrap().clone();
+    let cpu = sample(cpu.key().unwrap(), crate::ObservationBody::CounterSet(Box::new(cpu)));
+    let rows: Vec<_> = gauges.chain([cpu]).collect();
     topology_report(&rows).unwrap();
     rows
 }

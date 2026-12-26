@@ -6,84 +6,13 @@ use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot
 
 use culprit_model::{ActivityKey, identity::NativeIdentity};
 
-mod logical_capture;
-pub(super) mod sharing;
-pub use logical_capture::LogicalBinding;
-mod backup_history;
-pub use backup_history::bind_backup_history;
-mod blocking;
-pub use blocking::blocking_lookup;
-mod cleanup_capture;
-pub use cleanup_capture::{bind_cleanup_horizon, bind_cleanup_row, bind_persistent_versions, bind_version_store};
-mod agent_capture;
-pub use agent_capture::bind_agent_inventory;
-mod page_capture;
-pub use page_capture::{bind_page_wait, bind_page_wait_snapshot};
-mod task_capture;
-pub use task_capture::bind_task_space_snapshot;
-mod capture_binding;
-pub use capture_binding::CaptureBinding;
-mod compiler_capture;
-pub use compiler_capture::bind_compiler_gateway;
-mod current_work_capture;
-mod execution_capture;
-mod recovery_capture;
-pub use current_work_capture::bind_current_work;
-mod grant_capture;
-pub use grant_capture::bind_execution_grant;
-mod query_store_history;
-mod query_store_source;
+mod investigations;
 #[cfg(test)]
 mod reader_work;
-mod worker_capture;
-pub use query_store_source::QueryStoreHistoryBinding;
-const STATE_RECORD_ENVELOPE_BYTES: usize = culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES;
-mod counter_capture;
-mod operational_capture;
-mod processor_capture;
-mod resource_observations;
-pub use resource_observations::{bind_file_io, bind_operational_batch, bind_processor_topology, bind_queue};
-mod local_point;
-mod missing_index_capture;
-mod pool_settings_capture;
-mod qualification;
-mod settings_capture;
-pub use qualification::assess_recipe_qualification;
-mod query_plan_capture;
-mod query_store_definitions;
-mod tuning_capture;
-pub use tuning_capture::bind_tuning_row;
-mod cache_capture;
-mod cache_entry_capture;
-mod columnstore_capture;
-mod full_text_capture;
-mod selected_snapshot;
-mod table_memory_capture;
-pub use cache_capture::{CacheBinding, bind_cache_summary, cache_dataset};
-mod catalog_capture;
-pub use catalog_capture::{CatalogBinding, catalog_dataset, prepare_catalog_capture};
-mod census;
-mod investigations;
-pub use census::{activity_read_approval, bind_census};
-mod live;
-pub use live::bind_live;
 mod replication;
+pub(super) mod sharing;
 pub use investigations::{PageWaitTargetCapture, focused_request_memory};
-mod retained_history_source;
-pub use retained_history_source::{DeadlockHistoryBinding, ResourceHistoryBinding, deadlock_record_size};
-mod change_capture;
-mod replication_capture;
-pub use replication_capture::bind_replication_frame;
-mod extended_events_capture;
-pub use extended_events_capture::bind_extended_events;
-mod managed_instance_capture;
-pub use managed_instance_capture::prepare_managed_instance_capture;
-mod resource_history;
-pub use resource_history::{
-    bind_resource_discovery, bind_resource_header, bind_resource_measurement, bind_resource_sample,
-};
 mod snapshot;
-mod storage;
 mod telemetry;
 pub use snapshot::{
     FULL_TEXT_POPULATIONS, INDEX_CONFIGURATIONS, INDEXED_VIEW_ORIGINALS, NUMA_NODES, PROCESS_CPU_ORIGINALS,
@@ -265,44 +194,6 @@ impl From<MssqlExtendedEventsSnapshot> for EngineFact {
     fn from(snapshot: MssqlExtendedEventsSnapshot) -> Self {
         MssqlFact::ExtendedEvents(Box::new(snapshot)).into()
     }
-}
-
-/// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.
-pub fn bind_progress(
-    read: culprit_mssql::request_work::progress::MssqlProgress,
-) -> culprit_model::error::Result<crate::QueryProgress> {
-    read.into_query_progress(bind_plan)
-}
-
-pub fn bind_query_compilation(
-    point: culprit_mssql::query_store::compilation::MssqlQueryCompilation,
-) -> culprit_model::error::Result<crate::Observation> {
-    Ok(bind_compilation_point(culprit_mssql::query_store::compilation::capture::CompilationPoint::new(point)?))
-}
-
-pub fn bind_compilation_point(
-    point: culprit_mssql::query_store::compilation::capture::CompilationPoint,
-) -> crate::Observation {
-    let (key, point) = point.into_parts();
-    crate::Observation::engine_sample(
-        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
-        key,
-        MssqlFact::MssqlQueryCompilation(Box::new(point)).into(),
-    )
-}
-
-pub fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -> ActivityObservation {
-    point.map_native(
-        |context| context.map(|context| Box::new(context.map_native(SessionNativeContext::Mssql))),
-        |lock| match lock {
-            culprit_mssql::activity::locks::MssqlActivityLock::BlockingSession(point) => {
-                crate::blocking::NativeLockEvidence::MssqlBlockingSession(point)
-            }
-            culprit_mssql::activity::locks::MssqlActivityLock::Object(point) => {
-                crate::blocking::NativeLockEvidence::MssqlObject(point)
-            }
-        },
-    )
 }
 
 impl From<crate::telemetry::MssqlReadableSecondaryRecoveryPoint> for EngineFact {

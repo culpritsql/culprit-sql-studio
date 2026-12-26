@@ -1,7 +1,7 @@
 //! Readable-secondary recovery source tests through the installed `MssqlBinding`.
 
 use super::super::super::MssqlBinding;
-use culprit_core::facts::mssql::CaptureBinding;
+use crate::captures::CaptureBinding;
 use culprit_core::{
     ObservationBody,
     facts::{EngineFact, MssqlFact},

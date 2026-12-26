@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::facts::mssql::CaptureBinding;
+use crate::captures::CaptureBinding;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::Counter;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};

@@ -206,14 +206,14 @@ pub(in crate::telemetry) async fn security_predicates(read: &CaptureRead) -> Vec
 
 [[step]]
 name = "binding"
-file = "crates/culprit-core/src/facts/mssql/security_predicate_capture.rs"
+file = "crates/engines/mssql/host/src/captures/security_predicate.rs"
 new = "binding.rs"
 
 [[step]]
 name = "binding-module"
-file = "crates/culprit-core/src/facts/mssql.rs"
-after = "mod selected_snapshot;"
-insert = "mod security_predicate_capture;"
+file = "crates/engines/mssql/host/src/captures.rs"
+after = "mod retained_history_source;"
+insert = "mod security_predicate;"
 
 [[step]]
 name = "workspace-arm"

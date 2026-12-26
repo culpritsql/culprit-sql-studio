@@ -2,15 +2,13 @@
 //! of Query Store ranks them, and the test ranks them again from the workload itself.
 mod server;
 
+use crate::captures::QueryStoreHistoryBinding;
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_admission::SourceGate;
-use culprit_core::{
-    facts::mssql::QueryStoreHistoryBinding,
-    telemetry::{
-        BuiltinCaptureFiles, CollectionManifest, CollectionRequest, CollectionSelection, ExportedRecord,
-        FleetInventory, FleetSchedule, ScheduledCollection, TelemetryRecord, TelemetrySource,
-    },
+use culprit_core::telemetry::{
+    BuiltinCaptureFiles, CollectionManifest, CollectionRequest, CollectionSelection, ExportedRecord, FleetInventory,
+    FleetSchedule, ScheduledCollection, TelemetryRecord, TelemetrySource,
 };
 use culprit_model::{
     DatabaseIdentity, Result, TelemetryInterval,

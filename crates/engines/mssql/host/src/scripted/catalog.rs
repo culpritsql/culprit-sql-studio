@@ -4,11 +4,9 @@ use culprit_model::Counter;
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
 
 use super::*;
+use crate::captures::{CatalogBinding, catalog_dataset, prepare_catalog_capture};
 use capture_budgets::catalog as bounded_budget;
-use culprit_core::{
-    facts::mssql::{CatalogBinding, catalog_dataset, prepare_catalog_capture},
-    telemetry::BuiltinCaptureFiles,
-};
+use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_model::{
     CaptureIdentity,
     catalog::CatalogExpression,

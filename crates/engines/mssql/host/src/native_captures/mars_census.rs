@@ -34,7 +34,7 @@ impl CensusArchive for WorkspaceArchive {
     type Original = Captured;
 
     fn validate_frame(frame: &ActivityFrame<MssqlActivityPoint>) -> Result<()> {
-        culprit_core::facts::mssql::bind_census(ActivityFrame {
+        crate::captures::bind_census(ActivityFrame {
             context: frame.context.clone(),
             snapshot: frame.snapshot.clone(),
             rows: frame.rows.clone(),
