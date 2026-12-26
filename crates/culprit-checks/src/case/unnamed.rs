@@ -4,12 +4,15 @@ use super::{
     Case, DerivedActor, DerivedParticipant, DerivedWaitEdge,
     merge::{absorb, agree},
 };
-use culprit_model::{Result, UtcInstant, derived_diagnosis::DerivedUnseen};
+use culprit_model::{
+    Result, UtcInstant,
+    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
+};
 use culprit_protocol::{
     ActivityWaitOwner, TransactionWaitOwner,
-    derived_diagnosis::participants::{DerivedWaitBlocker, DerivedWhen},
+    derived_diagnosis::participants::{DerivedParticipants, DerivedWaitBlocker, DerivedWhen},
 };
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeSet};
 
 impl Case {
     /// If the same wait still went on when another reading looked, both saw the same transaction, and it is listed once.
@@ -80,6 +83,27 @@ impl Case {
         others.retain(|entry| !has_a_name || !is_unnamed(entry));
         others.truncate(if has_a_name { usize::MAX } else { 1 });
         others.into_iter().map(|entry| entry.id().to_owned()).collect()
+    }
+}
+
+/// Whoever reads of two transactions looks for two. A server that doesn't say since when somebody waits can't tell whether a
+/// look without a name saw the one that another look named. Then each of these can be it.
+pub(super) fn can_be_unnamed(case: &DerivedParticipants) -> Vec<&str> {
+    let Some(unnamed) = case.entries.iter().find(|entry| is_unnamed(entry)) else { return Vec::new() };
+    let behind = |entry: &DerivedParticipant| {
+        let edges = case.edges.iter().filter(|edge| edge.blocker_id() == Some(entry.id()));
+        edges.map(|edge| (edge.waiter.as_str(), edge.observed_at.as_str())).collect::<BTreeSet<_>>()
+    };
+    let without_a_name = behind(unnamed);
+    let named = case.entries.iter().filter(|entry| is_prepared(entry) && !is_unnamed(entry));
+    // Where one look names both in front of the same request, they are two.
+    named.filter(|entry| !without_a_name.is_subset(&behind(entry))).map(name).collect()
+}
+
+fn name(entry: &DerivedParticipant) -> &str {
+    match &entry.unseen {
+        Some(DerivedUnseen::Prepared(PreparedTransaction::Named { name, .. })) => name,
+        _ => entry.id(),
     }
 }
 

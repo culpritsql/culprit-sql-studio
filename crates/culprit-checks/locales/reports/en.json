@@ -532,6 +532,7 @@
   "view.case.who.shared": "Session {id}, seen on the whole server and not only in this database",
   "view.case.who.stopped_statement": "The history of this statement says that these runs didn't finish. It doesn't say who or what stopped them.",
   "view.case.who.storage": "The server measures how slowly its storage answers. Whether the statements ask for too much or the storage gives too little isn't confirmed.",
+  "view.case.who.unnamed_can_be": "{n, plural, one {One look only showed that a prepared transaction had the lock, and not which one. It can be the same one as {who}.} other {One look only showed that a prepared transaction had the lock, and not which one. It can be one of these: {who}.}}",
   "view.case.who.unnamed_prepared": "A prepared transaction had the lock. Which one it was isn't known.",
   "view.case.who.workers": "No reading shows who had the workers while others waited for one.",
   "view.case.without.because.contradicts": "What was saved contradicts itself or belongs to something else.",

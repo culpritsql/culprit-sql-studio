@@ -107,6 +107,39 @@ fn several_that_have_the_lock_together_are_all_named_and_one_that_nobody_can_nam
     assert_eq!(looks, [("0", 1), ("xid 1943", 2)], "the later look tells the two apart");
 }
 
+/// PostgreSQL 13 doesn't say since when somebody waits for a lock. Nobody should look for two culprits because of that.
+#[test]
+fn an_answer_that_lists_a_transaction_with_and_without_a_name_says_that_they_can_be_the_same() {
+    let reasons = |judged: &JudgedCase| {
+        let reasons = judged.verdict.confidence.reasons.iter().map(ToString::to_string);
+        reasons.filter(|reason| reason.contains("only showed that a prepared transaction")).collect::<Vec<_>>()
+    };
+    let unnamed: &[(&str, PreparedTransaction)] = &[("0", PreparedTransaction::NotTold)];
+    let undated = |at, owners| {
+        let mut read = look(at, &[("75", 1_000, owners)]);
+        read.edges.iter_mut().for_each(|edge| edge.elapsed_ms = None);
+        read
+    };
+    let poll = undated(FIRST, unnamed);
+    let two: [(&str, PreparedTransaction); 2] = [("xid 1943", named()), ("xid 1950", PreparedTransaction::Ended)];
+    let first = "One look only showed that a prepared transaction had the lock, and not which one. ";
+    for (owners, end) in [
+        (&two[..1], "It can be the same one as 'order-7'."),
+        (&two[..], "It can be one of these: 'order-7' and xid 1950."),
+    ] {
+        let judged = both(&poll, &undated(LATER, owners));
+        assert_eq!(judged.verdict.status, Status::ActorOnly);
+        assert_eq!(heads(&judged).len(), owners.len() + 1);
+        assert_eq!(reasons(&judged), [format!("{first}{end}")]);
+    }
+    assert!(reasons(&both(&poll, &undated(LATER, unnamed))).is_empty(), "nobody has a name");
+    let known = look(LATER, &[("75", 100_000, &two[..1])]);
+    let poll = look(FIRST, &[("75", 40_000, unnamed)]);
+    assert!(reasons(&both(&poll, &known)).is_empty(), "it is known to be the same one");
+    let apart = [("0", PreparedTransaction::OneOfSeveral), ("xid 1943", named())];
+    assert!(reasons(&both(&poll, &look(LATER, &[("75", 100_000, &apart)]))).is_empty(), "one look lists both");
+}
+
 /// Two sessions can wait for two different ones.
 #[test]
 fn only_the_waits_that_a_later_look_explains_get_a_name() {

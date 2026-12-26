@@ -1,8 +1,13 @@
 //! What a reader sees of a case first: who is responsible, how sure that is, and how much it cost. None of it depends on
 //! a hypothesis.
 use super::{
-    Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, end_counts::held_together, looks::waiters,
-    still_waiting::StillWaiting, unnamed::is_unnamed, words,
+    Case, DerivedParticipant, DerivedWhen, Role, Status,
+    attribution::End,
+    end_counts::held_together,
+    looks::waiters,
+    still_waiting::StillWaiting,
+    unnamed::{can_be_unnamed, is_unnamed},
+    words,
 };
 use culprit_check_kit::{severity_score, share_score};
 use culprit_model::{
@@ -104,6 +109,11 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
         (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
         _ => vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))],
     };
+    let same = can_be_unnamed(&case.participants);
+    if !same.is_empty() {
+        let who = first_of(same.iter().map(|name| Message::from(*name)).collect(), same.len());
+        reasons.push(message!("view.case.who.unnamed_can_be", n = same.len(), who = who));
+    }
     reasons.extend(case.participants.small_holders.as_ref().map(words::small_holders));
     for End { entry, when, known, .. } in &ends {
         for reason in case.edges_to(entry, when).filter_map(|edge| words::concluded(edge.basis, words::who(entry))) {
