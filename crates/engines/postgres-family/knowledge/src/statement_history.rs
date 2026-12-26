@@ -2,8 +2,8 @@
 //!
 //! Each of its rows has its own clock, a few microseconds after the one before. But the server hands out the first one only
 //! after it has read all of them.
-use crate::statement_selection::{OTHER_WORK, Work};
-use culprit_check_kit::statement_changes::{self, CountedStatements, ListLimits};
+use crate::statement_selection::Work;
+use culprit_check_kit::statement_changes::{self, CountedStatements, ListLimits, OTHER_WORK};
 use culprit_model::{NativeQueryIdentity, Result, runtime_measurement::StatementCounter};
 use culprit_protocol::CollectionStop;
 use std::time::Duration;

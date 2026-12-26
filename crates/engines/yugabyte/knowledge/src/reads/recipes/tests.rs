@@ -4,10 +4,7 @@ use crate::family::rights;
 use crate::{
     activity::local,
     docdb::clock_sql,
-    family::{
-        activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql,
-        statement_selection::MAX_LISTED,
-    },
+    family::{activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql},
     paged_capture::PageRead,
     probe::{decode_probe, nodes_sql},
     reads::{
@@ -18,6 +15,7 @@ use crate::{
     },
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL, known_columns},
 };
+use culprit_check_kit::statement_changes::MAX_LISTED;
 use culprit_model::{DatabaseIdentity, SourceFailure};
 use culprit_protocol::{
     SnapshotScope, SourcePartition,

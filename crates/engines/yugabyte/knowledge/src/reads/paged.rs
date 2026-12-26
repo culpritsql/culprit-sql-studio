@@ -6,15 +6,12 @@ use super::native::{
 };
 use super::recipes::{Registration, Route};
 use crate::{
-    family::{
-        statement_history::{StatementMemory, StatementRead},
-        statement_selection::{MAX_LISTED, listed_within},
-    },
+    family::statement_history::{StatementMemory, StatementRead},
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
     probe::Probe,
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
 };
-use culprit_check_kit::statement_changes::{CounterEpoch, StatementRecord};
+use culprit_check_kit::statement_changes::{CounterEpoch, MAX_LISTED, StatementRecord, listed_within};
 use culprit_model::{Engine, Error, ErrorCode, MeasurementScope, Result, coverage::SourcePart, t};
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,

@@ -13,10 +13,11 @@ use super::{
 use crate::family::{
     rights::ALL_STATS,
     statement_history::{StatementMemory, StatementRead},
-    statement_selection::{MAX_LISTED, Selection, listed_within},
+    statement_selection::Selection,
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
+use culprit_check_kit::statement_changes::{MAX_LISTED, listed_within};
 use culprit_model::{
     Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SourceFailure, coverage::SourcePart,
 };

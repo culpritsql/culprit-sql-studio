@@ -17,29 +17,13 @@ use crate::{
     QuotedRelation,
     statements::{integer, nonnegative},
 };
-use culprit_check_kit::statement_changes::SurveyedStatements;
+use culprit_check_kit::statement_changes::{KINDS_OF_WORK, MAX_LISTED, OTHER_WORK, SurveyedStatements, places};
 use culprit_model::{
     Result,
     native_counters::MeasurementValue,
     runtime_measurement::{RuntimeMetricKey, StatementCounter},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCK_STATEMENTS, NativeRow};
-
-/// The most statements that one read lists.
-pub const MAX_LISTED: u32 = 5_000;
-/// The kinds of work besides time.
-pub const OTHER_WORK: usize = 4;
-/// Time comes first.
-pub const KINDS_OF_WORK: usize = 1 + OTHER_WORK;
-
-/// How many statements a read with this budget lists. A budget limits the records that the collector takes, and one record
-/// carries up to a hundred statements. One stays free for the sums of all statements.
-pub fn listed_within(budget: &CollectionBudget) -> u32 {
-    // Statements of two batches never share a record.
-    let records_of_a_batch = budget.page_rows.div_ceil(MAX_BLOCK_STATEMENTS as u32).max(1);
-    let records = budget.max_snapshot_rows.saturating_sub(1);
-    records.saturating_mul(budget.page_rows / records_of_a_batch).min(MAX_LISTED)
-}
+use culprit_protocol::{CollectionStop, NativeRow};
 
 /// The columns of `pg_stat_statements` whose sum is one kind of work, each with its counter in a record. A kind without a
 /// column brings no statement into a read.
@@ -84,10 +68,8 @@ impl Work {
 
     /// Every kind of work, and how many statements it brings into a read of this many.
     fn places(&self, listed: u32) -> impl Iterator<Item = (usize, String, u32)> {
-        let other = listed / 10;
-        let by_time = listed - other * OTHER_WORK as u32;
-        let kinds = self.kinds().into_iter().enumerate();
-        kinds.map(move |(at, amount)| (at, expression(amount), if at == 0 { by_time } else { other }))
+        let kinds = self.kinds().into_iter().zip(places(listed)).enumerate();
+        kinds.map(|(at, (amount, places))| (at, expression(amount), places))
     }
 
     /// One row: how many statements there are, the first amount of each kind without a place, and the sums of these
@@ -204,28 +186,6 @@ mod tests {
             [1.5, 2.0, 34.0, 0.0, 0.0],
             "a missing counter and a missing column are no work"
         );
-    }
-
-    #[test]
-    fn a_read_lists_as_many_statements_as_fit_into_the_records_of_its_budget() {
-        let listed = |max_snapshot_rows, page_rows| {
-            listed_within(&CollectionBudget { max_snapshot_rows, page_rows, ..Default::default() })
-        };
-        assert_eq!(listed_within(&CollectionBudget::default()), MAX_LISTED, "the standard budget is enough for all");
-        assert_eq!([listed(51, 500), listed(50, 500), listed(3, 500)], [5_000, 4_900, 200]);
-        assert_eq!([listed(3, 100), listed(3, 101), listed(3, 5)], [200, 100, 10], "batches never share a record");
-        assert_eq!([listed(1, 500), listed(0, 500), listed(3, 0)], [0; 3], "one record is for the sums");
-    }
-
-    #[test]
-    fn every_kind_of_work_has_places_and_together_they_fit_into_the_read() {
-        let places = |listed| work().places(listed).map(|(_, _, places)| places).collect::<Vec<_>>();
-        assert_eq!(places(MAX_LISTED), [3_000, 500, 500, 500, 500]);
-        assert_eq!(places(500), [300, 50, 50, 50, 50]);
-        assert_eq!(places(9), [9, 0, 0, 0, 0], "a tiny read lists the longest ones");
-        for listed in [1, 9, 10, 11, 499, 500, MAX_LISTED] {
-            assert_eq!(places(listed).iter().sum::<u32>(), listed);
-        }
     }
 
     #[test]

@@ -86,7 +86,7 @@ impl Host {
 
     /// The second state has one statement more than a read lists.
     fn survey(&self) -> Row {
-        let statements = (family::statement_selection::MAX_LISTED + u32::from(self.second)).to_string();
+        let statements = (culprit_check_kit::statement_changes::MAX_LISTED + u32::from(self.second)).to_string();
         let work = ["w0", "w1", "w2", "w3", "w4", "calls"].map(|name| (name, Some("1")));
         row(&[&work[..], &[("statements", Some(statements.as_str())), ("observed_at", Some(AT))]].concat())
     }

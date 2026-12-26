@@ -1,13 +1,14 @@
 //! The text of each page, for every role, permission and extension state that a server can have.
 use super::{Recipe, native, rows};
 use crate::{
-    family::{catalog::statistics_visibility_sql, statement_selection::listed_within},
+    family::catalog::statistics_visibility_sql,
     instance::{self, Metadata, MetadataCatalogs, StatementCatalog},
     memory::{self, Access},
     reads::recipes::{Registration, Route, statements::DATABASE_OID},
     replication::ReplayPauseAccess,
     statements::{declared_condition, query, shipped_catalog, survey_sql},
 };
+use culprit_check_kit::statement_changes::listed_within;
 use culprit_model::{DatabaseIdentity, Result};
 
 /// What a page has to know about its server before it can read.

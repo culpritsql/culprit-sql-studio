@@ -21,6 +21,8 @@ use std::{collections::HashMap, hash::Hash, mem::size_of, sync::Arc, time::Durat
 
 mod interval;
 pub use interval::{ChangedStatement, EntryKey, StatementInterval, entry_key};
+mod places;
+pub use places::{KINDS_OF_WORK, MAX_LISTED, OTHER_WORK, listed_within, places};
 
 /// What only an engine knows about the statements that its servers count.
 pub trait CountedStatements {
@@ -107,6 +109,12 @@ impl<Entry: Copy + Eq + Hash> StatementMemory<Entry> {
         ObservationBounds::new(self.listed_every_at.as_str(), observed_at.as_str())
             .and_then(|bounds| bounds.duration())
             .is_none_or(|elapsed| elapsed >= after)
+    }
+
+    /// Whether a read at this time lists every statement, so its engine can prepare the list.
+    pub fn precedes_a_full_list(&self, epoch: &CounterEpoch, observed_at: &UtcInstant, limits: &ListLimits) -> bool {
+        !self.continues_until(epoch, observed_at)
+            || self.lists_every_statement_again(observed_at, limits.every_statement_after)
     }
 
     fn earlier(&self, entry: Entry, sample: &StatementCounterSample) -> EarlierTotals {

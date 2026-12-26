@@ -211,6 +211,27 @@ fn every_statement_is_listed_again_after_two_hours_with_its_own_interval() {
     assert_eq!(after.ids(), ["1"]);
 }
 
+/// An engine asks this before it reads, and the read itself has to come to the same answer.
+#[test]
+fn an_engine_knows_before_a_read_whether_it_lists_every_statement() {
+    let first = read(None, &epoch(4), &[ran(1, 5), ran(2, 7)]);
+    let memory = first.memory.as_ref().unwrap();
+    let is_full = |epoch: &CounterEpoch, time: &str| {
+        let next = read(Some(memory), epoch, &at(time, vec![ran(1, 5), ran(2, 8)]));
+        let lists_every_statement = next.ids() == ["1", "2"];
+        assert_eq!(
+            memory.precedes_a_full_list(epoch, &UtcInstant::parse(time).unwrap(), &LIMITS),
+            lists_every_statement
+        );
+        lists_every_statement
+    };
+    assert!(!is_full(&epoch(4), LATER));
+    assert!(!is_full(&epoch(4), "2026-10-11T13:59:59Z"));
+    assert!(is_full(&epoch(4), "2026-10-11T14:00:00Z"), "two hours have passed");
+    let reset = CounterEpoch { reset: ResetMarker::At(LATER.into()), ..epoch(4) };
+    assert!(is_full(&reset, LATER), "the counters started again");
+}
+
 #[test]
 fn the_statements_that_did_most_are_listed_and_the_others_are_one_sum() {
     let quiet: Vec<_> = (0..200).map(|id| ran(id, 1)).collect();
