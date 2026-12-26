@@ -96,9 +96,14 @@ impl<D> DatasetFields<D> {
             return None;
         }
         let engine = execution.target.engine();
+        let names_its_server = execution.names_its_server(D::servers_have_role(&engine));
         match (self, settings) {
             (Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans, None) => {
-                execution.names_its_server(D::servers_have_role(&engine)).then_some(&execution.partition)
+                names_its_server.then_some(&execution.partition)
+            }
+            // The tables are those of the whole database, whichever server lists them.
+            (dataset, None) if dataset.supports_standalone_catalog() => {
+                names_its_server.then_some(&SourcePartition::Target)
             }
             _ if execution.database_writable.is_none() => None,
             (Self::Settings, Some(settings)) => D::settings_partition(execution, settings),

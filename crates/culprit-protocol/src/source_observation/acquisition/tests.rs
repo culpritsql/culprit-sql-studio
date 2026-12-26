@@ -1,12 +1,14 @@
 //! The context of a page that is described before its rows.
 use crate::{
-    ActivitySnapshotDescription, CollectionTarget, NativeReadContext, PagedSnapshotDescription, SourcePartition,
-    StateSnapshotDescription, TelemetryCollection,
+    ActivitySnapshotDescription, CollectionTarget, DatasetFields, NativeReadContext, PagedSnapshotDescription,
+    SourcePartition, StateSnapshotDescription, TelemetryCollection,
     activity::{ActivityFocusSource, OriginalActivity},
     request_work::FocusedRequestResult,
-    source_observation::{CollectionSource, SnapshotProof, SourceObservation},
+    source_observation::{AcquisitionPolicy, CollectionSource, SnapshotProof, SourceObservation},
 };
-use culprit_model::{DatabaseIdentity, EngineId, Result, SourceContinuity};
+use culprit_model::{
+    DatabaseIdentity, EngineId, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+};
 
 type Observation = SourceObservation<String, (), FocusedRequestResult<()>, (), (), NoScope>;
 
@@ -98,4 +100,57 @@ fn a_page_described_before_its_rows_needs_a_bound_read_and_a_valid_description()
     for refused in [page(false, &["inventory"]), page(true, &[])] {
         assert!(Observation::investigation_read_context(&refused, Some(&bound)).is_err());
     }
+}
+
+/// The servers of the engine "roles" can be read-only copies. The others are nodes that all write.
+struct Policy;
+
+impl AcquisitionPolicy<()> for Policy {
+    fn accepts_local_resource(_: &StateSnapshotDescription<DatasetFields<Self>>) -> bool {
+        unreachable!()
+    }
+    fn accepts_local_read(_: DatasetFields<Self>, _: &NativeReadContext) -> bool {
+        unreachable!()
+    }
+    fn owns_database_replication(_: &EngineId) -> bool {
+        false
+    }
+    fn servers_have_role(engine: &EngineId) -> bool {
+        engine.as_str() == "roles"
+    }
+    fn settings_partition<'a>(_: &'a NativeReadContext, (): &()) -> Option<&'a SourcePartition> {
+        None
+    }
+}
+
+#[test]
+fn a_list_of_tables_is_the_database_s_and_a_list_of_statements_the_server_s() {
+    use DatasetFields::{Indexes, Settings, StatementCounters, Tables};
+    use SharedResourceKind::{Instance, Node};
+    let namespace = |dataset: DatasetFields<Policy>, engine: &'static str, kind, role| {
+        let engine = EngineId::from_static(engine);
+        let member = SharedResourceIdentity {
+            engine: engine.clone(),
+            kind,
+            namespace: NativeIdentity::new("servers"),
+            native: NativeIdentity::new("7"),
+        };
+        let execution = NativeReadContext {
+            target: DatabaseIdentity::server(engine, "db", "fixture.invalid", 1433, None).into(),
+            partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) },
+            observed_from: "2020-01-01T00:00:00Z".into(),
+            observed_until: "2020-01-01T00:00:01Z".into(),
+            database_writable: role,
+        };
+        let partition = dataset.acquisition_namespace(&execution.observed_from, &execution, None);
+        partition.map(|partition| *partition == SourcePartition::Target)
+    };
+    for (engine, kind, role) in [("roles", Instance, Some(false)), ("nodes", Node, None)] {
+        assert_eq!(namespace(Tables, engine, kind, role), Some(true), "{engine}");
+        assert_eq!(namespace(Indexes, engine, kind, role), Some(true), "{engine}");
+        assert_eq!(namespace(StatementCounters, engine, kind, role), Some(false), "{engine}");
+        assert_eq!(namespace(Settings, engine, kind, role), None, "{engine}: nobody says in which form they are");
+    }
+    assert_eq!(namespace(Tables, "roles", Instance, None), None, "it may have been a copy");
+    assert_eq!(namespace(Tables, "nodes", Instance, None), None, "no node of the cluster");
 }
