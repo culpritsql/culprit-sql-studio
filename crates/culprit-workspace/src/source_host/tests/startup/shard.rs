@@ -1,6 +1,7 @@
 //! A collector with several databases on a clock that the test moves, so that hours take seconds.
 
 use super::collection::LocalProfiles;
+use super::every_analysis::EveryAnalysis;
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_collector::clock;
@@ -561,7 +562,8 @@ pub(super) async fn during<T>(
 ) -> T {
     let accepted = || config.inventory.targets.iter().map(|target| log.accepted(&target.id)).collect::<Vec<_>>();
     let (cancellation, before) = (CancellationToken::new(), accepted());
-    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, log);
+    let log = EveryAnalysis(log);
+    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, &log);
     tokio::pin!(run);
     let result = tokio::select! {
         biased;
@@ -601,7 +603,8 @@ pub(super) async fn everything_is_delivered(
     log: &impl ServiceReporter,
 ) {
     let stop = CancellationToken::new();
-    let deliver = runtime.run(config, SourceMode::DeliveryOnly, &stop, None, log);
+    let log = EveryAnalysis(log);
+    let deliver = runtime.run(config, SourceMode::DeliveryOnly, &stop, None, &log);
     let wait = async {
         tokio::time::sleep(Duration::from_secs(900)).await;
         stop.cancel();

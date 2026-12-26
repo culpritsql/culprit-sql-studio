@@ -84,6 +84,7 @@ fn lock(_: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
         ("native", Val::Null),
         ("event_type", Val::Null),
         ("sent_as_such", Val::Null),
+        ("named_parameters", Val::Null),
         ("started", text("shown")),
         ("has_service_broker", Val::Bool(true)),
         ("cursors", Val::Null),

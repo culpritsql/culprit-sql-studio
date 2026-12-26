@@ -133,6 +133,7 @@ const PIECE: Duration = Duration::from_millis(150);
 const ON_TIME: Duration = Duration::from_secs(75);
 
 struct Seen {
+    incidents: usize,
     /// When each plan was asked for, in seconds after the poll that found the statements.
     plans: Vec<i64>,
     counters: usize,
@@ -143,8 +144,16 @@ struct Seen {
     taken_over: usize,
 }
 
+/// Each session has a program of its own, and its procedure runs the statement in another call. The server names only the
+/// inner one then, so every session is work of its own, whatever it runs.
+fn in_ten_programs(row: NativeRow) -> NativeRow {
+    let session = row.columns().find(|(name, _)| *name == "session_id").unwrap().1.clone();
+    let Val::Int(session) = session else { panic!("{row:?}") };
+    with(&row, &[("program_name", text(format!("program {session}"))), ("request_nest_level", Val::Int(2))])
+}
+
 /// Ten sessions of one database are slow at once, and `work` says which statement each of them runs.
-async fn ten_slow_sessions(work: fn(i64) -> i64) -> Seen {
+async fn ten_slow_sessions(work: fn(i64) -> i64, as_polled: fn(NativeRow) -> NativeRow) -> Seen {
     let slow = |session| Wait {
         session,
         kind: "SOS_SCHEDULER_YIELD",
@@ -155,7 +164,7 @@ async fn ten_slow_sessions(work: fn(i64) -> i64) -> Seen {
     };
     let sessions = FIRST..FIRST + SESSIONS;
     let mut shop = Server::new("shop", vec![sessions.clone().map(slow).collect(); 100]);
-    shop.work = Some(work);
+    (shop.work, shop.as_polled) = (Some(work), as_polled);
     shop.plans.extend(sessions.map(|session| (session, plan_of(work(session), &ON_AZURE))));
     shop.scripts.push(Script { recipe: PROFILE, asks: PROFILES, answers: progress });
     let counters = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
@@ -194,6 +203,7 @@ async fn ten_slow_sessions(work: fn(i64) -> i64) -> Seen {
     let shop = &servers["shop"];
     let of = |recipe: &str| shop.investigated.iter().filter(|(asked, _)| *asked == recipe).collect::<Vec<_>>();
     Seen {
+        incidents: last.len(),
         plans: of(PROFILE).iter().map(|(_, at)| (*at - shop.first_census.unwrap()).num_seconds()).collect(),
         counters: of(GENERAL).len(),
         gap,
@@ -202,15 +212,22 @@ async fn ten_slow_sessions(work: fn(i64) -> i64) -> Seen {
     }
 }
 
-/// Ten sessions with one statement and one plan need one read, and with ten statements each gets its own. The polls stay
-/// in time, also on a slow disk.
+/// Ten incidents with one statement and one plan need one read, and with ten statements each gets its own. Ten runs of the
+/// same work are one incident with one read. The polls stay in time, also on a slow disk.
 #[tokio::test(start_paused = true)]
 async fn sessions_that_do_the_same_work_share_one_live_plan_and_no_poll_waits() {
-    for (work, plans) in [((|_| 7) as fn(i64) -> i64, 1), (|session| session % 5, 5), (|session| session, 10)] {
-        let seen = ten_slow_sessions(work).await;
+    let same = |_| 7;
+    let one_program = |row| row;
+    for (work, as_polled, incidents, plans) in [
+        (same as fn(i64) -> i64, one_program as fn(NativeRow) -> NativeRow, 1, 1),
+        (same, in_ten_programs, 10, 1),
+        (|session| session % 5 + 1, in_ten_programs, 10, 5),
+        (|session| session, in_ten_programs, 10, 10),
+    ] {
+        let seen = ten_slow_sessions(work, as_polled).await;
         println!("plans after {:?} s, {} counters, longest gap {:?}", seen.plans, seen.counters, seen.gap);
-        assert_eq!((seen.plans.len(), seen.counters), (plans, SESSIONS as usize));
-        assert_eq!((seen.answered, seen.taken_over), (SESSIONS as usize, SESSIONS as usize - plans));
+        assert_eq!((seen.incidents, seen.counters, seen.plans.len()), (incidents, incidents, plans));
+        assert_eq!((seen.answered, seen.taken_over), (incidents, incidents - plans));
         assert!(seen.gap <= ON_TIME, "{:?} without a poll", seen.gap);
     }
 }
