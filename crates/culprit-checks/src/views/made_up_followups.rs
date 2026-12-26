@@ -238,8 +238,7 @@ struct Journal;
 
 /// The host's union. The second variant is another engine's.
 enum Fact {
-    MadeUp(OwnFact<Point>),
-    #[expect(dead_code, reason = "The engine under test never sees it")]
+    MadeUp(Box<OwnFact<Point>>),
     Another,
 }
 
@@ -338,6 +337,14 @@ fn a_question_that_goes_on_from_an_answer_needs_that_answer() {
 
     let is_due = |cooldown| <Own as OwnAnswers<Journal>>::is_due(&next, &answered, cooldown);
     assert!(is_due(30) && !is_due(31));
+}
+
+#[test]
+fn a_host_lends_an_engine_its_own_fact_and_never_another_one() {
+    let own = Fact::MadeUp(Box::new(OwnFact::Watched(running("7"))));
+    let lent: Option<&Own> = own.lend();
+    assert!(lent.is_some_and(|OwnFact::Watched(row)| *row == running("7")));
+    assert!(Lends::<Own>::lend(&Fact::Another).is_none());
 }
 
 #[test]

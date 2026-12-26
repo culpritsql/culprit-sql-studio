@@ -1,7 +1,6 @@
 use super::*;
 use crate::collector::diagnostics::planning::{declared_issue, reason_after_poll, rebuild_revisions};
 use culprit_core::telemetry::PageWaitWriterFocus;
-use culprit_model::locate_error;
 
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::PageInvestigation;
