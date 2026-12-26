@@ -15,7 +15,7 @@ use culprit_protocol::{
     ActivityCondition, CollectionStatus, DiagnosisRefusal, DiagnosticLifecycle, OutboxCaptureState,
     collector_fleet::DiagnosticAnalysisIssue,
 };
-async fn prepared(qualified: bool) -> Runtime {
+pub(in crate::collector::fleet::investigations::tests) async fn prepared(qualified: bool) -> Runtime {
     let mut runtime = asks_for_profiles(current_execution_profile_basis(), qualified).await;
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;

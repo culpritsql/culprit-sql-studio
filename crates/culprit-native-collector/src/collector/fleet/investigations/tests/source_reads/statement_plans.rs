@@ -71,6 +71,13 @@ async fn fixture() -> Harness {
     fixture
 }
 
+/// The answer about query memory names the statements whose plans come next.
+pub(in crate::collector::fleet::investigations::tests) async fn answered_memory() -> Runtime {
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    answer_next(&mut runtime).await;
+    runtime
+}
+
 /// Ask what the plan has, and let the answer reach its incident.
 async fn answer_next(runtime: &mut Runtime) -> (DiagnosticFocus, DiagnosticEpisode) {
     assert!(runtime.enroll().await);

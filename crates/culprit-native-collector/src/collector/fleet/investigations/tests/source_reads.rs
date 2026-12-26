@@ -25,14 +25,14 @@ use tokio_util::sync::CancellationToken;
 pub(super) mod archive;
 mod failures;
 pub(super) mod log_rates;
-mod output_grants;
+pub(super) mod output_grants;
 mod oversized;
 pub(super) mod query_history;
 pub(super) mod recovery;
 mod retired;
 pub(super) mod statement_plans;
 pub(super) mod temporary;
-mod transaction_metadata;
+pub(super) mod transaction_metadata;
 pub(super) mod workers;
 
 pub(super) fn frame(focus: &SourceReadFocus, execution: &LocalResourceReadScope) -> Frame {
@@ -109,6 +109,13 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
     );
     fixture.backend.additional_recipes.push(history);
     fixture
+}
+
+/// What the server compiled comes after the gateways that a request waited for.
+pub(super) async fn answered_gateways() -> Runtime {
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    gateway_answer(&mut runtime).await;
+    runtime
 }
 
 async fn gateway_answer(runtime: &mut Runtime) -> DiagnosticEpisode {

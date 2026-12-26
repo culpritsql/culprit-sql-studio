@@ -9,7 +9,7 @@ use culprit_model::{ErrorCode, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionStatus, collector_fleet::DiagnosticAnalysisIssue};
 
-async fn fixture(qualified: bool) -> Harness {
+pub(in crate::collector::fleet::investigations::tests) async fn fixture(qualified: bool) -> Harness {
     fixture_of(vec![output_grant_original().original.record], qualified).await
 }
 async fn fixture_of(records: Vec<TelemetryRecord>, qualified: bool) -> Harness {

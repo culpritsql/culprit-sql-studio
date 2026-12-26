@@ -7,7 +7,7 @@ use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_res
 use culprit_model::plan::digest;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
-async fn runtime(child_qualified: bool) -> Runtime {
+pub(in crate::collector::fleet::investigations::tests) async fn runtime(child_qualified: bool) -> Runtime {
     let original = readable_secondary_original(culprit_model::EngineId::from_static("postgres"));
     let mut harness = fixture_for(Frame { source: original.source, records: vec![original.row.record] }).await;
     let mut child = harness.backend.recipe.clone();

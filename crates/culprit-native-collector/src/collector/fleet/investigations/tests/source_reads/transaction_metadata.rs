@@ -107,7 +107,7 @@ async fn initial(runtime: &mut Runtime) -> DiagnosticEpisode {
     episode(runtime).await
 }
 /// PostgreSQL doesn't say how long this wait lasts. So an incident begins when the second poll in a row shows it.
-async fn second_poll() -> Runtime {
+pub(in crate::collector::fleet::investigations::tests) async fn second_poll() -> Runtime {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
     fresh_baseline(&mut runtime, "2020-01-01T12:00:00Z").await;
     runtime

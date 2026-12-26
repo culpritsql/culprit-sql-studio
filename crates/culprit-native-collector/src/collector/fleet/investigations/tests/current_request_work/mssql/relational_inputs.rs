@@ -12,7 +12,7 @@ use culprit_protocol::{
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
-async fn prepared(qualified: bool) -> Runtime {
+pub(in crate::collector::fleet::investigations::tests) async fn prepared(qualified: bool) -> Runtime {
     prepared_with_fence(qualified, None).await
 }
 async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Runtime {

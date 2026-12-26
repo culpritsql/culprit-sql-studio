@@ -405,6 +405,6 @@ async fn a_caller_cannot_commit_partial_current_work_as_a_completed_native_expla
     assert!(matches!(revisions[0].episode.report, Some(DiagnosticReport::CurrentRequestWork { .. })));
 }
 
-mod mssql;
+pub(super) mod mssql;
 
-mod readable_secondary_recovery;
+pub(super) mod readable_secondary_recovery;

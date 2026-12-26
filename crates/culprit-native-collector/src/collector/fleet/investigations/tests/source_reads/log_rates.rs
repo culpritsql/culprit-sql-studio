@@ -31,7 +31,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
     Frame { source, records }
 }
 
-async fn fixture(cost_qualified: bool) -> Harness {
+pub(in crate::collector::fleet::investigations::tests) async fn fixture(cost_qualified: bool) -> Harness {
     let compiler = compiler_admission_investigation_fixture();
     let mut source = compiler.baseline_source;
     // Bind the original incident to the controlled component namespace before either capture is sealed.

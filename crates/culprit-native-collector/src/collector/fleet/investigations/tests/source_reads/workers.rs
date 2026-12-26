@@ -26,7 +26,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
     let (source, records) = worker_starvation_result(focus, execution);
     Frame { source, records }
 }
-async fn fixture(shared: bool, qualified: bool) -> Harness {
+pub(in crate::collector::fleet::investigations::tests) async fn fixture(shared: bool, qualified: bool) -> Harness {
     let (source, records) = worker_starvation_basis(shared);
     fixture_of(Frame { source, records }, qualified).await
 }

@@ -4,6 +4,7 @@ mod chain;
 mod compiler_admission;
 mod crowded;
 mod current_request_work;
+mod every_question;
 mod no_route;
 pub(in crate::collector::fleet::investigations) mod page_tasks;
 pub(in crate::collector::fleet::investigations) mod page_writers;
