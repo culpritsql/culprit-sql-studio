@@ -340,10 +340,17 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
     for private in [SOURCE, "private_spill_sql_canary", "native_key", "manifest_sha256", "outbox_id"] {
         assert!(!body.contains(private));
     }
-    let mut changed = receipt;
-    changed.manifest_sha256 = digest(b"another-original-manifest").into();
-    assert_ne!(
-        reference(&CompletedSpillReference::Captured { reference: Box::new(changed) }, policy).unwrap(),
-        captured["reference"]
-    );
+    let shown_for = |change: fn(&mut DiagnosticEvidenceRef)| {
+        let mut other = receipt.clone();
+        change(&mut other);
+        (reference(&CompletedSpillReference::Captured { reference: Box::new(other.clone()) }, policy).unwrap(), other)
+    };
+    let (another_row, _) = shown_for(|row| row.row_ordinal += 1);
+    let (another_capture, _) = shown_for(|row| row.capture.revision.as_mut().unwrap().sequence = "2".into());
+    assert!(another_row != captured["reference"] && another_capture != captured["reference"]);
+    // An archive has one capture with this name, so a reader can't get the two for each other. An exchanged one is told
+    // apart where the digests are.
+    let (exchanged, other) = shown_for(|row| row.manifest_sha256 = digest(b"another-original-manifest").into());
+    assert_eq!(exchanged, captured["reference"]);
+    assert!(!other.means(&receipt) && other.proof().unwrap() != receipt.proof().unwrap());
 }
