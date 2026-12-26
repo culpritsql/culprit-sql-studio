@@ -24,7 +24,8 @@ pub enum WarehouseWindowView {
     /// Of those only the findings about what may cause trouble later, and only if the newest analysis that could look
     /// still found them.
     EarlyWarnings,
-    /// Full compatible native workload interpretation, within the SAME unchanged action limits.
+    /// Everything that was measured in the window. Its query history is read whole, and the rest as far as the unchanged
+    /// limits reach, the most useful captures first.
     CompatibleWorkload,
     /// Interpret only published query history intervals. Activity and other sources
     /// are outside the requested population and must not consume this read's budget.
@@ -187,11 +188,7 @@ pub enum WarehouseWindowGap {
     UnplacedNativeClock {
         original: DiagnosticCaptureRef,
     },
-    RawWithoutPublishedAnalysis {
-        original: DiagnosticCaptureRef,
-    },
-    /// Only published answers were asked for, and the warehouse holds this many collected query-history intervals of the
-    /// window that no published analysis covers.
+    /// The warehouse holds this many collected query-history intervals of the window that no published analysis covers.
     UnanalyzedIntervals {
         intervals: u32,
     },
@@ -360,7 +357,6 @@ impl WarehouseWindowGap {
             Self::UnsupportedOriginal { .. } => culprit_model::t!("window.reader.unsupported"),
             Self::OriginalUnavailable { .. } => culprit_model::t!("window.reader.unavailable"),
             Self::UnplacedNativeClock { .. } => culprit_model::t!("window.reader.unplaced"),
-            Self::RawWithoutPublishedAnalysis { .. } => culprit_model::t!("window.reader.raw_only"),
             Self::UnanalyzedIntervals { intervals } => {
                 let intervals = culprit_model::format::count(f64::from(*intervals));
                 culprit_model::t!("window.reader.unanalyzed", intervals = intervals)

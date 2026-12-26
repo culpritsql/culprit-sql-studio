@@ -199,6 +199,17 @@ impl AnalyticalReadStore for DeliveredRows {
         Ok(super::window_arrival(&published, request))
     }
 
+    async fn window_parts(
+        &self,
+        contract: &Contract,
+        request: &WindowPartsQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        request.validate(contract)?;
+        let published = self.published(contract, &request.window).into_iter().map(|(_, values)| values);
+        Ok(super::window_parts(&published.collect::<Vec<_>>(), request))
+    }
+
     async fn incident_candidates(
         &self,
         contract: &Contract,

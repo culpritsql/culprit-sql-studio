@@ -30,9 +30,7 @@ pub fn compare_archived_windows(
         return Err(DeliveryProblem::InvalidContract.error());
     };
     let populations = compare_populations(before, after, roster)?;
-    // Only query history was asked for, so an original that no published answer covers takes nothing from this one.
     let reads = baseline.gaps.iter().chain(&recent.gaps);
-    let reads = reads.filter(|gap| !matches!(gap, WarehouseWindowGap::RawWithoutPublishedAnalysis { .. }));
     let mut qualifications: Vec<String> = Vec::new();
     for text in reads.map(WarehouseWindowGap::explanation) {
         if !qualifications.contains(&text) {

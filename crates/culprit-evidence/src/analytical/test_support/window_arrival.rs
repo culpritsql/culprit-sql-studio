@@ -19,6 +19,20 @@ fn said(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
 
+/// The time that a capture is about: its interval, or else when it was observed, or else when it was collected.
+pub(super) fn time_of(values: &Values) -> [DateTime<Utc>; 2] {
+    ["From", "Until"].map(|end| {
+        let clocks =
+            [format!("Interval{end}"), format!("Observed{end}"), "ObservedAt".into(), format!("Collected{end}")];
+        clocks.iter().find_map(|clock| time(values, clock)).unwrap()
+    })
+}
+
+pub(super) fn is_about(values: &Values, from: DateTime<Utc>, until: DateTime<Utc>) -> bool {
+    let [starts, ends] = time_of(values);
+    starts < until && (ends > from || starts >= from)
+}
+
 /// `published` are the publications of the database of the request.
 pub fn window_arrival(published: &[Values], request: &PublishedResourceQuery) -> AnalyticalReadPage {
     let window = request.selection.window.as_ref().unwrap();
@@ -48,15 +62,7 @@ pub fn window_arrival(published: &[Values], request: &PublishedResourceQuery) ->
             *intervals.entry(interval).or_insert(false) |= analyzed.contains(text(values, "ObservationId"));
         }
     }
-    let about = captures.iter().filter(|values| {
-        let bound = |end: &str| {
-            let clocks =
-                [format!("Interval{end}"), format!("Observed{end}"), "ObservedAt".into(), format!("Collected{end}")];
-            clocks.iter().find_map(|clock| time(values, clock)).unwrap()
-        };
-        let (starts, ends) = (bound("From"), bound("Until"));
-        starts < until && (ends > from || starts >= from)
-    });
+    let about = captures.iter().filter(|values| is_about(values, from, until));
     let about: BTreeSet<_> = about.map(|values| text(values, "ObservationId")).collect();
 
     let since = from - chrono::Duration::days(HISTORY_LOOKBACK_DAYS.into());

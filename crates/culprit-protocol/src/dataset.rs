@@ -2,6 +2,7 @@
 use crate::{CollectionStop, RetainedPointFamily, SnapshotStreams, TelemetryStream};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
+use std::mem::discriminant;
 use ts_rs::TS;
 
 /// Reads name their native dataset under a fixed key. A recorded capture uses
@@ -79,9 +80,24 @@ impl<D> DatasetFields<D> {
         )
     }
 
-    /// Settings have their own evaluator and object definitions can contribute context.
+    /// What an analysis takes the objects and settings of its time from. Settings have their own evaluator and object
+    /// definitions can contribute context.
+    pub const CATALOGS: [Self; 11] = [
+        Self::Tables,
+        Self::Indexes,
+        Self::Columns,
+        Self::Statistics,
+        Self::ForeignKeys,
+        Self::CheckConstraints,
+        Self::Triggers,
+        Self::Partitions,
+        Self::Sequences,
+        Self::Settings,
+        Self::Objects,
+    ];
+
     pub fn is_catalog(&self) -> bool {
-        self.supports_standalone_catalog() || matches!(self, Self::Settings | Self::Objects)
+        Self::CATALOGS.iter().any(|catalog| discriminant(catalog) == discriminant(self))
     }
 
     /// Engine-neutral retained plan definitions shared across providers.

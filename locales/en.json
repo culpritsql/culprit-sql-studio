@@ -15735,7 +15735,6 @@
   "window.reader.overlap": "Overlapping native intervals remain separate; their running work is not added together.",
   "window.reader.partial": "This page does not establish complete coverage of the requested window.",
   "window.reader.population": "An execution population is unknown; it is not combined with another population.",
-  "window.reader.raw_only": "Native originals are retained, but no published diagnosis covers those selected inputs.",
   "window.reader.read_limit": "This read reached its limit. What was read until then is here, the worst cases first. Go on with the next page if there is one, or ask for a shorter window.",
   "window.reader.revision": "Conflicting original revisions prevent a unique native interval selection.",
   "window.reader.row_incomplete": "The recorded row remains available with incomplete original evidence.",

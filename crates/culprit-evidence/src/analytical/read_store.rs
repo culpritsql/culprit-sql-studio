@@ -1,7 +1,7 @@
 //! Read-only native warehouse operations, shared by delivery proofs and captured-evidence investigation.
 use super::{
     ProjectionCatalog,
-    evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery},
+    evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery, WindowPartsQuery},
 };
 use crate::delivery::{contract::Contract, recovery::RangeProof};
 use async_trait::async_trait;
@@ -68,6 +68,16 @@ pub trait AnalyticalReadStore: Send + Sync {
         &self,
         _contract: &Contract,
         _request: &PublishedResourceQuery,
+        _byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
+    }
+    /// The `RangeId` of each capture that an answer about the window can take besides the query histories, in the order in
+    /// which they are worth reading, and one more than `MAX_WINDOW_PARTS` if there are more. A hint, never evidence.
+    async fn window_parts(
+        &self,
+        _contract: &Contract,
+        _request: &WindowPartsQuery,
         _byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
         Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
@@ -151,6 +161,14 @@ impl<T: BoundReadback> AnalyticalReadStore for T {
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
         self.readback().window_arrival(contract, request, byte_limit).await
+    }
+    async fn window_parts(
+        &self,
+        contract: &Contract,
+        request: &WindowPartsQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().window_parts(contract, request, byte_limit).await
     }
     async fn incident_candidates(
         &self,

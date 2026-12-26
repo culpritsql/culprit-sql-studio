@@ -14,7 +14,9 @@ use culprit_model::serialization::JsonSizeError;
 use culprit_protocol::{WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS};
 mod published;
 mod selection;
-use published::ReadPage;
+mod workload;
+use published::{PageAnswers, ReadPage};
+use workload::Workload;
 
 impl<D: ArchiveDomain> EvidenceService<D> {
     pub async fn window(
@@ -127,29 +129,41 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     assembly.capture_limit = MAX_COLLECTED_WINDOW_INPUTS;
     assembly.session.validate_resource_selector(&request.resource).await?;
     let mut gaps = Vec::new();
-    let workload = match request.view {
-        WarehouseWindowView::PublishedAnswers | WarehouseWindowView::EarlyWarnings => None,
-        WarehouseWindowView::CompatibleWorkload => Some(PublishedResourceContent::All),
-        WarehouseWindowView::QueryHistory => Some(PublishedResourceContent::QueryHistory),
+    let (page, listing, superseded) = match request.view {
+        WarehouseWindowView::CompatibleWorkload => {
+            let Workload { page, listing, superseded } = workload::read(&mut assembly, request, &mut gaps).await?;
+            (page, Some(listing), superseded)
+        }
+        WarehouseWindowView::QueryHistory => {
+            let histories = selection::histories(&mut assembly, request, &mut gaps).await?;
+            selection::note_arrival(&mut assembly, request, None, &mut gaps).await?;
+            (ReadPage::begin(histories.originals, histories.complete), None, histories.superseded)
+        }
+        WarehouseWindowView::PublishedAnswers | WarehouseWindowView::EarlyWarnings => {
+            let listing = match request.view {
+                WarehouseWindowView::EarlyWarnings => selection::warnings(&mut assembly, request, &mut gaps).await?,
+                _ => selection::answers(&mut assembly, request, &mut gaps).await?,
+            };
+            let mut page = ReadPage::begin(vec![], listing.complete);
+            page.read(&mut assembly, request, &listing, listing.analyses.len(), &mut gaps).await?;
+            (page, Some(listing), vec![])
+        }
     };
-    let (mut superseded, mut counted, mut cases_before) = (Vec::new(), None, 0);
-    let page = if let Some(content) = workload {
-        let complete = selection::discover(&mut assembly, request, content, &mut gaps).await?;
-        superseded = selection::select_history_revisions(&mut assembly, request)?;
-        let originals = selection::read_originals(&mut assembly, request, &mut gaps).await?;
-        let published = published::read_all(&mut assembly, request, &mut gaps).await?;
-        ReadPage { published, originals, answered: vec![], next: None, complete }
-    } else {
-        let listing = match request.view {
-            WarehouseWindowView::EarlyWarnings => selection::warnings(&mut assembly, request, &mut gaps).await?,
-            _ => selection::answers(&mut assembly, request, &mut gaps).await?,
-        };
-        let page = published::read_page(&mut assembly, request, &listing, &mut gaps).await?;
+    if page.is_cut {
+        gaps.push(WarehouseWindowGap::ReadLimitReached);
+    }
+    let follows = listing.as_ref().and_then(|listing| listing.next(page.included));
+    let complete = page.complete && !page.is_cut && follows.is_none();
+    let next = follows.filter(|_| request.view.is_paged());
+    let (mut counted, mut cases_before) = (None, 0);
+    if let Some(listing) = listing {
         counted = listing.counted;
         cases_before = listing.analyses.first().map_or(0, |first| first.cases_before);
-        page
-    };
-    let ReadPage { published, originals, answered, next, complete } = page;
+    }
+    let PageAnswers { published, originals, answered } = page.into_answers();
+    if originals.is_empty() && !request.view.is_paged() {
+        gaps.push(WarehouseWindowGap::NoPublishedOriginals);
+    }
     let incident_request = IncidentRequest {
         database: request.resource.database.clone(),
         from: request.window.from.clone(),
@@ -160,8 +174,7 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     let episodes = assembly.revisions.keys().map(|(controller, episode, _)| (episode.clone(), *controller)).collect();
     assembly.complete_episodes(&incident_request, episodes).await?;
     let relationships = assembly.authenticate_ancestry().await?;
-    // A part of the originals isn't the workload of the window.
-    if assembly.revisions.len() > MAX_INCIDENT_HISTORY_REVISIONS || assembly.is_limited && workload.is_some() {
+    if assembly.revisions.len() > MAX_INCIDENT_HISTORY_REVISIONS {
         return Err(capacity());
     }
     assembly.render_incidents()?;
@@ -172,7 +185,7 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
         assembly,
         request: request.clone(),
         incident_request,
-        discovery_complete: complete && next.is_none(),
+        discovery_complete: complete,
         next,
         counted,
         answered,

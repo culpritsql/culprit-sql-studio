@@ -374,6 +374,15 @@ impl AnalyticalReadStore for ReadOnlyStore {
         request.validate(contract)?;
         Ok(super::window_arrival(&self.published(request), request))
     }
+    async fn window_parts(
+        &self,
+        contract: &Contract,
+        request: &crate::analytical::evidence::WindowPartsQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        request.validate(contract)?;
+        Ok(super::window_parts(&self.published(&request.window), request))
+    }
     async fn fleet_candidates(
         &self,
         contract: &Contract,

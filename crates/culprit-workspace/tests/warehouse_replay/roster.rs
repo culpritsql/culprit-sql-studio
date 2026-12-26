@@ -74,10 +74,11 @@ impl AnalyticalReadStore for PublishedFixture {
     ) -> Result<AnalyticalReadPage> {
         query.validate(contract)?;
         assert!(query.selection.after.is_none());
-        Ok(AnalyticalReadPage {
-            rows: self.publication.clone(),
-            response_bytes: serde_json::to_vec(&self.publication).unwrap().len(),
-        })
+        let catalog = self.originals.catalog();
+        let is_asked_for =
+            |row: &&Vec<Value>| query.content.accepts_publication(&catalog.publication().logical_values(row).unwrap());
+        let rows: Vec<_> = self.publication.iter().filter(is_asked_for).cloned().collect();
+        Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
     async fn window_analyses(
         &self,
@@ -102,6 +103,14 @@ impl AnalyticalReadStore for PublishedFixture {
         limit: usize,
     ) -> Result<AnalyticalReadPage> {
         self.originals.window_arrival(contract, query, limit).await
+    }
+    async fn window_parts(
+        &self,
+        contract: &Contract,
+        query: &WindowPartsQuery,
+        limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.originals.window_parts(contract, query, limit).await
     }
     async fn incident_candidates(
         &self,

@@ -13,6 +13,7 @@ use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::analytical::evidence::WindowAnalyses;
 use culprit_evidence::analytical::evidence::WindowArrival;
 use culprit_evidence::analytical::evidence::resource_namespace_id;
+use culprit_evidence::analytical::evidence::{WindowParts, WindowPartsQuery};
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::{
@@ -20,7 +21,7 @@ use culprit_evidence::{
     delivery::object_store::TypedRecoveryReader,
     reader_contract::archive::ArchiveSource,
 };
-use culprit_model::{ErrorDetail, ObservationBounds, Result, error_detail::DeliveryProblem};
+use culprit_model::{ErrorDetail, ObservationBounds, Result, UtcInstant, error_detail::DeliveryProblem};
 use culprit_protocol::{
     IncidentDatabaseSelector, PublishedDatabaseResource, PublishedResourceGap, PublishedResourceRequest,
     PublishedResourceSelector, PublishedResourceTime, PublishedResources, TelemetryRange, WarehouseWindowQuery,
@@ -94,6 +95,22 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         self.ask(request, selection, PublishedResourceContent::QueryHistory, |service, query, budget| async move {
             let (arrival, metrics) = service.reader.window_arrival(&service.contract, &query, budget).await?;
             Ok((arrival, SessionUsage { metrics, candidate_rows: 0 }))
+        })
+        .await
+    }
+
+    /// What was read about the window besides its query history, the most useful captures first.
+    pub(super) async fn window_parts(
+        &mut self,
+        request: &WarehouseWindowQuery,
+        catalogs_as_of: Vec<UtcInstant>,
+    ) -> Result<WindowParts> {
+        let selection = PublishedResourceRequest { page_rows: 1, after: None, ..selection_of(request) };
+        self.ask(request, selection, PublishedResourceContent::All, |service, window, budget| async move {
+            let query = WindowPartsQuery { window, catalogs_as_of };
+            let parts = service.reader.window_parts(&service.contract, &query, budget).await?;
+            let usage = SessionUsage { metrics: parts.metrics.clone(), candidate_rows: parts.charged_candidate_rows };
+            Ok((parts, usage))
         })
         .await
     }

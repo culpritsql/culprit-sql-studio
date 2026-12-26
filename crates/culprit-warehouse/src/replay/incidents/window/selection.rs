@@ -1,9 +1,9 @@
-//! Candidate times only bound discovery. Exact immutable native clocks select workload; older catalogs remain context.
+//! Candidate times only bound discovery. Exact immutable native clocks select the query history of a window.
 use super::{
     ArchiveDomain, Assembly, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata,
     MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceClock, PublishedResourceCursor, PublishedResourceRequest,
-    Result, SelectedPublications, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowOriginal,
-    families, invalid, metadata_reference,
+    Result, SelectedPublications, WarehouseWindowGap, WarehouseWindowQuery, WindowOriginal, capacity, families,
+    invalid, metadata_reference,
 };
 use crate::replay::resources::selection_of;
 use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceContent};
@@ -102,7 +102,7 @@ pub(super) async fn warnings<D: ArchiveDomain>(
 }
 
 /// What of the window is still on its way. `counted` are its analyses, for a read that answers from them.
-async fn note_arrival<D: ArchiveDomain>(
+pub(super) async fn note_arrival<D: ArchiveDomain>(
     assembly: &mut Assembly<'_, D>,
     request: &WarehouseWindowQuery,
     counted: Option<CountedWindow>,
@@ -143,11 +143,34 @@ fn keep<D: ArchiveDomain>(assembly: &mut Assembly<'_, D>, metadata: EvidenceCapt
     Ok(true)
 }
 
-/// Everything that a workload is put together from. False if something of it is missing.
-pub(super) async fn discover<D: ArchiveDomain>(
+/// The query history of a window.
+pub(super) struct Histories<D: ArchiveDomain> {
+    pub(super) originals: Vec<WindowOriginal<D::Collection>>,
+    pub(super) superseded: Vec<culprit_protocol::CollectedWindowSupersession>,
+    /// Every read of it that the warehouse named was there.
+    pub(super) complete: bool,
+}
+
+/// Read the whole query history of the window. A part of it isn't the workload of the window, so without room for all of
+/// it there is no answer.
+pub(super) async fn histories<D: ArchiveDomain>(
     assembly: &mut Assembly<'_, D>,
     request: &WarehouseWindowQuery,
-    content: PublishedResourceContent,
+    gaps: &mut Vec<WarehouseWindowGap>,
+) -> Result<Histories<D>> {
+    let complete = discover_histories(assembly, request, gaps).await?;
+    let superseded = select_history_revisions(assembly, request)?;
+    let originals = read_originals(assembly, request, gaps).await?;
+    if assembly.is_limited {
+        return Err(capacity());
+    }
+    Ok(Histories { originals, superseded, complete })
+}
+
+/// False if something of it is missing.
+async fn discover_histories<D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
+    request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<bool> {
     let mut selection =
@@ -160,16 +183,14 @@ pub(super) async fn discover<D: ArchiveDomain>(
                 &selection,
                 Some(request.resource.database.clone()),
                 PublishedResourceClock::NativeWindowCandidates,
-                content,
+                PublishedResourceContent::QueryHistory,
             )
             .await?;
         complete &= note_unavailable(&report.gaps, gaps);
         for metadata in metadata {
             // Publication timestamps may be rounded. Only the authenticated
             // native interval can exclude adjacent hours before loading bodies.
-            if request.view == WarehouseWindowView::QueryHistory
-                && metadata.source().observation_envelope().native_clock().overlaps(&request.window)? == Some(false)
-            {
+            if metadata.source().observation_envelope().native_clock().overlaps(&request.window)? == Some(false) {
                 continue;
             }
             if !keep(assembly, metadata)? {
@@ -183,20 +204,13 @@ pub(super) async fn discover<D: ArchiveDomain>(
         }
         selection.after = Some(next);
     }
-    if assembly.metadata.is_empty() {
-        gaps.push(WarehouseWindowGap::NoPublishedOriginals);
-    }
-    note_arrival(assembly, request, None, gaps).await?;
     Ok(complete)
 }
 
-pub(super) fn select_history_revisions<D: ArchiveDomain>(
+fn select_history_revisions<D: ArchiveDomain>(
     assembly: &mut Assembly<'_, D>,
     request: &WarehouseWindowQuery,
 ) -> Result<Vec<culprit_protocol::CollectedWindowSupersession>> {
-    if request.view != WarehouseWindowView::QueryHistory {
-        return Ok(Vec::new());
-    }
     let headers = assembly
         .metadata
         .values()
@@ -215,7 +229,7 @@ pub(super) fn select_history_revisions<D: ArchiveDomain>(
     Ok(superseded)
 }
 
-pub(super) async fn read_originals<D: ArchiveDomain>(
+async fn read_originals<D: ArchiveDomain>(
     assembly: &mut Assembly<'_, D>,
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,

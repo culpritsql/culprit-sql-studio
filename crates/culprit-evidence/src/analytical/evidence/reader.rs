@@ -194,6 +194,27 @@ impl EvidenceReader {
         Ok((arrival, metrics))
     }
 
+    /// Which captures an answer about the window takes besides the query histories, the most useful ones first.
+    pub async fn window_parts(
+        &self,
+        contract: &Contract,
+        request: &super::WindowPartsQuery,
+        budget: EvidenceReadBudget,
+    ) -> Result<super::WindowParts> {
+        request.validate(contract)?;
+        budget.validate()?;
+        let (range_ids, metrics) = self
+            .read_candidates(
+                contract,
+                super::MAX_WINDOW_PARTS,
+                budget,
+                |byte_limit| self.store.window_parts(contract, request, byte_limit),
+                |_, row| super::window_parts::decode(row),
+            )
+            .await?;
+        super::window_parts::page(range_ids, metrics)
+    }
+
     /// Bounded one-row-per-resource publication search; every returned candidate is authenticated via recovery proofs.
     pub async fn fleet_candidates(
         &self,

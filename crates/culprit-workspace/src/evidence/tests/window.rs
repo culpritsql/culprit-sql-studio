@@ -72,7 +72,7 @@ async fn late_native_intervals_are_merged_through_one_session_and_the_real_findi
     assert_eq!(section.observed.until, canonical_time(&request.window.until).unwrap());
     assert!(section.native_scope_qualified);
     assert!(!section.analysis.findings.is_empty(), "existing rules analyze the genuinely joined native workload");
-    assert!(report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::RawWithoutPublishedAnalysis { .. })));
+    assert!(report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::DataWithoutAnalysis)));
     assert!(report.published.is_empty(), "raw-only is explicit, never a fabricated empty Gold result");
     assert_eq!(fixture.objects.snapshot(), before, "window reading cannot acquire a history writer");
     let reads = fixture.objects.reads.lock().unwrap();
@@ -441,7 +441,7 @@ async fn actual_published_findings_and_raw_window_analysis_reuse_the_same_authen
     assert!(published.native_window_qualified);
     assert!(matches!(published.rules, WindowPublishedRules::MatchesCurrentBuiltin));
     assert_eq!(report.workload.analysis().unwrap().sections.len(), 1);
-    assert!(report.gaps.iter().all(|gap| !matches!(gap, WarehouseWindowGap::RawWithoutPublishedAnalysis { .. })));
+    assert!(report.gaps.iter().all(|gap| !matches!(gap, WarehouseWindowGap::UnanalyzedIntervals { .. })));
     assert_eq!(fixture.objects.snapshot(), before);
     // The text says how many rows have no link, and where a very long statement is.
     let mut report = report;

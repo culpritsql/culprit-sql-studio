@@ -8,7 +8,9 @@ use crate::{
 use async_trait::async_trait;
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::EvidenceReader;
-use culprit_evidence::analytical::evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery};
+use culprit_evidence::analytical::evidence::{
+    FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery, WindowPartsQuery,
+};
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
@@ -72,6 +74,14 @@ impl AnalyticalReadStore for ClickHouseReadStore {
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
         window_arrival::read(self, contract, request, byte_limit).await
+    }
+    async fn window_parts(
+        &self,
+        contract: &Contract,
+        request: &WindowPartsQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        window_parts::read(self, contract, request, byte_limit).await
     }
     async fn incident_candidates(
         &self,
@@ -213,6 +223,7 @@ pub(crate) mod tables;
 mod warnings;
 mod window_analyses;
 mod window_arrival;
+mod window_parts;
 
 #[cfg(test)]
 mod tests {

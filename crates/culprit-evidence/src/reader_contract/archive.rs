@@ -313,6 +313,8 @@ pub trait ArchiveDomain:
     fn retained_plan(text: &str, owner: Engine, roster: &Roster) -> Result<RetainedPlan<Self::Plan>>;
 
     /// Qualification happens before admission. Only a later admitted action may interpret the observations.
+    /// Whether an answer about a window uses a capture with this description. No other one is worth a read for it.
+    fn tells_of(source: &Self::Source) -> bool;
     fn qualify(captures: &[&EvidenceCapture<Self>], check: &dyn Fn() -> Result<()>) -> Result<Self::Qualified>;
     fn workload(
         captures: &[&EvidenceCapture<Self>],

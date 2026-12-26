@@ -49,6 +49,10 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
     pub(super) fn is_committed(&self) -> bool {
         self.range.is_some()
     }
+    /// What was read, in the words of the original manifest. `None` if there is none.
+    pub(super) fn source(&self) -> Option<&D::Source> {
+        self.range.as_ref().map(|range| &range.manifest().source)
+    }
     /// What it took to find out where the original is, or that there is none.
     pub(super) fn usage(&self) -> Result<SessionUsage> {
         self.fence.check()?;

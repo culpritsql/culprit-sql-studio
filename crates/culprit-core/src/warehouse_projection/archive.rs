@@ -122,6 +122,10 @@ impl ArchiveDomain for NativeRange {
         Ok(RetainedPlan::Parsed(Box::new(plan)))
     }
 
+    fn tells_of(source: &CollectionDescription) -> bool {
+        telemetry::tells_of(source, &BuiltinWarehouseProjection)
+    }
+
     fn qualify(captures: &[&EvidenceCapture], check: &dyn Fn() -> Result<()>) -> Result<Self::Qualified> {
         telemetry::recorded_windows(captures, check)
     }

@@ -289,6 +289,17 @@ impl AnalyticalReadStore for Store {
         request.validate(contract)?;
         Ok(culprit_evidence::analytical::test_support::window_arrival(&self.published_for(request), request))
     }
+    async fn window_parts(
+        &self,
+        contract: &culprit_evidence::delivery::contract::Contract,
+        request: &culprit_evidence::analytical::evidence::WindowPartsQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        let published = self.published_for(&request.window);
+        Ok(culprit_evidence::analytical::test_support::window_parts(&published, request))
+    }
     async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         Ok(3)

@@ -236,24 +236,32 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         .await
     }
 
-    /// The capture of a range that the warehouse named. `None` if the recovery store has no such capture.
+    /// The capture of a range that the warehouse named. `choose` says from its original description which rows are worth a
+    /// read. Without any, the warehouse isn't asked.
     pub(super) async fn read_named(
         &mut self,
         range_id: &str,
-        families: &[EvidenceFamily],
-    ) -> Result<Option<EvidenceCapture<D>>> {
+        choose: impl FnOnce(&D::Source) -> Result<Vec<EvidenceFamily>>,
+    ) -> Result<NamedCapture<D>> {
         let ranges = self.ranges.clone();
         self.perform(
-            |budget| EvidenceRequest { range_id: range_id.into(), families: families.to_vec(), budget }.validate(),
+            |budget| match valid_digest(range_id) {
+                true => budget.validate(),
+                false => Err(DeliveryProblem::InvalidContract.error()),
+            },
             |service, budget, fence| async move {
                 let original = OriginalRead::open(service, range_id, &ranges, budget, fence).await?;
-                if !original.is_committed() {
-                    return Ok((None, original.usage()?));
+                let Some(source) = original.source() else {
+                    return Ok((NamedCapture::NotCommitted, original.usage()?));
+                };
+                let families = choose(source)?;
+                if families.is_empty() {
+                    return Ok((NamedCapture::NotWanted, original.usage()?));
                 }
                 let read = |service: &'a EvidenceService<D>, range, recovery, budget| async move {
-                    let capture = service.reader.read_capture(&range, families, budget, Some(&recovery)).await?;
+                    let capture = service.reader.read_capture(&range, &families, budget, Some(&recovery)).await?;
                     let metrics = capture.metrics().clone();
-                    Ok((Some(capture), metrics))
+                    Ok((NamedCapture::Read(Box::new(capture)), metrics))
                 };
                 original.read(read).await
             },
@@ -351,6 +359,14 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         self.remaining = Some(remaining);
         Ok(result)
     }
+}
+
+/// What came of a range that the warehouse named.
+pub(super) enum NamedCapture<D: ArchiveDomain> {
+    Read(Box<EvidenceCapture<D>>),
+    /// The recovery store has no such capture.
+    NotCommitted,
+    NotWanted,
 }
 
 #[derive(Clone)]

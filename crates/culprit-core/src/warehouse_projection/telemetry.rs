@@ -11,7 +11,7 @@ use culprit_evidence::original_projection::{
     admit_captures_in, references::from_capture, remap_integrity, state::CapturedRows, wait_intervals::WaitIntervals,
 };
 use culprit_model::{Result, UtcInstant, error_detail::CollectionStop, locate_error};
-use culprit_protocol::{WarehouseWindowGap, WindowNativeClock, WindowReplicationPoint};
+use culprit_protocol::{WarehouseProjection, WarehouseWindowGap, WindowNativeClock, WindowReplicationPoint};
 use schema::SchemaHeads;
 
 use crate::{
@@ -24,6 +24,35 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// By the range of the capture. They are checked before anybody opens the other captures.
 pub(super) type RecordedWindows = BTreeMap<String, WindowRecordedCapture>;
+
+/// Whether the telemetry of a window has a part for a capture, or explains a query history or a spill with it. `project`
+/// leaves out what this refuses, so a new part appears only once it is named here. What an engine shows as it was recorded
+/// is operational too.
+pub(super) fn tells_of(
+    source: &crate::telemetry::CollectionDescription,
+    projection: &BuiltinWarehouseProjection,
+) -> bool {
+    let observation = &source.observation;
+    match observation.snapshot().map(|snapshot| snapshot.dataset) {
+        Some(dataset) => {
+            dataset.is_catalog()
+                || matches!(
+                    dataset,
+                    SnapshotDataset::Operational | SnapshotDataset::Jobs | SnapshotDataset::Replication
+                )
+                || dataset.stream() == culprit_protocol::TelemetryStream::WaitCounterSamples
+                || projection.operational_read(dataset).is_some()
+                || projection.spill_definitions(dataset)
+        }
+        None => {
+            observation.activity().is_some()
+                || matches!(
+                    observation.collection(),
+                    TelemetryCollection::ResourceHistory | TelemetryCollection::DeadlockHistory
+                )
+        }
+    }
+}
 
 pub(super) fn recorded_windows(
     captures: &[&EvidenceCapture],
@@ -88,6 +117,9 @@ pub(super) fn project(
         };
         admit_captures_in([*capture], roster)?;
         let owner = roster.require(&source.target.engine())?;
+        if !tells_of(source, projection) {
+            continue;
+        }
         let native_clock = source.observation.envelope().native_clock();
 
         telemetry.recorded.extend(recorded.remove(capture.range_id()));
