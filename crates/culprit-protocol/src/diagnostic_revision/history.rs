@@ -554,7 +554,7 @@ mod tests {
         ActivityPopulation, CollectionTarget, SourcePartition,
         diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation},
     };
-    use culprit_model::{EngineId, identity::ConfiguredConnectionIdentity};
+    use culprit_model::{DatabaseIdentity, EngineId, identity::ConfiguredConnectionIdentity};
 
     #[derive(Clone, Debug, PartialEq, Serialize)]
     struct Polled;
@@ -626,6 +626,9 @@ mod tests {
     fn an_incident_has_the_same_name_whatever_its_first_row_hides_and_another_one_for_every_other_row() {
         let kept = |observation: &str, number: u32, original: &[u8]| {
             let mut history = point();
+            let shop =
+                DatabaseIdentity::server(EngineId::from_static("postgres"), "shop", "db.example.test", 5432, None);
+            history.scope.target = CollectionTarget::Database(shop);
             history.first = serde_json::from_value(serde_json::json!({
                 "capture": {
                     "observation_id": observation,
