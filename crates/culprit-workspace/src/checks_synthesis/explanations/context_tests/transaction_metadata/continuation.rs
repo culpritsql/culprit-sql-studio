@@ -18,6 +18,8 @@ struct Captures {
     fresh: EvidenceCapture,
     second: EvidenceCapture,
     revision: DiagnosticRevision,
+    /// What the poll leaves that saw the wait last.
+    seen: DiagnosticCheckpoint,
 }
 impl Captures {
     fn originals<'a>(&'a self, history: &'a EvidenceCapture) -> Vec<&'a EvidenceCapture> {
@@ -41,15 +43,7 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
     let native = fresh.verified_original().unwrap();
     let reference = native.reference(0).unwrap();
     let TelemetryRecord::Activity(actor) = &fresh.records()[0].row().record else { panic!() };
-    let previous = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: episode.scope.target.clone(),
-        input: episode.latest.capture_ref(),
-        watch: None,
-        ended: vec![],
-        recorded: vec![],
-        episodes: vec![episode.clone()],
-    };
+    let previous = DiagnosticCheckpoint { episodes: vec![episode.clone()], ..begun(&basis) };
     let update = observe_diagnostic_activity(
         fresh.source(),
         native.original(),
@@ -59,7 +53,8 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
         "2020-01-01T12:01:11Z",
     )
     .unwrap();
-    let before = update.checkpoint.episodes.into_iter().find(|next| next.id == episode.id).unwrap();
+    let seen = update.checkpoint;
+    let before = seen.episodes.iter().find(|next| next.id == episode.id).unwrap().clone();
     let focus = SourceReadFocus::from_followup_input(
         SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
         &before,
@@ -100,7 +95,7 @@ async fn captures(case: Continued, sequence: u64) -> Captures {
     assert_eq!(revision.previous_revision.as_ref(), Some(&collecting.revision));
     assert_eq!(revision.episode.first, before.first);
     assert_eq!(revision.episode.source_reads.iter().count(), 2);
-    Captures { basis, first, fresh, second, revision }
+    Captures { basis, first, fresh, second, revision, seen }
 }
 fn assert_first_context(fixture: &Captures, incident: &DerivedIncident, expected_overflows: usize) {
     let first = fixture.first.verified_original().unwrap().reference(0).unwrap();
@@ -207,44 +202,44 @@ async fn empty_ended_partial_unknown_changed_reset_or_missing_counter_never_eras
 async fn independently_proved_recovery_keeps_the_first_point_and_unavailable_second_in_latest_gold_history() {
     let sequence = 917_000;
     let fixture = captures(Continued::Empty, sequence).await;
-    let mut source = fixture.fresh.source().clone();
-    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
-        panic!()
-    };
-    frame.at = "2020-01-01T12:03:00Z".into();
-    frame.observed_from = frame.at.clone();
-    frame.observed_until = frame.at.clone();
-    frame.native_rows = 0;
-    frame.observations = 0;
-    frame.coverage = StateSourceCoverage::collected(source.source.clone(), 0);
-    let empty = retained(source, vec![], sequence + 5).await;
-    let previous = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: fixture.revision.episode.scope.target.clone(),
-        input: fixture.revision.episode.latest.capture_ref(),
-        watch: None,
-        ended: vec![],
-        recorded: vec![],
-        episodes: vec![fixture.revision.episode.clone()],
-    };
-    let update = observe_diagnostic_activity(
-        empty.source(),
-        empty.verified_original().unwrap().original(),
-        &[],
-        Some(&previous),
-        &ActivityPolicy::default(),
-        "2020-01-01T12:03:01Z",
-    )
-    .unwrap();
-    let recovered =
-        update.revisions.into_iter().find(|revision| revision.episode.id == fixture.revision.episode.id).unwrap();
+    let mut state = DiagnosticCheckpoint { episodes: vec![fixture.revision.episode.clone()], ..fixture.seen.clone() };
+    let mut last = None;
+    // Other requests can wait for the same in a moment. So the incident ends when the polls saw nobody wait for 15 minutes.
+    for minute in (3..=17).step_by(2) {
+        let at = format!("2020-01-01T12:{minute:02}:00Z");
+        let mut source = fixture.fresh.source().clone();
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+            panic!()
+        };
+        (frame.at, frame.observed_from, frame.observed_until) = (at.clone(), at.clone(), at.clone());
+        frame.native_rows = 0;
+        frame.observations = 0;
+        frame.coverage = StateSourceCoverage::collected(source.source.clone(), 0);
+        let empty = retained(source, vec![], sequence + 10 + minute).await;
+        let original = empty.verified_original().unwrap();
+        let update = observe_diagnostic_activity(
+            empty.source(),
+            original.original(),
+            &[],
+            Some(&state),
+            &ActivityPolicy::default(),
+            &at,
+        )
+        .unwrap();
+        assert_eq!(update.checkpoint.episodes.is_empty(), minute == 17, "{at}");
+        let ended = update.revisions.into_iter().find(|revision| revision.episode.id == fixture.revision.episode.id);
+        assert_eq!(ended.is_some(), minute == 17, "{at}");
+        state = update.checkpoint;
+        last = ended.map(|ended| (empty, ended));
+    }
+    let (empty, recovered) = last.unwrap();
     assert_eq!(recovered.episode.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(recovered.episode.recovery.is_some());
     assert_eq!(recovered.episode.source_reads, fixture.revision.episode.source_reads);
-    let revision = history_revision(recovered, sequence + 6).await;
+    let revision = history_revision(recovered, sequence + 40).await;
     let mut originals = fixture.originals(&revision);
     originals.push(&empty);
-    let output = project_at(&originals, vec![], "2020-01-01T12:04:00Z").unwrap();
+    let output = project_at(&originals, vec![], "2020-01-01T12:18:00Z").unwrap();
     assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert_first_context(&fixture, &output.incidents[0], 1);
 }

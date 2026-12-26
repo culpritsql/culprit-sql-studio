@@ -24,8 +24,8 @@ use crate::capture_fixtures::transaction_metadata::seen_by_the_poll_before;
 use crate::{Provider, TelemetryRequest};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{
-    NativeActivityIdentity, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::Result,
-    t,
+    Counter, NativeActivityIdentity, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus,
+    error::Result, t,
 };
 use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -37,7 +37,7 @@ use culprit_postgres_provider::native_test_support::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, SourceReadHeader, SourceShutdown,
-    TelemetryStream, collector_fleet::ActivityPolicy,
+    TelemetryStream, blocking::PollWatch, collector_fleet::ActivityPolicy,
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -324,7 +324,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: mx_answered_ep.scope.target.clone(),
         input: mx_answered_ep.latest.capture_ref(),
-        watch: None,
+        watch: Some(nobody_waited_since(&mx_basis)),
         ended: vec![],
         recorded: vec![],
         episodes: vec![mx_answered_ep.clone()],
@@ -476,6 +476,16 @@ async fn build_basis_episode(
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
             .unwrap();
     (basis, episode, focus, execution)
+}
+
+/// The polls after this one saw nobody wait for 16 minutes. The incident goes on until 15 of them have passed, because the
+/// next request can wait for the same in a moment. The test doesn't sit through them.
+fn nobody_waited_since(basis: &EvidenceCapture) -> PollWatch {
+    let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
+    let mut watch = seen_by_the_poll_before(basis.source(), actor).watch.unwrap();
+    watch.reached.polls += 10;
+    watch.reached.covered_ms = Counter::new(16 * 60 * 1_000);
+    watch
 }
 
 async fn evaluate_single_point(

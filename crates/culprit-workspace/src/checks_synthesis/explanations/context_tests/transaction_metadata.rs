@@ -37,6 +37,22 @@ async fn scenario_with_slru(
 ) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, Option<EvidenceCapture>) {
     scenario_point(case, sequence, slru.map_or(InitialPoint::Ordinary, InitialPoint::Retained)).await
 }
+/// What the poll leaves that began the incident. It is the second in a row that shows the wait.
+fn begun(basis: &EvidenceCapture) -> DiagnosticCheckpoint {
+    let original = basis.verified_original().unwrap();
+    let reference = original.reference(0).unwrap();
+    let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
+    observe_diagnostic_activity(
+        basis.source(),
+        original.original(),
+        &[DiagnosticActivityRow { reference: &reference, observation: actor }],
+        Some(&seen_by_the_poll_before(basis.source(), actor)),
+        &ActivityPolicy::default(),
+        "2020-01-01T12:00:01Z",
+    )
+    .unwrap()
+    .checkpoint
+}
 async fn scenario_point(
     case: Case,
     sequence: u64,
@@ -49,20 +65,12 @@ async fn scenario_point(
     };
     let input = transaction_metadata_original_of(case);
     let basis = retained(input.source, vec![input.original.record], sequence).await;
-    let original = basis.verified_original().unwrap();
-    let reference = original.reference(0).unwrap();
-    let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
-    let episode = DiagnosticEpisode::start(
-        basis.source().diagnostic_scope().unwrap(),
-        DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
-            key: actor.key.clone(),
-            statement_identity: actor.statement_identity.clone(),
-            mechanism,
-        })),
-        culprit_model::UtcInstant::parse(&basis.source().observation.activity().unwrap().at).unwrap(),
-        reference,
-    )
-    .unwrap();
+    let [episode] = <[_; 1]>::try_from(begun(&basis).episodes).unwrap();
+    assert!(matches!(
+        &episode.signal,
+        DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { mechanism: seen, .. }))
+            if *seen == mechanism
+    ));
     let focus = episode
         .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
         .unwrap()
