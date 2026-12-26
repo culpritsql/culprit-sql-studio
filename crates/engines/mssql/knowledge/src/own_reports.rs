@@ -252,6 +252,7 @@ where
             sources: ReadSources::Only(PERFORMANCE_COUNTERS.id),
             archive: Archive::Masked("counter-ratios"),
             local: None,
+            window: None,
             explain: counter_ratios::saved,
         },
         SavedReportDecl {
@@ -313,6 +314,7 @@ where
                 without_query_grant: WithoutQueryGrant::Refused,
                 json: performance_counters::local,
             }),
+            window: None,
             explain: performance_counters::saved,
         },
         SavedReportDecl {

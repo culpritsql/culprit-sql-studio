@@ -8,9 +8,12 @@ use crate::{
     histograms::{self, HistogramDiagnosis, histogram_queries},
 };
 use culprit_check_kit::{
-    Check, CheckDecl, Contributed, SharedCheck,
+    Check, Contributed, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_checks::{
+        BesideShared, CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
+        OwnIndexAdvice,
+    },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
@@ -46,6 +49,7 @@ impl<Row: 'static, Read: 'static, Focus: 'static> OwnChecks for MysqlFact<Row, R
             },
         },
     ];
+    const BESIDE: &'static [BesideShared<Self>] = &[];
 
     /// A scan reads the health of its cluster itself. No check reads another fact, and a capture that was attached to the scan
     /// can be about another server.
@@ -55,14 +59,6 @@ impl<Row: 'static, Read: 'static, Focus: 'static> OwnChecks for MysqlFact<Row, R
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(Some(Box::new(ConfigDiagnosis)))
-    }
-
-    fn beside<'s>(
-        _: SharedCheck,
-        _: &'static CheckDecl,
-        _: &dyn OwnEvidence<'s, Self>,
-    ) -> Result<Option<Box<dyn Check + 's>>> {
-        Ok(None)
     }
 }
 
