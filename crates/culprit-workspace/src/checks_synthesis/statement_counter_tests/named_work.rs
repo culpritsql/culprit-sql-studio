@@ -73,9 +73,11 @@ async fn names_the_heavy_statement(server: (Flavor, &str)) {
     let output = project_with_context(&counters, &[&texts]);
     output.validate().unwrap();
     assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
-    let most = output.findings.iter().filter(|row| row.finding.check == "work-share").collect::<Vec<_>>();
-    let [most] = most.as_slice() else { panic!("{} statements did most of the work", most.len()) };
-    assert_eq!(most.case.first_sql().as_deref(), Some(ORDERS), "{:#?}", most.case);
+    // It has most of the time and needs the most time. That is one case, and the check of the time speaks for both.
+    let findings = output.findings.iter();
+    let most = findings.filter(|row| row.case.first_sql().as_deref() == Some(ORDERS)).collect::<Vec<_>>();
+    let [most] = most.as_slice() else { panic!("{} findings about it", most.len()) };
+    assert_eq!(most.finding.check, "heavy-query");
 
     let [named] = most.case.participants.entries.as_slice() else { panic!("{:#?}", most.case.participants) };
     let [known] = named.statements.as_slice() else { panic!("{named:#?}") };

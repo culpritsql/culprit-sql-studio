@@ -4,8 +4,9 @@ use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use crate::capture_fixtures::own_reports;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::plan::digest;
-use culprit_model::{derived_diagnosis::DerivedAttributionStatus, t, time::SourceContinuity};
+use culprit_model::{derived_diagnosis::DerivedAttributionStatus, i18n::Message, t, time::SourceContinuity};
 use culprit_protocol::SourcePartition;
+use std::iter;
 
 fn observe_all(capture: &EvidenceCapture, at: &str) -> Vec<DiagnosticEpisode> {
     let original = capture.verified_original().unwrap();
@@ -81,6 +82,14 @@ async fn history_many(episodes: Vec<DiagnosticEpisode>, sequence: u64) -> Eviden
     retained(source, records, sequence).await
 }
 
+/// The report explains what failed. The incident adds when, because a failure like this is over at once.
+fn told_with_its_time(incident: &DerivedIncident, explained: &str) -> String {
+    let moments = incident.entry.moments.as_ref().expect("a failure of one moment");
+    let when = culprit_checks::moments::happened(moments);
+    let sentences: Vec<_> = iter::once(explained.to_owned()).chain(when.iter().map(Message::render)).collect();
+    sentences.join("\n\n")
+}
+
 #[tokio::test]
 async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_without_inventing_participants() {
     for (sequence, case) in [(940_001, Case::Memory), (940_003, Case::MemoryPool)] {
@@ -102,14 +111,16 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
                 &incident.developer_action,
                 &incident.verification,
             ];
-            let reported = expected.entries.iter().map(|entry| {
-                [&entry.title, &entry.explanation, &entry.investigation, &entry.verify].map(|text| text.as_str())
-            });
-            assert!(
-                reported.clone().any(|entry| entry == told),
-                "{told:#?} isn't one of {:#?}",
-                reported.collect::<Vec<_>>()
-            );
+            let reported: Vec<_> = expected
+                .entries
+                .iter()
+                .map(|entry| {
+                    let explained = told_with_its_time(incident, entry.explanation.as_str());
+                    [entry.title.as_str(), &explained, entry.investigation.as_str(), entry.verify.as_str()]
+                        .map(str::to_owned)
+                })
+                .collect();
+            assert!(reported.iter().any(|entry| *entry == told), "{told:#?} isn't one of {reported:#?}");
             let names_pool = incident.claimed().contains("in the elastic pool fixture-native-pool");
             assert_eq!(names_pool, case == Case::MemoryPool);
             assert!(incident.case.participants.is_empty());
@@ -148,7 +159,7 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
             assert!(
                 expected.entries.iter().any(|entry| {
                     incident.victim_summary == entry.title.as_str()
-                        && incident.claimed() == entry.explanation.as_str()
+                        && incident.claimed() == told_with_its_time(incident, entry.explanation.as_str())
                         && incident.developer_action == entry.investigation.as_str()
                         && incident.verification == entry.verify.as_str()
                 }),

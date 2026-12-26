@@ -424,11 +424,10 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     assert_eq!(incident.with(Role::Context).len(), MAX_PARTICIPANTS - 1);
     assert_eq!(incident.case.participants.omitted_entries, 9);
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
-    assert_eq!(
-        incident.claimed(),
-        full_report.summary.as_str(),
-        "full-roster interpretation is retained before presentation selection"
-    );
+    // The report interprets the whole roster, before anybody selects whom to show. Then the poll says how often it saw it.
+    let how_often = "The activity poll saw this wait in 1 of 1 samples. \
+                     The largest number of requests that waited for it at the same moment was 1.";
+    assert_eq!(incident.claimed(), [full_report.summary.as_str(), how_often].join("\n\n"));
     assert!(
         incident.entry.reasons.iter().any(|reason| reason
             == &t!("view.synthesis.limit.participants", participants = "9", waits = "0", resources = "0"))
