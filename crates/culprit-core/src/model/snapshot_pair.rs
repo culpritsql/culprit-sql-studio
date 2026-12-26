@@ -112,12 +112,14 @@ impl Snapshot {
 
     pub fn from_parts(base: SnapshotBase, native: SnapshotNative) -> Result<Self> {
         let fields = base.fields();
-        if fields.server.engine != native.owner
-            || fields
-                .scan_request
-                .as_ref()
-                .is_some_and(|request| request.population == portable_resources::PopulationIntent::Explicit)
-                != native.native_workload_selector.is_some()
+        if fields.server.engine != native.owner {
+            return Err(invalid_pair().with_hint(native.owner.to_string()));
+        }
+        if fields
+            .scan_request
+            .as_ref()
+            .is_some_and(|request| request.population == portable_resources::PopulationIntent::Explicit)
+            != native.native_workload_selector.is_some()
             || native.native_workload_selector.as_ref().is_some_and(|selector| !selector.is_valid())
             || (native.pressure.is_some() && fields.pressure.is_none())
             || native.tables.iter().any(|(i, facts)| {

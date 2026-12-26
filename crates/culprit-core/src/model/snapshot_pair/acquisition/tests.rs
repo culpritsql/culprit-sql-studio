@@ -17,8 +17,8 @@ fn sql_server_pair_preserves_snapshot_and_disclosure_and_refuses_a_foreign_sourc
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::SQLITE]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let wrong = roster.require(&engine_ids::SQLITE).unwrap();
-    assert!(SnapshotAcquisition::from_mssql(pair.clone()).unwrap().compose(wrong, &roster).is_err());
-    let acquired = SnapshotAcquisition::from_mssql(pair).unwrap().compose(owner, &roster).unwrap();
+    assert!(SnapshotAcquisition::from(pair.clone()).compose(wrong, &roster).is_err());
+    let acquired = SnapshotAcquisition::from(pair).compose(owner, &roster).unwrap();
     assert_eq!(serde_json::to_vec(&acquired).unwrap(), serde_json::to_vec(&original).unwrap());
 
     let redact = |snapshot| {
@@ -248,6 +248,22 @@ fn a_table_holds_facts_of_its_own_engine_only() {
         assert!(draft.checked_pair().is_err());
         assert!(serde_json::from_value::<SnapshotDraft>(serde_json::to_value(&draft).unwrap()).is_err());
     }
+}
+
+#[test]
+fn a_scan_that_meets_the_wrong_engine_is_refused_with_the_name_of_its_own() {
+    let draft: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    let pair = draft.checked_pair().unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES, engine_ids::SQLITE]).unwrap();
+    let other = roster.require(&engine_ids::SQLITE).unwrap();
+    let refused = SnapshotAcquisition::from(pair.clone()).compose(other, &roster).unwrap_err();
+    assert_eq!(refused.hint.as_deref(), Some("postgres"));
+
+    let facts = crate::SnapshotNative::empty(engine_ids::MYSQL);
+    let refused = crate::Snapshot::from_parts(pair.base().clone(), facts).unwrap_err();
+    assert_eq!(refused.hint.as_deref(), Some("mysql"));
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage);
 }
 
 #[test]

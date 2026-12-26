@@ -26,22 +26,20 @@ enum Acquisition {
     Sqlite(Box<SqliteAcquisition>),
 }
 
+/// An engine's adapter hands over a snapshot that is finished. It already holds facts of its own engine only.
+impl From<Snapshot> for SnapshotAcquisition {
+    fn from(snapshot: Snapshot) -> Self {
+        Self(Acquisition::Checked(Box::new(snapshot)))
+    }
+}
+
 impl SnapshotAcquisition {
     /// Seal an engine's assembled input at the driver boundary. Native facts must belong to its source.
     pub fn from_snapshot(draft: SnapshotDraft) -> Result<Self> {
         if draft.server.engine == engine_ids::CLICKHOUSE {
             return Err(CollectionStop::InvalidPage.error());
         }
-        let snapshot = Snapshot::try_from(draft)?;
-        Ok(Self(Acquisition::Checked(Box::new(snapshot))))
-    }
-
-    /// Seal a SQL Server scan built from its portable fields and settled native originals.
-    pub fn from_mssql(snapshot: Snapshot) -> Result<Self> {
-        if snapshot.native().owner != engine_ids::MSSQL {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        Ok(Self(Acquisition::Checked(Box::new(snapshot))))
+        Snapshot::try_from(draft).map(Self::from)
     }
 
     pub fn from_clickhouse(input: ClickHouseAcquisition) -> Self {
@@ -62,7 +60,8 @@ impl SnapshotAcquisition {
             Acquisition::Mysql(input) => input.base(),
             Acquisition::Sqlite(input) => input.base(),
         };
-        ResolvedServer::open(&base.fields().server, owner)?;
+        let server = &base.fields().server;
+        ResolvedServer::open(server, owner).map_err(|refused| refused.with_hint(server.engine.to_string()))?;
         let snapshot = match self.0 {
             Acquisition::Checked(snapshot) => *snapshot,
             Acquisition::Postgres(input) => input.compose()?,

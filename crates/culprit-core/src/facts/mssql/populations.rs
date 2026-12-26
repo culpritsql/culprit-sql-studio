@@ -54,7 +54,7 @@ impl SnapshotAcquisition {
         let mut shared = SharedScan::from_readings(input.base, input.originals, input.followup_coverage);
         shared.base.runtime_populations = input.workloads.catalog;
         shared.apply_workload(input.workloads.requested, options)?;
-        Self::from_mssql(shared.finish(options)?)
+        shared.finish(options).map(Self::from)
     }
 }
 
@@ -101,7 +101,7 @@ fn project_with_limit(
         },
     )?;
     shared.apply_workload(workloads.requested, options)?;
-    PopulationAcquisition::from_mssql_pairs(shared.finish(options)?, populations, workloads.catalog, options, limit)
+    PopulationAcquisition::from_checked(shared.finish(options)?, populations, workloads.catalog, options, limit)
 }
 
 #[cfg(test)]
