@@ -201,7 +201,8 @@
         "omitted_entries": 0,
         "omitted_edges": 0,
         "omitted_shared_waits": 0,
-        "omits_looks": false
+        "omits_looks": false,
+        "shortens_texts": false
       }
     },
     "guidance": "historical-requires-fresh-verification"
