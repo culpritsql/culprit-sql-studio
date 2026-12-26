@@ -682,8 +682,7 @@ fn observed_boundary(
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    let reference =
-        DiagnosticEvidenceRef::from_export(&source, &digest(capture.observation_id.as_bytes()), &row, 0).unwrap();
+    let reference = boundary_reference(&source, &row);
     let update = observe_diagnostic_original(
         &source,
         &reference.capture_ref(),
@@ -696,19 +695,26 @@ fn observed_boundary(
     (source, row, update)
 }
 
+fn boundary_reference(source: &CollectionDescription, row: &ExportedRecord) -> DiagnosticEvidenceRef {
+    DiagnosticEvidenceRef::from_export(source, &digest(row.capture.observation_id.as_bytes()), row, 0).unwrap()
+}
+
 #[test]
 fn cleanup_question_requires_the_existing_attention_age_on_the_exact_authenticated_boundary() {
     let seed = fixture(true);
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors);
+    let (_, _, opened) = observed_boundary(&seed, Some("1801"), "2020-01-01T12:00:01Z", None);
+    let asked = opened.checkpoint.episodes[0].source_read_focus(question).unwrap().unwrap();
     for (age, expected) in
         [(None, false), (Some("0"), false), (Some("1799"), false), (Some("1800"), true), (Some("3600"), true)]
     {
         let (source, row, update) = observed_boundary(&seed, age, "2020-01-01T12:00:01Z", None);
-        assert_eq!(update.checkpoint.episodes.len(), 1, "all original boundary observations remain history");
-        let episode = &update.checkpoint.episodes[0];
-        let focus = episode
-            .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
-            .unwrap()
-            .unwrap();
+        let basis = boundary_reference(&source, &row);
+        // The same question about this observation. Only its age may decide whether it's refused.
+        let focus = SourceReadFocus { basis: Box::new(basis), ..asked.clone() };
+        let nominated: Vec<_> =
+            update.checkpoint.episodes.iter().map(|episode| episode.source_read_focus(question).unwrap()).collect();
+        assert_eq!(nominated, Vec::from_iter(expected.then(|| Some(focus.clone()))), "{age:?}");
         assert_eq!(focus.matches_original(&source, &row), expected, "{age:?}");
         assert_eq!(focus.matches_basis(&source, &row, &seed.execution), expected, "{age:?}");
         if expected {
@@ -749,19 +755,19 @@ fn replay_cannot_introduce_a_cleanup_read_after_the_adverse_boundary_has_advance
 }
 
 #[test]
-fn a_boundary_first_seen_young_can_pin_its_first_adverse_original_without_rebinding_later() {
+fn a_boundary_first_seen_young_pins_its_first_adverse_original_without_rebinding_later() {
     let seed = fixture(true);
     let (_, _, young) = observed_boundary(&seed, Some("30"), "2020-01-01T12:00:01Z", None);
     let (source, row, adverse) =
         observed_boundary(&seed, Some("1830"), "2020-01-01T12:30:01Z", Some(&young.checkpoint));
+    assert!(young.checkpoint.episodes.is_empty(), "a transaction of half a minute is no incident");
     let episode = &adverse.checkpoint.episodes[0];
-    assert_eq!(episode.first, young.checkpoint.episodes[0].first);
-    assert_ne!(episode.latest, episode.first);
+    assert_eq!(episode.first, boundary_reference(&source, &row));
     let focus = episode
         .source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
         .unwrap()
         .unwrap();
-    assert_eq!(*focus.basis, episode.latest);
+    assert_eq!(*focus.basis, episode.first);
     assert!(focus.matches_original(&source, &row));
     let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
     let mut checkpoint = adverse.checkpoint;
@@ -776,7 +782,7 @@ fn a_boundary_first_seen_young_can_pin_its_first_adverse_original_without_rebind
             .unwrap(),
         focus
     );
-    assert_eq!(retained.first, young.checkpoint.episodes[0].first);
+    assert_eq!(retained.first, *focus.basis);
     let deferred = retained
         .transition_source_read(
             &focus,
