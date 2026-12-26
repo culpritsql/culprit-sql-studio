@@ -139,7 +139,8 @@ fn read(
             scope: Tally::SCOPE,
             identity: NativeQueryIdentity { query_id: id.to_string(), qualifiers: BTreeMap::new() },
             observed_at: until.clone(),
-            reset: ResetMarker::Unknown,
+            // Without a start, the server can have counted the statement anew in between.
+            reset: ResetMarker::At(at("10:30:00").as_str().into()),
             totals: totals.clone(),
             distributions: vec![],
         })
