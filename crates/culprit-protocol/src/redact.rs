@@ -29,6 +29,7 @@ pub enum FactShareDisposition {
 }
 
 /// A source that a shared copy goes without, and why.
+#[derive(Debug)]
 pub struct SharingGap {
     pub source: &'static str,
     pub reason: culprit_model::i18n::Message,

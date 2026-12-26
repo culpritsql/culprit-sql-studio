@@ -3,8 +3,8 @@
 use crate::family::{self, connection_limit_words, replica_view};
 use crate::{analysis_policy, request_policy, scan_sources, settings, sql_lint, statements, wait_policy};
 use culprit_check_kit::own_policies::{
-    CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, ReplicationRows,
-    SavedSetting, SettingPolicy, is_named_after,
+    CounterPolicy, CounterSharing, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy,
+    ReplicationRows, SavedSetting, SettingPolicy, is_named_after,
 };
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_check_kit::replication::LagAdvice;
@@ -31,7 +31,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
             queue: None,
         }),
         connection_outcomes: None,
-        counters: CounterPolicy { owns: None, admits: None, known_property: None },
+        counters: CounterPolicy { owns: None, admits: None, sharing: CounterSharing::Known(|_| false) },
         statement_error: None,
         statement_member: Some(statements::counter_member),
         replication: Some(ReplicationPolicy {

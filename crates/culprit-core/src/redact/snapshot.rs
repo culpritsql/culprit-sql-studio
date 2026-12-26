@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 
 use super::{Snapshot, SourceLabels};
-use crate::NativeSnapshotRedaction;
 use culprit_check_kit::{own_policies::OwnPolicies, partition_tail::PartitionPolicy};
 use culprit_model::Engine;
 use culprit_model::plan::shown_text;
@@ -30,7 +29,6 @@ pub(super) fn redact_snapshot_with<E: From<culprit_model::Error>>(
 struct SnapshotShare<'a> {
     original: &'a Snapshot,
     profile: &'static culprit_model::Profile,
-    redaction: &'a dyn NativeSnapshotRedaction,
     own: &'static OwnPolicies,
     partition: Option<PartitionPolicy>,
     /// The database, schemas, tables, columns and indexes of the scan.
@@ -53,7 +51,6 @@ impl<'a> SnapshotShare<'a> {
         Self {
             original,
             profile,
-            redaction: crate::native_spec(owner).snapshot_redaction(),
             own,
             partition: crate::analysis::partition_tail::admitted(profile, own.partitions),
             names: names(original),
@@ -108,10 +105,10 @@ impl<'a> SnapshotShare<'a> {
 #[cfg(test)]
 mod tests {
     use super::SnapshotShare;
-    use crate::{NativeSnapshotRedaction, SharingGap};
+    use culprit_check_kit::own_policies::{CounterPolicy, CounterSharing, OwnPolicies};
     use culprit_model::lookup_observer::observe_policy;
-    use culprit_model::native_counters::NativeCounterSet;
     use culprit_portable_roster::{builtin_roster, engine_ids};
+    use culprit_protocol::redact::SharingGap;
 
     #[test]
     fn sharing_uses_one_native_selection_for_labels_settings_and_all_wait_rows() {
@@ -123,33 +120,25 @@ mod tests {
         assert!(!original.waits.is_empty());
         let snapshot = crate::test_support::snapshot(&roster, &original);
         let (shared, _, native, _) = observe_policy(|| crate::redact::redact_snapshot_in(&snapshot).unwrap());
-        assert_eq!(native, 2, "its answers and its redaction are looked up once each, however many rows there are");
+        assert_eq!(native, 1, "its answers are looked up once, however many rows there are");
         assert_eq!(shared.waits.len(), original.waits.len());
     }
 
-    struct RejectCounters;
-
-    impl NativeSnapshotRedaction for RejectCounters {
-        fn resource_counters(
-            &self,
-            _counters: Vec<NativeCounterSet>,
-            _known: Option<fn(&str) -> bool>,
-        ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
-            Err(vec![SharingGap {
-                source: crate::source_id::RESOURCES,
-                reason: culprit_model::message!("collection.invalid_source"),
-            }])
-        }
-    }
-
     #[test]
-    fn a_redaction_policy_can_reject_a_read_without_implementing_other_engine_services() {
+    fn counters_that_their_engine_refuses_are_missing_from_the_copy_with_a_reason() {
         let roster = builtin_roster();
         let owner = roster.require(&engine_ids::MYSQL).unwrap();
         let mut original = crate::analysis::waits::snapshot_with(owner.id());
         original.pressure.get_or_insert_default().native.resource_counters = Some(Vec::new());
         let mut shared = original.clone();
-        let mut projection = SnapshotShare { redaction: &RejectCounters, ..SnapshotShare::new(&original, owner) };
+        let refuse = |_| {
+            let reason = culprit_model::message!("collection.invalid_source");
+            Err(vec![SharingGap { source: crate::source_id::RESOURCES, reason }])
+        };
+        let projection = SnapshotShare::new(&original, owner);
+        let counters = CounterPolicy { sharing: CounterSharing::Own(refuse), ..projection.own.counters };
+        let own = Box::leak(Box::new(OwnPolicies { counters, ..*projection.own }));
+        let mut projection = SnapshotShare { own, ..projection };
         projection.project(&mut shared, |plan| crate::redact::redact_plan_in_roster(plan, &roster)).unwrap();
         assert!(original.pressure.unwrap().native.resource_counters.is_some());
         assert!(shared.pressure.unwrap().native.resource_counters.is_none());

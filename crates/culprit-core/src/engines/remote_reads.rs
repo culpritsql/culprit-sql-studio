@@ -1,0 +1,27 @@
+//! What a statement read from the machines that keep its data, in the one form that a saved row has room for.
+use culprit_knowledge_roster::RemoteReads;
+use culprit_model::EngineId;
+use culprit_protocol::{
+    QueryHistoryDescription,
+    own_remote_reads::{self, OwnRemoteReads},
+    redact::SharingGap,
+};
+
+pub(crate) type RemoteReadStatistics = <RemoteReads as OwnRemoteReads>::Statistics;
+pub(crate) type RemoteReadSummary = <RemoteReads as OwnRemoteReads>::Summary;
+
+pub(crate) fn admits_history(engine: &EngineId, history: &QueryHistoryDescription) -> bool {
+    own_remote_reads::admits_history::<RemoteReads>(engine, history)
+}
+
+pub(crate) fn admits_row(
+    engine: &EngineId,
+    row: &crate::telemetry::RuntimeMeasurement,
+    history: Option<&QueryHistoryDescription>,
+) -> bool {
+    own_remote_reads::admits_row::<RemoteReads>(engine, row, history)
+}
+
+pub(crate) fn share(engine: &EngineId, summary: &mut RemoteReadSummary) -> Result<(), SharingGap> {
+    own_remote_reads::share::<RemoteReads>(engine, summary)
+}

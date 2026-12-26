@@ -2,7 +2,9 @@
 
 use super::native::registry;
 use culprit_check_kit::evidence::requirements::EvidencePolicy;
-use culprit_check_kit::own_policies::{CounterPolicy, OwnEngine, OwnPolicies, SettingPolicy, is_named_after};
+use culprit_check_kit::own_policies::{
+    CounterPolicy, CounterSharing, OwnEngine, OwnPolicies, SettingPolicy, is_named_after,
+};
 use culprit_check_kit::{sql_lint::SqlLintContribution, wait_policy::WaitPolicy};
 use culprit_model::{EngineId, OwnerWalkResult};
 use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
@@ -56,7 +58,7 @@ static WITHOUT_CODE: OwnPolicies = OwnPolicies {
     cleanup: None,
     worker_pressure: None,
     connection_outcomes: None,
-    counters: CounterPolicy { owns: None, admits: None, known_property: None },
+    counters: CounterPolicy { owns: None, admits: None, sharing: CounterSharing::Known(|_| false) },
     statement_error: None,
     statement_member: None,
     replication: None,

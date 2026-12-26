@@ -5,8 +5,8 @@ use crate::{
     replication, request_policy, sql_lint, wait_policy,
 };
 use culprit_check_kit::own_policies::{
-    CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, ReplicationRows,
-    SettingPolicy, is_named_after,
+    CounterPolicy, CounterSharing, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy,
+    ReplicationRows, SettingPolicy, is_named_after,
 };
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_check_kit::replication::LagAdvice;
@@ -36,7 +36,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         counters: CounterPolicy {
             owns: Some(reads::native::operational::claims_mysql_counter_set),
             admits: None,
-            known_property: None,
+            sharing: CounterSharing::Known(|_| false),
         },
         statement_error: Some(failure_advice::shared_error_label),
         statement_member: None,

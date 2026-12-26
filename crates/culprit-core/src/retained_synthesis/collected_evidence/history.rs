@@ -1,6 +1,7 @@
 //! Bind the native record union and query source to Evidence's history reconstruction.
 use super::{Result, invalid};
 use crate::{
+    engines::remote_reads::RemoteReadStatistics,
     evidence::NativeRange,
     telemetry::{CollectionDescription, TelemetryRecord},
 };
@@ -9,7 +10,6 @@ use culprit_evidence::original_projection::window::{
     scope::QuerySource,
 };
 use culprit_model::locate_error;
-use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 
 impl HistorySource for NativeRange {
     fn query_source(source: &CollectionDescription) -> Result<Option<QuerySource<'_>>> {
@@ -22,17 +22,12 @@ impl HistorySource for NativeRange {
 }
 
 impl HistoryDomain for NativeRange {
-    type Pages = PageServerReadStatistics;
+    type RemoteReads = culprit_knowledge_roster::RemoteReads;
     type PlanFacts = culprit_portable_roster::AnyNativePlan;
     type Costs = crate::QueryCosts;
-    type PageSummary = culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
     type Wait = crate::WaitStat;
 
-    fn page_summarizer(owner: culprit_model::Engine) -> crate::NativePageSummarizer {
-        crate::native_spec(owner).query_history().page_summarizer()
-    }
-
-    fn history_row(row: &TelemetryRecord) -> Option<HistoryRow<'_, Self::Pages>> {
+    fn history_row(row: &TelemetryRecord) -> Option<HistoryRow<'_, RemoteReadStatistics>> {
         Some(match row {
             TelemetryRecord::QueryDefinition(row) => HistoryRow::Query(row),
             TelemetryRecord::PlanDefinition(row) => HistoryRow::Plan(row),

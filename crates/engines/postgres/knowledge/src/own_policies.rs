@@ -6,8 +6,8 @@ use crate::{
     wait_policy,
 };
 use culprit_check_kit::own_policies::{
-    CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, ReplicationRows,
-    SettingPolicy, is_named_after,
+    CounterPolicy, CounterSharing, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy,
+    ReplicationRows, SettingPolicy, is_named_after,
 };
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_check_kit::replication::LagAdvice;
@@ -34,7 +34,11 @@ pub static ENGINE: OwnEngine = OwnEngine {
             queue: None,
         }),
         connection_outcomes: Some(connection_outcomes::profile),
-        counters: CounterPolicy { owns: None, admits: None, known_property: Some(memory::known_counter_property) },
+        counters: CounterPolicy {
+            owns: None,
+            admits: None,
+            sharing: CounterSharing::Known(memory::known_counter_property),
+        },
         statement_error: None,
         statement_member: None,
         replication: Some(ReplicationPolicy {

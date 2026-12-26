@@ -11,7 +11,7 @@ use crate::sql_lint::SqlLintContribution;
 use crate::wait_policy::WaitPolicy;
 use crate::worker_queue::WorkerPressureWords;
 use culprit_model::catalog::Setting;
-use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::coverage::{StateSourceCoverage, sources};
 use culprit_model::i18n::Message;
 use culprit_model::identity::{NativeQueryIdentity, SharedResourceIdentity};
 use culprit_model::native_counters::NativeCounterSet;
@@ -19,9 +19,10 @@ use culprit_model::replication::NativeReplicationSample;
 use culprit_model::reports::dashboard::TileStatus;
 use culprit_model::resources::ConnectionOutcomeProfile;
 use culprit_model::workload::HistoryWording;
-use culprit_model::{EngineId, MeasurementScope, Profile};
+use culprit_model::{EngineId, MeasurementScope, Profile, message};
 use culprit_protocol::ObservedSample;
 use culprit_protocol::editor::EditorCatalogQueries;
+use culprit_protocol::redact::SharingGap;
 use culprit_protocol::scan_sources::ScanSources;
 use culprit_protocol::settings::SettingObservation;
 use culprit_protocol::wait_semantics::WaitRules;
@@ -84,8 +85,31 @@ pub struct CounterPolicy {
     pub owns: Option<fn(&NativeCounterSet, &str) -> bool>,
     /// What a set of its own has to fulfil beyond the shared rule.
     pub admits: Option<fn(&NativeCounterSet, &ObservedSample<'_>) -> bool>,
-    /// Whether its reads write a property with this name beside a counter. A shared copy hides the value of any other.
-    pub known_property: Option<fn(&str) -> bool>,
+    pub sharing: CounterSharing,
+}
+
+/// What a shared copy of a scan shows of the counters.
+#[derive(Clone, Copy)]
+pub enum CounterSharing {
+    /// The rule that all engines share. It hides the value of a property unless the engine's reads write one with this
+    /// name beside a counter.
+    Known(fn(&str) -> bool),
+    /// A rule of the engine's own, for counters that it can judge better.
+    Own(ShareCounters),
+}
+
+/// The counters as the copy may show them, or the sources that it goes without because a counter isn't valid.
+pub type ShareCounters = fn(Vec<NativeCounterSet>) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>>;
+
+impl CounterSharing {
+    pub fn share(self, counters: Vec<NativeCounterSet>) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
+        match self {
+            Self::Known(known) => culprit_model::redact::redact_resource_counters(counters, known).map_err(|_| {
+                vec![SharingGap { source: sources::RESOURCES, reason: message!("collection.invalid_source") }]
+            }),
+            Self::Own(share) => share(counters),
+        }
+    }
 }
 
 /// What the engine's server says about its replicas and their links.
@@ -176,4 +200,16 @@ impl DashboardPolicy {
         },
         statistics_warning: None,
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_engine_with_a_rule_of_its_own_decides_what_a_shared_copy_shows_of_its_counters() {
+        let refuse = |_| Err(vec![SharingGap { source: "own", reason: message!("collection.invalid_source") }]);
+        assert_eq!(CounterSharing::Own(refuse).share(Vec::new()).unwrap_err()[0].source, "own");
+        assert!(CounterSharing::Known(|_| false).share(Vec::new()).unwrap().is_empty());
+    }
 }

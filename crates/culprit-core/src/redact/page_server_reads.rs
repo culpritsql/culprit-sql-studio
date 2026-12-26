@@ -62,22 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn a_portable_only_owner_cannot_publish_sql_server_data_even_with_the_same_profile() {
-        static OTHER: culprit_model::EngineId = culprit_model::EngineId::from_static("portable-share");
-        let builtins = culprit_portable_roster::builtin_roster();
-        let sql = builtins.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let profile = Box::leak(Box::new(culprit_model::Profile { id: &OTHER, ..*sql.spec() }));
-        let roster = culprit_model::Roster::new([&*profile], &[]).unwrap();
-        let portable = crate::native_spec(roster.require(&OTHER).unwrap());
-        let mut summary = first_summary(&original()).clone();
-        assert!(summary.is_valid());
-        assert!(portable.snapshot_redaction().page_server_reads(&mut summary).is_err());
-        let registered = crate::native_spec(sql);
-        registered.snapshot_redaction().page_server_reads(&mut summary).unwrap();
-        assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
-    }
-
-    #[test]
     fn a_bad_summary_does_not_skip_other_plans_or_duplicate_the_query_store_gap() {
         let mut original = original();
         let query = original.workload.as_mut().unwrap().queries.iter_mut().find(|q| !q.plans.is_empty()).unwrap();

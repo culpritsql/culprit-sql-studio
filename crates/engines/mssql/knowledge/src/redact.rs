@@ -29,7 +29,6 @@ use crate::resources::performance::{
     PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 use crate::resources::schedulers::MSSQL_SCHEDULER_FIELDS;
-use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 
 /// Whether each performance counter fits the list that Culprit reads. Other counters have checks of their own.
 fn valid_performance_counters(samples: &[NativeCounterSet]) -> bool {
@@ -54,20 +53,15 @@ const COUNTER_PROPERTIES: &[&str] = &[
     "native_null_columns", "unavailable_columns",
 ];
 
-pub fn known_counter_property(name: &str) -> bool {
+fn known_counter_property(name: &str) -> bool {
     COUNTER_PROPERTIES.contains(&name) || MSSQL_SCHEDULER_FIELDS.iter().any(|field| field.name == name)
 }
 
 /// The counters as a shared copy may show them, or the sources that are missing from it because a counter isn't valid.
-/// A property whose name isn't `known` is hidden.
-pub fn share_resource_counters(
-    counters: Vec<NativeCounterSet>,
-    known: Option<fn(&str) -> bool>,
-) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
+pub fn share_resource_counters(counters: Vec<NativeCounterSet>) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
     let clerks = counters.iter().any(memory_clerk_candidate);
-    let known = |name: &str| known.is_some_and(|known| known(name));
     if valid_performance_counters(&counters)
-        && let Ok(shared) = culprit_model::redact::redact_resource_counters(counters, known)
+        && let Ok(shared) = culprit_model::redact::redact_resource_counters(counters, known_counter_property)
     {
         return Ok(shared);
     }
@@ -133,16 +127,6 @@ pub fn redact_page_target(target: &mut MappedPageTarget) -> bool {
     target.database = database;
     target.file = file;
     target.is_valid()
-}
-
-pub fn redact_page_server_read_summary(summary: &mut PageServerReadSummary) -> Result<()> {
-    if !summary.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    if let PageServerReadSummary::NativeFragment { native, .. } = summary {
-        *native = None;
-    }
-    Ok(())
 }
 
 /// Every fact is masked here or said to be public.
@@ -300,7 +284,6 @@ mod tests {
     use super::*;
     use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
     use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead};
-    use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 
     fn configured_log_rate_read() -> Box<ConfiguredLogRateRead> {
         let incarnation = "2019-07-04T08:15:30.123";
@@ -492,27 +475,5 @@ mod tests {
         let mut compiled = CompileHistory { count: 5.0, total_ms: 80.0, ..Default::default() };
         let originals = (serde_json::to_string(&table).unwrap(), serde_json::to_string(&compiled).unwrap());
         assert_eq!((shared(&mut table), shared(&mut compiled)), originals);
-    }
-
-    #[test]
-    fn page_server_read_summary_strips_native_identity_and_rejects_invalid() {
-        let mut summary = PageServerReadSummary::NativeFragment {
-            native: Some(NativeIdentity::new("private-handle")),
-            executions: "42".into(),
-            statistics: Box::new(PageServerReadStatistics {
-                availability: PageServerReadAvailability::Available,
-                last_pages: Some("100".into()),
-                ..Default::default()
-            }),
-        };
-        redact_page_server_read_summary(&mut summary).unwrap();
-        assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
-
-        let mut invalid = PageServerReadSummary::NativeFragment {
-            native: Some(NativeIdentity::new("")),
-            executions: "42".into(),
-            statistics: Box::new(PageServerReadStatistics::default()),
-        };
-        assert!(redact_page_server_read_summary(&mut invalid).is_err());
     }
 }

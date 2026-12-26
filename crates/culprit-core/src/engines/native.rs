@@ -10,7 +10,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn incidents(&self) -> &dyn NativeIncidentReports;
     fn pressure(&self) -> &dyn NativePressure;
     fn publication(&self) -> &dyn NativeOperationalPublication;
-    fn query_history(&self) -> &dyn NativeQueryHistory;
 
     fn requests(&self) -> &dyn NativeRequests;
 
@@ -18,7 +17,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Header-qualified setting observations are independent of plain setting snapshots.
     fn settings(&self) -> Option<&dyn NativeSettings>;
-    fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction;
     fn source_scope(&self) -> &dyn NativeSourceScope;
 }
 
@@ -28,12 +26,10 @@ mod diagnostic_inputs;
 mod incidents;
 mod pressure;
 mod publication;
-mod query_history;
 pub(super) mod registry;
 mod requests;
 mod scan;
 mod settings;
-mod snapshot_redaction;
 mod source_scope;
 pub use checks::NativeChecks;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
@@ -41,11 +37,9 @@ pub use diagnostic_inputs::NativeDiagnosticInputs;
 pub use incidents::NativeIncidentReports;
 pub use pressure::NativePressure;
 pub use publication::NativeOperationalPublication;
-pub use query_history::{NativePageSummarizer, NativeQueryHistory};
 pub use requests::NativeRequests;
 pub use scan::NativeScan;
 pub use settings::NativeSettings;
-pub use snapshot_redaction::{NativeSnapshotRedaction, SharingGap};
 pub use source_scope::NativeSourceScope;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
@@ -73,10 +67,8 @@ impl NativeEngineSpec for Portable {
         incidents: NativeIncidentReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
-        query_history: NativeQueryHistory,
         requests: NativeRequests,
         scan: NativeScan,
-        snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
     }
 

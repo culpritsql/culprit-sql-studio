@@ -1,4 +1,5 @@
 use super::{BuiltinPlan, Snapshot, SnapshotShare};
+use crate::engines::remote_reads;
 use crate::model::PlanVariant;
 use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
 use culprit_model::redact::{is_valid_timestamp, public, redact_baseline, redact_native_identity};
@@ -9,6 +10,7 @@ use culprit_model::{
     without_secrets,
     workload::{CounterSet, RuntimePopulationCatalog},
 };
+use culprit_protocol::redact::SharingGap;
 
 impl SnapshotShare<'_> {
     pub(super) fn workload<E: From<culprit_model::Error>>(
@@ -19,18 +21,15 @@ impl SnapshotShare<'_> {
         retain_public_population(&mut shared.runtime_populations);
         let Some(workload) = &mut shared.workload else { return Ok(()) };
         self.workload_metadata(workload);
-        let mut rejected_summary = false;
+        let mut withheld = None;
         for query in &mut workload.queries {
             self.query_details(query, redact_nested_plan)?;
             for variant in &mut query.plans {
-                rejected_summary |= !self.plan_variant(variant);
+                withheld = self.plan_variant(variant).err().or(withheld);
             }
         }
-        if rejected_summary {
-            shared.record_unavailable_evidence(
-                culprit_mssql::read_sources::query_store::QUERY_STORE.id,
-                culprit_model::message!("view.page_server_reads.invalid"),
-            );
+        if let Some(gap) = withheld {
+            shared.record_unavailable_evidence(gap.source, gap.reason);
         }
         Ok(())
     }
@@ -87,8 +86,8 @@ impl SnapshotShare<'_> {
         }
     }
 
-    /// Whether the variant's page server reads were valid evidence.
-    fn plan_variant(&self, variant: &mut PlanVariant) -> bool {
+    /// An error if what the plan read from other machines wasn't valid evidence. The copy then goes without it.
+    fn plan_variant(&self, variant: &mut PlanVariant) -> Result<(), SharingGap> {
         let PlanVariant {
             native_identity,
             id,
@@ -111,11 +110,11 @@ impl SnapshotShare<'_> {
         public((min_time_ms, max_time_ms, stddev_time_ms, cpu_time_ms, logical_reads));
         *native_identity = None;
         *compiled = None;
-        let valid = page_server_reads.as_mut().is_none_or(|reads| self.redaction.page_server_reads(reads).is_ok());
-        if !valid {
+        let shared = page_server_reads.as_mut().map_or(Ok(()), |reads| remote_reads::share(self.profile.id, reads));
+        if shared.is_err() {
             *page_server_reads = None;
         }
-        valid
+        shared
     }
 
     fn query_details<E: From<culprit_model::Error>>(

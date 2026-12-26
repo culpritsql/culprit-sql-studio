@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
+use crate::engines::remote_reads::RemoteReadSummary;
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan};
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
 
@@ -22,7 +22,7 @@ pub struct QueryNative {
     pub history_plan: Option<PlanAttachment>,
     pub costs: Option<crate::NativeQueryCosts>,
     pub wait_categories: BTreeMap<usize, String>,
-    pub variant_page_server_reads: BTreeMap<usize, Box<PageServerReadSummary>>,
+    pub variant_page_server_reads: BTreeMap<usize, Box<RemoteReadSummary>>,
 }
 
 /// A native companion cannot be swapped between the captured plan slots of a query.

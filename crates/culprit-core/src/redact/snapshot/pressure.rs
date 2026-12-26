@@ -46,7 +46,7 @@ impl SnapshotShare<'_> {
     pub(super) fn resource_counters(&self, shared: &mut Snapshot) {
         let Some(pressure) = &mut shared.pressure else { return };
         let Some(counters) = pressure.native.resource_counters.take() else { return };
-        match self.redaction.resource_counters(counters, self.own.counters.known_property) {
+        match self.own.counters.sharing.share(counters) {
             Ok(cleaned) => pressure.native.resource_counters = Some(cleaned),
             Err(gaps) => {
                 for gap in gaps {

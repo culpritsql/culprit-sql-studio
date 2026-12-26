@@ -1,0 +1,77 @@
+//! What a statement read from the machines that keep its data, for an engine whose server counts these pages. Saved rows
+//! have room for the counts of one engine.
+use crate::{ExportedRecord, QueryHistoryDescription, redact::SharingGap};
+use culprit_model::{
+    EngineId,
+    derived_diagnosis::CollectedAnalysisLimitation,
+    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics},
+};
+
+pub type RuntimeRow<'a, Row, Statistics> = (&'a ExportedRecord<Row>, &'a RuntimeMeasurement<Statistics>);
+
+pub trait OwnRemoteReads {
+    /// The engine whose server counts them.
+    const ENGINE: EngineId;
+    /// Under this name a saved history says whether its server had the counts.
+    const PROPERTY: &'static str;
+
+    /// The counts of one plan in one interval.
+    type Statistics: RuntimePageStatistics;
+    /// The counts of a plan over everything that was read of it.
+    type Summary;
+
+    /// Whether the history says nothing about the counts, or something that the engine knows.
+    fn knows(history: &QueryHistoryDescription) -> bool;
+
+    /// Whether the row has the counts that its history speaks of.
+    fn fits(row: &RuntimeMeasurement<Self::Statistics>, history: Option<&QueryHistoryDescription>) -> bool;
+
+    /// `None` if nobody counted. Counts that can't be told in one summary are named in the limitations.
+    fn summary<Row>(
+        rows: &[RuntimeRow<'_, Row, Self::Statistics>],
+        limitations: &mut Vec<CollectedAnalysisLimitation>,
+    ) -> Option<Box<Self::Summary>>;
+
+    /// Takes everything out that a shared copy may not show. `false` if the counts aren't valid.
+    fn share(summary: &mut Self::Summary) -> bool;
+
+    /// What a shared copy says instead of counts that aren't valid.
+    fn withheld() -> SharingGap;
+}
+
+pub type Summarizer<Row, Statistics, Summary> =
+    fn(&[RuntimeRow<'_, Row, Statistics>], &mut Vec<CollectedAnalysisLimitation>) -> Option<Box<Summary>>;
+
+// Everything that needs the counts names the engine of its rows here. Only their own engine has any, and only it can
+// explain them.
+
+/// Whether a history of this engine may say what it says about such counts.
+pub fn admits_history<Own: OwnRemoteReads>(engine: &EngineId, history: &QueryHistoryDescription) -> bool {
+    if *engine == Own::ENGINE { Own::knows(history) } else { !history.native_properties.contains_key(Own::PROPERTY) }
+}
+
+/// Whether a row of this engine has the counts that its history speaks of. No other engine has any.
+pub fn admits_row<Own: OwnRemoteReads>(
+    engine: &EngineId,
+    row: &RuntimeMeasurement<Own::Statistics>,
+    history: Option<&QueryHistoryDescription>,
+) -> bool {
+    if *engine == Own::ENGINE {
+        Own::fits(row, history)
+    } else {
+        row.page_server_reads.is_none() && history.is_none_or(|history| admits_history::<Own>(engine, history))
+    }
+}
+
+/// How the counts in rows of this engine are summed up.
+pub fn summarizer<Own: OwnRemoteReads, Row>(engine: &EngineId) -> Summarizer<Row, Own::Statistics, Own::Summary> {
+    if *engine == Own::ENGINE { Own::summary::<Row> } else { |_, _| None }
+}
+
+/// Takes out of the counts what a shared copy of this engine's scan may not show.
+pub fn share<Own: OwnRemoteReads>(engine: &EngineId, summary: &mut Own::Summary) -> Result<(), SharingGap> {
+    if *engine == Own::ENGINE && Own::share(summary) { Ok(()) } else { Err(Own::withheld()) }
+}
+
+#[cfg(test)]
+mod tests;

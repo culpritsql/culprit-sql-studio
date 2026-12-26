@@ -8,8 +8,8 @@ use crate::{
     sql_lint, wait_policy, worker_queue,
 };
 use culprit_check_kit::own_policies::{
-    CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy, SavedSetting,
-    SettingPolicy,
+    CounterPolicy, CounterSharing, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, ReplicationPolicy,
+    SavedSetting, SettingPolicy,
 };
 use culprit_check_kit::replication::LagAdvice;
 use culprit_check_kit::worker_queue::WorkerPressureWords;
@@ -35,7 +35,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         counters: CounterPolicy {
             owns: Some(claims_mssql_counter_set),
             admits: Some(|sample, observed| CounterReadBinding::from_observation(sample, observed).is_some()),
-            known_property: Some(redact::known_counter_property),
+            sharing: CounterSharing::Own(redact::share_resource_counters),
         },
         statement_error: None,
         statement_member: None,

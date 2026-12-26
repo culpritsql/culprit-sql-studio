@@ -87,7 +87,9 @@ async fn single_fragment_with_definitions() -> Fixture {
 
 #[tokio::test]
 async fn only_the_history_owner_can_project_native_page_statistics() {
+    use culprit_mssql::query_store::page_server_reads::PageServers;
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+    use culprit_protocol::own_remote_reads::summarizer;
 
     let fixture = single_fragment_with_definitions().await;
     let capture = fixture.read().await;
@@ -100,12 +102,10 @@ async fn only_the_history_owner_can_project_native_page_statistics() {
             _ => None,
         })
         .unwrap();
-    let roster = culprit_portable_roster::builtin_roster();
-    let summarize = |id| culprit_core::native_spec(roster.require(&id).unwrap()).query_history().page_summarizer();
     let mut limitations = Vec::new();
-    let summary = summarize(MSSQL)(&[runtime], &mut limitations).unwrap();
+    let summary = summarizer::<PageServers, _>(&MSSQL)(&[runtime], &mut limitations).unwrap();
     assert_eq!(summary.statistics().last_pages.as_deref(), Some("17"));
-    assert!(summarize(POSTGRES)(&[runtime], &mut limitations).is_none());
+    assert!(summarizer::<PageServers, _>(&POSTGRES)(&[runtime], &mut limitations).is_none());
     assert!(limitations.is_empty());
 }
 

@@ -5,10 +5,10 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
 };
-use culprit_mssql::query_store::page_server_reads::PageServerProperty;
-use culprit_mssql::query_store::page_server_reads::matches_declaration;
+use culprit_mssql::query_store::page_server_reads::{PageServerProperty, PageServers};
 use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
+use culprit_protocol::own_remote_reads::OwnRemoteReads as _;
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding};
 use culprit_protocol::{SourcePartition, TelemetryStream};
 
@@ -78,24 +78,24 @@ fn original_runtime() -> (CollectionDescription, RuntimeMeasurement) {
 #[test]
 fn recorded_availability_must_match_the_original_header_and_cannot_be_erased_or_borrowed() {
     let (mut source, mut row) = original_runtime();
-    assert!(matches_declaration(&row, source.query_history()));
+    assert!(PageServers::fits(&row, source.query_history()));
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
     history.native_properties.insert(
         PageServerReadAvailability::PROPERTY.into(),
         PageServerReadAvailability::NotApplicable.native_property().into(),
     );
-    assert!(!matches_declaration(&row, source.query_history()));
+    assert!(!PageServers::fits(&row, source.query_history()));
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
     history.native_properties.clear();
-    assert!(!matches_declaration(&row, source.query_history()));
+    assert!(!PageServers::fits(&row, source.query_history()));
     row.page_server_reads = None;
-    assert!(matches_declaration(&row, source.query_history()));
+    assert!(PageServers::fits(&row, source.query_history()));
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
     history.native_properties.insert(
         PageServerReadAvailability::PROPERTY.into(),
         PageServerReadAvailability::Unknown.native_property().into(),
     );
-    assert!(!matches_declaration(&row, source.query_history()));
+    assert!(!PageServers::fits(&row, source.query_history()));
 }
 
 #[test]
@@ -104,9 +104,9 @@ fn an_unknown_availability_declaration_never_counts_as_an_absent_property() {
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
     history.native_properties.insert(PageServerReadAvailability::PROPERTY.into(), "unrecognized".into());
     assert!(culprit_mssql::query_store::page_server_reads::declared_availability(Some(history)).is_err());
-    assert!(!matches_declaration(&row, source.query_history()));
+    assert!(!PageServers::fits(&row, source.query_history()));
     row.page_server_reads = None;
-    assert!(!matches_declaration(&row, source.query_history()));
+    assert!(!PageServers::fits(&row, source.query_history()));
 }
 
 fn capability(source: &mut CollectionDescription, value: Option<PageServerReadAvailability>) {

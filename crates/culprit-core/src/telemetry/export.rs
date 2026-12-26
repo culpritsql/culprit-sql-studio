@@ -6,7 +6,9 @@ use super::{
     own_rows::{require_entry, require_own_dataset, require_permitted_source},
     require_rule, unscoped_operational_row_fits,
 };
-use crate::{retained_synthesis::collected_evidence::captures_of, telemetry::WaitCounterBinding};
+use crate::{
+    engines::remote_reads, retained_synthesis::collected_evidence::captures_of, telemetry::WaitCounterBinding,
+};
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
 use culprit_protocol::source_read::ReadQuestion;
@@ -153,12 +155,9 @@ impl TelemetryRecord {
                 require_rule(source.accepts_measurement(&row.key), || {
                     locate_error!(invalid_page(), "telemetry.export.runtime_measurement_matches")
                 })?;
-                require_rule(
-                    crate::engines::native_spec_for_id(&source.target.engine())
-                        .query_history()
-                        .page_reads_match(row, source.query_history()),
-                    || locate_error!(invalid_page(), "telemetry.export.runtime_page_reads_match"),
-                )?;
+                require_rule(remote_reads::admits_row(&source.target.engine(), row, source.query_history()), || {
+                    locate_error!(invalid_page(), "telemetry.export.runtime_page_reads_match")
+                })?;
             }
             Self::QueryWaits(row) => {
                 require_rule(source.accepts_measurement(&row.key), || {

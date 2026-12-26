@@ -143,24 +143,23 @@ operations, the lifetime of each projection and the handling of missing evidence
 
 | Consumer | Where the engine answers | Responsibility |
 |---|---|---|
-| [Snapshot sharing](../crates/culprit-core/src/redact/snapshot.rs) | [`snapshot_redaction()`](../crates/culprit-core/src/engines/native/snapshot_redaction.rs) | Sanitize a page summary, resource counters, tuning advice or statement grants. |
+| [Snapshot sharing](../crates/culprit-core/src/redact/snapshot.rs) | [`ShareOwn`](../crates/culprit-model/src/own_facts.rs), [`CounterSharing`](../crates/culprit-check-kit/src/own_policies.rs) and [`OwnRemoteReads`](../crates/culprit-protocol/src/own_remote_reads.rs) | Say what a shared copy shows of its own facts, of its counters and of what a plan read from other machines. |
 | [Source labels](../crates/culprit-core/src/redact/sources.rs) | [`OwnPolicies`](../crates/culprit-check-kit/src/own_policies.rs) | Recognize the sources, replication views, properties and error codes that may remain public. |
 | [Scan coverage](../crates/culprit-workspace/src/scan.rs) | [`ScanSources`](../crates/culprit-protocol/src/scan_sources.rs) | Declare the reads of a scan and account for optional evidence. |
 | Catalog and drift | [`OwnCatalog`](../crates/culprit-check-kit/src/own_catalog.rs) | Interpret definitions, key columns and index eligibility. The destination owns drift SQL. |
 | Snapshot comparisons | [`OwnHistory`](../crates/culprit-check-kit/src/own_history.rs) | Say since when its counters count and whether a plan comparison proves recovery. |
-| Retained query history | [`query_history()`](../crates/culprit-core/src/engines/native/query_history.rs) | Choose a page summarizer once for every population of an admitted capture. |
+| Retained query history | [`OwnRemoteReads`](../crates/culprit-protocol/src/own_remote_reads.rs) | Sum up what a plan read from other machines. Evidence chooses the summary once for every population of an admitted capture. |
 | Local reports | [`OwnReports`](../crates/culprit-check-kit/src/own_reports.rs) | Interpret the captured dataset under the admitted owner, including a read with zero rows. |
 
-During export, `SnapshotShare` gets redaction and vocabulary from the same registration.
-Each export owns one mutable label map. Core walks the plans once, drops rejected page summaries
+During export, `SnapshotShare` gets its rules and its vocabulary from the same `OwnPolicies`.
+Core walks the plans once, drops rejected page summaries
 and records one gap while continuing with later plans. An independent plan attachment still needs
 its own engine from the request roster.
 
-For example, a SQL Server sharing change belongs in the
-[SQL Server adapter](../crates/culprit-core/src/engines/mssql/sharing.rs) and its
-[knowledge owner](../crates/engines/mssql/knowledge/src/redact.rs). Test the same measurement
+For example, a SQL Server sharing change belongs in its
+[Knowledge](../crates/engines/mssql/knowledge/src/redact.rs). Test the same measurement
 with a second owner to confirm that its shape alone cannot select SQL Server policy. A test of
-the traversal can supply only `NativeSnapshotRedaction`.
+the traversal can supply `OwnPolicies` of its own.
 
 For operational reports, the outbox and the archive reader return a
 [`VerifiedSnapshotRead`](../crates/culprit-protocol/src/captured_snapshot/read.rs). It owns the

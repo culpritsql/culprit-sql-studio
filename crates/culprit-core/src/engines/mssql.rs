@@ -5,9 +5,7 @@ use super::NativeEngineSpec;
 mod analysis;
 mod catalog;
 mod diagnostics;
-mod history;
 mod operations;
-mod sharing;
 pub(crate) mod suspect_pages;
 
 pub(super) struct Mssql;
@@ -20,10 +18,8 @@ impl NativeEngineSpec for Mssql {
         incidents: NativeIncidentReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
-        query_history: NativeQueryHistory,
         requests: NativeRequests,
         scan: NativeScan,
-        snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
     }
 

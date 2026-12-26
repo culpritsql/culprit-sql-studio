@@ -26,7 +26,7 @@ use culprit_model::{
     waits::{RecordedWait, WaitStat},
     workload::{PlanVariant, Spread},
 };
-use culprit_protocol::PublishedResourceWindow;
+use culprit_protocol::{PublishedResourceWindow, own_remote_reads::OwnRemoteReads};
 use std::collections::{BTreeMap, HashMap};
 
 struct QueryParts<Q> {
@@ -81,7 +81,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
 
     /// The same native key may occur in multiple captures. Join it against this
     /// receipt's admitted query inputs before combining any per-query measurements.
-    pub fn include<D: HistoryDomain<Pages = Pages>>(
+    pub fn include<D: HistoryDomain<RemoteReads: OwnRemoteReads<Statistics = Pages>>>(
         mut self,
         queries: &[CollectedQueryInput],
         history: &QueryHistory<'a, D>,

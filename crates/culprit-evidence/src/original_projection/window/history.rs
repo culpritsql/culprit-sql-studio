@@ -23,7 +23,8 @@ use culprit_model::{
     },
 };
 use culprit_protocol::{
-    ExportedRecord, TelemetryStream,
+    TelemetryStream,
+    own_remote_reads::{OwnRemoteReads, RuntimeRow, Summarizer, summarizer},
     query_definitions::{PlanDefinition, QueryDefinition},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -71,13 +72,10 @@ pub(super) struct BoundDefinitions<'a> {
     pub plan: Option<Plan<'a>>,
 }
 
-pub type RuntimeRow<'a, Row, Pages> = (&'a ExportedRecord<Row>, &'a RuntimeMeasurement<Pages>);
-/// Bound by the admitted history owner once for all populations in a capture.
-pub type PageSummarizer<Row, Pages, R> = fn(&[RuntimeRow<'_, Row, Pages>], &mut Vec<Limitation>) -> Option<Box<R>>;
-
 struct ReadProjection<Row, Pages, R> {
     rules: culprit_model::derived_diagnosis::runtime::MeasurementRules,
-    remote: PageSummarizer<Row, Pages, R>,
+    /// Chosen once for all populations in a capture.
+    remote: Summarizer<Row, Pages, R>,
 }
 
 struct NativeGroup<'a, Row, Pages> {
@@ -95,7 +93,7 @@ pub type HistoryPlan<D> = PlanWire<<D as index::HistoryDomain>::PlanFacts>;
 pub type HistoryWorkload<D> = MeasuredWorkload<
     HistoryPlan<D>,
     <D as index::HistoryDomain>::Costs,
-    <D as index::HistoryDomain>::PageSummary,
+    <<D as index::HistoryDomain>::RemoteReads as OwnRemoteReads>::Summary,
     <D as index::HistoryDomain>::Wait,
 >;
 pub type HistoryPopulation<D> = PreparedPopulation<HistoryWorkload<D>>;
@@ -112,7 +110,7 @@ impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
         culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&self.database().engine)?;
         let reads = ReadProjection {
             rules: culprit_model::derived_diagnosis::runtime::MeasurementRules::for_engine(owner),
-            remote: D::page_summarizer(owner),
+            remote: summarizer::<D::RemoteReads, _>(&owner.id()),
         };
         Ok(self
             .populations()

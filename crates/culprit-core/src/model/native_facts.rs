@@ -1,7 +1,7 @@
 //! What only some engines know about a scan, its tables, its indexes and its statements. The unions are generated from
 //! the list of engines. Each engine owns its facts, checks them against the scan and masks them for a shared copy.
-use super::workload::RemoteReads;
 use crate::SnapshotDraft;
+use crate::engines::remote_reads::RemoteReadSummary;
 use culprit_model::{
     catalog::{IndexStat, TableStat},
     native_counters::NativeCounterSet,
@@ -152,14 +152,14 @@ impl ScanMeasures for SnapshotDraft {
     }
 }
 
-impl LendsPlans<RemoteReads> for SnapshotDraft {
+impl LendsPlans<RemoteReadSummary> for SnapshotDraft {
     fn statements_from(&self) -> Option<&str> {
         self.workload.as_ref().map(|workload| workload.source.as_str())
     }
 
-    fn plans<'a>(&'a self) -> impl Iterator<Item = LentPlan<'a, RemoteReads>>
+    fn plans<'a>(&'a self) -> impl Iterator<Item = LentPlan<'a, RemoteReadSummary>>
     where
-        RemoteReads: 'a,
+        RemoteReadSummary: 'a,
     {
         self.queries().iter().flat_map(|query| {
             query.plans.iter().filter_map(move |plan| {

@@ -1,11 +1,17 @@
 //! Native remote-page statistics never become local-cache misses, elapsed time or physical-member demand.
 mod decode;
 pub mod report;
+use crate::read_sources::query_store::QUERY_STORE;
 use culprit_model::{
+    EngineId,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
-    runtime_measurement::RuntimeMeasurement,
+    message,
 };
-use culprit_protocol::ExportedRecord;
+use culprit_protocol::{
+    QueryHistoryDescription,
+    own_remote_reads::{OwnRemoteReads, RuntimeRow},
+    redact::SharingGap,
+};
 pub use decode::{decode, decode_availability, decode_summary};
 
 use culprit_mssql_portable::reports::page_reads::{
@@ -48,38 +54,63 @@ pub fn declared_availability(
         .transpose()
 }
 
-pub fn matches_declaration(
-    row: &super::RuntimeMeasurement,
-    history: Option<&culprit_protocol::QueryHistoryDescription>,
-) -> bool {
-    declared_availability(history)
-        .is_ok_and(|declared| declared == row.page_server_reads.as_deref().map(|statistics| statistics.availability))
-}
+/// The page servers of a Hyperscale database. Query Store counts what each plan read from them.
+pub struct PageServers;
 
-/// A native distribution describes one original runtime fragment. Combining fragments
-/// does not establish a representative last execution or a pooled deviation.
-pub fn retained_summary<Row>(
-    rows: &[(&ExportedRecord<Row>, &RuntimeMeasurement<PageServerReadStatistics>)],
-    limitations: &mut Vec<CollectedAnalysisLimitation>,
-) -> Option<Box<PageServerReadSummary>> {
-    if !rows.iter().any(|(_, row)| row.page_server_reads.is_some()) {
-        return None;
+impl OwnRemoteReads for PageServers {
+    const ENGINE: EngineId = crate::ID;
+    const PROPERTY: &'static str = <PageServerReadAvailability as PageServerProperty>::PROPERTY;
+
+    type Statistics = PageServerReadStatistics;
+    type Summary = PageServerReadSummary;
+
+    fn knows(history: &QueryHistoryDescription) -> bool {
+        declared_availability(Some(history)).is_ok()
     }
-    if let [(_, row)] = rows {
-        let summary = PageServerReadSummary::NativeFragment {
-            native: Some(row.key.native.clone()),
-            executions: row.executions.into(),
-            statistics: row.page_server_reads.clone()?,
-        };
-        if summary.is_valid() {
-            return Some(Box::new(summary));
+
+    fn fits(row: &super::RuntimeMeasurement, history: Option<&QueryHistoryDescription>) -> bool {
+        declared_availability(history).is_ok_and(|declared| {
+            declared == row.page_server_reads.as_deref().map(|statistics| statistics.availability)
+        })
+    }
+
+    /// A native distribution describes one original runtime fragment. Combining fragments
+    /// does not establish a representative last execution or a pooled deviation.
+    fn summary<Row>(
+        rows: &[RuntimeRow<'_, Row, PageServerReadStatistics>],
+        limitations: &mut Vec<CollectedAnalysisLimitation>,
+    ) -> Option<Box<PageServerReadSummary>> {
+        if !rows.iter().any(|(_, row)| row.page_server_reads.is_some()) {
+            return None;
         }
+        if let [(_, row)] = rows {
+            let summary = PageServerReadSummary::NativeFragment {
+                native: Some(row.key.native.clone()),
+                executions: row.executions.into(),
+                statistics: row.page_server_reads.clone()?,
+            };
+            if summary.is_valid() {
+                return Some(Box::new(summary));
+            }
+        }
+        limitations.push(CollectedAnalysisLimitation::of_row(
+            rows.first().and_then(|(record, _)| record.record_id.clone()),
+            CollectedAnalysisLimit::MetricNotProjected,
+        ));
+        None
     }
-    limitations.push(CollectedAnalysisLimitation::of_row(
-        rows.first().and_then(|(record, _)| record.record_id.clone()),
-        CollectedAnalysisLimit::MetricNotProjected,
-    ));
-    None
+
+    fn share(summary: &mut PageServerReadSummary) -> bool {
+        let is_valid = summary.is_valid();
+        if let PageServerReadSummary::NativeFragment { native, .. } = summary {
+            *native = None;
+        }
+        is_valid
+    }
+
+    fn withheld() -> SharingGap {
+        SharingGap { source: QUERY_STORE.id, reason: message!("view.page_server_reads.invalid") }
+    }
 }
 
 #[cfg(test)]

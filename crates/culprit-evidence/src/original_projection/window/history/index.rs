@@ -5,7 +5,7 @@ use super::super::{
     populations::{NativeRows, PopulationIndex},
     scope::QuerySource,
 };
-use super::{BoundDefinitions, PageSummarizer, Plan, measurements::Measurements};
+use super::{BoundDefinitions, Plan, measurements::Measurements};
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{
@@ -21,12 +21,13 @@ use culprit_model::{
     finding::QueryRef,
     identity::{DatabaseIdentity, NativeIdentity},
     locate_error,
-    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
+    runtime_measurement::{RuntimeMeasurement, StatementReferences, WaitMeasurement},
     workload::family::StatementFamily,
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef,
     derived_diagnosis::DefinedQuery,
+    own_remote_reads::OwnRemoteReads,
     query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
 use std::{
@@ -40,14 +41,15 @@ pub trait HistorySource: EvidenceDomain {
 }
 
 pub trait HistoryDomain: HistorySource<Source: DefinitionSource + 'static, Row: 'static> {
-    type Pages: RuntimePageStatistics + 'static;
+    /// What the one engine whose data is on other machines counts of the reads from them.
+    type RemoteReads: OwnRemoteReads<Statistics: 'static, Summary: Clone + serde::Serialize>;
     type PlanFacts: culprit_model::plan::NativePlanFacts;
     type Costs: Clone + serde::Serialize;
-    type PageSummary: Clone + serde::Serialize;
     type Wait: Clone + culprit_model::waits::RecordedWait + From<culprit_model::waits::WaitStat> + serde::Serialize;
-    fn page_summarizer(owner: culprit_model::Engine) -> PageSummarizer<Self::Row, Self::Pages, Self::PageSummary>;
-    fn history_row(row: &Self::Row) -> Option<HistoryRow<'_, Self::Pages>>;
+    fn history_row(row: &Self::Row) -> Option<HistoryRow<'_, RemoteStatistics<Self>>>;
 }
+
+pub type RemoteStatistics<D> = <<D as HistoryDomain>::RemoteReads as OwnRemoteReads>::Statistics;
 
 pub enum HistoryRow<'a, Pages> {
     Query(&'a QueryDefinition),
@@ -138,7 +140,7 @@ impl<'a, D: HistoryDomain> HistoryInput<'a, D> {
 
 pub struct QueryHistory<'a, D: HistoryDomain> {
     input: HistoryInput<'a, D>,
-    populations: PopulationIndex<'a, <D as EvidenceDomain>::Row, D::Pages>,
+    populations: PopulationIndex<'a, <D as EvidenceDomain>::Row, RemoteStatistics<D>>,
     queries: BTreeMap<&'a str, (usize, &'a QueryDefinition)>,
     plans: BTreeMap<&'a str, (usize, &'a PlanDefinition)>,
     measurements: Measurements<'a>,
@@ -154,7 +156,7 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
     pub fn database(&self) -> &'a DatabaseIdentity {
         self.input.database
     }
-    pub fn populations(&self) -> impl Iterator<Item = &NativeRows<'a, D::Row, D::Pages>> {
+    pub fn populations(&self) -> impl Iterator<Item = &NativeRows<'a, D::Row, RemoteStatistics<D>>> {
         self.populations.populations()
     }
 
@@ -248,7 +250,7 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         Ok(found)
     }
 
-    fn runtime(&self, position: usize) -> Result<&'a RuntimeMeasurement<D::Pages>> {
+    fn runtime(&self, position: usize) -> Result<&'a RuntimeMeasurement<RemoteStatistics<D>>> {
         match self.original().records().get(position).map(|row| D::history_row(&row.row().record)) {
             Some(Some(HistoryRow::Runtime(runtime))) => Ok(runtime),
             _ => Err(locate_error!(invalid())),

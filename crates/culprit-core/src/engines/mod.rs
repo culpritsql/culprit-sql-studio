@@ -26,6 +26,7 @@ mod native;
 pub(crate) mod own_catalog;
 mod own_policies;
 pub(crate) mod place;
+pub(crate) mod remote_reads;
 pub(crate) mod replication;
 pub(crate) mod settings;
 pub(crate) mod signals;
@@ -43,8 +44,8 @@ pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub(crate) use native::native_spec_for_id;
 pub use native::{
     CommitLogIncreases, NativeChecks, NativeCommitPipeline, NativeDiagnosticInputs, NativeEngineSpec,
-    NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
-    NativeRequests, NativeScan, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, SharingGap, native_spec,
+    NativeIncidentReports, NativeOperationalPublication, NativePressure, NativeRequests, NativeScan, NativeSettings,
+    NativeSourceScope, native_spec,
 };
 pub use own_policies::own_policies;
 pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};

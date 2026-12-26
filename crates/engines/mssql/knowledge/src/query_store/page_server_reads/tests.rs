@@ -1,5 +1,9 @@
-use super::PageServerProperty;
-use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use super::{PageServerProperty, PageServers};
+use culprit_model::NativeIdentity;
+use culprit_mssql_portable::reports::page_reads::{
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
+};
+use culprit_protocol::own_remote_reads::OwnRemoteReads as _;
 
 #[test]
 fn available_native_null_and_zero_remain_distinct_from_unknown_and_not_applicable() {
@@ -25,4 +29,26 @@ fn available_native_null_and_zero_remain_distinct_from_unknown_and_not_applicabl
         );
         value.last_pages = Some("0".into());
     }
+}
+
+#[test]
+fn a_shared_summary_keeps_its_counts_without_the_name_of_the_row_and_an_invalid_one_is_withheld() {
+    let mut summary = PageServerReadSummary::NativeFragment {
+        native: Some(NativeIdentity::new("private-handle")),
+        executions: "42".into(),
+        statistics: Box::new(PageServerReadStatistics {
+            availability: PageServerReadAvailability::Available,
+            last_pages: Some("100".into()),
+            ..Default::default()
+        }),
+    };
+    assert!(PageServers::share(&mut summary));
+    assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
+
+    let mut invalid = PageServerReadSummary::NativeFragment {
+        native: Some(NativeIdentity::new("")),
+        executions: "42".into(),
+        statistics: Box::new(PageServerReadStatistics::default()),
+    };
+    assert!(!PageServers::share(&mut invalid));
 }

@@ -2,7 +2,8 @@
 
 use crate::{analysis_policy, catalog, checks, guidance, reads, selected, sql_lint, wait_policy};
 use culprit_check_kit::own_policies::{
-    CounterPolicy, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, SettingPolicy, is_named_after,
+    CounterPolicy, CounterSharing, DashboardPolicy, NoReplication, OwnEngine, OwnPolicies, SettingPolicy,
+    is_named_after,
 };
 use culprit_model::reports::dashboard::TileStatus;
 
@@ -22,7 +23,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         cleanup: Some(checks::CLEANUP_CHECK_WORDS),
         worker_pressure: None,
         connection_outcomes: None,
-        counters: CounterPolicy { owns: None, admits: None, known_property: None },
+        counters: CounterPolicy { owns: None, admits: None, sharing: CounterSharing::Known(|_| false) },
         statement_error: None,
         statement_member: None,
         replication: None,

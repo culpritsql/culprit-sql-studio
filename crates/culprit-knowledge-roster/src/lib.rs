@@ -26,6 +26,9 @@ pub static ENGINES: &[&culprit_check_kit::own_policies::OwnEngine] = &[
     &clickhouse::own_policies::ENGINE,
 ];
 
+/// The one engine whose server counts what a statement read from the machines that keep its data.
+pub type RemoteReads = mssql::query_store::page_server_reads::PageServers;
+
 /// Declare the closed union of what the engines recorded, one variant for each of them.
 #[macro_export]
 macro_rules! engine_facts {

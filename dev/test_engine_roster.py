@@ -339,6 +339,18 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual(f"impl From<{path}> for $union" in named, has, owner.tag)
             self.assertEqual(f"::{owner.variant}($fact) => $answer" in asked, has, owner.tag)
 
+    def test_exactly_one_engine_counts_remote_reads(self):
+        path = next(f"{owner.tag}::{owner.knowledge.remote_reads}" for owner in self.manifest.owners if owner.knowledge.remote_reads)
+        self.assertIn(f"pub type RemoteReads = {path};", roster.render_knowledge_union(self.manifest))
+        for counting in (0, 2):
+            changed = deepcopy(self.data)
+            for position, row in enumerate(changed["engines"]):
+                row["knowledge"].pop("remote_reads", None)
+                if position < counting:
+                    row["knowledge"]["remote_reads"] = "Counts"
+            with self.assertRaisesRegex(ValueError, "room for the remote reads of one engine"):
+                roster.parse_manifest(changed)
+
     def test_every_engine_with_a_gauge_answers_for_it(self):
         text = roster.render_knowledge_union(self.manifest)
         gauges = text.split("macro_rules! engine_gauges")[1].split("macro_rules!")[0]
@@ -561,6 +573,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),
             ({"interval": "history()"}, "must be the path of a Rust type"),
             ({"cached_statement": "cached<Row>"}, "must be the path of a Rust type"),
+            ({"remote_reads": "remote<Row>"}, "must be the path of a Rust type"),
             ({"recipe": 7}, "must be the path of a Rust type"),
             ({"focus": "Question<Row>"}, "focus must be the path of a Rust type"),
             ({"diagnosis": "found()"}, "diagnosis must be the path of a Rust type"),

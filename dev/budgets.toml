@@ -36,17 +36,15 @@ name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count here. engine-lines counts them.
-one-engine-code = 69
+one-engine-code = 55
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
-# - NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalPublication, NativeQueryHistory,
-#   NativeIncidentReports: whether a stored row may be used and what it adds. The default refuses the row or adds
-#   nothing. One default lets a row through, and an engine with incident rows of its own has to answer it:
-#   validate_dataset.
-# - NativeSnapshotRedaction: the default withholds the value.
+# - NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalPublication, NativeIncidentReports:
+#   whether a stored row may be used and what it adds. The default refuses the row or adds nothing. One default lets a
+#   row through, and an engine with incident rows of its own has to answer it: validate_dataset.
 # - NativeChecks, NativeCheckEvidence, NativePressure, NativeCommitPipeline, NativeRequests: a reading that only one
 #   engine offers today, such as SQL Server's worker queue or its plan cache. Without it the report has one part less.
-one-engine-questions = 26
+one-engine-questions = 20
 # This one doesn't have to reach 0. About 170 are values that an engine states about itself, such as its quote
 # characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
 # needs. That code moves to its engine.
@@ -85,9 +83,9 @@ one-engine-settings = 174
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 0
-"crates/culprit-core" = 2895
+"crates/culprit-core" = 2732
 "crates/culprit-native-collector" = 0
-"crates/culprit-workspace" = 691
+"crates/culprit-workspace" = 688
 
 # Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
 [limits.engine-packages]
