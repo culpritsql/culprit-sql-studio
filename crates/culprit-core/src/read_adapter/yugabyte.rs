@@ -1,13 +1,14 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
 use culprit_yugabyte_knowledge::{
-    evidence::ysql_operational_source, maintenance_progress::YsqlMaintenanceProgressObservation,
+    evidence::{YugabyteFact, ysql_operational_source},
+    maintenance_progress::YsqlMaintenanceProgressObservation,
 };
 
 use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{ObservedSourceId, SourcePartition, StatementPopulation};
 use culprit_yugabyte_knowledge::paged_capture::{PageHeader, PageRow};
 
 pub struct YugabytePageBinding;
@@ -27,10 +28,17 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBindi
         let source = header.native_source();
         let record = match row {
             PageRow::StatementCounters(block) => {
-                TelemetryRecord::Operational(Observation::statements(source, header.counters(block)?)?)
+                let block = header.counters(block)?;
+                let key = block.key()?;
+                TelemetryRecord::Operational(Observation::sample(
+                    source,
+                    key,
+                    ObservationBody::StatementCounterBlock(block),
+                ))
             }
             PageRow::StatementPopulation(all) => {
-                TelemetryRecord::Operational(Observation::all_statements(source, header.population(all)?))
+                let body = ObservationBody::StatementPopulation(header.population(all)?);
+                TelemetryRecord::Operational(Observation::sample(source, StatementPopulation::KEY, body))
             }
             PageRow::StatementDefinition(row) => {
                 object(source, ObjectDefinitionFact::Statement(Box::new(header.statement(row, description)?)))?
@@ -73,7 +81,11 @@ pub fn bind_yugabyte_progress_snapshot(
     read: culprit_protocol::request_work::FocusedRequestRead<YsqlMaintenanceProgressObservation>,
     focus: &ActivityRequestFocus,
 ) -> Result<MaintenanceProgressSnapshot> {
-    MaintenanceProgressSnapshot::from_read(read.bind(Some(Box::new(focus.clone())), bind_yugabyte_maintenance)?)
+    MaintenanceProgressSnapshot::from_read(read.bind(Some(Box::new(focus.clone())), bind_maintenance)?)
+}
+fn bind_maintenance(point: YsqlMaintenanceProgressObservation, source: ObservedSourceId) -> Result<Observation> {
+    let key = point.key()?;
+    Ok(Observation::engine_sample(source, key, YugabyteFact::MaintenanceProgress(Box::new(point)).into()))
 }
 pub fn bind_yugabyte_progress(
     read: culprit_protocol::request_work::FocusedRequestRead<YsqlMaintenanceProgressObservation>,
@@ -116,9 +128,9 @@ impl PageBinding<BuiltinCaptureFiles, OperationalHeader, culprit_protocol::Snaps
                 OperationalRow::Termination(event) => Observation::sample(
                     source,
                     event.key()?,
-                    ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(
-                        culprit_yugabyte_knowledge::evidence::YugabyteFact::Termination(Box::new(event)),
-                    )),
+                    ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(
+                        event,
+                    )))),
                 ),
             };
             Ok(TelemetryRecord::Operational(point))

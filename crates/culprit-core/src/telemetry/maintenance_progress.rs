@@ -5,8 +5,6 @@ use culprit_protocol::NativeReadContext;
 
 mod postgres;
 pub use postgres::bind_postgres_maintenance;
-mod yugabyte;
-pub use yugabyte::bind_yugabyte_maintenance;
 
 use culprit_postgres_knowledge::family::maintenance_progress::ProgressSources;
 const SOURCES: &[ProgressSources] = &[

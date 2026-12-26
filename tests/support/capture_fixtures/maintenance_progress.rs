@@ -2,7 +2,7 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    bind_postgres_maintenance, bind_yugabyte_maintenance,
+    bind_postgres_maintenance,
 };
 use crate::capture_fixtures::{activity::activity_observation, fixture};
 use culprit_model::Counter;
@@ -86,8 +86,8 @@ fn evidence(
                 "pg_stat_progress_create_index",
             )
             .unwrap(),
-            "yugabyte" => bind_yugabyte_maintenance(
-                YsqlMaintenanceProgressObservation {
+            "yugabyte" => {
+                let point = YsqlMaintenanceProgressObservation {
                     observed_at: at.into(),
                     actor: focus.original.key.clone(),
                     statement: focus.statement_identity.clone(),
@@ -100,10 +100,13 @@ fn evidence(
                         tuples_done: Some(Counter::new(9_007_199_254_740_993)),
                         tuples_total_estimate: Some(Counter::new(42)),
                     }),
-                },
-                "pg_stat_progress_create_index",
-            )
-            .unwrap(),
+                };
+                culprit_core::Observation::engine_sample(
+                    "pg_stat_progress_create_index",
+                    point.key().unwrap(),
+                    culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(Box::new(point)).into(),
+                )
+            }
             _ => unreachable!("fixture engines are explicit"),
         };
         records.push(TelemetryRecord::Operational(obs));

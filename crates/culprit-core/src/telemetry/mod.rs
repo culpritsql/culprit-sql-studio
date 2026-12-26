@@ -238,7 +238,7 @@ pub use jobs::{
 pub(crate) use jobs::{
     agent_metadata_matches_source, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
 };
-pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};
+pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance};
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
     FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotInput, SnapshotSelectionFocus,

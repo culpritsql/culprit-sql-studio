@@ -1,7 +1,4 @@
-use super::{
-    FocusedRequestResult, MaintenanceProgressSnapshot, StateSourceCoverage, bind_postgres_maintenance,
-    bind_yugabyte_maintenance,
-};
+use super::{FocusedRequestResult, MaintenanceProgressSnapshot, StateSourceCoverage, bind_postgres_maintenance};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
@@ -375,7 +372,11 @@ fn ysql_snapshot() -> MaintenanceProgressSnapshot {
             tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
-    snapshot.observations = vec![bind_yugabyte_maintenance(ysql, snapshot.source.clone()).unwrap()];
+    snapshot.observations = vec![crate::Observation::engine_sample(
+        snapshot.source.as_str(),
+        ysql.key().unwrap(),
+        culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(Box::new(ysql)).into(),
+    )];
     assert!(!snapshot.is_valid(), "a YSQL point can't belong to a PostgreSQL server");
     snapshot.context.target = culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::YUGABYTE,
