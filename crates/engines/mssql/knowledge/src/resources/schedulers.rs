@@ -88,15 +88,19 @@ impl<'a> MssqlSchedulerPoint<'a> {
     }
 }
 
-/// How many tasks wait for a worker at one visible online scheduler. `None` if the row shows none. All schedulers of a
-/// read together are the queue of the server. The view doesn't say how long anybody has waited.
+/// How many tasks wait for a worker at this scheduler. `None` if it takes no requests, because it is hidden or offline.
+/// The count is `None` if the row doesn't give one that can be trusted. All schedulers of a read together are the queue of
+/// the server. The view doesn't say how long anybody has waited.
 pub fn waiting_for_a_worker(sample: &NativeCounterSet) -> Option<Extent> {
-    let point = MssqlSchedulerPoint::from_sample(sample).ok()?;
+    let Ok(point) = MssqlSchedulerPoint::from_sample(sample) else { return Some(Extent::default()) };
     let value =
         |name| MSSQL_SCHEDULER_FIELDS.iter().find(|field| field.name == name).and_then(|field| point.field(field).ok());
     let is = |name, expected| matches!(value(name), Some(MssqlNativeFieldValue::Observed(seen)) if seen == expected);
-    let Some(MssqlNativeFieldValue::Counter(waiting)) = value("work_queue_count") else { return None };
-    (is("status", "VISIBLE ONLINE") && is("is_online", "1") && waiting > 0).then(|| Extent::times(waiting))
+    let takes_requests = is("status", "VISIBLE ONLINE") && is("is_online", "1");
+    takes_requests.then(|| match value("work_queue_count") {
+        Some(MssqlNativeFieldValue::Counter(waiting)) => Extent::times(waiting),
+        _ => Extent::default(),
+    })
 }
 
 #[cfg(test)]

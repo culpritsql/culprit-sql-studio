@@ -6,7 +6,7 @@ use super::{
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
     StateSourceCoverage, TelemetryRecord, digest,
 };
-use crate::telemetry::{DiagnosticReport, observe_diagnostic_original};
+use crate::telemetry::{DiagnosticEpisode, DiagnosticReport, observe_diagnostic_original};
 use culprit_checks::blocking::watched;
 use culprit_model::{Counter, MeasurementScope, SharedResourceIdentity, SharedResourceKind, UtcInstant};
 use culprit_mssql::operations::queues::{QueueKind, QueueSample};
@@ -36,16 +36,26 @@ fn read(minute: u32, queue: QueueSample, before: Option<&DiagnosticCheckpoint>) 
         queue.kind.observation_key(),
         crate::facts::MssqlFact::Queue(queue).into(),
     );
-    observe(minute, database.into(), "operational-state", vec![row], before)
+    observe(minute, database.into(), "operational-state", vec![row], true, before)
 }
 
 /// The schedulers of an instance that several databases share. At each one so many tasks wait. Nobody polls it.
 fn schedulers(minute: u32, waiting: &[u64], before: Option<&DiagnosticCheckpoint>) -> DiagnosticObservationUpdate {
+    of_schedulers(minute, waiting, true, before)
+}
+
+/// `is_all` is false if the read stopped before it had every scheduler.
+fn of_schedulers(
+    minute: u32,
+    waiting: &[u64],
+    is_all: bool,
+    before: Option<&DiagnosticCheckpoint>,
+) -> DiagnosticObservationUpdate {
     let rows = (0..).zip(waiting).map(|(id, tasks)| {
         let sample = culprit_mssql::resources::schedulers::fixture::with_waiting(id, *tasks);
         crate::Observation::from_counters(culprit_mssql::read_sources::resources::SCHEDULERS.id, sample).unwrap()
     });
-    observe(minute, CollectionTarget::Shared(instance()), "shared-operational-state", rows.collect(), before)
+    observe(minute, CollectionTarget::Shared(instance()), "shared-operational-state", rows.collect(), is_all, before)
 }
 
 fn instance() -> SharedResourceIdentity {
@@ -62,6 +72,7 @@ fn observe(
     target: CollectionTarget,
     source: &str,
     rows: Vec<crate::Observation>,
+    is_all: bool,
     before: Option<&DiagnosticCheckpoint>,
 ) -> DiagnosticObservationUpdate {
     let at = format!("2020-01-01T12:{minute:02}:00Z");
@@ -76,7 +87,7 @@ fn observe(
             observed_from: at.clone(),
             observed_until: at.clone(),
             records: count,
-            sources: vec![StateSourceCoverage::collected(rows[0].source.to_string(), count)],
+            sources: vec![StateSourceCoverage::observed(rows[0].source.to_string(), count, is_all)],
         }),
     };
     let roster = culprit_portable_roster::builtin_roster();
@@ -98,7 +109,7 @@ fn observe(
     observe_diagnostic_original(&source, &rows[0].0.capture_ref(), &handed, before, &[], &at).unwrap()
 }
 
-/// The incidents after each read, every five minutes. A restarted collector knows only what the checkpoint says.
+/// The open incidents after each read, every five minutes. A restarted collector knows only what the checkpoint says.
 fn open_after<Read>(
     reads: &[Read],
     observe: impl Fn(u32, &Read, Option<&DiagnosticCheckpoint>) -> DiagnosticObservationUpdate,
@@ -106,9 +117,10 @@ fn open_after<Read>(
     let mut before = None;
     let mut open = Vec::new();
     for (number, read) in (1..).zip(reads) {
-        let update = observe(5 * number, read, before.as_ref());
-        open.push(update.checkpoint.episodes.len());
-        before = Some(serde_json::from_slice(&serde_json::to_vec(&update.checkpoint).unwrap()).unwrap());
+        let mut checkpoint = observe(5 * number, read, before.as_ref()).checkpoint;
+        open.push(checkpoint.episodes.iter().filter(|incident| !incident.lifecycle.has_ended()).count());
+        checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
+        before = Some(serde_json::from_slice(&serde_json::to_vec(&checkpoint).unwrap()).unwrap());
     }
     open
 }
@@ -170,4 +182,29 @@ fn the_same_shortage_stays_one_incident_when_the_tasks_wait_at_other_schedulers(
     let [incident] = &second.checkpoint.episodes[..] else { panic!("one shortage is one incident") };
     let Some(DiagnosticReport::OriginalObservation { peers, .. }) = &incident.report else { panic!("the read itself") };
     assert_eq!(peers.len(), 1, "it names both schedulers");
+}
+
+#[test]
+fn a_shortage_ends_after_fifteen_quiet_minutes_and_the_next_one_is_another_incident() {
+    let (many, few, nobody): (&[u64], &[u64], &[u64]) = (&[5, 0], &[0, 3], &[0, 0]);
+    let ends = [many, many, nobody, nobody, nobody, many, many];
+    assert_eq!(incidents_of_the_instance(&ends), [0, 1, 1, 1, 0, 0, 1]);
+    let comes_back = [many, many, nobody, nobody, many, nobody, nobody, nobody];
+    assert_eq!(incidents_of_the_instance(&comes_back), [0, 1, 1, 1, 1, 1, 1, 0]);
+    let goes_on = [many, many, nobody, few, nobody, nobody, nobody];
+    assert_eq!(incidents_of_the_instance(&goes_on), [0, 1, 1, 1, 1, 1, 0], "three who still wait aren't quiet time");
+    let of_a_database = [(5, Some(400)), (5, Some(400)), NOBODY, NOBODY, NOBODY].map(|waits| queue(NOBODY, waits));
+    assert_eq!(incidents(&of_a_database), [0, 1, 1, 1, 0]);
+}
+
+#[test]
+fn a_part_of_the_schedulers_neither_ends_nor_confirms_a_shortage() {
+    let parts = |reads: &[(&[u64], bool)]| {
+        open_after(reads, |minute, (waiting, is_all), before| of_schedulers(minute, waiting, *is_all, before))
+    };
+    let (many, nobody): (&[u64], &[u64]) = (&[5, 0], &[0, 0]);
+    let part = (nobody, false);
+    assert_eq!(parts(&[(many, true), (many, true), part, part, part, part, (nobody, true)]), [0, 1, 1, 1, 1, 1, 0]);
+    assert_eq!(parts(&[(many, true), (many, false), (many, false)]), [0, 0, 0]);
+    assert_eq!(parts(&[(many, true), part, (many, true)]), [0, 0, 1], "the last complete read before showed it too");
 }

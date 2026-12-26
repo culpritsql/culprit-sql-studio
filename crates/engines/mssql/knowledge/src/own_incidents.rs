@@ -110,7 +110,7 @@ where
     }
 
     /// How many tasks wait for a worker, and for how long if the server measures that. A database shows its queue, an
-    /// instance the queue of each scheduler. A count under another name, or one that nobody measured, is no such queue.
+    /// instance the queue of each scheduler. A count under another name is no such queue.
     fn extent(_: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
         let source = StoredRow::sample(row.row).source.as_str();
         let is_valid = || StoredRow::is_valid(row.row);

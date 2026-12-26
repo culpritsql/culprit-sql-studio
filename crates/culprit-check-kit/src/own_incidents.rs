@@ -104,6 +104,7 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
     ) -> Option<Message>;
 
     /// How far the trouble goes in a row whose own fact can't say it, because its source decides or because it holds plain
-    /// counters. `None` for every other row.
+    /// counters. `None` for every other row. For a queue it is also what a row without anybody in it says, and a part that
+    /// nobody could count has no number.
     fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent>;
 }

@@ -400,13 +400,14 @@ mod tests {
 
         row.properties.insert("is_online".into(), "1".into());
         row.counters.iter_mut().find(|c| c.key == "work_queue_count").unwrap().value = MeasurementValue::count(0);
-        assert!(waiting_for_a_worker(&row).is_none());
+        assert_eq!(waiting_for_a_worker(&row), Some(Extent::times(0)), "nobody waits here");
         row.counters.retain(|c| c.key != "work_queue_count");
-        assert!(waiting_for_a_worker(&row).is_none(), "an undeclared gap is malformed");
+        let unknown = Some(Extent::default());
+        assert_eq!(waiting_for_a_worker(&row), unknown, "an undeclared gap is malformed");
         row.properties.insert("native_null_columns".into(), r#"["work_queue_count"]"#.into());
-        assert!(waiting_for_a_worker(&row).is_none(), "native null supplies no positive count");
+        assert_eq!(waiting_for_a_worker(&row), unknown, "native null supplies no count");
         row.properties.insert("work_queue_count".into(), "2".into());
-        assert!(waiting_for_a_worker(&row).is_none(), "text cannot replace a counter");
+        assert_eq!(waiting_for_a_worker(&row), unknown, "text cannot replace a counter");
     }
 
     #[test]

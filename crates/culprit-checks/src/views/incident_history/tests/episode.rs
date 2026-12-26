@@ -137,7 +137,7 @@ impl DiagnosticReferences for Waits {
 impl RevisionSignal for Waits {
     type Gauge = Never;
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
-        RecoveryBasis::Population
+        RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO }
     }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
         None

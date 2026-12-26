@@ -16,6 +16,7 @@ use culprit_model::{
     workload::{family::StatementId, heavy::HeavyWork},
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +140,10 @@ pub trait RevisionReport<Signal>: PartialEq + super::DiagnosticReferences {
 /// Native owners select the evidence that can settle their signal. The protocol enforces its clock and custody.
 pub enum RecoveryBasis<'a, Gauge> {
     PointOnly,
-    Population,
+    /// A complete read of its scope no longer has it, and nothing was seen of it for so long before that read.
+    Population {
+        quiet_for: Duration,
+    },
     Subject(&'a NativeRecordIdentity),
     Replication(&'a ReplicationPressureTrigger<Gauge>),
     /// It's over when it has been quiet for several hours. The hours in between don't have to be known.
@@ -390,7 +394,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
                 RecoveryBasis::Replication(trigger),
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },
             ) => has_epoch && self.last_seen_at <= *observed_at && trigger.accepts_recovery(point),
-            (RecoveryBasis::Population, DiagnosticRecoveryProof::CompleteScope { .. }) => has_epoch,
+            (RecoveryBasis::Population { .. }, DiagnosticRecoveryProof::CompleteScope { .. }) => has_epoch,
             (RecoveryBasis::QuietHours, DiagnosticRecoveryProof::QuietHours { since, .. }) => {
                 self.last_seen_at <= *since
             }

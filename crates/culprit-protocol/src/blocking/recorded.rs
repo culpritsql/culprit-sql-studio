@@ -13,19 +13,27 @@ use ts_rs::TS;
 pub struct RecordedCrowd {
     /// The digest of what the read covers.
     pub scope: String,
+    /// Where the server lists those who wait.
+    pub source: String,
     pub crowd: WaitCrowd,
 }
 
 impl RecordedCrowd {
     pub(crate) fn are_valid(all: &[Self]) -> bool {
-        all.len() <= MAX_SHORT_WAITS && all.iter().all(|one| valid_digest(&one.scope) && one.crowd.is_named())
+        all.len() <= MAX_SHORT_WAITS
+            && all.iter().all(|one| valid_digest(&one.scope) && !one.source.is_empty() && one.crowd.is_named())
     }
 
-    /// The crowds of the newest read of `scope` replace those of the one before. The oldest ones go when there are too
-    /// many.
-    pub(crate) fn remember(all: &mut Vec<Self>, scope: &str, crowds: impl IntoIterator<Item = WaitCrowd>) {
-        all.retain(|one| one.scope != scope);
-        all.extend(crowds.into_iter().take(MAX_SHORT_WAITS).map(|crowd| Self { scope: scope.into(), crowd }));
+    /// The crowds of the newest read of `scope` replace those of the one before, except where it lacks a part of their
+    /// source. The oldest ones go when there are too many.
+    pub(crate) fn remember(
+        all: &mut Vec<Self>,
+        scope: &str,
+        has_all_of: impl Fn(&str) -> bool,
+        crowds: impl IntoIterator<Item = Self>,
+    ) {
+        all.retain(|one| one.scope != scope || !has_all_of(&one.source));
+        all.extend(crowds.into_iter().take(MAX_SHORT_WAITS));
         all.drain(..all.len().saturating_sub(MAX_SHORT_WAITS));
     }
 }
@@ -35,8 +43,14 @@ mod tests {
     use super::{MAX_SHORT_WAITS, RecordedCrowd, WaitCrowd};
     use culprit_model::UtcInstant;
 
-    fn crowd(trouble: &str) -> WaitCrowd {
-        WaitCrowd { trouble: trouble.into(), at: UtcInstant::parse("2026-08-02T10:00:00Z").unwrap() }
+    fn crowd(scope: &str, trouble: &str) -> RecordedCrowd {
+        let crowd = WaitCrowd { trouble: trouble.into(), at: UtcInstant::parse("2026-08-02T10:00:00Z").unwrap() };
+        RecordedCrowd { scope: scope.into(), source: "queue".into(), crowd }
+    }
+
+    /// A read that has all of its source.
+    fn remember(all: &mut Vec<RecordedCrowd>, scope: &str, crowds: impl IntoIterator<Item = RecordedCrowd>) {
+        RecordedCrowd::remember(all, scope, |_| true, crowds);
     }
 
     fn kept(all: &[RecordedCrowd]) -> Vec<&str> {
@@ -47,10 +61,12 @@ mod tests {
     fn a_recorded_read_replaces_only_what_the_one_before_it_showed_of_the_same_scope() {
         let mut all = Vec::new();
         let (one, other) = ("1".repeat(64), "2".repeat(64));
-        RecordedCrowd::remember(&mut all, &one, [crowd("workers")]);
-        RecordedCrowd::remember(&mut all, &other, [crowd("memory")]);
+        remember(&mut all, &one, [crowd(&one, "workers")]);
+        remember(&mut all, &other, [crowd(&other, "memory")]);
         assert_eq!(kept(&all), ["workers", "memory"]);
-        RecordedCrowd::remember(&mut all, &one, []);
+        RecordedCrowd::remember(&mut all, &one, |source| source != "queue", []);
+        assert_eq!(kept(&all), ["workers", "memory"], "a failed read shows nothing");
+        remember(&mut all, &one, []);
         assert_eq!(kept(&all), ["memory"], "nobody waits for a worker any more");
     }
 
@@ -58,7 +74,8 @@ mod tests {
     fn scopes_that_nobody_reads_any_more_never_keep_a_new_crowd_out() {
         let mut all = Vec::new();
         for start in 0..=MAX_SHORT_WAITS {
-            RecordedCrowd::remember(&mut all, &format!("{start:064x}"), [crowd(&start.to_string())]);
+            let scope = format!("{start:064x}");
+            remember(&mut all, &scope, [crowd(&scope, &start.to_string())]);
         }
         assert_eq!(all.len(), MAX_SHORT_WAITS);
         assert_eq!((kept(&all)[0], *kept(&all).last().unwrap()), ("1", MAX_SHORT_WAITS.to_string().as_str()));

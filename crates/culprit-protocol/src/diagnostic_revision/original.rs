@@ -25,6 +25,11 @@ impl OriginalAcquisition {
         }
     }
 
+    /// Whether the read shows everything that `source` has.
+    pub(super) fn has_all_of(&self, source: &str) -> bool {
+        matches!(self, Self::Snapshot(inventory) if inventory.complete.contains_key(source))
+    }
+
     pub(super) fn observe_healthy(&mut self, reference: &DiagnosticEvidenceRef) -> Result<()> {
         let Self::Snapshot(inventory) = self else { return Err(invalid_page()) };
         if inventory.healthy.insert(reference.native_key.clone(), reference.clone()).is_some() {
@@ -66,7 +71,8 @@ impl RecoveryInventory {
         })
     }
 
-    /// A native owner observed its single boundary in a cleared state. Mere absence cannot supply this fact.
+    /// The owner of this source saw in its rows that nobody holds or waits for anything there any more. That rows are
+    /// missing doesn't show it.
     pub fn with_cleared_source(mut self, source: Option<&str>) -> Self {
         self.cleared_source = source.filter(|source| self.complete.contains_key(*source)).map(str::to_owned);
         self
@@ -91,7 +97,7 @@ impl RecoveryInventory {
                 capture: input.clone(),
                 observed_at: self.until.clone(),
             },
-            RecoveryBasis::Population if self.population_recovered(key) => {
+            RecoveryBasis::Population { .. } if self.population_recovered(key) => {
                 DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }
             }
             _ => return None,
@@ -127,7 +133,10 @@ impl RecoveryInventory {
             return false;
         }
         match proof {
-            DiagnosticRecoveryProof::CompleteScope { .. } => true,
+            DiagnosticRecoveryProof::CompleteScope { .. } => {
+                let quiet = (self.until.datetime() - last_seen).to_std().unwrap_or_default();
+                matches!(history.signal.recovery_basis(), RecoveryBasis::Population { quiet_for } if quiet >= quiet_for)
+            }
             DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. } => {
                 *state == SourceState::Collected
                     && observed_at == &self.until

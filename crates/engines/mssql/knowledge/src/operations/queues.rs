@@ -51,11 +51,12 @@ pub struct QueueSample {
     pub minimum_wait_ms: u32,
 }
 impl QueueSample {
-    /// How many tasks wait for a worker of the server that this database runs on, and for how long. `None` if nobody does.
+    /// How many tasks wait for a worker of the server that this database runs on, and for how long. `None` if this is
+    /// another queue.
     pub fn waiting_for_a_worker(&self, source: &str) -> Option<Extent> {
         let is_known = self.kind == QueueKind::WorkerTasks && source == self.kind.source_id();
         let lasts = self.longest_of_everybody_ms().map(|longest| Duration::from_millis(longest.get()));
-        (is_known && self.everybody() > 0).then(|| Extent { count: Some(self.everybody()), ..Extent::lasting(lasts) })
+        is_known.then(|| Extent { count: Some(self.everybody()), ..Extent::lasting(lasts) })
     }
 
     /// All members, whether their database is known or not. They wait for the same thing.
@@ -111,7 +112,7 @@ mod tests {
             let all = Extent { count: Some(everybody), ..Extent::lasting(lasts) };
             assert_eq!(queue.waiting_for_a_worker(source), Some(all));
         }
-        assert_eq!(workers((0, None), (0, None)).waiting_for_a_worker(source), None);
+        assert_eq!(workers((0, None), (0, None)).waiting_for_a_worker(source), Some(Extent::times(0)));
         let memory = QueueSample { kind: QueueKind::MemoryGrants, ..workers((0, None), (3, Some(400))) };
         assert_eq!(memory.waiting_for_a_worker(memory.kind.source_id()), None);
         for wrong in [workers((0, None), (0, Some(400))), workers((0, None), (3, Some(99)))] {

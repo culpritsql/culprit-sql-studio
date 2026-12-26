@@ -86,8 +86,9 @@ impl MssqlOriginalCondition {
         matches!(self, Self::WorkerQueue).then_some("mssql-worker-queue-v1")
     }
 
+    /// Each complete read shows whether it is still so. The others are events, and those are over when they are read.
     pub fn has_current_lifecycle(&self) -> bool {
-        matches!(self, Self::CleanupBoundary { .. })
+        matches!(self, Self::CleanupBoundary { .. } | Self::WorkerQueue)
     }
 }
 

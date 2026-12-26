@@ -188,7 +188,7 @@ fn is_shortly_before(crowd: &WaitCrowd, at: &UtcInstant, within_ms: u64) -> bool
         .is_ok_and(|age| (1..within_ms).contains(&age))
 }
 
-/// Whether the last recorded read of `scope` showed this crowd too. The polls see other waits, so they neither confirm nor
+/// Whether the last complete read of `scope` showed this crowd too. The polls see other waits, so they neither confirm nor
 /// clear it.
 pub fn was_recorded_before(recorded: &[RecordedCrowd], scope: &str, trouble: &str, at: &UtcInstant) -> bool {
     recorded.iter().any(|one| {

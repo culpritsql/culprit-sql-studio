@@ -7,7 +7,7 @@ use crate::{
 };
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginalRow, DiagnosticOriginals, MAX_DIAGNOSTIC_INPUTS,
-    RetainedRecord, capture_digest,
+    NativeRecordIdentity, RetainedRecord, capture_digest,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
@@ -86,7 +86,7 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
 pub struct GroupExtent {
     /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
     pub opens_a_case: bool,
-    /// Many wait for the same thing at once. That opens a case only if the read before showed it too.
+    /// Many wait for the same thing at once. That opens a case only if the complete read before showed it too.
     pub is_crowd: bool,
     /// Its rows are samples of a wait that the polls can have seen as well.
     pub sampled: Option<SampledWait>,
@@ -98,7 +98,8 @@ struct Group<Signal, Verdict> {
     peers: Vec<DiagnosticEvidenceRef>,
     verdict: Option<Verdict>,
     opens_a_case: bool,
-    is_crowd: bool,
+    /// The source that shows many who wait at once, if the read has all of it.
+    crowd_in: Option<String>,
     sampled: Option<SampledWait>,
 }
 
@@ -135,7 +136,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                         observation: row.reference.clone(),
                         peers: Vec::new(),
                         opens_a_case: false,
-                        is_crowd: false,
+                        crowd_in: None,
                         sampled: None,
                     });
                 }
@@ -152,8 +153,11 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             }
         }
         for (key, group) in &mut groups {
-            GroupExtent { opens_a_case: group.opens_a_case, is_crowd: group.is_crowd, sampled: group.sampled } =
-                extent(&group.signal, &records[key]);
+            let extent = extent(&group.signal, &records[key]);
+            (group.opens_a_case, group.sampled) = (extent.opens_a_case, extent.sampled);
+            if let NativeRecordIdentity::Operational { source, .. } = &group.observation.native_key {
+                group.crowd_in = (extent.is_crowd && acquisition.has_all_of(source)).then(|| source.clone());
+            }
         }
         Ok(Self { input: originals.input().clone(), acquisition, groups })
     }
@@ -192,21 +196,25 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             peers: Vec::new(),
             verdict: None,
             opens_a_case,
-            is_crowd: false,
+            crowd_in: None,
             sampled: None,
         });
         Ok(())
     }
 
-    /// The groups in which many wait at once, by their keys.
-    pub fn crowds(&self) -> impl Iterator<Item = &str> {
-        self.groups.iter().filter(|(_, group)| group.is_crowd).map(|(key, _)| key.as_str())
+    /// The groups in which many wait at once: the source of each, and its key.
+    pub(super) fn crowds(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.groups.iter().filter_map(|(key, group)| Some((group.crowd_in.as_deref()?, key.as_str())))
     }
 
-    /// `seen_before` says whether the last read of the same scope showed this crowd too.
+    pub(super) fn has_all_of(&self, source: &str) -> bool {
+        self.acquisition.has_all_of(source)
+    }
+
+    /// `seen_before` says whether the last complete read of the same scope showed this crowd too.
     pub fn confirm_crowds(&mut self, seen_before: impl Fn(&str) -> bool) {
         for (key, group) in &mut self.groups {
-            group.opens_a_case |= group.is_crowd && seen_before(key);
+            group.opens_a_case |= group.crowd_in.is_some() && seen_before(key);
         }
     }
 

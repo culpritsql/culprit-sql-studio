@@ -1,5 +1,6 @@
 use super::*;
 use crate::blocking::made_up_engine::{Point, request, waits_on};
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
     NativeIdentity,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
@@ -250,4 +251,21 @@ fn a_shortage_goes_on_as_long_as_somebody_waits_for_the_same_kind_of_thing() {
     let (memory, compiling) = (Contended::Shortage(ExecutionGrant), Contended::Shortage(CompilationAdmission));
     assert!(!nobody_waits_for(&index, true, &memory) && nobody_waits_for(&index, true, &compiling));
     assert!(!nobody_waits_for(&index, false, &compiling), "somebody can be missing");
+}
+
+#[test]
+fn quiet_time_is_the_same_for_polls_and_for_recorded_reads() {
+    let quiet = quiet_before_the_end(IncidentLimit::Wait(WaitLimit::WAIT));
+    assert_eq!(quiet, Duration::from_millis(QUIET_MS));
+    let of_a_session = quiet_before_the_end(IncidentLimit::HOLDS_CLEANUP_BACK);
+    assert_eq!(of_a_session, Duration::ZERO, "a session that is gone holds nothing back");
+}
+
+#[test]
+fn only_a_queue_whose_parts_all_count_nobody_is_empty() {
+    let (nobody, somebody, unknown) = (Extent::times(0), Extent::times(1), Extent::default());
+    assert!(is_empty_queue([nobody.clone(), nobody.clone()]));
+    assert!(!is_empty_queue([nobody.clone(), somebody]));
+    assert!(!is_empty_queue([nobody, unknown]), "nobody counted this part");
+    assert!(!is_empty_queue([]), "nothing was read");
 }

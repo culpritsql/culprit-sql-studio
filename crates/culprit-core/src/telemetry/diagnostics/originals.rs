@@ -7,7 +7,7 @@ use super::{
 };
 use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident, RecordedTrouble};
 use culprit_check_kit::who;
-use culprit_checks::work_share::incident;
+use culprit_checks::{blocking::is_empty_queue, work_share::incident};
 use culprit_model::{
     Digest,
     i18n::{Message, MessageValue},
@@ -342,7 +342,7 @@ impl DiagnosticOriginalCondition {
                 })
             }
             (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
-                if shared_extent(source, row).is_some() =>
+                if shared_extent(source, row).is_some_and(|part| part.count > Some(0)) =>
             {
                 Self::Mssql(MssqlOriginalCondition::WorkerQueue)
             }
@@ -496,6 +496,14 @@ impl DiagnosticSourceKind {
                 points,
             );
             inventory = inventory.with_cleared_source(cleared);
+        }
+        if self == Self::WorkerQueues {
+            let rows = originals.rows().iter().filter_map(|row| row.record.operational());
+            let parts: Vec<_> =
+                rows.filter_map(|row| Some((row.source.as_str(), shared_extent(source, row)?))).collect();
+            let queue = parts.first().map(|(source, _)| *source);
+            let is_empty = is_empty_queue(parts.into_iter().map(|(_, part)| part));
+            inventory = inventory.with_cleared_source(queue.filter(|_| is_empty));
         }
         Ok(OriginalAcquisition::Snapshot(inventory))
     }

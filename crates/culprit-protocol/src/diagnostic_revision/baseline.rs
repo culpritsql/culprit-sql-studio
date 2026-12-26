@@ -36,7 +36,7 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     watch: Option<PollWatch>,
     /// The statements whose incident ended last, the newest at the end.
     ended: Vec<EndedStatement>,
-    /// What many waited for at once in the last recorded read of each scope.
+    /// What many waited for at once in the last complete read of each scope.
     recorded: Vec<RecordedCrowd>,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
 }
@@ -271,9 +271,13 @@ where
             (history.signal.original_span().is_some() && history.scope.same_scope(scope))
                 .then(|| Absence { recovery: groups.recovery_proof(scope, history, &recovered), issue: None })
         })?;
-        let at = self.at;
-        let crowds = groups.crowds().map(|key| WaitCrowd { trouble: key.into(), at: at.clone() });
-        RecordedCrowd::remember(&mut self.recorded, &scope.key()?, crowds);
+        let (scope, at) = (scope.key()?, self.at);
+        let crowds = groups.crowds().map(|(source, key)| RecordedCrowd {
+            scope: scope.clone(),
+            source: source.into(),
+            crowd: WaitCrowd { trouble: key.into(), at: at.clone() },
+        });
+        RecordedCrowd::remember(&mut self.recorded, &scope, |source| groups.has_all_of(source), crowds);
         self.finish()
     }
 

@@ -8,6 +8,7 @@ use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
+use culprit_checks::blocking::quiet_before_the_end;
 use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::DiagnosticEvidenceRef;
@@ -37,7 +38,11 @@ impl RevisionSignal for DiagnosticSignal {
         } else if let Some(trigger) = self.replication_pressure() {
             RecoveryBasis::Replication(trigger)
         } else {
-            RecoveryBasis::Population
+            let original = match self {
+                Self::OriginalObservation { condition, .. } => Some(condition.incident_limit()),
+                _ => None,
+            };
+            RecoveryBasis::Population { quiet_for: original.map(quiet_before_the_end).unwrap_or_default() }
         }
     }
 
