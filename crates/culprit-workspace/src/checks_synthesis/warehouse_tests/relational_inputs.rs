@@ -341,8 +341,13 @@ async fn a_forged_native_node_binding_is_refused_after_canonical_hydration_witho
     let c = captures(TvpLoopCase::WrongBinding).await;
     assert!(c.result.is_read_complete());
     let before = c.warehouses.iter().map(Warehouse::work).collect::<Vec<_>>();
-    let error = run(&c).unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let output = run(&c).unwrap();
+    let [incident] = output.incidents.as_slice() else { panic!("one incident") };
+    let says = t!("view.synthesis.limit.evidence_refused");
+    assert!(incident.entry.reasons.iter().any(|reason| reason == &says), "{:?}", incident.entry.reasons);
+    assert!(!incident.claimed().contains(&t!("view.relational_input_question.retained_context")));
+    assert!(incident.others().is_empty(), "the forged plan names somebody");
+    assert!(!incident.only(Role::Affected).is_responsible());
     assert_eq!(c.warehouses.iter().map(Warehouse::work).collect::<Vec<_>>(), before);
 }
 
