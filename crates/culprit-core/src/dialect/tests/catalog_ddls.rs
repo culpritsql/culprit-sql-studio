@@ -232,7 +232,7 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
     assert_eq!(item.note, Some(culprit_model::message!("ui.schema_model.primary_key_sharding_missing")));
     for hashes in [vec!["unrelated", "id"], vec!["id", "tenant"], vec!["tenant"], vec!["tenant", "tenant"]] {
         let mut disputed = yb_pk.clone();
-        disputed.docdb_mut().unwrap().hash_columns = hashes.into_iter().map(str::to_owned).collect();
+        disputed.own_mut::<DocdbIndex>().unwrap().hash_columns = hashes.into_iter().map(str::to_owned).collect();
         let definition = TableDdlRenderer::new(yugabyte).render(&yb_table, &[], &[&disputed], &[]);
         assert!(definition.items.iter().all(|item| item.sql.is_none()));
         assert_eq!(definition.items[0].note, item.note);

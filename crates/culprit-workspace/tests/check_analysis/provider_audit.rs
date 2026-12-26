@@ -453,7 +453,7 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
 fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::YUGABYTE);
     s.pressure = Some(culprit_core::Pressure::default());
-    culprit_core::facts::yugabyte::scan::set_node_resources(
+    culprit_yugabyte_knowledge::evidence::scan::set_node_resources(
         &mut s,
         Some(culprit_yugabyte_portable::reports::NodeResources {
             source: culprit_model::LocalizedText::engine("shared native nodes"),
@@ -496,7 +496,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
     assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("do not grade"));
     assert!(report.snapshot.pressure.as_ref().unwrap().signals.is_empty());
-    culprit_core::facts::yugabyte::scan::node_resources_mut(&mut s).unwrap().nodes[0].available = false;
+    culprit_yugabyte_knowledge::evidence::scan::node_resources_mut(&mut s).unwrap().nodes[0].available = false;
     let dashboard = {
         let report: &culprit_core::Report = &{
             let snapshot = s;
@@ -516,7 +516,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
 fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::YUGABYTE);
     let query_id = s.queries()[0].id.clone();
-    culprit_core::facts::yugabyte::scan::set_termination_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_termination_history(
         &mut s,
         Some(culprit_yugabyte_portable::reports::TerminationHistory {
             source: culprit_model::LocalizedText::engine("native retained buffer"),
@@ -554,7 +554,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     assert!(tile.takeaway.contains("not a failure rate"));
     assert!(tile.detail.as_ref().unwrap().contains("2026-10-01T00:00:00Z"));
     assert!(!report.findings.iter().any(|f| f.check == "failing-query" || f.check == "logged-errors"));
-    culprit_core::facts::yugabyte::scan::termination_history_mut(&mut s).unwrap().events.clear();
+    culprit_yugabyte_knowledge::evidence::scan::termination_history_mut(&mut s).unwrap().events.clear();
     let dashboard = {
         let report: &culprit_core::Report = &{
             let snapshot = s.clone();
@@ -570,7 +570,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
     assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
-    culprit_core::facts::yugabyte::scan::set_termination_history(&mut s, None).unwrap();
+    culprit_yugabyte_knowledge::evidence::scan::set_termination_history(&mut s, None).unwrap();
     s.sources.retain(|s| s.source != culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name);
     s.sources.push(culprit_model::coverage::SourceOutcome {
         source: culprit_model::SourceId::parse(culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name)

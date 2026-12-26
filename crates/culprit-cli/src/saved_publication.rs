@@ -345,10 +345,11 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
 
 #[tokio::test]
 async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
-    use culprit_core::{SnapshotDraft, WaitStat, facts::yugabyte};
+    use culprit_core::{SnapshotDraft, WaitStat};
     use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
     use culprit_workspace::{AgentAccess, NewConnection, reports};
+    use culprit_yugabyte_knowledge::evidence::scan;
     use culprit_yugabyte_portable::reports::{NodeResource, NodeResources, TerminationHistory};
     use serde_json::{Value, json};
 
@@ -382,7 +383,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     query.text = sql.into();
     query.waits = vec![wait];
     let query_id = query.id.clone();
-    yugabyte::scan::set_node_resources(
+    scan::set_node_resources(
         &mut snapshot,
         Some(NodeResources {
             source: culprit_model::LocalizedText::engine("Native cluster measurements"),
@@ -409,7 +410,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     let owner = ws.roster().require(&snapshot.server.engine).unwrap();
     let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
     for available in [true, false] {
-        yugabyte::scan::set_termination_history(
+        scan::set_termination_history(
             &mut snapshot,
             available.then(|| TerminationHistory {
                 source: culprit_model::LocalizedText::engine("Native termination buffer"),
@@ -484,12 +485,12 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         }
         // The private owner keeps the originals after both projections.
         let saved = ws.reports().at(name, &report.snapshot.id).unwrap();
-        let original = yugabyte::scan::node_resources(&saved.snapshot).unwrap();
+        let original = scan::node_resources(&saved.snapshot).unwrap();
         let private_node = format!("{:032x}", 12);
         assert_eq!(original.nodes[12].node, private_node);
         assert_eq!(original.source.text(), "Native cluster measurements");
         if available {
-            let history = yugabyte::scan::termination_history(&saved.snapshot).unwrap();
+            let history = scan::termination_history(&saved.snapshot).unwrap();
             assert_eq!(history.source.text(), "Native termination buffer");
         } else {
             assert_eq!(

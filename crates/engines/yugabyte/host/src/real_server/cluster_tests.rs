@@ -243,11 +243,11 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert!(snapshot.server.has(culprit_model::Capability::IndexUsage));
     assert!(snapshot.indexes.iter().all(|i| i.reads.is_some() && i.counters_since.is_none()));
     assert!(
-        culprit_core::facts::yugabyte::scan::activity_history(&snapshot)
+        culprit_yugabyte_knowledge::evidence::scan::activity_history(&snapshot)
             .is_some_and(|h| !h.period.partial && h.period.nodes.len() == 3)
     );
     assert!(
-        culprit_core::facts::yugabyte::scan::termination_history(&snapshot)
+        culprit_yugabyte_knowledge::evidence::scan::termination_history(&snapshot)
             .is_some_and(|h| !h.partial && h.nodes.len() == 3)
     );
 }

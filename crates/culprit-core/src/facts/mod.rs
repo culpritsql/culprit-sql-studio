@@ -24,7 +24,6 @@ mod singleton;
 
 use culprit_protocol::source_observation::SampleScope;
 pub(crate) use singleton::validate_snapshot_facts;
-pub mod yugabyte;
 
 use crate::analysis::jobs;
 use crate::redact::SourceLabels;

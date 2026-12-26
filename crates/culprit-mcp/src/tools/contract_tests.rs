@@ -353,7 +353,7 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     query.text.clone_from(&sql);
     query.waits = vec![wait];
     let id = query.id.clone();
-    culprit_core::facts::yugabyte::scan::set_activity_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_activity_history(
         &mut saved.snapshot,
         Some(culprit_model::waits::ActivityHistory {
             period: culprit_model::waits::ActivityPeriod {

@@ -34,6 +34,7 @@ culprit-mssql-portable = { path = "../engines/mssql/portable", default-features 
 culprit-admission = { workspace = true, features = ["test-support"] }
 culprit-mssql-host = { workspace = true, features = ["test-support"] }
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
+culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 culprit-cloud.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }

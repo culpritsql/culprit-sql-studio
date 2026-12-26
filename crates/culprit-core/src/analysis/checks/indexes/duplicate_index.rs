@@ -49,7 +49,7 @@ mod tests {
         a.is_disabled = false;
         let mut b = a.clone();
         b.name = format!("{}_second", a.name);
-        b.docdb_mut().unwrap().hash_columns.clear();
+        b.own_mut::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().unwrap().hash_columns.clear();
         snapshot.indexes = vec![a, b];
         assert!(
             {
@@ -66,7 +66,7 @@ mod tests {
             "HASH and ASC serve different access paths"
         );
         snapshot.indexes[1].columns.push("id".into());
-        snapshot.indexes[1].docdb_mut().unwrap().hash_columns = vec!["tenant_id".into(), "id".into()];
+        snapshot.indexes[1].own_mut::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().unwrap().hash_columns = vec!["tenant_id".into(), "id".into()];
         assert!(
             {
                 let snapshot: &crate::SnapshotDraft = &snapshot;
@@ -85,7 +85,7 @@ mod tests {
         assert!(
             snapshot.indexes[1].key_layout_for(&snapshot.server.engine).can_seek(&["tenant_id".into(), "id".into()])
         );
-        snapshot.indexes[1].docdb_mut().unwrap().hash_columns.pop();
+        snapshot.indexes[1].own_mut::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().unwrap().hash_columns.pop();
         assert_eq!(
             {
                 let snapshot: &crate::SnapshotDraft = &snapshot;

@@ -986,7 +986,7 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
         "/../../fixtures/yugabyte-demo.report.json"
     )))
     .unwrap();
-    culprit_core::facts::yugabyte::scan::set_node_resources(
+    culprit_yugabyte_knowledge::evidence::scan::set_node_resources(
         &mut data.snapshot,
         Some(culprit_yugabyte_portable::reports::NodeResources {
             source: culprit_model::LocalizedText::engine("shared native nodes"),
@@ -1010,7 +1010,7 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
         }),
     )
     .unwrap();
-    let resources = culprit_core::facts::yugabyte::scan::node_resources_mut(&mut data.snapshot).unwrap();
+    let resources = culprit_yugabyte_knowledge::evidence::scan::node_resources_mut(&mut data.snapshot).unwrap();
     let mut failed = resources.nodes[0].clone();
     failed.node = "ffffffffffffffffffffffffffffffff".into();
     failed.available = false;
@@ -1035,7 +1035,7 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
         "/../../fixtures/yugabyte-demo.report.json"
     )))
     .unwrap();
-    culprit_core::facts::yugabyte::scan::set_termination_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_termination_history(
         &mut data.snapshot,
         Some(culprit_yugabyte_portable::reports::TerminationHistory {
             source: culprit_model::LocalizedText::engine("native termination buffer"),
@@ -1059,7 +1059,7 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
         }),
     )
     .unwrap();
-    let history = culprit_core::facts::yugabyte::scan::termination_history_mut(&mut data.snapshot).unwrap();
+    let history = culprit_yugabyte_knowledge::evidence::scan::termination_history_mut(&mut data.snapshot).unwrap();
     let mut older = history.events[0].clone();
     older.reason = culprit_yugabyte_portable::reports::TerminationReason::Sigsegv;
     history.events.push(older);
@@ -1082,7 +1082,7 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
         "/../../fixtures/yugabyte-demo.report.json"
     )))
     .unwrap();
-    culprit_core::facts::yugabyte::scan::set_activity_history(
+    culprit_yugabyte_knowledge::evidence::scan::set_activity_history(
         &mut data.snapshot,
         Some(culprit_model::waits::ActivityHistory {
             period: culprit_model::waits::ActivityPeriod {

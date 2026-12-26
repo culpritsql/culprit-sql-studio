@@ -109,7 +109,7 @@ mod tests {
         let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::YUGABYTE);
         snapshot.waits.clear();
         let query = snapshot.queries()[0].id.clone();
-        crate::facts::yugabyte::scan::set_activity_history(
+        culprit_yugabyte_knowledge::evidence::scan::set_activity_history(
             &mut snapshot,
             Some(culprit_model::waits::ActivityHistory {
                 period: culprit_model::waits::ActivityPeriod {
@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn malformed_activity_is_partial_and_sample_shares_never_grade_resource_pressure() {
         let mut snapshot = sampled_activity();
-        let history = crate::facts::yugabyte::scan::activity_history_mut(&mut snapshot).unwrap();
+        let history = culprit_yugabyte_knowledge::evidence::scan::activity_history_mut(&mut snapshot).unwrap();
         let mut invalid = history.events[0].clone();
         invalid.weighted_observations = f64::INFINITY;
         history.events.push(invalid);

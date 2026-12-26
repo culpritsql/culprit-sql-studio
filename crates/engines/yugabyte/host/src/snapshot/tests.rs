@@ -63,7 +63,7 @@ fn acquired_workload_binds_current_and_retained_storage_work_at_their_original_p
     assert!(absent.costs.is_none() && absent.plan.is_none());
     assert!(absent.plan_history.as_ref().unwrap().captured_plan.is_none());
     let selected = &workload.queries[1];
-    let costs = selected.costs.as_ref().unwrap().docdb().unwrap();
+    let costs = selected.costs.as_ref().unwrap().own::<DocdbStatementMetrics>().unwrap();
     assert_eq!(costs.read_requests, Some(0.0));
     assert_eq!(costs.write_requests, None);
     let retained = selected.plan_history.as_ref().unwrap();
@@ -81,7 +81,7 @@ fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
     use culprit_model::catalog::TableStorage;
     use culprit_protocol::NativeRow;
     use culprit_yugabyte_knowledge::{
-        catalog_scan::apply_storage,
+        catalog_scan::{DocdbTable, apply_storage},
         scan::{ScanFacts, YugabyteAcquisition},
     };
 
@@ -114,7 +114,7 @@ fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
     let options = draft.options.as_ref().unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[ID]).unwrap();
     let reopened = bind(input(false), options).unwrap().compose(roster.require(&ID).unwrap(), &roster).unwrap();
-    let storage = reopened.tables[0].docdb().unwrap();
+    let storage = reopened.tables[0].own::<DocdbTable>().unwrap();
     assert!(storage.colocated);
     assert_eq!(storage.tablets, Some(3));
     assert_eq!(storage.hash_key_columns, None);

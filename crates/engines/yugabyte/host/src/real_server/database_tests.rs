@@ -111,7 +111,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
     assert_eq!(indexes[0].columns, ["id", "at DESC"]);
     assert_eq!(indexes[0].opclasses.as_deref().unwrap(), ["", "NULLS LAST"]);
     assert_eq!(indexes[0].partition_of.as_deref(), Some(format!("{schema}.events_id").as_str()));
-    assert!(snapshot.indexes.iter().all(|i| i.docdb().is_some()));
+    assert!(snapshot.indexes.iter().all(|i| i.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().is_some()));
     assert!(snapshot.server.has(culprit_model::Capability::IndexUsage));
     assert!(indexes[0].reads.is_some());
 }
@@ -867,9 +867,9 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert_eq!(orders.rows, Some(20_000.0));
     assert!(orders.data_bytes.is_some_and(|n| n > 0.0));
     assert!(orders.dead_rows.is_none() && orders.xid_age.is_none());
-    assert!(orders.docdb().is_some());
+    assert!(orders.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbTable>().is_some());
     let index = snapshot.indexes.iter().find(|i| i.name == "orders_created_idx").unwrap();
-    assert_eq!(index.docdb().unwrap().hash_columns, vec!["created_at"]);
+    assert_eq!(index.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().unwrap().hash_columns, vec!["created_at"]);
     assert!(index.size_bytes.is_some_and(|n| n > 0.0));
     let workload = snapshot.workload.as_ref().unwrap();
     assert!(snapshot.server.has(culprit_model::Capability::StatementStats));
