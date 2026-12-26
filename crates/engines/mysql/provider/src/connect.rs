@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Once, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use culprit_model::{
     ConnectionSecurityMode, ConnectionSecuritySpec, Engine, Error, ErrorCode, Result,
@@ -165,6 +165,49 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
 
 pub use culprit_mysql_knowledge::reads::session::Scope;
 
+/// With `PREFERRED`, that the server has said it has no TLS. The other modes never write or read this.
+///
+/// An attempt to encrypt ends there before the login. The server counts it as a failed connection and can write a warning
+/// into its log, so it isn't tried again for each read. Each connector learns it for itself.
+#[derive(Clone, Default)]
+struct WithoutTls(Arc<Mutex<Option<Said>>>);
+
+#[derive(Clone, Copy)]
+struct Said {
+    at: Instant,
+    /// The number of the last session. A server that restarts begins to count again.
+    session: u32,
+}
+
+/// A server can also get its certificate while it runs.
+const TRY_TLS_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
+
+impl WithoutTls {
+    fn said(&self) -> MutexGuard<'_, Option<Said>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remember(&self, at: Instant, session: u32) {
+        *self.said() = Some(Said { at, session });
+    }
+
+    fn holds(&self, now: Instant) -> bool {
+        self.said().is_some_and(|said| now.saturating_duration_since(said.at) < TRY_TLS_AGAIN_AFTER)
+    }
+
+    /// Whether the server that said it still runs, judging by the number of a new session.
+    fn is_from_the_same_run(&self, session: u32) -> bool {
+        let mut said = self.said();
+        let same = said.filter(|said| said.session < session);
+        *said = same.map(|said| Said { session, ..said });
+        same.is_some()
+    }
+
+    fn forget(&self) {
+        *self.said() = None;
+    }
+}
+
 pub struct Connector {
     pub(crate) owner: Engine,
     base: OptsBuilder,
@@ -173,6 +216,7 @@ pub struct Connector {
     /// `VERSION()` as the server reports it, read with the flavor on the first session.
     version: OnceLock<String>,
     tls: Tls,
+    without_tls: WithoutTls,
     root_cert: Option<PathBuf>,
     certificate_hint: Option<Message>,
     pub host: String,
@@ -299,6 +343,7 @@ impl Connector {
             flavor: OnceLock::new(),
             version: OnceLock::new(),
             tls,
+            without_tls: WithoutTls::default(),
             root_cert: file_ca.map(|(_, path)| PathBuf::from(path)),
             certificate_hint,
             host,
@@ -324,6 +369,7 @@ impl Connector {
             flavor: OnceLock::new(),
             version: OnceLock::new(),
             tls: self.tls,
+            without_tls: self.without_tls.clone(),
             root_cert: self.root_cert.clone(),
             certificate_hint: self.certificate_hint.clone(),
             host: self.host.clone(),
@@ -422,33 +468,52 @@ impl Connector {
     }
 
     async fn open_connection(&self, bootstrap: Bootstrap, profile: Option<&NativeProfile>) -> Result<Conn> {
-        let (base, endpoint) = self.dial_options(profile).await?;
-        let base = bootstrap.options(base);
-        check_admission(profile)?;
-        let attempt = self.open(self.tls, &base).await;
-        let result = match attempt {
+        if self.tls == Tls::Preferred && self.without_tls.holds(Instant::now()) {
+            let (attempt, endpoint) = self.attempt(Tls::Disabled, bootstrap, profile).await?;
+            match attempt {
+                Ok(connection) if self.without_tls.is_from_the_same_run(connection.id()) => {
+                    return admitted(connection, profile).await;
+                }
+                Ok(connection) => {
+                    let _ = connection.disconnect().await;
+                }
+                Err(error) => {
+                    self.without_tls.forget();
+                    // A server that refuses this login can be one that has TLS by now and insists on it.
+                    if !matches!(error, mysql_async::Error::Server(_)) {
+                        return Err(self.connect_error(endpoint.as_ref(), error));
+                    }
+                }
+            }
+        }
+        let (attempt, endpoint) = self.attempt(self.tls, bootstrap, profile).await?;
+        let connection = match attempt {
             // PREFERRED: the server doesn't do TLS at all, or no encrypted session can be agreed (MySQL 5.7 builds on
             // OpenSSL 1.0 only negotiate DHE suites, which rustls doesn't offer). Continue in plaintext like the mysql
             // client does; PREFERRED never verified the certificate, so nothing that was protected is given up.
             Err(e) if self.tls == Tls::Preferred && (no_server_tls(&e) || is_tls_handshake_error(&e)) => {
-                let (base, endpoint) = self.dial_options(profile).await?;
-                check_admission(profile)?;
-                self.open(Tls::Disabled, &bootstrap.options(base))
-                    .await
-                    .map_err(|e| self.connect_error(endpoint.as_ref(), e))
-            }
-            other => other.map_err(|e| self.connect_error(endpoint.as_ref(), e)),
-        };
-        match result {
-            Ok(connection) => match check_admission(profile) {
-                Ok(()) => Ok(connection),
-                Err(error) => {
-                    let _ = connection.disconnect().await;
-                    Err(error)
+                let (attempt, endpoint) = self.attempt(Tls::Disabled, bootstrap, profile).await?;
+                let connection = attempt.map_err(|e| self.connect_error(endpoint.as_ref(), e))?;
+                if no_server_tls(&e) {
+                    self.without_tls.remember(Instant::now(), connection.id());
                 }
-            },
-            Err(error) => Err(error),
-        }
+                connection
+            }
+            other => other.map_err(|e| self.connect_error(endpoint.as_ref(), e))?,
+        };
+        admitted(connection, profile).await
+    }
+
+    /// One connection, on a route of its own.
+    async fn attempt(
+        &self,
+        tls: Tls,
+        bootstrap: Bootstrap,
+        profile: Option<&NativeProfile>,
+    ) -> Result<(std::result::Result<Conn, mysql_async::Error>, Option<ConnectionEndpoint>)> {
+        let (base, endpoint) = self.dial_options(profile).await?;
+        check_admission(profile)?;
+        Ok((self.open(tls, &bootstrap.options(base)).await, endpoint))
     }
 
     pub(crate) fn source_shutdown(&self) -> SourceShutdown {
@@ -545,6 +610,16 @@ impl Connector {
 
 fn check_admission(profile: Option<&NativeProfile>) -> Result<()> {
     profile.map_or(Ok(()), |profile| profile.guard.ensure_active())
+}
+
+async fn admitted(connection: Conn, profile: Option<&NativeProfile>) -> Result<Conn> {
+    match check_admission(profile) {
+        Ok(()) => Ok(connection),
+        Err(error) => {
+            let _ = connection.disconnect().await;
+            Err(error)
+        }
+    }
 }
 
 fn no_server_tls(error: &mysql_async::Error) -> bool {
@@ -685,6 +760,7 @@ pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{interruptions::Behavior, scripted_server::Server};
     use culprit_mysql_knowledge::ID;
 
     #[test]
@@ -870,6 +946,74 @@ mod tests {
             password: Some("secret".into()),
             ..Default::default()
         }
+    }
+
+    fn local(server: &Server, mode: &str) -> Connector {
+        let options = [("ssl-mode".to_owned(), mode.to_owned())].into();
+        Connector::new(&ConnectionSpec { host: "127.0.0.1".into(), port: Some(server.port), options, ..spec() })
+            .unwrap()
+    }
+
+    /// How many clients the server saw while this one opened a connection, and whether it got one.
+    async fn dials(server: &Server, connector: &Connector) -> (u32, bool) {
+        let before = server.connections();
+        let opened = connector.connect_unconfigured().await;
+        let opened = match opened {
+            Ok(connection) => connection.disconnect().await.is_ok(),
+            Err(_) => false,
+        };
+        (server.connections() - before, opened)
+    }
+
+    /// The server counts each attempt that ends before the login as a failed connection.
+    #[tokio::test]
+    async fn a_server_without_tls_is_asked_for_it_once_where_plain_text_is_allowed_and_never_gets_it_elsewhere() {
+        let server = Server::start(Behavior::Answer).await;
+        let preferred = local(&server, "PREFERRED");
+        assert_eq!(dials(&server, &preferred).await, (2, true), "one that asks for TLS, and one without it");
+        assert_eq!(dials(&server, &preferred.with_sessions(preferred.sessions.clone())).await, (1, true));
+
+        let disabled = local(&server, "DISABLED");
+        assert_eq!(dials(&server, &disabled).await, (1, true));
+        assert!(!disabled.without_tls.holds(Instant::now()));
+        for mode in ["REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"] {
+            let encrypted = local(&server, mode);
+            for _ in 0..2 {
+                assert_eq!(dials(&server, &encrypted).await, (1, false), "{mode} never opens a plain connection");
+                assert!(!encrypted.without_tls.holds(Instant::now()), "{mode} remembers nothing");
+            }
+            // Not even when somebody else had written it down.
+            encrypted.without_tls.remember(Instant::now(), 0);
+            assert_eq!(dials(&server, &encrypted).await, (1, false), "{mode} doesn't read it either");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_restarted_and_a_new_connector_are_asked_for_tls_at_once() {
+        let server = Server::start(Behavior::Answer).await;
+        let connector = local(&server, "PREFERRED");
+        for expected in [2, 1, 1] {
+            assert_eq!(dials(&server, &connector).await, (expected, true));
+        }
+        server.count_sessions_from_the_start();
+        assert_eq!(dials(&server, &connector).await, (3, true), "a plain one shows it, then as the first time");
+        assert_eq!(dials(&server, &connector).await, (1, true));
+        assert_eq!(dials(&server, &local(&server, "PREFERRED")).await, (2, true));
+    }
+
+    #[test]
+    fn a_server_that_had_no_tls_is_asked_again_after_an_hour_or_a_restart() {
+        let (without_tls, at) = (WithoutTls::default(), Instant::now());
+        assert!(!without_tls.holds(at) && !without_tls.is_from_the_same_run(1));
+        without_tls.clone().remember(at, 7);
+        assert!(without_tls.holds(at + TRY_TLS_AGAIN_AFTER - Duration::from_secs(1)));
+        assert!(!without_tls.holds(at + TRY_TLS_AGAIN_AFTER));
+        assert!(without_tls.is_from_the_same_run(8) && without_tls.is_from_the_same_run(9));
+        assert!(!without_tls.is_from_the_same_run(8), "each session has a higher number than the one before");
+        assert!(!without_tls.holds(at));
+        without_tls.remember(at, 7);
+        without_tls.forget();
+        assert!(!without_tls.holds(at));
     }
 
     #[test]

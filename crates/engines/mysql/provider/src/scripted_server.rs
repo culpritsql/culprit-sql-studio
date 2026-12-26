@@ -23,6 +23,8 @@ struct State {
     /// Statements still running, by connection ID.
     running: Mutex<BTreeMap<u32, (String, Arc<Notify>)>>,
     log: Mutex<Vec<String>>,
+    connections: AtomicU32,
+    sessions: AtomicU32,
     changed: Notify,
 }
 
@@ -49,9 +51,9 @@ impl Server {
         let state = Arc::new(State::default());
         let shared = state.clone();
         let accept = tokio::spawn(async move {
-            let next = AtomicU32::new(1);
             while let Ok((socket, _)) = listener.accept().await {
-                let id = next.fetch_add(1, Ordering::Relaxed);
+                shared.connections.fetch_add(1, Ordering::Relaxed);
+                let id = shared.sessions.fetch_add(1, Ordering::Relaxed) + 1;
                 let session =
                     Session { wire: Wire { socket, sequence: 0 }, id, behavior, version, state: shared.clone() };
                 tokio::spawn(async move {
@@ -64,6 +66,16 @@ impl Server {
 
     pub fn log(&self) -> Vec<String> {
         self.state.log.lock().unwrap().clone()
+    }
+
+    /// How many clients connected, also those that left before the login.
+    pub fn connections(&self) -> u32 {
+        self.state.connections.load(Ordering::Relaxed)
+    }
+
+    /// As a server does after a restart.
+    pub fn count_sessions_from_the_start(&self) {
+        self.state.sessions.store(0, Ordering::Relaxed);
     }
 
     async fn until(&self, reached: impl Fn(&State) -> bool) {
