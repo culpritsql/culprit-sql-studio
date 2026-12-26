@@ -3,7 +3,7 @@ use super::{
     IncidentReferences, NativeReplay, OutputBudget, Result, explanations, invalid,
 };
 use crate::evidence::NativeProjection;
-use crate::telemetry::DiagnosticRevision;
+use crate::telemetry::{DiagnosticOriginalRow, DiagnosticRevision};
 use culprit_checks::case::JudgedExplanation;
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription,
@@ -118,6 +118,10 @@ fn contributes_to_episode(
         }
         if focus.basis.as_ref() == reference {
             return Ok(focus.matches_original_structure(source, row));
+        }
+        // If another incident had asked, the counters of the request that was asked about are that one's report.
+        if focus.asked_about(source, &DiagnosticOriginalRow { reference, record: &row.record }) {
+            return Ok(true);
         }
     }
     if let Some(report) = &episode.report

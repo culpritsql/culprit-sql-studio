@@ -3,8 +3,8 @@
 use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, ExportedRecord,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticOriginalRow,
+    ExportedRecord, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::Result;
 use culprit_mssql::source_read::current_work::CurrentWorkSelection;
@@ -69,19 +69,21 @@ impl SourceReadFocus {
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
+        rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
-        let SourceReadQuestion::Mssql(question) = self.question else { return false };
         let TelemetryRecord::Activity(original) = &original_row.record else { return false };
-        let [row] = rows else { return false };
-        let reference = row.reference;
-        if self.prerequisite.observation() != Some(reference) || !self.matches_original(original_source, original_row) {
-            return false;
-        }
+        let ([row], Some(request)) = (rows, source.focus()) else { return false };
+        self.matches_original(original_source, original_row)
+            && request.matches_parent(original_source, original, &self.basis)
+            && self.asked_about(source, row)
+    }
+
+    /// Whether this is the row of the request that the question names. Another one with the same statement doesn't fit.
+    pub fn asked_about(&self, source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> bool {
+        let SourceReadQuestion::Mssql(question) = self.question else { return false };
         let Ok(Some((request, selection))) = selected_work(question, source, row.record) else { return false };
-        request.matches_parent(original_source, original, &self.basis)
-            && reference.validate_canonical_record(source, row.record).is_ok()
-            && self.prerequisite
-                == SourceReadPrerequisite::Mssql(MssqlPrerequisite::from_selected_work(reference, request, selection))
+        let named = MssqlPrerequisite::from_selected_work(row.reference, request, selection);
+        self.prerequisite == SourceReadPrerequisite::Mssql(named)
+            && row.reference.validate_canonical_record(source, row.record).is_ok()
     }
 }

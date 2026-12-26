@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::capture_fixtures::current_execution_profile::{
-    ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result,
+    ExecutionProfileCase, ExecutionProfileFixture, current_execution_profile_fixture, current_execution_profile_result,
+    same_plan::session_with_plan,
 };
+use culprit_core::telemetry::DiagnosticOriginalRow;
 use culprit_model::t;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
@@ -38,12 +40,16 @@ async fn captures_with_context(
     )
     .await
 }
-async fn captures_from_fixture(
-    fixture: crate::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
-    sequence: u64,
-    include_context: bool,
-    build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
-) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
+
+/// The incident of one request with its counters, and the question about its plan, which nobody has asked yet.
+struct Slow {
+    basis: EvidenceCapture,
+    work: EvidenceCapture,
+    episode: DiagnosticEpisode,
+    focus: SourceReadFocus,
+}
+
+async fn slow_request(fixture: ExecutionProfileFixture, sequence: u64) -> Slow {
     let basis = retained(fixture.basis_source, vec![fixture.basis.record], sequence).await;
     let original = basis.verified_original().unwrap();
     let first = original.reference(0).unwrap();
@@ -78,6 +84,21 @@ async fn captures_from_fixture(
     )
     .unwrap()
     .unwrap();
+    drop(original);
+    drop(detail);
+    Slow { basis, work, episode, focus }
+}
+
+async fn captures_from_fixture(
+    fixture: ExecutionProfileFixture,
+    sequence: u64,
+    include_context: bool,
+    build_result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
+) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
+    let Slow { basis, work, mut episode, focus } = slow_request(fixture, sequence).await;
+    let original = basis.verified_original().unwrap();
+    let detail = work.verified_original().unwrap();
+    let work_ref = detail.reference(0).unwrap();
     if include_context {
         let retained = SourceReadFocus::from_followup_input(
             SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
@@ -189,16 +210,8 @@ async fn missing_profile_body_changed_actor_and_unavailable_profiling_cannot_bla
 #[tokio::test]
 async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
     let (basis, work, profile, history) = captures(ExecutionProfileCase::Observed, 890_021).await;
-    let recorded = history.verified_original().unwrap();
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
-        ..
-    }) = &recorded.records()[0].row().record
-    else {
-        panic!()
-    };
-    assert_reopened_task_limit(&revision.episode, &profile, MssqlQuestion::CurrentExecutionProfile);
-    let mut episode = revision.episode.clone();
+    let mut episode = revision(&history);
+    assert_reopened_task_limit(&episode, &profile, MssqlQuestion::CurrentExecutionProfile);
     let mut stages = episode.source_reads.iter().cloned().collect::<Vec<_>>();
     let stage = stages
         .iter_mut()
@@ -222,6 +235,59 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
                 .is_err()
         );
     }
+}
+
+fn revision(history: &EvidenceCapture) -> DiagnosticEpisode {
+    let recorded = history.verified_original().unwrap();
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+        ..
+    }) = &recorded.records()[0].row().record
+    else {
+        panic!()
+    };
+    revision.episode.clone()
+}
+
+/// The answer rests on the counters of the request that was asked about, and that one has an incident of its own.
+#[tokio::test]
+async fn an_incident_that_takes_over_the_live_plan_of_another_request_shows_its_numbers() {
+    const PLAN: &str = "00000000000000AB";
+    let observed = |focus: &SourceReadFocus, execution: &SourceReadExecutionScope| {
+        current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed)
+    };
+    let asked = session_with_plan("42", PLAN);
+    let (basis, work, profile, history_of_asked) = captures_from_fixture(asked, 890_031, false, observed).await;
+    let asked = revision(&history_of_asked);
+    let own = slow_request(session_with_plan("43", PLAN), 890_041).await;
+    let waits = own.episode.enroll_source_read(own.focus.clone()).unwrap();
+    let taken = waits.answered_by(&asked).unwrap().expect("both do the same work");
+    let recorded = history(taken, 890_045).await;
+
+    let diagnosis = project(&[&recorded, &own.basis, &own.work, &basis, &work, &profile], vec![]).unwrap();
+    diagnosis.validate().unwrap();
+    let [incident] = diagnosis.incidents.as_slice() else { panic!("one incident") };
+    assert!(incident.claimed().contains("9007199254740993"));
+    let whose = t!("view.incident_history.shared_answer", session = "42");
+    assert!(incident.entry.reasons.iter().any(|reason| reason == &whose), "{:?}", incident.entry.reasons);
+    let sessions = incident.case.participants.entries.iter().map(|entry| entry.id()).collect::<Vec<_>>();
+    assert_eq!(sessions, ["43"], "the other request isn't part of this incident");
+
+    // Both run the same statement with the same plan, so only the request itself tells them apart.
+    let (focus, _) = asked.source_reads.answers().next().unwrap();
+    let (theirs, ours) = (work.verified_original().unwrap(), own.work.verified_original().unwrap());
+    let (at, not_at) = (theirs.reference(0).unwrap(), ours.reference(0).unwrap());
+    let [their_row, our_row] = [(&at, &theirs), (&not_at, &ours)]
+        .map(|(reference, work)| DiagnosticOriginalRow { reference, record: &work.records()[0].row().record });
+    assert!(focus.asked_about(theirs.source(), &their_row));
+    let mut moved = focus.clone();
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(proof)) =
+        &mut moved.prerequisite
+    else {
+        panic!()
+    };
+    *proof.observation = not_at.clone();
+    assert!(!moved.asked_about(ours.source(), &our_row));
 }
 
 mod relational_inputs;
