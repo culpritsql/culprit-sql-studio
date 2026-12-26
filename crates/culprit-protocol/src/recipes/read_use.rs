@@ -13,11 +13,15 @@ pub struct ReadUse {
     pub data_reads: bool,
     pub log_writes: bool,
     pub memory_grants: bool,
+    /// Whether it goes out while the other reads wait for a busy processor. Only for the read that says what keeps it
+    /// busy, and only if it was measured on a busy server. A check of the load before the read still stops it.
+    pub may_run_at_high_cpu: bool,
 }
 
 impl ReadUse {
     /// For a read whose use nobody has measured. Too little of anything stops it.
-    pub const EVERYTHING: Self = Self { workers: true, data_reads: true, log_writes: true, memory_grants: true };
+    pub const EVERYTHING: Self =
+        Self { workers: true, data_reads: true, log_writes: true, memory_grants: true, may_run_at_high_cpu: false };
 
     pub fn adds_to(self, resource: LimitedResource) -> bool {
         match resource {
@@ -28,6 +32,11 @@ impl ReadUse {
             LimitedResource::MemoryGrants => self.memory_grants,
         }
     }
+
+    /// Whether it rests with the others after one of them was refused for this.
+    pub fn waits_for(self, resource: LimitedResource) -> bool {
+        self.adds_to(resource) && !(self.may_run_at_high_cpu && resource == LimitedResource::Cpu)
+    }
 }
 
 #[cfg(test)]
@@ -37,7 +46,13 @@ mod tests {
 
     #[test]
     fn a_read_adds_to_what_it_declares_and_always_to_the_processor_and_the_memory_of_its_server() {
-        const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+        const NOTHING: ReadUse = ReadUse {
+            workers: false,
+            data_reads: false,
+            log_writes: false,
+            memory_grants: false,
+            may_run_at_high_cpu: false,
+        };
         let added = |uses: ReadUse| {
             let every = [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants];
             every.into_iter().filter(|resource| uses.adds_to(*resource)).collect::<Vec<_>>()
@@ -48,5 +63,16 @@ mod tests {
         assert_eq!(added(ReadUse { log_writes: true, ..NOTHING }), [Cpu, ServerMemory, LogWrites]);
         assert_eq!(added(ReadUse { memory_grants: true, ..NOTHING }), [Cpu, ServerMemory, MemoryGrants]);
         assert_eq!(added(ReadUse::EVERYTHING), [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants]);
+    }
+
+    #[test]
+    fn a_read_that_may_run_at_high_cpu_adds_to_it_all_the_same_and_waits_for_everything_else_that_it_adds_to() {
+        let every = [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants];
+        let explains = ReadUse { may_run_at_high_cpu: true, ..ReadUse::EVERYTHING };
+        assert!(every.into_iter().all(|resource| explains.adds_to(resource)));
+        assert!(every.into_iter().all(|resource| ReadUse::EVERYTHING.waits_for(resource)));
+        let waits = every.into_iter().filter(|resource| explains.waits_for(*resource));
+        assert_eq!(waits.collect::<Vec<_>>(), [ServerMemory, Workers, DataReads, LogWrites, MemoryGrants]);
+        assert!(!ReadUse { workers: false, ..explains }.waits_for(Workers));
     }
 }

@@ -141,6 +141,10 @@ pub(super) struct Server {
     followup: VecDeque<Reply>,
     pub(super) scripts: Vec<Script>,
     pub(super) lacks: Option<Right>,
+    /// The numbers with which this server isn't as idle as the others when a read asks for its load.
+    pub(super) load: Vec<(&'static str, Val)>,
+    /// When a read asked for it.
+    pub(super) load_checks: Vec<DateTime<Utc>>,
     /// The statement and the plan of a session. None if each session has a statement of its own and names no plan.
     pub(super) work: Option<fn(i64) -> i64>,
     /// What the cache holds for the running statement of a session. The plan of any other one is gone.
@@ -174,6 +178,8 @@ impl Server {
             followup,
             scripts: vec![],
             lacks: None,
+            load: vec![],
+            load_checks: vec![],
             work: None,
             plans: BTreeMap::new(),
             investigated: vec![],
@@ -293,8 +299,20 @@ impl Server {
         Ok(self.unscripted(sql, parameters, now))
     }
 
+    /// What an idle server answers to the check of its load. `None` for any other statement.
+    fn idle_load(&self, sql: &str, now: DateTime<Utc>) -> Option<NativeRow> {
+        if sql.contains("scheduler_population_rows") {
+            return Some(scripted::instance_pressure());
+        }
+        sql.contains("sys.dm_db_resource_stats").then(|| self.row(&scripted::catalog::pressure(), now))
+    }
+
     /// The number of parameters tells these statements apart.
     fn unscripted(&mut self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<NativeRow> {
+        if let Some(idle) = self.idle_load(sql, now) {
+            self.load_checks.push(now);
+            return vec![with(&idle, &self.load)];
+        }
         let hour = self.hour.as_ref().and_then(|hour| hour.answer(sql, parameters, now));
         let hours = || self.hours.as_ref().and_then(|hours| hours.answer(sql, parameters, now));
         if let Some(rows) = hour.or_else(hours) {
@@ -317,8 +335,6 @@ impl Server {
         let context = self.row(&scripted::database_context(self.edition), now);
         match parameters.len() {
             0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(self.started)],
-            // A database of Azure SQL Database says how busy it is before some follow-ups, and this one isn't.
-            0 if sql.contains("sys.dm_db_resource_stats") => vec![self.row(&scripted::catalog::pressure(), now)],
             // Which database this is, for a read that isn't about a running session.
             0 if sql.contains("sys.dm_user_db_resource_governance") => vec![context],
             0 => vec![self.row(&scripted::metadata_of(self.edition), now)],

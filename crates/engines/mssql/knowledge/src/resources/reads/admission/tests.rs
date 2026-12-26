@@ -77,42 +77,51 @@ fn loads(measured: impl IntoIterator<Item = (MeasurementScope, LimitedResource)>
     measured.into_iter().map(|(scope, resource)| MeasuredLoad { scope, resource }).collect()
 }
 
+/// What the check of a database, of a pool and of a server of its own measures. All of them are idle.
+pub(crate) async fn loads_of_each_check() -> [Vec<MeasuredLoad>; 3] {
+    use crate::resources::reads::{history::fixture::instance_pressure_row, instance_admission};
+    let mut database = FakeRead::new(vec![Ok(vec![idle_database(Val::Float(10.0))])]);
+    admit_resources(&mut database).await.unwrap();
+    let mut pool = FakeRead::new(vec![Ok(vec![pool_on(10.0)])]);
+    admit_pool_resources(&mut pool).await.unwrap();
+    let mut server = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
+    instance_admission::admit_instance_resources(&mut server).await.unwrap();
+    [database.passed_loads, pool.passed_loads, server.passed_loads]
+}
+
+/// An idle pool on a server that is so busy.
+fn pool_on(server: f64) -> NativeRow {
+    use crate::resources::reads::history::pool::fixture::row;
+    let changes = [("avg_data_io_percent", Val::Float(0.0)), ("avg_instance_cpu_percent", Val::Float(server))];
+    let row = replace(&row("2020-01-01T06:01:48Z"), &changes);
+    let observed = ("observed_at", Val::Text("2020-01-01T06:02:00Z".into()));
+    NativeRow::new(row.columns().map(|(name, value)| (name, value.clone())).chain([observed]))
+}
+
 /// Once the load is low enough again, only a read that measured it may say so.
 #[tokio::test]
 async fn a_check_names_the_loads_that_it_measured_only_if_the_read_goes_on() {
-    use crate::resources::reads::{
-        history::{fixture::instance_pressure_row, pool::fixture::row as pool_row},
-        instance_admission,
-    };
+    use crate::resources::reads::{history::fixture::instance_pressure_row, instance_admission};
     use LimitedResource::{MemoryGrants, ServerMemory};
-    let mut idle = FakeRead::new(vec![Ok(vec![idle_database(Val::Float(10.0))])]);
-    admit_resources(&mut idle).await.unwrap();
-    assert_eq!(idle.passed_loads, loads(OF_A_DATABASE));
+    let [database, pool, server] = loads_of_each_check().await;
+    assert_eq!(database, loads(OF_A_DATABASE));
+    assert_eq!(pool, loads([(Pool, Cpu), (Server, Cpu), (Pool, Workers), (Pool, DataReads), (Pool, LogWrites)]));
+    let of_a_server = [Cpu, Workers, MemoryGrants, ServerMemory, DataReads, LogWrites];
+    assert_eq!(server, loads(of_a_server.map(|resource| (Server, resource))));
+
     let mut busy = FakeRead::new(vec![Ok(vec![idle_database(Val::Float(78.0))])]);
     assert!(admit_resources(&mut busy).await.is_err());
     assert_eq!(busy.passed_loads, [], "its database is idle, but the read didn't go on");
-
-    let of_a_pool = [(Pool, Cpu), (Server, Cpu), (Pool, Workers), (Pool, DataReads), (Pool, LogWrites)];
-    for (server, expected) in [(10.0, loads(of_a_pool)), (78.0, vec![])] {
-        let changes = [("avg_data_io_percent", Val::Float(0.0)), ("avg_instance_cpu_percent", Val::Float(server))];
-        let row = replace(&pool_row("2020-01-01T06:01:48Z"), &changes);
-        let observed = ("observed_at", Val::Text("2020-01-01T06:02:00Z".into()));
-        let row = NativeRow::new(row.columns().map(|(name, value)| (name, value.clone())).chain([observed]));
-        let mut pool = FakeRead::new(vec![Ok(vec![row])]);
-        assert_eq!(admit_pool_resources(&mut pool).await.is_ok(), !expected.is_empty());
-        assert_eq!(pool.passed_loads, expected);
-    }
-
-    let mut instance = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
-    instance_admission::admit_instance_resources(&mut instance).await.unwrap();
-    let of_a_server = [Cpu, Workers, MemoryGrants, ServerMemory, DataReads, LogWrites];
-    assert_eq!(instance.passed_loads, loads(of_a_server.map(|resource| (Server, resource))));
+    let mut busy = FakeRead::new(vec![Ok(vec![pool_on(78.0)])]);
+    assert!(admit_pool_resources(&mut busy).await.is_err());
+    assert_eq!(busy.passed_loads, []);
     let mut report = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
     instance_admission::read_instance_pressure(&mut report).await.unwrap();
     assert_eq!(report.passed_loads, [], "it reports the numbers, whatever they are");
 }
 
-const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+const NOTHING: ReadUse =
+    ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false, may_run_at_high_cpu: false };
 
 /// How the check ends for a read that uses this, and which loads it names as low enough.
 async fn checked(uses: ReadUse, load: &[(&str, Val)]) -> (ReadResult<()>, Vec<MeasuredLoad>) {

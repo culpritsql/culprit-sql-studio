@@ -1691,10 +1691,23 @@ share it wait.
 - Activity polls don't ask for the load. They go on every minute, and a good one ends no wait.
 - A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
-  Every read uses CPU and memory of the server, so these two stop all of them. What else a read uses was measured on a
-  real server. One that nobody has measured counts as using everything.
+  Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
+  uses was measured on a real server. One that nobody has measured counts as using everything.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
+- One investigation goes out during the wait for a busy CPU: what the running requests have done so far. It reads
+  counters that the server keeps in memory, and somebody has to say what keeps the CPU busy.
 - A load that couldn't be measured stops every read that asks for it, whatever the read uses.
+
+These investigations say what causes a shortage, and they are asked while it lasts:
+
+| Short of | Azure SQL Database | A server of its own |
+|---|---|---|
+| CPU | `mssql.current-request-work` | `mssql.current-request-work` |
+| Workers | `mssql.worker-starvation` | `mssql.worker-starvation` |
+| Data reads | `mssql.current-request-work` | `mssql.current-request-work` |
+| Writes to the log | `mssql.blocking`, `mssql.hyperscale-log-components` | `mssql.blocking` |
+| Memory grants | No limit | `mssql.focused-request-memory` |
+| Memory of the server | No limit | No question: every read needs some of it |
 
 Only a read that asked for the same load and was let through ends the wait, never an activity poll and never a load that
 couldn't be measured. Then the overdue polls go first, one after the other, and the other reads follow. The first

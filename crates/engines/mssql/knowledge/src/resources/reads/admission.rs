@@ -78,7 +78,7 @@ pub async fn admit_pool_resources(reader: &mut impl SqlServerSession) -> ReadRes
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod read_tests;

@@ -2,7 +2,10 @@ use super::*;
 use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
 use culprit_model::MeasurementScope::{Database, Server};
 
-const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+const NOTHING: ReadUse =
+    ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false, may_run_at_high_cpu: false };
+/// The collector asks it while the others wait for a busy processor. That's no answer to this check.
+const EXPLAINS_CPU: ReadUse = ReadUse { may_run_at_high_cpu: true, ..NOTHING };
 const EVERY: [LimitedResource; 6] = [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants];
 
 fn load(resource: LimitedResource) -> MeasuredLoad {
@@ -20,7 +23,7 @@ fn all_idle_but(busy: LimitedResource, value: Option<f64>) -> Vec<Reading> {
 #[test]
 fn a_limit_stops_only_the_reads_that_add_to_what_it_measures() {
     for busy in EVERY {
-        for uses in [NOTHING, ReadUse::EVERYTHING] {
+        for uses in [NOTHING, EXPLAINS_CPU, ReadUse::EVERYTHING] {
             assert_eq!(admit(uses, &all_idle_but(busy, Some(79.9)), 3).unwrap(), EVERY.map(load));
             let answer = admit(uses, &all_idle_but(busy, Some(80.0)), 3);
             if uses.adds_to(busy) {

@@ -4,6 +4,13 @@ use Most::{AtMost, StatedNone, Unmeasured};
 use culprit_protocol::{CollectionBudget, declared_read_fingerprint};
 use std::collections::BTreeMap;
 
+/// From here on the check of the load calls the processor busy.
+const HIGH_CPU_PERCENT: u32 = 70;
+/// What the read that explains it may take of it.
+const SMALL_CPU_MS: u32 = 100;
+
+mod shortages;
+
 const MEASURED: &str = include_str!("../measured_cost.json");
 
 #[derive(serde::Deserialize)]
@@ -19,6 +26,14 @@ struct Read {
     #[serde(default)]
     sizes: BTreeMap<String, Cost>,
     not_measured: Option<String>,
+    /// The worst run on a server whose processor was busy. Only for the read that goes out there.
+    at_high_cpu: Option<Busy>,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+struct Busy {
+    server_cpu_percent: u32,
+    cpu_ms: u32,
 }
 
 /// The worst run of a read at one size of the server.
@@ -92,9 +107,15 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
         statements: Some(statements.into()),
         sizes: sizes.clone().into(),
         not_measured: None,
+        at_high_cpu: None,
     };
-    let honest =
-        Uses { workers: AtMost(1), data_reads: AtMost(0), log_writes: AtMost(0), memory_grants: AtMost(1_024) };
+    let honest = Uses {
+        workers: AtMost(1),
+        data_reads: AtMost(0),
+        log_writes: AtMost(0),
+        memory_grants: AtMost(1_024),
+        at_high_cpu: None,
+    };
     let of = |uses, read: Option<&Read>| wrong("a", uses, "now", read);
     assert_eq!(of(honest, Some(&read("now"))), [""; 0]);
     let more = Uses { workers: AtMost(2), ..honest };
@@ -108,6 +129,7 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
         statements: None,
         sizes: BTreeMap::new(),
         not_measured: reason.map(str::to_owned),
+        at_high_cpu: None,
     };
     assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(Some("only on Azure")))), [""; 0]);
     assert_eq!(of(honest, Some(&unmeasured(Some("only on Azure")))).len(), 4);
@@ -124,8 +146,15 @@ fn a_read_adds_to_whatever_it_uses_and_its_own_worker_doesnt_count() {
         data_reads: AtMost(0),
         log_writes: StatedNone { reason: "it only reads" },
         memory_grants: AtMost(0),
+        at_high_cpu: None,
     };
-    let nothing = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+    let nothing = ReadUse {
+        workers: false,
+        data_reads: false,
+        log_writes: false,
+        memory_grants: false,
+        may_run_at_high_cpu: false,
+    };
     assert_eq!(NOTHING.added(), nothing);
     assert_eq!(Uses { workers: AtMost(2), ..NOTHING }.added(), ReadUse { workers: true, ..nothing });
     assert_eq!(Uses { data_reads: AtMost(1), ..NOTHING }.added(), ReadUse { data_reads: true, ..nothing });
@@ -146,7 +175,7 @@ fn only_reads(statement: &str) -> bool {
 #[test]
 fn only_the_components_of_the_log_rate_state_a_use_that_nobody_can_measure() {
     let states = |read: &&CaptureRead| {
-        let Uses { workers, data_reads, log_writes, memory_grants } = read.uses;
+        let Uses { workers, data_reads, log_writes, memory_grants, at_high_cpu: _ } = read.uses;
         [workers, data_reads, log_writes, memory_grants].iter().any(|most| matches!(most, StatedNone { .. }))
     };
     let stated: Vec<_> = DECLARED.iter().filter(states).collect();
@@ -171,4 +200,19 @@ fn a_row_with_one_worker_holds_each_of_its_statements_to_it() {
         free.map(|statement| format!("{}: {statement}", read.id))
     });
     assert_eq!(free.collect::<Vec<_>>(), [""; 0]);
+}
+
+/// The user decided this for one read, after its cost on a busy server was known. Nothing else passes a busy processor.
+#[test]
+fn only_the_work_of_the_running_requests_is_asked_for_while_the_processor_is_busy() {
+    let measured: Measured = serde_json::from_str(MEASURED).unwrap();
+    let busy: Vec<_> = DECLARED.iter().filter(|read| read.uses.at_high_cpu.is_some()).collect();
+    assert_eq!(busy.iter().map(|read| read.id).collect::<Vec<_>>(), ["mssql.current-request-work"]);
+    for read in busy {
+        assert!(!read.uses.at_high_cpu.unwrap().trim().is_empty());
+        let cost = measured.reads[read.id].at_high_cpu.expect("measured on a busy server");
+        assert!(cost.server_cpu_percent >= HIGH_CPU_PERCENT && cost.cpu_ms <= SMALL_CPU_MS, "{}", cost.cpu_ms);
+        // The question asks for no load itself. If it ever does, its own check still stops it.
+        assert!(read.uses.added().adds_to(culprit_model::LimitedResource::Cpu));
+    }
 }

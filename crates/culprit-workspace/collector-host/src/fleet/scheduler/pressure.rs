@@ -119,8 +119,8 @@ impl Pressure {
             _ if self.rests.keys().any(|(load, _)| *load == own) => (own, None),
             _ => (Load::Unmeasured(read.target.to_owned()), None),
         };
-        // A read that is refused for what it doesn't add to says something wrong about itself, or it would be refused
-        // again at once. So its cause counts as unknown.
+        // A read that is refused for what it doesn't rest for would be refused again at once. So its cause counts as
+        // unknown.
         if !read.waits_for(&cause) {
             cause.1 = None;
         }
@@ -270,9 +270,9 @@ pub(super) struct AskedRead<'a> {
 }
 
 impl AskedRead<'_> {
-    /// Whether it shares this load and adds to what was too high. If nobody knows what that was, it can be anything.
+    /// Whether it shares this load and rests for what was too high. If nobody knows what that was, every read rests.
     fn waits_for(&self, (load, resource): &Cause) -> bool {
-        load.concerns(self.target) && resource.is_none_or(|resource| self.uses.adds_to(resource))
+        load.concerns(self.target) && resource.is_none_or(|resource| self.uses.waits_for(resource))
     }
 }
 

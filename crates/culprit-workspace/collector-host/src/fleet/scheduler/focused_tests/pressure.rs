@@ -485,7 +485,8 @@ fn a_rest_alone_brings_no_read_before_the_polls_that_waited_as_well() {
     }
 }
 
-const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+const NOTHING: ReadUse =
+    ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false, may_run_at_high_cpu: false };
 const RESOURCES: [LimitedResource; 6] = [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants];
 
 /// What the source of a read measured before that read went on: everything has room, but this.
@@ -497,44 +498,44 @@ fn all_but(scope: Scope, full: Option<LimitedResource>) -> LoadCheck {
 /// So the question about a shortage is asked while it lasts, and its answer doesn't let the others make it worse.
 #[test]
 fn a_pause_holds_only_the_reads_that_add_to_its_resource_and_goes_on_after_the_others() {
-    for full in RESOURCES {
+    for (scope, full) in [Pool, Server].into_iter().flat_map(|scope| RESOURCES.map(|full| (scope, full))) {
         let mut pool = ResourceAdmission::default();
-        pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(full)), background("0"), seconds(10));
+        pool.learn(OutcomeKind::Pressure, &refused_for(scope, Some(full)), background("0"), seconds(10));
         let frugal = AskedRead { uses: NOTHING, ..background("1") };
         let is_held = NOTHING.adds_to(full);
         let state = |pool: &ResourceAdmission, read| {
             let pressure = &pool.pressure;
             (pressure.rests_until(read), pressure.next_poll(read), pressure.is_high(read))
         };
-        assert_eq!(state(&pool, background("1")), (seconds(70), seconds(70), true), "{full:?}");
+        assert_eq!(state(&pool, background("1")), (seconds(70), seconds(70), true), "{full:?} of {scope:?}");
         let expected = if is_held { (seconds(70), seconds(70), true) } else { (seconds(0), seconds(0), false) };
-        assert_eq!(state(&pool, frugal), expected, "{full:?}");
+        assert_eq!(state(&pool, frugal), expected, "{full:?} of {scope:?}");
         if is_held {
             continue;
         }
         // It goes on, whatever becomes of it, and the others wait as long as before.
         let rest = pool.pressure.state(seconds(30)).unwrap();
         for (kind, load) in [
-            (OutcomeKind::Complete, all_but(Server, Some(full))),
+            (OutcomeKind::Complete, all_but(scope, Some(full))),
             (OutcomeKind::LocalFailure, LoadCheck::default()),
             (OutcomeKind::Stopped, LoadCheck::default()),
         ] {
             pool.learn(kind, &load, frugal, seconds(30));
-            assert_eq!(pool.pressure.state(seconds(30)).unwrap(), rest, "{full:?}");
+            assert_eq!(pool.pressure.state(seconds(30)).unwrap(), rest, "{full:?} of {scope:?}");
         }
         // The same load for another resource is another rest, and each ends by itself.
         let other = if full == LogWrites { DataReads } else { LogWrites };
-        pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(other)), background("0"), seconds(80));
+        pool.learn(OutcomeKind::Pressure, &refused_for(scope, Some(other)), background("0"), seconds(80));
         let rests = |pool: &ResourceAdmission| {
             pool.pressure.refusals().into_iter().map(|(_, resource, refusals)| (resource, refusals)).collect::<Vec<_>>()
         };
         let mut both = vec![(Some(full), 1), (Some(other), 1)];
         both.sort();
-        assert_eq!(rests(&pool), both, "{full:?}");
-        pool.learn(OutcomeKind::Complete, &all_but(Server, Some(other)), background("0"), seconds(90));
-        assert_eq!(rests(&pool), [(Some(other), 1)], "{full:?}");
-        pool.learn(OutcomeKind::Complete, &all_but(Server, None), background("0"), seconds(100));
-        assert_eq!(state(&pool, background("0")), (seconds(0), seconds(0), false), "{full:?}");
+        assert_eq!(rests(&pool), both, "{full:?} of {scope:?}");
+        pool.learn(OutcomeKind::Complete, &all_but(scope, Some(other)), background("0"), seconds(90));
+        assert_eq!(rests(&pool), [(Some(other), 1)], "{full:?} of {scope:?}");
+        pool.learn(OutcomeKind::Complete, &all_but(scope, None), background("0"), seconds(100));
+        assert_eq!(state(&pool, background("0")), (seconds(0), seconds(0), false), "{full:?} of {scope:?}");
     }
 }
 
@@ -577,6 +578,37 @@ fn a_read_that_is_refused_for_what_it_says_it_does_not_add_to_waits_like_for_an_
     pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(Workers)), frugal, seconds(10));
     assert_eq!(pool.pressure.refusals(), [(&Load::Server, None, 1)]);
     assert_eq!((pool.pressure.rests_until(frugal), pool.pressure.next_poll(frugal)), (seconds(70), seconds(70)));
+}
+
+/// Somebody has to say what keeps the processor busy. That answer isn't worth more load if anything else is short, or
+/// if nobody knows what it is.
+#[test]
+fn the_read_that_explains_a_busy_processor_goes_on_only_while_that_is_the_known_cause() {
+    let explains = AskedRead {
+        uses: ReadUse { may_run_at_high_cpu: true, ..ReadUse::EVERYTHING },
+        is_poll: false,
+        ..background("1")
+    };
+    for full in RESOURCES.map(Some).into_iter().chain([None]) {
+        let mut pool = ResourceAdmission::default();
+        pool.learn(OutcomeKind::Pressure, &refused_for(Server, full), background("0"), seconds(10));
+        let rests = if full == Some(Cpu) { 0 } else { 70 };
+        assert_eq!(pool.pressure.rests_until(explains), seconds(rests), "{full:?}");
+        assert_eq!(pool.pressure.rests_until(background("1")), seconds(70), "{full:?}");
+    }
+    let mut pool = ResourceAdmission::default();
+    for full in [Cpu, Workers] {
+        pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(full)), background("0"), seconds(10));
+    }
+    assert_eq!(pool.pressure.rests_until(explains), seconds(70), "the workers are short as well");
+    // Its answer doesn't end the rest of the others, and a refusal of its own makes it wait like them.
+    let mut pool = ResourceAdmission::default();
+    pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(Cpu)), background("0"), seconds(10));
+    let rest = pool.pressure.state(seconds(30)).unwrap();
+    pool.learn(OutcomeKind::Complete, &LoadCheck::default(), explains, seconds(30));
+    assert_eq!(pool.pressure.state(seconds(30)).unwrap(), rest);
+    pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(Cpu)), explains, seconds(40));
+    assert_eq!(pool.pressure.rests_until(explains), seconds(160), "the second refusal in a row");
 }
 
 /// Both kinds of work go by what the scheduler was told about them, and without that they wait.

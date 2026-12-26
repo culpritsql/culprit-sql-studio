@@ -15,7 +15,7 @@ pub enum Most {
     Unmeasured,
 }
 
-/// Every read uses the processor and the memory of its server, so a row can't say anything about these two.
+/// Every read uses the processor and the memory of its server, so a row can't say that it uses none of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Uses {
     /// At the same time.
@@ -26,6 +26,8 @@ pub struct Uses {
     pub log_writes: Most,
     /// KB that one of its statements asks for before it starts.
     pub memory_grants: Most,
+    /// Why the collector asks it although the processor is busy. The user decided this for one read.
+    pub at_high_cpu: Option<&'static str>,
 }
 
 /// A read can't do without a worker for its short time. Only a second one makes a shortage worse.
@@ -37,6 +39,7 @@ impl Uses {
         data_reads: Most::Unmeasured,
         log_writes: Most::Unmeasured,
         memory_grants: Most::Unmeasured,
+        at_high_cpu: None,
     };
 
     /// Which of these resources the read adds to.
@@ -46,6 +49,7 @@ impl Uses {
             data_reads: self.data_reads.is_above(0),
             log_writes: self.log_writes.is_above(0),
             memory_grants: self.memory_grants.is_above(0),
+            may_run_at_high_cpu: self.at_high_cpu.is_some(),
         }
     }
 }

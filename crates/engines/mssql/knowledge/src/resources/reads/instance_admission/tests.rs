@@ -89,7 +89,13 @@ async fn every_native_pressure_dimension_refuses_optional_work_independently() {
 /// So the question about a shortage is asked while it lasts, and the others still wait for that load.
 #[tokio::test]
 async fn a_server_that_is_short_of_one_resource_answers_the_reads_that_add_nothing_to_it() {
-    const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+    const NOTHING: ReadUse = ReadUse {
+        workers: false,
+        data_reads: false,
+        log_writes: false,
+        memory_grants: false,
+        may_run_at_high_cpu: false,
+    };
     let uses = |resource| ReadUse {
         workers: resource == Workers,
         data_reads: resource == DataReads,
@@ -451,7 +457,13 @@ async fn a_blocked_server_has_a_known_load_and_more_waits_for_io_than_fit_make_i
         let longest = ("longest_io_related_wait_ms", longest);
         [("io_waiter_population_rows", Val::Int(tasks)), ("io_waiter_rows", Val::Int(tasks)), longest]
     };
-    let nothing = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+    let nothing = ReadUse {
+        workers: false,
+        data_reads: false,
+        log_writes: false,
+        memory_grants: false,
+        may_run_at_high_cpu: false,
+    };
     for (changes, everything, frugal) in [
         (waits(0, Val::Null), Ok(()), Ok(())),
         (waits(256, Val::Int(999)), Ok(()), Ok(())),
