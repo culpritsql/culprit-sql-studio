@@ -4,7 +4,8 @@ use culprit_evidence::analytical::{
     query_helpers::{
         QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query, statuses_that_show_absence,
     },
-    ranked_answers::SHOWN_FIRST,
+    ranked_answers::{MOST_NEW_CASES, SHOWN_FIRST, WORST_FIRST},
+    schema::control::PUBLICATIONS,
     semantics::EligibilityScope,
     source_rhythm::{self, LOCAL_SOURCES},
 };
@@ -78,6 +79,9 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$ANALYZER_MATCH", analyzer("Analyzer")?),
         ("$RULES", string(&binding.policy.rules_version)?),
         ("$SHOWN_FIRST", SHOWN_FIRST.into()),
+        ("$WORST_FIRST", WORST_FIRST.into()),
+        ("$MOST_NEW", MOST_NEW_CASES.to_string()),
+        ("$PUBLICATIONS", PUBLICATIONS.into()),
         ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
         ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, string)?),
         ("$CONCLUSIVE", statuses_that_show_absence(false, string)?),

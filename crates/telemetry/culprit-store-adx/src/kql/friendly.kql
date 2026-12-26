@@ -31,22 +31,19 @@ Aged
 $ANALYSIS_READS
 
 .create-or-alter function $NHeaders(asof:datetime) {
-$NAnalysisReads(asof)
-| extend Header=SourceDescription.observation.data
-| extend Alias=tostring(Header.display.connection_alias), DatabaseName=tostring(Header.display.database_name), Environment=tostring(Header.display.environment),
-    JudgedSourceId=tostring(Header.inputs[0].capture.source_scope_id), JudgedReadUntil=todatetime(Header.observed_until)
+$NAnalysisReads(asof) | extend Header=SourceDescription.observation.data
 }
 
 .create-or-alter function $NResources(asof:datetime) {
 $NHeaders(asof)
-| project SourceId,LogicalSourceId,Engine,Alias,DatabaseName,DatabaseNameKnown=isnotnull(Header.display.database_name),Environment,EnvironmentKnown=isnotnull(Header.display.environment),CollectedFrom,CollectedUntil,
+| project SourceId,LogicalSourceId,Engine,Alias=ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,CollectedFrom,CollectedUntil,
     SourcePartition=SourceDescription.partition,OriginalObservedFrom=todatetime(Header.observed_from),OriginalObservedUntil=todatetime(Header.observed_until),
     RulesVersion=tostring(Header.rules_version),Analyzer=Header.analyzer,InputReadComplete=tobool(Header.input_read_complete),
-    OutputCoverage=Header.output_coverage,Counts=Header.counts,ContextIssues=Header.context_issues
+    OutputCoverage,Counts=Header.counts,ContextIssues=Header.context_issues
 }
 
 .create-or-alter function $NMatches(resource:string,asof:datetime) {
-$NHeaders(asof) | where Alias == resource or (isnotnull(Header.display.database_name) and DatabaseName == resource) | distinct ResourceId
+$NAnalysisReads(asof) | where ConnectionAlias == resource or (HasDatabaseName and DatabaseName == resource) | distinct ResourceId
 }
 
 .create-or-alter function $NResourceSelection(resource:string,asof:datetime) {
@@ -247,21 +244,58 @@ $NChangeWindow(window_from,window_until,asof) | join kind=leftsemi Matches on Re
 }
 
 
+.create-or-alter function $NArrivals() {
+$PUBLICATIONS | extend ArrivedAt=coalesce(ingestion_time(),datetime(1970-01-01))
+}
+
+.create-or-alter function $NUndatedArrivals(asof:datetime) {
+$NArrivals()
+| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and SchemaDigest == $SCHEMA and CollectedUntil >= asof-1d and CollectedUntil <= asof
+| where ArrivedAt == datetime(1970-01-01)
+}
+
+.create-or-alter function $NNewAnalyses(window_from:datetime,window_until:datetime,asof:datetime) {
+let Judgements=$NArrivals() | where SourceName == $ANALYSES and isnotnull(JudgedReadUntil);
+let Arrived=Judgements
+    | where ContractId == $CONTRACT and RecoveryStoreId == $STORE and ArrivedAt >= window_from and ArrivedAt < window_until
+    | where window_from >= $FROM and window_from < window_until and window_until <= asof
+    | distinct ResourceId,JudgedSourceId,JudgedReadUntil;
+let Ranges=materialize(Judgements
+    | where CollectedUntil >= toscalar(Arrived | summarize min(JudgedReadUntil))
+    | join kind=leftsemi Arrived on ResourceId,JudgedSourceId,JudgedReadUntil
+    | summarize FirstArrivedAt=min(ArrivedAt) by ResourceId,JudgedSourceId,JudgedReadUntil,RangeId);
+let First=Ranges | summarize FirstArrivedAt=min(FirstArrivedAt) by ResourceId,JudgedSourceId,JudgedReadUntil;
+Ranges
+| join kind=leftsemi First on ResourceId,JudgedSourceId,JudgedReadUntil,FirstArrivedAt
+| where FirstArrivedAt >= window_from
+| project RangeId,FirstArrivedAt
+}
+
 .create-or-alter function $NNewIncidentWindow(window_from:datetime,window_until:datetime,asof:datetime) {
-let CompleteResources=$NCompleteness(asof) | summarize Missing=countif(not(OutputRowsComplete)) by ResourceId | where Missing == 0;
-let First=$NConsistentOriginals(asof) | where Revision == todecimal(1) and OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until
-    | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,FirstRecordedObservation=OriginalRecordedAt
-    | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,FirstRecordedObservation;
-$NHeads(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and Lifecycle == "active" and InputReadComplete and tostring(OutputCoverage.incidents.state) == "evaluated"
-| join kind=leftsemi CompleteResources on ResourceId
+let New=materialize($NNewAnalyses(window_from,window_until,asof));
+let Begun=$NIncidentRows(asof)
+    | where Revision == todecimal(1)
+    | join kind=inner New on RangeId
+    | summarize ArrivedAt=min(FirstArrivedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion;
+let First=$NConsistentOriginals(asof)
+    | where Revision == todecimal(1)
+    | summarize FirstRecordedObservation=take_any(OriginalRecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion;
+$NHeads(asof) | where InputReadComplete and tostring(OutputCoverage.incidents.state) == "evaluated"
+| join kind=inner Begun on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | join kind=inner First on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
-| project ResourceId,EpisodeId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,FirstRecordedObservation,SeenFrom=todatetime(NativeFirstSeenAt),ConnectionAlias,DatabaseName,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
+| project ResourceId,EpisodeId,CaseId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,ArrivedAt,FirstRecordedObservation,IsOpen=Lifecycle !in ("resolved","no-longer-observed"),SeenFrom=todatetime(NativeFirstSeenAt),SeenUntil=todatetime(NativeLastSeenAt),
+    ConnectionAlias,DatabaseName,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
     OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,Revision,RevisionId,InterpretationRecordedAt=RecordedAt,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions
 }
 
 .create-or-alter function $NNewIncidents(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
 let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
-$NNewIncidentWindow(window_from,window_until,asof) | join kind=leftsemi Matches on ResourceId | project-away ResourceId
+let New=materialize($NNewIncidentWindow(window_from,window_until,asof) | join kind=leftsemi Matches on ResourceId | extend Kind="incident");
+New
+| order by $WORST_FIRST
+| extend Rank=row_number(),Cases=toscalar(New | count)
+| where Rank <= $MOST_NEW
+| project-away ResourceId,Kind
 }
 
 
@@ -269,7 +303,7 @@ $NNewIncidentWindow(window_from,window_until,asof) | join kind=leftsemi Matches 
 let Headers=materialize($NCompleteness(asof));
 let States=materialize($NSourceStates(asof,max_age) | where IsRegular);
 let Newest=Headers
-    | project ResourceId,JudgedSourceId,JudgedReadUntil,CollectedUntil,RangeId,IsWhole=OutputRowsComplete and tobool(Header.input_read_complete) and tostring(Header.output_coverage.findings.state) != "context-unavailable"
+    | project ResourceId,JudgedSourceId,JudgedReadUntil,CollectedUntil,RangeId,IsWhole=OutputRowsComplete and tobool(Header.input_read_complete) and tostring(OutputCoverage.findings.state) != "context-unavailable"
     | order by ResourceId asc,JudgedSourceId asc,JudgedReadUntil desc,CollectedUntil desc,RangeId desc
     | where ResourceId != prev(ResourceId) or JudgedSourceId != prev(JudgedSourceId);
 let Judged=States
@@ -278,7 +312,7 @@ let Judged=States
     | join kind=leftouter Newest on ResourceId,JudgedSourceId
     | extend IsInTime=coalesce(datetime_diff("second",asof,JudgedReadUntil) <= LateAfterSeconds,false)
     | summarize ExpectedSources=count(),InTime=countif(IsInTime),LateSources=array_sort_asc(make_set_if(SourceName,IsLate)),UnjudgedSources=array_sort_asc(make_set_if(SourceName,not(IsLate) and not(IsInTime and coalesce(IsWhole,false)))) by ResourceId;
-let Changes=Headers | where tostring(Header.output_coverage.changes.state) == "evaluated" | summarize ChangesJudgedAt=max(JudgedReadUntil) by ResourceId;
+let Changes=Headers | where tostring(OutputCoverage.changes.state) == "evaluated" | summarize ChangesJudgedAt=max(JudgedReadUntil) by ResourceId;
 let Latest=Headers
     | order by ResourceId asc,CollectedUntil desc,JudgedReadUntil desc,RangeId desc
     | where ResourceId != prev(ResourceId)
@@ -293,9 +327,9 @@ let Counts=$NEpisodeCensus(Rows) | join kind=leftouter ResourceCompleteness on R
 Latest
 | join kind=leftouter Counts on ResourceId
 | extend UnselectedHeads=coalesce(OriginalHeadCount,0)-coalesce(SelectedHeadCount,0),UnavailableFirst=coalesce(UnavailableFirstCount,0)
-| project ResourceId,SourceId,LogicalSourceId,Alias,DatabaseName,DatabaseNameKnown=isnotnull(Header.display.database_name),CollectedFrom,CollectedUntil,OriginalObservedFrom=todatetime(Header.observed_from),OriginalObservedUntil=todatetime(Header.observed_until),
+| project ResourceId,SourceId,LogicalSourceId,Alias=ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,CollectedFrom,CollectedUntil,OriginalObservedFrom=todatetime(Header.observed_from),OriginalObservedUntil=todatetime(Header.observed_until),
     State=case(max_age <= 0s,"invalid-max-age",isnull(JudgedReadUntil),"unknown-clock",JudgedReadUntil > asof,"clock-boundary",AnalysesState != "observed-acquisition",AnalysesState,coalesce(ExpectedSources,0) > 0 and InTime == 0,"stale",not($HEADER_ANALYZER_MATCH) or tostring(Header.rules_version) != $RULES,"rules-unavailable",not(OutputRowsComplete),"incomplete-output",coalesce(array_length(LateSources),0) > 0 or coalesce(array_length(UnjudgedSources),0) > 0 or not(tobool(Header.input_read_complete)),"partial",UnselectedHeads > 0,"head-interpretation-unavailable",UnavailableFirst > 0,"first-observation-unavailable","observed"),
-    InputReadComplete=tobool(Header.input_read_complete),OutputRowsComplete,OutputCoverage=Header.output_coverage,Counts=Header.counts,ContextIssues=Header.context_issues,InterpretationRecordedAt=todatetime(Header.recorded_at),UnselectedIncidentHeads=UnselectedHeads,UnavailableFirstObservations=UnavailableFirst,NativeHistoryCoverage="unknown",LateSources=coalesce(LateSources,dynamic([])),UnjudgedSources=coalesce(UnjudgedSources,dynamic([])),ChangesJudgedAt
+    InputReadComplete=tobool(Header.input_read_complete),OutputRowsComplete,OutputCoverage,Counts=Header.counts,ContextIssues=Header.context_issues,InterpretationRecordedAt=todatetime(Header.recorded_at),UnselectedIncidentHeads=UnselectedHeads,UnavailableFirstObservations=UnavailableFirst,NativeHistoryCoverage="unknown",LateSources=coalesce(LateSources,dynamic([])),UnjudgedSources=coalesce(UnjudgedSources,dynamic([])),ChangesJudgedAt
 }
 
 .create-or-alter function $NStatus(resource:string,asof:datetime,max_age:timespan) {
@@ -328,38 +362,59 @@ Selected
 .create-or-alter function $NRecordedIncidentAlertsDuring(resource:string,window_from:datetime,window_until:datetime) {
 let Selected=materialize($NNewIncidents(resource,window_from,window_until,now()));
 Selected
-| extend PublicationTimeKnown=false
+| extend PublicationTimeKnown=true
+}
+
+.create-or-alter function $NNewFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
+let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
+let New=materialize($NNewAnalyses(window_from,window_until,asof));
+$NFindingRows(asof)
+| join kind=leftsemi Matches on ResourceId
+| join kind=inner New on RangeId
+| where Actionability in ("needs-attention","optional-improvement") and not(Inactive) and InputReadComplete and tostring(OutputCoverage.findings.state) == "evaluated"
+| project ResourceId,ArrivedAt=FirstArrivedAt,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,Outlook,DeveloperAction,Verification,Caveats,Guidance,
+    OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,ConfiguredRules=coalesce($NConfiguredInterpretation(Analyzer,RulesVersion),false),FindingEvaluations,OutputCoverage,OutputLimitations,ContextIssues
+| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
+| where row_number(1,CaseId != prev(CaseId)) == 1
 }
 
 .create-or-alter function $NNewHighFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-$NFindingHistory(resource,window_from,window_until,asof)
-| where Severity == "high" and Actionability in ("needs-attention","optional-improvement") and not(Inactive) and InputReadComplete and tostring(OutputCoverage.findings.state) == "evaluated"
-| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
-| where row_number(1,CaseId != prev(CaseId)) == 1
+let New=materialize($NNewFindings(resource,window_from,window_until,asof) | where Severity == "high" | extend Kind="finding",SeenUntil=OriginalObservedUntil);
+New
+| order by $WORST_FIRST
+| extend Rank=row_number(),Cases=toscalar(New | count)
+| where Rank <= $MOST_NEW
+| project-away ResourceId,Kind,SeenUntil
 }
 
 .create-or-alter function $NNewHighFindingsDuring(resource:string,window_from:datetime,window_until:datetime) {
 let Selected=materialize($NNewHighFindings(resource,window_from,window_until,now()));
 Selected
-| extend PublicationTimeKnown=false
+| extend PublicationTimeKnown=true
 }
 
 .create-or-alter function $NNewRegressions(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
-let Marks=$NChanges(resource,window_from,window_until,asof)
-    | where ChangeKind in ("mark","index","setting","code","version")
-    | summarize ProximityMarks=make_set(strcat(ChangeKind,": ",Title),8) by ConnectionAlias;
-$NFindingHistory(resource,window_from,window_until,asof)
-| where CheckId in ($REGRESSION_CHECKS) and Actionability in ("needs-attention","optional-improvement") and not(Inactive) and InputReadComplete and tostring(OutputCoverage.findings.state) == "evaluated"
-| order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
-| where row_number(1,CaseId != prev(CaseId)) == 1
-| join kind=leftouter Marks on ConnectionAlias
+let New=materialize($NNewFindings(resource,window_from,window_until,asof) | where CheckId in ($REGRESSION_CHECKS) | extend Kind="finding",SeenUntil=OriginalObservedUntil);
+let Shown=materialize(New
+    | order by $WORST_FIRST
+    | extend Rank=row_number(),Cases=toscalar(New | count)
+    | where Rank <= $MOST_NEW);
+let Marks=Shown
+    | project ResourceId,FindingId,JudgedFrom=OriginalObservedFrom,JudgedUntil=OriginalObservedUntil
+    | join kind=inner ($NChangeRows(asof) | where ChangeKind in ("mark","index","setting","code","version")
+        | project ResourceId,Mark=strcat(ChangeKind,": ",Title),OriginalObservedFrom,OriginalObservedUntil) on ResourceId
+    | where OriginalObservedFrom <= JudgedUntil and OriginalObservedUntil >= JudgedFrom
+    | summarize ProximityMarks=make_set(Mark,8) by FindingId;
+Shown
+| join kind=leftouter Marks on FindingId
 | extend ProximityMarks=coalesce(ProximityMarks,dynamic([])),ProximityProof=false
+| project-away ResourceId,Kind,SeenUntil,FindingId1
 }
 
 .create-or-alter function $NNewRegressionsDuring(resource:string,window_from:datetime,window_until:datetime) {
 let Selected=materialize($NNewRegressions(resource,window_from,window_until,now()));
 Selected
-| extend PublicationTimeKnown=false
+| extend PublicationTimeKnown=true
 }
 
 .create-or-alter function $NStatusNow(resource:string,max_age:timespan) {
@@ -383,7 +438,7 @@ $NEWEST_READS
 
 .create-or-alter function $NCollectionStatus(asof:datetime,max_age:timespan) {
 let States=$NSourceStates(asof,max_age) | project ResourceId,LogicalSourceId,IsRegular,CollectedUntil=LastReadAt,State,UsualSeconds,LateAfterSeconds;
-let Names=$NHeaders(asof) | summarize RetainedAliases=make_set(Alias,16) by ResourceId;
+let Names=$NAnalysisReads(asof) | summarize RetainedAliases=make_set(ConnectionAlias,16) by ResourceId;
 $NNewestReads(asof)
 | extend IsRegular=tostring(InvestigationContext) in ("","null")
 | join kind=inner States on ResourceId,LogicalSourceId,IsRegular,CollectedUntil
@@ -407,7 +462,7 @@ let Meta=$NHeaders(asof)
     | extend CulpritMetaRow=row_number()
     | extend CulpritMetaStart=CulpritMetaRow == 1 or ResourceId != prev(ResourceId)
     | where row_number(1,CulpritMetaStart) == 1
-    | project ResourceId,Engine,Environment,EnvironmentKnown=isnotnull(Header.display.environment),SourcePartition=SourceDescription.partition;
+    | project ResourceId,Engine,Environment,EnvironmentKnown=HasEnvironment,SourcePartition=SourceDescription.partition;
 let Incidents=$NHeads(asof)
     | summarize ActiveIncidents=countif(Lifecycle == "active"),UncertainIncidents=countif(Lifecycle == "uncertain") by ResourceId;
 let Findings=$NFindingWindow(window_from,window_until,asof)

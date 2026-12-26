@@ -1,6 +1,7 @@
 use culprit_core::evidence::CommittedRange;
 use culprit_protocol::{DiagnosticLifecycle, TelemetryStream};
 mod analyses;
+mod arrivals;
 pub(crate) mod census;
 mod deployment;
 mod eligibility;
@@ -86,6 +87,8 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     let until = (original_time + chrono::Duration::minutes(1)).to_rfc3339();
     let later = (original_time + chrono::Duration::days(7)).to_rfc3339();
     let after = (original_time + chrono::Duration::days(8)).to_rfc3339();
+    // An alert asks what arrived. All of it is about 2020, and it arrives while the test runs.
+    let arrived = "ago(1h),now(),now()";
     let first = Scenario::new(
         Recovery::capture("adx:test", catalog.digest(), source.clone(), output.clone().into_records().collect(), 6_100),
         emulator.clone(),
@@ -173,13 +176,15 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
             .await,
         1
     );
+    assert_eq!(count(emulator, &format!("FriendlySmokeNewIncidentWindow({arrived})")).await, 1);
     assert_eq!(
         count(
             emulator,
             &format!("FriendlySmokeNewIncidentWindow(datetime({from}),datetime({until}),datetime({after}))")
         )
         .await,
-        1
+        0,
+        "nothing arrived while it went on"
     );
     assert_eq!(
         count(emulator, &format!("FriendlySmokeCollectionStatus(datetime({after}),3650d)")).await,
@@ -194,11 +199,12 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         );
     }
 
-    assert_eq!(count(emulator, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 1);
+    let alerts = format!("FriendlySmokeRecordedIncidentAlertsDuring({label},ago(1h),now())");
+    assert_eq!(count(emulator, &alerts).await, 1, "an incident is told when it arrives, however long ago it was");
     assert_eq!(
-        count(emulator, &format!("FriendlySmokeRecordedIncidentAlertsDuring({label},ago(5m),now())")).await,
+        count(emulator, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await,
         0,
-        "an original from2020 published now is not a newly observed current outage"
+        "nothing arrived while it went on"
     );
     let provenance = emulator
         .values(
@@ -245,7 +251,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         "a valid published range/batch cannot lend its authority to a different row resource"
     );
     eligibility::assert_checked_cohort(emulator, &first.range, &after).await;
-    let new_call = format!("FriendlySmokeNewIncidents({label},datetime({from}),datetime({until}),datetime({after}))");
+    let new_call = format!("FriendlySmokeNewIncidents({label},{arrived})");
     assert_eq!(count(emulator, &new_call).await, 1);
     let since = output.incidents[0].entry.first_seen_at.as_str();
     assert_eq!(count(emulator, &format!("{new_call} | where SeenFrom == datetime({since})")).await, 1);
@@ -281,15 +287,12 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     )
     .await;
     replay.dispatch(emulator).await;
+    let now = vec![Column { column_name: "Now".into(), column_type: "string".into() }];
+    let analyzed_again = emulator.values("print Now=tostring(now())".into(), BTreeMap::new(), now).await;
+    let analyzed_again = analyzed_again[0][0].as_str().unwrap();
     replay.publish(emulator).await;
-    assert_eq!(
-        count(
-            emulator,
-            &format!("FriendlySmokeNewIncidents({label},datetime({later}),datetime({after}),datetime({after}))")
-        )
-        .await,
-        0
-    );
+    let since = format!("FriendlySmokeNewIncidents({label},datetime({analyzed_again}),now(),now())");
+    assert_eq!(count(emulator, &since).await, 0, "another analysis of the same read is no news");
     // A later unique active revision must not hide disagreement about the retained first observation.
     for (sequence, case) in [
         (6_102, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive),
@@ -310,15 +313,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         0,
         "conflicting original clocks withhold novelty even with a unique later active head"
     );
-    assert_eq!(
-        count(
-            emulator,
-            &format!("FriendlySmokeNewIncidents({label},datetime({later}),datetime({after}),datetime({after}))")
-        )
-        .await,
-        0,
-        "the conflicting later clock cannot create a fresh alert"
-    );
+    assert_eq!(count(emulator, &since).await, 0, "the conflicting later clock cannot create a fresh alert");
     assert_first_unavailable(emulator, &label, &after).await;
     census::assert_published_counts(emulator, &after).await;
     let (resolved_source, resolved) = crate::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
@@ -331,21 +326,14 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     .await;
     resolved.dispatch(emulator).await;
     resolved.publish(emulator).await;
-    assert_eq!(count(emulator, &new_call).await, 0, "later resolution suppresses old active onset");
-    assert_eq!(
-        count(
-            emulator,
-            &format!("FriendlySmokeNewIncidentWindow(datetime({from}),datetime({until}),datetime({after}))")
-        )
-        .await,
-        0
-    );
+    assert_eq!(count(emulator, &new_call).await, 0, "a later resolution doesn't settle the conflict");
+    assert_eq!(count(emulator, &format!("FriendlySmokeNewIncidentWindow({arrived})")).await, 0);
     assert_eq!(count(emulator, &format!("FriendlySmokeIncidentWindow(datetime({from}),datetime({until}),datetime({after})) | where Lifecycle == \"resolved\"")).await, 1);
 
     let told = answers(emulator, &label, &after).await;
     let incident = told.iter().find(|row| row[0] == "incident").unwrap();
     assert_eq!(incident[2..5], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
-    assert_eq!(count(emulator, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 0);
+    assert_eq!(count(emulator, &alerts).await, 0);
     assert_eq!(
         count(emulator, &format!("FriendlySmokeIncidentsDuring({window}) | where Lifecycle == \"resolved\"")).await,
         1
@@ -409,8 +397,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         scenario.dispatch(emulator).await;
         scenario.publish(emulator).await;
         let selected = reference_label.as_ref().unwrap();
-        let call =
-            format!("FriendlySmokeNewIncidents({selected},datetime({from}),datetime({until}),datetime({after}))");
+        let call = format!("FriendlySmokeNewIncidents({selected},{arrived})");
         match case {
             crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive => {
                 assert_eq!(count(emulator, &call).await, 0, "a retained later head cannot invent revision1");
@@ -429,13 +416,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     let reference_label = reference_label.unwrap();
     assert_eq!(count(emulator,&format!("FriendlySmokeIncidents({reference_label},datetime(2019),datetime({after}),datetime({after})) | where Lifecycle == \"active\" and Revision == todecimal(2)")).await,1);
     assert_eq!(
-        count(
-            emulator,
-            &format!(
-                "FriendlySmokeNewIncidents({reference_label},datetime({from}),datetime({until}),datetime({after}))"
-            )
-        )
-        .await,
+        count(emulator, &format!("FriendlySmokeNewIncidents({reference_label},{arrived})")).await,
         0,
         "conflicting first receipts cannot be collapsed into a known onset"
     );
@@ -476,6 +457,8 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     );
     analyses::assert_shown_once(emulator, catalog, &output.description).await;
     analyses::assert_found_in_their_hours(emulator, catalog, &output.description).await;
+    arrivals::assert_arrivals(emulator, &first.range, &output.description).await;
+    arrivals::assert_rhythms(emulator, &first.range, &output.description).await;
     census::assert_published_counts(emulator, &after).await;
     query_store::assert_shared_cases(emulator, catalog).await;
 }

@@ -96,7 +96,12 @@ pub fn first_observation_evidence(
             let input = output.description.inputs.iter_mut().find(|input| input.capture == previous).unwrap();
             input.capture = next;
         }
-        FirstObservationCase::Original | FirstObservationCase::LaterActive => {}
+        // A later revision comes from a later read.
+        FirstObservationCase::LaterActive => {
+            output.description.judged_read_from = "2020-01-01T12:00:30Z".into();
+            output.description.judged_read_until = "2020-01-01T12:00:31Z".into();
+        }
+        FirstObservationCase::Original => {}
     }
     seal(&mut derived_source, &mut output);
     (derived_source, output)

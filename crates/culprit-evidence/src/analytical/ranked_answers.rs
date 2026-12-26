@@ -11,6 +11,10 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 /// The worst ones of a window. How many there are in all is told with each of them.
 pub const MOST_ANSWERS: usize = 50;
 
+/// How many new cases an alert names, the worst first. After an outage hundreds can arrive at once, so it only counts the
+/// others.
+pub const MOST_NEW_CASES: usize = 10;
+
 /// An incident that began before the window and still goes on belongs to it. If nothing new was saved about it for so
 /// long, nobody can say that it still goes on.
 pub const OPEN_WITHOUT_NEWS_DAYS: u32 = 7;

@@ -1,5 +1,6 @@
 //! Native round trips through the public adapter contracts.
 mod adx;
+mod arrivals;
 mod azure;
 mod clickhouse;
 mod interval_views;

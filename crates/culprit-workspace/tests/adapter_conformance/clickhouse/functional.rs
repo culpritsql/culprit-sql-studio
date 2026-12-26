@@ -29,6 +29,7 @@ use std::{collections::BTreeMap, sync::Arc};
 const USER: &str = "culprit_fixture";
 const PASSWORD: &str = "owned-fixture-password";
 mod analyses;
+mod arrivals;
 mod evidence;
 mod query_store;
 mod source_rhythm;

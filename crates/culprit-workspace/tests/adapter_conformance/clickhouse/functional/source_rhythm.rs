@@ -2,15 +2,49 @@
 use super::*;
 use crate::{
     adapter_conformance::source_rhythm::{
-        COMPLETE, CUT_SHORT, NO_COUNTS, PublishedRead, Replaced, assert_alarms, assert_states, assert_statuses,
-        published,
+        COMPLETE, CUT_SHORT, NO_COUNTS, PublishedRead, assert_alarms, assert_states, assert_statuses, published,
+        written_counts,
     },
     capture_fixtures::{derived_diagnoses::labeled_diagnosis, interval_reads::cases},
 };
-use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
+use culprit_evidence::analytical::query_helpers::{QueryHelperAssets, QueryHelperBinding, QueryHelperPolicy};
+use culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription;
+
+/// One published analysis that cases copy, and the views that are asked about the copies.
+pub(super) struct Installed {
+    /// The range of the analysis.
+    pub(super) template: String,
+    pub(super) description: DerivedDiagnosisDescription,
+    pub(super) assets: QueryHelperAssets,
+}
+pub(super) async fn installed(server: &Server) -> Installed {
+    server.deploy();
+    let catalog = SchemaCatalog::new().unwrap();
+    let read = cases().remove(0).reads.remove(0);
+    let (source, output) = labeled_diagnosis(read.source.target.clone(), "One analysis that the cases copy");
+    let description = output.description.clone();
+    let policy = QueryHelperPolicy {
+        name: "Pilot".into(),
+        analyzer: description.analyzer.clone(),
+        rules_version: description.rules_version.clone(),
+        history_from: "2019-01-01T00:00:00Z".into(),
+        regression_checks: culprit_core::analysis::regression_checks(),
+    };
+    let records = output.into_records().collect();
+    let recovery = Recovery::capture_as(server.client.destination(), catalog.digest(), source, records, read.capture);
+    let scenario = Scenario::new(server, recovery).await;
+    scenario.complete().await;
+    let manifest = scenario.range.manifest();
+    let binding = QueryHelperBinding::new(policy, &manifest.contract, scenario.range.store_id()).unwrap();
+    let assets = culprit_store_clickhouse::query_assets::configured(binding).unwrap();
+    for command in &assets.commands {
+        server.execute(command);
+    }
+    Installed { template: manifest.range_id.clone(), description, assets }
+}
 
 /// The copies of one published analysis, with the times and the keys of the reads.
-fn insert(server: &Server, template: &str, replaced: &Replaced, reads: &[PublishedRead]) {
+fn insert(server: &Server, template: &str, counts: &str, reads: &[PublishedRead]) {
     let rows = reads.iter().map(|read| {
         let (judged, whole) = read.judges.as_ref().map_or(("", true), |(judged, whole)| (judged.as_str(), *whole));
         format!(
@@ -19,13 +53,10 @@ fn insert(server: &Server, template: &str, replaced: &Replaced, reads: &[Publish
         )
     });
     let rows = rows.collect::<Vec<_>>().join(",");
-    let Replaced { observed_until, judged, counts } = replaced;
-    let header = format!(
-        "replaceAll(replaceAll(replaceAll(P.SourceDescription,'{counts}','{NO_COUNTS}'),'{observed_until}',concat('\"observed_until\":\"',formatDateTime(At,'%Y-%m-%dT%H:%i:%SZ','UTC'),'\"')),'{judged}',R.7)"
-    );
+    let header = format!("replaceAll(P.SourceDescription,'{counts}','{NO_COUNTS}')");
     server.send(
         &format!(
-            "INSERT INTO CulpritPublishedRangesV1 WITH now64(9)-toIntervalSecond(R.6) AS At SELECT P.* REPLACE(R.1 AS RangeId,R.1 AS PublicationId,R.2 AS ResourceId,R.3 AS SourceId,R.4 AS LogicalSourceId,R.5 AS SourceName,At AS CollectedFrom,At AS CollectedUntil,if(R.8,{header},replaceAll({header},'{COMPLETE}','{CUT_SHORT}')) AS SourceDescription) FROM CulpritPublishedRangesV1 AS P CROSS JOIN (SELECT arrayJoin([{rows}]) AS R) AS N WHERE P.RangeId='{template}'"
+            "INSERT INTO CulpritPublishedRangesV1 WITH now64(9)-toIntervalSecond(R.6) AS At SELECT P.* REPLACE(R.1 AS RangeId,R.1 AS PublicationId,R.2 AS ResourceId,R.3 AS SourceId,R.4 AS LogicalSourceId,R.5 AS SourceName,At AS CollectedFrom,At AS CollectedUntil,if(R.8,{header},replaceAll({header},'{COMPLETE}','{CUT_SHORT}')) AS SourceDescription,nullIf(R.7,'') AS JudgedSourceId,if(R.7='',NULL,At) AS JudgedReadUntil) FROM CulpritPublishedRangesV1 AS P CROSS JOIN (SELECT arrayJoin([{rows}]) AS R) AS N WHERE P.RangeId='{template}'"
         ),
         &[],
         60,
@@ -36,31 +67,11 @@ fn insert(server: &Server, template: &str, replaced: &Replaced, reads: &[Publish
 #[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
 async fn only_a_source_that_is_late_by_its_own_rhythm_raises_the_alarm() {
     let server = Server::new();
-    server.deploy();
-    let catalog = SchemaCatalog::new().unwrap();
-    let read = cases().remove(0).reads.remove(0);
-    let (source, output) = labeled_diagnosis(read.source.target.clone(), "One analysis that the cases copy");
-    let policy = QueryHelperPolicy {
-        name: "Pilot".into(),
-        analyzer: output.description.analyzer.clone(),
-        rules_version: output.description.rules_version.clone(),
-        history_from: "2019-01-01T00:00:00Z".into(),
-        regression_checks: culprit_core::analysis::regression_checks(),
-    };
-    let replaced = Replaced::of(&output.description);
-    let records = output.into_records().collect();
-    let recovery = Recovery::capture_as(server.client.destination(), catalog.digest(), source, records, read.capture);
-    let scenario = Scenario::new(&server, recovery).await;
-    scenario.complete().await;
-    let manifest = scenario.range.manifest();
-    let binding = QueryHelperBinding::new(policy, &manifest.contract, scenario.range.store_id()).unwrap();
-    let assets = culprit_store_clickhouse::query_assets::configured(binding).unwrap();
-    for command in &assets.commands {
-        server.execute(command);
-    }
+    let Installed { template, description, assets } = installed(&server).await;
+    let counts = written_counts(&description);
     let published = published();
     for reads in published.chunks(200) {
-        insert(&server, &manifest.range_id, &replaced, reads);
+        insert(&server, &template, &counts, reads);
     }
     let row = |row: Vec<Value>| row.into_iter().map(|cell| cell.as_str().unwrap().to_owned()).collect::<Vec<_>>();
     let strings = async |query: String, names: &[&str]| {

@@ -4,6 +4,7 @@ use culprit_evidence::analytical::{
         QueryHelperBinding,
         operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
     },
+    ranked_answers::{MOST_NEW_CASES, WORST_FIRST},
     source_rhythm::LOCAL_SOURCES,
 };
 use culprit_model::Result;
@@ -63,14 +64,25 @@ fn alert_query(n: &str, alert: OperatorAlert) -> String {
         operators::NOTIFICATION_WINDOW_SECONDS
     );
     match alert {
-        OperatorAlert::IncidentRecorded => format!(
-            "SELECT DISTINCT ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,toString(ControllerVersion) AS ControllerVersion,toFloat64(1) AS Value FROM {n}NewIncidentWindow({window})"
-        ),
+        OperatorAlert::IncidentRecorded => incident_query(n, &window),
         OperatorAlert::DeadlockRecorded => format!(
             "SELECT DISTINCT ResourceId,SourceId,EventPosition,toFloat64(1) AS Value FROM {n}DeadlockWindow({window})"
         ),
         OperatorAlert::DataUnavailable => availability_query(n),
     }
+}
+/// One row for each of the worst new incidents, and one for all others with their number.
+fn incident_query(n: &str, window: &str) -> String {
+    let named =
+        operators::INCIDENT_LABELS.map(|label| format!("if(N.IsNamed,toString(N.{label}),'') AS {label}")).join(",");
+    format!(
+        r#"WITH New AS (SELECT *,'incident' AS Kind FROM {n}NewIncidentWindow({window})),
+Ranked AS (SELECT *,row_number() OVER (ORDER BY {WORST_FIRST})<={MOST_NEW_CASES} AS IsNamed FROM New)
+SELECT {named},if(N.IsNamed,'{named_kind}','{others}') AS Kind,toFloat64(count()) AS Value FROM Ranked AS N GROUP BY {labels},Kind"#,
+        labels = operators::INCIDENT_LABELS.join(","),
+        named_kind = operators::NAMED_INCIDENT,
+        others = operators::OTHER_INCIDENTS,
+    )
 }
 fn names(values: &[&str]) -> String {
     values.iter().map(|value| format!("'{value}'")).collect::<Vec<_>>().join(",")

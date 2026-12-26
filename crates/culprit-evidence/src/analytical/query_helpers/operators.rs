@@ -16,6 +16,14 @@ pub const OBSERVATION_MAX_AGE_SECONDS: u32 = 30 * 60;
 /// nobody has read for a week isn't news.
 pub const QUIET_STATES: [&str; 3] = ["observed", "partial", "no-longer-read"];
 
+/// What tells one incident from another in an alert. Neither another analysis nor a later revision changes it, so an
+/// incident raises one alarm.
+pub const INCIDENT_LABELS: [&str; 6] =
+    ["ResourceId", "TargetId", "OriginalScopeId", "OriginalSource", "EpisodeId", "ControllerVersion"];
+/// The label `Kind` of an incident that has its own alarm, and of the one alarm that counts the others.
+pub const NAMED_INCIDENT: &str = "incident";
+pub const OTHER_INCIDENTS: &str = "other-incidents";
+
 #[derive(Serialize)]
 pub struct OperatorDeploymentAssets {
     /// Classic dashboard JSON. Import selects an existing data source once.

@@ -45,9 +45,8 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     let until = (original_time + chrono::Duration::minutes(1)).timestamp_nanos_opt().unwrap();
     let later = (original_time + chrono::Duration::days(7)).timestamp_nanos_opt().unwrap();
     let after = (original_time + chrono::Duration::days(8)).timestamp_nanos_opt().unwrap();
-    let args = format!(
-        "resource='{label}',from=fromUnixTimestamp64Nano({from}),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({after})"
-    );
+    // An alert asks what arrived. All of it is about 2020, and it arrives while the test runs.
+    let arrived = "from=now64(9,'UTC')-INTERVAL 1 HOUR,until=now64(9,'UTC'),asof=now64(9,'UTC')";
     let first = Scenario::new(
         server,
         Recovery::capture(
@@ -93,7 +92,8 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         "from=fromUnixTimestamp64Nano({from}),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({after})"
     );
     assert_eq!(count(server, &format!("FriendlySmokeIncidentWindow({namespace_window})")).await, 1);
-    assert_eq!(count(server, &format!("FriendlySmokeNewIncidentWindow({namespace_window})")).await, 1);
+    assert_eq!(count(server, &format!("FriendlySmokeNewIncidentWindow({arrived})")).await, 1);
+    assert_eq!(count(server, &format!("FriendlySmokeNewIncidentWindow({namespace_window})")).await, 0);
     assert_eq!(
         count(
             server,
@@ -108,9 +108,15 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         assert_eq!(count(server, &format!("FriendlySmoke{family}During(resource='{label}',window_from=toDateTime64('2019-01-01',9,'UTC'),window_until=fromUnixTimestamp64Nano({after}))")).await, 1);
     }
 
-    assert_eq!(count(server, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 1);
-    assert_eq!(count(server, &format!("FriendlySmokeRecordedIncidentAlertsDuring(resource='{label}',window_from=now64(9,'UTC')-INTERVAL 5 MINUTE,window_until=now64(9,'UTC'))")).await, 0,
-        "an original from2020 published now is not a newly observed current outage");
+    let alerts = format!(
+        "FriendlySmokeRecordedIncidentAlertsDuring(resource='{label}',window_from=now64(9,'UTC')-INTERVAL 1 HOUR,window_until=now64(9,'UTC'))"
+    );
+    assert_eq!(count(server, &alerts).await, 1, "an incident is told when it arrives, however long ago it was");
+    assert_eq!(
+        count(server, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await,
+        0,
+        "nothing arrived while it went on"
+    );
     let provenance = server
         .values(
             format!("SELECT PublicationTimeKnown FROM FriendlySmokeIncidentsDuring({window})"),
@@ -123,7 +129,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         "SELECT State,PublicationTimeKnown FROM FriendlySmokeStatusNow(resource='not-observed',max_age_seconds=1800)".into(), BTreeMap::new(), &[("State","String"),("PublicationTimeKnown","Bool")],
     ).await;
     assert_eq!(unknown, vec![vec![json!("unknown-label"), json!(false)]]);
-    let new_call = format!("FriendlySmokeNewIncidents({args})");
+    let new_call = format!("FriendlySmokeNewIncidents(resource='{label}',{arrived})");
     assert_eq!(count(server, &new_call).await, 1);
     let since = output.incidents[0].entry.first_seen_at.datetime().timestamp_nanos_opt().unwrap();
     let goes_on_since = format!("{new_call} WHERE SeenFrom=fromUnixTimestamp64Nano({since})");
@@ -157,8 +163,14 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         ),
     )
     .await;
+    let query = "SELECT toString(toUnixTimestamp64Nano(now64(9))) AS Now".into();
+    let analyzed_again = server.values(query, BTreeMap::new(), &[("Now", "String")]).await.remove(0).remove(0);
+    let analyzed_again = analyzed_again.as_str().unwrap().to_owned();
     replay.complete().await;
-    assert_eq!(count(server,&format!("FriendlySmokeNewIncidents(resource='{label}',from=fromUnixTimestamp64Nano({later}),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after}))")).await,0);
+    let since = format!(
+        "FriendlySmokeNewIncidents(resource='{label}',from=fromUnixTimestamp64Nano({analyzed_again}),until=now64(9,'UTC'),asof=now64(9,'UTC'))"
+    );
+    assert_eq!(count(server, &since).await, 0, "another analysis of the same read is no news");
     for (sequence, case) in [
         (6_102, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive),
         (6_103, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::ConflictingClock),
@@ -183,7 +195,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         0,
         "conflicting original clocks withhold novelty even with a unique later active head"
     );
-    assert_eq!(count(server,&format!("FriendlySmokeNewIncidents(resource='{label}',from=fromUnixTimestamp64Nano({later}),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after}))")).await,0,"the conflicting later clock cannot create a fresh alert");
+    assert_eq!(count(server, &since).await, 0, "the conflicting later clock cannot create a fresh alert");
     assert_first_unavailable(server, &label, after).await;
     let (resolved_source, resolved) = crate::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
     assert_eq!(resolved.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
@@ -201,7 +213,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     .await;
     resolved.complete().await;
     assert_eq!(count(server, &new_call).await, 0);
-    assert_eq!(count(server, &format!("FriendlySmokeNewIncidentWindow({namespace_window})")).await, 0);
+    assert_eq!(count(server, &format!("FriendlySmokeNewIncidentWindow({arrived})")).await, 0);
     assert_eq!(
         count(server, &format!("FriendlySmokeIncidentWindow({namespace_window}) WHERE Lifecycle='resolved'")).await,
         1
@@ -210,7 +222,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     let told = answers(server, &label, after).await;
     let incident = told.iter().find(|row| row[0] == "incident").unwrap();
     assert_eq!(incident[2..5], [json!("complete"), json!(told.len()), json!(false)], "the last revision counts");
-    assert_eq!(count(server, &format!("FriendlySmokeRecordedIncidentAlertsDuring({window})")).await, 0);
+    assert_eq!(count(server, &alerts).await, 0);
     assert_eq!(count(server, &format!("FriendlySmokeIncidentsDuring({window}) WHERE Lifecycle='resolved'")).await, 1);
     let broad = format!(
         "resource='{label}',from=toDateTime64('2019-01-01',9,'UTC'),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after})"
@@ -254,9 +266,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
         .await;
         scenario.complete().await;
         let selected = reference_label.as_ref().unwrap();
-        let call = format!(
-            "FriendlySmokeNewIncidents(resource='{selected}',from=fromUnixTimestamp64Nano({from}),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({after}))"
-        );
+        let call = format!("FriendlySmokeNewIncidents(resource='{selected}',{arrived})");
         match case {
             crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive => {
                 assert_eq!(count(server, &call).await, 0, "a retained later head cannot invent revision1");
@@ -270,7 +280,11 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     }
     let reference_label = reference_label.unwrap();
     assert_eq!(count(server,&format!("FriendlySmokeIncidents(resource='{reference_label}',from=toDateTime64('2019-01-01',9,'UTC'),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after})) WHERE Lifecycle='active' AND Revision=toDecimal128(2,0)")).await,1);
-    assert_eq!(count(server,&format!("FriendlySmokeNewIncidents(resource='{reference_label}',from=fromUnixTimestamp64Nano({from}),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({after}))")).await,0,"conflicting first receipts cannot be collapsed into a known onset");
+    assert_eq!(
+        count(server, &format!("FriendlySmokeNewIncidents(resource='{reference_label}',{arrived})")).await,
+        0,
+        "conflicting first receipts cannot be collapsed into a known onset"
+    );
     assert_first_unavailable(server, &reference_label, after).await;
     super::analyses::assert_shown_once(server, catalog, &output.description).await;
     super::analyses::assert_found_in_their_hours(server, catalog, &output.description).await;

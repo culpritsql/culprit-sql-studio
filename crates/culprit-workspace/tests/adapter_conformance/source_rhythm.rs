@@ -221,25 +221,13 @@ pub fn assert_alarms(raised: &[[String; 3]]) {
     assert_eq!(raised.collect::<BTreeSet<_>>(), expected);
 }
 
-/// The parts of the copied analysis that a row replaces: when it was observed, the read it judges, its counts and its
-/// completeness. The copies have no rows of their own.
-pub struct Replaced {
-    pub observed_until: String,
-    pub judged: String,
-    pub counts: String,
-}
-impl Replaced {
-    pub fn of(description: &DerivedDiagnosisDescription) -> Self {
-        let counts = &description.counts;
-        Self {
-            observed_until: format!("\"observed_until\":\"{}\"", description.observed_until),
-            judged: description.inputs[0].capture.source_scope_id.clone(),
-            counts: format!(
-                "\"counts\":{{\"changes\":{},\"findings\":{},\"incidents\":{}}}",
-                counts.changes, counts.findings, counts.incidents
-            ),
-        }
-    }
+/// The counts of the copied analysis, as its description writes them. The copies have no rows of their own.
+pub fn written_counts(description: &DerivedDiagnosisDescription) -> String {
+    let counts = &description.counts;
+    format!(
+        "\"counts\":{{\"changes\":{},\"findings\":{},\"incidents\":{}}}",
+        counts.changes, counts.findings, counts.incidents
+    )
 }
 pub const NO_COUNTS: &str = "\"counts\":{\"changes\":0,\"findings\":0,\"incidents\":0}";
 pub const COMPLETE: &str = "\"input_read_complete\":true";

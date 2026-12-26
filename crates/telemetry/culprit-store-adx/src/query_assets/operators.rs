@@ -4,6 +4,7 @@ use culprit_evidence::analytical::{
         QueryHelperBinding,
         operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
     },
+    ranked_answers::{MOST_NEW_CASES, WORST_FIRST},
     source_rhythm::LOCAL_SOURCES,
 };
 use culprit_model::Result;
@@ -57,14 +58,26 @@ fn panel_query(n: &str, panel: OperatorPanel) -> String {
 fn alert_query(n: &str, alert: OperatorAlert) -> String {
     let window = operators::NOTIFICATION_WINDOW_SECONDS;
     match alert {
-        OperatorAlert::IncidentRecorded => format!(
-            "{n}NewIncidentWindow(ago({window}s),now(),now())\n| project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion=tostring(ControllerVersion),Value=1.0\n| distinct *"
-        ),
+        OperatorAlert::IncidentRecorded => incident_query(n, window),
         OperatorAlert::DeadlockRecorded => format!(
             "{n}DeadlockWindow(ago({window}s),now(),now())\n| project ResourceId,SourceId,EventPosition,Value=1.0\n| distinct *"
         ),
         OperatorAlert::DataUnavailable => availability_query(n),
     }
+}
+/// One row for each of the worst new incidents, and one for all others with their number.
+fn incident_query(n: &str, window: u32) -> String {
+    let named =
+        operators::INCIDENT_LABELS.map(|label| format!("{label}=iff(IsNamed,tostring({label}),\"\")")).join(",");
+    format!(
+        r#"{n}NewIncidentWindow(ago({window}s),now(),now())
+| extend Kind="incident"
+| order by {WORST_FIRST}
+| extend IsNamed=row_number() <= {MOST_NEW_CASES}
+| summarize Value=todouble(count()) by {named},Kind=iff(IsNamed,"{named_kind}","{others}")"#,
+        named_kind = operators::NAMED_INCIDENT,
+        others = operators::OTHER_INCIDENTS,
+    )
 }
 fn names(values: &[&str]) -> String {
     values.iter().map(|value| format!("\"{value}\"")).collect::<Vec<_>>().join(",")
@@ -88,7 +101,8 @@ union
 (Collection | project ResourceId,LogicalSourceId,Kind="collection",Value=iff(State == "stale",1.0,0.0)),
 (Collection | where ResourceKind == "database" and State != "no-longer-read" and isnotnull(UsualSeconds) | join kind=leftanti Diagnosed on ResourceId | project ResourceId,LogicalSourceId="",Kind="diagnosis-unavailable",Value=1.0),
 (print ResourceId="",LogicalSourceId="",Kind="namespace-unavailable",Value=1.0 | where toscalar(States | count) == 0),
-(print ResourceId="",LogicalSourceId="",Kind="acquisition-unavailable",Value=1.0 | where toscalar(Collection | count) == 0 and toscalar(States | count) > 0)
+(print ResourceId="",LogicalSourceId="",Kind="acquisition-unavailable",Value=1.0 | where toscalar(Collection | count) == 0 and toscalar(States | count) > 0),
+(print ResourceId="",LogicalSourceId="",Kind="arrival-time-unavailable",Value=1.0 | where toscalar({n}UndatedArrivals(now()) | count) > 0)
 | summarize Value=max(Value) by ResourceId,LogicalSourceId,Kind"#,
         age = operators::OBSERVATION_MAX_AGE_SECONDS,
         quiet = quiet(),
