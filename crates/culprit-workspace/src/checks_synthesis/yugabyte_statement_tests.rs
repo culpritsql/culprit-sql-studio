@@ -2,7 +2,7 @@
 //! read that didn't say which node it asked looked complete and never became a report.
 use super::*;
 use crate::TelemetryRequest;
-use culprit_model::derived_diagnosis::DerivedOutputCoverage;
+use culprit_model::{Severity, derived_diagnosis::DerivedOutputCoverage, finding::Actionability};
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, connection::ConnectionSpec};
@@ -128,6 +128,12 @@ async fn report(reads: &[(SnapshotDataset, Node)]) -> DerivedDiagnosis {
     published_reports::reports(captures).await.pop().expect("the last read became a report")
 }
 
+/// How much the only statement of the node matters, if the report names it.
+fn heavy_statement(report: &DerivedDiagnosis) -> Option<(Severity, Actionability)> {
+    let found = report.findings.iter().find(|found| found.finding.check == "heavy-query")?;
+    Some((found.finding.severity, found.finding.actionability))
+}
+
 const fn at(clock: &'static str, calls: u64, busy_ms: f64) -> Node {
     Node { clock, calls, busy_ms, plan: USES_AN_INDEX }
 }
@@ -141,16 +147,18 @@ async fn the_statement_counters_of_a_node_become_a_report_that_names_the_heavy_s
     let description = &report.description;
     assert_eq!(description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
     assert_eq!(description.inputs.len(), 3, "the read, the one before it and the texts");
-    assert!(!report.findings.is_empty(), "it kept the node busy nearly all the time: {:?}", description.limitations());
+    let rank = (Severity::High, Actionability::NeedsAttention);
+    assert_eq!(heavy_statement(&report), Some(rank), "it kept the node busy nearly all the time");
 }
 
+/// Every node has a statement that costs most, so that alone is no reason to look at it.
 #[tokio::test]
-async fn a_node_with_little_work_publishes_nothing() {
+async fn the_heaviest_statement_of_a_node_with_little_work_needs_no_attention() {
     let (texts, counters) = (SnapshotDataset::StatementDefinitions, SnapshotDataset::StatementCounters);
     let quiet = [(texts, at("11:15", 1, 1.0)), (counters, at("11:45", 24, 12.0)), (counters, at("12:00", 48, 24.0))];
     let report = report(&quiet).await;
     assert_eq!(report.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
-    assert!(report.findings.is_empty(), "{:?}", report.findings);
+    assert_eq!(heavy_statement(&report), Some((Severity::Low, Actionability::OptionalImprovement)));
 }
 
 /// The node keeps the plans of its statements. Until now nobody looked at them, so three checks never ran on YugabyteDB.
