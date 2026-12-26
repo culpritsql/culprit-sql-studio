@@ -370,20 +370,18 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: input.source.target.clone(),
         input: input.focus.basis.capture_ref(),
-        watch: None,
+        watch: Some(after_quiet_minutes(&deferred)),
         ended: vec![],
         recorded: vec![],
         episodes: vec![deferred],
     };
-    let update = observe_diagnostic_activity(
-        &empty,
-        &capture,
-        &[],
-        Some(&previous),
-        &ActivityPolicy::default(),
-        "2020-01-01T12:00:11Z",
-    )
-    .unwrap();
+    let observe = |previous: &DiagnosticCheckpoint| {
+        let (policy, at) = (ActivityPolicy::default(), "2020-01-01T12:00:11Z");
+        observe_diagnostic_activity(&empty, &capture, &[], Some(previous), &policy, at).unwrap()
+    };
+    let just_seen = DiagnosticCheckpoint { watch: None, ..previous.clone() };
+    assert!(observe(&just_seen).revisions.is_empty(), "the client can take its next rows in a moment");
+    let update = observe(&previous);
     assert!(update.revisions.iter().any(|revision| {
         revision.episode.lifecycle == DiagnosticLifecycle::Resolved
             && matches!(
@@ -498,7 +496,7 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: answered_ep.latest.capture_ref(),
-        watch: None,
+        watch: Some(after_quiet_minutes(&answered_ep)),
         ended: vec![],
         recorded: vec![],
         episodes: vec![answered_ep.clone()],

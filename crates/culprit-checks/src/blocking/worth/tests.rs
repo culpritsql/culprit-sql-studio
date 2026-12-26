@@ -1,3 +1,5 @@
+mod clients;
+
 use super::*;
 use crate::blocking::{
     made_up_engine::{Point, request, session_owner, waits_on},

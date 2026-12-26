@@ -38,7 +38,7 @@ fn receipt(session: &str) -> DiagnosticEvidenceRef {
     made_up_engine::receipt(&request(session))
 }
 
-fn sql(text: &str) -> DefinitionPayload {
+pub(super) fn sql(text: &str) -> DefinitionPayload {
     DefinitionPayload::from_redacted_text(text.into())
 }
 

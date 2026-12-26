@@ -828,9 +828,11 @@ fn export_protocol_declarations() {
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
     blocking::CaseLink::export(&config).unwrap();
+    blocking::ClientWait::export(&config).unwrap();
     blocking::EarlierTexts::export(&config).unwrap();
     blocking::Contended::export(&config).unwrap();
     blocking::EndedCase::export(&config).unwrap();
+    blocking::KnownClient::export(&config).unwrap();
     blocking::LongRequest::export(&config).unwrap();
     blocking::LongRun::export(&config).unwrap();
     blocking::LongRuns::export(&config).unwrap();

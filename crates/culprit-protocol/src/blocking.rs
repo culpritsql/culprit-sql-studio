@@ -12,6 +12,7 @@ use ts_rs::TS;
 use crate::activity::{ActivityWaitOwner, LockWait};
 use crate::{Session, derived_diagnosis::DerivedCase};
 
+mod client;
 mod earlier_texts;
 mod long_runs;
 pub mod output;
@@ -21,6 +22,7 @@ mod recurring;
 mod seen;
 mod spoken_for;
 mod waits;
+pub use client::{ClientWait, KnownClient};
 pub use earlier_texts::{EarlierTexts, MAX_EARLIER_READS};
 pub use long_runs::{
     LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, UsualRun, UsualRunOf,

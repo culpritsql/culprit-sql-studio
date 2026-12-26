@@ -1,5 +1,5 @@
 use super::*;
-use crate::blocking::made_up_engine::{Point, request, waits_on};
+use crate::blocking::made_up_engine::{Point, WaitsFor, index, request, waits_on};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
     NativeIdentity,
@@ -16,6 +16,12 @@ fn waiter(id: &str, waited_ms: u64) -> Point {
     waits_on(&mut row, vec![]);
     row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(waited_ms));
     row
+}
+
+/// What one poll shows without another one before it.
+fn in_one_poll<'a>(waits: impl IntoIterator<Item = (WaitsFor, &'a Point)>) -> Vec<SharedWait<'a, WaitsFor, Point>> {
+    let at = UtcInstant::parse("2026-08-01T16:00:00Z").unwrap();
+    shared_waits(waits, TwoPolls::new(None, "scope", &at))
 }
 
 /// What a poll at some second of the day found.
@@ -151,11 +157,9 @@ fn another_server_counts_its_own_polls() {
 fn everybody_who_waits_for_one_page_is_one_group_and_the_longest_wait_shows_it() {
     let rows = [waiter("61", 5), waiter("62", 40), waiter("63", 9), waiter("64", 7)];
     let pages = [page("7:1:4144"), page("7:1:4144"), page("7:1:4144"), page("7:1:9")];
-    let shared = shared_waits(pages.iter().zip(&rows), |page| Some((*page).clone()));
-    let told = shared.iter().map(|one| {
-        (one.wait.resource().unwrap().native.id.as_str(), one.shown_by.key.session.id.as_str(), one.waiting.len())
-    });
-    assert_eq!(told.collect::<Vec<_>>(), [("7:1:4144", "62", 3), ("7:1:9", "64", 1)]);
+    let shared = in_one_poll(pages.map(|page| WaitsFor(Some(page), WaitLimit::WAIT)).into_iter().zip(&rows));
+    let told = shared.iter().map(|one| (one.wait.0.clone(), one.shown_by.key.session.id.as_str(), one.waiting.len()));
+    assert_eq!(told.collect::<Vec<_>>(), [(Some(page("7:1:4144")), "62", 3), (Some(page("7:1:9")), "64", 1)]);
 }
 
 #[test]
@@ -232,9 +236,10 @@ fn the_words_count_samples_and_claim_nothing_about_the_time_between_them() {
 fn a_case_is_shown_by_the_request_that_opened_it_as_long_as_that_one_waits() {
     let rows = [waiter("61", 5), waiter("62", 40)];
     let shown = |opened: &Point| {
-        let shared = shared_waits(rows.iter().map(|row| ((), row)), |()| None);
+        let wait = WaitsFor(Some(page("7:1:4144")), WaitLimit::WAIT);
+        let shared = in_one_poll(rows.iter().map(|row| (wait.clone(), row)));
         let [shared] = <[_; 1]>::try_from(shared).unwrap_or_else(|_| panic!("one group"));
-        let case = shared.of_case((), Some(&opened.key));
+        let case = shared.of_case(wait.clone(), Some(&opened.key));
         assert_eq!(case.waiting.len(), 2);
         case.shown_by.key.session.id.clone()
     };
@@ -247,10 +252,21 @@ fn a_shortage_goes_on_as_long_as_somebody_waits_for_the_same_kind_of_thing() {
     let mut row = waiter("61", 5);
     row.wait.as_mut().unwrap().class = Some(ExecutionGrant);
     let rows = [row];
-    let index = crate::blocking::made_up_engine::index(&rows);
+    let index = index(&rows);
     let (memory, compiling) = (Contended::Shortage(ExecutionGrant), Contended::Shortage(CompilationAdmission));
-    assert!(!nobody_waits_for(&index, true, &memory) && nobody_waits_for(&index, true, &compiling));
-    assert!(!nobody_waits_for(&index, false, &compiling), "somebody can be missing");
+    assert!(!nobody_waits_for(&index, true, &memory, None) && nobody_waits_for(&index, true, &compiling, None));
+    assert!(!nobody_waits_for(&index, false, &compiling, None), "somebody can be missing");
+}
+
+#[test]
+fn a_client_is_only_still_waited_for_if_the_request_that_showed_it_last_waits() {
+    let row = waiter("61", 5);
+    let client = Contended::Client(row.wait_for_client().unwrap());
+    let rows = [row];
+    let index = index(&rows);
+    let ended = |last_shown_by: &Point| nobody_waits_for(&index, true, &client, Some(&last_shown_by.key));
+    assert!(!ended(&rows[0]));
+    assert!(ended(&waiter("70", 5)), "every request of an application waits for it for a moment");
 }
 
 #[test]

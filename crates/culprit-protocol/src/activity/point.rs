@@ -1,7 +1,7 @@
 //! One activity row before and after the host binds its session and lock evidence.
 
 use super::selection::ActivityTiming;
-use crate::blocking::Contended;
+use crate::blocking::{ClientWait, Contended, KnownClient};
 use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, StatementMaintenance,
@@ -177,7 +177,15 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         self.request_wait().is_some_and(|wait| match contended {
             Contended::Resource(resource) => wait.identified_resources.contains(resource),
             Contended::Shortage(class) => wait.class == Some(*class),
+            Contended::Client(client) => self.wait_for_client().as_ref() == Some(client),
         })
+    }
+
+    /// Whom it waits for if its engine says that this wait is one for the client. `None` as well if nobody knows the client.
+    pub fn wait_for_client(&self) -> Option<ClientWait> {
+        let wait_type = self.request_wait()?.native_type.clone()?;
+        let client = KnownClient::of(self.client.as_ref(), self.statement_identity.as_ref())?;
+        Some(ClientWait { wait_type, client })
     }
 
     /// Nobody makes this request wait. Its own statement asked for a pause.
@@ -748,6 +756,34 @@ mod tests {
         assert_eq!(waits(&row), [true, true, false, false]);
         row.scope = ActivityScopeBasis::OtherDatabase;
         assert_eq!(waits(&row), [false; 4], "a request of another database");
+    }
+
+    #[test]
+    fn requests_of_one_program_wait_for_the_same_client_if_their_wait_is_the_one_for_a_client() {
+        let row = |application: &str, host: &str, wait_type: &str| {
+            let mut row = Row { idle: false, ..idle_row() };
+            row.key.request = Some(NativeActivityIdentity { id: "1".into(), generation: "1".into() });
+            row.client = Some(ActivityClient {
+                application: Some(application.into()),
+                user: Some("shop".into()),
+                host: Some(host.into()),
+            });
+            row.wait = Some(ActivityWait {
+                class: None,
+                identified_resources: vec![],
+                native_type: Some(wait_type.into()),
+                elapsed_ms: None,
+                owners: vec![],
+                resources: None,
+            });
+            row
+        };
+        let client = Contended::Client(row("shop-api", "app-1", "SENDS_ROWS").wait_for_client().unwrap());
+        assert!(row("shop-api", "app-2", "SENDS_ROWS").waits_for(&client));
+        assert!(!row("reports", "app-1", "SENDS_ROWS").waits_for(&client));
+        assert!(!row("shop-api", "app-1", "READS_A_PAGE").waits_for(&client), "it waits for something else");
+        let idle = Row { wait: None, ..row("shop-api", "app-1", "SENDS_ROWS") };
+        assert!(!idle.waits_for(&client));
     }
 
     #[test]

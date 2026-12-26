@@ -1,11 +1,12 @@
 //! What a reader sees of a case first: who is responsible, how sure that is, and how much it cost. None of it depends on
 //! a hypothesis.
 use super::{
-    Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, still_waiting::StillWaiting, words,
+    Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, looks::waiters, still_waiting::StillWaiting,
+    words,
 };
 use culprit_check_kit::{severity_score, share_score};
 use culprit_model::{
-    Counter, Severity, Unit,
+    Counter, NativeIdentity, Severity, Unit,
     finding::Confidence,
     i18n::{Message, MessageValue},
     message,
@@ -17,8 +18,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     EvidenceOrigin,
+    blocking::{Contended, KnownClient},
     derived_diagnosis::{
-        CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting, participants::DerivedParticipants,
+        CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting,
+        participants::{DerivedParticipants, DerivedStatementIdentity},
         responsibility::Responsibility,
     },
 };
@@ -163,10 +166,9 @@ pub(super) fn moments(case: &DerivedParticipants) -> BTreeMap<String, Moment> {
         }
     }
     for wait in &case.shared_waits {
-        let requests = wait.by_type.iter().map(|kind| kind.waiters).fold(0, u32::saturating_add);
         let moment = moments.entry(wait.observed_at.clone()).or_default();
         // Some of them are participants as well.
-        moment.requests = moment.requests.max(requests);
+        moment.requests = moment.requests.max(waiters(wait));
         moment.waited_ms = moment.waited_ms.max(wait.longest_ms.map_or(0, Counter::get));
         moment.longest_ms = moment.longest_ms.max(wait.longest_ms);
     }
@@ -276,6 +278,9 @@ fn score<'s>(waited_ms: Option<u64>, shares: impl Iterator<Item = &'s RecordedSh
 /// else can have been the end at another time, and what is known of one of them says nothing about the other.
 fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     let case = &judged.participants;
+    if let Some(untaken) = untaken_rows(case) {
+        return Some(untaken);
+    }
     if status == Status::PartConfirmed
         && let Some(part) = case.parts.first()
     {
@@ -346,10 +351,59 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     Some(Message::paragraph(said))
 }
 
+/// Who has to act if a client doesn't take its rows: which application it is, how many of its requests waited at once and
+/// from which hosts they came. `None` if the case is about something else.
+fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
+    let of_a_client = case.shared_waits.iter().filter_map(|wait| match &wait.waited_for {
+        Contended::Client(wait_for) => Some((waiters(wait), &wait_for.client)),
+        Contended::Resource(_) | Contended::Shortage(_) => None,
+    });
+    let (requests, client) = of_a_client.max_by_key(|(requests, _)| *requests)?;
+    let count = MessageValue::Count(f64::from(requests));
+    let waited = match client {
+        KnownClient::Program { application, .. } => {
+            let application = MessageValue::name(application);
+            message!("view.case.headline.client", n = requests, count = count, application = application)
+        }
+        KnownClient::Statement { .. } => message!("view.case.headline.unnamed_client", n = requests, count = count),
+    };
+    let mut hosts: Vec<String> = Vec::new();
+    for host in case.entries.iter().filter_map(|entry| host_of(entry, client)) {
+        if !hosts.iter().any(|known| known == host) {
+            hosts.push(host.into());
+        }
+    }
+    if hosts.is_empty() {
+        return Some(waited);
+    }
+    let hosts = first_of(hosts.into_iter().map(Message::from).collect());
+    let came_from = message!("view.case.headline.client_hosts", hosts = hosts);
+    Some(Message::paragraph(vec![waited, came_from]))
+}
+
+/// Somebody else in the case, such as a session that waits for a lock of this client, has a host that says nothing here.
+fn host_of<'p>(entry: &'p DerivedParticipant, client: &KnownClient) -> Option<&'p str> {
+    let known = entry.client.as_ref()?;
+    let runs = |id: &NativeIdentity| {
+        let mut own = entry.statements.iter().map(|known| &known.statement().identity);
+        own.any(|own| matches!(own, Some(DerivedStatementIdentity::Native(own)) if own == id))
+    };
+    let is_own = match client {
+        KnownClient::Program { login, application } => known.program() == Some((login, application)),
+        KnownClient::Statement { id } => runs(id),
+    };
+    known.host.as_deref().filter(|host| is_own && !host.is_empty())
+}
+
 fn names(entries: &[&DerivedParticipant]) -> Message {
-    let mut names: Vec<_> = entries.iter().take(MOST_NAMES).map(|entry| words::who(entry)).collect();
-    if entries.len() > MOST_NAMES {
-        let more = entries.len() - MOST_NAMES;
+    first_of(entries.iter().map(|entry| words::who(entry)).collect())
+}
+
+/// Names a few of them, and says how many more there are.
+fn first_of(mut names: Vec<Message>) -> Message {
+    let more = names.len().saturating_sub(MOST_NAMES);
+    names.truncate(MOST_NAMES);
+    if more > 0 {
         names.push(message!("view.case.headline.more", n = more, count = MessageValue::Count(more as f64)));
     }
     Message::list(names)

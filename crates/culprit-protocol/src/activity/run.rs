@@ -44,10 +44,8 @@ impl RunKey {
 
     /// `None` without a login or a program, because then it could be anybody's.
     pub fn of_part(client: Option<&ActivityClient>, part: RunningPart<'_>) -> Option<Self> {
-        let client = client?;
-        let [login, program] =
-            [&client.user, &client.application].map(|name| name.as_deref().filter(|name| !name.is_empty()));
-        Some(Self::Request { id: Digest::json(&("request-1", login?, program?, part)).ok()? })
+        let (login, program) = client?.program()?;
+        Some(Self::Request { id: Digest::json(&("request-1", &**login, &**program, part)).ok()? })
     }
 
     pub fn is_valid(&self) -> bool {

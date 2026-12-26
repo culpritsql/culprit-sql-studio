@@ -43,7 +43,7 @@ impl DiagnosticEpisode {
                 query_ids: QueryIdGeneration::of_scope(&self.scope),
             }),
             // Other engines have this wait too, and only SQL Server's has a question about memory.
-            (DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) }, None)
+            (DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement), .. }, None)
                 if self.scope.target.engine() == culprit_mssql::ID =>
             {
                 Some(ReadTrigger::ClientOutput { key, statement })

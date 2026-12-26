@@ -10,7 +10,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionStatus, collector_fleet::DiagnosticAnalysisIssue};
 
 async fn fixture(qualified: bool) -> Harness {
-    fixture_of(vec![waiting_in_session(None)], qualified).await
+    fixture_of(vec![output_grant_original().original.record], qualified).await
 }
 async fn fixture_of(records: Vec<TelemetryRecord>, qualified: bool) -> Harness {
     let mut source = output_grant_original().source;
@@ -38,12 +38,12 @@ async fn fixture_of(records: Vec<TelemetryRecord>, qualified: bool) -> Harness {
     }
     fixture
 }
-/// The same wait of another session has its own incident, because each session waits for its own client.
-fn waiting_in_session(id: Option<&str>) -> TelemetryRecord {
+/// The same wait of a request of another application, which has its own incident.
+fn waiting_for_another_client() -> TelemetryRecord {
     let TelemetryRecord::Activity(mut waiting) = output_grant_original().original.record else { panic!() };
-    if let Some(id) = id {
-        waiting.key.session.id = id.into();
-    }
+    waiting.key.session.id = "77".into();
+    let (application, user) = (Some("reports".into()), Some("shop".into()));
+    waiting.client = Some(culprit_model::plan::ActivityClient { application, user, host: None });
     TelemetryRecord::Activity(waiting)
 }
 async fn episode(runtime: &mut Runtime) -> DiagnosticEpisode {
@@ -127,7 +127,8 @@ async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
             DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped }
         }
     };
-    let mut fixture = fixture_of([None, Some("77")].map(waiting_in_session).into(), true).await;
+    let mut fixture =
+        fixture_of(vec![output_grant_original().original.record, waiting_for_another_client()], true).await;
     fixture.backend.focus_refusal = Some(refusal);
     let mut runtime = Runtime::from_fixture(fixture).await;
     assert_eq!(episodes(&runtime).await.len(), 2);
@@ -177,7 +178,7 @@ async fn a_new_incident_says_permission_without_a_read_until_the_refusal_is_an_h
     runtime.finish(result.outcome).await;
     runtime.reconcile().await;
     let refused = runtime.started.elapsed();
-    runtime.next_baseline(vec![waiting_in_session(Some("77"))]).await;
+    runtime.next_baseline(vec![waiting_for_another_client()]).await;
     let before = runtime.native_calls();
     assert!(!runtime.enroll().await);
     assert_eq!(runtime.native_calls(), before);

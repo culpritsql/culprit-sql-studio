@@ -1,5 +1,6 @@
 //! What a case says about one participant, one statement or one wait, sentence by sentence. The command line and the tools
 //! print these. The app has the same messages.
+use super::looks::waiters;
 use crate::{blocking::transaction_name, work_share::kind};
 use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity, Unit,
@@ -19,7 +20,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner,
     activity::CountedWaiters,
-    blocking::Contended,
+    blocking::{ClientWait, Contended, KnownClient},
     derived_diagnosis::{
         DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
         participants::{
@@ -558,12 +559,25 @@ fn being_changed(changed: Option<bool>) -> Option<Message> {
 
 /// How many waited for one thing at one moment.
 pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
-    let waiters = wait.by_type.iter().map(|kind| kind.waiters).fold(0, u32::saturating_add);
+    let waiters = waiters(wait);
     let (count, at) = (MessageValue::Count(f64::from(waiters)), MessageValue::name(&wait.observed_at));
     let types = || wait.by_type.iter().map(|kind| kind.wait_type.clone());
     let resource = match &wait.waited_for {
         Contended::Resource(resource) => MessageValue::name(&resource.native.id),
         Contended::Shortage(_) => MessageValue::list(&types().collect::<Vec<_>>()),
+        Contended::Client(ClientWait { client: KnownClient::Program { login, application }, .. }) => {
+            return message!(
+                "view.case.shared_wait.client",
+                n = waiters,
+                count = count,
+                application = MessageValue::name(application),
+                login = MessageValue::name(login),
+                at = at
+            );
+        }
+        Contended::Client(ClientWait { client: KnownClient::Statement { .. }, .. }) => {
+            return message!("view.case.shared_wait.unnamed_client", n = waiters, count = count, at = at);
+        }
     };
     let waited = match &wait.object {
         Some(object) => {

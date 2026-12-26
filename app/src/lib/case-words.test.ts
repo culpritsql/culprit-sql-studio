@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import type { DerivedParticipant } from "../gen/DerivedParticipant";
+import type { DerivedSharedWait } from "../gen/DerivedSharedWait";
 import type { DerivedSighting } from "../gen/DerivedSighting";
 import type { DerivedStatement } from "../gen/DerivedStatement";
 import type { RecordedShare } from "../gen/RecordedShare";
 import type { SwitchOn } from "../gen/SwitchOn";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
-import { gapWords, impactWords, partInCase, sightingWords, statementWords, waitWords } from "./case-words";
+import { gapWords, impactWords, partInCase, sharedWaitWords, sightingWords, statementWords, waitWords } from "./case-words";
 
 const participant = (): DerivedParticipant => structuredClone(warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!);
 
@@ -86,4 +87,17 @@ test("a blocker that follows from the others is told as such", () => {
   const likely = "so this is likely and not certain";
   expect(waitWords({ ...edge, basis: "only-candidate" }, participants)).toContain(likely);
   expect(waitWords({ ...edge, basis: "concluded" }, participants)).not.toContain(likely);
+});
+
+test("a wait that many share says what it is for: a resource, a shortage or a client", () => {
+  const wait = (waited_for: DerivedSharedWait["waited_for"]): DerivedSharedWait => ({
+    observed_at: "2026-11-22T10:00:00Z", waited_for, object: null, object_seen_at: null, object_kind: null, being_changed: null,
+    by_type: [{ wait_type: "SENDS_ROWS", waiters: 480 }], longest_ms: null, evidence: participant().evidence.slice(0, 1),
+  });
+  const page = { kind: "memory-page" as const, native: { id: "7:1:99", qualifiers: {} } };
+  expect(sharedWaitWords(wait({ kind: "resource", data: page }))).toBe("At 2026-11-22T10:00:00Z, 480 requests waited for the same resource: 7:1:99.");
+  expect(sharedWaitWords(wait({ kind: "shortage", data: "execution-grant" }))).toContain("the same resource: SENDS_ROWS");
+  const client = (client: Extract<DerivedSharedWait["waited_for"], { kind: "client" }>["data"]["client"]) => sharedWaitWords(wait({ kind: "client", data: { wait_type: "SENDS_ROWS", client } }));
+  expect(client({ kind: "program", login: "shop", application: "shop-api" })).toBe("At 2026-11-22T10:00:00Z, 480 requests of shop-api with the login shop waited for the client to take the rows.");
+  expect(client({ kind: "statement", id: { id: "0xa1", qualifiers: {} } })).toContain("480 requests with the same statement waited for the client to take the rows.");
 });

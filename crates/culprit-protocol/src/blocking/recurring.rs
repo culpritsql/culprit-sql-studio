@@ -1,5 +1,6 @@
 //! What the polls recorded of a wait that comes and goes. `culprit-checks` decides how long its case goes on.
 use super::{
+    client::ClientWait,
     earlier_texts::{self, EarlierTexts, MAX_EARLIER_READS},
     long_runs::{LongRequest, MAX_LONG_REQUESTS},
     spoken_for::{MAX_SPOKEN_FOR, SpokenFor},
@@ -130,6 +131,8 @@ pub enum Contended {
     Resource(ObservedWaitResource),
     /// Something that all of them need, such as memory for their queries. The server says only what kind of wait it is.
     Shortage(ActivityWaitClass),
+    /// One client that doesn't take its rows.
+    Client(ClientWait),
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -264,6 +267,7 @@ impl Contended {
         match self {
             Self::Resource(resource) => resource.is_valid(),
             Self::Shortage(_) => true,
+            Self::Client(client) => client.is_valid(),
         }
     }
 
@@ -271,7 +275,7 @@ impl Contended {
     pub fn hide_value(&mut self) {
         match self {
             Self::Resource(resource) => resource.hide_value(),
-            Self::Shortage(_) => {}
+            Self::Shortage(_) | Self::Client(_) => {}
         }
     }
 
@@ -279,7 +283,7 @@ impl Contended {
     pub fn resource(&self) -> Option<&ObservedWaitResource> {
         match self {
             Self::Resource(resource) => Some(resource),
-            Self::Shortage(_) => None,
+            Self::Shortage(_) | Self::Client(_) => None,
         }
     }
 }

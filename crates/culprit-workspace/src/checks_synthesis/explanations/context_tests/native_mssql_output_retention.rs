@@ -365,7 +365,7 @@ fn resolve_episode(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
-        watch: None,
+        watch: Some(after_quiet_minutes(episode)),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode.clone()],

@@ -13,7 +13,7 @@ use culprit_check_kit::{
     own_signals::OwnSignal,
     who,
 };
-use culprit_checks::blocking::{nobody_waits_for, stopped_waiting};
+use culprit_checks::blocking::stopped_waiting;
 use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
@@ -27,7 +27,7 @@ use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeRecordIdentity, SourcePartition,
     activity::SessionKind,
-    blocking::{Contended, LongRuns, WaitHead},
+    blocking::{ClientWait, Contended, LongRuns, WaitHead},
     collector_fleet::ActivityPolicy,
 };
 use std::borrow::Cow;
@@ -186,9 +186,13 @@ pub enum DiagnosticSignal {
         #[ts(optional)]
         head: Option<WaitHead>,
     },
+    /// Everybody whose rows the same client doesn't take.
     ClientResultOutput {
+        /// The request that showed first that the client has stopped.
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
+        /// `None` if nothing says whose request it is. The incident is then about this request alone.
+        client: Option<ClientWait>,
     },
     #[serde(untagged)]
     Engine(EngineSignal),
@@ -247,7 +251,10 @@ impl Trouble for DiagnosticSignal {
     }
 
     fn contended(&self) -> Option<Contended> {
-        self.of_its_engine()?.contended()
+        match self {
+            Self::ClientResultOutput { client, .. } => client.clone().map(Contended::Client),
+            _ => self.of_its_engine()?.contended(),
+        }
     }
 }
 
@@ -295,10 +302,11 @@ impl DiagnosticSignal {
             Self::LockWait { key, head } => {
                 key.is_valid() && head.as_ref().is_none_or(WaitHead::is_valid) && shows_lock_wait(head.as_ref(), key)
             }
-            Self::ClientResultOutput { key, statement_identity } => {
+            Self::ClientResultOutput { key, statement_identity, client } => {
                 key.is_valid()
                     && key.request.is_some()
                     && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
+                    && client.as_ref().is_none_or(ClientWait::is_valid)
             }
             Self::Engine(signal) => signal.is_valid(),
         }
@@ -332,11 +340,9 @@ impl DiagnosticSignal {
         }
     }
     /// Only a poll with everybody who runs something can show that the request is gone. If nobody knew whom it waited for,
-    /// it is enough that it stopped waiting. A case behind a session is judged by [`DiagnosticEpisode::has_ended`].
+    /// it is enough that it stopped waiting. A case about more than one request is judged by
+    /// [`DiagnosticEpisode::has_ended`].
     pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>) -> bool {
-        if let Some(contended) = self.contended() {
-            return nobody_waits_for(frame.index(), frame.sees_all(SessionKind::Waits), &contended);
-        }
         match self {
             Self::LockWait { key, .. } => {
                 stopped_waiting(frame.index(), frame.sees_all(SessionKind::WaitsForLock), key)

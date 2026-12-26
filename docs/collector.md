@@ -2453,9 +2453,19 @@ The server sends about 1.7 MB at once and then waits until the client has taken 
 lie 50 seconds apart. Up to one millisecond of CPU in ten seconds counts as nothing, and one more for rounding. A client
 that takes less than about 34 KB a second can look like one that has stopped.
 
+An application that hangs often leaves many requests behind, and that is one incident with one question. Requests belong
+together if they have the same login and the same application. If a server doesn't name both, those that run the same
+statement belong together. The incident says how many requests waited at once, for which application, and from which
+hosts.
+Many programs have the name that their driver gives them, such as `.Net SqlClient Data Provider`, so two services with the
+same login can look like one. That is why the incident first lists one request of each host and of each statement.
+
+Every application lets a request wait for a moment now and then. So the incident goes on only while the request that
+showed it last still waits, or while another one of them has stopped too. It ends after 15 minutes without either.
+
 If others wait for a lock of this session, or for memory while it is one of the eight requests that have the most, their
-incident names it. It gets no second one of its own then. A request that runs for long opens an incident whether its
-client is slow or not.
+incident names it. It gets no second one of its own then, unless more requests of the same application have stopped. A
+request that runs for long opens an incident whether its client is slow or not.
 
 A wait that starts and ends between samples can leave both activity captures quiet.
 

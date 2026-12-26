@@ -3,8 +3,8 @@
 //! Requests that contend for the same page, or for the memory that is left, wait milliseconds each, thousands of times an
 //! hour. A poll sees one of these waits by chance, and the next one sees others or none. So one poll without it says
 //! nothing, and only a quiet time ends the case.
-use super::spoken_for::still_asked_for;
-use culprit_check_kit::incident_limit::IncidentLimit;
+use super::{lasting::TwoPolls, spoken_for::still_asked_for};
+use culprit_check_kit::incident_limit::{IncidentLimit, Trouble};
 use culprit_model::{
     ActivityKey, Counter, UtcInstant,
     i18n::{Message, MessageValue},
@@ -15,7 +15,7 @@ use culprit_protocol::{
     blocking::{Contended, EarlierTexts, PollWatch, WaitRecurrence, WatchMark},
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
 };
-use std::{cmp::Reverse, time::Duration};
+use std::time::Duration;
 
 /// Nobody was seen to wait for so long, so the trouble is over.
 pub(super) const QUIET_MS: u64 = 15 * 60 * 1_000;
@@ -30,8 +30,9 @@ const TEXTS_LAST_HOURS: i64 = 25;
 pub struct SharedWait<'a, Wait, Row> {
     /// Of the request that shows it.
     pub wait: Wait,
-    /// The request that shows it, which waited longest or opened the case.
+    /// The one that opened the case as long as it waits, and else the first of `waiting`.
     pub shown_by: &'a Row,
+    /// Those who show it best come first.
     pub waiting: Vec<&'a Row>,
     /// How many wait, if the server counted them. They can be more than the poll saw.
     pub counted: Option<CountedWaiters>,
@@ -50,6 +51,30 @@ impl<'a, Wait, S, L> SharedWait<'a, Wait, ActivityPoint<S, L>> {
         let opener = self.waiting.iter().find(|row| Some(&row.key) == opened);
         Self { wait, shown_by: opener.copied().unwrap_or(self.shown_by), ..self }
     }
+
+    /// Whether its case, if it has one, goes on although these may be below the limit. `last_shown_by` is the request that
+    /// showed the case last.
+    pub fn goes_on_below_the_limit(&self, last_shown_by: Option<&ActivityKey>) -> bool
+    where
+        Wait: Trouble,
+    {
+        let contended = self.wait.contended();
+        contended.is_none_or(|contended| self.waiting.iter().any(|row| carries_on(&contended, &row.key, last_shown_by)))
+    }
+}
+
+/// Every application lets the server wait for a moment now and then. That opens no case, and it keeps none open either.
+pub(super) fn is_normal_for_a_moment(contended: &Contended) -> bool {
+    match contended {
+        Contended::Client(_) => true,
+        Contended::Resource(_) | Contended::Shortage(_) => false,
+    }
+}
+
+/// Whether the wait of this request alone shows that a case goes on. Somebody else has to reach the limit where a short
+/// wait is normal.
+fn carries_on(contended: &Contended, request: &ActivityKey, last_shown_by: Option<&ActivityKey>) -> bool {
+    !is_normal_for_a_moment(contended) || last_shown_by == Some(request)
 }
 
 /// What the polls have covered with this one, which is at `at`.
@@ -81,31 +106,34 @@ fn still_useful(texts: &[EarlierTexts], at: &UtcInstant) -> Vec<EarlierTexts> {
 }
 
 /// Joins the requests that wait for the same thing.
-pub fn shared_waits<'a, Wait, S, L>(
+pub fn shared_waits<'a, Wait: Trouble, S, L>(
     waits: impl IntoIterator<Item = (Wait, &'a ActivityPoint<S, L>)>,
-    contended: impl Fn(&Wait) -> Option<Contended>,
+    polls: TwoPolls<'_>,
 ) -> Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
-    let waited = |row: &ActivityPoint<S, L>| row.wait.as_ref().and_then(|wait| wait.elapsed_ms);
-    let mut waits: Vec<_> = waits.into_iter().collect();
-    waits.sort_by_key(|(_, row)| (Reverse(waited(row)), &row.key));
-    let mut shared: Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> = Vec::new();
-    for (wait, row) in waits {
-        let same = contended(&wait);
-        match shared.iter_mut().find(|one| contended(&one.wait) == same) {
-            Some(one) => one.waiting.push(row),
-            None => shared.push(SharedWait::of_one(wait, row)),
+    let order = |(wait, row): (Wait, &'a ActivityPoint<S, L>)| (polls.order(row, wait.incident_limit()), wait, row);
+    let mut waits: Vec<_> = waits.into_iter().map(order).collect();
+    waits.sort_by(|(one, ..), (other, ..)| one.cmp(other));
+    let mut shared: Vec<(Option<Contended>, SharedWait<'a, Wait, ActivityPoint<S, L>>)> = Vec::new();
+    for (_, wait, row) in waits {
+        let same = wait.contended();
+        match shared.iter_mut().find(|(contended, _)| *contended == same) {
+            Some((_, one)) => one.waiting.push(row),
+            None => shared.push((same, SharedWait::of_one(wait, row))),
         }
     }
-    shared
+    shared.into_iter().map(|(_, one)| one).collect()
 }
 
-/// Whether a read shows that nobody waits for it at that moment.
+/// Whether a read shows that nobody waits for it at that moment. `last_shown_by` is the request that showed the case last.
+/// Of a client, others can wait for a moment without saying anything about the case.
 pub fn nobody_waits_for<S: ActivitySession, L: ActivityLock>(
     index: &ActivityIndex<'_, ActivityPoint<S, L>>,
     sees_every_waiter: bool,
     contended: &Contended,
+    last_shown_by: Option<&ActivityKey>,
 ) -> bool {
-    sees_every_waiter && !index.by_key().values().any(|row| row.waits_for(contended))
+    let mut telling = index.by_key().values().filter(|row| carries_on(contended, &row.key, last_shown_by));
+    sees_every_waiter && !telling.any(|row| row.waits_for(contended))
 }
 
 /// Whether a wait for this belongs to the case.

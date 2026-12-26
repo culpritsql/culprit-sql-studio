@@ -27,6 +27,7 @@ import type { DerivedWaitBasis } from "../gen/DerivedWaitBasis";
 import type { DerivedWaitEdge } from "../gen/DerivedWaitEdge";
 import type { DerivedWaiting } from "../gen/DerivedWaiting";
 import type { DerivedWhen } from "../gen/DerivedWhen";
+import type { KnownClient } from "../gen/KnownClient";
 import type { RecordedShare } from "../gen/RecordedShare";
 import type { ResponsiblePart } from "../gen/ResponsiblePart";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
@@ -474,17 +475,26 @@ export function waitWords(edge: DerivedWaitEdge, participants: DerivedParticipan
 /** Its name, and what it is if the server said so. */
 const objectOf = (kind: DerivedObjectKind | null, object: string) => t("view.case.wait.object_of", { kind: kind ?? "other", name: name(object) });
 
-/** What the server calls it: the resource, or only the kind of wait if it is a shortage. */
-function waitedFor({ waited_for, by_type }: DerivedSharedWait): string {
+export function sharedWaitWords(wait: DerivedSharedWait): string {
+  const { waited_for, by_type } = wait;
+  const n = by_type.reduce((sum, type) => sum + type.waiters, 0);
+  const args = { n, count: count(n), at: wait.observed_at };
   switch (waited_for.kind) {
-    case "resource": return waited_for.data.native.id;
-    case "shortage": return by_type.map((type) => type.wait_type).join(", ");
+    case "client": return clientWords(waited_for.data.client, args);
+    case "resource": return resourceWords(wait, { ...args, resource: name(waited_for.data.native.id) });
+    // The server names only the kind of wait.
+    case "shortage": return resourceWords(wait, { ...args, resource: name(by_type.map((type) => type.wait_type).join(", ")) });
   }
 }
 
-export function sharedWaitWords(wait: DerivedSharedWait): string {
-  const n = wait.by_type.reduce((sum, type) => sum + type.waiters, 0);
-  const args = { n, count: count(n), resource: name(waitedFor(wait)), at: wait.observed_at };
+function clientWords(client: KnownClient, args: { n: number; count: string; at: string }): string {
+  switch (client.kind) {
+    case "program": return t("view.case.shared_wait.client", { ...args, application: name(client.application), login: name(client.login) });
+    case "statement": return t("view.case.shared_wait.unnamed_client", args);
+  }
+}
+
+function resourceWords(wait: DerivedSharedWait, args: { n: number; count: string; at: string; resource: string }): string {
   const told = wait.object == null ? t("view.case.shared_wait.resource", args)
     : t("view.case.shared_wait.object", { ...args, object: objectOf(wait.object_kind, wait.object) });
   return wait.being_changed ? `${told} ${t("view.case.wait.being_changed")}` : told;

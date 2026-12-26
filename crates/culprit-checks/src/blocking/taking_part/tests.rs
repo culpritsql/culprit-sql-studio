@@ -644,6 +644,48 @@ fn named(rows: &[Point], held: Option<(&str, bool)>) -> DerivedParticipants {
     taken
 }
 
+fn at_client(id: u32, host: &str, runs: &str) -> Point {
+    let mut row = behind(&id.to_string(), session("51"), 1_900);
+    row.waiting_on_lock = Some(false);
+    let wait = row.wait.as_mut().unwrap();
+    (wait.native_type, wait.owners) = (Some("CLIENT_WRITE".into()), vec![]);
+    row.client =
+        Some(ActivityClient { application: Some("driver".into()), user: Some("shop".into()), host: Some(host.into()) });
+    row.statement_identity = Some(NativeIdentity::new(runs));
+    row
+}
+
+/// Two services can have the same name, because it is the one of their driver.
+#[test]
+fn a_case_of_a_client_counts_all_its_requests_and_lists_every_host_and_every_statement() {
+    let mut rows: Vec<_> = (100..580).map(|id| at_client(id, "app-1", "A")).collect();
+    rows.push(at_client(900, "app-2", "A"));
+    rows.push(at_client(901, "app-2", "B"));
+    let mut slow = at_client(902, "app-3", "C");
+    slow.client.as_mut().unwrap().application = Some("reports".into());
+    rows.push(slow);
+    let client = Contended::Client(rows[7].wait_for_client().unwrap());
+    let taken = read(&rows, true, &rows[7].key, Some(&client));
+    let listed: Vec<_> = taken.entries.iter().map(DerivedParticipant::id).collect();
+    assert_eq!(listed[..4], ["107", "900", "901", "100"]);
+    assert!(!listed.contains(&"902"), "another application");
+    assert_eq!(taken.entries.len() + taken.omitted_entries as usize, 482);
+    let [shared] = taken.shared_waits.as_slice() else { panic!("one client") };
+    assert_eq!((&shared.waited_for, shared.by_type[0].waiters), (&client, 482));
+    assert_eq!(shared.longest_ms, None, "the server started this wait again");
+    assert_eq!(shared.evidence, [receipt(&rows[7])]);
+}
+
+#[test]
+fn a_client_is_named_for_its_only_request_and_not_in_the_case_of_another_wait() {
+    let rows = [at_client(60, "app-1", "A"), behind("61", session("60"), 900)];
+    let client = Contended::Client(rows[0].wait_for_client().unwrap());
+    let taken = read(&rows, true, &rows[0].key, Some(&client));
+    assert_eq!(taken.shared_waits[0].by_type[0].waiters, 1, "61 waits for the lock of 60");
+    assert_eq!(taken.entries.len(), 2);
+    assert!(read(&rows, true, &rows[1].key, None).shared_waits.is_empty());
+}
+
 /// Everybody waits for the same lock, and only the first one names the session that has it.
 #[test]
 fn everybody_who_waits_for_an_object_learns_its_name_and_that_somebody_changes_it() {

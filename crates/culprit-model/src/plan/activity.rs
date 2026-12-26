@@ -18,6 +18,14 @@ impl ActivityClient {
             .all(|value| value.as_deref().is_none_or(|value| value.len() <= 512))
     }
 
+    /// The login and the application, which together recognize the same program another time. `None` if one of them isn't
+    /// known, because then it could be anybody's. The host is no part of it: a container has another one each time.
+    pub fn program(&self) -> Option<(&ClientName, &ClientName)> {
+        let login = self.user.as_ref().filter(|name| !name.is_empty())?;
+        let application = self.application.as_ref().filter(|name| !name.is_empty())?;
+        Some((login, application))
+    }
+
     /// See [`ClientName::shown`].
     pub fn shown(&self) -> Self {
         let mut shown = self.clone();

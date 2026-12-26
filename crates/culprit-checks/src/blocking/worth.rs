@@ -4,15 +4,14 @@
 //! milliseconds, a wait whose time the server doesn't measure, and a request that stands still. Two polls that saw a wait
 //! are no proof that it went on all the time between them.
 use super::{
-    recurring::{QUIET_MS, SharedWait},
-    standing_still::{Stillness, stillness},
-    waits::waited_ms,
+    lasting::{Judged, TwoPolls, unmeasured},
+    recurring::{QUIET_MS, SharedWait, is_normal_for_a_moment},
 };
 use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitExtent};
 use culprit_model::{ActivityKey, Counter, UtcInstant, identity::NativeActivityIdentity};
 use culprit_protocol::{
     activity::{ActivityPoint, CountedWaiters},
-    blocking::{PollWatch, RecordedCrowd, UnmeasuredWait, WaitCrowd},
+    blocking::{PollWatch, RecordedCrowd, WaitCrowd},
 };
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -38,12 +37,10 @@ impl<'a> Waiting<'a> {
         Self { sessions: BTreeSet::from([&key.session]), longest: waited, ..Self::default() }
     }
 
-    /// `before` is what the last poll left behind. `still` says it of a request whose own work decides.
     fn all<S, L>(
         rows: &[&'a ActivityPoint<S, L>],
         counted: Option<CountedWaiters>,
-        before: Option<&PollWatch>,
-        still: impl Fn(&ActivityPoint<S, L>) -> Option<Stillness>,
+        judge: impl Fn(&ActivityPoint<S, L>) -> Judged,
     ) -> Self {
         let mut all = counted.map_or_else(Self::default, |waiters| Self {
             counted: waiters.at_least,
@@ -51,13 +48,8 @@ impl<'a> Waiting<'a> {
             ..Self::default()
         });
         for row in rows {
-            if let Some(still) = still(row) {
-                all.join(&Self { seen_twice: still.is_long, ..Self::one(&row.key, None) });
-                continue;
-            }
-            let again =
-                unmeasured(row).is_some_and(|wait| before.is_some_and(|last| last.short.unmeasured.contains(&wait)));
-            all.join(&Self { seen_twice: again, ..Self::one(&row.key, waited_ms(row)) });
+            let judged = judge(row);
+            all.join(&Self { seen_twice: judged.seen_twice, ..Self::one(&row.key, judged.waited) });
         }
         all
     }
@@ -151,56 +143,68 @@ pub struct Sorted<Wait> {
 }
 
 /// Which waits of one poll have an open case or are worth one. `watch` keeps what the next poll needs to recognize the
-/// others.
+/// others. `is_open` says that a case goes on with these even below its limit.
 ///
-/// An incomplete poll neither confirms that many still wait nor shows that they don't. A request that stands still opens
-/// no case if another one of this poll already names its session as the one that others wait for, which `names` says.
+/// An incomplete poll neither confirms that many still wait nor shows that they don't. Requests that stand still open no
+/// case if others of this poll already name the session of each of them as one that others wait for, which `names` says.
 pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     seen: Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>>,
-    is_open: impl Fn(&Wait) -> bool,
+    is_open: impl Fn(&SharedWait<'a, Wait, ActivityPoint<S, L>>) -> bool,
     names: impl Fn(&SharedWait<'a, Wait, ActivityPoint<S, L>>, &ActivityPoint<S, L>) -> bool,
     sees_every_waiter: bool,
     before: Option<&PollWatch>,
     watch: &mut PollWatch,
 ) -> Sorted<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
-    let before = before.filter(|last| last.scope_id == watch.scope_id && last.at < watch.at);
-    let crowds = before.filter(|_| sees_every_waiter).map(|last| last.short.crowds.iter()).into_iter().flatten();
-    let crowds = crowds
-        .filter(|crowd| is_shortly_before(crowd, &watch.at, QUIET_MS))
-        .map(|crowd| crowd.trouble.as_str())
-        .collect();
     let at = watch.at.clone();
-    let still = |wait: &Wait, row: &ActivityPoint<S, L>| stillness(row, wait.incident_limit(), before, &at);
+    let polls = TwoPolls::new(before, &watch.scope_id, &at);
+    let crowds = polls.before.filter(|_| sees_every_waiter).map(|last| last.short.crowds.iter()).into_iter().flatten();
+    let crowds =
+        crowds.filter(|crowd| is_shortly_before(crowd, &at, QUIET_MS)).map(|crowd| crowd.trouble.as_str()).collect();
+    let judge = |wait: &Wait, row: &ActivityPoint<S, L>| polls.judge(row, wait.incident_limit());
     let candidates = seen.iter().map(|one| Candidate {
         wait: &one.wait,
-        waiting: Waiting::all(&one.waiting, one.counted, before, |row| still(&one.wait, row)),
-        is_open: is_open(&one.wait),
+        waiting: Waiting::all(&one.waiting, one.counted, |row| judge(&one.wait, row)),
+        is_open: is_open(one),
     });
-    let worth = worth_opening(&candidates.collect::<Vec<_>>(), &crowds);
-    let opens_by_its_work = |at: usize| !is_open(&seen[at].wait) && still(&seen[at].wait, seen[at].shown_by).is_some();
-    let is_named = |at: usize| {
-        let mut others = worth.cases.iter().copied().filter(|other| !opens_by_its_work(*other));
-        opens_by_its_work(at) && others.any(|other| names(&seen[other], seen[at].shown_by))
+    let candidates = candidates.collect::<Vec<_>>();
+    let worth = worth_opening(&candidates, &crowds);
+    let opens_by_its_work =
+        |at: &usize| !candidates[*at].is_open && judge(&seen[*at].wait, seen[*at].shown_by).still.is_some();
+    let (by_their_work, others): (Vec<_>, Vec<_>) = worth.cases.iter().copied().partition(opens_by_its_work);
+    let is_named = |row: &ActivityPoint<S, L>| others.iter().any(|other| names(&seen[*other], row));
+    let says_more = |at: &usize| {
+        let one = &seen[*at];
+        one.waiting.iter().any(|row| judge(&one.wait, row).seen_twice && !is_named(row))
     };
-    let cases: BTreeSet<_> = worth.cases.iter().copied().filter(|at| !is_named(*at)).collect();
+    let cases: BTreeSet<_> = by_their_work.into_iter().filter(says_more).chain(others.iter().copied()).collect();
     if sees_every_waiter {
         for trouble in worth.crowds {
-            watch.short.remember_crowd(WaitCrowd { trouble, at: watch.at.clone() });
+            watch.short.remember_crowd(WaitCrowd { trouble, at: at.clone() });
         }
     }
     let mut sorted = Sorted { cases: Vec::new(), others: Vec::new() };
     for (at, one) in seen.into_iter().enumerate() {
         if cases.contains(&at) { sorted.cases.push(one) } else { sorted.others.push(one) }
     }
-    for wait in sorted.others.iter().flat_map(|one| &one.waiting).filter_map(|row| unmeasured(row)) {
-        watch.short.remember_unmeasured(wait);
-    }
-    for one in &sorted.others {
-        for request in one.waiting.iter().filter_map(|row| still(&one.wait, row)) {
-            watch.short.remember_still(request.request);
+    // An open case that goes on only with somebody who has reached the limit needs to recognize them too.
+    let has_to_reach_it_again = |wait: &Wait| wait.contended().as_ref().is_some_and(is_normal_for_a_moment);
+    let of_a_case = in_turns(&sorted.cases).filter(|(wait, _)| has_to_reach_it_again(wait));
+    for (wait, row) in in_turns(&sorted.others).chain(of_a_case) {
+        if let Some(wait) = unmeasured(row) {
+            watch.short.remember_unmeasured(wait);
+        }
+        if let Some(still) = judge(wait, row).still {
+            watch.short.remember_still(still);
         }
     }
     sorted
+}
+
+/// First one of each group, then a second one of each, so that a large group leaves room for the others.
+fn in_turns<'g, 'a, Wait, Row>(groups: &'g [SharedWait<'a, Wait, Row>]) -> impl Iterator<Item = (&'g Wait, &'a Row)> {
+    let turns = groups.iter().map(|group| group.waiting.len()).max().unwrap_or_default();
+    (0..turns)
+        .flat_map(move |turn| groups.iter().filter_map(move |group| Some((&group.wait, *group.waiting.get(turn)?))))
 }
 
 /// Whether `crowd` was seen before `at`, and less than `within_ms` before it.
@@ -215,12 +219,6 @@ pub fn was_recorded_before(recorded: &[RecordedCrowd], scope: &str, trouble: &st
     recorded.iter().any(|one| {
         one.scope == scope && one.crowd.trouble == trouble && is_shortly_before(&one.crowd, at, NEXT_READ_MS)
     })
-}
-
-/// What the next poll needs to recognize this wait. `None` if its time was measured, because then only that counts.
-fn unmeasured<S, L>(row: &ActivityPoint<S, L>) -> Option<UnmeasuredWait> {
-    let wait = row.request_wait().filter(|wait| wait.elapsed_ms.is_none())?;
-    Some(UnmeasuredWait { request: row.key.clone(), wait_type: wait.native_type.clone()? })
 }
 
 #[cfg(test)]

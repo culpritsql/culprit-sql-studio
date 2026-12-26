@@ -4,25 +4,26 @@ use crate::{
     case::{
         Case, JudgedCase, Role, Status,
         tests::{
-            FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, seen,
+            FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, seen, sql,
             supported, with,
         },
         who, words,
     },
 };
 use culprit_model::{
-    Counter,
+    Counter, NativeIdentity,
     derived_diagnosis::{DerivedPartKind, DerivedWaitBasis},
     finding::Confidence,
     i18n::Message,
     message,
+    plan::ActivityClient,
 };
 use culprit_protocol::activity::CountedWaiters;
-use culprit_protocol::blocking::Contended;
+use culprit_protocol::blocking::{ClientWait, Contended, KnownClient};
 use culprit_protocol::derived_diagnosis::{
     participants::{
         DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedSharedWait,
-        DerivedSightingWait, DerivedUnproven, DerivedWaitCount,
+        DerivedSightingWait, DerivedStatement, DerivedUnproven, DerivedWaitCount,
     },
     responsibility::Responsibility,
 };
@@ -119,6 +120,68 @@ fn waits_of_one_page_count_everybody_and_nobody_twice() {
     let mut few = case([waited("75", FIRST, Some(1_000)), waited("76", FIRST, Some(1_000))]);
     few.share(shared(&[1])).unwrap();
     assert_eq!(cost(&few), (Some(2), Some(3_000), 10.0));
+}
+
+/// One of the requests whose rows nobody takes.
+fn of_client(session: &str, application: &str, host: &str) -> DerivedParticipant {
+    let mut entry = with(
+        waited(session, FIRST, Some(1_900)),
+        Statement::Suffered {
+            statement: DerivedStatement { identity: Some(native("s")), ..DerivedStatement::new(sql("SELECT 1")) },
+        },
+    );
+    entry.client = Some(ActivityClient {
+        application: Some(application.into()),
+        user: Some("shop".into()),
+        host: Some(host.into()),
+    });
+    entry
+}
+
+#[test]
+fn a_case_about_a_client_says_how_many_waited_for_which_application_and_from_which_hosts() {
+    let told = |client: &KnownClient, waiters: u32, entries: Vec<DerivedParticipant>| {
+        let mut untaken = case(entries);
+        let evidence = vec![made_up_engine::receipt(&made_up_engine::request("75"))];
+        let client = ClientWait { wait_type: "SENDS_ROWS".into(), client: client.clone() };
+        untaken
+            .share(DerivedSharedWait {
+                observed_at: FIRST.into(),
+                waited_for: Contended::Client(client),
+                object: None,
+                object_kind: None,
+                being_changed: None,
+                object_seen_at: None,
+                by_type: vec![DerivedWaitCount { wait_type: "SENDS_ROWS".into(), waiters }],
+                longest_ms: None,
+                evidence,
+            })
+            .unwrap();
+        let judged = untaken.judge(ANYBODY);
+        assert_eq!(judged.verdict.status, Status::Unestablished, "the client, its host or the network can be slow");
+        assert_eq!(judged.verdict.impact.waiting.as_ref().unwrap().requests, waiters);
+        headline(&judged).unwrap()
+    };
+    let shop = KnownClient::Program { login: "shop".into(), application: "shop-api".into() };
+    let of = |session: &str, host: &str| of_client(session, "shop-api", host);
+    let others = "480 requests of shop-api waited at the same moment because their client didn't take the rows.";
+    // Somebody who waits for a lock of the client isn't one of its requests.
+    let two = vec![of("75", "app-1"), of("76", "app-2"), of("77", "app-1"), of_client("78", "reports", "app-9")];
+    assert_eq!(told(&shop, 480, two), format!("{others} The connections came from app-1 and app-2."));
+    let five = (1..=5).map(|id| of(&(74 + id).to_string(), &format!("app-{id}"))).collect();
+    let more = "The connections came from app-1, app-2, app-3 and 2 more.";
+    assert_eq!(told(&shop, 480, five), format!("{others} {more}"));
+    let alone = "1 request of shop-api waited because its client didn't take the rows.";
+    assert_eq!(told(&shop, 1, vec![of("75", "")]), alone, "the server doesn't know the host");
+
+    let unnamed = KnownClient::Statement { id: NativeIdentity::new("s") };
+    let mut entry = of_client("75", "", "app-1");
+    entry.client.as_mut().unwrap().application = None;
+    assert_eq!(
+        told(&unnamed, 3, vec![entry]),
+        "3 requests with the same statement waited at the same moment because their client didn't take the rows. It \
+         isn't known which application that is. The connections came from app-1."
+    );
 }
 
 #[test]

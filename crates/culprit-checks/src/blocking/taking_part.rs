@@ -126,7 +126,8 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
 ) -> Result<DerivedParticipants> {
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
     let (groups, candidates) = candidates(seen, &waits, key, contended);
-    let case = Case { seen, groups, candidates, start_times_round_to_ms: classifier.start_times_round_to_ms() };
+    let start_times_round_to_ms = classifier.start_times_round_to_ms();
+    let case = Case { seen, contended, groups, candidates, start_times_round_to_ms };
     largest_that_fits(|most| case.listing(most))
 }
 
@@ -198,7 +199,29 @@ fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
     let largest = having.drain(..having.len().min(LARGEST)).collect::<Vec<_>>();
     candidates.splice(first..first, largest);
     candidates.append(&mut having);
+    if matches!(contended, Some(Contended::Client(_))) {
+        candidates = each_host_and_work_first(candidates);
+    }
     (groups, candidates)
+}
+
+/// Many programs have the name that their driver gives them, so two of them can look like one client. Every host and
+/// everything that they run comes once before any of it comes again, so that a reader sees who they are.
+fn each_host_and_work_first<N, L>(
+    candidates: Vec<Candidate<'_, RequestPoint<N, L>>>,
+) -> Vec<Candidate<'_, RequestPoint<N, L>>> {
+    let mut known = Vec::new();
+    let (mut first, again): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|one| {
+        let host = |row: &RequestPoint<N, L>| row.client.as_ref()?.host.clone();
+        let kind = one.row.map(|row| (host(row), row.work()));
+        let is_new = !known.contains(&kind);
+        if is_new {
+            known.push(kind);
+        }
+        is_new || one.waiters > 0
+    });
+    first.extend(again);
+    first
 }
 
 /// What this request itself waited for.
@@ -284,6 +307,7 @@ pub(crate) fn largest_that_fits(listing: impl Fn(usize) -> Result<DerivedPartici
 
 struct Case<'c, 'f, 'a, N, L> {
     seen: &'c SeenAt<'f, 'a, RequestPoint<N, L>>,
+    contended: Option<&'c Contended>,
     groups: Vec<&'c WaitGroup<'a, RequestPoint<N, L>>>,
     candidates: Vec<Candidate<'a, RequestPoint<N, L>>>,
     start_times_round_to_ms: u64,
@@ -609,8 +633,10 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
         let answers = self.seen.answers;
         shared.retain(|(_, rows)| rows.len() > 1);
         shared.sort_by_key(|(resource, rows)| (Reverse(rows.len()), &resource.native.id));
+        let resources = shared.into_iter().map(|(resource, rows)| (Contended::Resource(resource.clone()), rows));
+        let shared: Vec<_> = self.of_the_client().into_iter().chain(resources).collect();
         taken.omitted_shared_waits = count(shared.len().saturating_sub(MAX_SHARED_WAITS));
-        for (resource, rows) in shared.into_iter().take(MAX_SHARED_WAITS) {
+        for (waited_for, rows) in shared.into_iter().take(MAX_SHARED_WAITS) {
             let mut by_type: BTreeMap<&str, u32> = BTreeMap::new();
             for wait_type in rows.iter().filter_map(|row| row.wait.as_ref()?.native_type.as_deref()) {
                 *by_type.entry(wait_type).or_default() += 1;
@@ -618,23 +644,33 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             if by_type.is_empty() {
                 continue;
             }
-            let longest = rows.iter().max_by_key(|row| waited_ms(row));
-            let evidence = longest.and_then(|row| self.seen.receipts.get(&row.key)).map(|&one| one.clone());
+            let resource = waited_for.resource();
+            // A server can start the wait for a client again and again, so its time says nothing.
+            let longest = resource.and_then(|_| rows.iter().max_by_key(|row| waited_ms(row)));
+            let evidence =
+                longest.or(rows.first()).and_then(|row| self.seen.receipts.get(&row.key)).map(|&one| one.clone());
             let counted = |(wait_type, waiters): (&str, u32)| DerivedWaitCount { wait_type: wait_type.into(), waiters };
-            let object = answers.object_behind(resource);
+            let object = resource.and_then(|resource| answers.object_behind(resource));
             taken.share(DerivedSharedWait {
                 observed_at: self.seen.at.into(),
-                waited_for: Contended::Resource(resource.clone()),
                 object: object.map(|object| object.name.clone()),
                 object_seen_at: object.map(|object| object.seen_at.clone()),
                 object_kind: object.and_then(|object| object.kind),
-                being_changed: answers.is_being_changed(resource),
+                being_changed: resource.and_then(|resource| answers.is_being_changed(resource)),
                 by_type: by_type.into_iter().map(counted).collect(),
                 longest_ms: longest.and_then(|row| waited_ms(row)),
                 evidence: evidence.into_iter().collect(),
+                waited_for,
             })?;
         }
         Ok(())
+    }
+
+    /// Everybody whose rows the client of this case doesn't take. One of them is enough to say who the client is.
+    fn of_the_client(&self) -> Option<(Contended, Vec<&RequestPoint<N, L>>)> {
+        let client = self.contended.filter(|contended| matches!(contended, Contended::Client(_)))?;
+        let rows = self.candidates.iter().filter_map(|one| one.row).filter(|row| row.waits_for(client));
+        Some((client.clone(), rows.collect::<Vec<_>>())).filter(|(_, rows)| !rows.is_empty())
     }
 }
 

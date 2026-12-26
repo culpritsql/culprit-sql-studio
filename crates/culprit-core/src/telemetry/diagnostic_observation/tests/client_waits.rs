@@ -1,12 +1,17 @@
-//! A request that waits for its client, beside others that wait for the same session or for nothing.
+//! Requests that wait for their client, beside others that wait for the same session or for nothing.
 use super::{
-    ActivityObservation, DiagnosticSignal, EngineId, client_output_actor,
+    ActivityObservation, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticSignal, EngineId,
+    client_output_actor,
     limits::{after, lock_waiters, resource_waiters},
     request_memory::reserve,
 };
-use culprit_model::Counter;
+use culprit_model::{Counter, NativeIdentity, plan::ActivityClient};
 use culprit_portable_roster::engine_ids::MSSQL;
-use culprit_protocol::{ActivityWaitClass, activity::ActivityCounters};
+use culprit_protocol::{
+    ActivityWaitClass, DiagnosticLifecycle, NativeRecordIdentity,
+    activity::ActivityCounters,
+    blocking::{ClientWait, KnownClient},
+};
 
 fn client(engine: &EngineId, native_wait: &str, waited_ms: Option<u64>, logical_reads: u64) -> ActivityObservation {
     let mut row = client_output_actor(engine, native_wait);
@@ -31,7 +36,7 @@ fn incidents(polls: Vec<Vec<ActivityObservation>>) -> Vec<Vec<String>> {
         let star = if matches!(signal, DiagnosticSignal::ClientResultOutput { .. }) { "*" } else { "" };
         format!("{}{star}", signal.activity_key().unwrap().session.id)
     };
-    let of_each = |update: &super::DiagnosticObservationUpdate| {
+    let of_each = |update: &DiagnosticObservationUpdate| {
         let mut all: Vec<_> = update.checkpoint.episodes.iter().map(|episode| about(&episode.signal)).collect();
         all.sort();
         all
@@ -80,4 +85,99 @@ fn whoever_waits_for_the_memory_of_a_stopped_client_has_the_only_incident() {
         let polls = vec![poll(1_000, without), poll(61_000, without)];
         assert_eq!(incidents(polls), [vec!["60"], vec!["51*", "60"]], "the others don't wait for it");
     }
+}
+
+/// One request of an application that has read so many pages. If that stays the same, its client has stopped.
+fn of(application: &str, session: u32, reads: u64) -> ActivityObservation {
+    let mut row = client(&MSSQL, "ASYNC_NETWORK_IO", Some(304), reads);
+    row.key.session.id = session.to_string();
+    row.client = Some(ActivityClient {
+        application: Some(application.into()),
+        user: Some("shop".into()),
+        host: Some(format!("app-{}", session % 3).as_str().into()),
+    });
+    row
+}
+
+/// The incidents of a poll about clients: the application, the request that opened each, how many waited, and whether
+/// it has something to ask.
+fn of_clients(update: &DiagnosticObservationUpdate) -> Vec<(String, String, u32, bool)> {
+    let told = |episode: &DiagnosticEpisode| {
+        let DiagnosticSignal::ClientResultOutput { key, client, .. } = &episode.signal else { return None };
+        let name = match client {
+            Some(ClientWait { client: KnownClient::Program { application, .. }, .. }) => application.to_string(),
+            Some(ClientWait { client: KnownClient::Statement { id }, .. }) => id.id.clone(),
+            None => String::new(),
+        };
+        let waiting = episode.seen_waits().map_or(1, |seen| seen.waiting);
+        Some((name, key.session.id.clone(), waiting, episode.has_owed_question()))
+    };
+    let mut all: Vec<_> = update.checkpoint.episodes.iter().filter_map(told).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn an_application_that_hangs_is_one_incident_with_one_question_and_another_one_beside_it_has_its_own() {
+    let rows = || {
+        let mut rows: Vec<_> = (100..580).map(|session| of("shop-api", session, 7)).collect();
+        rows.push(of("reports", 900, 7));
+        rows
+    };
+    let polls = after(vec![(1, rows(), true), (2, rows(), true)]);
+    assert!(of_clients(&polls[0]).is_empty());
+    let expected = [("reports".into(), "900".into(), 1, true), ("shop-api".into(), "100".into(), 480, true)];
+    assert_eq!(of_clients(&polls[1]), expected);
+}
+
+#[test]
+fn requests_belong_together_by_their_application_or_else_by_their_statement() {
+    let row = |session: u32, application: Option<&str>, statement: Option<&str>| {
+        let mut row = of(application.unwrap_or_default(), session, 7);
+        row.statement_identity = statement.map(NativeIdentity::new);
+        row
+    };
+    let rows = [
+        row(60, Some("shop-api"), Some("A")),
+        row(61, Some("shop-api"), Some("B")),
+        row(62, Some("reports"), Some("A")),
+        row(63, None, Some("A")),
+        row(64, None, Some("A")),
+        row(65, None, Some("B")),
+        row(66, None, None),
+        row(67, None, None),
+    ];
+    let polls = after(vec![(1, rows.to_vec(), true), (2, rows.to_vec(), true)]);
+    let found = of_clients(&polls[1]);
+    let found: Vec<_> = found.iter().map(|(name, by, waiting, _)| (name.as_str(), by.as_str(), *waiting)).collect();
+    let alone = [("", "66", 1), ("", "67", 1)];
+    let shared = [("A", "63", 2), ("B", "65", 1), ("reports", "62", 1), ("shop-api", "60", 2)];
+    assert_eq!(found, [alone.as_slice(), &shared].concat());
+}
+
+/// The application goes on working. Its other requests wait for it for a moment in every poll.
+#[test]
+fn an_incident_goes_on_with_the_next_request_that_has_stopped_and_ends_after_fifteen_minutes_without_one() {
+    let shown_by = |update: &DiagnosticObservationUpdate| {
+        let [episode] = update.checkpoint.episodes.as_slice() else { panic!("one incident") };
+        let NativeRecordIdentity::Activity(key) = &episode.latest.native_key else { panic!("a request shows it") };
+        (episode.id.clone(), key.session.id.clone())
+    };
+    let busy = |minute: u64| (minute, vec![of("shop-api", 70, minute * 700), of("shop-api", 71, minute * 900)], true);
+    let mut polls = vec![
+        (1, vec![of("shop-api", 60, 7), of("shop-api", 61, 7)], true),
+        (2, vec![of("shop-api", 60, 7), of("shop-api", 61, 7)], true),
+        (3, vec![of("shop-api", 61, 7)], true),
+    ];
+    polls.extend((4..=19).map(busy));
+    let polls = after(polls);
+    let (opened, first) = shown_by(&polls[1]);
+    assert_eq!(first, "60");
+    assert_eq!(shown_by(&polls[2]), (opened.clone(), "61".into()), "60 has given up, and 61 still waits");
+    for poll in &polls[3..17] {
+        assert!(poll.revisions.is_empty() && shown_by(poll) == (opened.clone(), "61".into()));
+    }
+    let [ended] = polls[17].revisions.as_slice() else { panic!("fifteen quiet minutes end it") };
+    assert_eq!((&ended.episode.id, ended.episode.lifecycle), (&opened, DiagnosticLifecycle::Resolved));
+    assert!(polls[18].checkpoint.episodes.is_empty());
 }

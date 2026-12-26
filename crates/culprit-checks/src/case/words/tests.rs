@@ -519,6 +519,37 @@ fn many_waits_for_one_thing_are_counted_together() {
 }
 
 #[test]
+fn many_waits_for_one_client_say_who_it_is() {
+    let told = |client, waiters| {
+        let wait = DerivedSharedWait {
+            observed_at: AT.into(),
+            waited_for: Contended::Client(ClientWait { wait_type: "SENDS_ROWS".into(), client }),
+            object: None,
+            object_kind: None,
+            being_changed: None,
+            object_seen_at: None,
+            by_type: vec![DerivedWaitCount { wait_type: "SENDS_ROWS".into(), waiters }],
+            longest_ms: None,
+            evidence: vec![receipt()],
+        };
+        shared_wait(&wait).render()
+    };
+    let shop = KnownClient::Program { login: "shop".into(), application: "shop-api".into() };
+    assert_eq!(
+        told(shop.clone(), 480),
+        format!("At {AT}, 480 requests of shop-api with the login shop waited for the client to take the rows.")
+    );
+    assert_eq!(
+        told(shop, 1),
+        format!("At {AT}, 1 request of shop-api with the login shop waited for the client to take the rows.")
+    );
+    assert_eq!(
+        told(KnownClient::Statement { id: NativeIdentity::new("A") }, 3),
+        format!("At {AT}, 3 requests with the same statement waited for the client to take the rows.")
+    );
+}
+
+#[test]
 fn a_text_from_an_earlier_look_says_when_it_was_read() {
     let entry = seen(None, [Role::Affected]);
     let mut shown = DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT 1".into()));

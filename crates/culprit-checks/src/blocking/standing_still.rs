@@ -2,12 +2,14 @@
 //!
 //! While a client doesn't take its rows, a server can start the same wait again every few seconds. The time of that wait
 //! is then the same for a client that has stopped and for one that reads slowly.
-use super::waits::{WaitGroup, Waits};
+use super::{
+    lasting::TwoPolls,
+    waits::{WaitGroup, Waits},
+};
 use culprit_check_kit::incident_limit::{IncidentLimit, StandsStill, WaitLimit};
-use culprit_model::UtcInstant;
 use culprit_protocol::{
     activity::{ActivityLock, ActivityPoint, ActivitySession},
-    blocking::{PollWatch, StillRequest},
+    blocking::StillRequest,
 };
 
 /// What a poll says of such a request.
@@ -22,16 +24,15 @@ pub(super) struct Stillness {
 pub(super) fn stillness<S, L>(
     row: &ActivityPoint<S, L>,
     limit: Option<IncidentLimit>,
-    before: Option<&PollWatch>,
-    at: &UtcInstant,
+    polls: TwoPolls<'_>,
 ) -> Option<Stillness> {
     let Some(IncidentLimit::Wait(WaitLimit { stands_still: Some(limit), .. })) = limit else { return None };
     let work = row.request_counters.clone().filter(StandsStill::can_judge)?;
     let wait_type = row.request_wait()?.native_type.clone()?;
-    let now = StillRequest { request: row.key.clone(), wait_type, since: at.clone(), work };
-    let known = before.and_then(|last| last.short.still.iter().find(|known| known.is_same_wait(&now)));
+    let now = StillRequest { request: row.key.clone(), wait_type, since: polls.at.clone(), work };
+    let known = polls.before.and_then(|last| last.short.still.iter().find(|known| known.is_same_wait(&now)));
     let unchanged = known.and_then(|known| {
-        let apart_ms = u64::try_from((at.datetime() - known.since.datetime()).num_milliseconds()).ok()?;
+        let apart_ms = polls.ms_since(&known.since)?;
         limit.did_nothing(&known.work, &now.work, apart_ms).then(|| (known.clone(), limit.is_long(apart_ms)))
     });
     let (request, is_long) = unchanged.unwrap_or((now, false));

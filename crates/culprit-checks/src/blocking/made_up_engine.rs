@@ -1,7 +1,8 @@
 //! An engine that doesn't exist, so the blocking rules are tested without any real engine's words.
 
-use std::{collections::BTreeMap, convert::Infallible};
+use std::{borrow::Cow, collections::BTreeMap, convert::Infallible};
 
+use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
@@ -22,7 +23,9 @@ use culprit_protocol::{
         NativeSessionDetails, RequestPoint, RunKey, RunningRequest, TransactionLog,
     },
     batch_id,
-    blocking::{BlockingClassifier, HeadKind},
+    blocking::{BlockingClassifier, Contended, HeadKind},
+    derived_diagnosis::responsibility::Responsibility,
+    recipes::{Asks, Trigger},
 };
 
 pub(crate) use culprit_check_kit::test_support::ANYBODY;
@@ -84,6 +87,28 @@ impl BlockingClassifier for MadeUpEngine {
 
     fn lock_can_belong_to_session(&self, wait_type: Option<&str>, resource: Option<&str>) -> bool {
         wait_type == Some("NAMED_LOCK") || resource.is_some_and(|resource| resource.starts_with("NAME"))
+    }
+}
+
+/// The wait of one request, for whatever the test says, and from when on it counts.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WaitsFor(pub Option<Contended>, pub WaitLimit);
+
+impl Trouble for WaitsFor {
+    fn responsible(&self) -> Responsibility {
+        culprit_check_kit::who::WORKERS
+    }
+    fn trigger(&self) -> Trigger {
+        Trigger::Own(("MadeUp", Asks::OwnReport))
+    }
+    fn incident_limit(&self) -> Option<IncidentLimit> {
+        Some(IncidentLimit::Wait(self.1))
+    }
+    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        None
+    }
+    fn contended(&self) -> Option<Contended> {
+        self.0.clone()
     }
 }
 

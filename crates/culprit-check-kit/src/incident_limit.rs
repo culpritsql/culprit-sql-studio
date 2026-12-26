@@ -237,7 +237,7 @@ pub trait Trouble {
 pub struct WaitLimit {
     /// One session has waited for this long.
     pub lasts_ms: u64,
-    /// So many sessions wait for the same thing at once. `None` if they share nothing.
+    /// So many sessions wait for the same thing at once. `None` if that is normal, or if they share nothing.
     pub at_once: Option<u32>,
     /// Where the poll knows what the request has done, this decides and not the time of its wait. `None` if that time
     /// says how long the request has waited.
@@ -295,7 +295,8 @@ pub struct WaitExtent {
 impl WaitLimit {
     /// Somebody waits for what others hold or do, such as a lock, a page or storage.
     pub const WAIT: Self = Self { lasts_ms: 1_000, at_once: Some(AT_ONCE), stands_still: None };
-    /// A request waits until its client takes the rows. Sessions that wait for their own clients share nothing.
+    /// A request waits until its client takes the rows. Any number of sessions of one application do that for a moment, so
+    /// many at once say nothing.
     pub const CLIENT: Self = Self {
         at_once: None,
         stands_still: Some(StandsStill { apart_ms: 50_000, one_cpu_ms_in: 10_000 }),

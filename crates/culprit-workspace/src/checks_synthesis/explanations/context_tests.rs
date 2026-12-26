@@ -22,6 +22,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::request_work::MysqlStageObservation;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, SourcePartition, TelemetryStream,
+    blocking::PollWatch,
     derived_diagnosis::participants::{DerivedActor, DerivedParticipant},
 };
 mod cleanup;
@@ -132,6 +133,16 @@ fn blocking_answer(
 ) -> DiagnosticRevision {
     answered_lock_wait(&basis.verified_original().unwrap(), &captured.verified_original().unwrap(), episode, at)
 }
+/// What the polls left after they had seen nobody wait for 16 minutes. An incident goes on until 15 of them have passed,
+/// because the next request can wait for the same in a moment. No test sits through them.
+fn after_quiet_minutes(episode: &DiagnosticEpisode) -> PollWatch {
+    let scope = &episode.latest.source_scope_id;
+    let mut watch = culprit_checks::blocking::watched(None, scope, &episode.last_seen_at, true);
+    watch.reached.polls += 16;
+    watch.reached.covered_ms = Counter::new(16 * 60 * 1_000);
+    watch
+}
+
 fn answered_lock_wait(
     basis: &NativeProjection<'_>,
     output: &NativeProjection<'_>,

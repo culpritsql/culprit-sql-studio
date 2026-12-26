@@ -8,9 +8,9 @@ use super::{
 use crate::telemetry::DiagnosticRevision;
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    LockCase, RunLimits, Sorted, earlier_texts, has_most_of, is_long_at_work, is_over, known_limit_ms, long_requests,
-    longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for, waits_for_lock, watch_pauses, watched,
-    worth_a_case,
+    LockCase, RunLimits, Sorted, TwoPolls, earlier_texts, has_most_of, is_long_at_work, is_over, known_limit_ms,
+    long_requests, longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for, waits_for_lock,
+    watch_pauses, watched, worth_a_case,
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
@@ -138,8 +138,10 @@ pub fn observe_diagnostic_activity<'l>(
             });
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
-        cases.extend(waits::of_requests(of_requests, &long, &batch.ongoing().collect::<Vec<_>>()));
-        let is_open = |signal: &DiagnosticSignal| batch.is_ongoing(signal);
+        let ongoing: Vec<_> = batch.ongoing().collect();
+        let polls = TwoPolls::new(before, &watch.scope_id, &at);
+        cases.extend(waits::of_requests(of_requests, polls, &long, &ongoing));
+        let is_open = |case: &waits::Seen<'_>| waits::is_open(case, &ongoing);
         let names = |case: &waits::Seen<'_>, row: &ActivityObservation| match case.wait.contended() {
             Some(contended) => has_most_of(frame.index(), &contended, row),
             None => matches!(case.wait, DiagnosticSignal::LockWait { .. }) && waits.end_with(case.shown_by, row),
@@ -267,6 +269,7 @@ fn signals(
         signals.push(DiagnosticSignal::ClientResultOutput {
             key: row.key.clone(),
             statement_identity: row.statement_identity.clone(),
+            client: row.wait_for_client(),
         });
     }
     let native = crate::engines::native_spec_for_id(&engine);

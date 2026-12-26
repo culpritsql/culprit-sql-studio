@@ -2,11 +2,11 @@
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    Candidate, OpenCase, OpenRuns, SameWork, SharedWait, WaitCase, Waiting, Waits, asks_about_another_run, asks_again,
-    is_same_trouble, may_ask_again, names_the_first, same_work, seen_again, shared_waits, too_long_again,
-    worth_opening,
+    Candidate, OpenCase, OpenRuns, SameWork, SharedWait, TwoPolls, WaitCase, Waiting, Waits, asks_about_another_run,
+    asks_again, is_same_trouble, may_ask_again, names_the_first, nobody_waits_for, same_work, seen_again, shared_waits,
+    too_long_again, worth_opening,
 };
-use culprit_model::UtcInstant;
+use culprit_model::{ActivityKey, UtcInstant};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity,
     activity::SessionKind,
@@ -45,13 +45,14 @@ pub(super) fn behind_sessions<'a, 'e>(
 /// with the signal that opened it. Every other signal is about its own request.
 pub(super) fn of_requests<'a>(
     signals: Vec<(DiagnosticSignal, &'a ActivityObservation)>,
+    polls: TwoPolls<'_>,
     long: &[LongRequest],
     ongoing: &[&DiagnosticEpisode],
 ) -> Vec<Seen<'a>> {
     let (contended, others): (Vec<_>, Vec<_>) =
         signals.into_iter().partition(|(signal, _)| signal.contended().is_some());
     let (slow, own): (Vec<_>, Vec<_>) = others.into_iter().partition(|(signal, _)| signal.is_only_slow());
-    let shared = shared_waits(contended, DiagnosticSignal::contended).into_iter().map(|shared| {
+    let shared = shared_waits(contended, polls).into_iter().map(|shared| {
         let contended = shared.wait.contended();
         let goes_on = |episode: &&&DiagnosticEpisode| {
             episode.seen_waits().zip(contended.as_ref()).is_some_and(|(case, same)| is_same_trouble(case, same))
@@ -63,6 +64,12 @@ pub(super) fn of_requests<'a>(
     });
     let own = own.into_iter().map(|(signal, row)| Seen::of_one(signal, row));
     own.chain(shared).chain(slow_work(slow, long, ongoing)).collect()
+}
+
+/// Whether an incident goes on with these, although they may be below its limit.
+pub(super) fn is_open(case: &Seen<'_>, ongoing: &[&DiagnosticEpisode]) -> bool {
+    let incident = ongoing.iter().find(|episode| episode.signal == case.wait);
+    incident.is_some_and(|episode| case.goes_on_below_the_limit(episode.last_shown_by()))
 }
 
 fn slow_work<'a>(
@@ -98,10 +105,22 @@ pub(super) fn points_worth_a_case<T>(
 }
 
 impl DiagnosticEpisode {
+    /// The request that the last poll of the incident showed it by.
+    fn last_shown_by(&self) -> Option<&ActivityKey> {
+        match &self.latest.native_key {
+            NativeRecordIdentity::Activity(key) => Some(key),
+            _ => None,
+        }
+    }
+
     /// Only a poll with everybody who waits can show that nobody waits behind the session any more.
     pub(in crate::telemetry) fn has_ended(&self, frame: &ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
         if let Some(case) = self.repeated_runs() {
             return case.runs.iter().all(|run| frame.proves_absence(&run.request));
+        }
+        if let Some(contended) = self.signal.contended() {
+            let sees_all = frame.sees_all(SessionKind::Waits);
+            return nobody_waits_for(frame.index(), sees_all, &contended, self.last_shown_by());
         }
         match open_case(self, frame).filter(|case| case.head.is_some()) {
             Some(case) => waits.exclude(&case),
@@ -144,12 +163,9 @@ fn open_case<'e>(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Option<OpenCase<'e, &'e DiagnosticEpisode>> {
     let DiagnosticSignal::LockWait { key, head } = &episode.signal else { return None };
-    let last_shown_by = match &episode.latest.native_key {
-        NativeRecordIdentity::Activity(key) => Some(key),
-        _ => None,
-    };
     // If the server's clock went back, this read says nothing about how long ago it was. Everybody then counts.
     let ago = UtcInstant::parse(&frame.native().at).ok().map(|at| at.datetime() - episode.last_seen_at.datetime());
     let last_shown_ms_ago = ago.and_then(|ago| u64::try_from(ago.num_milliseconds()).ok()).unwrap_or(0);
+    let last_shown_by = episode.last_shown_by();
     Some(OpenCase { id: episode, request: key, head: head.as_ref(), last_shown_by, last_shown_ms_ago })
 }

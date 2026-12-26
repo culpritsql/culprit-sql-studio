@@ -472,8 +472,11 @@ fn shared_output_wait_owes_a_live_reservation_read_only_on_its_native_owner() {
         assert!(active.retained_in_checkpoint());
 
         let complete = frame_for(2, vec![], true, engine, port);
-        let recovered = observe(&complete, Some(&observed.checkpoint));
-        let resolved = &recovered.revisions.iter().find(|revision| revision.episode.id == active.id).unwrap().episode;
+        let is_about = |revision: &&super::DiagnosticRevision| revision.episode.id == active.id;
+        let just_seen = observe(&complete, Some(&observed.checkpoint));
+        assert!(!just_seen.revisions.iter().any(|revision| is_about(&revision)), "it can take its rows in a moment");
+        let recovered = observe(&complete, Some(&after_fifteen_quiet_minutes(&observed.checkpoint)));
+        let resolved = &recovered.revisions.iter().find(is_about).unwrap().episode;
         assert_eq!(resolved.lifecycle, DiagnosticLifecycle::Resolved);
         assert_eq!(resolved.first, active.first);
         assert!(!resolved.has_owed_question());
