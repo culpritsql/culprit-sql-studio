@@ -209,7 +209,7 @@ async fn the_first_read_of_a_server_that_started_again_has_no_hour() {
     let first = seal_counters((source, rows)).await;
     let texts = texts(&first).await;
     let (read, texts_read) = (first.verified_original().unwrap(), texts.verified_original().unwrap());
-    let (policy, display) = (policy(), display());
-    let replayed = policy.replay(&[&read, &texts_read], NOW, &display, vec![], EarlierAnalyses::default()).unwrap();
+    let (policy, display, captures) = (policy(), display(), [&read, &texts_read]);
+    let replayed = policy.replay(&captures, NOW, &display, vec![], EarlierAnalyses::default()).unwrap();
     assert!(replayed.hours.is_empty(), "{:?}", replayed.hours);
 }

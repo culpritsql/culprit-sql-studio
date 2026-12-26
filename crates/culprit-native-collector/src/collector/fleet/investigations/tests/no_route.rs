@@ -51,6 +51,8 @@ impl Place {
         let asks = match &scope.population {
             DiagnosticPopulation::Activity { .. } => Self::Poll,
             DiagnosticPopulation::QueryHistory { .. } => Self::Hours,
+            // The server only keeps the sums, so there is nothing more to ask it about that hour.
+            DiagnosticPopulation::CountedHistory { .. } => return None,
             DiagnosticPopulation::Source { source, .. } => match source {
                 DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(family)) => match family {
                     IncidentFamily::WorkerQueues | IncidentFamily::Cleanup => Self::DatabaseRead,
