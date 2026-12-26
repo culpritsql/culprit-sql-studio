@@ -603,7 +603,7 @@ pub fn read_bounded_string(
 mod tests {
     use crate::{
         DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_string,
-        rejection_class, take_unserved,
+        rejection_class, send_if, take_unserved,
     };
     use chrono::{DateTime, Utc};
     use culprit_model::error::{FailureClass, HttpFailure};
