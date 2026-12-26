@@ -109,13 +109,6 @@ impl NativeReplication for Mssql {
         culprit_mssql::replication::coverage_limitations(sources)
     }
 
-    fn conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-    ) -> Vec<culprit_model::replication::ReplicationCondition> {
-        row.fact.owner_sample().map(|sample| sample.conditions()).unwrap_or_default()
-    }
-
     fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<ReplicationDetails<'a>> {
         row.fact.owner_sample().map(|sample| (sample.details(), None))
     }

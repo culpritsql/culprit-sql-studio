@@ -169,3 +169,6 @@ pub struct ChannelTrend {
     pub source: &'static str,
     pub project: fn(&ChannelObservation<'_>) -> Option<ChannelReading>,
 }
+
+/// The owner's rule for the state that one row of measurements shows. `None` if the row isn't one of its own.
+pub type SampleConditions = fn(&NativeSample<'_>) -> Option<Vec<ReplicationCondition>>;

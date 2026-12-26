@@ -370,11 +370,8 @@ impl super::NativeReplication for Postgres {
         }
     }
 
-    fn conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-    ) -> Vec<culprit_model::replication::ReplicationCondition> {
-        super::postgres_family::replication_conditions(row)
+    fn sample_conditions(&self) -> Option<culprit_check_kit::replication::SampleConditions> {
+        Some(culprit_postgres_knowledge::family::replica_view::conditions)
     }
 
     fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {

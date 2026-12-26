@@ -1,7 +1,7 @@
 //! One owner's replication view claims and interpretation.
 use super::registry;
 use crate::telemetry::ReplicationObservation;
-use culprit_check_kit::replication::Details;
+use culprit_check_kit::replication::{Details, SampleConditions};
 use culprit_model::replication::{NativeReplicationSample, ReplicationCondition};
 
 /// The optional original supplies session fields only when explicitly selected by the owner.
@@ -46,9 +46,9 @@ pub trait NativeReplication: Send + Sync {
         Vec::new()
     }
 
-    /// Conditions are counted for all admitted rows, even outside the display limit.
-    fn conditions(&self, _row: &ReplicationObservation) -> Vec<ReplicationCondition> {
-        Vec::new()
+    /// An engine without an answer has no such rows, or a fact of its own that knows its conditions.
+    fn sample_conditions(&self) -> Option<SampleConditions> {
+        None
     }
 
     /// Only a supported row can provide native details and an optional session reference.
@@ -60,6 +60,13 @@ pub trait NativeReplication: Send + Sync {
 impl dyn NativeReplication {
     pub(crate) fn for_engine(engine: &culprit_model::EngineId) -> &'static dyn NativeReplication {
         super::native_spec_for_id(engine).replication()
+    }
+
+    /// Conditions are counted for all admitted rows, even outside the display limit.
+    pub(crate) fn conditions(&self, row: &ReplicationObservation) -> Vec<ReplicationCondition> {
+        let own = row.fact.owner_sample().map(|sample| sample.conditions());
+        let shown = || self.sample_conditions()?(&row.native_sample()?.0);
+        own.or_else(shown).unwrap_or_default()
     }
 
     /// The same covered view qualifies an empty read, a retained row and its exported owner.

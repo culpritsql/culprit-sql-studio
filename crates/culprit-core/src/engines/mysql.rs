@@ -228,12 +228,8 @@ impl super::NativeReplication for Mysql {
         }
     }
 
-    fn conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-    ) -> Vec<culprit_model::replication::ReplicationCondition> {
-        let Some((native, _)) = row.native_sample() else { return Vec::new() };
-        culprit_mysql_knowledge::replica_view::conditions(&native).unwrap_or_default()
+    fn sample_conditions(&self) -> Option<culprit_check_kit::replication::SampleConditions> {
+        Some(culprit_mysql_knowledge::replica_view::conditions)
     }
 
     fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
