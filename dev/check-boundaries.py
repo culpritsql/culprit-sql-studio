@@ -26,7 +26,7 @@ from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
     INHERENT_IMPL, RUST_FUNCTION, TYPE_ALIAS, alias_type, function_params_end, location, return_type, type_boundary,
-    RustNames, RustSources, RustText, after_balanced, blank_ranges, comma_separated, containing_block,
+    RustNames, RustSources, RustText, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
     import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
     path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
@@ -2276,6 +2276,30 @@ def verify_lower_transport_manifests(root=ROOT):
         for site, _, _, name, _, _ in resolved_dependency_entries(root, manifest):
             if name in prohibited or (name.startswith("culprit-") and name not in allowed):
                 raise RuntimeError(f"{manifest.relative_to(root)} [{site}] has forbidden dependency {name}")
+
+
+def browser_cfg_value(predicate):
+    if re.fullmatch(r'feature\s*=\s*"native-profile"', predicate):
+        return False
+    if predicate == "culprit_browser_catalog":
+        return True
+    return None
+
+
+def without_native_browser_items(code):
+    syntax = mask_tokens(code, literals=True)
+    ranges = []
+    for attr in ATTR.finditer(syntax):
+        if ranges and attr.start() < ranges[-1][1]:
+            continue
+        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+        cfg = re.fullmatch(r"\s*cfg\s*\((.*)\)\s*", code[attr.end():end - 1], re.S)
+        if not cfg or cfg_without_tests(cfg[1], resolve=browser_cfg_value) is not False:
+            continue
+        while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
+            end = after_balanced(syntax, other.end(), BRACKETS, "[")
+        ranges.append((attr.start(), item_end(syntax, end)))
+    return blank_ranges(code, ranges)
 
 
 def verify_narrow_browser_plan_surface(root=ROOT):
