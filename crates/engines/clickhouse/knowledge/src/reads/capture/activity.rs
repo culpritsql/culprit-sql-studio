@@ -121,7 +121,7 @@ impl<S: Session> CaptureReader<S> {
     }
 
     async fn hidden_processes(&mut self) -> Result<Option<Hidden>> {
-        self.charge_query()?;
+        self.effort.charge()?;
         match self.client.rows::<ProcessPlan>(PROCESS_POLICY_SQL, vec![]).await {
             Ok(rows) => Ok(match rows.as_slice() {
                 [row] => Hidden::in_plan(&row.explain),
