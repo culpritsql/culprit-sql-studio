@@ -508,11 +508,19 @@ fn the_locks_are_listed_once_and_only_after_the_counter() {
     assert!(place("INSERT @cursor") < place("AS still_runs") && place("INSERT @fact") < place("AS still_idle"));
 }
 
-/// Another error than a missing right must not look like one.
+/// Another error than a missing right must not look like one. Only the start of a request may also fail because the login
+/// has no access to the database (916), which Azure says to everybody but the owner.
 #[test]
 fn only_a_missing_right_is_caught() {
     let sql = sql::query();
-    let passes = "BEGIN CATCH\n IF ERROR_NUMBER() NOT IN(229,230,262,297,300,371,15247) THROW;";
-    assert_eq!(sql.matches(passes).count(), 2);
-    assert_eq!(sql.matches("BEGIN CATCH").count(), 2);
+    let missing = "\n IF ERROR_NUMBER() NOT IN(229,230,262,297,300,371,15247";
+    let mut tried = sql.split("BEGIN TRY").skip(1).collect::<Vec<_>>();
+    let start =
+        tried.iter().position(|part| part.contains("sys.dm_exec_input_buffer")).expect("the start of a request");
+    assert!(tried.remove(start).contains(&format!("BEGIN CATCH{missing},916) THROW;")));
+    assert!(tried.len() >= 2);
+    for part in tried {
+        assert!(part.contains(&format!("BEGIN CATCH{missing}) THROW;")), "{part}");
+    }
+    assert_eq!(sql.matches("BEGIN CATCH").count(), sql.matches("BEGIN TRY").count());
 }
