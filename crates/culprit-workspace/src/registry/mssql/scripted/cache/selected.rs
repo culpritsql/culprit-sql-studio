@@ -1,7 +1,5 @@
 use super::*;
-use crate::capture_fixtures::{
-    object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture_for_owner,
-};
+use crate::registry::mssql::saved;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::plan_cache::runtime::{CachedStatementContext, CachedStatementLocator};
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -45,9 +43,10 @@ async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, Ca
     let metadata = instance_metadata();
     let epoch = instance_epoch(100);
     let owner = native::original_owner(metadata.clone(), epoch.clone(), before.clone()).await;
-    let original = relational_input_question_fixture_for_owner(TvpLoopCase::RepeatedAccess, &owner);
+    let (asked, focus) = saved::cached_plan_question();
+    assert_eq!(asked, owner);
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context, .. }) =
-        &original.focus.prerequisite
+        &focus.prerequisite
     else {
         panic!()
     };
@@ -55,7 +54,7 @@ async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, Ca
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead {
-            focus: Box::new(original.focus),
+            focus: Box::new(focus),
             execution: Box::new(
                 SourceReadExecutionScope::from_context(
                     SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
@@ -149,7 +148,8 @@ async fn the_statements_that_an_incident_names_come_back_through_the_installed_s
     let (metadata, epoch) = (instance_metadata(), instance_epoch(100));
     let before = authority("2020-01-01T12:00:03Z", true);
     let owner = native::original_owner(metadata.clone(), epoch.clone(), before.clone()).await;
-    let mut focus = relational_input_question_fixture_for_owner(TvpLoopCase::RepeatedAccess, &owner).focus;
+    let (asked, mut focus) = saved::cached_plan_question();
+    assert_eq!(asked, owner);
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context, .. }) =
         &focus.prerequisite
     else {

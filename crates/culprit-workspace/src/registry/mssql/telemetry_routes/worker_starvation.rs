@@ -19,7 +19,7 @@ use culprit_protocol::{
     TelemetryStream,
 };
 use {
-    crate::capture_fixtures::worker_starvation::worker_starvation_basis,
+    crate::registry::mssql::saved,
     culprit_core::facts::{EngineFact, MssqlFact},
 };
 
@@ -283,7 +283,7 @@ async fn shared_azure_node_worker_request() -> CollectionRequest {
     };
     assert_eq!(node.kind, SharedResourceKind::Node);
     let activity = azure.observation.activity().unwrap();
-    let (mut desc, records) = worker_starvation_basis(true);
+    let (mut desc, records) = saved::shared_worker_queue();
     desc.target = CollectionTarget::Shared(node.clone());
     desc.partition = azure.partition.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut desc.observation else { panic!() };

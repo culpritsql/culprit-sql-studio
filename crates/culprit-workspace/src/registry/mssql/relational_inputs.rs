@@ -5,7 +5,7 @@ use culprit_model::Counter;
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_context;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
 
-use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
+use super::saved;
 use culprit_core::telemetry::*;
 use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterValueState};
 use culprit_model::{
@@ -91,7 +91,7 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
 <RelOp NodeId="7" PhysicalOp="Index Seek" LogicalOp="Index Seek" Parallel="false" EstimateRows="100" EstimatedRowsRead="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1000" ActualRowsRead="1000" ActualExecutions="1"/></RunTimeInformation><IndexScan><Object Database="[app]" Schema="[dbo]" Table="[rows]" Index="[ix_id]"/><SeekPredicates><SeekPredicateNew><SeekKeys><Prefix ScanType="EQ"><RangeColumns><ColumnReference Table="[rows]" Column="id"/></RangeColumns><RangeExpressions><ScalarOperator><Identifier><ColumnReference Column="@p"/></Identifier></ScalarOperator></RangeExpressions></Prefix></SeekKeys></SeekPredicateNew></SeekPredicates></IndexScan></RelOp>
 </QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
     );
-    let (source, mut rows) = tvp_loop_evidence(TvpLoopCase::MissingBinding);
+    let (source, mut rows) = saved::retained_plan();
     let TelemetryRecord::ObjectDefinition(record) = rows.remove(0) else { panic!("retained native fixture") };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
@@ -268,12 +268,11 @@ fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn sealed_scalar_blocking_projection_requires_the_original_blocker_generation() {
-    use crate::capture_fixtures::activity::scalar_blocking_activity_evidence;
     use culprit_core::blocking::analyze_activity_in;
     use culprit_protocol::blocking::HeadKind;
 
     for reused_session in [false, true] {
-        let (source, mut rows) = scalar_blocking_activity_evidence();
+        let (source, mut rows) = saved::scalar_blocking();
         let TelemetryRecord::Activity(blocker) = &mut rows[1] else { panic!("original blocker") };
         let generation = blocker.key.session.clone();
         if reused_session {

@@ -1,0 +1,294 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "node",
+        "namespace": {
+          "id": "private-memory-native-namespace",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-memory-native-member",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "private-memory-native-epoch"
+    },
+    "source": "private-original-memory-native-source",
+    "observation": {
+      "kind": "activity",
+      "data": {
+        "snapshot": {
+          "epoch": "private-memory-native-epoch",
+          "database_writable": true,
+          "observed_from": "2020-01-01T12:00:00.000000000Z",
+          "observed_until": "2020-01-01T12:00:00.000200000Z",
+          "at": "2020-01-01T12:00:00.000100000Z",
+          "scope": "database",
+          "population": "active-requests-open-transactions-and-blockers",
+          "native_rows": 1,
+          "observations": 1,
+          "coverage": {
+            "source": "private-original-memory-native-source",
+            "state": "collected",
+            "records": 1,
+            "complete_scope": true,
+            "error_code": null,
+            "stopped": null
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  {
+    "format_version": 97,
+    "representation_version": 8,
+    "capture": {
+      "observation_id": "native-observation",
+      "revision": {
+        "outbox_id": "outbox",
+        "owner_epoch": "1",
+        "sequence": "2"
+      }
+    },
+    "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
+    "record_id": "e2917cf02ac9b70aa7e29ce9a95be3c30792eda5e63909ee5d1c56af978e2279",
+    "record": {
+      "stream": "activity-observations",
+      "data": {
+        "blocking_status": "unknown",
+        "waiting_on_lock": null,
+        "key": {
+          "session": {
+            "id": "61",
+            "generation": "2020-01-01T07:00:00.1533333"
+          },
+          "request": {
+            "id": "0",
+            "generation": "native-request-generation"
+          },
+          "transaction": null
+        },
+        "idle": false,
+        "scope": "request-database",
+        "state": "suspended",
+        "database": "db",
+        "command": "SELECT",
+        "last_request_age_ms": null,
+        "open_transactions": null,
+        "elapsed_ms": "1",
+        "transaction_age_ms": null,
+        "session_counters": {
+          "cpu_ms": "11",
+          "logical_reads": "18446744073709551615",
+          "physical_reads": null,
+          "writes": null
+        },
+        "request_counters": {
+          "cpu_ms": "0",
+          "logical_reads": null,
+          "physical_reads": "0",
+          "writes": null,
+          "page_server_reads": "9007199254740993"
+        },
+        "wait": {
+          "class": "execution-grant",
+          "identified_resources": [],
+          "native_type": "RESOURCE_SEMAPHORE",
+          "elapsed_ms": "1000",
+          "owners": [],
+          "resources": null
+        },
+        "query_hash": null,
+        "statement_identity": {
+          "id": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "qualifiers": {
+            "database_id": "7",
+            "native_object": "sys.dm_exec_requests.sql_handle",
+            "statement_end_offset": "-1",
+            "statement_start_offset": "0"
+          }
+        },
+        "client": {
+          "application": "private-memory-client-application",
+          "user": "private-memory-login",
+          "host": "private-memory-host"
+        },
+        "statement": {
+          "state": "available",
+          "text": "SELECT private_memory_original_column FROM dbo.private_memory_original_table WHERE id=?",
+          "sha256": "dde2fea13afe6bf88ae63b2cbf53dc3f64b8d6099e3712d2a18b1ecaf9793be8",
+          "redaction_version": 2,
+          "recompile_on_execution": false
+        },
+        "statement_maintenance": {
+          "state": "other-statement"
+        }
+      }
+    }
+  },
+  {
+    "parent": {
+      "capture": {
+        "observation_id": "native-observation",
+        "revision": {
+          "outbox_id": "outbox",
+          "owner_epoch": "1",
+          "sequence": "2"
+        }
+      },
+      "manifest_sha256": "0b744bd6e7f890114640a1f48bbbb4df11629b72e0428f9fe5e88e960f0cd142",
+      "source_scope_id": "6819da71d1c6ca3c67cc396cff59da16793fc7077654b57a702de6adcf657402",
+      "stream": "activity-observations",
+      "native_key": {
+        "kind": "activity",
+        "data": {
+          "session": {
+            "id": "61",
+            "generation": "2020-01-01T07:00:00.1533333"
+          },
+          "request": {
+            "id": "0",
+            "generation": "native-request-generation"
+          },
+          "transaction": null
+        }
+      },
+      "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
+      "record_id": "e2917cf02ac9b70aa7e29ce9a95be3c30792eda5e63909ee5d1c56af978e2279",
+      "payload_sha256": "7d4c4578d5152fad04a7a09b47c0ff01d8f6e483dcb6e5e5667278efc201247b",
+      "representation_version": 8,
+      "row_ordinal": 0
+    },
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "node",
+        "namespace": {
+          "id": "private-memory-native-namespace",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-memory-native-member",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "private-memory-native-epoch"
+    },
+    "database_writable": true,
+    "source": "private-original-memory-native-source",
+    "epoch": "private-memory-native-epoch",
+    "original_observed_at": "2020-01-01T12:00:00.000100000Z",
+    "original": {
+      "blocking_status": "unknown",
+      "waiting_on_lock": null,
+      "key": {
+        "session": {
+          "id": "61",
+          "generation": "2020-01-01T07:00:00.1533333"
+        },
+        "request": {
+          "id": "0",
+          "generation": "native-request-generation"
+        },
+        "transaction": null
+      },
+      "idle": false,
+      "scope": "request-database",
+      "state": "suspended",
+      "database": "db",
+      "command": "SELECT",
+      "last_request_age_ms": null,
+      "open_transactions": null,
+      "elapsed_ms": "1",
+      "transaction_age_ms": null,
+      "session_counters": {
+        "cpu_ms": "11",
+        "logical_reads": "18446744073709551615",
+        "physical_reads": null,
+        "writes": null
+      },
+      "request_counters": {
+        "cpu_ms": "0",
+        "logical_reads": null,
+        "physical_reads": "0",
+        "writes": null,
+        "page_server_reads": "9007199254740993"
+      },
+      "wait": {
+        "class": "execution-grant",
+        "identified_resources": [],
+        "native_type": "RESOURCE_SEMAPHORE",
+        "elapsed_ms": "1000",
+        "owners": [],
+        "resources": null
+      },
+      "query_hash": null,
+      "statement_identity": {
+        "id": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+        "qualifiers": {
+          "database_id": "7",
+          "native_object": "sys.dm_exec_requests.sql_handle",
+          "statement_end_offset": "-1",
+          "statement_start_offset": "0"
+        }
+      },
+      "client": {
+        "application": "private-memory-client-application",
+        "user": "private-memory-login",
+        "host": "private-memory-host"
+      },
+      "statement": {
+        "state": "available",
+        "text": "SELECT private_memory_original_column FROM dbo.private_memory_original_table WHERE id=?",
+        "sha256": "dde2fea13afe6bf88ae63b2cbf53dc3f64b8d6099e3712d2a18b1ecaf9793be8",
+        "redaction_version": 2,
+        "recompile_on_execution": false
+      },
+      "statement_maintenance": {
+        "state": "other-statement"
+      }
+    },
+    "statement_identity": {
+      "id": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+      "qualifiers": {
+        "database_id": "7",
+        "native_object": "sys.dm_exec_requests.sql_handle",
+        "statement_end_offset": "-1",
+        "statement_start_offset": "0"
+      }
+    }
+  }
+]

@@ -1,0 +1,230 @@
+{
+  "kind": "source-read",
+  "focus": {
+    "basis": {
+      "capture": {
+        "observation_id": "recovery-original-EngineId(\"mssql\")",
+        "revision": {
+          "outbox_id": "58670967430449a73c6af28002ded1492137c679c2b1ecdd721f54459c7862b3",
+          "owner_epoch": "1",
+          "sequence": "1"
+        }
+      },
+      "manifest_sha256": "577ca3f909905cef44f4a50110e94231e0f9cd4aa078ca8e469b1452432b2009",
+      "source_scope_id": "7cb221ee5776856565af22330602acca49c1fcb19db00a58e98913c878f71d04",
+      "stream": "activity-observations",
+      "native_key": {
+        "kind": "activity",
+        "data": {
+          "session": {
+            "id": "42",
+            "generation": "2020-01-01T10:00:00.0030000"
+          },
+          "request": {
+            "id": "0",
+            "generation": "2020-01-01T11:59:00.0030000"
+          },
+          "transaction": null
+        }
+      },
+      "batch_id": "6a1fd4775c7edf4de6becdba7b1ae88dd4c5a2ca620ed46ad10a8c26bfd0fe04",
+      "record_id": "5311cb64941ce9e1883aa9edd315143ce1c3d63878c874b5613b55e120b1b825",
+      "payload_sha256": "afe7c58ca6d9e4afcec2bf0c23c77c36a116f1fa9d27532d953b01c3859f631d",
+      "representation_version": 8,
+      "row_ordinal": 0
+    },
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "question": "readable-secondary-recovery",
+    "prerequisite": {
+      "kind": "observed-readable-secondary-reader",
+      "proof": {
+        "request": {
+          "parent": {
+            "capture": {
+              "observation_id": "recovery-original-EngineId(\"mssql\")",
+              "revision": {
+                "outbox_id": "58670967430449a73c6af28002ded1492137c679c2b1ecdd721f54459c7862b3",
+                "owner_epoch": "1",
+                "sequence": "1"
+              }
+            },
+            "manifest_sha256": "577ca3f909905cef44f4a50110e94231e0f9cd4aa078ca8e469b1452432b2009",
+            "source_scope_id": "7cb221ee5776856565af22330602acca49c1fcb19db00a58e98913c878f71d04",
+            "stream": "activity-observations",
+            "native_key": {
+              "kind": "activity",
+              "data": {
+                "session": {
+                  "id": "42",
+                  "generation": "2020-01-01T10:00:00.0030000"
+                },
+                "request": {
+                  "id": "0",
+                  "generation": "2020-01-01T11:59:00.0030000"
+                },
+                "transaction": null
+              }
+            },
+            "batch_id": "6a1fd4775c7edf4de6becdba7b1ae88dd4c5a2ca620ed46ad10a8c26bfd0fe04",
+            "record_id": "5311cb64941ce9e1883aa9edd315143ce1c3d63878c874b5613b55e120b1b825",
+            "payload_sha256": "afe7c58ca6d9e4afcec2bf0c23c77c36a116f1fa9d27532d953b01c3859f631d",
+            "representation_version": 8,
+            "row_ordinal": 0
+          },
+          "target": {
+            "scope": "database",
+            "identity": {
+              "engine": "mssql",
+              "database": "db",
+              "location": {
+                "kind": "server",
+                "host": "fixture.invalid",
+                "port": 1433,
+                "instance": null
+              },
+              "incarnation": null
+            }
+          },
+          "partition": {
+            "kind": "instance-local",
+            "member": {
+              "engine": "mssql",
+              "kind": "node",
+              "namespace": {
+                "id": "private-memory-native-namespace",
+                "qualifiers": {}
+              },
+              "native": {
+                "id": "private-memory-native-member",
+                "qualifiers": {}
+              }
+            },
+            "epoch": "private-memory-native-epoch"
+          },
+          "database_writable": false,
+          "source": "sessions",
+          "epoch": "private-memory-native-epoch",
+          "original_observed_at": "2020-01-01T12:00:00Z",
+          "original": {
+            "blocking_status": "unknown",
+            "waiting_on_lock": false,
+            "key": {
+              "session": {
+                "id": "42",
+                "generation": "2020-01-01T10:00:00.0030000"
+              },
+              "request": {
+                "id": "0",
+                "generation": "2020-01-01T11:59:00.0030000"
+              },
+              "transaction": null
+            },
+            "idle": false,
+            "scope": "request-database",
+            "state": "suspended",
+            "database": "db",
+            "command": "SELECT",
+            "last_request_age_ms": null,
+            "open_transactions": null,
+            "elapsed_ms": "120000",
+            "transaction_age_ms": null,
+            "session_counters": {
+              "cpu_ms": "11",
+              "logical_reads": "18446744073709551615",
+              "physical_reads": null,
+              "writes": null
+            },
+            "request_counters": {
+              "cpu_ms": "0",
+              "logical_reads": null,
+              "physical_reads": "0",
+              "writes": null,
+              "page_server_reads": "9007199254740993"
+            },
+            "wait": null,
+            "query_hash": null,
+            "statement_identity": {
+              "id": "AABB",
+              "qualifiers": {
+                "database_id": "7",
+                "native_object": "sys.dm_exec_requests.sql_handle",
+                "statement_end_offset": "-1",
+                "statement_start_offset": "0"
+              }
+            },
+            "client": {
+              "application": "private-memory-client-application",
+              "user": "private-memory-login",
+              "host": "private-memory-host"
+            },
+            "statement": {
+              "state": "available",
+              "text": "SELECT id FROM dbo.items WHERE secret='?'",
+              "sha256": "f51067ea11a66b1f9794de980800ad54392df44fdbbe3eb61f17dc67e163193f",
+              "redaction_version": 2,
+              "recompile_on_execution": false
+            },
+            "statement_maintenance": {
+              "state": "other-statement"
+            }
+          },
+          "statement_identity": {
+            "id": "AABB",
+            "qualifiers": {
+              "database_id": "7",
+              "native_object": "sys.dm_exec_requests.sql_handle",
+              "statement_end_offset": "-1",
+              "statement_start_offset": "0"
+            }
+          }
+        }
+      }
+    }
+  },
+  "execution": {
+    "kind": "local",
+    "scope": {
+      "target": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      },
+      "partition": {
+        "kind": "instance-local",
+        "member": {
+          "engine": "mssql",
+          "kind": "node",
+          "namespace": {
+            "id": "private-memory-native-namespace",
+            "qualifiers": {}
+          },
+          "native": {
+            "id": "private-memory-native-member",
+            "qualifiers": {}
+          }
+        },
+        "epoch": "private-memory-native-epoch"
+      },
+      "database_writable": false
+    }
+  }
+}

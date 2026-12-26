@@ -8,13 +8,12 @@ use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown};
 mod profiles;
 mod selections;
-use crate::registry::mssql::MssqlBinding;
+use crate::registry::mssql::{MssqlBinding, saved::foreign_dataset};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{NativeIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::MssqlProvider;
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_portable_roster::engine_ids;
 use selections::{selection, source_read, worker_request};
 use std::collections::BTreeSet;
@@ -220,7 +219,7 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
 #[test]
 fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connection() {
     for (dataset, kind) in [
-        (SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)), RecipeSubject::Database),
+        (foreign_dataset("mysql", "runtime-distributions"), RecipeSubject::Database),
         (SnapshotDataset::StatementCounters, RecipeSubject::Database),
         (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)), RecipeSubject::Database),
         (

@@ -1,7 +1,5 @@
 use super::*;
-use crate::capture_fixtures::{
-    baseline_profile::baseline_profile_expectation, source_partitions::replica_activity_evidence_cases,
-};
+use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use culprit_core::telemetry::{CollectionSelection, RecipeCostScope};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
@@ -37,7 +35,7 @@ fn census_request() -> CollectionRequest {
 }
 
 fn census_context() -> NativeReadContext {
-    let (source, _) = replica_activity_evidence_cases().remove(0);
+    let (source, _) = culprit_core::telemetry::fixture::recorded::replica_activity_original();
     source.activity_read_context().unwrap()
 }
 
@@ -158,12 +156,10 @@ async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_with
 
 #[tokio::test]
 async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_execution_profile_admission() {
-    use crate::capture_fixtures::current_execution_profile::{ExecutionProfileCase, current_execution_profile_fixture};
     use culprit_core::telemetry::{RecipeAdmission, RecipeExecutionAdmission, SourceReadExecutionScope};
     use culprit_model::plan::digest;
-    let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-    let focus = fixture.focus;
-    let context = focus.original_context(&fixture.basis_source).unwrap();
+    let (basis, focus) = super::saved::execution_profile_question();
+    let context = focus.original_context(&basis).unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
     let recipe =

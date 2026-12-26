@@ -12,7 +12,7 @@ use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
-use crate::capture_fixtures::page_writer::focused_role_matches;
+use crate::registry::mssql::assertions::page_writer::focused_role_matches;
 use culprit_core::telemetry::*;
 use culprit_model::time::ObservationBounds;
 use culprit_model::{

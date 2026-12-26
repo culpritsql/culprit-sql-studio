@@ -4,7 +4,7 @@ use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_mssql::request_work::page_waits::{PageWaitResolution, capture::PagePopulation};
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
-use crate::capture_fixtures::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
+use crate::registry::mssql::assertions::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
 use culprit_core::{facts::mssql::CaptureBinding, telemetry::*};
 use culprit_model::error::{Error, Result};
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop};

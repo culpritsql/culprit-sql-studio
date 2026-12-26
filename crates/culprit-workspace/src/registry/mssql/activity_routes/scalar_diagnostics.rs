@@ -13,7 +13,7 @@ use culprit_read::ReadBatch;
 use {
     crate::{
         TelemetryProvider, TelemetryRequest,
-        capture_fixtures::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
+        registry::mssql::assertions::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
     },
     culprit_core::telemetry::*,
 };

@@ -4,6 +4,8 @@ mod activity_live_routes;
 #[cfg(all(test, debug_assertions))]
 mod activity_routes;
 pub(crate) mod builtin_safety;
+#[cfg(all(test, debug_assertions))]
+mod assertions;
 mod declared;
 #[cfg(all(test, feature = "collector"))]
 mod outbox_capture;
@@ -16,6 +18,8 @@ mod question_room;
 #[cfg(test)]
 mod recipe_contract_tests;
 pub(crate) mod recipes;
+#[cfg(test)]
+mod saved;
 #[cfg(all(test, debug_assertions))]
 mod scan;
 #[cfg(all(test, debug_assertions))]

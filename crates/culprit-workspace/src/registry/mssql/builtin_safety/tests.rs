@@ -1,8 +1,7 @@
 use super::*;
-use culprit_core::telemetry::{RecipeAdmission, SourceReadQuestion};
+use culprit_core::telemetry::{RecipeAdmission, RecipeSelector, TelemetryCollection};
 use culprit_model::plan::digest;
 use culprit_mssql::activity::profile::supports_builtin_census;
-use culprit_mysql_knowledge::source_question::MysqlQuestion;
 
 #[test]
 fn only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_headers_stay_unqualified() {
@@ -33,7 +32,8 @@ fn only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_h
                 "component" => changed.component.version.as_mut().unwrap().push_str("-foreign"),
                 "budget" => changed.budget.max_queries += 1,
                 "selector" => {
-                    changed.selector = SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector()
+                    let foreign = super::super::saved::foreign_dataset("mysql", "runtime-distributions");
+                    changed.selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(foreign))
                 }
                 "version" => changed.version += 1,
                 "recipe" => changed.recipe_id = "mssql.page-wait-targets".into(),

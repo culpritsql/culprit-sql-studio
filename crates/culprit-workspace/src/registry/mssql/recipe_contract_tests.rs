@@ -1,7 +1,6 @@
 //! Exercise static registration through the same SQL Server binding used for native collection.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_protocol::recipes::RecipeSubject;
 
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
@@ -235,10 +234,10 @@ fn foreign_runtime_distributions_and_session_memory_are_rejected_before_native_w
             },
         },
     ] {
-        for dataset in [MysqlDataset::RuntimeDistributions, MysqlDataset::SessionMemory] {
+        for dataset in ["runtime-distributions", "session-memory"] {
             let request = CollectionRequest {
                 subject: subject.clone(),
-                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(dataset))),
+                selection: CollectionSelection::plain_snapshot(super::saved::foreign_dataset("mysql", dataset)),
                 budget: CollectionBudget::default(),
             };
             let error = provider

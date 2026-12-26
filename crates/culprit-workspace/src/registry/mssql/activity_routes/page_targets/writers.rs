@@ -14,7 +14,7 @@ use culprit_mssql::request_work::page_waits::writers::{MssqlPageWriteAccess, Pag
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use {
-    crate::{TelemetryProvider, TelemetryRequest, capture_fixtures::page_writer::focused_role_matches},
+    crate::{TelemetryProvider, TelemetryRequest, registry::mssql::assertions::page_writer::focused_role_matches},
     culprit_core::{
         Observation, ObservationBody,
         facts::{EngineFact, MssqlFact},

@@ -7,7 +7,7 @@ use culprit_mssql::request_work::page_waits::{
 use culprit_protocol::collector_fleet::MissingIdentity;
 
 use super::{capture_activity, capture_page_waits, holder_focus};
-use crate::capture_fixtures::{
+use crate::registry::mssql::assertions::{
     compatible_read::{require_readable_source, require_successful_reads},
     page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
 };

@@ -12,6 +12,6 @@ the affected source, row and proof fields before replacing an input. An input
 can deliberately lack rows, scope or a supported native property.
 
 The packages of the engines' adapters need no other engine, so their tests read
-questions from here (`mysql_*`, `postgres_*`) instead of building them. The test
-`recorded_captures::retained_originals_match_their_native_builders` of Workspace
-compares them with the fixtures.
+captures and questions from here (`mssql_*`, `mysql_*`, `postgres_*`) instead of
+building them. The tests `recorded_captures::retained_` of Workspace compare them
+with the fixtures.

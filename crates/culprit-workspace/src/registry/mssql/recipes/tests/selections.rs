@@ -13,43 +13,28 @@ use culprit_core::facts::mssql as binding;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, plan::digest};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql::source_read::MssqlQuestion;
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
 };
 use {
-    crate::capture_fixtures::{
-        cache_entry_memory::cache_entry_memory_comparison_evidence,
-        columnstore_rowgroups::{ColumnstoreRowgroupCase, columnstore_rowgroup_evidence},
-        current_execution_profile::{ExecutionProfileCase, current_execution_profile_fixture},
-        current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
-        full_text_populations::{FullTextPopulationCase, full_text_population_evidence},
-        investigations::{
-            InvestigationFixture, compiler_admission::compiler_admission_investigation_fixture,
-            memory::request_memory_investigation_fixture,
+    crate::registry::mssql::saved,
+    culprit_core::{
+        facts::{EngineFact, MssqlFact},
+        telemetry::fixture::{
+            cases::{ColumnstoreRowgroupCase, FullTextPopulationCase, MssqlMetadataQueueCase, TableMemoryCase},
+            recorded,
         },
-        mssql_metadata_queue::{MssqlMetadataQueueCase, mssql_metadata_queue_evidence},
-        object_definitions::tvp_loops::TvpLoopCase,
-        output_grant::output_grant_original,
-        page_task_holders::{PageTaskHolderCase, page_task_holder_evidence},
-        page_waits::shared_page_wait_evidence_cases,
-        page_writers::{PageWriterCase, page_writer_evidence},
-        query_compilation_followup::query_compilation_followup_original,
-        readable_secondary_recovery::readable_secondary_original,
-        relational_input_question::relational_input_question_fixture,
-        table_memory::{TableMemoryCase, table_memory_evidence},
-        temporary_resources::temporary_resource_basis,
-        worker_starvation::worker_starvation_basis,
     },
-    culprit_core::facts::{EngineFact, MssqlFact},
 };
 
 fn record_selection(source: CollectionDescription) -> CollectionSelection {
     source.diagnostic_focus().unwrap().activity_selection().unwrap()
 }
-fn session_wait_selection(fixture: InvestigationFixture, dataset: MssqlDataset) -> CollectionSelection {
+fn session_wait_selection(
+    (mut source, baseline, mut focus): (CollectionDescription, ExportedRecord, ActivityRequestFocus),
+    dataset: MssqlDataset,
+) -> CollectionSelection {
     // The transport fixture uses a private source label. Seal its Activity row under the SQL sessions source.
-    let mut source = fixture.baseline_source;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
         panic!("the SQL sessions fixture needs an instance member");
     };
@@ -59,12 +44,11 @@ fn session_wait_selection(fixture: InvestigationFixture, dataset: MssqlDataset) 
     snapshot.coverage.source = source.source.clone();
     let row = ExportedRecord::new_in(
         &source,
-        &fixture.baseline_record.capture,
-        fixture.baseline_record.record.clone(),
+        &baseline.capture,
+        baseline.record,
         culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
     )
     .unwrap();
-    let mut focus = fixture.intent.focus.activity_participant().unwrap().clone();
     focus.partition = source.partition.clone();
     focus.source = source.source.clone();
     focus.parent = DiagnosticEvidenceRef::from_export(&source, &digest(b"installed SQL sessions"), &row, 0).unwrap();
@@ -77,7 +61,10 @@ fn sql_scope(source: &CollectionDescription) -> &MssqlFact {
     scope
 }
 pub(super) fn worker_request(subject: &CollectionSubject) -> CollectionRequest {
-    let (mut original, records) = worker_starvation_basis(matches!(subject, CollectionSubject::Shared { .. }));
+    let (mut original, records) = match subject {
+        CollectionSubject::Shared { .. } => saved::shared_worker_queue(),
+        _ => saved::worker_queue(),
+    };
     if let CollectionSubject::Shared { resource } = subject {
         original.target = CollectionTarget::Shared(resource.clone());
         let SourcePartition::InstanceLocal { member, .. } = &mut original.partition else {
@@ -119,7 +106,7 @@ pub(super) fn worker_request(subject: &CollectionSubject) -> CollectionRequest {
     }
 }
 fn cleanup_focus() -> (SourceReadFocus, NativeReadContext) {
-    let (source, records) = temporary_resource_basis();
+    let (source, records) = saved::temporary_space();
     let revision =
         Some(CaptureRevision { outbox_id: "controlled-outbox".into(), owner_epoch: "1".into(), sequence: "1".into() });
     let capture = CaptureIdentity { observation_id: "controlled-cleanup-basis".into(), revision };
@@ -147,26 +134,24 @@ pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubj
     };
     let (focus, execution) = match question {
         SourceReadQuestion::ReadableSecondaryRecovery => {
-            let original = readable_secondary_original(engine_ids::MSSQL);
-            (original.focus, original.execution)
+            return saved::secondary_recovery_question();
         }
         SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation) => return worker_request(subject).selection,
         SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory) => {
-            let original = query_compilation_followup_original();
-            (original.focus, original.execution)
+            return saved::compilation_history_question();
         }
         SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention) => {
-            let original = output_grant_original();
-            (original.focus, original.execution)
+            let (_, focus, execution) = saved::output_grant_question();
+            (focus, execution)
         }
         SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents) => {
-            let original = output_grant_original();
-            let mut context = original.source.activity_read_context().unwrap();
+            let (source, original, _) = saved::output_grant_question();
+            let mut context = source.activity_read_context().unwrap();
             let CollectionTarget::Database(database) = &mut context.target else { panic!("a request's database") };
             // The answer comes from the database's own history, which outlives the process that served the request.
             database.incarnation = Some("controlled-logical-database".into());
             let prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedLogRateWait);
-            let focus = SourceReadFocus { question, prerequisite, target: context.target.clone(), ..original.focus };
+            let focus = SourceReadFocus { question, prerequisite, target: context.target.clone(), ..original };
             let execution = execution(&focus, &context);
             (focus, execution)
         }
@@ -176,33 +161,33 @@ pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubj
             (focus, execution)
         }
         SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext) => {
-            let original = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
-            let context = original.focus.original_context(&original.activity_source).unwrap();
-            let execution = execution(&original.focus, &context);
-            (original.focus, execution)
+            let (source, focus) = saved::relational_input_question();
+            let context = focus.original_context(&source).unwrap();
+            let execution = execution(&focus, &context);
+            (focus, execution)
         }
         SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile) => {
-            let original = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-            let context = original.focus.original_context(&original.basis_source).unwrap();
-            let execution = execution(&original.focus, &context);
-            (original.focus, execution)
+            let (source, focus) = saved::execution_profile_question();
+            let context = focus.original_context(&source).unwrap();
+            let execution = execution(&focus, &context);
+            (focus, execution)
         }
         SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions) => {
             // The plan that the same request asks for by its whole context, as a poll names it.
-            let original = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
-            let context = original.focus.original_context(&original.activity_source).unwrap();
+            let (source, original) = saved::relational_input_question();
+            let context = original.original_context(&source).unwrap();
             let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context: plan, .. }) =
-                &original.focus.prerequisite
+                &original.prerequisite
             else {
                 panic!("the plan of a request")
             };
             let statements = vec![plan.as_ref().into()];
             let prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements });
-            let focus = SourceReadFocus { question, prerequisite, ..original.focus };
+            let focus = SourceReadFocus { question, prerequisite, ..original };
             let execution = execution(&focus, &context);
             (focus, execution)
         }
-        SourceReadQuestion::Postgres(_) | SourceReadQuestion::Mysql(_) => panic!("a question of another engine"),
+        _ => panic!("a question of another engine"),
     };
     CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) }
 }
@@ -243,14 +228,14 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
             CollectionSelection::plain_snapshot(dataset)
         }
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
-            record_selection(mssql_current_work_evidence(MssqlWorkCase::Observed).0)
+            record_selection(recorded::mssql_current_work_evidence_cases().remove(0).0)
         }
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
-            record_selection(mssql_metadata_queue_evidence(MssqlMetadataQueueCase::Observed).0)
+            record_selection(recorded::mssql_metadata_queue_evidence(MssqlMetadataQueueCase::RunningHolder).0)
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) => match kind {
             Focused::PageWait => {
-                let mut selection = shared_page_wait_evidence_cases()
+                let mut selection = recorded::page_wait_evidence_cases()
                     .into_iter()
                     .find_map(|(source, _)| source.diagnostic_focus().and_then(|focus| focus.activity_selection()))
                     .expect("recorded original page wait");
@@ -267,7 +252,7 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                 selection
             }
             Focused::PageWaitTasks => {
-                let (source, _) = page_task_holder_evidence(PageTaskHolderCase::QualifiedBoth);
+                let (source, _) = saved::page_task_holders();
                 let focus = source.focus().unwrap();
                 binding::page_wait_tasks_selection(
                     focus.parent.capture_ref(),
@@ -284,37 +269,35 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
                     }],
                 )
             }
-            Focused::PageTaskHolders => {
-                record_selection(page_task_holder_evidence(PageTaskHolderCase::QualifiedBoth).0)
-            }
-            Focused::PageWaitWriters => record_selection(page_writer_evidence(PageWriterCase::TargetWriter).0),
+            Focused::PageTaskHolders => record_selection(saved::page_task_holders().0),
+            Focused::PageWaitWriters => record_selection(saved::page_writers().0),
             Focused::RequestMemory => {
-                session_wait_selection(request_memory_investigation_fixture(), MssqlDataset::CurrentRequestMemory)
+                session_wait_selection(saved::request_memory_wait(), MssqlDataset::CurrentRequestMemory)
             }
             Focused::CompilationAdmission => {
-                session_wait_selection(compiler_admission_investigation_fixture(), MssqlDataset::CompilerAdmission)
+                session_wait_selection(saved::compiler_wait(), MssqlDataset::CompilerAdmission)
             }
             Focused::TableMemory => {
-                let (source, _) = table_memory_evidence(TableMemoryCase::Exact);
+                let (source, _) = recorded::table_memory_evidence(TableMemoryCase::Exact);
                 let MssqlFact::TableMemoryScope { target, .. } = sql_scope(&source) else { panic!("selected table") };
                 binding::table_memory_selection(target.clone())
             }
             Focused::FullTextPopulations => {
-                let (source, _) = full_text_population_evidence(FullTextPopulationCase::Processing);
+                let (source, _) = recorded::full_text_population_evidence(FullTextPopulationCase::Processing);
                 let MssqlFact::FullTextPopulationsScope { target, .. } = sql_scope(&source) else {
                     panic!("selected full-text population")
                 };
                 binding::full_text_populations_selection(target.clone())
             }
             Focused::ColumnstoreRowgroups => {
-                let (source, _) = columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States);
+                let (source, _) = recorded::columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States);
                 let MssqlFact::ColumnstoreRowgroupsScope { target, .. } = sql_scope(&source) else {
                     panic!("selected columnstore rowgroups")
                 };
                 binding::columnstore_rowgroups_selection(target.clone())
             }
             Focused::CacheEntryMemory => {
-                let [(source, _), _] = cache_entry_memory_comparison_evidence();
+                let (source, _) = saved::cache_entry_memory();
                 let MssqlFact::CacheEntryMemoryScope { focus, .. } = sql_scope(&source) else {
                     panic!("selected cache entry")
                 };

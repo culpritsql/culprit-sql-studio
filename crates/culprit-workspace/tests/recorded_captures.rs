@@ -84,6 +84,70 @@ fn retained_originals_match_their_native_builders() {
     check_retained_original("postgres_transaction_metadata_question", question(metadata.focus, metadata.execution));
 }
 
+/// What the tests of SQL Server's adapter read.
+#[cfg(all(feature = "mssql", debug_assertions))]
+#[tokio::test]
+async fn retained_inputs_of_sql_servers_adapter_match_their_native_builders() {
+    use native::{
+        activity, cache_entry_memory, current_execution_profile as profile, investigations,
+        object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence},
+        output_grant, page_task_holders, page_writers, query_compilation_followup, readable_secondary_recovery,
+        relational_input_question as relational, temporary_resources, worker_starvation,
+    };
+    let [cache_entry, _] = cache_entry_memory::cache_entry_memory_comparison_evidence();
+    check_retained_original("mssql_cache_entry_memory", cache_entry);
+    let holders = page_task_holders::PageTaskHolderCase::QualifiedBoth;
+    check_retained_original("mssql_page_task_holders", page_task_holders::page_task_holder_evidence(holders));
+    let writers = page_writers::PageWriterCase::TargetWriter;
+    check_retained_original("mssql_page_writers", page_writers::page_writer_evidence(writers));
+    check_retained_original("mssql_retained_plan", tvp_loop_evidence(TvpLoopCase::MissingBinding));
+    check_retained_original("mssql_scalar_blocking", activity::scalar_blocking_activity_evidence());
+    check_retained_original("mssql_worker_queue", worker_starvation::worker_starvation_basis(false));
+    check_retained_original("mssql_shared_worker_queue", worker_starvation::worker_starvation_basis(true));
+    check_retained_original("mssql_temporary_space", temporary_resources::temporary_resource_basis());
+
+    for (name, wait) in [
+        ("mssql_compiler_wait", investigations::compiler_admission::compiler_admission_investigation_fixture()),
+        ("mssql_request_memory_wait", investigations::memory::request_memory_investigation_fixture()),
+    ] {
+        let focus = wait.intent.focus.activity_participant().unwrap();
+        check_retained_original(name, (&wait.baseline_source, &wait.baseline_record, focus));
+    }
+    check_retained_original("mssql_page_wait_investigation", investigations::investigation_fixture().intent);
+
+    let compiled = query_compilation_followup::query_compilation_followup_original();
+    check_retained_original("mssql_compilation_history_question", question(compiled.focus, compiled.execution));
+    let recovery = readable_secondary_recovery::readable_secondary_original(engine_ids::MSSQL);
+    check_retained_original("mssql_secondary_recovery_question", question(recovery.focus, recovery.execution));
+    let output = output_grant::output_grant_original();
+    check_retained_original("mssql_output_grant_question", (output.source, output.focus, output.execution));
+    let running = profile::current_execution_profile_fixture(profile::ExecutionProfileCase::Observed);
+    check_retained_original("mssql_execution_profile_question", (running.basis_source, running.focus));
+    let read_twice = TvpLoopCase::RepeatedAccess;
+    let asked = relational::relational_input_question_fixture(read_twice);
+    check_retained_original("mssql_relational_input_question", (asked.activity_source, asked.focus));
+    let owner = scripted_plan_owner().await;
+    let asked = relational::relational_input_question_fixture_for_owner(read_twice, &owner);
+    check_retained_original("mssql_cached_plan_question", (owner, asked.focus));
+}
+
+/// The database that the scripted server of the adapter's tests has.
+#[cfg(all(feature = "mssql", debug_assertions))]
+async fn scripted_plan_owner() -> culprit_protocol::NativeReadContext {
+    use culprit_mssql::row::Val;
+    use culprit_mssql_provider::native_test_support::scripted;
+    let database = scripted::replace(
+        &scripted::database_context(3),
+        &[
+            ("observed_at", Val::Text("2020-01-01T12:00:03Z".into())),
+            ("selected_database_id", Val::Int(7)),
+            ("catalog_database_id", Val::Int(7)),
+            ("updateability", Val::Text("READ_WRITE".into())),
+        ],
+    );
+    scripted::cache::original_owner(scripted::instance_metadata(), scripted::instance_epoch(100), database).await
+}
+
 fn question(focus: SourceReadFocus, execution: SourceReadExecutionScope) -> CollectionSelection {
     CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) }
 }

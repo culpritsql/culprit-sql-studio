@@ -131,8 +131,7 @@ fn require_positive(report: &FullTextPopulationReport, records: &[&TelemetryReco
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
-    use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
+    use culprit_core::telemetry::fixture::{cases::FullTextPopulationCase, recorded::full_text_population_evidence};
 
     #[test]
     fn runtime_positive_needs_actual_full_population_rows_and_qualified_native_status() {

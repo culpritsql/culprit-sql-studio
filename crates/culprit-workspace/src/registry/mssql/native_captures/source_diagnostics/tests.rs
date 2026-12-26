@@ -1,5 +1,5 @@
 use super::*;
-use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
+use crate::registry::mssql::saved;
 use culprit_model::{CaptureIdentity, error::Result, error_detail::CollectionStop};
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 use std::sync::{
@@ -45,13 +45,13 @@ impl CaptureSource<BuiltinCaptureFiles> for Original {
     }
 }
 fn row() -> TelemetryRecord {
-    let (_, mut records) = tvp_loop_evidence(TvpLoopCase::MissingBinding);
+    let (_, mut records) = saved::retained_plan();
     assert_eq!(records.len(), 1);
     records.remove(0)
 }
 fn original(page: Result<CollectionRead>) -> (SourceDiagnostics, Arc<Calls>) {
     let calls = Arc::new(Calls::default());
-    let source = tvp_loop_evidence(TvpLoopCase::MissingBinding).0;
+    let source = saved::retained_plan().0;
     // Only delegation is under test; this controlled protocol identity grants no source or artifact authority.
     let capture = CaptureIdentity { observation_id: "owned-diagnostic-protocol".into(), revision: None };
     (
@@ -112,7 +112,7 @@ async fn native_errors_keep_their_original_stop_and_diagnostic_facts_never_inclu
     let error = spy.read_page(TelemetryStream::ObjectDefinitions, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(spy.failure_samples, 0);
-    let source = tvp_loop_evidence(TvpLoopCase::MissingBinding).0;
+    let source = saved::retained_plan().0;
     let facts = row_facts(&source, &row());
     assert_eq!(facts["kind"], "mssql-retained-plan");
     assert_eq!(facts["record_valid"], true);

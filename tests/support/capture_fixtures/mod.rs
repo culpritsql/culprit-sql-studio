@@ -42,8 +42,6 @@ pub mod columnstore;
 pub mod columnstore_rowgroups;
 #[cfg(any(test, feature = "collector"))]
 pub mod commit_pipeline;
-#[cfg(test)]
-pub mod compatible_read;
 pub mod compilation_definitions;
 pub mod compilation_intervals;
 pub mod completed_spills;
@@ -91,13 +89,9 @@ pub mod object_definitions;
 pub mod observations;
 pub mod output_blocking;
 pub mod output_grant;
-#[cfg(test)]
-pub mod page_holder;
 pub mod page_server_reads;
 pub mod page_task_holders;
 pub mod page_waits;
-#[cfg(test)]
-pub mod page_writer;
 pub mod page_writers;
 pub mod performance_counters;
 pub mod pool_settings;
@@ -113,8 +107,6 @@ pub mod relational_input_question;
 pub mod replication;
 pub mod request_memory;
 pub mod resource_io;
-#[cfg(test)]
-pub mod scalar_plan_diagnostics;
 pub mod session_census;
 pub mod session_memory;
 #[cfg(any(test, feature = "collector"))]

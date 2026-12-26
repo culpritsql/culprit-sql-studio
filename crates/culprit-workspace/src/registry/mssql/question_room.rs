@@ -2,7 +2,6 @@
 //! asks. If a question doesn't fit, nobody asks it, and the incident never says what it was meant to find out.
 
 use super::activity_routes::page_targets::{holder_focus, writer_focus};
-use crate::capture_fixtures::investigations::investigation_fixture;
 use culprit_admission::durable_fs;
 use culprit_collector::{capture_binding::ManifestWithBinding, collection_files::MAX_MANIFEST_BYTES};
 use culprit_core::telemetry::{
@@ -78,7 +77,7 @@ fn written(value: &impl Serialize) -> usize {
 
 /// The size of the file, written as the collector writes it. The answer repeats the question, except the chain.
 fn size_of(focus: &DiagnosticFocus) -> usize {
-    let mut intent = investigation_fixture().intent;
+    let mut intent = super::saved::page_wait_investigation();
     intent.focus = focus.clone();
     let manifest = CollectionManifest {
         format_version: culprit_protocol::EXPORT_FORMAT_VERSION,

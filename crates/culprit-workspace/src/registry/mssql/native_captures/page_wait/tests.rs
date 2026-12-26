@@ -3,7 +3,7 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSI
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 fn focus() -> ActivityWaitFocus {
-    crate::capture_fixtures::page_waits::shared_page_wait_evidence_cases()
+    culprit_core::telemetry::fixture::recorded::page_wait_evidence_cases()
         .into_iter()
         .find_map(|(source, _)| match source.observation {
             SourceObservation::Snapshot {
