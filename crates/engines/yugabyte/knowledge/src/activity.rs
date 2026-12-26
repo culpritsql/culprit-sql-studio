@@ -63,6 +63,11 @@ pub fn node_id(value: &str) -> Option<String> {
     (value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())).then_some(value)
 }
 
+/// A process is only known by its node, because every node counts its own.
+pub(crate) fn session_id(node: &str, process: impl std::fmt::Display) -> String {
+    format!("{node}/{process}")
+}
+
 fn relation(cluster: bool) -> &'static str {
     if cluster { r#"pg_catalog."gv$pg_stat_activity""# } else { "pg_catalog.pg_stat_activity" }
 }

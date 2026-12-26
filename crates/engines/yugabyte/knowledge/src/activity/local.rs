@@ -22,7 +22,7 @@ pub struct LocalParticipants {
 pub fn qualify(actor: ActivityRow, node: &str) -> Result<BackendPoint> {
     let mut point = actor.into_point()?;
     point.blocking_status = ActivityBlockingStatus::Unknown;
-    point.key.session.id = format!("{node}/{}", point.key.session.id);
+    point.key.session.id = super::session_id(node, &point.key.session.id);
     if let Some(identity) = &mut point.statement_identity {
         identity.qualifiers.insert("node".into(), node.into());
     }

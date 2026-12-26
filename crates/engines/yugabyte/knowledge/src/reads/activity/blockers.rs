@@ -4,7 +4,7 @@
 //! nothing else. A statement without a transaction has no name in the view. The session history says that its session waits
 //! and in which part of a table, so its blocker is only concluded: everybody who waits there waits for the same one.
 use super::lock_waits::{LockWaits, MAX_ASKED, Sample, Wait, read_lock_waits, read_samples};
-use crate::family::activity_point::BackendPoint;
+use crate::{activity::session_id, family::activity_point::BackendPoint};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
     ActivityKey, Counter, ErrorCode, Result, UtcInstant,
@@ -288,7 +288,7 @@ impl Polled {
         let Some(request) = &row.key.request else { return false };
         let times = [&sample.at, &request.generation, &locks.at].map(|at| UtcInstant::parse(at));
         let [Ok(sampled), Ok(began), Ok(viewed)] = times else { return false };
-        row.key.session.id == format!("{}/{}", self.node, sample.pid)
+        row.key.session.id == session_id(&self.node, &sample.pid)
             && sampled >= began
             && (sampled.datetime() - viewed.datetime()).abs() <= SAME_MOMENT
     }
