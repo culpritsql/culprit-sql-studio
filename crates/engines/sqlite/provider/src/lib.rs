@@ -679,7 +679,8 @@ mod tests {
         .unwrap();
         let source = culprit_sqlite_knowledge::reads::CATALOG;
         assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_model::SourceState::Partial);
-        assert!(snapshot.fields().notes.iter().any(|note| note.collector == source));
+        let mut refused = snapshot.fields().closed.iter().flat_map(|closed| &closed.sources);
+        assert!(refused.any(|refused| refused.source.as_str() == source), "the report names what was refused");
         assert!(!snapshot.fields().server.has(culprit_model::Capability::TableStats));
         assert!(snapshot.fields().tables.iter().any(|table| table.name == "items"));
     }
