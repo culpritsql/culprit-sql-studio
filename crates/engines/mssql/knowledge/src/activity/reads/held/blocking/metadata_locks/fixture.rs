@@ -1,5 +1,5 @@
 use crate::activity::locks::{MssqlLockTransaction, MssqlObjectLockResource};
-use crate::activity::reads::held::blocking::fixture::bound;
+use crate::activity::reads::held::blocking::fixture::{Answers, bound};
 use crate::activity::reads::held::blocking::metadata_locks::data::{NativeEntry, NativeLock, NativeTask};
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::fixture::participant;
@@ -135,12 +135,12 @@ pub fn endpoint(entries: Vec<NativeEntry>) -> Vec<NativeRow> {
 }
 
 pub fn replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
-    let mut replies = bound();
-    replies.push(Ok(actors()));
-    replies.push(Ok(first));
-    replies.push(Ok(last));
-    replies.push(Ok(vec![participant(0, &actors()[0])]));
-    replies.extend(bound());
-    replies.push(Ok(vec![details(0, "SELECT id FROM dbo.orders")]));
-    replies
+    Answers {
+        server: bound,
+        sessions: Ok(actors()),
+        locks: vec![Ok(first), Ok(last)],
+        check: Some(Ok(vec![participant(0, &actors()[0])])),
+        parts: vec![Ok(vec![details(0, "SELECT id FROM dbo.orders")])],
+    }
+    .in_order()
 }

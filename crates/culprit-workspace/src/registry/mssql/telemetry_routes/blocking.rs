@@ -6,6 +6,7 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_mssql::activity::blocking::SOURCE as BLOCKING_SOURCE;
+use culprit_mssql::activity::reads::held::blocking::fixture::Answers;
 use culprit_mssql::activity::reads::held::fixture::details;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
@@ -65,16 +66,14 @@ fn participant(ordinal: i64, row: &NativeRow) -> NativeRow {
 }
 
 fn blocking_replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Replies {
-    let mut result = bound();
-    result.push(Ok(rows));
-    if enrich {
-        result.push(Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]));
+    Answers {
+        server: bound,
+        sessions: Ok(rows),
+        locks: Vec::new(),
+        check: observed.then(|| Ok(vec![participant(0, &waiter())])),
+        parts: enrich.then(|| Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")])).into_iter().collect(),
     }
-    if observed {
-        result.push(Ok(vec![participant(0, &waiter())]));
-    }
-    result.extend(bound());
-    result
+    .in_order()
 }
 
 async fn blocking_focus() -> ActivityRequestFocus {
@@ -247,16 +246,20 @@ async fn tighter_allowance_and_incomplete_final_proof_never_publish_a_verified_c
         selection: CollectionSelection::focused_blocking(focus),
         budget: CollectionBudget::default(),
     };
-    let mut values = blocking_replies(vec![waiter(), owner()], true, true);
-    values[8] = Err(ScriptError::Stopped(CollectionStop::CancellationUnconfirmed));
-    let (mut source, trace) = self::source(values, &request, Some(1));
-    trace.unconfirmed_shutdown();
-    assert_eq!(
-        CollectionStop::from_error(&source.describe().await.unwrap_err()),
-        CollectionStop::CancellationUnconfirmed
-    );
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+    // The last proof of the server, and the texts behind it.
+    for unconfirmed in [7, 8] {
+        let mut values = blocking_replies(vec![waiter(), owner()], true, true);
+        values[unconfirmed] = Err(ScriptError::Stopped(CollectionStop::CancellationUnconfirmed));
+        let (mut source, trace) = self::source(values, &request, Some(1));
+        trace.unconfirmed_shutdown();
+        assert_eq!(
+            CollectionStop::from_error(&source.describe().await.unwrap_err()),
+            CollectionStop::CancellationUnconfirmed
+        );
+        assert_eq!(source.query_count() as usize, unconfirmed + 1, "nothing follows a stop that nobody confirmed");
+        assert!(source.finish().await.is_err());
+        assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+    }
 }
 
 #[tokio::test]

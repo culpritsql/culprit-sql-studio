@@ -14,6 +14,7 @@ use culprit_model::{
     error::ErrorCode,
     identity::DatabaseIdentity,
 };
+use culprit_mssql::activity::reads::held::blocking::fixture::Answers;
 use culprit_mssql::activity::reads::held::fixture::{details, with_session};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
@@ -91,16 +92,14 @@ fn bound() -> Replies {
 }
 
 fn blocking_replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Replies {
-    let mut result = bound();
-    result.push(Ok(if rows.is_empty() { vec![blocking_authority()] } else { rows }));
-    if enrich {
-        result.push(Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]));
+    Answers {
+        server: bound,
+        sessions: Ok(if rows.is_empty() { vec![blocking_authority()] } else { rows }),
+        locks: Vec::new(),
+        check: observed.then(|| Ok(vec![participant(0, &waiter())])),
+        parts: enrich.then(|| Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")])).into_iter().collect(),
     }
-    if observed {
-        result.push(Ok(vec![participant(0, &waiter())]));
-    }
-    result.extend(bound());
-    result
+    .in_order()
 }
 
 /// The answer to the last question, which asks for the texts that the sessions themselves don't show any more.
@@ -475,18 +474,20 @@ fn metadata_endpoint(entries: &[serde_json::Value]) -> Vec<NativeRow> {
     rows
 }
 
+fn schema_answers(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Answers {
+    let texts =
+        vec![details(0, "SELECT id FROM dbo.orders"), details(1, "ALTER TABLE dbo.orders ADD pending int NULL")];
+    Answers {
+        server: bound,
+        sessions: Ok(schema_actors()),
+        locks: vec![Ok(first), Ok(last)],
+        check: Some(Ok(vec![participant(0, &schema_actors()[0])])),
+        parts: vec![Ok(texts)],
+    }
+}
+
 fn schema_replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Replies {
-    let mut replies = bound();
-    replies.push(Ok(schema_actors()));
-    replies.push(Ok(first));
-    replies.push(Ok(vec![
-        details(0, "SELECT id FROM dbo.orders"),
-        details(1, "ALTER TABLE dbo.orders ADD pending int NULL"),
-    ]));
-    replies.push(Ok(last));
-    replies.push(Ok(vec![participant(0, &schema_actors()[0])]));
-    replies.extend(bound());
-    replies
+    schema_answers(first, last).in_order()
 }
 
 #[tokio::test]
@@ -519,12 +520,12 @@ async fn bound_schema_wait_proves_metadata_queue_cascade_and_intent_shared_and_g
     for rows in [&mut first, &mut last] {
         rows[1] = fields(&rows[1], &[("checked_wait_type", Val::Text("LCK_M_IS".into()))]);
     }
-    let mut values = schema_replies(first, last);
-    let Ok(rows) = &mut values[3] else { panic!() };
+    let mut values = schema_answers(first, last);
+    let Ok(rows) = &mut values.sessions else { panic!() };
     rows[0] = fields(&rows[0], &[("wait_type", Val::Text("LCK_M_IS".into()))]);
-    let Ok(final_check) = &mut values[7] else { panic!() };
-    final_check[0] = fields(&final_check[0], &[("checked_wait_type", Val::Text("LCK_M_IS".into()))]);
-    let (mut source, _) = open_source(values, &request, Some(1));
+    let Some(Ok(check)) = &mut values.check else { panic!() };
+    check[0] = fields(&check[0], &[("checked_wait_type", Val::Text("LCK_M_IS".into()))]);
+    let (mut source, _) = open_source(values.in_order(), &request, Some(1));
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -617,12 +618,11 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 
-    let mut limited_values = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
-    drop(limited_values.remove(6).unwrap());
-    drop(limited_values.remove(4).unwrap());
+    let whole = || schema_answers(metadata_endpoint(&base), metadata_endpoint(&base));
+    let limited_values = Answers { locks: Vec::new(), ..whole() };
     let limited_request =
         blocking_request(focus.clone(), CollectionBudget { max_snapshot_rows: 3, ..Default::default() });
-    let (mut source, _) = open_source(limited_values, &limited_request, Some(1));
+    let (mut source, _) = open_source(limited_values.in_order(), &limited_request, Some(1));
     let description = source.describe().await.unwrap();
     let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -658,21 +658,27 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     assert!(records.iter().all(TelemetryRecord::is_valid));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut sql_denied = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
-    sql_denied[5] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
-    let (mut source, trace) = open_source(sql_denied, &request, Some(1));
+    // Another connection brings the second list of locks, so the two say nothing about one server.
+    let (mut source, trace) = open_source(whole().in_order(), &request, Some(1));
     trace.change_generation_at(6);
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    // The server names no text, and then it refuses or loses the question for the one that the poll had recorded.
-    for (error, reason) in lost_answers() {
-        let mut empty_sql = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
-        empty_sql[5] = Ok(Vec::new());
-        empty_sql.push(Err(error));
-        let (mut source, _) = open_source(empty_sql, &request, Some(1));
+    // The server refuses or loses the question for the texts, or it names none. The graph is complete by then. The last
+    // one also gives up the connection.
+    let lost = lost_answers().map(|(error, reason)| (Err(error), reason, false));
+    let refused = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
+    let others = [
+        (Ok(Vec::new()), PayloadUnavailable::SourceUnavailable, false),
+        (refused, PayloadUnavailable::Restricted, true),
+    ];
+    for (texts, reason, gives_up_the_connection) in lost.into_iter().chain(others) {
+        let (mut source, trace) = open_source(Answers { parts: vec![texts], ..whole() }.in_order(), &request, Some(1));
+        if gives_up_the_connection {
+            trace.change_generation_at(11);
+        }
         let description = source.describe().await.unwrap();
         let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

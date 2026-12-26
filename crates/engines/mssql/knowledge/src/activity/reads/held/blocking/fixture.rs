@@ -39,17 +39,46 @@ pub fn bound() -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![Ok(vec![platform()]), Ok(vec![epoch(100)]), Ok(vec![replace(&authority(3), &[("replica_id", Val::Null)])])]
 }
 
-pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<ReadResult<Vec<NativeRow>>> {
-    let mut result = bound();
-    result.push(Ok(if rows.is_empty() { vec![replace(&authority(3), &[("replica_id", Val::Null)])] } else { rows }));
-    if observed {
-        result.push(Ok(vec![crate::activity::reads::held::page_targets::fixture::participant(0, &waiter())]));
+pub type Reply = ReadResult<Vec<NativeRow>>;
+
+/// The answers to one follow-up. A test names them, and only this knows in which order the reader asks.
+pub struct Answers {
+    /// Which server and which database it is, before and after the graph.
+    pub server: fn() -> Vec<Reply>,
+    pub sessions: Reply,
+    /// Two lists that have to agree, or none.
+    pub locks: Vec<Reply>,
+    /// What the request that waits does now, if it is still there.
+    pub check: Option<Reply>,
+    /// The texts, who took the lock and the name of what was locked, as far as somebody asks for them.
+    pub parts: Vec<Reply>,
+}
+
+impl Answers {
+    pub fn in_order(self) -> Vec<Reply> {
+        let Self { server, sessions, locks, check, parts } = self;
+        let mut replies = server();
+        replies.push(sessions);
+        replies.extend(locks);
+        replies.extend(check);
+        replies.extend(server());
+        replies.extend(parts);
+        replies
     }
-    result.extend(bound());
-    if enrich {
-        result.push(Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]));
+}
+
+pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<Reply> {
+    let nobody = || vec![replace(&authority(3), &[("replica_id", Val::Null)])];
+    let check = || Ok(vec![crate::activity::reads::held::page_targets::fixture::participant(0, &waiter())]);
+    let text = || Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]);
+    Answers {
+        server: bound,
+        sessions: Ok(if rows.is_empty() { nobody() } else { rows }),
+        locks: Vec::new(),
+        check: observed.then(check),
+        parts: enrich.then(text).into_iter().collect(),
     }
-    result
+    .in_order()
 }
 
 /// Edition, version and replica.

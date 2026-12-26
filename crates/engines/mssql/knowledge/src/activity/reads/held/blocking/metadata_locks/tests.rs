@@ -70,7 +70,9 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
     assert_eq!(gatekeeper.requested_mode, Some(MssqlObjectLockMode::SchemaModification));
     assert_eq!(gatekeeper.blockers[0].granted_modes, [MssqlObjectLockMode::Other("IX".into())]);
     assert_eq!(current.query_count(), 11, "eleven actual reader dispatches plus existing session SET");
-    assert_eq!(current.session().calls[4].sql, current.session().calls[6].sql);
+    let calls = &current.session().calls;
+    assert_eq!(calls[4].sql, calls[5].sql, "nothing comes between the two lists that have to agree");
+    assert!(calls[10].sql.contains("@text"), "the texts come after the last check of the graph");
     assert_eq!(current.session().calls[4].limit, 4);
     let [SqlParameter::Text(cohort), SqlParameter::Integer(limit)] = current.session().calls[4].parameters.as_slice()
     else {

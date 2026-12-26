@@ -322,9 +322,8 @@ fn a_question_that_the_load_stopped_says_so_and_what_happens_next() {
         "This follow-up was cut off, and the server hasn't confirmed that it stopped. Until it has, Culprit reads \
          nothing more there."
     );
-    for other in [None, Some(CollectionStop::TimedOut)] {
-        assert_eq!(said(other), "The source was unavailable.");
-    }
+    assert_eq!(said(Some(CollectionStop::TimedOut)), "This follow-up ran out of time before it had everything.");
+    assert_eq!(said(None), "The source was unavailable.");
 }
 
 #[test]
