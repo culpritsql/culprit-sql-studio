@@ -12,8 +12,9 @@ use culprit_protocol::{
     CollectionSubject,
     DatasetFields::{self, Native},
     SourcePartition,
+    activity::{ActivityRequestFocus, ActivityWaitClass, SnapshotSelectionFocus},
     collection_selection::SelectionTarget,
-    own_focus::QuestionRead,
+    own_focus::{FocusedQuestion, QuestionRead},
 };
 
 const OPERATIONAL: DatasetFields<MssqlDataset> = DatasetFields::Operational;
@@ -119,6 +120,41 @@ fn a_page_follow_up_needs_the_read_it_started_from() {
             assert_eq!(named, kind);
         }
     }
+}
+
+/// The request that a poll saw decides which recipe looks it up, and what it waited for decides whether it may.
+#[test]
+fn a_waiting_request_is_looked_up_only_with_the_recipe_for_its_wait() {
+    type Focus = SnapshotSelectionFocus<MssqlActivityPoint>;
+    type Question = MssqlDiagnosticFocus<MssqlActivityPoint>;
+    let page = page_waits::writer().0.waiter;
+    let waiting = |class| {
+        let mut request: ActivityRequestFocus<MssqlActivityPoint> = page.participant.clone();
+        request.original.wait.as_mut().unwrap().class = Some(class);
+        Focus::Request(Box::new(request))
+    };
+    let on_a_page = Focus::Wait { focus: Box::new(page.clone()), waiters: None };
+    let for_memory = waiting(ActivityWaitClass::ExecutionGrant);
+    let to_compile = waiting(ActivityWaitClass::CompilationAdmission);
+    let refused =
+        |dataset, focus: &Focus| Question::admit_request(dataset, focus, None, &CollectionSubject::Database).is_err();
+    use MssqlFocusedRecipeKind as Kind;
+    let memory = MssqlDataset::CurrentRequestMemory;
+    for (dataset, focus, kind) in [
+        (MssqlDataset::PageWaitTargets, &on_a_page, Kind::PageWait),
+        (memory, &for_memory, Kind::RequestMemory),
+        (MssqlDataset::CompilerAdmission, &to_compile, Kind::CompilationAdmission),
+    ] {
+        assert_eq!(Question::recipe_of_request(dataset, focus, None), Some(kind));
+        assert_eq!(Question::of_request(dataset, focus, None).map(|asked| asked.recipe()), Some(kind));
+        assert!(!refused(dataset, focus), "{kind:?}");
+        assert_eq!(Question::recipe_of_request(MssqlDataset::TableMemory, focus, None), None, "{kind:?}");
+        assert!(refused(MssqlDataset::TableMemory, focus), "{kind:?}");
+    }
+    assert!(refused(memory, &to_compile) && refused(MssqlDataset::CompilerAdmission, &for_memory));
+    let server = &page.participant.partition;
+    let elsewhere = Question::recipe_of_request(memory, &for_memory, Some(server));
+    assert_eq!(elsewhere, None, "only the database itself knows a request's memory");
 }
 
 #[test]
