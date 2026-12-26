@@ -5,10 +5,13 @@ use culprit_core::telemetry::{
     PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadFocus,
     SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
 };
-use culprit_model::{derived_diagnosis::DerivedParticipantRole, error_detail::DeliveryProblem};
+use culprit_model::{
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole},
+    error_detail::DeliveryProblem,
+};
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
-use culprit_protocol::derived_diagnosis::participants::DerivedParticipants;
+use culprit_protocol::{derived_diagnosis::participants::DerivedParticipants, diagnostic_revision::Recurrence};
 
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
@@ -252,10 +255,15 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
         .unwrap();
     let explanations = IncidentExplanations::new(&[]);
     let saved = explanations.for_episode_in(&episode, &culprit_portable_roster::builtin_roster()).unwrap().explanation;
-    assert!(saved.claims.is_empty() && saved.action.is_none() && saved.verify.is_none());
+    // The polls counted the wait. Only the original says what it was for.
+    let Some(Recurrence::Wait(polled)) = &episode.recurrence else { panic!("two polls saw the wait") };
+    let counted = culprit_checks::blocking::how_often(polled).into_iter();
+    let counted = counted.map(|said| (DerivedClaimKind::Observed, said)).collect::<Vec<_>>();
+    assert_eq!(saved.claims, counted);
+    assert!(saved.action.is_none() && saved.verify.is_none());
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let explained = explanations.for_episode_in(&episode, &roster).unwrap().explanation;
-    assert!(explained.claims.is_empty());
+    assert_eq!(explained.claims, counted);
     assert!(explained.context_evidence.is_empty());
 
     let originals: [&NativeProjection<'_>; 1] = [&original];
@@ -268,6 +276,6 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
         )
         .unwrap()
         .explanation;
-    assert!(!saved.claims.is_empty());
+    assert!(saved.claims.len() > counted.len());
     assert_eq!((admitted.claims, admitted.action, admitted.verify), (saved.claims, saved.action, saved.verify));
 }
