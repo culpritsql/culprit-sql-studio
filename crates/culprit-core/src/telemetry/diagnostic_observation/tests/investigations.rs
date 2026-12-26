@@ -248,6 +248,18 @@ fn exact_receipt_digest_prevents_float_equality_from_substituting_different_acco
 }
 
 #[test]
+fn an_approval_whose_measurement_was_exchanged_under_the_same_name_admits_no_question() {
+    let mut scenario = scenario();
+    let intent = scenario.intent();
+    let approved = intent.qualification.measured().unwrap().clone();
+    let budget = CollectionBudget::default();
+    assert!(intent.matches_admission(&scenario.episode, &scenario.recipe, &scenario.component, &budget));
+    scenario.receipt().evidence.manifest_sha256 = digest(b"another measurement").into();
+    assert_eq!(scenario.receipt().key().unwrap(), approved.key().unwrap(), "every reader sees the same");
+    assert!(!intent.matches_admission(&scenario.episode, &scenario.recipe, &scenario.component, &budget));
+}
+
+#[test]
 fn every_caller_ceiling_must_accommodate_the_exact_tested_budget_without_resizing_the_work() {
     let scenario = scenario();
     let intent = scenario.intent();

@@ -133,7 +133,8 @@ impl Files {
 }
 
 fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
-    // Analyzer, rules, approved display labels, input captures and origin are bound by the validated analysis ID.
+    // Analyzer, rules, approved display labels and origin are bound by the validated analysis ID. Of the input captures it
+    // has only the names, so their digests count here.
     // Destructure exhaustively so adding description fields requires an explicit replay-identity decision.
     let DerivedDiagnosisDescription {
         analysis_id,
@@ -144,7 +145,7 @@ fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
         recorded_at: _,
         observed_from,
         observed_until,
-        inputs: _,
+        inputs,
         origin: _,
         input_read_complete,
         counts,
@@ -161,6 +162,7 @@ fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
             analysis_id,
             observed_from,
             observed_until,
+            inputs,
             input_read_complete,
             counts,
             output_coverage,
@@ -206,4 +208,23 @@ pub(crate) fn complete_output(tx: &CaptureTx<'_>, validated: &ValidatedCapture) 
 
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output;
+
+    /// Its ID names the captures that it read, so the same analysis of an exchanged one still has the same ID.
+    #[test]
+    fn an_analysis_of_an_exchanged_capture_is_not_the_one_that_is_saved() {
+        let (_, saved) = derived_diagnosis_output(false, false);
+        for position in 0..saved.description.inputs.len() {
+            let mut exchanged = saved.clone();
+            exchanged.description.inputs[position].capture.manifest_sha256 = digest(b"another capture").into();
+            assert_eq!(exchanged.description.expected_analysis_id().unwrap(), saved.description.analysis_id);
+            assert_ne!(content_digest(&exchanged).unwrap(), content_digest(&saved).unwrap(), "input {position}");
+        }
+        assert_eq!(content_digest(&saved.clone()).unwrap(), content_digest(&saved).unwrap());
+    }
 }
