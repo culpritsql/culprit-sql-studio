@@ -1,7 +1,7 @@
 //! How long a limit was reached. One capture of a resource history is often shorter than half an hour, so what the
 //! captures before it measured counts too.
 use super::{HoursBefore, Ledger, ReadInterval, pages::combine, take};
-use culprit_check_kit::evidence::{LIMIT_REACHED_PERCENT, LIMIT_TIGHT_PERCENT};
+use culprit_check_kit::evidence::{limit_is_reached, limit_is_tight};
 use culprit_model::{
     Result, UtcInstant,
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LimitsInUse, UtcHour},
@@ -132,8 +132,8 @@ fn add(page: &mut HourPage, seconds: f64, limits: &LimitsInUse) {
         let counted = [
             Some((LedgerMeasure::Used, used)),
             Some((LedgerMeasure::SecondsRead, time)),
-            (percent >= LIMIT_TIGHT_PERCENT).then_some((LedgerMeasure::SecondsNearLimit, time)),
-            (percent >= LIMIT_REACHED_PERCENT).then_some((LedgerMeasure::SecondsAtLimit, time)),
+            limit_is_tight(percent).then_some((LedgerMeasure::SecondsNearLimit, time)),
+            limit_is_reached(percent).then_some((LedgerMeasure::SecondsAtLimit, time)),
         ];
         for (measure, value) in counted.into_iter().flatten() {
             let key = LedgerKey { subject: limit.clone(), by: None, measure };

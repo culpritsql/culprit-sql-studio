@@ -1,7 +1,7 @@
 //! Display the same qualified native measurements used for tier findings.
 
-use super::{Dimension, LIMIT_REACHED_PERCENT, ResourceUsage, WATCH_SHARE};
-use culprit_check_kit::evidence::LIMIT_MEASURED_SECONDS;
+use super::{Dimension, ResourceUsage, WATCH_SHARE};
+use culprit_check_kit::evidence::{LIMIT_MEASURED_SECONDS, LIMIT_REACHED_PERCENT};
 use culprit_model::i18n::{Message, recipe};
 use culprit_model::resources::{DataIoAccounting, LimitUse, ResourceSample, Signal, SignalStatus, SignalUnit};
 use culprit_model::{Severity, SignalScope, format, t};

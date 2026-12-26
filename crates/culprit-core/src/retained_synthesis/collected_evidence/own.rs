@@ -12,7 +12,7 @@ use crate::{
     },
     waits::PressureNative,
 };
-use culprit_check_kit::evidence::LIMIT_REACHED_PERCENT;
+use culprit_check_kit::evidence::limit_is_reached;
 use culprit_checks::{
     ledger::{ReadInterval, SeenLimits, see_limits},
     replica_lag::{Lasting, missing_confirmation},
@@ -596,7 +596,7 @@ pub(crate) fn write_limits(
 /// sample stands for this one.
 fn rows_at_limit(rows: &[(usize, f64)]) -> Vec<usize> {
     let reached: Vec<_> =
-        rows.iter().filter(|(_, percent)| *percent >= LIMIT_REACHED_PERCENT).map(|&(position, _)| position).collect();
+        rows.iter().filter(|(_, percent)| limit_is_reached(*percent)).map(|&(position, _)| position).collect();
     if reached.is_empty() { rows.last().map(|&(position, _)| position).into_iter().collect() } else { reached }
 }
 

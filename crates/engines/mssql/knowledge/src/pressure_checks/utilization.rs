@@ -1,6 +1,6 @@
 //! The native sampling clock, accounting and thresholds are shared by tier findings and health gauges.
 
-use culprit_check_kit::evidence::{LIMIT_REACHED_PERCENT, limit_is_measured};
+use culprit_check_kit::evidence::{limit_is_measured, limit_is_reached};
 use culprit_model::{
     MeasurementScope, Severity,
     cause::CauseSubject,
@@ -157,7 +157,7 @@ impl Dimension {
             average: values.iter().map(|(_, v)| v).sum::<f64>() / n,
             reached: LimitReached {
                 peak: values.iter().map(|(_, v)| *v).fold(0.0, f64::max),
-                at_limit: values.iter().filter(|(_, v)| *v >= LIMIT_REACHED_PERCENT).count() as f64 / n,
+                at_limit: values.iter().filter(|(_, v)| limit_is_reached(*v)).count() as f64 / n,
                 hours: seconds / 3600.0,
                 measured: limit_is_measured(observed, seconds),
             },
