@@ -108,6 +108,8 @@ pub enum UnknownTaker {
     OpenTransaction,
     /// The statement runs inside another one, for example in a trigger, and that one can have taken it.
     InsideAnotherStatement,
+    /// SQL Server doesn't show this login how the request was started, so another statement can run around this one.
+    StartNotShown,
     /// SQL Server didn't say enough about the transaction or the procedure.
     Unclear,
     /// Nobody has tried what SQL Server shows in this case.
@@ -359,6 +361,15 @@ struct Held {
     owner_id: Option<String>,
 }
 
+/// What became of the question how a request was started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Started {
+    Shown,
+    Refused,
+    /// Azure SQL Database shows it only to the owner of the database.
+    NotAsked,
+}
+
 /// What one read saw of a head. A column that SQL Server left empty stays `None`.
 struct Look {
     at: String,
@@ -366,6 +377,9 @@ struct Look {
     /// The login sees what belongs to other sessions.
     all_visible: bool,
     clr_enabled: Option<i64>,
+    started: Started,
+    /// Azure SQL Database has no Service Broker.
+    has_service_broker: bool,
     still_runs: bool,
     still_idle: bool,
     /// The request that waited still does, and names the head itself.
@@ -407,6 +421,13 @@ impl Look {
             },
             all_visible: boolean(row, "all_visible")?,
             clr_enabled: optional_integer(row, "clr_enabled")?,
+            started: match text(row, "started")?.as_str() {
+                "shown" => Started::Shown,
+                "refused" => Started::Refused,
+                "not-asked" => Started::NotAsked,
+                _ => return Err(invalid_data()),
+            },
+            has_service_broker: boolean(row, "has_service_broker")?,
             still_runs: boolean(row, "still_runs")?,
             still_idle: boolean(row, "still_idle")?,
             named_as_blocker: boolean(row, "named_as_blocker")?,
@@ -535,8 +556,13 @@ impl Look {
             None => return Err(self.missing(UnknownTaker::Unclear)),
         }
         // Service Broker starts procedures by itself, and nobody has sent them.
-        if self.event_type.as_deref().is_none_or(|event| event == "No Event") {
-            return Err(self.missing(UnknownTaker::NotTried(NotTried::ServiceBroker)));
+        if self.has_service_broker {
+            if self.started != Started::Shown {
+                return Err(UnknownTaker::RightMissing);
+            }
+            if self.event_type.as_deref().is_none_or(|event| event == "No Event") {
+                return Err(self.missing(UnknownTaker::NotTried(NotTried::ServiceBroker)));
+            }
         }
         self.alone()?;
         match self.opened_by_user {
@@ -560,6 +586,8 @@ impl Look {
         let level = self.nest_level.ok_or(UnknownTaker::Unclear)?;
         let statement = decode_statement_identity(statement).ok_or(UnknownTaker::Unclear)?;
         let sent_as_such = self.sent_as_such == Some(true);
+        // The second level is the one of a parameterized statement that the client sent, and of what a trigger calls.
+        let start_not_shown = level == 2 && self.started != Started::Shown;
         if mssql_module_of_handle(statement.handle).is_some() {
             match (self.module_type.as_deref(), self.native) {
                 (Some("P"), Some(false)) => {}
@@ -567,12 +595,16 @@ impl Look {
                 (Some("P") | None, _) => return Err(UnknownTaker::Unclear),
                 (Some(_), _) => return Err(UnknownTaker::InsideAnotherStatement),
             }
-        } else if level > 0 && !sent_as_such && self.clr_enabled == Some(1) {
+        } else if level > 0 && !sent_as_such && !start_not_shown && self.clr_enabled == Some(1) {
             return Err(UnknownTaker::NotTried(NotTried::ClrCode));
         }
         // A trigger adds a level, and so does what it calls. A call from the client is the first level, and
         // sp_executesql takes one for itself and one for its text.
         let direct = level <= 1 || level == 2 && (self.event_type.as_deref() == Some("RPC Event") || sent_as_such);
-        if direct { Ok(()) } else { Err(UnknownTaker::InsideAnotherStatement) }
+        match direct {
+            true => Ok(()),
+            false if start_not_shown => Err(UnknownTaker::StartNotShown),
+            false => Err(UnknownTaker::InsideAnotherStatement),
+        }
     }
 }

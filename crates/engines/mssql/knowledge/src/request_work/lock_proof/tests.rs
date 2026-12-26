@@ -81,11 +81,14 @@ fn key(session: i16, request: bool) -> ActivityKey {
         transaction: None,
     }
 }
+/// The recorded servers show how a request was started, and they have Service Broker.
 pub(crate) fn row(ordinal: i64, line: &Value) -> NativeRow {
     let mut columns = vec![
         ("ordinal", Val::Int(ordinal)),
         ("read_at", Val::Text("2026-11-13T11:00:01.1234567Z".into())),
         ("locks", Val::Text(line["locks"].to_string())),
+        ("started", Val::Text(line["started"].as_str().unwrap_or("shown").into())),
+        ("has_service_broker", Val::Bool(line["has_service_broker"].as_bool().unwrap_or(true))),
     ];
     for column in [
         "list",
@@ -162,6 +165,77 @@ async fn each_planted_case_gets_the_answer_that_its_script_knows() {
         seen.insert(case);
     }
     assert!(TOOK_IT.iter().chain(LAST_REQUEST).all(|case| seen.contains(*case)), "{seen:?}");
+}
+
+/// The same look on Azure SQL Database by a login that doesn't own the database. An error of
+/// sys.dm_exec_input_buffer leaves the same row on another server.
+fn start_not_shown(mut line: Value, started: &str, has_service_broker: bool) -> Value {
+    line["started"] = json!(started);
+    line["has_service_broker"] = json!(has_service_broker);
+    line["look"]["event_type"] = Value::Null;
+    line["look"]["sent_as_such"] = Value::Null;
+    line
+}
+
+/// Whoever took the lock in one of these cases, the answer never names another statement than with the whole look.
+#[tokio::test]
+async fn without_the_start_of_a_request_only_a_direct_call_is_proven() {
+    let mut proven = BTreeSet::new();
+    let mut open = BTreeSet::new();
+    for line in RECORDED.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()) {
+        let case = line["case"].as_str().unwrap().to_owned();
+        // Azure SQL Database has no Service Broker, so nothing like this happens there.
+        if case == "7i" {
+            continue;
+        }
+        let whole = answer(&line).await;
+        let level = line["look"]["nest_level"].as_i64();
+        let running = line["last_started"].is_null();
+        for started in ["not-asked", "refused"] {
+            let found = answer(&start_not_shown(line.clone(), started, false)).await;
+            let what = format!("{case}, {}, {started}", line["what"]);
+            if found == LockTaker::Unknown(UnknownTaker::StartNotShown) {
+                assert_eq!((level, running), (Some(2), true), "{what}");
+                open.insert(case.clone());
+            } else {
+                assert_eq!(found, whole, "{what}");
+                proven.extend((found == FROM_LOCKS).then(|| case.clone()));
+            }
+            // Elsewhere Service Broker can have started it, and then nothing about a running request is proven.
+            let elsewhere = answer(&start_not_shown(line.clone(), started, true)).await;
+            let hidden = LockTaker::Unknown(UnknownTaker::RightMissing);
+            assert!(elsewhere == hidden || elsewhere == found && !matches!(found, FROM_LOCKS), "{what}: {elsewhere:?}");
+        }
+    }
+    // A batch, a procedure that the client calls, and in contrast both ways to reach the second level.
+    assert!(["1a", "1c"].iter().all(|case| proven.contains(*case)), "{proven:?}");
+    assert!(["1b", "1f", "1n"].iter().all(|case| open.contains(*case)), "{open:?}");
+}
+
+/// A CLR procedure reaches the first level too.
+#[tokio::test]
+async fn clr_code_stays_in_question_without_the_start_of_a_request() {
+    for (case, expected) in [("1i", UnknownTaker::NotTried(NotTried::ClrCode)), ("1b", UnknownTaker::StartNotShown)] {
+        let line = start_not_shown(with(case, "clr_enabled", json!(1)), "not-asked", false);
+        assert_eq!(answer(&line).await, LockTaker::Unknown(expected), "{case}");
+    }
+}
+
+/// The statement about the start of a request has a TRY of its own after everything else that the proof needs. What the
+/// server does with each error is tried on a real one.
+#[test]
+fn an_error_about_the_start_of_a_request_costs_nothing_else() {
+    let sql = sql::query();
+    let parts = sql.split("BEGIN TRY").collect::<Vec<_>>();
+    let [_, _, facts, start] = parts.as_slice() else { panic!("{} parts", parts.len()) };
+    assert!(facts.contains("INSERT @fact") && !facts.contains("dm_exec_input_buffer"));
+    let (tried, caught) = start.split_once("END TRY").unwrap();
+    assert!(tried.contains("dm_exec_input_buffer") && tried.trim_end().ends_with("SET @started='shown';"));
+    let caught = caught.split_once("END CATCH").unwrap().0;
+    let errors = caught.split_once("NOT IN(").unwrap().1.split_once(')').unwrap().0;
+    let errors = errors.split(',').collect::<Vec<_>>();
+    assert!(["262", "297", "300", "916"].iter().all(|error| errors.contains(error)), "{errors:?}");
+    assert!(!errors.contains(&"1222"), "a lock timeout ends the whole look");
 }
 
 #[tokio::test]

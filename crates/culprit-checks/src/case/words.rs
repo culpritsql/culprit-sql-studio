@@ -401,6 +401,7 @@ pub(super) fn unproven(reason: &DerivedUnproven) -> Message {
         DerivedUnproven::Indistinguishable => message!("view.case.unproven.indistinguishable"),
         DerivedUnproven::Refused { refusal } => message!("view.case.unproven.refused", reason = refusal.message()),
         DerivedUnproven::QueuedBehindAnother => message!("view.case.unproven.queued_behind_another"),
+        DerivedUnproven::StartNotShown => message!("view.case.unproven.start_not_shown"),
         DerivedUnproven::AnswerIncomplete => message!("view.case.unproven.answer_incomplete"),
         DerivedUnproven::NotAsked => message!("view.case.unproven.not_asked"),
         DerivedUnproven::UntestedLock { native_kind } => {

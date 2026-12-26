@@ -403,6 +403,7 @@
   "view.case.unproven.queued_behind_another": "None of its locks conflicts with what the other session asked for. A request ahead of it in the queue can be the reason.",
   "view.case.unproven.read_stopped": "Which statement took the lock isn't known, because the look at the session didn't finish. {reason}",
   "view.case.unproven.refused": "Which statement took the lock isn't known. {reason}",
+  "view.case.unproven.start_not_shown": "Which statement took the lock isn't known. The server doesn't show this login how the request was started, so the statement can run inside another one, for example in a trigger.",
   "view.case.unproven.statement_changed": "Which statement took the lock isn't known. The session already ran something else when it was looked at.",
   "view.case.unproven.untested_lock": "Which statement took the lock isn't known. Culprit has no tested proof for this kind of lock: {kind}.",
   "view.case.unproven.untested_situation": "Which statement took the lock isn't known. Culprit has no tested proof for this situation: {kind}.",

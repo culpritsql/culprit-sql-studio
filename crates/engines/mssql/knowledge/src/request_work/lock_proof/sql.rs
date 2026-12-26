@@ -2,8 +2,15 @@
 use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, SERVER_STATE};
 
 pub fn query() -> String {
-    TEMPLATE.replace("{SERVER_STATE}", SERVER_STATE).replace("{MISSING_RIGHT_ERRORS}", MISSING_RIGHT_ERRORS)
+    TEMPLATE
+        .replace("{SERVER_STATE}", SERVER_STATE)
+        .replace("{MISSING_RIGHT_ERRORS}", MISSING_RIGHT_ERRORS)
+        .replace("{NO_ACCESS_TO_DATABASE}", NO_ACCESS_TO_DATABASE)
 }
+
+/// The login isn't let into a database. Azure SQL Database can answer sys.dm_exec_input_buffer with an error about
+/// `master`, although the login may read everything else here.
+const NO_ACCESS_TO_DATABASE: &str = "916";
 
 // SQL Server builds all rows of sys.dm_tran_locks before a filter applies, and it also does that once more for each
 // join with the same view. So the view is read once for all heads, and only after a counter has said how many locks the
@@ -23,6 +30,10 @@ pub fn query() -> String {
 //
 // SQL Server knows no row counts for its own views. For the transactions of 12 heads it chose hash joins over whole
 // catalog tables, 88 milliseconds of CPU instead of 2. LOOP JOIN keeps it from that.
+//
+// On Azure SQL Database only the owner of the database sees how the request of another session was started. Others can
+// get an error there. So nobody else asks for it, and an error costs only this part.
+// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-input-buffer-transact-sql
 //
 // Both catalog views run READ UNCOMMITTED, like every read. They then don't wait for somebody who alters the procedure.
 const TEMPLATE: &str = r#"
@@ -86,18 +97,27 @@ BEGIN TRY
   LEFT JOIN sys.dm_tran_session_transactions s ON s.session_id=h.session_id AND s.transaction_id=h.transaction_id
   LEFT JOIN sys.objects o ON o.object_id=h.module_id AND h.module_database=DB_ID()
   LEFT JOIN sys.sql_modules m ON m.object_id=o.object_id OPTION(MAXDOP 1,LOOP JOIN);
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
+END CATCH;
+DECLARE @azure bit=CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN 1 ELSE 0 END,@started varchar(10)='not-asked';
+IF @azure=0 OR HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()),'DATABASE','CONTROL')=1
+BEGIN TRY
  UPDATE f SET event_type=b.event_type,sent_as_such=CASE WHEN x.text IS NOT NULL AND b.event_info IS NOT NULL THEN
   CASE WHEN CONVERT(varbinary(max),x.text)=CONVERT(varbinary(max),b.event_info) THEN 1 ELSE 0 END END
   FROM @fact f JOIN @head h ON h.session_id=f.session_id JOIN @request r ON r.session_id=f.session_id
   OUTER APPLY sys.dm_exec_input_buffer(h.session_id,h.request_id) b
   OUTER APPLY sys.dm_exec_sql_text(CASE WHEN r.nest_level>0 AND h.handle<0x03 THEN h.handle END) x
   OPTION(MAXDOP 1,LOOP JOIN);
+ SET @started='shown';
 END TRY
 BEGIN CATCH
- IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;
+ IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS},{NO_ACCESS_TO_DATABASE}) THROW;
+ SET @started='refused';
 END CATCH;
 SELECT /* culprit */ h.ordinal,CONVERT(varchar(40),SYSUTCDATETIME(),126)+'Z' AS read_at,@list AS list,@held AS locks_held,CONVERT(bit,{SERVER_STATE}) AS all_visible,
- @clr AS clr_enabled,
+ @clr AS clr_enabled,@started AS started,CONVERT(bit,1-@azure) AS has_service_broker,
  CONVERT(bit,CASE WHEN EXISTS(SELECT 1 FROM sys.dm_exec_requests e WHERE e.session_id=h.session_id
  AND e.request_id=h.request_id AND e.transaction_id=h.transaction_id AND e.sql_handle=h.handle
  AND e.statement_start_offset=h.begins AND e.statement_end_offset=h.ends) THEN 1 ELSE 0 END) AS still_runs,

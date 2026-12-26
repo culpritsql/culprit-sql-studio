@@ -566,6 +566,9 @@ pub enum DerivedUnproven {
     Refused { refusal: SourceRefusal },
     /// None of its locks conflicts with what the other one asked for. Somebody ahead of it in the queue can be the reason.
     QueuedBehindAnother,
+    /// The server doesn't show this login how the request was started. So nobody knows whether another statement, for
+    /// example one with a trigger, runs around this one.
+    StartNotShown,
     /// The server answered without a value that the proof needs.
     AnswerIncomplete,
     /// More sessions blocked others than one look takes.
@@ -597,6 +600,7 @@ impl DerivedUnproven {
             | Self::NoCurrentStatement
             | Self::Indistinguishable
             | Self::QueuedBehindAnother
+            | Self::StartNotShown
             | Self::AnswerIncomplete
             | Self::NotAsked => {}
         }

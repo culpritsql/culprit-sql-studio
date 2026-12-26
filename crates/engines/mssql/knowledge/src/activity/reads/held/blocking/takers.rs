@@ -116,6 +116,7 @@ impl ChainEnd {
             }
             UnknownTaker::OpenCursor => DerivedUnproven::AnotherHolderPossible,
             UnknownTaker::OpenTransaction => DerivedUnproven::EarlierStatements,
+            UnknownTaker::StartNotShown => DerivedUnproven::StartNotShown,
             UnknownTaker::Unclear => DerivedUnproven::AnswerIncomplete,
             UnknownTaker::NotTried(NotTried::LockedResource) => match self.kind {
                 Some(kind) => DerivedUnproven::UntestedLock { native_kind: kind.into() },

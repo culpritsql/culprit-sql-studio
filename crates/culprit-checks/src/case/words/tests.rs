@@ -253,6 +253,7 @@ fn every_reason_for_an_unproven_statement_has_a_sentence_of_its_own() {
             refusal: SourceRefusal::missing_right(&[DeclaredRight::everywhere("VIEW DATABASE STATE")]),
         },
         DerivedUnproven::QueuedBehindAnother,
+        DerivedUnproven::StartNotShown,
         DerivedUnproven::AnswerIncomplete,
         DerivedUnproven::NotAsked,
         DerivedUnproven::UntestedLock { native_kind: "METADATA".into() },

@@ -108,6 +108,7 @@ const UNPROVEN: Record<Exclude<DerivedUnproven["kind"], "refused" | "read-stoppe
   "no-current-statement": key("view.case.unproven.no_current_statement"),
   indistinguishable: key("view.case.unproven.indistinguishable"),
   "queued-behind-another": key("view.case.unproven.queued_behind_another"),
+  "start-not-shown": key("view.case.unproven.start_not_shown"),
   "answer-incomplete": key("view.case.unproven.answer_incomplete"),
   "not-asked": key("view.case.unproven.not_asked"),
   "untested-lock": key("view.case.unproven.untested_lock"),
