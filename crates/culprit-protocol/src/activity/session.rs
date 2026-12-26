@@ -1,7 +1,8 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
-use super::{ActivitySession, RunKey, RunningRequest};
+use super::{ActivitySession, CountedWaiters, RunKey, RunningRequest};
 use culprit_model::{
     ActivityKey, ClientName, Counter, NativeIdentity,
+    derived_diagnosis::DerivedUnseen,
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
@@ -33,11 +34,19 @@ pub trait NativeSessionDetails: Sized {
     fn key_has_established_generation(_key: &ActivityKey) -> bool {
         false
     }
-    /// The transaction that this session has open, if the activity key doesn't already name it.
+    /// The transaction that this session has open, as the server names it. `None` if the read has no name of it.
     fn open_transaction(&self) -> Option<&str>;
     /// When the last request of the session began and ended, as the server says it. A session that runs nothing did
     /// nothing else since if both are still the same.
     fn last_request(&self) -> Option<(&str, &str)> {
+        None
+    }
+    /// How many statements wait for this session. `None` if the server didn't count them.
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        None
+    }
+    /// Why this read has no session for a transaction that the request waits for. `None` if the server didn't say.
+    fn unseen_owner(&self, _transaction: &str) -> Option<&DerivedUnseen> {
         None
     }
     /// What the server's query history calls the current statement, if the server said so while it ran.
@@ -136,6 +145,14 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn last_request(&self) -> Option<(&str, &str)> {
         self.native.as_deref().and_then(Native::last_request)
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.native.as_deref().and_then(Native::counted_waiters)
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        self.native.as_deref().and_then(|native| native.unseen_owner(transaction))
     }
 
     fn history_name(&self) -> Option<NativeIdentity> {

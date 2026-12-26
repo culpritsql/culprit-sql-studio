@@ -9,7 +9,13 @@ use crate::{
         },
     },
 };
-use culprit_model::{Counter, derived_diagnosis::DerivedPartKind, finding::Confidence, i18n::Message};
+use culprit_model::{
+    Counter,
+    derived_diagnosis::{DerivedPartKind, DerivedWaitBasis},
+    finding::Confidence,
+    i18n::Message,
+};
+use culprit_protocol::activity::CountedWaiters;
 use culprit_protocol::derived_diagnosis::participants::{
     DerivedPartProof, DerivedParticipant, DerivedSharedWait, DerivedSightingWait, DerivedUnproven, DerivedWaitCount,
 };
@@ -26,6 +32,12 @@ fn cost(case: &Case) -> (Option<u32>, Option<u64>, f64) {
     let found = Waits::of(&case.participants, Default::default(), None).impact;
     let waiting = found.waiting.as_ref();
     (waiting.map(|one| one.requests), waiting.and_then(|one| one.longest_ms).map(Counter::get), found.score.round())
+}
+
+/// The server counted so many who waited for this head.
+fn counted(mut head: DerivedParticipant, at_least: u32, longest_ms: Option<u64>) -> DerivedParticipant {
+    head.sightings[0].waiters = Some(CountedWaiters { at_least, longest_ms: longest_ms.map(Counter::new) });
+    head
 }
 
 fn headline(judged: &JudgedCase) -> Option<String> {
@@ -218,4 +230,67 @@ fn a_responsible_part_is_the_headline_before_its_worker() {
     let mut limit = case([affected("75")]);
     limit.blame(part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit)).unwrap();
     assert!(headline(&limit.judge()).unwrap().contains("nightly"));
+}
+
+#[test]
+fn those_whom_the_server_only_counted_are_part_of_the_cost_and_of_the_headline() {
+    let nameless = case([counted(head("61"), 14, Some(40_000))]);
+    assert_eq!(cost(&nameless), (Some(14), Some(40_000), cost(&case([waited("75", FIRST, Some(40_000))])).2));
+    let judged = nameless.judge();
+    assert_eq!((judged.verdict.status, judged.verdict.confidence.level), (Status::ActorOnly, Confidence::Medium));
+    assert!(judged.verdict.impact.waiting.as_ref().unwrap().at_least);
+    let said = headline(&judged).unwrap();
+    assert!(said.starts_with("Session 61 kept at least 14 requests waiting. The longest had waited 40"), "{said}");
+    let untimed = headline(&case([counted(head("61"), 1, None)]).judge()).unwrap();
+    assert_eq!(untimed, "Session 61 kept at least 1 request waiting.");
+}
+
+#[test]
+fn a_named_waiter_is_one_of_the_counted_ones_and_is_never_added_to_them() {
+    let with_names = |count: u32, longest: u64| {
+        let found = case([counted(head("61"), count, Some(longest)), waited("75", FIRST, Some(3_000)), affected("76")]);
+        let found = found.judge();
+        let waiting = found.verdict.impact.waiting.clone().unwrap();
+        (waiting.requests, waiting.longest_ms.unwrap().get(), waiting.at_least)
+    };
+    assert_eq!(with_names(14, 9_000), (14, 9_000, true));
+    assert_eq!(with_names(1, 1_000), (2, 3_000, true));
+    let nobody = case([counted(head("61"), 0, None), waited("75", FIRST, Some(3_000))]).judge();
+    assert!(!nobody.verdict.impact.waiting.as_ref().unwrap().at_least);
+    assert!(headline(&nobody).unwrap().starts_with("Session 61 kept 1 request waiting"));
+    assert_eq!(cost(&case([counted(head("61"), 0, None)])), (None, None, 22.0));
+}
+
+/// Its statement is known for certain. That the others waited for it isn't, so nobody calls it responsible.
+#[test]
+fn a_blocker_that_only_follows_from_the_others_is_never_more_than_supported() {
+    let judged = |bases: &[DerivedWaitBasis], count: Option<u32>| {
+        let end = with(head("61"), responsible(native("s"), OWN_TRANSACTION));
+        let end = match count {
+            Some(count) => counted(end, count, None),
+            None => end,
+        };
+        let mut blocked = case([end, affected("75"), affected("76")]);
+        for (waiter, basis) in ["75", "76"].into_iter().zip(bases) {
+            blocked
+                .connect(culprit_protocol::derived_diagnosis::participants::DerivedWaitEdge {
+                    basis: *basis,
+                    ..edge(waiter, "61", 2_000)
+                })
+                .unwrap();
+        }
+        let verdict = blocked.judge().verdict;
+        let reasons = verdict.confidence.reasons.iter().map(|reason| reason.message().render());
+        let said = reasons.filter(|reason| reason.contains("didn't name the blocker of this wait itself")).count();
+        (verdict.status, verdict.confidence.level, said)
+    };
+    use DerivedWaitBasis::{Concluded, EngineReported};
+    let supported = (Status::CandidatesOnly, Confidence::Medium, 1);
+    assert_eq!(judged(&[Concluded], None), supported);
+    assert_eq!(judged(&[Concluded, Concluded], None), supported, "the same reason is told once");
+    assert_eq!(judged(&[Concluded], Some(0)), supported);
+    let confirmed = |said| (Status::StatementConfirmed, Confidence::High, said);
+    assert_eq!(judged(&[Concluded, EngineReported], None), confirmed(1), "the server named it for one of them");
+    assert_eq!(judged(&[Concluded], Some(1)), confirmed(1), "the server counted somebody who waits for it");
+    assert_eq!((judged(&[EngineReported], None), judged(&[], None)), (confirmed(0), confirmed(0)));
 }

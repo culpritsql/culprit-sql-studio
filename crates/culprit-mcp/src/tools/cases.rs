@@ -174,7 +174,7 @@ struct Participant<'a> {
     client_library: &'a Option<ClientName>,
     client_process_id: &'a Option<String>,
     sightings: Cut<&'a DerivedSighting>,
-    unseen: Option<DerivedUnseen>,
+    unseen: Option<&'a DerivedUnseen>,
     statements: Cut<Said<Statement<'a>>>,
     /// Statements of which one is responsible, and nothing says which.
     narrowed: Cut<Said<Narrowed<'a>>>,
@@ -200,7 +200,7 @@ impl<'a> Participant<'a> {
             client_library: &row.client_library,
             client_process_id: &row.client_process_id,
             sightings: Cut::new(&row.sightings, STATEMENT_LIMIT, |seen| seen),
-            unseen: row.unseen,
+            unseen: row.unseen.as_ref(),
             statements: Cut::new(&row.statements, STATEMENT_LIMIT, |known| {
                 Said::new(Statement::of_participant(known), &words::statement(known, row))
             }),

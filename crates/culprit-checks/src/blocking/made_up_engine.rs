@@ -1,10 +1,11 @@
 //! An engine that doesn't exist, so the blocking rules are tested without any real engine's words.
 
-use std::convert::Infallible;
+use std::{collections::BTreeMap, convert::Infallible};
 
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
+    derived_diagnosis::DerivedUnseen,
     identity::{
         BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle,
     },
@@ -17,8 +18,8 @@ use culprit_protocol::{
     TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
-        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainRead, NativeSessionDetails, RequestPoint,
-        RunKey, RunningRequest,
+        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainRead, CountedWaiters,
+        NativeSessionDetails, RequestPoint, RunKey, RunningRequest,
     },
     batch_id,
     blocking::{BlockingClassifier, HeadKind},
@@ -84,12 +85,14 @@ impl BlockingClassifier for MadeUpEngine {
     }
 }
 
-/// This engine names the transaction of a session next to the activity key.
+/// This engine names the transaction of a session next to the activity key. It can count those who wait for a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Details {
     transaction: Option<String>,
     last_request: Option<[String; 2]>,
     reserved_memory: Option<Counter>,
+    waiters: Option<CountedWaiters>,
+    unseen: BTreeMap<String, DerivedUnseen>,
 }
 
 impl NativeSessionDetails for Details {
@@ -104,6 +107,14 @@ impl NativeSessionDetails for Details {
     }
     fn last_request(&self) -> Option<(&str, &str)> {
         self.last_request.as_ref().map(|[began, ended]| (began.as_str(), ended.as_str()))
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.waiters
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        self.unseen.get(transaction)
     }
 
     fn history_name(&self) -> Option<NativeIdentity> {
@@ -199,6 +210,19 @@ pub(super) fn after_request<Lock>(point: Point<Lock>, began: &str, ended: &str) 
 /// Says how much memory the server has set aside for its statement.
 pub(super) fn with_memory<Lock>(point: Point<Lock>, bytes: u64) -> Point<Lock> {
     let details = Details { reserved_memory: Some(Counter::new(bytes)), ..details_of(&point) };
+    with_details(point, details)
+}
+
+/// The server counted so many who wait for this session, and how long the longest of them had waited.
+pub(crate) fn waited_for<Lock>(point: Point<Lock>, at_least: u32, longest_ms: u64) -> Point<Lock> {
+    let longest_ms = (at_least > 0).then(|| Counter::new(longest_ms));
+    let details = Details { waiters: Some(CountedWaiters { at_least, longest_ms }), ..details_of(&point) };
+    with_details(point, details)
+}
+
+/// The request waits for a transaction, and the server said why nobody shows a session for it.
+pub(crate) fn behind_unseen<Lock>(point: Point<Lock>, transaction: &str, why: DerivedUnseen) -> Point<Lock> {
+    let details = Details { unseen: BTreeMap::from([(transaction.into(), why)]), ..details_of(&point) };
     with_details(point, details)
 }
 

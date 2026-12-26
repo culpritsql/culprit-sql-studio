@@ -3,7 +3,7 @@ use super::waits::{WaitEdge, WaitGroup, Waits, is_still, waited_ms, waits_for_lo
 use culprit_model::ActivityKey;
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner,
-    activity::{ActivityLock, ActivityPoint, ActivitySession},
+    activity::{ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
     blocking::WaitHead,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,22 +31,29 @@ impl<Id> OpenCase<'_, Id> {
     }
 }
 
-/// A group of waits, and the request that shows it in this read.
+/// A group of waits, and what shows it in this read.
 pub struct WaitCase<'a, Id, Row> {
     pub continues: Option<Id>,
     pub head: Option<WaitHead>,
+    /// The request that waited longest, or the session that they wait for if the read names none of them.
     pub shown_by: &'a Row,
-    /// Everybody who waits in the group, whoever waited longest first.
+    /// Everybody whom the read names as waiting in the group, whoever waited longest first.
     pub waiting: Vec<&'a Row>,
+    /// How many wait, if the server counted them. They can be more than it named.
+    pub counted: Option<CountedWaiters>,
 }
 
 impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
     /// Whether this read shows that nobody waits behind the head of this case any more.
     ///
     /// Of a session out of sight the server says only the number, and another session can have the same one by now. So
-    /// only those count who already waited when the case was shown last.
+    /// only those count who already waited when the case was shown last. Whoever waits for a session that the server has
+    /// counted for is in that number, also if the read doesn't know for whom somebody else waits.
     pub fn exclude<Id>(&self, case: &OpenCase<'_, Id>) -> bool {
         let Some(head) = case.head else { return false };
+        if self.counted && head.owner.session().is_some() {
+            return !self.groups.iter().flat_map(WaitGroup::blockers).any(|now| is_still(head, now));
+        }
         let may_go_on = |group: &WaitGroup<'_, ActivityPoint<S, L>>| match head.number() {
             Some(number) => group.edges.iter().any(|edge| {
                 let is_unnamed = !edge.owner.is_some_and(ActivityWaitOwner::is_blocker);
@@ -83,8 +90,8 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
                 Some(head) => match (head.number(), blockers.get(&head.owner)) {
                     (Some(number), _) => self.behind(number, &case),
                     (None, Some((at, now))) => {
-                        let first = self.groups[*at].affected.first().filter(|_| is_still(head, now));
-                        first.map(|row| (*at, *row))
+                        let shown_by = self.groups[*at].shown_by().filter(|_| is_still(head, now));
+                        shown_by.map(|row| (*at, row))
                     }
                     // This read doesn't know whom they wait for. The request that showed the case last still waits.
                     (None, None) => {
@@ -95,14 +102,16 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
             };
             if let Some((at, shown_by)) = shown {
                 continued.insert(at);
-                let waiting = self.groups[at].affected.clone();
-                cases.push(WaitCase { continues: Some(case.id), head: case.head.cloned(), shown_by, waiting });
+                let group = &self.groups[at];
+                let (waiting, counted) = (group.affected.clone(), group.counted());
+                cases.push(WaitCase { continues: Some(case.id), head: case.head.cloned(), shown_by, waiting, counted });
             }
         }
         for (_, group) in self.groups.iter().enumerate().filter(|(at, _)| !continued.contains(at)) {
-            if let Some(&shown_by) = group.affected.first() {
+            if let Some(shown_by) = group.shown_by() {
                 let head = group.heads().first().copied().cloned().or_else(|| group.out_of_sight());
-                cases.push(WaitCase { continues: None, head, shown_by, waiting: group.affected.clone() });
+                let (waiting, counted) = (group.affected.clone(), group.counted());
+                cases.push(WaitCase { continues: None, head, shown_by, waiting, counted });
             }
         }
         cases

@@ -9,7 +9,7 @@ use culprit_model::{
     wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
-    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
+    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
     blocking::{EarlierTexts, PollWatch, WaitRecurrence, WatchMark},
     collector_fleet::DiagnosticAnalysisIssue,
 };
@@ -31,6 +31,14 @@ pub struct SharedWait<'a, Wait, Row> {
     /// The request that shows it, which waited longest.
     pub shown_by: &'a Row,
     pub waiting: Vec<&'a Row>,
+    /// How many wait, if the server counted them. They can be more than the poll saw.
+    pub counted: Option<CountedWaiters>,
+}
+
+impl<'a, Wait, Row> SharedWait<'a, Wait, Row> {
+    pub fn of_one(wait: Wait, row: &'a Row) -> Self {
+        Self { wait, shown_by: row, waiting: vec![row], counted: None }
+    }
 }
 
 /// What the polls have covered with this one, which is at `at`.
@@ -72,7 +80,7 @@ pub fn shared_waits<'a, Wait, S, L>(
     for (wait, row) in waits {
         match shared.iter_mut().find(|one| resource(&one.wait) == resource(&wait)) {
             Some(one) => one.waiting.push(row),
-            None => shared.push(SharedWait { wait, shown_by: row, waiting: vec![row] }),
+            None => shared.push(SharedWait::of_one(wait, row)),
         }
     }
     shared

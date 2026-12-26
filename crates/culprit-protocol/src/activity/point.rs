@@ -4,6 +4,7 @@ use super::selection::ActivityTiming;
 use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, StatementMaintenance,
+    derived_diagnosis::DerivedUnseen,
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
@@ -12,8 +13,8 @@ use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitClass, ActivityWaitOwner, MAX_QUESTION_TEXT_BYTES, PreviousRequest, RequestCode, RequestWork, RunKey,
-    RunningRequest, WorkName,
+    ActivityWaitClass, ActivityWaitOwner, CountedWaiters, MAX_QUESTION_TEXT_BYTES, PreviousRequest, RequestCode,
+    RequestWork, RunKey, RunningRequest, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -36,10 +37,18 @@ pub trait ActivitySession {
     fn key_has_session_generation_authority(_key: &ActivityKey) -> bool {
         false
     }
-    /// The transaction that this session has open, if the activity key doesn't already name it.
+    /// The transaction that this session has open, as the server names it. `None` if the read has no name of it.
     fn open_transaction(&self) -> Option<&str>;
     /// When the last request of the session began and ended.
     fn last_request(&self) -> Option<(&str, &str)> {
+        None
+    }
+    /// How many statements wait for this session. `None` if the server didn't count them.
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        None
+    }
+    /// Why this read has no session for a transaction that the request waits for. `None` if the server didn't say.
+    fn unseen_owner(&self, _transaction: &str) -> Option<&DerivedUnseen> {
         None
     }
     /// What the server's query history calls the current statement, if the server said so while it ran.
@@ -161,12 +170,21 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         self.request_wait().is_some_and(|wait| wait.class == Some(ActivityWaitClass::OwnPause))
     }
 
-    /// What tells the open transaction of this session from its next one.
+    /// What tells the open transaction of this session from its next one. The server's own name of it stays the same
+    /// whether the session runs something or not, and the key of a running request names none.
     pub fn open_transaction(&self) -> Option<&str>
     where
         Session: ActivitySession,
     {
-        self.key.transaction.as_deref().or_else(|| self.session_context.open_transaction())
+        self.session_context.open_transaction().or(self.key.transaction.as_deref())
+    }
+
+    /// How many statements wait for this session, if the server counts them. It can name fewer.
+    pub fn counted_waiters(&self) -> Option<CountedWaiters>
+    where
+        Session: ActivitySession,
+    {
+        self.session_context.counted_waiters()
     }
 
     /// When a session that runs nothing began and ended its last request.
@@ -370,6 +388,14 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
     }
     fn last_request(&self) -> Option<(&str, &str)> {
         self.as_deref().and_then(S::last_request)
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.as_deref().and_then(S::counted_waiters)
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        self.as_deref().and_then(|session| session.unseen_owner(transaction))
     }
 
     fn history_name(&self) -> Option<NativeIdentity> {

@@ -13,9 +13,9 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{
-        ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, ActivityWaitClass, AskedChain,
-        ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker, NativeSessionDetails, PreviousRequest, RequestCode,
-        RequestPoint, RequestWork, SessionKind, WorkText,
+        ActivityBlockingStatus, ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, ActivityWaitClass,
+        AskedChain, ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker, NativeSessionDetails, PreviousRequest,
+        RequestCode, RequestPoint, RequestWork, SessionKind, WorkText,
     },
     blocking::{BlockingClassifier, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
@@ -229,7 +229,7 @@ struct Candidate<'a, Row> {
     roles: Vec<Role>,
     waits: Option<bool>,
     unseen: Option<DerivedUnseen>,
-    /// How many requests waited for it directly.
+    /// How many requests waited for it directly, named or only counted.
     waiters: usize,
     named_by: Vec<&'a DiagnosticEvidenceRef>,
 }
@@ -263,7 +263,7 @@ fn parties<'a, N: NativeSessionDetails, L: ActivityLock>(
                 requests: if only_row.is_none() { node.rows.clone() } else { Vec::new() },
                 roles: std::iter::once(position).chain(affected.map(|_| Role::Affected)).collect(),
                 waits: waited(node.position),
-                unseen: unseen(seen, node),
+                unseen: unseen(seen, group, node),
                 waiters: node.waiters,
                 named_by: named_by.copied().collect(),
             });
@@ -299,12 +299,21 @@ fn waited(position: WaitPosition) -> Option<bool> {
 }
 
 /// A server names a session that others wait for by its number. It adds the login time only if this login may see the
-/// session, and then a row can still be missing.
+/// session, and then a row can still be missing. If it names only a transaction, it can say with those who wait for it
+/// why there is no session.
 fn unseen<N: NativeSessionDetails, L: ActivityLock>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
+    group: &WaitGroup<'_, RequestPoint<N, L>>,
     node: &WaitNode<'_, RequestPoint<N, L>>,
 ) -> Option<DerivedUnseen> {
-    let ActivityWaitOwner::Session { generation, .. } = &node.party else { return None };
+    let generation = match &node.party {
+        ActivityWaitOwner::Session { generation, .. } => generation,
+        ActivityWaitOwner::Transaction { native_id, .. } => {
+            let mut behind = group.edges.iter().filter(|edge| edge.owner == Some(&node.party));
+            return behind.find_map(|edge| edge.waiter.session_context.unseen_owner(native_id)).cloned();
+        }
+        ActivityWaitOwner::Unknown { .. } => return None,
+    };
     if !node.rows.is_empty() {
         return None;
     }
@@ -389,7 +398,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
         let Some(row) = one.row else {
             let party = Some(DerivedActor::WaitOwner(one.party.clone()));
             let mut named = DerivedParticipant::new(party, DerivedWhen::look(self.seen.at), roles);
-            named.unseen = one.unseen;
+            named.unseen.clone_from(&one.unseen);
             // They all name the same session, so the first of them is enough to look it up.
             named.evidence = one.named_by.iter().take(1).map(|&reference| reference.clone()).collect();
             return self.with_what_its_requests_share(named, one).map(Ok);
@@ -479,7 +488,10 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             object_kind: None,
             being_changed: None,
             elapsed_ms: wait.and_then(|wait| wait.elapsed_ms),
-            basis: DerivedWaitBasis::EngineReported,
+            basis: match row.blocking_status {
+                ActivityBlockingStatus::Concluded => DerivedWaitBasis::Concluded,
+                ActivityBlockingStatus::Known | ActivityBlockingStatus::Unknown => DerivedWaitBasis::EngineReported,
+            },
             evidence: vec![receipt],
         }
     }

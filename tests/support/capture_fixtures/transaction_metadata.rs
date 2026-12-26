@@ -113,6 +113,7 @@ fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObser
             database_oid: Some("16384".into()),
             database_name: Some("db".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         }))),
     }));
     assert!(actor.is_valid());

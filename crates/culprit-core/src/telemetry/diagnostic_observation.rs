@@ -139,7 +139,7 @@ pub fn observe_diagnostic_activity<'l>(
         }
         cases.extend(waits::of_requests(of_requests, &long, &batch.ongoing().collect::<Vec<_>>()));
         let cases = worth_a_case(cases, |signal| batch.is_ongoing(signal), sees_all_waits, before, &mut watch);
-        for waits::Seen { wait: signal, shown_by: row, waiting } in cases {
+        for waits::Seen { wait: signal, shown_by: row, waiting, counted: _ } in cases {
             let reference = frame.references().get(&row.key).copied();
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             batch.observe(&signal, reference, |episode, before| {

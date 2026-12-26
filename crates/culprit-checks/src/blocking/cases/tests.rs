@@ -1,8 +1,12 @@
 use super::*;
-use crate::blocking::made_up_engine::{Point, idle_session, in_transaction, index, request, session_owner, waits_on};
+use crate::blocking::made_up_engine::{
+    Point, idle_session, in_transaction, index, request, session_owner, waited_for, waits_on,
+};
 use crate::blocking::stopped_waiting;
 use culprit_model::{ActivityScopeBasis, Counter, MaintenanceKind, StatementMaintenance};
-use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, UnknownWaitOwner, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner, collector_fleet::ActivityPolicy,
+};
 
 fn session(id: &str) -> ActivityWaitOwner {
     session_owner(&request::<std::convert::Infallible>(id))
@@ -247,4 +251,73 @@ fn whoever_only_waited_is_covered_and_whoever_ran_for_long_is_not() {
     assert!(covered(LongRunning, 7), "an index build takes as long as it takes");
     assert!(covered(IdleBlocker, 5));
     assert!(!covered(IdleBlocker, 6), "only sessions of another database wait for it");
+}
+
+/// The server counts those who wait on all its nodes, and this read names none of them.
+#[test]
+fn a_session_that_others_wait_for_is_a_case_although_nobody_names_them() {
+    let rows = [waited_for(idle("51", "9001"), 14, 40_000), waited_for(idle("52", "9002"), 0, 0), request("70")];
+    let first = read(&rows, &[]);
+    assert_eq!(only(&first).told(), (1, "51", Some("9001"), "51"));
+    assert_eq!((only(&first).head.as_ref().unwrap().owner.clone(), &first[0].request.request), (session("51"), &None));
+    let counted = Some(CountedWaiters { at_least: 14, longest_ms: Some(Counter::new(40_000)) });
+    let index = index(&rows);
+    let cases = Waits::for_locks(&index, true).cases::<()>([]);
+    assert_eq!((cases.len(), cases[0].waiting.len(), cases[0].counted), (1, 0, counted));
+    let mut elsewhere = rows[0].clone();
+    elsewhere.scope = ActivityScopeBasis::OtherDatabase;
+    assert!(read(&[elsewhere], &[]).is_empty());
+}
+
+#[test]
+fn names_come_and_go_and_the_case_of_a_counted_session_stays_one() {
+    let head = || waited_for(idle("51", "9001"), 14, 40_000);
+    let first = read(&[head()], &[]);
+    let named = read(&[head(), behind("60", "51"), waiter("61", Some(session("51")), 5_000)], &first);
+    assert_eq!(only(&named).told(), (1, "51", Some("9001"), "61"));
+    let again = read(&[head()], &named);
+    assert_eq!(only(&again).told(), (1, "51", Some("9001"), "51"));
+    let other = read(&[waited_for(idle("51", "9002"), 2, 100)], &again);
+    assert_eq!(only(&other).told(), (2, "51", Some("9002"), "51"), "another transaction holds something else");
+}
+
+/// Somebody for whom the read doesn't say whom they wait for keeps a case open. A count of everybody answers that.
+#[test]
+fn a_count_for_every_session_ends_a_case_beside_somebody_who_waits_for_nobody_known() {
+    let first = read(&[waited_for(idle("51", "9001"), 14, 40_000)], &[]);
+    let case = open(only(&first));
+    let rows = |of_51: Option<u32>, of_61: Option<u32>| {
+        let counted = |row: Point, count: Option<u32>| match count {
+            Some(count) => waited_for(row, count, 1),
+            None => row,
+        };
+        [counted(idle("51", "9001"), of_51), counted(waiter("61", None, 10), of_61)]
+    };
+    // The read can have everybody who waits and still not have every session.
+    let ends = |rows: &[Point], every_session: bool, case: &OpenCase<'_, &Case>| {
+        let index = index(rows);
+        Waits::for_locks(&index, true).with_counts(&index, every_session).exclude(case)
+    };
+    let ended = |rows: &[Point], every_session: bool| ends(rows, every_session, &case);
+    assert!(ended(&rows(Some(0), Some(0)), true));
+    assert!(!ended(&rows(Some(1), Some(0)), true), "somebody still waits");
+    assert!(!ended(&rows(Some(0), None), true) && !ended(&rows(None, Some(0)), true));
+    assert!(!ended(&rows(Some(0), Some(0)), false), "the read left somebody out");
+    let mut hidden = waited_for(request("70"), 0, 0);
+    hidden.blocking_status = ActivityBlockingStatus::Unknown;
+    assert!(ended(&[hidden], true), "what this one waits for is in the count of the other");
+    // The count of this node's sessions says nothing about a transaction of another one.
+    let owner = ActivityWaitOwner::Transaction { native_id: "77".into(), owner: TransactionWaitOwner::Active };
+    let head = WaitHead { owner, transaction: None };
+    let elsewhere = OpenCase { head: Some(&head), last_shown_by: None, ..open(only(&first)) };
+    assert!(!ends(&rows(Some(0), Some(0)), true, &elsewhere));
+}
+
+#[test]
+fn an_idle_session_whose_waiters_are_only_counted_has_the_case_of_its_group() {
+    let rows = [waited_for(idle("51", "9001"), 1, 2_000), waited_for(idle("52", "9002"), 0, 0)];
+    let index = index(&rows);
+    let waits = Waits::for_locks(&index, true);
+    assert!(waits.cover(ActivityCondition::IdleBlocker, &rows[0], Some(60_000)));
+    assert!(!waits.cover(ActivityCondition::IdleBlocker, &rows[1], Some(60_000)));
 }

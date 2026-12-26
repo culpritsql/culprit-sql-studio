@@ -12,6 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
+    activity::CountedWaiters,
     derived_diagnosis::participants::{
         DerivedEarlierText, DerivedHistoryPlan, DerivedReason, DerivedSightingWait, DerivedStatement,
         DerivedStatementIdentity, DerivedTransaction, DerivedWaitCount, ResponsibleStatement,
@@ -93,12 +94,19 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
     all_differ(roles.map(role_message));
     let mut both = seen(None, [Role::Affected, Role::Holder]);
     assert_eq!(said(&part_in_case(&both)), "It waited, failed or was slow. It had what the others needed.");
-    all_differ([DerivedUnseen::NotVisible, DerivedUnseen::NotListed].map(|reason| {
+    let unseen = [
+        DerivedUnseen::NotVisible,
+        DerivedUnseen::NotListed,
+        DerivedUnseen::OnNode { node: "node-2".into() },
+        DerivedUnseen::NoSessionShowsIt,
+    ];
+    let unseen = all_differ(unseen.map(|reason| {
         both.unseen = Some(reason);
         let words = part_in_case(&both);
         assert_eq!(words.len(), 3);
         words[2].clone()
     }));
+    assert!(unseen[2].contains("a session on node node-2"), "{}", unseen[2]);
 }
 
 #[test]
@@ -332,6 +340,7 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
         logged_in_ms: None,
         reserved_memory_bytes: None,
         wait: None,
+        waiters: None,
         transaction: Some(DerivedTransaction {
             began: Some(DerivedTransactionStart::BeforeRequest),
             ..Default::default()
@@ -373,6 +382,23 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
     assert!(said_of(&seen).contains("2:1:128") && !said_of(&seen).contains("PAGE_LATCH"));
 }
 
+/// The count is one of the whole cluster, and the names are those of one node. Nobody may add them up.
+#[test]
+fn a_moment_says_how_many_waited_in_the_whole_cluster() {
+    let mut seen = DerivedSighting::new(AT, Some(false), receipt());
+    let mut said_of = |waiters: Option<(u32, Option<u64>)>| {
+        seen.waiters = waiters.map(|(at_least, ms)| CountedWaiters { at_least, longest_ms: ms.map(Counter::new) });
+        said(&sighting(&seen))
+    };
+    let (nothing, nobody) = (said_of(None), said_of(Some((0, None))));
+    assert_eq!(nothing, nobody);
+    let timed = said_of(Some((14, Some(40_000))));
+    assert!(timed.contains("At least 14 requests in the whole cluster waited for it. The longest had waited 40"));
+    assert!(timed.contains("each node records only waits in the parts that it leads"), "{timed}");
+    let untimed = said_of(Some((1, None)));
+    assert!(untimed.contains("At least 1 request in the whole cluster") && !untimed.contains("longest"), "{untimed}");
+}
+
 #[test]
 fn a_wait_names_both_ends_and_says_if_the_server_does_not_know_one() {
     let mut case = DerivedParticipants::default();
@@ -412,6 +438,10 @@ fn a_wait_names_both_ends_and_says_if_the_server_does_not_know_one() {
         change(&mut edge);
         text(&edge)
     };
+    let concluded = with(|edge| edge.basis = DerivedWaitBasis::Concluded);
+    assert!(concluded.starts_with("Session 75 waited for Session 61. The server didn't name"), "{concluded}");
+    assert!(concluded.ends_with("everybody there whose blocker it named waited for Session 61."), "{concluded}");
+    assert_eq!(with(|edge| edge.basis = DerivedWaitBasis::LockPair), text(&known));
     let object = |edge: &mut DerivedWaitEdge| edge.object = Some("sales.orders".into());
     let details = all_differ(
         [

@@ -203,7 +203,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CounterName NoEarlier NumberKind PackedDistribution PackedEarlier PackedNumber PackedStatement StatementCounterBlock
     StatementPopulation StatementsSince UnlistedStatements
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
-    ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner
+    ActivityWaitClass ActivityWaitOwner BlockingObservation CountedWaiters TransactionWaitOwner UnknownWaitOwner
     BlockingClosureDescription BlockingClosureStatus
     ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityPoint PreviousRequest ActivityWait ActivityCounters CountedSessions RequestResourceCounters LockWait RetainedActualPlanRequest AskedChain AskedWait ChainMember EndedRequest WorkKind WorkName ChainAnswer ChainAnswers LockTaker HeldLock LockedObject HeldLockMode MissingPart AnswerPart MissingReason
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork

@@ -207,7 +207,8 @@ pub enum DiagnosticSignal {
     },
     /// Everybody who waits behind the same session. It establishes no blocking duration.
     LockWait {
-        /// The request that waited longest when the case was opened. Others can carry the case on.
+        /// The request that waited longest when the case was opened. Others can carry the case on. If the server only counted
+        /// those who wait, it is the session that they wait for.
         key: ActivityKey,
         /// Whom they waited for. The case goes on as long as somebody waits behind it. It can be the number alone if the
         /// session is out of sight. `None` if the poll didn't know, and then the case ends when its request stops waiting.
@@ -261,6 +262,11 @@ impl Trouble for DiagnosticSignal {
     }
 }
 
+/// Only a request waits, and only the session that the others wait for can stand for them.
+fn shows_lock_wait(head: Option<&WaitHead>, row: &ActivityKey) -> bool {
+    row.request.is_some() || head.is_some_and(|head| head.is_session_of(row))
+}
+
 impl DiagnosticSignal {
     /// Whether the question about it also names the others, so their statements belong to the incident.
     pub fn asks_about_others(&self) -> bool {
@@ -303,7 +309,7 @@ impl DiagnosticSignal {
             Self::OriginalObservation { condition, native_key } => condition.accepts_identity(native_key),
             Self::Activity { key, policy, .. } => key.is_valid() && policy.validate().is_ok(),
             Self::LockWait { key, head } => {
-                key.is_valid() && key.request.is_some() && head.as_ref().is_none_or(WaitHead::is_valid)
+                key.is_valid() && head.as_ref().is_none_or(WaitHead::is_valid) && shows_lock_wait(head.as_ref(), key)
             }
             Self::ClientResultOutput { key, statement_identity } => {
                 key.is_valid()
@@ -333,10 +339,10 @@ impl DiagnosticSignal {
         }
     }
     /// Whether a request can show that the trouble goes on. Behind a known session, or for something that many wait for,
-    /// it can be any that waits.
+    /// it can be any that waits. The session itself can show it too, if the server counts those who wait for it.
     fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
         match self {
-            Self::LockWait { head: Some(_), .. } => request.request.is_some(),
+            Self::LockWait { head: head @ Some(_), .. } => shows_lock_wait(head.as_ref(), request),
             _ if self.contended_resource().is_some() => request.request.is_some(),
             _ => self.activity_key() == Some(request),
         }

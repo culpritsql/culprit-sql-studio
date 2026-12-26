@@ -506,7 +506,7 @@ pub enum DerivedObjectKind {
 }
 
 /// Why no reading shows a session that others waited for.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -515,6 +515,11 @@ pub enum DerivedUnseen {
     NotVisible,
     /// The session was there, and the reading has no row of it.
     NotListed,
+    /// It is connected to another node of the cluster, and each node lists only its own sessions.
+    OnNode { node: String },
+    /// Only a transaction is known, and no session of this node shows it as its own. A session that holds an advisory
+    /// lock for as long as it is connected has a second transaction for it, and shows only one of the two.
+    NoSessionShowsIt,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -548,6 +553,9 @@ pub enum DerivedWaitBasis {
     EngineReported,
     /// One held the lock that the other asked for, in the same reading of the locks.
     LockPair,
+    /// The server said on which part of an object it waited, and everybody there whose blocker it named waited for the
+    /// same one.
+    Concluded,
 }
 
 /// Whether a plan from the query history is the one that ran.

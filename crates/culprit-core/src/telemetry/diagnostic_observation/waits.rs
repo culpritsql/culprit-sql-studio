@@ -17,7 +17,8 @@ use std::collections::BTreeSet;
 pub(in crate::telemetry) type LockWaits<'a> = Waits<'a, ActivityObservation>;
 
 pub(in crate::telemetry) fn lock_waits<'a>(frame: &ActivityFrameEvidence<'a>) -> LockWaits<'a> {
-    Waits::for_locks(frame.index(), frame.sees_all(SessionKind::WaitsForLock))
+    let waits = Waits::for_locks(frame.index(), frame.sees_all(SessionKind::WaitsForLock));
+    waits.with_counts(frame.index(), frame.sees_every_session())
 }
 
 /// What each case is about, and the request that shows it in this poll.
@@ -34,7 +35,7 @@ pub(super) fn behind_sessions<'a, 'e>(
             Some(episode) => episode.signal.clone(),
             None => DiagnosticSignal::LockWait { key: case.shown_by.key.clone(), head: case.head },
         };
-        Seen { wait: signal, shown_by: case.shown_by, waiting: case.waiting }
+        Seen { wait: signal, shown_by: case.shown_by, waiting: case.waiting, counted: case.counted }
     };
     waits.cases(ongoing.filter_map(|episode| open_case(episode, frame))).into_iter().map(signal).collect()
 }
@@ -55,13 +56,10 @@ pub(super) fn of_requests<'a>(
             episode.seen_waits().zip(resource).is_some_and(|(case, resource)| is_same_trouble(case, resource))
         };
         let opened = ongoing.iter().find(goes_on).map(|episode| episode.signal.clone());
-        Seen { wait: opened.unwrap_or(shared.wait), shown_by: shared.shown_by, waiting: shared.waiting }
+        Seen { wait: opened.unwrap_or(shared.wait), ..shared }
     });
-    own.into_iter()
-        .map(|(signal, row)| Seen { wait: signal, shown_by: row, waiting: vec![row] })
-        .chain(shared)
-        .chain(slow_work(slow, long, ongoing))
-        .collect()
+    let own = own.into_iter().map(|(signal, row)| Seen::of_one(signal, row));
+    own.chain(shared).chain(slow_work(slow, long, ongoing)).collect()
 }
 
 fn slow_work<'a>(
@@ -76,7 +74,7 @@ fn slow_work<'a>(
     let seen = |work: SameWork<'a, &DiagnosticEpisode, ActivityObservation>| {
         let own = || signals.iter().find(|(_, row)| row.key == work.longest.key).map(|(signal, _)| signal.clone());
         let wait = work.continues.map(|episode| episode.signal.clone()).or_else(own)?;
-        Some(Seen { wait, shown_by: work.longest, waiting: work.runs })
+        Some(Seen { wait, shown_by: work.longest, waiting: work.runs, counted: None })
     };
     same_work(&rows, long, open).into_iter().filter_map(seen).collect()
 }

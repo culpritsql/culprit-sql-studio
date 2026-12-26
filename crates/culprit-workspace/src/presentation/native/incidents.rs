@@ -199,6 +199,7 @@ mod tests {
                 }],
                 elapsed_ms: Some(culprit_model::Counter::new(4_200)),
             }),
+            waiters: None,
             transaction: None,
             evidence: evidence("61"),
         });

@@ -265,7 +265,7 @@ fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<b
     }
     // A reading that shows it answers why no other one did.
     let is_shown = !known.sightings.is_empty() || !matches!(known.actor, Some(DerivedActor::WaitOwner(_)));
-    known.unseen = known.unseen.or(later.unseen).filter(|_| !is_shown);
+    known.unseen = known.unseen.take().or(later.unseen).filter(|_| !is_shown);
     for gap in later.unproven {
         // A later try for the same time knows more.
         for known in known.unproven.iter_mut().filter(|known| known.reason != gap.reason) {
@@ -352,6 +352,10 @@ fn absorb_sighting(known: &mut DerivedSighting, later: DerivedSighting) {
         }
         (known, later) => fill(known, later),
     }
+    known.waiters = match (known.waiters, later.waiters) {
+        (Some(known), Some(later)) => Some(known.and(later)),
+        (known, later) => known.or(later),
+    };
     match (&mut known.transaction, later.transaction) {
         (Some(known), Some(later)) => {
             fill(&mut known.id, later.id);
@@ -602,8 +606,16 @@ fn is_same_edge(one: &DerivedWaitEdge, other: &DerivedWaitEdge) -> bool {
         && agree(&one.being_changed, &other.being_changed)
 }
 
+fn strength_of(basis: DerivedWaitBasis) -> u8 {
+    match basis {
+        DerivedWaitBasis::Concluded => 0,
+        DerivedWaitBasis::EngineReported => 1,
+        DerivedWaitBasis::LockPair => 2,
+    }
+}
+
 fn absorb_edge(known: &mut DerivedWaitEdge, later: DerivedWaitEdge) {
-    if later.basis == DerivedWaitBasis::LockPair {
+    if strength_of(later.basis) > strength_of(known.basis) {
         known.basis = later.basis;
     }
     fill(&mut known.wait_type, later.wait_type);

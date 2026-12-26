@@ -462,6 +462,7 @@ fn invalid_activity_key_refuses_session_generation_authority_even_with_native_co
             database_oid: Some("16384".into()),
             database_name: Some("shop".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         }))),
     }));
 

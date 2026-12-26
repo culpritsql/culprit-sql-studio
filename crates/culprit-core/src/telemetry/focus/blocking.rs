@@ -67,6 +67,10 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() || !matches!(self.signal, DiagnosticSignal::LockWait { .. }) {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
+        // The server only counted those who wait, so there is nobody to ask about.
+        if original.key.request.is_none() {
+            return Ok(MissingIdentity::Wait.into());
+        }
         let focus = match self.original_request_focus(source, original, reference)? {
             Ok(focus) => focus,
             Err(part) => return Ok(part.into()),

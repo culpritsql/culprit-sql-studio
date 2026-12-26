@@ -6,7 +6,7 @@ use super::last_request::lock_start;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::WaitResourceKind};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner,
-    activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
+    activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
     blocking::{BlockingClassifier, WaitHead, WaitNode, WaitPlace, WaitPosition},
 };
 use std::cmp::Reverse;
@@ -17,6 +17,8 @@ pub struct Waits<'a, Row> {
     pub(super) groups: Vec<WaitGroup<'a, Row>>,
     /// The read saw every session and what each of them waited for, so a missing wait is known to be none.
     pub(super) complete: bool,
+    /// The read saw every session, and the server counted for each of them who waits for it. See `with_counts`.
+    pub(super) counted: bool,
 }
 
 /// Everybody who is connected by waits: each waits for another one of them, or is waited for, or waits for the same lock
@@ -36,23 +38,31 @@ pub(super) struct WaitEdge<'a, Row> {
 }
 
 impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
-    /// Those who wait for a lock, as far as somebody of this database does. `sees_every_waiter` says that the read
-    /// left nobody out.
+    /// Those who wait for a lock, as far as somebody of this database does or is what they wait for. `sees_every_waiter`
+    /// says that the read left none of them out.
     pub fn for_locks(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_waiter: bool) -> Self {
         let known = |row: &ActivityPoint<S, L>| {
             row.key.request.is_none()
-                || row.blocking_status == ActivityBlockingStatus::Known
+                || row.blocking_status != ActivityBlockingStatus::Unknown
                     && index.has_session_generation_authority(&row.key.session)
         };
         let mut groups = groups(index, sees_every_waiter, waits_for_lock);
-        groups.retain(|group| !group.affected.is_empty());
-        Self { groups, complete: sees_every_waiter && index.by_key().values().all(|row| known(row)) }
+        groups.retain(|group| group.shown_by().is_some());
+        let complete = sees_every_waiter && index.by_key().values().all(|row| known(row));
+        Self { groups, complete, counted: false }
+    }
+
+    /// Also use how many wait for each session, if the server has counted that for all of them. `sees_every_session` says
+    /// that the read left nobody out, so a session that it doesn't have is gone.
+    pub fn with_counts(self, index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_session: bool) -> Self {
+        let counted = sees_every_session && index.by_key().values().all(|row| row.counted_waiters().is_some());
+        Self { counted, ..self }
     }
 
     /// Everybody whom somebody else kept waiting, for a lock or for something else.
     pub fn for_anything(index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_waiter: bool) -> Self {
         let waits = |row: &ActivityPoint<S, L>| waits_for_lock(row) || others(row).next().is_some();
-        Self { groups: groups(index, sees_every_waiter, waits), complete: sees_every_waiter }
+        Self { groups: groups(index, sees_every_waiter, waits), complete: sees_every_waiter, counted: false }
     }
 
     /// Where this request or session stands. A session that neither waits nor is waited for has no place.
@@ -79,7 +89,8 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
         let waiting = || group.edges.iter().map(|edge| edge.waiter);
         let lock_start =
             root.as_ref().and_then(WaitNode::row).and_then(|holder| lock_start(waiting(), holder, classifier));
-        WaitPlace { blocker, behind, waiters: queue.len() as u32, longest, root, lock_start }
+        let counted = root.as_ref().map_or(0, |root| root.waiters);
+        WaitPlace { blocker, behind, waiters: queue.len().max(counted) as u32, longest, root, lock_start }
     }
 }
 
@@ -153,6 +164,13 @@ fn groups<'a, S: ActivitySession, L: ActivityLock>(
             edges.push((at, WaitEdge { party, waiter, owner: None }));
         }
     }
+    // A server can count everybody who waits for a session and name only some of them, or nobody.
+    for (key, row) in index.by_key() {
+        let is_waited_for = row.counted_waiters().is_some_and(|waiters| waiters.at_least > 0);
+        if is_waited_for && index.has_session_generation_authority(&key.session) {
+            parties.number(&session_party(&key.session));
+        }
+    }
     let waiting: BTreeSet<_> = waiters.iter().map(|(at, _)| *at).collect();
     let mut groups: BTreeMap<usize, WaitGroup<'a, ActivityPoint<S, L>>> = BTreeMap::new();
     for (party, at) in std::mem::take(&mut parties.numbers) {
@@ -195,11 +213,34 @@ fn node<'a, S: ActivitySession, L: ActivityLock>(
     } else {
         WaitPosition::LastKnown
     };
+    let counted = counted_for(&rows).map_or(0, |waiters| waiters.at_least as usize);
+    let waiters = waiters.max(counted);
     let identity = (!refused && party.has_causal_identity()).then(|| WaitHead {
         owner: party.clone(),
         transaction: rows.iter().find_map(|row| row.open_transaction()).map(str::to_owned),
     });
     WaitNode { party, rows, position, waiters, identity }
+}
+
+fn counted_for<S: ActivitySession, L>(rows: &[&ActivityPoint<S, L>]) -> Option<CountedWaiters> {
+    rows.iter().filter_map(|row| row.counted_waiters()).reduce(CountedWaiters::and)
+}
+
+impl<'a, S: ActivitySession, L: ActivityLock> WaitGroup<'a, ActivityPoint<S, L>> {
+    /// The request that waited longest. If the server only counted those who wait, the session that they wait for.
+    pub(super) fn shown_by(&self) -> Option<&'a ActivityPoint<S, L>> {
+        let is_waited_for = |row: &&ActivityPoint<S, L>| {
+            is_of_this_database(row) && row.counted_waiters().is_some_and(|waiters| waiters.at_least > 0)
+        };
+        let mut waited_for = self.nodes.iter().filter_map(WaitNode::row).filter(is_waited_for);
+        self.affected.first().copied().or_else(|| waited_for.next())
+    }
+
+    /// How many wait for the one in this group for whom most do. Others can wait for it only behind that one, so the
+    /// numbers of two of them are never added up.
+    pub(super) fn counted(&self) -> Option<CountedWaiters> {
+        self.nodes.iter().filter_map(|node| counted_for(&node.rows)).reduce(CountedWaiters::and)
+    }
 }
 
 impl<'a, Row> WaitGroup<'a, Row> {
@@ -319,8 +360,11 @@ pub(super) fn session_party(session: &culprit_model::NativeActivityIdentity) -> 
 
 /// A session of another database, or one that is only here because others wait for it, isn't affected itself.
 pub(super) fn is_own_request<S, L>(row: &ActivityPoint<S, L>) -> bool {
-    row.key.request.is_some()
-        && !matches!(row.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
+    row.key.request.is_some() && is_of_this_database(row)
+}
+
+fn is_of_this_database<S, L>(row: &ActivityPoint<S, L>) -> bool {
+    !matches!(row.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
 }
 
 /// Nothing runs in such a transaction, so it can't wait.

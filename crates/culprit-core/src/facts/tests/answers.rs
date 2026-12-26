@@ -266,6 +266,7 @@ fn a_blocking_read_keeps_the_native_fact_of_its_own_request() {
                 database_oid: Some("16384".into()),
                 database_name: Some("db".into()),
                 backend_type: Some("client backend".into()),
+                ..Default::default()
             },
         ))),
     }));

@@ -4,6 +4,7 @@ use super::{Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::En
 use culprit_check_kit::{severity_score, share_score};
 use culprit_model::{
     Counter, Severity,
+    derived_diagnosis::DerivedWaitBasis,
     finding::Confidence,
     i18n::{Message, MessageValue},
     message,
@@ -32,6 +33,8 @@ struct Moment {
     requests: u32,
     waited_ms: u64,
     longest_ms: Option<Counter>,
+    /// The server counted them. It can leave some out, and then nobody knows how many.
+    is_counted: bool,
 }
 
 /// Who waited at each time, and what all of it amounts to.
@@ -77,6 +80,12 @@ fn reasons(case: &Case, status: Status) -> Vec<culprit_model::LocalizedText> {
     ends.sort_by_key(|end| Reverse(end.status()));
     let mut reasons = vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))];
     for End { entry, when, known, .. } in &ends {
+        if case.edges_to(entry, when).any(|edge| edge.basis == DerivedWaitBasis::Concluded) {
+            let reason = words::concluded(words::who(entry));
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
         let statements = known.proven.iter().chain(&known.disputed).chain(&known.supported);
         let statements = statements.flat_map(|known| words::why(known, entry));
         let narrowed = known.narrowed.iter().map(|few| words::narrowed(few));
@@ -152,13 +161,22 @@ impl Waits {
             moment.waited_ms = moment.waited_ms.max(wait.longest_ms.map_or(0, Counter::get));
             moment.longest_ms = moment.longest_ms.max(wait.longest_ms);
         }
+        for seen in case.entries.iter().flat_map(|entry| &entry.sightings) {
+            let Some(waiters) = seen.waiters else { continue };
+            let moment = moments.entry(seen.observed_at.clone()).or_default();
+            // Those who are named are in the count too.
+            moment.is_counted |= waiters.at_least > 0;
+            moment.requests = moment.requests.max(waiters.at_least);
+            moment.waited_ms = moment.waited_ms.max(waiters.longest_ms.map_or(0, Counter::get));
+            moment.longest_ms = moment.longest_ms.max(waiters.longest_ms);
+        }
         moments.retain(|_, moment| moment.requests > 0);
         let longest = moments.values().filter_map(|moment| moment.longest_ms).max();
         let most = moments.iter().max_by_key(|(_, moment)| moment.requests);
         let mut waiting = most.map(|(at, moment)| DerivedWaiting {
             observed_at: at.clone(),
             requests: moment.requests,
-            at_least: case.omitted_entries > 0,
+            at_least: case.omitted_entries > 0 || moment.is_counted,
             longest_ms: longest,
         });
         let waited = moments.values().map(|moment| moment.waited_ms).max().unwrap_or_default();
@@ -182,10 +200,9 @@ impl Waits {
         Self { moments, impact: DerivedImpact { score, waiting, shares, over_day } }
     }
 
-    /// How many waited at that time, and for how long at most. `None` if nobody was seen waiting then.
-    fn at(&self, when: &DerivedWhen) -> Option<(u32, Option<Counter>)> {
-        let found = self.moments.iter().find(|(at, _)| when.is_look_at(at));
-        found.map(|(_, moment)| (moment.requests, moment.longest_ms))
+    /// `None` if nobody was seen waiting at that time.
+    fn at(&self, when: &DerivedWhen) -> Option<&Moment> {
+        self.moments.iter().find(|(at, _)| when.is_look_at(at)).map(|(_, moment)| moment)
     }
 }
 
@@ -217,7 +234,7 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         Role::Holder => 1,
         Role::IntermediateBlocker | Role::Contributor | Role::Affected | Role::Context => 0,
     };
-    let waited = |end: &End| waits.at(end.when).map_or(0, |(requests, _)| requests);
+    let waited = |end: &End| waits.at(end.when).map_or(0, |moment| moment.requests);
     let rank = |end: &End| (end.status(), place(end.role), waited(end));
     let first = ends
         .iter()
@@ -233,16 +250,24 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     // The ones who waited can have been read at another moment than who held them up. That is no doubt if nobody else did.
     let is_only_end = ends.iter().all(|end| named.iter().any(|entry| entry.id() == end.entry.id()));
     let overall = waits.impact.waiting.as_ref().filter(|_| is_only_end);
-    let waiting = waits.at(first.when).or_else(|| overall.map(|waiting| (waiting.requests, waiting.longest_ms)));
-    let kept_waiting = match waiting {
+    let waiting = waits.at(first.when).map(|moment| (moment.requests, moment.longest_ms, moment.is_counted));
+    let overall = overall.map(|waiting| {
+        let is_counted = waits.moments.get(&waiting.observed_at).is_some_and(|moment| moment.is_counted);
+        (waiting.requests, waiting.longest_ms, is_counted)
+    });
+    let kept_waiting = match waiting.or(overall) {
         None => message!("view.case.headline.waited_for", who = who),
-        Some((requests, longest)) => {
+        Some((requests, longest, is_counted)) => {
             let count = MessageValue::Count(f64::from(requests));
+            let least = words::at_least(is_counted);
             match longest {
-                None => message!("view.case.headline.kept_waiting", who = who, n = requests, count = count),
+                None => {
+                    message!("view.case.headline.kept_waiting", who = who, least = least, n = requests, count = count)
+                }
                 Some(longest) => message!(
                     "view.case.headline.kept_waiting_for",
                     who = who,
+                    least = least,
                     n = requests,
                     count = count,
                     longest = MessageValue::Duration(longest.get() as f64)

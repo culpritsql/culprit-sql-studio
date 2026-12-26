@@ -1,7 +1,7 @@
 //! Where a session stands among those who wait for each other. `culprit-checks` decides who belongs together and where a
 //! chain ends.
 use crate::activity::{ActivityPoint, ActivityWaitOwner};
-use culprit_model::{derived_diagnosis::DerivedTransactionStart, identity::valid_activity_label};
+use culprit_model::{ActivityKey, derived_diagnosis::DerivedTransactionStart, identity::valid_activity_label};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -30,6 +30,11 @@ impl WaitHead {
             _ => None,
         }
     }
+
+    /// Whether this is the row of the session itself, and not of somebody who waits for it.
+    pub fn is_session_of(&self, key: &ActivityKey) -> bool {
+        self.owner.session().as_ref() == Some(&key.session)
+    }
 }
 
 /// A session or a transaction in a chain.
@@ -38,7 +43,7 @@ pub struct WaitNode<'a, Row> {
     /// One for each request that it runs. Empty if only others named it.
     pub rows: Vec<&'a Row>,
     pub position: WaitPosition,
-    /// How many requests wait for it directly.
+    /// How many requests wait for it directly: those that the read names, or as many as the server counted if that is more.
     pub waiters: usize,
     /// `None` if a later read can't recognize it.
     pub identity: Option<WaitHead>,
@@ -81,7 +86,7 @@ pub struct WaitPlace<'a, Row> {
     /// The only one at which everything ends that kept this request waiting. For a session that waits for nobody, it is
     /// that session.
     pub root: Option<WaitNode<'a, Row>>,
-    /// How many sessions wait for `root`, directly or behind others.
+    /// How many sessions wait for `root`, directly or behind others. The server can count more than the read names.
     pub waiters: u32,
     /// Of these, the request with the longest measured wait.
     pub longest: Option<&'a Row>,

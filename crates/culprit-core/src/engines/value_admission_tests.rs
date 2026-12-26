@@ -269,6 +269,7 @@ mod fixtures {
             database_oid: Some("481".into()),
             database_name: Some("shop".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         });
         let yugabyte =
             culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();

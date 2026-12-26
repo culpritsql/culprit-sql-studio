@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, UnknownWaitOwner,
-    activity::{ActivitySession as _, NativeSessionDetails, RequestPoint},
+    activity::{ActivitySession as _, CountedWaiters, NativeSessionDetails, RequestPoint},
 };
 use culprit_model::{
     ActivityKey, ClientName, Counter, Result,
@@ -146,6 +146,8 @@ pub struct DerivedSighting {
     pub reserved_memory_bytes: Option<Counter>,
     /// What it waited for, with or without somebody who held it.
     pub wait: Option<DerivedSightingWait>,
+    /// How many waited for it, if the server counted them. Not each of them has to be a participant.
+    pub waiters: Option<CountedWaiters>,
     pub transaction: Option<DerivedTransaction>,
     pub evidence: DiagnosticEvidenceRef,
 }
@@ -358,6 +360,7 @@ impl DerivedParticipant {
                 resources: wait.identified_resources.clone(),
                 elapsed_ms: wait.elapsed_ms,
             }),
+            waiters: row.session_context.counted_waiters(),
             transaction: (row.open_transactions.is_some() || row.transaction_age_ms.is_some()).then(|| {
                 DerivedTransaction {
                     open_count: row.open_transactions,
@@ -587,6 +590,7 @@ impl DerivedSighting {
             logged_in_ms: None,
             reserved_memory_bytes: None,
             wait: None,
+            waiters: None,
             transaction: None,
             evidence,
         }

@@ -1,6 +1,9 @@
 use super::*;
-use crate::blocking::made_up_engine::{
-    ENGINE, Point, idle_session, in_transaction, index, request, session_owner as owner, waits_on,
+use crate::blocking::{
+    OpenCase,
+    made_up_engine::{
+        ENGINE, Point, idle_session, in_transaction, index, request, session_owner as owner, waited_for, waits_on,
+    },
 };
 use culprit_model::{Counter, derived_diagnosis::DerivedTransactionStart, wait_resources::ObservedWaitResource};
 use culprit_protocol::UnknownWaitOwner;
@@ -344,4 +347,62 @@ fn the_longest_wait_behind_each_session_stands_for_the_others() {
     };
     assert_eq!(found("none"), ["61", "62"]);
     assert_eq!(found("60"), ["62"], "session 60 already stands for the first group");
+}
+
+#[test]
+fn the_count_of_the_server_wins_over_the_names_only_if_it_is_larger() {
+    let waiters = |count: u32| {
+        let rows = [
+            waiting("61", 5_000, vec![session("60")]),
+            waiting("60", 9_000, vec![session("51")]),
+            waited_for(idle("51", "9001"), count, 40_000),
+        ];
+        let found = place(&rows, true);
+        let root = found.root.unwrap();
+        (found.waiters, root.waiters, root.position)
+    };
+    assert_eq!(waiters(0), (2, 1, WaitPosition::End));
+    assert_eq!(waiters(1), (2, 1, WaitPosition::End));
+    assert_eq!(waiters(3), (3, 3, WaitPosition::End));
+}
+
+/// Those behind the first one are in its count, and in that of the one between them as well.
+#[test]
+fn the_counts_of_one_chain_are_never_added_up() {
+    let rows = [
+        waiting("61", 5_000, vec![session("60")]),
+        waited_for(waiting("60", 9_000, vec![session("51")]), 5, 7_000),
+        waited_for(idle("51", "9001"), 3, 9_000),
+    ];
+    let group = only(&rows);
+    let counted = group.counted().unwrap();
+    assert_eq!((counted.at_least, counted.longest_ms), (5, Some(Counter::new(9_000))));
+    assert_eq!(group.heads(), [&head("51", Some("9001"))]);
+    assert_eq!(group.shown_by().unwrap().key.session.id, "60", "a request that waits shows it better than the head");
+}
+
+#[test]
+fn whom_a_request_waits_for_can_follow_from_the_others_next_to_it() {
+    let mut concluded = waiting("60", 9_000, vec![session("51")]);
+    concluded.blocking_status = ActivityBlockingStatus::Concluded;
+    let rows = [concluded, idle("51", "9001")];
+    assert_eq!(position(&only(&rows), "60"), WaitPosition::Waits);
+    let index = index(&rows);
+    let behind_40 = head("40", None);
+    let request = &rows[0].key;
+    let case =
+        OpenCase { id: (), request, head: Some(&behind_40), last_shown_by: Some(request), last_shown_ms_ago: 60_000 };
+    assert!(Waits::for_locks(&index, true).exclude(&case), "it waits for somebody else");
+}
+
+/// Only the key of an idle session has a transaction. The server's own name of it stays when the session goes on.
+#[test]
+fn a_head_that_runs_something_again_in_its_transaction_is_still_the_same() {
+    let mut idle = idle("51", "9001");
+    idle.key.transaction = Some("2026-11-13T10:59:00Z".into());
+    let before = only(&[waiting("60", 1, vec![session("51")]), idle]).heads()[0].clone();
+    assert_eq!(before, head("51", Some("9001")));
+    let busy = |transaction: &str| [waiting("60", 1, vec![session("51")]), in_transaction(request("51"), transaction)];
+    assert!(only(&busy("9001")).may_wait_for(&before));
+    assert!(!only(&busy("9002")).may_wait_for(&before));
 }

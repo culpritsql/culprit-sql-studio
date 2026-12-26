@@ -35,6 +35,7 @@ fn postgres() -> BackendSample {
         database_oid: Some("42".into()),
         database_name: Some("db".into()),
         backend_type: Some("client backend".into()),
+        ..Default::default()
     }
 }
 fn mysql() -> MysqlSessionContext {

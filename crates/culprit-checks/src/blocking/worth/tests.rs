@@ -54,15 +54,41 @@ impl Polls {
     fn look(&mut self, minute: u32, complete: bool, groups: &[(Pool, &[Point])], open: bool) -> Vec<String> {
         let at = UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap();
         let mut watch = watched(self.last.as_ref(), &"a".repeat(64), &at, complete);
-        let seen = groups.iter().flat_map(|(pool, rows)| {
-            rows.iter().map(|row| SharedWait { wait: *pool, shown_by: row, waiting: vec![row] })
-        });
+        let seen = groups.iter().flat_map(|(pool, rows)| rows.iter().map(|row| SharedWait::of_one(*pool, row)));
         let opened = worth_a_case(seen.collect(), |_| open, complete, self.last.as_ref(), &mut watch);
         assert!(watch.is_valid());
         let opened = opened.iter().map(|one| one.shown_by.key.session.id.clone()).collect();
         self.last = Some(watch);
         opened
     }
+}
+
+/// The first row stands for everybody whom the server only counted.
+fn counted(polls: &mut Polls, minute: u32, at_least: u32, longest_ms: u64, named: &[Point]) -> usize {
+    let at = UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap();
+    let mut watch = watched(polls.last.as_ref(), &"a".repeat(64), &at, true);
+    let head = request("51");
+    let counted = Some(CountedWaiters { at_least, longest_ms: Some(Counter::new(longest_ms)) });
+    let seen = SharedWait { waiting: named.iter().collect(), counted, ..SharedWait::of_one(SMALL, &head) };
+    let opened = worth_a_case(vec![seen], |_| false, true, polls.last.as_ref(), &mut watch).len();
+    polls.last = Some(watch);
+    opened
+}
+
+#[test]
+fn those_whom_the_server_only_counts_reach_the_same_limits() {
+    let once = |at_least, longest_ms| counted(&mut Polls::default(), 0, at_least, longest_ms, &[]);
+    assert_eq!((once(1, 1_000), once(1, 999), once(400, 999)), (1, 0, 0));
+    let twice = |at_least, named: &[Point]| {
+        let mut polls = Polls::default();
+        assert_eq!(counted(&mut polls, 0, at_least, 999, named), 0);
+        counted(&mut polls, 1, at_least, 999, named)
+    };
+    assert_eq!((twice(5, &[]), twice(4, &[])), (1, 0));
+    // The named ones are among the counted ones.
+    assert_eq!((twice(4, &many(60, 4, 10)), twice(4, &many(60, 5, 10))), (0, 1));
+    let long = many(60, 1, 1_000);
+    assert_eq!(counted(&mut Polls::default(), 0, 1, 10, &long), 1, "the longest wait can be one of the named");
 }
 
 #[test]

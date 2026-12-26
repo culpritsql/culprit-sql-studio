@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, TransactionWaitOwner,
-    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
+    activity::{CodeContent, CodeIdentity, CodePhase, CountedWaiters, RequestCode},
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{
@@ -337,7 +337,7 @@ fn a_session_that_a_later_reading_shows_was_not_unseen() {
     named.unseen = Some(DerivedUnseen::NotListed);
     named.evidence.push(receipt("75"));
     let mut case = case([named.clone()]);
-    let unseen = |case: &Case| case.participants.entries[0].unseen;
+    let unseen = |case: &Case| case.participants.entries[0].unseen.clone();
     case.add(named).unwrap();
     assert_eq!((case.participants.entries.len(), unseen(&case)), (1, Some(DerivedUnseen::NotListed)));
     case.add(head("61")).unwrap();
@@ -374,9 +374,15 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
         case.connect(other).unwrap();
         assert_eq!(case.participants.edges.len(), 2, "{at}");
     }
-    for order in [
-        [DerivedWaitBasis::EngineReported, DerivedWaitBasis::LockPair],
-        [DerivedWaitBasis::LockPair, DerivedWaitBasis::EngineReported],
+    use DerivedWaitBasis::{Concluded, EngineReported, LockPair};
+    for (order, known) in [
+        ([EngineReported, LockPair], LockPair),
+        ([LockPair, EngineReported], LockPair),
+        ([Concluded, EngineReported], EngineReported),
+        ([EngineReported, Concluded], EngineReported),
+        ([Concluded, LockPair], LockPair),
+        ([LockPair, Concluded], LockPair),
+        ([Concluded, Concluded], Concluded),
     ] {
         let mut case = Case { participants: full.participants.clone(), ..Case::default() };
         case.participants.edges.clear();
@@ -384,7 +390,7 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
             case.connect(DerivedWaitEdge { basis, ..full.participants.edges[0].clone() }).unwrap();
         }
         let bases: Vec<_> = case.participants.edges.iter().map(|edge| edge.basis).collect();
-        assert_eq!(bases, [DerivedWaitBasis::LockPair], "both locks were read, whoever said so first");
+        assert_eq!(bases, [known], "the better proof counts, whoever said so first");
     }
     let wait = DerivedSharedWait {
         observed_at: FIRST.into(),
@@ -533,6 +539,7 @@ fn sighting() -> DerivedSighting {
             resources: vec![page("7")],
             elapsed_ms: Some(Counter::new(5)),
         }),
+        waiters: Some(CountedWaiters { at_least: 5, longest_ms: Some(Counter::new(5)) }),
         transaction: Some(DerivedTransaction {
             id: Some("40".into()),
             began: Some(DerivedTransactionStart::BeforeRequest),
@@ -563,6 +570,7 @@ fn a_reading_of_the_same_moment_fills_what_the_first_did_not_know() {
         logged_in_ms: None,
         reserved_memory_bytes: None,
         wait: None,
+        waiters: None,
         transaction: None,
         evidence: DiagnosticEvidenceRef { record_id: digest(b"second row"), row_ordinal: 1, ..receipt("75") },
         ..sighting()
@@ -592,6 +600,7 @@ fn a_reading_of_the_same_moment_fills_what_the_first_did_not_know() {
     longer.reserved_memory_bytes = Some(Counter::new(9));
     longer.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(9));
     longer.transaction.as_mut().unwrap().age_ms = Some(Counter::new(9));
+    longer.waiters = Some(CountedWaiters { at_least: 9, longest_ms: Some(Counter::new(9)) });
     let mut known = seen_as(sighting());
     assert!(merged(&mut known, seen_as(longer.clone())).is_empty());
     assert_eq!(known.participants.entries[0].sightings, [longer]);

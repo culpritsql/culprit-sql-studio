@@ -324,6 +324,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
                     database_oid: Some("42".into()),
                     database_name: Some("db".into()),
                     backend_type: Some("client backend".into()),
+                    ..Default::default()
                 })
             };
             actor.session_context = Some(Box::new(ActivitySessionContext {

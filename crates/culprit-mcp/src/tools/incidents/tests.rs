@@ -939,6 +939,7 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
             }],
             elapsed_ms: Some(Counter::new(4_200)),
         }),
+        waiters: None,
         transaction: None,
         evidence: row_of("75"),
     });

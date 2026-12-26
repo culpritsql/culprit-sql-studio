@@ -1,8 +1,9 @@
 //! How far the cause of a case is known. It is decided for each time at which somebody was at the end of a wait, because a
 //! proof from one look says nothing about another one.
 use super::{Case, DerivedActor, DerivedParticipant, Role, Statement, Status, holds, proves};
+use culprit_model::derived_diagnosis::DerivedWaitBasis;
 use culprit_protocol::derived_diagnosis::participants::{
-    DerivedNarrowing, DerivedRelation, DerivedRolesAt, DerivedWhen, ShownFor,
+    DerivedNarrowing, DerivedRelation, DerivedRolesAt, DerivedSighting, DerivedWaitEdge, DerivedWhen, ShownFor,
 };
 
 /// Somebody who can be the reason why the others waited at one time, and what counts for that time.
@@ -11,6 +12,8 @@ pub(super) struct End<'c> {
     pub when: &'c DerivedWhen,
     pub role: Role,
     pub known: Known<'c>,
+    /// Nobody read that the others waited for it. It follows from whom those next to them waited for.
+    pub is_concluded: bool,
 }
 
 /// Its statements that count for one time and one role.
@@ -44,11 +47,37 @@ impl Case {
                     Role::Holder | Role::Contributor => is_free,
                     Role::Affected | Role::Context => false,
                 };
-                let known = |role: &Role| End { entry, when, role: *role, known: self.known_at(entry, when, *role) };
+                let is_concluded = self.is_only_concluded(entry, when);
+                let known = |role: &Role| End {
+                    entry,
+                    when,
+                    role: *role,
+                    known: self.known_at(entry, when, *role),
+                    is_concluded,
+                };
                 ends.extend(roles.iter().filter(is_end).map(known));
             }
         }
         ends
+    }
+
+    /// Whether the server neither named it for one of the others nor counted those who waited for it.
+    fn is_only_concluded(&self, entry: &DerivedParticipant, when: &DerivedWhen) -> bool {
+        let seen = |seen: &&DerivedSighting| when.is_look_at(&seen.observed_at);
+        let counted = |seen: &DerivedSighting| seen.waiters.is_some_and(|waiters| waiters.at_least > 0);
+        let mut behind = self.edges_to(entry, when).peekable();
+        behind.peek().is_some()
+            && behind.all(|edge| edge.basis == DerivedWaitBasis::Concluded)
+            && !entry.sightings.iter().filter(seen).any(counted)
+    }
+
+    pub(super) fn edges_to<'c>(
+        &'c self,
+        entry: &'c DerivedParticipant,
+        when: &'c DerivedWhen,
+    ) -> impl Iterator<Item = &'c DerivedWaitEdge> {
+        let edges = self.participants.edges.iter();
+        edges.filter(|edge| edge.blocker_id() == Some(entry.id()) && when.is_look_at(&edge.observed_at))
     }
 
     pub(super) fn known_at<'c>(&'c self, entry: &'c DerivedParticipant, when: &DerivedWhen, role: Role) -> Known<'c> {
@@ -87,7 +116,8 @@ impl End<'_> {
             return if has_candidates { Status::CandidatesOnly } else { Status::Unestablished };
         }
         if !proven.is_empty() {
-            Status::StatementConfirmed
+            // What the statement did is certain, and that the others waited for it isn't.
+            if self.is_concluded { Status::CandidatesOnly } else { Status::StatementConfirmed }
         } else if !narrowed.is_empty() {
             Status::Narrowed
         } else if has_candidates {

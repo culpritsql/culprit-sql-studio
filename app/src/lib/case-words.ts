@@ -49,9 +49,10 @@ const ROLE: Record<DerivedParticipantRole, string> = {
   contributor: key("view.case.role.contributor"),
   context: key("view.case.role.context"),
 };
-const UNSEEN: Record<NonNullable<DerivedParticipant["unseen"]>, string> = {
+const UNSEEN: Record<Extract<DerivedParticipant["unseen"], string>, string> = {
   "not-visible": key("view.case.unseen.not_visible"),
   "not-listed": key("view.case.unseen.not_listed"),
+  "no-session-shows-it": key("view.case.unseen.no_session_shows_it"),
 };
 const STATE: Record<DerivedSessionState, string> = {
   running: key("view.case.seen.running"),
@@ -265,6 +266,9 @@ function seenAt(times: DerivedWhen[]): string {
 
 const timesOf = (relations: DerivedRelation[]) => relations.map((relation) => relation.when);
 
+const unseenWords = (why: NonNullable<DerivedParticipant["unseen"]>) =>
+  typeof why === "string" ? t(UNSEEN[why]) : t("view.case.unseen.on_node", { node: name(why["on-node"].node) });
+
 /** If it did something else at another time, each part has its time. */
 export function partInCase({ roles, unseen }: DerivedParticipant): string {
   const parts = (Object.keys(ROLE) as DerivedParticipantRole[]).flatMap((role) => {
@@ -272,7 +276,7 @@ export function partInCase({ roles, unseen }: DerivedParticipant): string {
     if (times.length === 0) return [];
     return times.length < roles.length ? [t(ROLE[role]), seenAt(times)] : [t(ROLE[role])];
   });
-  return [...parts, ...(unseen ? [t(UNSEEN[unseen])] : [])].join(" ");
+  return [...parts, ...(unseen ? [unseenWords(unseen)] : [])].join(" ");
 }
 
 export function sightingWords(seen: DerivedSighting): string {
@@ -288,6 +292,11 @@ export function sightingWords(seen: DerivedSighting): string {
   }
   const reserved = Number(seen.reserved_memory_bytes ?? 0);
   if (reserved > 0) words.push(t("view.case.seen.reserved_memory", { size: bytes(reserved) }));
+  if (seen.waiters && seen.waiters.at_least > 0) {
+    const { at_least: n, longest_ms: longest } = seen.waiters;
+    words.push(longest == null ? t("view.case.seen.waited_for", { n, count: count(n) })
+      : t("view.case.seen.waited_for_longest", { n, count: count(n), longest: waited(longest) }));
+  }
   return words.join(" ");
 }
 
@@ -410,6 +419,7 @@ export function waitWords(edge: DerivedWaitEdge, participants: DerivedParticipan
   if (edge.blocker.kind === "participant") {
     const blocker = nameOf(edge.blocker.id, participants);
     words.push(elapsed == null ? t("view.case.wait.named", { waiter, blocker }) : t("view.case.wait.named_for", { waiter, blocker, elapsed }));
+    if (edge.basis === "concluded") words.push(t("view.case.wait.concluded", { blocker }));
   } else {
     words.push(elapsed == null ? t("view.case.wait.unknown", { waiter }) : t("view.case.wait.unknown_for", { waiter, elapsed }));
   }

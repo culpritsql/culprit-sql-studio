@@ -35,6 +35,7 @@ fn postgres_read() -> ActivityCensusRead {
             database_oid: Some("42".into()),
             database_name: Some("backend-db".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         }))),
     }));
     read

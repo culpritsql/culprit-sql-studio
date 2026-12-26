@@ -211,6 +211,7 @@ async fn a_session_without_sql_reaches_the_row_of_a_store_with_its_client_and_wh
         logged_in_ms: None,
         reserved_memory_bytes: None,
         wait: Some(DerivedSightingWait { wait_type: Some("LCK_M_X".into()), resources: vec![], elapsed_ms: None }),
+        waiters: None,
         transaction: None,
         evidence,
     });

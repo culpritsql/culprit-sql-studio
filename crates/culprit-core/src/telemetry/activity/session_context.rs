@@ -98,6 +98,14 @@ impl NativeSessionDetails for SessionNativeContext {
         ask_the_engine!(self, native => native.last_request())
     }
 
+    fn counted_waiters(&self) -> Option<culprit_protocol::activity::CountedWaiters> {
+        ask_the_engine!(self, native => native.counted_waiters())
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&culprit_model::derived_diagnosis::DerivedUnseen> {
+        ask_the_engine!(self, native => native.unseen_owner(transaction))
+    }
+
     fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
         ask_the_engine!(self, native => native.history_name())
     }

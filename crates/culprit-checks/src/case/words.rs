@@ -5,7 +5,7 @@ use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity, Unit,
     derived_diagnosis::{
         DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis, DerivedObjectKind, DerivedPartKind,
-        DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState, DerivedUnseen,
+        DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState, DerivedUnseen, DerivedWaitBasis,
     },
     finding::Confidence,
     i18n::{Message, MessageValue},
@@ -17,6 +17,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityWaitOwner,
+    activity::CountedWaiters,
     derived_diagnosis::{
         DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
         participants::{
@@ -111,11 +112,16 @@ pub fn whole_unread(share: &RecordedShare) -> Option<Message> {
     Some(message!("view.case.impact.unread", n = rows, count = MessageValue::Count(f64::from(rows))))
 }
 
+/// Whether a number can be too small.
+pub(super) fn at_least(can_be_more: bool) -> MessageValue {
+    MessageValue::keyword(if can_be_more { "yes" } else { "no" })
+}
+
 fn waiting(waiting: &DerivedWaiting) -> Vec<Message> {
     let waited = message!(
         "view.case.impact.waited",
         at = MessageValue::Timestamp(waiting.observed_at.clone()),
-        least = MessageValue::keyword(if waiting.at_least { "yes" } else { "no" }),
+        least = at_least(waiting.at_least),
         n = waiting.requests,
         count = MessageValue::Count(f64::from(waiting.requests))
     );
@@ -185,9 +191,11 @@ fn seen_at<'w>(times: impl IntoIterator<Item = &'w DerivedWhen>) -> Message {
 /// What it did in the case, and why nothing more is known about it. If it did something else at another time, each part
 /// has its time.
 pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
-    let unseen = participant.unseen.map(|reason| match reason {
+    let unseen = participant.unseen.as_ref().map(|reason| match reason {
         DerivedUnseen::NotVisible => message!("view.case.unseen.not_visible"),
         DerivedUnseen::NotListed => message!("view.case.unseen.not_listed"),
+        DerivedUnseen::OnNode { node } => message!("view.case.unseen.on_node", node = MessageValue::name(node)),
+        DerivedUnseen::NoSessionShowsIt => message!("view.case.unseen.no_session_shows_it"),
     });
     let mut roles: Vec<Message> = Vec::new();
     for role in participant.all_roles() {
@@ -239,7 +247,19 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
     if let Some(reserved) = seen.reserved_memory_bytes.filter(|reserved| reserved.get() > 0) {
         words.push(message!("view.case.seen.reserved_memory", size = MessageValue::Bytes(reserved.get() as f64)));
     }
+    words.extend(seen.waiters.filter(|waiters| waiters.at_least > 0).map(waited_for));
     words
+}
+
+/// How many waited for it, as the server counts them.
+fn waited_for(waiters: CountedWaiters) -> Message {
+    let (n, count) = (waiters.at_least, MessageValue::Count(f64::from(waiters.at_least)));
+    match waiters.longest_ms {
+        Some(longest) => {
+            message!("view.case.seen.waited_for_longest", n = n, count = count, longest = duration(longest))
+        }
+        None => message!("view.case.seen.waited_for", n = n, count = count),
+    }
 }
 
 /// What its SQL may be used for, why, and for which times that is known.
@@ -446,6 +466,11 @@ pub(super) fn unproven(reason: &DerivedUnproven) -> Message {
     }
 }
 
+/// How it is known whom somebody waited for, if the server didn't say so of that one.
+pub(super) fn concluded(blocker: Message) -> Message {
+    message!("view.case.wait.concluded", blocker = blocker)
+}
+
 /// Who waited for whom, and for what.
 pub fn wait(edge: &DerivedWaitEdge, case: &DerivedParticipants) -> Vec<Message> {
     // The case is valid only if both ends of a wait are in it.
@@ -455,6 +480,7 @@ pub fn wait(edge: &DerivedWaitEdge, case: &DerivedParticipants) -> Vec<Message> 
         DerivedWaitBlocker::Participant { id } => Some(name(id)),
         DerivedWaitBlocker::Unknown { .. } => None,
     };
+    let named = blocker.clone();
     let elapsed = edge.elapsed_ms.map(duration);
     let mut words = vec![match (blocker, elapsed) {
         (Some(blocker), Some(elapsed)) => {
@@ -464,6 +490,11 @@ pub fn wait(edge: &DerivedWaitEdge, case: &DerivedParticipants) -> Vec<Message> 
         (None, Some(elapsed)) => message!("view.case.wait.unknown_for", waiter = waiter, elapsed = elapsed),
         (None, None) => message!("view.case.wait.unknown", waiter = waiter),
     }];
+    if edge.basis == DerivedWaitBasis::Concluded
+        && let Some(blocker) = named
+    {
+        words.push(concluded(blocker));
+    }
     if let Some(wait_type) = &edge.wait_type {
         words.push(message!("view.case.wait.type", wait_type = MessageValue::state_word(wait_type)));
     }

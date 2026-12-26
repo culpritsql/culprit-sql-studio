@@ -1,16 +1,21 @@
 use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, ActivityWait,
-    CollectionDescription, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
-    DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, SourceObservation, actor,
+    CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, SourceObservation, actor,
     after_fifteen_quiet_minutes, frame, frame_for, lock_wait_actor, observe, observe_again,
 };
-use crate::telemetry::{ActivityBlockingFocusResult, ActivityFrameEvidence, activity::tests::native_session_context};
+use crate::telemetry::{
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivitySessionContext, SessionNativeContext,
+    activity::tests::native_session_context,
+};
 use culprit_checks::blocking::remember_texts;
-use culprit_model::{Counter, EngineId, plan::DefinitionPayload};
+use culprit_model::{ActivityKey, Counter, EngineId, NativeActivityIdentity, plan::DefinitionPayload};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, UnknownWaitOwner,
-    activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions},
+    activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions, CountedWaiters},
+    blocking::WaitHead,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -259,6 +264,77 @@ fn a_poll_that_stopped_at_its_limit_ends_a_case_if_it_has_everybody_who_could_ke
     };
     assert_eq!((of_page(waiting(0)), of_page(waiting(1))), (Resolved, Uncertain));
     assert_eq!(of_page(for_locks(0)), Uncertain, "nobody waits for a page in a wait for a lock");
+}
+
+/// A session of an engine whose server counts everybody who waits for it, on all nodes.
+fn counted(mut row: ActivityObservation, at_least: u32, longest_ms: u64) -> ActivityObservation {
+    let generation = "2020-01-01T11:50:00.000001Z";
+    row.key.session.generation = generation.into();
+    row.key.transaction = None;
+    if let Some(request) = &mut row.key.request {
+        *request = NativeActivityIdentity { id: "statement".into(), generation: generation.into() };
+    }
+    let longest_ms = (at_least > 0).then(|| Counter::new(longest_ms));
+    row.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: BackendSample::lifecycle(row.idle),
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Postgres(BackendSample {
+            backend_type: Some("client backend".into()),
+            transaction: row.idle.then(|| "9001".into()),
+            waiters: Some(CountedWaiters { at_least, longest_ms }),
+            ..Default::default()
+        }))),
+    }));
+    row
+}
+
+#[test]
+fn a_session_that_others_wait_for_is_an_incident_although_nobody_names_them() {
+    let of = |minute: u64, rows: Vec<ActivityObservation>, before: Option<&DiagnosticCheckpoint>| {
+        observe(&frame_for(minute, rows, true, YUGABYTE, 5433), before)
+    };
+    let first = of(1, vec![counted(idle("51", ""), 14, 40_000), counted(idle("52", ""), 0, 0)], None);
+    let opened = only(&first.checkpoint.episodes);
+    let generation = "2020-01-01T11:50:00.000001Z";
+    let owner = |id: &str| ActivityWaitOwner::Session { id: id.into(), generation: Some(generation.into()) };
+    assert_eq!(head(opened), Some((&owner("51"), Some("9001"))));
+    let key = opened.signal.activity_key().unwrap();
+    assert_eq!((key.session.id.as_str(), &key.request), ("51", &None), "it stands for those who wait");
+    assert!(first.focuses.is_empty(), "there is no request to ask about");
+    let saved = serde_json::to_string(&first.checkpoint).unwrap();
+    assert_eq!(serde_json::from_str::<DiagnosticCheckpoint>(&saved).unwrap(), first.checkpoint);
+
+    // Somebody who waits is named now. That is the same incident, and there is somebody to ask about.
+    let named = counted(waiter("60", Some(owner("51")), 5_000), 0, 0);
+    let next = of(2, vec![counted(idle("51", ""), 14, 100_000), named], Some(&first.checkpoint));
+    let case = only(&next.checkpoint.episodes);
+    assert_eq!((&case.id, case.lifecycle), (&opened.id, DiagnosticLifecycle::Active));
+    let [(_, DiagnosticFocus::Blocking { focus, .. })] = next.focuses.as_slice() else { panic!("one question") };
+    assert_eq!(focus.original.key.session.id, "60");
+
+    let over = of(3, vec![counted(idle("51", ""), 0, 0)], Some(&next.checkpoint));
+    let ended = over.revisions.iter().find(|revision| revision.episode.id == opened.id).unwrap();
+    assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    let short = of(1, vec![counted(idle("51", ""), 1, 999)], None);
+    assert!(short.checkpoint.episodes.is_empty(), "nobody has waited for a second");
+}
+
+#[test]
+fn only_the_session_that_the_others_wait_for_can_stand_for_them() {
+    let key = |id: &str| idle(id, "9001").key;
+    let signal = |key: ActivityKey, head: Option<&str>| DiagnosticSignal::LockWait {
+        key,
+        head: head.map(|id| WaitHead { owner: session(id), transaction: Some("9001".into()) }),
+    };
+    let request = || behind("60", "51").key;
+    assert!(signal(key("51"), Some("51")).is_valid());
+    assert!(!signal(key("52"), Some("51")).is_valid() && !signal(key("51"), None).is_valid());
+    assert!(signal(request(), Some("51")).is_valid() && signal(request(), None).is_valid());
+    let shown = |key: &ActivityKey| signal(request(), Some("51")).can_be_shown_by(key);
+    assert!(shown(&key("51")) && shown(&behind("61", "51").key) && !shown(&key("52")));
 }
 
 /// A login with rights in one database sees that database whole. Of a session in another one it only learns the number.

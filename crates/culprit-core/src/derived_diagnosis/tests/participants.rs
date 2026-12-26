@@ -211,6 +211,7 @@ fn a_session_without_sql_is_saved_with_its_client_and_what_it_waited_for() {
             resources: vec![],
             elapsed_ms: Some(culprit_model::Counter::new(900)),
         }),
+        waiters: None,
         transaction: None,
         evidence: reference("original"),
     });

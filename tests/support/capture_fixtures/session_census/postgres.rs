@@ -86,6 +86,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
                     database_oid: Some("42".into()),
                     database_name: Some("db".into()),
                     backend_type: Some("client backend".into()),
+                    ..Default::default()
                 }))),
             })),
             waiting_on_lock: query.map(|_| true),

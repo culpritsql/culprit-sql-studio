@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     blocking::made_up_engine::{
-        ENGINE, Point, after_request, capture, chain_read, focus_on, idle_session, in_transaction, index, receipt,
-        request, session_owner, text_of, waits_on, with_memory,
+        ENGINE, Point, after_request, behind_unseen, capture, chain_read, focus_on, idle_session, in_transaction,
+        index, receipt, request, session_owner, text_of, waited_for, waits_on, with_memory,
     },
     case::Case as WholeCase,
 };
@@ -15,7 +15,7 @@ use culprit_model::{
     wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
-    UnknownWaitOwner,
+    TransactionWaitOwner, UnknownWaitOwner,
     activity::{
         ActivityBlockingFocusResult, ActivityWaitClass, ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock,
         HeldLockMode, LockedObject, MAX_CHAIN_MEMBERS,
@@ -93,7 +93,7 @@ fn a_chain_names_everybody_with_what_each_of_them_did() {
     assert_eq!(roles(&taken, Role::IntermediateBlocker), ["62", "61"]);
     assert_eq!(edges(&taken), [("60", Some("61")), ("61", Some("62")), ("62", Some("51"))]);
     let head = taken.get("51").unwrap();
-    assert_eq!((head.sightings[0].waited, head.unseen), (Some(false), None));
+    assert_eq!((head.sightings[0].waited, &head.unseen), (Some(false), &None));
     assert_eq!(head.sightings[0].transaction.as_ref().unwrap().id.as_deref(), Some("9001"));
     assert!(head.statements.is_empty(), "nothing is known of what it ran");
     let middle = &taken.get("62").unwrap().statements;
@@ -173,7 +173,7 @@ fn eighteen_sessions_behind_one_that_no_login_sees_keep_it_as_the_blocker() {
     assert!(roles(&taken, Role::HeadBlocker).is_empty() && roles(&taken, Role::IntermediateBlocker).is_empty());
     let [blocker] = roles(&taken, Role::LastKnownBlocker)[..] else { panic!("one blocker") };
     let blocker = taken.get(blocker).unwrap();
-    assert_eq!((blocker.id(), blocker.unseen), ("1200", Some(DerivedUnseen::NotVisible)));
+    assert_eq!((blocker.id(), &blocker.unseen), ("1200", &Some(DerivedUnseen::NotVisible)));
     assert!(blocker.sightings.is_empty() && blocker.statements.is_empty());
     let [shared] = taken.shared_waits.as_slice() else { panic!("one page") };
     assert_eq!((shared.resource.native.id.as_str(), shared.longest_ms), ("2:1:128", Some(Counter::new(77))));
@@ -185,12 +185,44 @@ fn eighteen_sessions_behind_one_that_no_login_sees_keep_it_as_the_blocker() {
 fn a_blocker_without_a_row_says_whether_the_read_found_its_session() {
     let unseen = |owner: ActivityWaitOwner| {
         let rows = [behind("60", owner, 900)];
-        read(&rows, true, &rows[0].key, None).get("51").unwrap().unseen
+        read(&rows, true, &rows[0].key, None).get("51").unwrap().unseen.clone()
     };
     assert_eq!(unseen(invisible("51")), Some(DerivedUnseen::NotVisible));
     assert_eq!(unseen(session("51")), Some(DerivedUnseen::NotListed));
     let rows = [behind("60", session("51"), 900), request("51")];
     assert_eq!(read(&rows, true, &rows[0].key, None).get("51").unwrap().unseen, None);
+}
+
+#[test]
+fn a_transaction_without_a_session_says_why_if_the_server_did() {
+    let owner = |id: &str| ActivityWaitOwner::Transaction { native_id: id.into(), owner: TransactionWaitOwner::Active };
+    let elsewhere = DerivedUnseen::OnNode { node: "node-2".into() };
+    let rows = [behind("60", owner("77"), 900), behind_unseen(behind("61", owner("77"), 950), "77", elsewhere.clone())];
+    let taken = read(&rows, true, &rows[0].key, None);
+    let [blocker] = roles(&taken, Role::LastKnownBlocker)[..] else { panic!("one blocker") };
+    assert_eq!(taken.get(blocker).unwrap().unseen, Some(elsewhere));
+    let rows = [behind_unseen(behind("60", owner("77"), 900), "78", DerivedUnseen::NoSessionShowsIt)];
+    let taken = read(&rows, true, &rows[0].key, None);
+    assert_eq!(taken.entries[1].unseen, None, "the server said it of another transaction");
+}
+
+#[test]
+fn a_session_whose_waiters_are_only_counted_is_the_head_and_says_how_many_there_are() {
+    let rows = [waited_for(in_transaction(idle_session("51"), "9001"), 14, 40_000), waited_for(request("70"), 0, 0)];
+    let taken = read(&rows, true, &rows[0].key, None);
+    assert_eq!((taken.entries.len(), roles(&taken, Role::HeadBlocker)), (1, vec!["51"]));
+    let waiters = taken.entries[0].sightings[0].waiters.unwrap();
+    assert_eq!((waiters.at_least, waiters.longest_ms), (14, Some(Counter::new(40_000))));
+    assert!(taken.edges.is_empty() && taken.omitted_edges == 0);
+}
+
+#[test]
+fn a_concluded_blocker_is_never_told_as_one_that_the_server_named() {
+    let mut rows = [behind("60", session("51"), 900), behind("61", session("51"), 800), idle_session("51")];
+    rows[1].blocking_status = ActivityBlockingStatus::Concluded;
+    let taken = read(&rows, true, &rows[0].key, None);
+    let basis = |id: &str| taken.edges.iter().find(|edge| edge.waiter == id).unwrap().basis;
+    assert_eq!((basis("60"), basis("61")), (DerivedWaitBasis::EngineReported, DerivedWaitBasis::Concluded));
 }
 
 /// A lock stays with its transaction. A page doesn't, so a session that runs nothing can't have it.

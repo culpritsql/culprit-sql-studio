@@ -69,6 +69,7 @@ pub fn blocking_evidence_with_backend_context() -> (CollectionDescription, Vec<T
                 database_oid: Some("42".into()),
                 database_name: observation.database.clone(),
                 backend_type: Some("client backend".into()),
+                ..Default::default()
             }))),
         }));
         assert!(observation.is_valid());

@@ -10,7 +10,7 @@ use super::{
 use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitExtent};
 use culprit_model::{ActivityKey, Counter, identity::NativeActivityIdentity};
 use culprit_protocol::{
-    activity::ActivityPoint,
+    activity::{ActivityPoint, CountedWaiters},
     blocking::{PollWatch, UnmeasuredWait, WaitCrowd},
 };
 use std::borrow::Cow;
@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default)]
 pub struct Waiting<'a> {
     sessions: BTreeSet<&'a NativeActivityIdentity>,
+    /// The server can count more of them than it names.
+    counted: u32,
     longest: Option<Counter>,
     seen_twice: bool,
 }
@@ -28,12 +30,20 @@ pub struct Waiting<'a> {
 impl<'a> Waiting<'a> {
     /// `waited` is `None` if the server measures no time.
     pub fn one(key: &'a ActivityKey, waited: Option<Counter>) -> Self {
-        Self { sessions: BTreeSet::from([&key.session]), longest: waited, seen_twice: false }
+        Self { sessions: BTreeSet::from([&key.session]), longest: waited, ..Self::default() }
     }
 
     /// `before` is what the last poll left behind.
-    fn all<S, L>(rows: &[&'a ActivityPoint<S, L>], before: Option<&PollWatch>) -> Self {
-        let mut all = Self::default();
+    fn all<S, L>(
+        rows: &[&'a ActivityPoint<S, L>],
+        counted: Option<CountedWaiters>,
+        before: Option<&PollWatch>,
+    ) -> Self {
+        let mut all = counted.map_or_else(Self::default, |waiters| Self {
+            counted: waiters.at_least,
+            longest: waiters.longest_ms,
+            ..Self::default()
+        });
         for row in rows {
             let again =
                 unmeasured(row).is_some_and(|wait| before.is_some_and(|last| last.short.unmeasured.contains(&wait)));
@@ -44,13 +54,14 @@ impl<'a> Waiting<'a> {
 
     fn join(&mut self, others: &Self) {
         self.sessions.extend(&others.sessions);
+        self.counted = self.counted.max(others.counted);
         self.longest = self.longest.max(others.longest);
         self.seen_twice |= others.seen_twice;
     }
 
     fn extent(&self, crowded_before: bool) -> WaitExtent {
         WaitExtent {
-            sessions: u32::try_from(self.sessions.len()).unwrap_or(u32::MAX),
+            sessions: u32::try_from(self.sessions.len()).unwrap_or(u32::MAX).max(self.counted),
             longest: self.longest,
             seen_twice: self.seen_twice,
             crowded_before,
@@ -141,7 +152,7 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     let crowds = crowds.filter(is_recent).map(|crowd| crowd.trouble.as_str()).collect();
     let candidates = seen.iter().map(|one| Candidate {
         wait: &one.wait,
-        waiting: Waiting::all(&one.waiting, before),
+        waiting: Waiting::all(&one.waiting, one.counted, before),
         is_open: is_open(&one.wait),
     });
     let worth = worth_opening(&candidates.collect::<Vec<_>>(), &crowds);

@@ -3,6 +3,7 @@ use crate::activity::ActivityRow;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, GrammarProfile, NativeIdentity, Result,
+    derived_diagnosis::DerivedUnseen,
     identity::valid_activity_label,
     parse_utc_instant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -12,9 +13,13 @@ use culprit_protocol::{
     CollectionStop,
     activity::{
         ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait, ActivityWaitClass,
-        RunKey, RunningRequest,
+        CountedWaiters, RunKey, RunningRequest,
     },
 };
+use std::collections::BTreeMap;
+
+/// A request can't name more transactions than this that it waits for.
+const MAX_UNSEEN_OWNERS: usize = 64;
 
 /// "Waiting due to a call to `pg_sleep` or a sibling function."
 /// <https://www.postgresql.org/docs/18/monitoring-stats.html#WAIT-EVENT-TIMEOUT-TABLE>
@@ -24,7 +29,9 @@ pub type BackendPoint = ActivityPoint<BackendSample, std::convert::Infallible>;
 
 /// Backend metadata shared by PostgreSQL and YSQL. Only the enclosing session
 /// can establish which engine supplied it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners,
+)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, validate = Self::validate_admission_context)]
 pub struct BackendSample {
@@ -34,6 +41,23 @@ pub struct BackendSample {
     pub database_name: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub backend_type: Option<String>,
+    /// The transaction that the session has open, if the server says which one it is beside the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transaction: Option<String>,
+    /// How many wait for the session, if the server was asked for everybody who waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiters: Option<CountedWaiters>,
+    /// Why no session is shown for a transaction that this one waits for.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, DerivedUnseen>>")]
+    pub unseen_owners: BTreeMap<String, DerivedUnseen>,
+}
+
+/// A name of a transaction or a node, which the server gave.
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 512
 }
 
 impl BackendSample {
@@ -157,14 +181,32 @@ impl culprit_protocol::activity::SingleEngineSession for BackendSample {}
 impl ActivitySession for BackendSample {
     fn is_valid(&self, key: &ActivityKey, _: bool) -> bool {
         valid_backend(self.database_oid.as_deref(), self.database_name.as_deref(), self.backend_type.as_deref(), key)
+            && self.transaction.as_deref().is_none_or(is_name)
+            && self.waiters.is_none_or(|counted| counted.at_least > 0 || counted.longest_ms.is_none())
+            && self.unseen_owners.len() <= MAX_UNSEEN_OWNERS
+            && self.unseen_owners.iter().all(|(transaction, why)| {
+                is_name(transaction)
+                    && match why {
+                        DerivedUnseen::OnNode { node } => is_name(node),
+                        _ => true,
+                    }
+            })
     }
     fn has_session_generation_authority(&self, key: &ActivityKey) -> bool {
         key_has_established_generation(key)
     }
 
-    /// The poll reads how old a transaction is, but nothing that names it.
+    /// PostgreSQL's poll reads how old a transaction is, but nothing that names it.
     fn open_transaction(&self) -> Option<&str> {
-        None
+        self.transaction.as_deref()
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.waiters
+    }
+
+    fn unseen_owner(&self, transaction: &str) -> Option<&DerivedUnseen> {
+        self.unseen_owners.get(transaction)
     }
 
     /// The query ID names a statement everywhere, and the row already has it.
@@ -197,6 +239,7 @@ impl ActivityRow {
                 database_oid: self.database_oid,
                 database_name: self.database.clone(),
                 backend_type: self.backend_type,
+                ..BackendSample::default()
             },
             blocking_status: ActivityBlockingStatus::Known,
             last_request_age_ms,
@@ -292,11 +335,62 @@ mod tests {
     use culprit_model::NativeActivityIdentity;
 
     #[test]
+    fn a_session_names_its_transaction_and_says_who_waits_for_it_only_if_the_server_did() {
+        let key = ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:50:00.000000Z".into() },
+            request: None,
+            transaction: None,
+        };
+        let poll = BackendSample { backend_type: Some("client backend".into()), ..BackendSample::default() };
+        assert_eq!((poll.open_transaction(), poll.counted_waiters(), poll.unseen_owner("t1")), (None, None, None));
+        let saved = serde_json::to_value(&poll).unwrap();
+        assert_eq!(saved.as_object().unwrap().len(), 3, "a server that says nothing of it needs no room for it");
+        assert_eq!(serde_json::from_value::<BackendSample>(saved).unwrap(), poll);
+
+        let counted = |at_least, longest: Option<u64>| {
+            Some(CountedWaiters { at_least, longest_ms: longest.map(culprit_model::Counter::new) })
+        };
+        let elsewhere = DerivedUnseen::OnNode { node: "n2".into() };
+        let known = BackendSample {
+            transaction: Some("t0".into()),
+            waiters: counted(2, Some(1_500)),
+            unseen_owners: BTreeMap::from([("t1".into(), elsewhere.clone())]),
+            ..poll.clone()
+        };
+        assert_eq!((known.open_transaction(), known.counted_waiters()), (Some("t0"), counted(2, Some(1_500))));
+        assert_eq!((known.unseen_owner("t1"), known.unseen_owner("t0")), (Some(&elsewhere), None));
+        let saved = serde_json::to_string(&known).unwrap();
+        assert_eq!(serde_json::from_str::<BackendSample>(&saved).unwrap(), known);
+
+        let valid = |change: &dyn Fn(&mut BackendSample)| {
+            let mut sample = known.clone();
+            change(&mut sample);
+            sample.is_valid(&key, true)
+        };
+        let owners = |n: usize| -> BTreeMap<_, _> {
+            (0..n).map(|at| (format!("t{at}"), DerivedUnseen::NoSessionShowsIt)).collect()
+        };
+        assert!(valid(&|_| ()) && valid(&|sample| sample.waiters = counted(0, None)));
+        assert!(valid(&|sample| sample.waiters = counted(1, None)));
+        assert!(!valid(&|sample| sample.waiters = counted(0, Some(1))), "nobody waits, so nobody waited for long");
+        assert!(!valid(&|sample| sample.transaction = Some(String::new())));
+        assert!(valid(&|sample| sample.transaction = Some("t".repeat(512))));
+        assert!(!valid(&|sample| sample.transaction = Some("t".repeat(513))));
+        assert!(valid(&|sample| sample.unseen_owners = owners(64)));
+        assert!(!valid(&|sample| sample.unseen_owners = owners(65)));
+        let unnamed = DerivedUnseen::OnNode { node: String::new() };
+        assert!(!valid(&|sample| sample.unseen_owners = BTreeMap::from([("t1".into(), unnamed.clone())])));
+        let unnamed = BTreeMap::from([(String::new(), DerivedUnseen::NotListed)]);
+        assert!(!valid(&|sample| sample.unseen_owners.clone_from(&unnamed)));
+    }
+
+    #[test]
     fn backend_sample_generation_authority_requires_established_utc_generation() {
         let sample = BackendSample {
             database_oid: Some("42".into()),
             database_name: Some("shop".into()),
             backend_type: Some("client backend".into()),
+            ..Default::default()
         };
         let key = |generation: &str| ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },

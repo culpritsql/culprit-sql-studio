@@ -46,6 +46,8 @@ mod counted;
 pub use counted::{CountedSessions, SessionKind};
 mod counters;
 pub use counters::{ActivityCounters, RequestResourceCounters};
+mod counted_waiters;
+pub use counted_waiters::CountedWaiters;
 mod context;
 pub use context::{
     BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,
@@ -167,6 +169,9 @@ impl ActivityWaitClass {
 pub enum ActivityBlockingStatus {
     Known,
     Unknown,
+    /// It waits for a lock on the same part of an object as others, and all of those wait for the one that it is said to
+    /// wait for. The server didn't name the blocker of this request itself.
+    Concluded,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
