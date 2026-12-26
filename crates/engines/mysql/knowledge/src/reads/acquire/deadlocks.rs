@@ -53,7 +53,7 @@ async fn blocking_for_version(
     let mut coverage = Coverage::default();
     let version =
         version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
-    let flavor = version.as_deref().map(Flavor::of_version);
+    let flavor = version.as_deref().map(Flavor::of_version).ok();
     let mut rows =
         coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, &version).await).unwrap_or_default();
     let metadata = coverage.read(&crate::reads::sources::METADATA_LOCKS, metadata_waits(conn, &version).await);
