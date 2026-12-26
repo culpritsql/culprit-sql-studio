@@ -3,11 +3,15 @@ use super::{
     global, native,
     probe::{self, node_id},
 };
-use crate::{activity::LiveRow, interactive::YsqlSessions};
+use crate::{
+    activity::LiveRow,
+    family::session::{parts::Parts, refused_only_this_statement},
+    interactive::YsqlSessions,
+};
 use culprit_model::{Engine, Environment, Result, i18n::ReportText, message, plan::PayloadUnavailable, t};
 use culprit_protocol::{
     ActivityWaitOwner, NativeReadContext, Session, SessionStatementContext, TransactionWaitOwner,
-    activity::LockWait,
+    activity::{AnswerPart, LockWait},
     text_query::{ArrayParameter, NoticeRead, Row, query},
 };
 use std::{
@@ -55,7 +59,10 @@ pub async fn read_live(
     let partial = observed.notices() != count;
     let (mut live, mut notes) =
         SessionIndex::from_activity(&p, owner, activity.rows, activity.native_rows, partial, action_context.as_ref());
-    let waits = live.read_locks(observed, p.oid, &mut notes).await?;
+    // The sessions are there. The locks only add a part.
+    let mut parts = Parts::default();
+    let locks = live.read_locks(observed, p.oid, &mut notes);
+    let locks = parts.ask(AnswerPart::Locks, locks).await?.unwrap_or_default();
     let sessions = live.sessions;
     notes.sort_by(|one, other| one.as_str().cmp(other.as_str()));
     notes.dedup_by(|one, other| one.as_str() == other.as_str());
@@ -63,7 +70,8 @@ pub async fn read_live(
     Ok(YsqlSessions {
         taken_at: activity.at,
         sessions,
-        locks: waits,
+        locks,
+        missing: parts.into_missing(),
         unresolved_owners: live.unresolved_owners.into_iter().collect(),
         notes,
         session_actions,
@@ -220,7 +228,7 @@ impl SessionIndex {
         // This session's metadata filter may include young waiters without changing application or cluster settings.
         // Native lock collection still has transaction/per-tablet caps; an empty result cannot establish absence.
         if let Err(error) = query(observed, "SET yb_locks_min_txn_age=0").await {
-            if error.detail.is_some() {
+            if !refused_only_this_statement(&error) {
                 return Err(error);
             }
             notes.push(message!("provider.yugabyte.sessions.young_locks").into());
@@ -228,22 +236,11 @@ impl SessionIndex {
         notes.push(message!("provider.yugabyte.sessions.lock_limits").into());
         let count = observed.notices();
         let (locks_sql, locks_params) = crate::activity::lock_query(database, None, LOCK_READ_LIMIT)?;
-        let locks = observed.query_array_rows(&locks_sql, ArrayParameter::Text(locks_params), LOCK_READ_LIMIT).await;
-        let mut waits = Vec::new();
-        match locks {
-            Ok(rows) => {
-                if rows.len() > MAX_LOCK_ROWS || observed.notices() != count {
-                    notes.push(message!("provider.yugabyte.sessions.locks_partial").into());
-                }
-
-                waits.extend(rows.into_iter().take(MAX_LOCK_ROWS).filter_map(|row| self.lock(row)));
-            }
-            Err(error) if error.detail.is_none() => {
-                notes.push(message!("provider.yugabyte.sessions.locks_unavailable").into())
-            }
-            Err(error) => return Err(error),
+        let rows = observed.query_array_rows(&locks_sql, ArrayParameter::Text(locks_params), LOCK_READ_LIMIT).await?;
+        if rows.len() > MAX_LOCK_ROWS || observed.notices() != count {
+            notes.push(message!("provider.yugabyte.sessions.locks_partial").into());
         }
-        Ok(waits)
+        Ok(rows.into_iter().take(MAX_LOCK_ROWS).filter_map(|row| self.lock(row)).collect())
     }
 
     fn lock(&mut self, row: Row) -> Option<LockWait<Infallible>> {

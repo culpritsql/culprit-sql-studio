@@ -136,7 +136,7 @@ pub fn bind_sessions(
         taken_at: read.taken_at,
         sessions: read.sessions,
         blocking,
-        notes: read.notes,
+        notes: culprit_checks::blocking::with_missing_parts(read.notes, &read.missing),
         session_actions: read.session_actions,
         session_actions_note: read.session_actions_note,
         waits: vec![],

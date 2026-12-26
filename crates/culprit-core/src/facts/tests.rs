@@ -376,6 +376,7 @@ fn a_yugabyte_transaction_that_blocks_without_a_session_is_called_a_transaction(
         locks: vec![],
         unresolved_owners: vec![blocker.clone()],
         notes: vec![],
+        missing: vec![],
         session_actions: vec![],
         session_actions_note: None,
     };

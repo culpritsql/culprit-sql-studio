@@ -1,7 +1,10 @@
 use super::*;
 use crate::reads::fixture::{BACKEND, NODE, NOW, REQUEST, Reader, probe, row};
 use crate::reads::fixture_owner;
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{
+    CollectionStop,
+    activity::{MissingPart, MissingReason},
+};
 
 /// The waiter's own transaction, then the one it waits for.
 const WAITING: &str = "3d2d9e10-555b-4ae2-a683-a8402505e418";
@@ -51,6 +54,10 @@ fn lock() -> Row {
 }
 
 async fn read_with(backends: Vec<Row>, locks: Result<Vec<Row>>) -> Result<YsqlSessions> {
+    view(&mut Reader { replies: answers(backends, locks).into(), ..Default::default() }).await
+}
+
+fn answers(backends: Vec<Row>, locks: Result<Vec<Row>>) -> Vec<Result<Vec<Row>>> {
     let replies = [
         vec![probe(&[])],
         vec![row(&[("node", Some(NODE))])],
@@ -58,9 +65,12 @@ async fn read_with(backends: Vec<Row>, locks: Result<Vec<Row>>) -> Result<YsqlSe
         backends,
         vec![],
     ];
-    let mut reader = Reader { replies: replies.into_iter().map(Ok).chain([locks]).collect(), ..Default::default() };
-    // A production connection offers no session actions, so the read asks only for what it shows.
-    read_live(&mut reader, "fixture.invalid", 5433, fixture_owner(), Environment::Production).await
+    replies.into_iter().map(Ok).chain([locks]).collect()
+}
+
+/// A production connection offers no session actions, so the read asks only for what it shows.
+async fn view(reader: &mut Reader) -> Result<YsqlSessions> {
+    read_live(reader, "fixture.invalid", 5433, fixture_owner(), Environment::Production).await
 }
 
 #[tokio::test]
@@ -132,15 +142,45 @@ async fn a_note_about_several_rows_is_said_once() {
     assert_eq!(live.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), expected);
 }
 
-/// The sessions stay when the server refuses to list its locks. A read that was stopped has nothing to show.
+/// The view used to fail as a whole if the server was too slow to list its locks.
 #[tokio::test]
-async fn locks_that_were_not_read_are_a_note_unless_the_whole_read_was_stopped() {
-    let refused = read_with(vec![backend("42", WAITING)], Err(culprit_model::Error::invalid("refused"))).await.unwrap();
-    assert_eq!((refused.sessions.len(), refused.locks.len()), (1, 0));
-    let unavailable = t!("provider.yugabyte.sessions.locks_unavailable");
-    assert!(refused.notes.iter().any(|note| note.as_str() == unavailable));
+async fn sessions_stay_when_their_locks_do_not_come() {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure, Error, ErrorCode};
+    let denied = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Other, DatabaseCode::sql_state("42501"));
+    for (error, reason) in [
+        (denied, MissingReason::Refused { code: ErrorCode::PermissionDenied }),
+        (CollectionStop::TimedOut.error(), MissingReason::NotInTime),
+    ] {
+        let live = read_with(vec![backend("42", WAITING)], Err(error)).await.unwrap();
+        assert_eq!((live.sessions.len(), live.locks.len()), (1, 0));
+        assert_eq!(live.missing, [MissingPart { part: AnswerPart::Locks, reason }]);
+    }
+    assert!(read(vec![backend("42", WAITING)]).await.missing.is_empty());
 
     let stopped = CollectionStop::InvalidPage;
     let error = read_with(vec![backend("42", WAITING)], Err(stopped.error())).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), stopped);
+}
+
+/// The server only lists the locks of older transactions if this setting is refused. A session that ended with it isn't
+/// asked for its locks any more.
+#[tokio::test]
+async fn young_locks_are_left_out_if_the_server_keeps_its_setting_and_a_lost_session_is_not_asked() {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure, Error, ErrorCode};
+    let refused = Error::database(ErrorCode::QueryFailed, DatabaseFailure::Other, DatabaseCode::sql_state("42704"));
+    let mut replies = answers(vec![backend("42", WAITING)], Ok(vec![lock()]));
+    let setting = replies.len() - 2;
+    replies[setting] = Err(refused);
+    let mut reader = Reader { replies: replies.into(), ..Default::default() };
+    let live = view(&mut reader).await.unwrap();
+    assert_eq!((live.locks.len(), live.missing.len()), (1, 0));
+    let young = t!("provider.yugabyte.sessions.young_locks");
+    assert!(live.notes.iter().any(|note| note.as_str() == young));
+
+    let mut replies = answers(vec![backend("42", WAITING)], Ok(vec![lock()]));
+    replies.truncate(setting);
+    replies.push(Err(CollectionStop::TimedOut.error()));
+    let mut reader = Reader { replies: replies.into(), ..Default::default() };
+    let live = view(&mut reader).await.unwrap();
+    assert_eq!(live.missing, [MissingPart { part: AnswerPart::Locks, reason: MissingReason::NotInTime }]);
 }

@@ -115,7 +115,6 @@
   "provider.yugabyte.sessions.hidden": "Some active statements are hidden by this login's permissions.",
   "provider.yugabyte.sessions.lock_limits": "DocDB lock collection follows transaction heartbeats and has transaction/per-tablet limits; missing chains do not establish that no session is blocked.",
   "provider.yugabyte.sessions.locks_partial": "DocDB lock evidence is partial.",
-  "provider.yugabyte.sessions.locks_unavailable": "DocDB lock metadata is unavailable; PostgreSQL heap lock views are not substituted.",
   "provider.yugabyte.sessions.no_backend": "A YSQL session had no usable backend identity.",
   "provider.yugabyte.sessions.node_scope": "Sessions cover connected YB-TServer {node} only. Enable and authorize cluster views to observe other nodes.",
   "provider.yugabyte.sessions.node_skipped": "A YSQL node was skipped or raised a warning while reading sessions; cluster activity is incomplete.",
