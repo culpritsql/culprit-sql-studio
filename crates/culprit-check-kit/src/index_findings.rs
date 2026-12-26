@@ -140,15 +140,21 @@ impl IndexMetric {
     }
 }
 
-/// Whether only its reads justify the index. A key, constraint or storage index stays without any, an index the
-/// optimizer can't use has none, and a partition's copy is judged at its parent.
-pub fn justified_by_reads(index: &IndexStat) -> bool {
+/// Whether an index may be called unnecessary at all, whatever the reason is. Every rule that lets one go asks this
+/// first. A key, constraint or storage index is needed for more than reads, a partition's copy is judged at its parent,
+/// and somebody may still finish an unfinished one.
+pub fn may_go(index: &IndexStat) -> bool {
     !(index.is_primary_key
-        || index.is_unique
         || index.is_exclusion
         || index.is_clustered
-        || index.is_disabled
-        || index.partition_of.is_some())
+        || index.partition_of.is_some()
+        || index.is_unfinished())
+}
+
+/// Whether only its reads justify the index. A unique one checks values as well, and one the optimizer can't use has
+/// no reads.
+pub fn justified_by_reads(index: &IndexStat) -> bool {
+    may_go(index) && !index.is_unique && !index.is_disabled
 }
 
 /// Whether an index that only reads justify had none since its counters started. A small one costs too little to matter.
@@ -465,15 +471,29 @@ mod tests {
             justified_by_reads(&index)
         };
         assert!(justified(|_| {}));
-        let jobs: [fn(&mut IndexStat); 6] = [
+        let jobs: [fn(&mut IndexStat); 7] = [
             |index| index.is_primary_key = true,
             |index| index.is_unique = true,
             |index| index.is_exclusion = true,
             |index| index.is_clustered = true,
             |index| index.is_disabled = true,
             |index| index.partition_of = Some("dbo.invoice".into()),
+            |index| index.state = Some(culprit_model::IndexState::Building),
         ];
-        assert_eq!(jobs.map(justified), [false; 6]);
+        assert_eq!(jobs.map(justified), [false; 7]);
+    }
+
+    /// Whoever drops an index that a colleague is building throws hours of work away.
+    #[test]
+    fn an_index_that_somebody_may_still_finish_never_goes() {
+        use culprit_model::IndexState::{self, Active, Building, Disabled, Incomplete, Invalid, MaybeBuilding};
+        let goes = |state: IndexState| {
+            let mut index = crate::index_remedy::test_index("ix_invoice", &["day"], None);
+            index.state = Some(state);
+            may_go(&index)
+        };
+        assert_eq!([Building, MaybeBuilding, Incomplete].map(goes), [false; 3]);
+        assert_eq!([Active, Disabled, Invalid].map(goes), [true; 3], "nobody is at work on it");
     }
 
     #[test]

@@ -225,12 +225,13 @@ fn an_index_is_unused_when_nobody_read_it_and_nothing_else_needs_it() {
     };
     assert!(MONTH.proves_unused(&unread(&|_| {}), TAKEN_AT));
     assert!(MONTH.proves_unused(&unread(&|index| index.created_at_latest = created(7.0)), TAKEN_AT));
-    let needed: [(&str, ChangeWith); 9] = [
+    let needed: [(&str, ChangeWith); 10] = [
         ("primary key", &|index| index.is_primary_key = true),
         ("unique", &|index| index.is_unique = true),
         ("clustered", &|index| index.is_clustered = true),
         ("disabled", &|index| index.is_disabled = true),
         ("partition", &|index| index.partition_of = Some("app.orders".into())),
+        ("being built", &|index| index.state = Some(culprit_model::IndexState::Building)),
         ("read", &|index| index.reads = Some(1.0)),
         ("not counted", &|index| index.reads = None),
         ("small", &|index| index.size_bytes = Some(64.0 * 1024.0 - 1.0)),

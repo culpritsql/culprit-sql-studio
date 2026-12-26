@@ -672,7 +672,7 @@ fn drop_index_advice<'s>(
         &ix.table,
         name,
     )?;
-    if input.optimizer.catalog.covered_drop(position)? {
+    if input.optimizer.catalog.covered_drop(position)? || !culprit_check_kit::index_findings::may_go(existing) {
         return None;
     }
     let disable_sql = (input.optimizer.catalog.all_read_members() && input.can_change_index(&ix.schema, &ix.table))

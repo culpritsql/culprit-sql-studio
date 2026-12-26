@@ -4,7 +4,7 @@ pub use culprit_check_kit::index_definition::KeyLayout;
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use culprit_check_kit::index_findings::links::{CatalogLinks, index_subject_key, invalid_subject_key};
 use culprit_check_kit::index_findings::unread_so_far;
-pub(super) use culprit_check_kit::index_findings::{age_days, justified_by_reads, too_new};
+pub(super) use culprit_check_kit::index_findings::{age_days, justified_by_reads, may_go, too_new};
 use culprit_model::FindingId;
 use culprit_model::catalog::{ForeignKey, IndexStat, IndexUsageScope};
 use culprit_model::{EngineOwners, Profile, t};
@@ -262,14 +262,10 @@ impl<'a> CatalogReview<'a> {
 fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_invalid: bool) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     for (a, row) in rows.iter().enumerate() {
-        if row.index.is_primary_key
-            || row.index.is_exclusion
+        if !may_go(row.index)
             || (row.index.is_unique && !(compare_invalid && row.index.is_disabled))
-            || row.index.is_clustered
             || (row.index.is_disabled && !compare_invalid)
-            || row.index.is_unfinished()
             || row.index.columns.is_empty()
-            || row.index.partition_of.is_some()
         {
             continue;
         }

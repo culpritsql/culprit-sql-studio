@@ -555,3 +555,16 @@ fn dropping_an_index_is_an_action_only_where_the_table_was_read() {
     assert_eq!(action(healthy().table("orders", |_| {})), Some(FixActionKind::AlterIndex));
     assert_eq!(action(healthy()), None);
 }
+
+/// Azure recommends from what it saw before somebody began to bring the index back.
+#[test]
+fn an_index_that_may_be_rebuilt_right_now_isnt_one_to_drop() {
+    use culprit_model::IndexState::{Disabled, MaybeBuilding};
+    let advised = |state| {
+        let fixture = healthy().table("orders", |_| {}).index("orders", "ix_orders_status", &["status"], |index| {
+            (index.is_disabled, index.state) = (true, Some(state));
+        });
+        recommended(fixture, "DropIndex", "ix_orders_status", &["status"], 50.0).len()
+    };
+    assert_eq!([Disabled, MaybeBuilding].map(advised), [1, 0]);
+}
