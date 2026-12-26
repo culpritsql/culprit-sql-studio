@@ -1,6 +1,5 @@
 //! Qualify the original evidence for a diagnostic episode and supply its explanations.
 
-use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use culprit_model::Result;
 

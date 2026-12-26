@@ -70,7 +70,7 @@ fn native_report(rows: &[&crate::Observation], states: &[SourceOutcome]) -> Clea
 }
 
 fn reference(row: &crate::Observation) -> CleanupReference {
-    row.cleanup_reference()
+    CleanupReference { source: row.source.to_string(), observation_key: row.key.clone(), identity: None }
 }
 
 /// The report on a population that a scan read as a whole.

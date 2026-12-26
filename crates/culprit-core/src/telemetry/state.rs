@@ -220,6 +220,35 @@ mod paging_tests {
         }
     }
     #[test]
+    fn only_a_completed_snapshot_of_one_server_can_be_described_to_its_engine() {
+        let describe = |source: &CollectionDescription| {
+            culprit_protocol::own_rows::describe::<crate::Observation, _>(source, |target, name| {
+                assert_eq!((target, name), (&source.target, "native-paged-state"));
+                Ok(())
+            })
+        };
+        let before = source();
+        assert!(describe(&before).is_err());
+        let completed = before.completed(SourceCompletion::plain_snapshot(completion())).unwrap().unwrap();
+        let read = describe(&completed).unwrap();
+        assert_eq!(read.target, before.target);
+        assert_eq!(read.partition, before.partition);
+        assert_eq!(read.source.as_str(), "native-paged-state");
+        assert_eq!(read.observation, completion().observation_frame().unwrap());
+        assert_eq!(read.continuity, before.continuity);
+        let mut unnamed = completed.clone();
+        unnamed.target = culprit_protocol::CollectionTarget::ConfiguredConnection(
+            culprit_model::identity::ConfiguredConnectionIdentity {
+                id: culprit_model::Digest::sha256(b"connection"),
+                route_revision: culprit_model::Digest::sha256(b"revision"),
+                name: "primary".into(),
+                engine: before.target.engine(),
+            },
+        );
+        assert!(describe(&unnamed).is_err());
+    }
+
+    #[test]
     fn completion_adds_final_counts_and_times_without_changing_source_identity_or_scope() {
         let before = source();
         let completed = before.completed(SourceCompletion::plain_snapshot(completion())).unwrap().unwrap();

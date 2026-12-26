@@ -7,7 +7,7 @@ use culprit_check_kit::{
     own_commits::{CommitRow, CommitWords, OwnCommits},
     own_health::OwnHealth,
 };
-use culprit_model::{Error, Result, cleanup_report::CleanupReference, locate_error, t, time::ResetMarker};
+use culprit_model::{Error, Result, locate_error, t, time::ResetMarker};
 use culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal;
 
 impl EngineFact {
@@ -58,10 +58,6 @@ impl Observation {
     pub(crate) fn has_a_cleanup_incident(&self) -> bool {
         let Some(fact) = self.body.engine_fact() else { return false };
         ask!(cleanup, fact, |fact| fact.explains_an_incident(), false)
-    }
-
-    pub(crate) fn cleanup_reference(&self) -> CleanupReference {
-        CleanupReference { source: self.source.to_string(), observation_key: self.key.clone(), identity: None }
     }
 
     pub(crate) fn request_work_entry(
