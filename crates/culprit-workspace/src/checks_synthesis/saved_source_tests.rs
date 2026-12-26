@@ -4,7 +4,7 @@ use culprit_core::{
     Observation, ObservationBody,
     analysis::Pipeline,
     facts::{EngineFact, MssqlFact},
-    retained_synthesis::collected_evidence::{captures_of, is_shared, supplied},
+    retained_synthesis::collected_evidence::{captures_of, is_shared, only_live, supplied},
     telemetry::*,
 };
 use culprit_model::{
@@ -215,45 +215,62 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
 /// A check runs only where the capture with its evidence also supplies what it needs. Otherwise each capture says that
 /// the check is unavailable, and nobody notices that it always is.
 #[test]
-fn what_a_check_needs_comes_with_a_capture_of_its_engine() {
-    // Only a live scan has these. A new line needs a reason beside it.
-    const ONLY_LIVE: &[(Capability, &str, &[&str])] = &[
-        // An index counts as unused after a week of its counters, and one capture of the indexes is a moment.
-        (Capability::IndexUsage, "overlapping-index", &["mssql", "mysql", "postgres", "yugabyte"]),
-        (Capability::IndexUsage, "unused-index", &["mssql", "mysql", "postgres", "yugabyte"]),
-        // The statements come from a log of the application that a person opens beside the scan.
-        (Capability::QueryLog, "logged-errors", &["sqlite"]),
-        (Capability::QueryLog, "repeated-request", &["mssql", "mysql", "postgres", "sqlite", "yugabyte"]),
-        // Only SQL Server's saved history has plans beside its statements.
-        (Capability::QueryPlans, "filtered-scan", &["mysql", "postgres", "yugabyte"]),
-        (Capability::QueryPlans, "plan-insights", &["mysql", "postgres", "sqlite", "yugabyte"]),
-        (Capability::QueryPlans, "plan-warnings", &["mysql", "postgres", "yugabyte"]),
+fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
+    // No capture brings these, and none of them says why. No line can be added: a check comes with its capture, or with
+    // the reason why only a live scan can run it.
+    const WITHOUT_A_REASON: &[(&str, Capability, &[&str])] = &[
+        ("mssql", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
+        ("mysql", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
+        ("mysql", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"]),
+        ("postgres", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
+        ("postgres", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"]),
+        ("sqlite", Capability::QueryPlans, &["plan-insights"]),
+        ("yugabyte", Capability::IndexUsage, &["overlapping-index", "unused-index"]),
+        ("yugabyte", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"]),
     ];
 
     let roster = culprit_portable_roster::builtin_roster();
     let pipeline = Pipeline::builtin();
-    let mut only_live = BTreeMap::<(Capability, String), BTreeSet<String>>::new();
+    let (mut without, mut wrong) = (BTreeMap::<_, BTreeSet<String>>::new(), Vec::new());
     for engine in roster.engines() {
+        let id = engine.id();
         let judged = answers(engine)
             .into_iter()
             .filter(|one| matches!(one.of_the_engine, ScanUse::Read(()) | ScanUse::Shared | ScanUse::Registered));
         let captures: Vec<_> = judged.map(|one| supplied(engine, one.source, one.subject)).collect();
         for check in pipeline.checks() {
             let info = check.info_in(CheckEngines::Admitted(&roster));
-            let needs = info.requires.iter().filter(|_| info.engines.contains(&engine.id()));
-            for &capability in needs {
-                if !captures.iter().any(|(brings, delivers)| check.reads(brings) && delivers.contains(&capability)) {
-                    only_live.entry((capability, info.id.to_string())).or_default().insert(engine.id().to_string());
+            for &capability in info.requires.iter().filter(|_| info.engines.contains(&id)) {
+                let brought =
+                    captures.iter().any(|(brings, delivers)| check.reads(brings) && delivers.contains(&capability));
+                match (brought, only_live(capability)) {
+                    (true, Some(reason)) => wrong.push(format!("{} runs on {id} in spite of {reason:?}", info.id)),
+                    (false, None) => {
+                        without.entry((id.to_string(), capability)).or_default().insert(info.id.to_string());
+                    }
+                    (true, None) | (false, Some(_)) => {}
                 }
             }
         }
     }
-    let only_live: Vec<_> =
-        only_live.iter().map(|((needs, check), on)| (*needs, &**check, on.iter().map(|id| &**id).collect())).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let without: Vec<(_, _, Vec<_>)> = without
+        .iter()
+        .map(|((engine, needs), checks)| (&**engine, *needs, checks.iter().map(|check| &**check).collect()))
+        .collect();
     let mut expected: Vec<(_, _, Vec<_>)> =
-        ONLY_LIVE.iter().map(|(needs, check, on)| (*needs, *check, on.to_vec())).collect();
+        WITHOUT_A_REASON.iter().map(|(engine, needs, checks)| (*engine, *needs, checks.to_vec())).collect();
     expected.sort();
-    assert_eq!(only_live, expected);
+    assert_eq!(without, expected);
+}
+
+/// The reason why a check never runs on a saved capture stands beside the check, in each capture that it's about.
+#[tokio::test]
+async fn a_check_that_needs_a_log_of_the_application_says_so_in_a_capture() {
+    let (found, status, reason) =
+        judged_after("repeated-request", None, mysql_transaction("REPEATABLE READ", 60)).await;
+    assert_eq!((found.len(), status), (0, CheckStatus::Unavailable));
+    assert_eq!(reason, t!("collection.only_live.application_log"));
 }
 
 pub(super) type Capture = (CollectionDescription, Vec<TelemetryRecord>);

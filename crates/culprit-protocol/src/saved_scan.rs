@@ -15,7 +15,9 @@ use culprit_model::{
     catalog::{IndexStat, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
+    i18n::Message,
     ledger::LimitsInUse,
+    message,
     native_counters::NativeCounterSet,
     plan::DeadlockReport,
     posture::UpkeepReading,
@@ -134,6 +136,22 @@ pub enum RowUse {
     EvidenceOnly(EvidenceUse),
     /// They could give findings, but these checks don't read them yet. Empty until a check is chosen.
     AwaitsCheck(&'static [&'static str]),
+}
+
+/// Why no saved capture brings something that a check needs, so only a live scan can run the check. The reason is
+/// published with each capture that the check is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnlyLive {
+    /// It's in a log of the application, which a person opens beside a scan.
+    ApplicationLog,
+}
+
+impl OnlyLive {
+    pub fn message(self) -> Message {
+        match self {
+            Self::ApplicationLog => message!("collection.only_live.application_log"),
+        }
+    }
 }
 
 /// The sources of one capture. `None` for one that nobody decided about.

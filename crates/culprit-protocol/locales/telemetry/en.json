@@ -56,6 +56,7 @@
   "collection.invalid_selection": "The collection selection file is invalid or exceeds 1 MiB.",
   "collection.invalid_subject": "The requested collection subject has an invalid native identity.",
   "collection.manifest_failed": "The collection manifest could not be written.",
+  "collection.only_live.application_log": "This check reads a log of the application that you open beside a scan. No capture of the collector has one.",
   "collection.random_failed": "An observation identifier could not be created.",
   "collection.signal_failed": "The collection cancellation handler could not be installed.",
   "collection.snapshot_no_window": "A current-state collection does not take a time window",

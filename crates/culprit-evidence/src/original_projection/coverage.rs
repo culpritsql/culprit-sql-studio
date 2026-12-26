@@ -7,7 +7,7 @@ use culprit_model::{
     message,
     workload::Workload,
 };
-use culprit_protocol::scan_sources::ScanSources;
+use culprit_protocol::{saved_scan::OnlyLive, scan_sources::ScanSources};
 
 pub struct RetainedCoverage {
     pub server: ServerInfo,
@@ -70,7 +70,8 @@ impl RetainedCoverage {
         partial.then(|| known.unwrap_or_else(|| message!("engine.collected_analysis.partial_workload").into()))
     }
 
-    /// `name` is the name of the database, or of the server when the capture is about all of it.
+    /// `name` is the name of the database, or of the server when the capture is about all of it. What the checks require
+    /// has a reason if no capture ever brings it.
     pub fn for_analysis<P, C, V, W>(
         engine: EngineId,
         name: &str,
@@ -78,7 +79,7 @@ impl RetainedCoverage {
         gap: Option<LocalizedText>,
         placeholders: &[&str],
         declared: &ScanSources,
-        required: impl IntoIterator<Item = Capability>,
+        required: impl IntoIterator<Item = (Capability, Option<OnlyLive>)>,
     ) -> Result<Self> {
         let missing = not_captured();
         let mut sources = placeholders
@@ -120,8 +121,10 @@ impl RetainedCoverage {
             read_only_session: false,
             missing: required
                 .into_iter()
-                .filter(|capability| !capabilities.contains(capability))
-                .map(|capability| MissingCapability::new(capability, missing.clone()))
+                .filter(|(capability, _)| !capabilities.contains(capability))
+                .map(|(capability, reason)| {
+                    MissingCapability::new(capability, reason.map_or_else(|| missing.clone(), OnlyLive::message))
+                })
                 .collect(),
             capabilities,
         };

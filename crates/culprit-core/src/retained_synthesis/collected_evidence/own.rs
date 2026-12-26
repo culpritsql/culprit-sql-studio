@@ -40,9 +40,9 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
     saved_scan::{
-        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, NameShared, OwnParts,
-        ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog,
-        ScanParts, ScanRead, ScanSources, ScanUse,
+        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, NameShared, OnlyLive,
+        OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer,
+        ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     synthesis_catalog::coverage::{canonical_sources, delivers as catalog_delivers},
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -284,6 +284,11 @@ pub fn supplied(
         SavedSource::ResourceHistory | SavedSource::Activity => {}
     }
     (Captured::new(kind, names.into_iter().map(SourceId::from_static)), delivered)
+}
+
+/// Why no capture brings this capability. `None` if one does.
+pub fn only_live(capability: Capability) -> Option<OnlyLive> {
+    (capability == Capability::QueryLog).then_some(OnlyLive::ApplicationLog)
 }
 
 /// What the checks do with this capture. `None` for what Culprit writes about itself.
