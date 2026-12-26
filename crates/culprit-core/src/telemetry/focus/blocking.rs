@@ -22,7 +22,12 @@ impl DiagnosticEpisode {
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
                 Some(PairedFocusRequirement::OriginalPopulation { activity_evidence: &self.latest })
             }
-            _ => self.page_focus_requirement(selector),
+            _ => self.page_focus_requirement().or_else(|| {
+                let activity_evidence = &self.first;
+                selector
+                    .requires_original_population()
+                    .then_some(PairedFocusRequirement::OriginalPopulation { activity_evidence })
+            }),
         }
     }
 

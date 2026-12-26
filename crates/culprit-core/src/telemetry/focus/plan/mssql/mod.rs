@@ -205,20 +205,16 @@ impl DiagnosticEpisode {
         Ok(())
     }
 
-    /// Classify any paired-evidence requirement needed to plan `selector` for this episode (`W9`).
-    pub fn page_focus_requirement<'a>(
-        &'a self,
-        selector: &crate::telemetry::RecipeSelector,
-    ) -> Option<culprit_protocol::collector_diagnostics::PairedFocusRequirement<'a>> {
+    /// Classify any paired-evidence requirement of an incident about a page (`W9`).
+    pub fn page_focus_requirement(
+        &self,
+    ) -> Option<culprit_protocol::collector_diagnostics::PairedFocusRequirement<'_>> {
         use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
         if let Some(point) = self.signal.task_point() {
             return Some(PairedFocusRequirement::PairedOriginal { primary: point.page, activity_parent: point.parent });
         }
         if let Some(observation) = self.native_report().and_then(NativeDiagnosticReport::found_page) {
             return Some(PairedFocusRequirement::FocusedFollowup { observation });
-        }
-        if selector.requires_original_population() {
-            return Some(PairedFocusRequirement::OriginalPopulation { activity_evidence: &self.first });
         }
         None
     }
