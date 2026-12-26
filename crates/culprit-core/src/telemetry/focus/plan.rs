@@ -83,6 +83,15 @@ impl DiagnosticEpisode {
         }
     }
 
+    /// Asked before anything else: an incident that owes no question needs no row, so a row that doesn't fit isn't an
+    /// error.
+    fn owes_first_question(&self) -> Result<bool> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(self.owes_primary_analysis())
+    }
+
     /// Plan the general question about one request of a poll.
     pub fn plan_focus(
         &self,
@@ -90,11 +99,17 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
+        if !self.owes_first_question()? {
+            return Ok(DiagnosticFocusPlan::NotRequired);
+        }
         self.plan_about_request(source, original, reference, None)
     }
 
     /// Plan a question that needs every row of the poll that opened the incident, or saw it last.
     pub fn plan_from_poll(&self, whole: WholePoll, poll: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
+        if !self.owes_first_question()? {
+            return Ok(DiagnosticFocusPlan::NotRequired);
+        }
         let reference = self.row_in(whole);
         let NativeRecordIdentity::Activity(key) = &reference.native_key else {
             return Err(culprit_model::locate_error!(invalid()));
@@ -119,12 +134,6 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
         poll: Option<&ActivityFrameEvidence<'_>>,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if !self.owes_primary_analysis() {
-            return Ok(DiagnosticFocusPlan::NotRequired);
-        }
         if self.signal.asks_about_those_involved() {
             return self.plan_blocking_focus(source, original, reference);
         }
@@ -153,10 +162,7 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
         poll: &ActivityFrameEvidence<'_>,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if !self.owes_primary_analysis() {
+        if !self.owes_first_question()? {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
         let plan = plan_from_later_row(source, record, reference, poll)?;
