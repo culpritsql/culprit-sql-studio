@@ -60,7 +60,7 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, engine-lines 0, "
+        self.assertEqual(self.check(), (False, "borrowed-texts 0, check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, engine-lines 0, "
                                                "engine-packages 0, engine-texts 0, guard-lines 10, name-lookups 0, neutral-names 0, one-engine-code 0, one-engine-questions 0, "
                                                "one-engine-settings 0, secret-openings 0\n"
                                                "Without a limit: 0 more lines in shared files that use the packages of only one engine.\n"))
@@ -221,6 +221,14 @@ class Compiled(unittest.TestCase):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
+    def test_a_text_of_an_engine_counts_where_shared_code_says_it(self):
+        self.write("crates/engines/elm/locales/en.json", '{"_meta": {}, "elm.leaves": "Leaves", "elm.roots": "Roots"}')
+        says = 'fn a() { t!("elm.leaves"); t!("elm.leaves"); t!("oak.leaves"); }\n#[cfg(test)]\nfn b() { t!("elm.roots"); }\n'
+        for package in ("crates/shared", "crates/engines/elm/knowledge", "crates/culprit-knowledge-roster"):
+            self.write(f"{package}/Cargo.toml", '[package]\nname = "any"\n')
+            self.write(f"{package}/src/lib.rs", says)
+        self.assertEqual(budgets.borrowed_texts(self.root), {"crates/shared": 1})
 
     def test_every_line_of_one_engine_counts_in_every_shared_package(self):
         engine = "crates/engines/elm"

@@ -278,6 +278,15 @@ def engine_texts(root):
                      "allowed-for-nothing": len(allowed - found["named"])})
 
 
+def borrowed_texts(root):
+    """Texts that belong to an engine but that shared code says, for each package. Where a text is stored doesn't matter."""
+    owned = {key for name in tracked(root, "crates/engines") if name.endswith("/en.json") and "/locales/" in name
+             for key in json.loads((root / name).read_text(encoding="utf-8"))} - {"_meta"}
+    said = {(re.split("/(?:src|examples)/", name)[0], text) for name, code in compiled(root).items()
+            if owned and not MAY_NAME_ENGINES.match(name) for _, text in rust.rust_string_literals(code) if text in owned}
+    return Counter(package for package, _ in said)
+
+
 def one_engine_questions(root):
     """Functions of Core's native traits that one engine answers itself, while every other keeps the default."""
     def functions(blocks, code):
@@ -338,7 +347,7 @@ def one_engine_settings(root):
     return found
 
 
-COUNTS = {"check-names-as-text": check_names_as_text, "clock-files": clock_files,
+COUNTS = {"borrowed-texts": borrowed_texts, "check-names-as-text": check_names_as_text, "clock-files": clock_files,
           "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists,
           "engine-lines": engine_lines, "engine-packages": engine_packages, "engine-texts": engine_texts,
           "guard-lines": guard_lines,

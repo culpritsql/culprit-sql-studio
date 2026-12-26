@@ -49,8 +49,6 @@ one-engine-code = 82
 #   Without it the report has one part less.
 # - NativeCachedPlans: SQL Server keeps statements with their cached plans. Shared code may name an engine's data set
 #   or call its code only through a question.
-# - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeStatementCounters: one engine differs from the
-#   rule all others share, such as YugabyteDB's hash keys.
 one-engine-questions = 35
 # This one doesn't have to reach 0. About 170 are values that an engine states about itself, such as its quote
 # characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
@@ -74,6 +72,19 @@ one-engine-questions = 35
 # - SqlLintContribution: the grammar of ALTER TABLE. GenericDecl: only SQL Server has sections of labels and values.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
 one-engine-settings = 174
+
+# Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
+# code decides what an engine's sentence means, so it belongs to the engine too. The goal is 0. A package that isn't listed
+# has none. The count began at 129. A search by hand had found 126: it left out the examples of the command line, and it
+# counted a text once even if two packages say it.
+[limits.borrowed-texts]
+"crates/culprit-check-kit" = 38
+"crates/culprit-checks" = 26
+"crates/culprit-cli" = 4
+"crates/culprit-core" = 1
+"crates/culprit-model" = 1
+"crates/culprit-plans" = 13
+"crates/culprit-workspace" = 33
 
 # Lines of code of a single engine, for each package that all engines share, without comments and tests. A line counts if
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
