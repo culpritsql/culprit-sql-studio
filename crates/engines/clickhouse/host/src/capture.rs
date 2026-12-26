@@ -147,13 +147,12 @@ fn operational(
     owner: Engine,
 ) -> Result<FrozenObservation> {
     let records = captured.records.into_iter().map(bind_sample).collect::<Vec<_>>();
-    let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Operational,
-        observed_from: captured.observed_from,
-        observed_until: captured.observed_until,
-        records: records.len() as u32,
-        sources: captured.sources,
-    };
+    let snapshot = StateSnapshotDescription::of_rows(
+        SnapshotDataset::Operational,
+        [captured.observed_from, captured.observed_until],
+        records.len(),
+        captured.sources,
+    )?;
     let observation = operational_observation(snapshot, focus);
     let description = CollectionDescription::of_read(captured.target, captured.partition, captured.source, observation);
     let roster = Roster::new([owner.spec()], &[&owner.id()]).expect("the admitted source has one profile");

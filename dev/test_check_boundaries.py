@@ -2715,6 +2715,17 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 BOUNDARIES.verify_adapter_capture(self.root)
             (self.root / path).unlink()
 
+    def test_one_function_counts_the_rows_of_a_capture(self):
+        self.write("crates/engines/mysql/host/Cargo.toml", '[package]\nname = "host"\n')
+        path = "crates/engines/mysql/host/src/lib.rs"
+        header = "fn bind() { StateSnapshotDescription { dataset: Jobs, records: RECORDS, sources } }"
+        for planted in ("rows.len() as u32", "read.rows.len().try_into().map_err(|_| invalid())?"):
+            self.write(path, header.replace("RECORDS", planted))
+            with self.subTest(planted), self.assertRaisesRegex(RuntimeError, f"{path}:1 StateSnapshotDescription::of_rows"):
+                BOUNDARIES.verify_row_counts(self.root, BOUNDARIES.RustSources(self.root))
+        self.write(path, header.replace("RECORDS", "coverage.records") + "#[cfg(test)] mod tests { " + header.replace("RECORDS", "rows.len() as u32") + " }")
+        BOUNDARIES.verify_row_counts(self.root, BOUNDARIES.RustSources(self.root))
+
     def test_a_read_never_drops_its_error(self):
         dropped = ("if let Ok(rows) = query(conn, SQL).await { }", "let Ok(Some((a, b))) = keys(conn).await else { return };",
                    "if wanted && let Ok(rows) = query(conn, |r| r == 1).await && !rows.is_empty() { }",

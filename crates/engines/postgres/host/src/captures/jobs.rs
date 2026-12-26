@@ -13,13 +13,12 @@ pub fn bind_postgres_jobs(read: JobRead, request: &CollectionRequest) -> Result<
         captured.context.partition,
         TIMESCALE_JOBS_SOURCE,
         SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Jobs,
-                observed_from: captured.context.observed_from,
-                observed_until: captured.context.observed_until,
-                records: captured.observations.len() as u32,
-                sources: captured.sources,
-            },
+            StateSnapshotDescription::of_rows(
+                SnapshotDataset::Jobs,
+                [captured.context.observed_from, captured.context.observed_until],
+                captured.observations.len(),
+                captured.sources,
+            )?,
             culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
         ),
     );

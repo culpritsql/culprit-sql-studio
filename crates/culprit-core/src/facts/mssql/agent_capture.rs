@@ -48,13 +48,12 @@ fn bind_agent_read(read: AgentInventory, request: &CollectionRequest) -> Result<
         read.context.partition,
         culprit_mssql::agent_jobs::JOBS,
         SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Jobs,
-                observed_from: read.context.observed_from,
-                observed_until: read.context.observed_until,
-                records: read.observations.len() as u32,
-                sources: read.sources,
-            },
+            StateSnapshotDescription::of_rows(
+                SnapshotDataset::Jobs,
+                [read.context.observed_from, read.context.observed_until],
+                read.observations.len(),
+                read.sources,
+            )?,
             MssqlFact::MssqlAgentJobsScope { metadata: Box::new(read.metadata) },
         ),
     );

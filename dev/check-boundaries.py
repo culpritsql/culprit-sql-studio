@@ -2875,6 +2875,7 @@ def verify_instant_reader(root, rust):
 
 ADAPTER_CAPTURE_USERS = re.compile(r"crates/(?:culprit-core|engines/[^/]+/host)/")
 ADAPTER_CAPTURE_PASSED_ON = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+use\b[^;]*\badapter_capture\b")
+COUNTED_BY_HAND = re.compile(r"\bStateSnapshotDescription\s*\{[^{}]*?\brecords\s*:[^,{}]*\blen\s*\(")
 
 
 def verify_adapter_capture(root):
@@ -2887,6 +2888,13 @@ def verify_adapter_capture(root):
         foreign = None if ADAPTER_CAPTURE_USERS.match(relative.as_posix()) else re.search(r"\badapter_capture\b", syntax)
         if match := foreign or ADAPTER_CAPTURE_PASSED_ON.search(syntax):
             raise RuntimeError(location(relative, syntax, match.start(), "only an engine's host package uses culprit_core::adapter_capture"))
+
+
+def verify_row_counts(root, rust):
+    """`StateSnapshotDescription::of_rows` counts a capture's rows and refuses a number that doesn't fit. By hand it's cut off."""
+    for path in workspace_production_rust_paths(root, rust):
+        if match := COUNTED_BY_HAND.search(syntax := rust.read(path).code):
+            raise RuntimeError(location(path.relative_to(root), syntax, match.start(), "StateSnapshotDescription::of_rows counts the rows"))
 
 
 def _function_body_ranges(syntax, names):
@@ -4661,6 +4669,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_dropped_reads(root, rust)
     verify_instant_reader(root, rust)
     verify_adapter_capture(root)
+    verify_row_counts(root, rust)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)
     verify_front_door_window_boundary(root, rust)

@@ -333,13 +333,12 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                 bound.context.partition,
                 MYSQL_SCHEDULED_EVENTS_SOURCE,
                 SourceObservation::engine_snapshot(
-                    StateSnapshotDescription {
-                        dataset: SnapshotDataset::Jobs,
-                        observed_from: bound.context.observed_from,
-                        observed_until: bound.context.observed_until,
-                        records: records.len() as u32,
-                        sources: bound.sources,
-                    },
+                    StateSnapshotDescription::of_rows(
+                        SnapshotDataset::Jobs,
+                        [bound.context.observed_from, bound.context.observed_until],
+                        records.len(),
+                        bound.sources,
+                    )?,
                     MysqlFact::MysqlEventsScope { metadata: Box::new(bound.metadata) },
                 ),
             );
@@ -360,13 +359,12 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                 database.into(),
                 SourcePartition::Target,
                 "mysql-runtime-distributions",
-                SourceObservation::plain_snapshot(StateSnapshotDescription {
-                    dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-                    observed_from,
-                    observed_until,
-                    records: records.len() as u32,
-                    sources: coverage,
-                }),
+                SourceObservation::plain_snapshot(StateSnapshotDescription::of_rows(
+                    SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+                    [observed_from, observed_until],
+                    records.len(),
+                    coverage,
+                )?),
             );
             Ok(FrozenObservation { description, records })
         }

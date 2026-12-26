@@ -10,13 +10,12 @@ use culprit_mssql::{replication::ReplicationFrame, row::invalid_data};
 pub fn bind_replication_frame(frame: ReplicationFrame) -> Result<FrozenObservation> {
     let context = frame.context;
     let records = frame.rows.into_iter().map(|row| TelemetryRecord::Replication(row.into())).collect::<Vec<_>>();
-    let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Replication,
-        observed_from: context.observed_from,
-        observed_until: context.observed_until,
-        records: records.len() as u32,
-        sources: frame.sources,
-    };
+    let snapshot = StateSnapshotDescription::of_rows(
+        SnapshotDataset::Replication,
+        [context.observed_from, context.observed_until],
+        records.len(),
+        frame.sources,
+    )?;
     let observation = match frame.scope {
         Some(scope) => SourceObservation::engine_snapshot(
             snapshot,
