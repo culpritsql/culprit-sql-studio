@@ -4574,9 +4574,11 @@ MYSQL_PRODUCT_TYPES = {
 # Shared code may select an owner or a transport shape, never a concrete source or native slot.
 PER_SOURCE_SCAN = re.compile(r"\bfn\s+(?:r#)?scan_(?:populations_)?with_(?:captured_\w+|completed_(?!captures?\b)\w+)\b")
 CAPTURE_DOWNCAST = re.compile(r"\b(?:Any|TypeId|downcast(?:_ref|_mut)?|transmute|unsafe)\b")
+# These two hold the rows of any engine. Every other type of a read belongs to one of them.
+NEUTRAL_CAPTURED_READ = r"Captured(?:Operational|History)Read\b"
 SHARED_CAPTURE_SOURCE = re.compile(
     r"\b(?:facts|analysis|SnapshotDataset|(?!CompletedCaptureAnalysis\b)\w+CaptureAnalysis)\s*::"
-    r"|\b(?:Captured(?!OperationalRead\b)\w+Read|Recorded\w+Read|engine_ids)\b"
+    rf"|\b(?:(?!{NEUTRAL_CAPTURED_READ})Captured\w+Read|Recorded\w+Read|engine_ids)\b"
     r"|\benum\s+(?:r#)?CapturedScanEvidence\b"
 )
 
@@ -4635,7 +4637,7 @@ def verify_capture_registrations(root, rust):
             raise RuntimeError(f"{relative}: a concrete source or slot belongs in its capture owner")
         for declaration in re.finditer(r"\benum\s+\w+[^;{]*\{", syntax):
             end = after_balanced(syntax, declaration.end(), BRACES, "{")
-            if re.search(r"\bCapturedOperationalRead\b", syntax[declaration.end():end]):
+            if re.search(rf"\b{NEUTRAL_CAPTURED_READ}", syntax[declaration.end():end]):
                 raise RuntimeError(f"{relative}: a per-source capture enum cannot own original reads")
         if module.name == ("scan", "captured"):
             verify_capture_admission(module, relative)

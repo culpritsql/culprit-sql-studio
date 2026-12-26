@@ -17,6 +17,8 @@ use culprit_model::{
 use serde_json::json;
 use std::{convert::Infallible, sync::LazyLock};
 
+mod history;
+
 const RIVER: EngineId = EngineId::from_static("river");
 
 #[derive(Clone, Copy, Debug, PartialEq)]

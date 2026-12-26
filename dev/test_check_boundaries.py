@@ -893,6 +893,8 @@ class CaptureRegistrationTests(unittest.TestCase):
             ("local_capture_actions.rs", "fn scan_populations_with_completed_capture_x() {}", "per-source scan"),
             ("scan/captured.rs", "enum CapturedScanEvidence { First, Second }", "concrete source"),
             ("scan/captured.rs", "enum Other { One(Box<CapturedOperationalRead>) }", "per-source capture enum"),
+            ("scan/captured.rs", "enum Other { One(Box<CapturedHistoryRead>) }", "per-source capture enum"),
+            ("scan/captured.rs", "fn save(read: Box<CapturedTideRead>) {}", "concrete source"),
             ("scan/completed_capture.rs", "mod helper { use SnapshotDataset::Indexes; }", "concrete source"),
             ("scan/captured.rs", "fn save() { facts::native::append(x) }", "concrete source"),
             ("scan/captured/mssql.rs", "fn apply() { read.downcast_ref::<Opaque>(); }", "remain typed"),

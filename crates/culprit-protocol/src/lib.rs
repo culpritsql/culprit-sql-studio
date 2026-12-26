@@ -86,6 +86,7 @@ pub mod own_focus;
 pub mod own_followups;
 pub mod own_histories;
 pub mod own_incidents;
+pub mod own_intervals;
 pub mod own_recipes;
 pub mod own_rows;
 pub mod own_scan;

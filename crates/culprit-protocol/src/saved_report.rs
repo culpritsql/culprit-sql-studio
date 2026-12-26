@@ -3,8 +3,12 @@
 //! The host checks the capture against its receipt and its owner. The engine explains the rows, and the host puts the
 //! result where it was asked for. It finds the reports in the engine's list and names none of them.
 
+mod history;
 mod read;
 
+pub use history::{
+    SavedHistories, SavedHistory, SavedHistoryDecl, SavedHistoryReport, bind_saved_histories, keep_history,
+};
 pub use read::{IncompleteSource, Kept, LendsRead, LentRow, ReadBody, ReadRow, SavedRead};
 
 use crate::{CollectionTarget, DatasetFields, WindowMemoryGrantKind, own_rows::FactOwner, own_scan::ScanFacts};
