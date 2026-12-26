@@ -92,15 +92,13 @@ pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot, Ro
 pub struct TableRead {
     pub tables: Vec<ProjectedTable>,
     pub unread_counts: Vec<UnreadCount>,
-    pub complete_scope: bool,
 }
 pub async fn application<R: SqlServerSession>(reader: &mut R, with_partition_statistics: bool) -> Result<TableRead> {
-    let complete_scope = crate::catalog::reads::visibility::complete(reader).await?;
     let layout = Layout::new(with_partition_statistics);
     let rows = super::bounded_rows(reader, &select_sql(&layout), MAX_APPLICATION_TABLES).await?;
     let mut unread_counts = Vec::new();
     let tables = decode_rows(&rows, &mut unread_counts, |row| Ok(project(decode(row, &layout)?)?))?;
-    Ok(TableRead { tables, unread_counts, complete_scope })
+    Ok(TableRead { tables, unread_counts })
 }
 pub fn storage_configuration(row: &NativeRow) -> Result<MssqlTableStorageConfiguration> {
     let value = MssqlTableStorageConfiguration {

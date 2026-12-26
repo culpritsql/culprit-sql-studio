@@ -5,7 +5,8 @@ use crate::query_store::QueryStoreReadMode;
 use crate::row::NativeRow;
 use crate::{rights, sources};
 use culprit_model::{
-    Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, Source, format, i18n::Message, message, t,
+    Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, Source, error::Held, format,
+    i18n::Message, message, t,
 };
 use culprit_protocol::CollectionStop;
 
@@ -150,10 +151,19 @@ impl Probe {
         self.can_view_database_state == Some(true) || self.can_view_server_state == Some(true)
     }
 
+    /// What the server said about a right without which it leaves rows out.
+    pub fn held(&self, right: &str) -> Held {
+        match self.can_view_definition {
+            Some(true) if right == rights::EVERY_OBJECT => Held::Yes,
+            Some(false) if right == rights::EVERY_OBJECT => Held::No,
+            _ => Held::NotKnown,
+        }
+    }
+
     /// Whether the login has the right that `source` needs, before anybody asks for the source itself.
     fn may_read(&self, source: &Source) -> bool {
-        let needs_no_server =
-            source.needs == rights::DATABASE_STATE || self.is_azure_sql_database() && source.needs == rights::STATE;
+        let needs_no_server = [rights::DATABASE_STATE, rights::OBJECT_STATE].contains(&source.needs)
+            || self.is_azure_sql_database() && source.needs == rights::STATE;
         if needs_no_server { self.can_read_dmvs() } else { self.can_view_server_state == Some(true) }
     }
 
@@ -322,9 +332,9 @@ mod tests {
         platform::{EngineEdition, ServiceObjective},
         session::scripted::FakeRead,
     };
+    use culprit_model::coverage::HiddenRows;
 
-    /// What Culprit promises for a login by the two answers of the server, with the right that each missing part names.
-    fn promised(edition: i64, objective: Option<ServiceObjective>, database: bool, server: bool) -> Vec<String> {
+    fn probe_of(edition: i64, objective: Option<ServiceObjective>, database: bool, server: bool) -> Probe {
         let capabilities = PlatformCapabilities {
             deployment: Deployment::from_observation(edition, None, false, None),
             edition: EngineEdition::from_native(edition).unwrap(),
@@ -332,7 +342,7 @@ mod tests {
             database_writable: Some(true),
             objective,
         };
-        let probe = Probe {
+        Probe {
             version: "16.0".into(),
             capabilities,
             edition: String::new(),
@@ -346,7 +356,12 @@ mod tests {
             user: "reader".into(),
             started_at: Ok(None),
             query_store: QueryStoreProbe::UnsupportedVersion,
-        };
+        }
+    }
+
+    /// What Culprit promises for a login by the two answers of the server, with the right that each missing part names.
+    fn promised(edition: i64, objective: Option<ServiceObjective>, database: bool, server: bool) -> Vec<String> {
+        let probe = probe_of(edition, objective, database, server);
         let (have, missing) = expected_capabilities(&probe);
         assert_eq!(have.iter().filter(|have| missing.iter().any(|missing| missing.capability == **have)).count(), 0);
         let state = |missing: &&MissingCapability| missing.capability != Capability::IntervalHistory;
@@ -354,6 +369,21 @@ mod tests {
         words
             .map(|words| words.split(" in full needs ").last().unwrap().replace(", which this login lacks.", ""))
             .collect()
+    }
+
+    /// The catalog of a login that sees half of the tables looks like that of a small database.
+    #[test]
+    fn every_list_of_objects_waits_for_the_right_that_shows_them_all() {
+        let probe = |can_view_definition| Probe { can_view_definition, ..probe_of(5, None, true, false) };
+        for (told, held) in [(Some(true), Held::Yes), (Some(false), Held::No), (None, Held::NotKnown)] {
+            assert_eq!(probe(told).held("VIEW DEFINITION"), held);
+            assert_eq!(probe(told).held("VIEW DATABASE STATE"), Held::NotKnown, "the server refuses such a read");
+        }
+        for source in sources::SCHEMA.iter().chain([&sources::PARTITIONS, &sources::TRIGGERS, &sources::OBJECTS]) {
+            let platforms = rights::platforms(probe(None).capabilities);
+            let hidden = HiddenRows::of(source.needs, platforms, |right| probe(Some(false)).held(right));
+            assert_eq!(hidden, Some(HiddenRows::Lacks("VIEW DEFINITION")), "{}", source.name);
+        }
     }
 
     #[test]

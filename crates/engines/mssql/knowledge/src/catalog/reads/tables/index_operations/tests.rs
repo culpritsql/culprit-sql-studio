@@ -1,6 +1,6 @@
 use crate::catalog::MssqlCatalogAvailability;
 use crate::catalog::reads::tables;
-use crate::catalog::reads::tables::fixture::{metadata, row};
+use crate::catalog::reads::tables::fixture::row;
 use crate::catalog::reads::tables::index_operations::decode;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
@@ -14,7 +14,7 @@ fn with(operation: &str) -> NativeRow {
 
 #[tokio::test]
 async fn a_table_says_which_index_operation_on_it_hasnt_ended() {
-    let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![with(PAUSED), row()])]);
+    let mut reader = FakeRead::new(vec![Ok(vec![with(PAUSED), row()])]);
     let scan = tables::application(&mut reader, true).await.unwrap();
     let paused = UnfinishedIndexOperation {
         index: "by_day".into(),
@@ -32,9 +32,9 @@ async fn a_table_says_which_index_operation_on_it_hasnt_ended() {
 /// takes seconds. So the read first lists the tables that have an operation, and asks for those only.
 #[tokio::test]
 async fn the_read_asks_for_no_statement_and_names_the_view_only_where_it_lists_something() {
-    let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![row()])]);
+    let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
     tables::application(&mut reader, true).await.unwrap();
-    let sql = &reader.calls[1].sql;
+    let sql = &reader.calls[0].sql;
     assert!(!sql.contains("sql_text"));
     let asked: Vec<&str> = sql.split("FROM sys.index_resumable_operations r").collect();
     assert_eq!(asked.len(), 3, "once for the tables that have one, and once for each of those");

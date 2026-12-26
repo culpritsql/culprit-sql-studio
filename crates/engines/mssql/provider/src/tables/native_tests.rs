@@ -106,7 +106,6 @@ async fn read_tables(fixture: &Fixture<'_>, mode: ReadMode, denied: bool) -> Tab
         let tables = match mode {
             ReadMode::Scan => {
                 let result = application(&mut reader, !denied).await?;
-                assert!(result.complete_scope, "the fixture withholds only SELECT on the optional full-text catalog");
                 result
                     .tables
                     .into_iter()

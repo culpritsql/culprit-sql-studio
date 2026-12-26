@@ -155,7 +155,7 @@ async fn read(
         let before_source=reader.queries();
         let values=match mode {
             ReadMode::Scan=>{
-                let tables=application(&mut reader,true).await?;assert!(tables.complete_scope);
+                let tables=application(&mut reader,true).await?;
                 tables.tables.into_iter().filter(|table|fixture.owns(&table.row.schema,&table.row.name)).map(|table|(table.row.name,table.native.temporal_configuration.expect("actual same-query scan projection"))).collect::<Vec<_>>()
             },
             ReadMode::Stream=>{

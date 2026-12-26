@@ -1,7 +1,7 @@
 use crate::catalog::MssqlCatalogAvailability;
 use crate::catalog::reads::tables;
 use crate::catalog::reads::tables::Layout;
-use crate::catalog::reads::tables::fixture::{metadata, row};
+use crate::catalog::reads::tables::fixture::row;
 use crate::catalog::reads::tables::temporal::{decode, field_names};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
@@ -26,11 +26,10 @@ async fn one_scan_dispatch_and_native_decoder_preserve_the_same_six_configuratio
     assert_eq!(original.temporal_configuration.temporal_type, Some(2));
     assert_eq!(original.temporal_configuration.history_table_id, Some(102));
     assert_eq!(original.temporal_configuration.history_retention_period, Some(6));
-    let mut reader = FakeRead::new(vec![Ok(vec![metadata(true)]), Ok(vec![point])]);
+    let mut reader = FakeRead::new(vec![Ok(vec![point])]);
     let scan = tables::application(&mut reader, true).await.unwrap();
-    assert!(scan.complete_scope);
     assert_eq!(scan.tables[0].native.temporal_configuration.as_ref(), Some(&original.temporal_configuration));
-    assert_eq!(reader.calls.len(), 2);
+    assert_eq!(reader.calls.len(), 1);
     assert!(scan.tables[0].native.full_text.is_some());
 }
 #[test]

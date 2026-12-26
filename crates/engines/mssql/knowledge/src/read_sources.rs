@@ -74,12 +74,12 @@ pub mod catalog {
     pub const TABLES: super::SourceDeclaration = source!(
         culprit_model::coverage::sources::TABLES,
         culprit_model::catalog_key!("provider.mssql.source.tables"),
-        DATABASE_STATE
+        OBJECT_STATE
     );
     pub const INDEXES: super::SourceDeclaration = source!(
         culprit_model::coverage::sources::INDEXES,
         culprit_model::catalog_key!("provider.mssql.source.indexes"),
-        DATABASE_STATE
+        OBJECT_STATE
     );
     /// SQL Server shows them only to a login that may see the whole server.
     pub const INDEX_USAGE: super::SourceDeclaration =
@@ -115,8 +115,11 @@ pub mod catalog {
         culprit_model::catalog_key!("provider.mssql.source.sequence_capacity"),
         DEFINITION
     );
-    pub const MISSING_INDEXES: super::SourceDeclaration =
-        source!("missing_indexes", culprit_model::catalog_key!("provider.mssql.source.missing_indexes"), SERVER_STATE);
+    pub const MISSING_INDEXES: super::SourceDeclaration = source!(
+        "missing_indexes",
+        culprit_model::catalog_key!("provider.mssql.source.missing_indexes"),
+        SERVER_STATE_OF_OBJECTS
+    );
 }
 
 pub mod query_store {

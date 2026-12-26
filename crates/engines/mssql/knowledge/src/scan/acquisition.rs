@@ -171,7 +171,7 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         Ok(MssqlAcquisition {
             base,
             originals,
-            followup_coverage: extra.coverage.into_iter().map(|part| part.on_platforms(self.platforms())).collect(),
+            followup_coverage: extra.coverage.into_iter().map(|part| self.seen(part)).collect(),
             workloads: workloads.into_readings(self.platforms()),
         })
     }
@@ -235,14 +235,13 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         crate::rights::platforms(self.probe.capabilities)
     }
 
-    /// What a part of the scan read. A part doesn't know which server it comes from.
+    /// What a part of the scan read. A part doesn't know which server it comes from, nor what the login may see there.
+    fn seen(&self, part: Coverage) -> Coverage {
+        part.on_platforms(self.platforms()).seen_with(|right| self.probe.held(right))
+    }
+
     fn account(&self, part: Coverage, base: &mut SnapshotBaseFields) {
-        part.on_platforms(self.platforms()).apply_to(
-            &mut base.server,
-            &mut base.notes,
-            &mut base.sources,
-            &mut base.closed,
-        );
+        self.seen(part).apply_to(&mut base.server, &mut base.notes, &mut base.sources, &mut base.closed);
     }
 
     async fn followups(&self) -> Followups {

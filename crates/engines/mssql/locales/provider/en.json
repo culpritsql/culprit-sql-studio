@@ -35,7 +35,6 @@
   "provider.mssql.capability.query_store_state": "{state, select, OFF {Query Store is OFF on this database.} READ_ONLY {Query Store is read only on this database.} READ_WRITE {Query Store is read write on this database.} READ_CAPTURE_SECONDARY {Query Store is recording reads on a secondary on this database.} ERROR {Query Store is in an error state on this database.} other {Query Store reports the state “{native}” on this database.}}",
   "provider.mssql.capability.query_store_unreadable": "This login cannot read Query Store views.",
   "provider.mssql.catalog.metadata_unavailable": "Database metadata is not fully visible to this login.",
-  "provider.mssql.catalog.partial_metadata": "This login may see only part of the database catalog. Culprit cannot establish that it read every object.",
   "provider.mssql.change.function.altered": "Function {name} was altered",
   "provider.mssql.change.function.created": "Function {name} was created",
   "provider.mssql.change.procedure.altered": "Procedure {name} was altered",

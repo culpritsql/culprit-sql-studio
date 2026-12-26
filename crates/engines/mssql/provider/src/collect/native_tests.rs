@@ -261,7 +261,6 @@ async fn verify_partition_accounting(pool: &Arc<Pool>) {
         Box::pin(async move {
             let native = crate::tables::application(reader, true).await?;
             let catalog = crate::tables::application(reader, false).await?;
-            assert!(native.complete_scope && catalog.complete_scope);
             let full =
                 native.tables.iter().map(|table| &table.row).find(|table| table.name == "storage_fixture").unwrap();
             let fallback =

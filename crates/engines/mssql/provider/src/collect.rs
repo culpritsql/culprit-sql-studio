@@ -12,7 +12,6 @@ pub(crate) use culprit_mssql_knowledge::scan::coverage::{
 use culprit_mssql_knowledge::{
     catalog::reads::database_properties::collect_posture,
     scan::{
-        catalog::restrict_catalog_scope,
         fixtures::{WorkloadPart, collect_workload},
         resources::resource_part,
     },
@@ -205,18 +204,25 @@ mod tests {
             .find(|outcome| outcome.source == crate::sources::INDEXES.name)
             .unwrap()
             .reason;
-        super::restrict_catalog_scope(&mut coverage, super::probe::permission_unknown("VIEW DEFINITION"));
+        let coverage = coverage.seen_with(|right| {
+            assert_eq!(right, "VIEW DEFINITION");
+            culprit_model::error::Held::No
+        });
         for outcome in coverage.outcomes() {
             assert_eq!(outcome.state, culprit_model::SourceState::Partial, "{}", outcome.source);
+            let said = outcome.reason_text().unwrap();
+            assert!(
+                said.contains("in full needs VIEW DEFINITION, which this login lacks."),
+                "{}: {said}",
+                outcome.source
+            );
             if outcome.source == crate::sources::INDEXES.name {
-                assert_eq!(outcome.reason, failed_reason, "limited visibility cannot replace a recorded failure");
-            } else {
-                assert_eq!(
-                    outcome.reason.as_ref().and_then(culprit_model::LocalizedText::source),
-                    Some(&super::probe::permission_unknown("VIEW DEFINITION"))
-                );
+                let failure = failed_reason.as_ref().unwrap().text();
+                assert!(said.contains(failure), "limited visibility cannot replace a recorded failure");
             }
         }
+        let sources: Vec<_> = coverage.closed().into_iter().flat_map(|closed| closed.sources).collect();
+        assert_eq!(sources.len(), crate::sources::SCHEMA.len(), "one right for all of them");
     }
 
     #[tokio::test]

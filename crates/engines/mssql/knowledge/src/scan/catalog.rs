@@ -7,11 +7,12 @@ use crate::{
         projection::{CatalogRows, ProjectedTable},
         reads,
     },
-    probe::{self, Probe},
+    probe::Probe,
+    rights,
     session::SqlServerSession,
     sources,
 };
-use culprit_model::{Capability, Coverage, catalog::MissingIndex};
+use culprit_model::{Capability, Coverage, catalog::MissingIndex, error::Held};
 
 #[derive(Default)]
 pub struct SchemaPart {
@@ -90,11 +91,9 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
     let dmv = probe.can_read_dmvs();
     let grant = || probe.grant_hint();
     let out = &mut part.outcome;
-    let mut catalog_complete = probe.can_view_definition == Some(true);
     if let Some(read) = sources::read(out, &sources::TABLES, reads::tables::application(client, dmv).await, grant) {
         out.completed(&sources::TABLES, read.tables.len());
         out.unread_counts(&sources::TABLES, &read.unread_counts);
-        catalog_complete &= read.complete_scope;
         part.rows.tables = read.tables;
         out.delivered(Capability::TableStats);
     }
@@ -122,18 +121,13 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
     if dmv {
         part.rows.missing_indexes = collect_missing_indexes(client, out, grant).await;
     }
-    match reads::visibility::complete(client).await {
-        Ok(complete) => catalog_complete &= complete,
-        Err(error) => out.sources_failed(sources::SCHEMA, &error),
+    let sees_all = reads::visibility::complete(client).await;
+    if let Err(error) = &sees_all {
+        out.sources_failed(sources::SCHEMA, error);
     }
-    if !catalog_complete {
-        let reason = if probe.can_view_definition.is_none() {
-            probe::permission_unknown("VIEW DEFINITION")
-        } else {
-            culprit_model::message!("provider.mssql.catalog.partial_metadata")
-        };
-        restrict_catalog_scope(out, reason);
-    }
+    let held = |right: &str| held_until_now(probe.held(right), sees_all.as_ref().ok());
+    let catalog_complete = held(rights::EVERY_OBJECT) == Held::Yes;
+    *out = std::mem::take(out).seen_with(held);
     if let Some(source) = out.outcomes().into_iter().find(|row| row.source == sources::INDEXES.name) {
         let complete =
             matches!(source.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty);
@@ -154,20 +148,12 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
     part
 }
 
-pub fn restrict_catalog_scope(outcome: &mut Coverage, reason: culprit_model::i18n::Message) {
-    let collected = outcome.outcomes();
-    let mut restricted = false;
-    for source in sources::SCHEMA {
-        if collected.iter().any(|result| {
-            result.source == source.name
-                && matches!(result.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
-        }) {
-            outcome.recorded(source, culprit_model::SourceState::Partial, reason.clone());
-            restricted = true;
-        }
-    }
-    if restricted {
-        outcome.note(culprit_model::coverage::CATALOG_SOURCE, reason);
+/// Somebody can take the right back while the scan reads, and give it after the first rows.
+fn held_until_now(before: Held, sees_all: Option<&bool>) -> Held {
+    match (before, sees_all) {
+        (Held::Yes, Some(false)) => Held::No,
+        (Held::Yes, None) => Held::NotKnown,
+        (before, _) => before,
     }
 }
 
@@ -181,6 +167,19 @@ mod tests {
     };
     use culprit_check_kit::test_support::ScanFixture;
     use culprit_model::{SourceState, coverage::source_outcome};
+
+    #[test]
+    fn a_right_counts_only_if_the_login_had_it_from_the_first_row_to_the_last() {
+        for (before, sees_all, held) in [
+            (Held::Yes, Some(true), Held::Yes),
+            (Held::Yes, Some(false), Held::No),
+            (Held::Yes, None, Held::NotKnown),
+            (Held::No, Some(true), Held::No),
+            (Held::NotKnown, Some(true), Held::NotKnown),
+        ] {
+            assert_eq!(held_until_now(before, sees_all.as_ref()), held, "{before:?} {sees_all:?}");
+        }
+    }
 
     /// Two requests are all we know of, not all there are, so "no missing index" isn't something we can say.
     #[tokio::test]

@@ -66,7 +66,3 @@ pub fn without_full_text(availability: i64) -> NativeRow {
         ],
     )
 }
-
-pub fn metadata(visible: bool) -> NativeRow {
-    NativeRow::of(&[("metadata_visibility", Val::Int(i64::from(visible)))])
-}

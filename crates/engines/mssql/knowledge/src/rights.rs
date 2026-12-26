@@ -65,10 +65,22 @@ macro_rules! rights {
     };
 }
 
+const fn of_objects<const N: usize>(state: &[DeclaredRight]) -> [DeclaredRight; N] {
+    let mut rights = [state[0]; N];
+    let mut at = 0;
+    while at < N {
+        rights[at] = state[at].shows_every_row_with(EVERY_OBJECT);
+        at += 1;
+    }
+    rights
+}
+
 /// What every login may read. Nobody can say what one lacks that the server refuses it.
 pub const OPEN: &[DeclaredRight] = &[];
-/// Objects and columns of the database. The catalog leaves out what the login may not see.
-pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW DEFINITION")];
+/// Without this one the catalog leaves out the objects that the login may not see, and says nothing.
+pub(crate) const EVERY_OBJECT: &str = "VIEW DEFINITION";
+/// Objects and columns of the database.
+pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::to_every_row(EVERY_OBJECT)];
 /// The audits of the server and their specifications. Azure SQL Database keeps its setting outside the database.
 pub const AUDITS: &[DeclaredRight] =
     &[DeclaredRight::on_platforms("VIEW ANY DEFINITION", &[SINCE_2022, BEFORE_2022, MANAGED_INSTANCE])];
@@ -82,10 +94,14 @@ pub const DATABASE_STATE: &[DeclaredRight] = &[
     DeclaredRight::on_platforms("VIEW DATABASE PERFORMANCE STATE", &[SINCE_2022]),
     DeclaredRight::on_platforms("VIEW DATABASE STATE", &[BEFORE_2022, MANAGED_INSTANCE, AZURE]),
 ];
+/// What the server measures about each object, beside its name from the catalog.
+pub const OBJECT_STATE: &[DeclaredRight] = &of_objects::<{ DATABASE_STATE.len() }>(DATABASE_STATE);
 /// Query Store with its hours, its statement texts and its plans.
 pub const QUERY_STORE: &[DeclaredRight] = STATE;
 /// Workers, tasks and the plan cache.
 pub const SERVER_STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure pooled] "");
+/// What the whole server keeps about objects, beside their names.
+pub const SERVER_STATE_OF_OBJECTS: &[DeclaredRight] = &of_objects::<{ SERVER_STATE.len() }>(SERVER_STATE);
 /// Objects and columns whose definition the login may see. Without that right the catalog leaves them out. Before a read
 /// of the catalog starts, it identifies the server and checks how busy it is, and the state views answer both.
 pub const STATE_AND_DEFINITION: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] " + VIEW DEFINITION");

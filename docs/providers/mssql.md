@@ -56,7 +56,10 @@ USE [shop];
 CREATE USER [culprit_reader] FOR LOGIN [culprit_reader];
 GRANT VIEW DATABASE PERFORMANCE STATE TO [culprit_reader];
 GRANT SHOWPLAN TO [culprit_reader];
+GRANT VIEW DEFINITION TO [culprit_reader];
 ```
+
+- **`VIEW DEFINITION`** shows the login the tables, columns and indexes of the database, not their rows. Without it SQL Server leaves out every object that the login may not use and raises no error. Culprit then says that its lists of tables and indexes can be incomplete, and names this right.
 
 - **SQL Server 2017–2019**: Replace the `PERFORMANCE STATE` grants above with `GRANT VIEW SERVER STATE TO [culprit_reader];` in `master` and `GRANT VIEW DATABASE STATE TO [culprit_reader];` in the target database.
 - **Azure SQL Database**: Grant `VIEW DATABASE STATE` and `SHOWPLAN` inside the target user database. `VIEW DATABASE PERFORMANCE STATE` alone isn't enough for the collector's activity poll.
