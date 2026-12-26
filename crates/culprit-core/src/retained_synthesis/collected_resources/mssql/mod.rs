@@ -13,8 +13,6 @@ pub(super) mod statement_grants;
 pub(super) mod tuning;
 pub(super) mod wait_counters;
 
-pub(super) mod instance_resources;
-
 impl crate::telemetry::catalog::BoundPlan<'_> {
     pub(in crate::retained_synthesis) fn retained_plan_incident(
         definition: &crate::telemetry::ObjectDefinitionRecord,

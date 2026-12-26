@@ -17,7 +17,7 @@ export type PageServerReadEntry = PageServerReadReport["entries"][number];
 export type StorageReport = NativeBody<"storage">;
 export type TableMemoryReport = OwnBody<"table_memory">[number];
 
-export type InstanceResourceReport = NativeBody<"instance_resources">;
+export type InstanceResourceReport = OwnBody<"instance_resources">;
 export type NumaNodeReport = NonNullable<InstanceResourceReport["numa_nodes"]>;
 export type PerformanceCounterReport = OwnBody<"performance_counters">[number];
 

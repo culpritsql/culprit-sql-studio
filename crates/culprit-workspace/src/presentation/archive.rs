@@ -94,7 +94,6 @@ fn present_selected(
         Some(Analysis::Cleanup) => view.cleanup(),
         Some(Analysis::Storage) => view.storage(),
         Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),
-        Some(Analysis::InstanceResources) => view.instance_resources(),
         Some(Analysis::ConnectionOutcomes) => view.connection_outcomes(),
         Some(Analysis::Section(asked)) => view.section(asked),
         Some(Analysis::Report(asked)) => view.engine_report(asked),

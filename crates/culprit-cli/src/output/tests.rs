@@ -425,20 +425,15 @@ fn cli_drift_names_both_databases_and_advice_links_to_the_findings_of_its_report
 }
 
 #[test]
-fn shared_prepared_json_distinguishes_an_empty_native_population_from_no_section() {
+fn the_json_of_a_scan_distinguishes_an_empty_report_of_its_engine_from_none() {
     let mut report = report();
-    let roster = culprit_portable_roster::builtin_roster();
-    let engine = roster.require(&report.snapshot.server.engine).unwrap();
-    let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
     report.sections = Default::default();
-    let mut missing = json!({});
-    culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.sections, policy);
-    assert!(missing.get("numa_nodes").is_none());
-
-    report.put_native_fixture(culprit_core::NativeDetail::NumaNodes(Vec::new()));
-    let mut measured = json!({});
-    culprit_workspace::presentation::waits::wire::write_prepared(&mut measured, &report.sections, policy);
-    assert_eq!(measured["numa_nodes"], json!([]));
+    let shown = |report: &Report| {
+        serde_json::to_value(report_json(report, Some(Path::new("saved-report.json")))).unwrap()["numa_nodes"].clone()
+    };
+    assert!(shown(&report).is_null());
+    report.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::NumaNodes(Vec::new()));
+    assert_eq!(shown(&report), json!([]));
 }
 
 #[test]

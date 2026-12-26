@@ -2,9 +2,7 @@ use super::*;
 use crate::scan::captured::mssql as reads;
 use culprit_core::analysis::labelled::{Attach, labelled};
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
-use culprit_core::telemetry::NativeDataset;
 use culprit_model::error::Result;
-use culprit_mssql_portable::capture::MssqlDataset;
 
 pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Result<Attachment> {
     if kind == Analysis::ManagedInstanceResources {
@@ -29,11 +27,6 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
         return Ok(Attachment::Snapshot { dataset, decode });
     }
     let decode: fn(CompletedSnapshot, culprit_model::Engine) -> Result<CapturedScanEvidence> = match kind {
-        Analysis::InstanceResources
-            if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) =>
-        {
-            |capture, owner| reads::PROCESS_CPU.completed(capture, owner)
-        }
         Analysis::CompletedSpills => {
             |capture, owner| reads::CACHED_RUNTIME.admit(owner, Box::new(capture.into_cached_runtime_read()?))
         }

@@ -1,18 +1,31 @@
 use super::*;
-use crate::capture_fixtures::instance_resources::InstanceResourceCase;
-use crate::capture_fixtures::instance_resources::instance_resource_evidence;
-use crate::presentation::waits::wire::instance_resources::value as public_json;
-use crate::reports::mssql::InstanceResourceReport;
-use culprit_core::telemetry::*;
-use culprit_model::coverage::SourceState;
-use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::t;
-use culprit_mssql::resources::instance::report::operational;
+use crate::capture_fixtures::instance_resources::{
+    InstanceResourceCase, instance_resource_evidence,
+    process_cpu_profile::{
+        ProcessCpuIntervalCase, process_cpu_interval, process_cpu_interval_evidence, process_cpu_interval_originals,
+    },
+};
+use culprit_core::telemetry::{CollectionDescription, TelemetryRecord};
+use culprit_model::{coverage::SourceState, t};
+use culprit_mssql::resources::instance::report::InstanceResourceReport;
 
-fn granted_policy() -> SqlDisclosure {
-    let engine =
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    crate::presentation::waits::wire::granted_policy_for(engine)
+fn explained(source: &CollectionDescription, rows: &[TelemetryRecord]) -> InstanceResourceReport {
+    own_reports::instance_resources::explained(source, rows)
+}
+
+fn words(report: &InstanceResourceReport) -> String {
+    text(own_reports::instance_resources::finished(report.clone()))
+}
+
+fn nodes_in_words(report: &InstanceResourceReport) -> String {
+    text(own_reports::numa_nodes::finished(report.clone()))
+}
+
+/// What a reader with the grant for query text gets as JSON.
+fn nodes_as_json(report: &InstanceResourceReport) -> serde_json::Value {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_mssql::ID).unwrap();
+    let policy = crate::presentation::waits::wire::granted_policy_for(engine);
+    own_reports::numa_nodes::finished(report.clone()).shown(policy).only().unwrap()
 }
 
 #[test]
@@ -21,17 +34,9 @@ fn processor_cpu_text_uses_the_canonical_point_with_exact_totals_and_independent
     use crate::capture_fixtures::instance_resources::instance_resource_cpu_evidence;
     for case in ProcessCpuCase::ALL {
         let (source, rows) = instance_resource_cpu_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect::<Vec<_>>();
-        let report =
-            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
+        let report = explained(&source, &rows);
         let cpu = report.process_cpu.as_ref().unwrap();
-        let text = instance_resources(&report);
+        let text = words(&report);
         assert!(text.contains(&cpu.title) && text.contains(&cpu.summary));
         assert!(text.contains(&cpu.limitations[0]));
         assert!(text.len() < 20_000);
@@ -49,21 +54,13 @@ fn processor_cpu_text_uses_the_canonical_point_with_exact_totals_and_independent
 
 fn instance_report(case: InstanceResourceCase) -> InstanceResourceReport {
     let (source, rows) = instance_resource_evidence(case);
-    let observations = rows
-        .into_iter()
-        .map(|row| {
-            let TelemetryRecord::Operational(row) = row else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    let read = operational::read_rows(&source, &observations, true).unwrap();
-    culprit_mssql::resources::instance::report::explain(&read).unwrap()
+    explained(&source, &rows)
 }
 
 #[test]
 fn instance_text_keeps_exact_native_values_unknown_fields_and_shared_historical_qualification() {
     let report = instance_report(InstanceResourceCase::Exact);
-    let text = instance_resources(&report);
+    let text = words(&report);
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(&t!("view.database_properties.unknown")));
     let native_clock = report.observed_at.as_deref().expect("the original native observation is retained");
@@ -85,7 +82,7 @@ fn instance_text_keeps_exact_native_values_unknown_fields_and_shared_historical_
 fn resource_summaries_keep_source_gaps_with_one_bounded_general_qualification() {
     for case in InstanceResourceCase::ALL {
         let report = instance_report(case);
-        let text = instance_resources(&report);
+        let text = words(&report);
         assert!(text.contains(report.title.as_str()));
         assert!(text.contains(&report.summary));
         let qualification = report.limitations.first().expect("the shared-resource scope is qualified");
@@ -114,17 +111,9 @@ fn scheduler_text_retains_each_native_field_exact_values_nullable_states_and_ori
     use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
     for case in SchedulerCase::ALL {
         let (source, rows) = instance_resource_scheduler_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect::<Vec<_>>();
-        let report =
-            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
+        let report = explained(&source, &rows);
         let schedulers = report.schedulers.as_ref().unwrap();
-        let text = instance_resources(&report);
+        let text = words(&report);
         assert!(text.contains(&schedulers.title) && text.contains(&schedulers.summary));
         assert!(text.contains(&schedulers.limitations[0]));
         for entry in schedulers.entries.iter().take(3) {
@@ -152,20 +141,12 @@ fn scheduler_text_bounds_and_escapes_each_native_field_without_hiding_later_queu
     use crate::capture_fixtures::instance_resources::schedulers::SchedulerCase;
     use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
     let (source, rows) = instance_resource_scheduler_evidence(SchedulerCase::Limited);
-    let rows = rows
-        .into_iter()
-        .map(|row| {
-            let TelemetryRecord::Operational(row) = row else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    let mut report =
-        culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
+    let mut report = explained(&source, &rows);
     let schedulers = report.schedulers.as_mut().unwrap();
     schedulers.entries[0].fields[0].value = Some(format!("\x1b[31m\n{}", "x".repeat(4096)));
     let extra = schedulers.entries[0].fields[0].clone();
     schedulers.entries[0].fields.extend(vec![extra; 100]);
-    let text = instance_resources(&report);
+    let text = words(&report);
     assert!(!text.contains('\x1b'));
     assert!(!text.contains(&"x".repeat(141)));
     assert!(text.contains("9007199254740993"));
@@ -180,16 +161,8 @@ fn modern_scheduler_cli_never_words_raw_spinlock_zero_or_positive_as_measured_ac
     use crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence;
     for case in [SchedulerCase::Exact, SchedulerCase::SpinlockRawPositive] {
         let (source, rows) = instance_resource_scheduler_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect::<Vec<_>>();
-        let report =
-            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
-        let text = instance_resources(&report);
+        let report = explained(&source, &rows);
+        let text = words(&report);
         assert!(text.contains(&t!(
             "view.schedulers.value.unqualified",
             value = if case == SchedulerCase::Exact { "0" } else { "7" }
@@ -206,17 +179,9 @@ fn numa_cli_keeps_both_original_populations_exact_values_and_separate_null_or_un
     use crate::capture_fixtures::numa_nodes::numa_node_evidence;
     for case in NumaNodeCase::ALL {
         let (source, rows) = numa_node_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
-            })
-            .collect::<Vec<_>>();
-        let report =
-            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
+        let report = own_reports::numa_nodes::explained(&source, &rows);
         let nodes = report.numa_nodes.as_ref().unwrap();
-        let text = instance_resources(&report);
+        let text = nodes_in_words(&report);
         for population in &nodes.populations {
             assert!(text.contains(&population.title));
         }
@@ -240,26 +205,18 @@ fn numa_cli_bounds_each_field_and_entry_without_hiding_the_other_native_populati
     use crate::capture_fixtures::numa_nodes::NumaNodeCase;
     use crate::capture_fixtures::numa_nodes::numa_node_evidence;
     let (source, rows) = numa_node_evidence(NumaNodeCase::Limited);
-    let rows = rows
-        .into_iter()
-        .map(|row| {
-            let TelemetryRecord::Operational(row) = row else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    let mut report =
-        culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
+    let mut report = own_reports::numa_nodes::explained(&source, &rows);
     let nodes = report.numa_nodes.as_mut().unwrap();
     nodes.populations[0].entries[0].fields[0].value = Some(format!("\x1b[31m\n{}", "x".repeat(4096)));
     let expected_entries = nodes.populations[0].entries.len().min(5);
     let extra = nodes.populations[0].entries[0].fields[0].clone();
     nodes.populations[0].entries[0].fields.extend(vec![extra; 100]);
-    let text = instance_resources(&report);
+    let text = nodes_in_words(&report);
     assert!(!text.contains('\x1b'));
     assert!(!text.contains(&"x".repeat(141)));
     assert!(text.contains("9007199254740993"));
     assert!(!text.contains(&t!("view.numa_nodes.entry", id = "3")));
-    let compact = public_json(&report, granted_policy());
+    let compact = nodes_as_json(&report);
     let populations = compact["numa_nodes"]["populations"].as_array().unwrap();
     assert_eq!(populations.len(), 2);
     assert_eq!(populations[0]["entries"].as_array().unwrap().len(), expected_entries);
@@ -268,17 +225,36 @@ fn numa_cli_bounds_each_field_and_entry_without_hiding_the_other_native_populati
 }
 
 #[test]
+fn original_numa_child_preserves_independent_coverage_bounds_nulls_and_bounded_native_fields() {
+    use crate::capture_fixtures::numa_nodes::NumaNodeCase;
+    use crate::capture_fixtures::numa_nodes::numa_node_evidence;
+    for case in [NumaNodeCase::Exact, NumaNodeCase::NativeNull, NumaNodeCase::CpuDenied, NumaNodeCase::Limited] {
+        let (source, rows) = numa_node_evidence(case);
+        let value = nodes_as_json(&own_reports::numa_nodes::explained(&source, &rows));
+        let nodes = &value["numa_nodes"];
+        assert_eq!(nodes["scope"], "server");
+        assert_eq!(nodes["populations"].as_array().unwrap().len(), 2);
+        assert_eq!(nodes["original_read_bounds"]["from"], source.observation.snapshot().unwrap().observed_from);
+        for population in nodes["populations"].as_array().unwrap() {
+            assert!(population["entries"].as_array().unwrap().len() <= 5);
+            for entry in population["entries"].as_array().unwrap() {
+                assert!(entry["fields"].as_array().unwrap().len() <= 13);
+            }
+        }
+        for private in ["source_sha256", "original-instance", "manifest_sha256"] {
+            assert!(!value.to_string().contains(private));
+        }
+    }
+}
+
+#[test]
 fn boxed_cpu_cli_keeps_original_pool_totals_interval_denominator_and_unknown_idle_qualifications() {
-    use crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
-    use crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals;
     for case in ProcessCpuIntervalCase::ALL {
         let [first, second] = process_cpu_interval_originals(case);
-        let mut report = culprit_mssql::resources::instance::report::original::explain_captured(&second).unwrap();
-        report.process_cpu_interval = Some(Box::new(
-            culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals(&first, &second)
-                .unwrap(),
-        ));
-        let text = instance_resources(&report);
+        let [_, (source, rows)] = process_cpu_interval_evidence(case);
+        let mut report = explained(&source, &rows);
+        report.process_cpu_interval = Some(Box::new(process_cpu_interval(&first, &second).unwrap()));
+        let text = words(&report);
         assert!(text.contains(&report.process_cpu_interval.as_ref().unwrap().summary));
         assert!(text.contains(&t!("view.process_cpu.limit.no_other")));
         if case.comparable() {
@@ -291,15 +267,13 @@ fn boxed_cpu_cli_keeps_original_pool_totals_interval_denominator_and_unknown_idl
 }
 #[test]
 fn boxed_cpu_cli_bounds_each_original_population_field_without_control_characters_or_late_field_loss() {
-    let [_, second] = crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(
-        crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
-    );
-    let mut report = culprit_mssql::resources::instance::report::original::explain_captured(&second).unwrap();
+    let [_, (source, rows)] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
+    let mut report = explained(&source, &rows);
     let cpu = report.process_cpu.as_mut().unwrap();
     cpu.populations[0].entries[0].fields[0].value = Some(format!("\x1b[31m\n{}", "x".repeat(4096)));
     let extra = cpu.populations[0].entries[0].fields[0].clone();
     cpu.populations[0].entries[0].fields.extend(vec![extra; 64]);
-    let text = instance_resources(&report);
+    let text = words(&report);
     assert!(!text.contains('\x1b'));
     assert!(!text.contains(&"x".repeat(141)));
     assert!(text.contains(&t!("view.process_cpu.field.raw_idle")));
@@ -308,13 +282,11 @@ fn boxed_cpu_cli_bounds_each_original_population_field_without_control_character
 
 #[test]
 fn same_record_other_process_cpu_and_both_raw_inputs_fit_the_existing_eight_field_cli_budget() {
-    use crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
-    use crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals;
     for case in ProcessCpuIntervalCase::ALL {
-        let [_, original] = process_cpu_interval_originals(case);
-        let report = culprit_mssql::resources::instance::report::original::explain_captured(&original).unwrap();
+        let [_, (source, rows)] = process_cpu_interval_evidence(case);
+        let report = explained(&source, &rows);
         let cpu = report.process_cpu.as_ref().unwrap();
-        let text = instance_resources(&report);
+        let text = words(&report);
         if case == ProcessCpuIntervalCase::HistoryDenied {
             assert!(cpu.populations[1].entries.is_empty());
         } else {

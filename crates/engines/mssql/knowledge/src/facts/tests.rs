@@ -7,7 +7,7 @@ use crate::{
     request_work::memory::ExecutionGrantState,
     test_support::{page_waits, request_memory},
 };
-use culprit_model::{MeasurementScope, SourceOutcome, SourceState, StateSourceCoverage, plan::DefinitionPayload};
+use culprit_model::{MeasurementScope, StateSourceCoverage, plan::DefinitionPayload};
 use culprit_mssql_portable::PROFILE;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{
@@ -263,20 +263,7 @@ fn a_saved_read_holds_each_of_its_own_rows_once() {
 }
 
 #[test]
-fn a_section_starts_with_a_measurement_or_with_what_its_read_said() {
-    let outcome = |source: &str| SourceOutcome {
-        source: culprit_model::SourceId::parse(source).unwrap(),
-        state: SourceState::Unavailable,
-        reason: None,
-    };
-    let instance = outcome(crate::resources::instance::INSTANCE_RESOURCES_SOURCE);
-    let schedulers = outcome(crate::read_sources::resources::SCHEDULERS.id);
-    let other = outcome("sessions");
-    let starts = snapshot::has_instance_resource_sources;
-    assert!(starts(true, false, &[]) && starts(false, true, &[]));
-    assert!(starts(false, false, &[other.clone(), instance]) && starts(false, false, &[schedulers]));
-    assert!(!starts(false, false, &[other]) && !starts(false, false, &[]));
-
+fn the_change_captures_of_a_scan_need_one_saved_read() {
     assert!(snapshot::change_capture_has_originals(1, 0) && snapshot::change_capture_has_originals(0, 1));
     assert!(!snapshot::change_capture_has_originals(0, 0));
 }

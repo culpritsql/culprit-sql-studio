@@ -7,9 +7,8 @@ fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
 use super::*;
 use crate::capture_fixtures::numa_nodes::NumaNodeCase;
 use crate::capture_fixtures::numa_nodes::numa_node_evidence;
-use crate::{
-    LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
-};
+use crate::capture_fixtures::own_reports::numa_nodes;
+use crate::{LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader};
 use culprit_core::telemetry::*;
 use culprit_model::limits::OperationGuard;
 use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
@@ -32,9 +31,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
             route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-            analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
-            ),
+            analysis: numa_nodes::ANALYSIS,
             operation: guard.handle(),
         })
         .await
@@ -47,20 +44,20 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     snapshot.identity = None;
     // A replayed attachment may precede a later observation in the persisted snapshot.
     let later = snapshot.observations.pop().expect("a separate demo observation");
-    mssql::NUMA_NODES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    admit_own(numa_nodes::KIND, read.clone(), owner).unwrap().attach(&mut snapshot).unwrap();
     snapshot.observations.push(later);
     let before = serde_json::to_vec(&snapshot.observations).unwrap();
-    mssql::NUMA_NODES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    admit_own(numa_nodes::KIND, read.clone(), owner).unwrap().attach(&mut snapshot).unwrap();
     assert!(serde_json::to_vec(&snapshot.observations).unwrap() == before, "a repeat reordered the snapshot");
     assert_eq!(culprit_mssql::facts::scan::SavedOriginals::NumaNodes.iter(&snapshot).count(), 1);
     let original = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     let client = serde_json::to_value(crate::reports::display(&original)).unwrap();
     assert_eq!(
-        *crate::reports::displayed_detail(&client, "native", "numa_nodes").unwrap(),
-        serde_json::to_value(original.sections.numa_nodes()).unwrap()
+        *crate::reports::displayed_detail(&client, "engine", "numa_nodes").unwrap(),
+        serde_json::to_value(numa_nodes::section(&original.sections)).unwrap()
     );
     assert_eq!(
-        original.sections.numa_nodes().unwrap()[0]
+        numa_nodes::section(&original.sections).unwrap()[0]
             .numa_nodes
             .as_ref()
             .unwrap()
@@ -74,14 +71,14 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     );
     let mut changed = read;
     changed.read_complete = false;
-    assert!(mssql::NUMA_NODES.admit(owner, changed.clone()).unwrap().attach(&mut snapshot).is_err());
+    assert!(admit_own(numa_nodes::KIND, changed.clone(), owner).unwrap().attach(&mut snapshot).is_err());
     let readings = culprit_mssql::facts::scan::SavedOriginals::NumaNodes;
     let mut raw = readings.copies(&snapshot);
     raw.push(RecordedOperationalRead::Captured { read: changed });
     readings.replace_for_test(&mut snapshot, raw.clone());
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     assert_eq!(culprit_mssql::facts::scan::SavedOriginals::NumaNodes.copies(&report.snapshot), raw);
-    let report = report.sections.numa_nodes().unwrap();
+    let report = numa_nodes::section(&report.sections).unwrap();
     assert_eq!(report[0].source_state, culprit_model::coverage::SourceState::Unavailable);
     assert!(report[0].numa_nodes.as_ref().unwrap().context.is_none());
 }

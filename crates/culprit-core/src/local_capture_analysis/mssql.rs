@@ -4,9 +4,7 @@ use crate::telemetry::SnapshotDataset as Dataset;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_mssql::labelled::labelled;
 use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport;
-use culprit_mssql::{
-    query_store::compilation::report::CompilationReport, resources::instance::report::InstanceResourceReport,
-};
+use culprit_mssql::query_store::compilation::report::CompilationReport;
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 
 use std::sync::LazyLock;
@@ -29,11 +27,6 @@ native_analyses!(
         WaitCounters => Plan::Snapshot(&[Dataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))]),
     },
     snapshots {
-        InstanceResources(InstanceResourceReport) => &[
-                Dataset::Operational,
-                Dataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)),
-                Dataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
-            ],
         Compilation(CompilationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))],
         RequestMemory(MemoryParticipantsReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))],
         CompletedSpills(CompletedSpillReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))],

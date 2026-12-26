@@ -147,7 +147,6 @@ catalog! {
     CurrentRequestWork => "current-request-work", Originals(EvidenceFamily::OperationalSamples);
     Replication => "replication", Scoped(EvidenceFamily::ReplicationSamples);
     ConnectionOutcomes => "connection-outcomes", Originals(EvidenceFamily::OperationalSamples);
-    InstanceResources => "instance-resources", Originals(EvidenceFamily::OperationalSamples);
     ManagedInstanceResources => "managed-instance-resources", Originals(EvidenceFamily::ResourceSamples);
     Storage => "storage", Originals(EvidenceFamily::OperationalSamples);
     WaitCounters => "wait-counters", Scoped(EvidenceFamily::WaitCounterSamples);

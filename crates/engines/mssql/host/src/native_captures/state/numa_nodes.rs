@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql::resources::numa_nodes::NumaNodeRead;
 use culprit_mssql::resources::{numa_nodes::MssqlNumaNodePoint, processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -56,8 +57,12 @@ async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    let report =
-        culprit_mssql::resources::instance::report::original::explain_source(description, &rows, true).unwrap();
+    let kind = culprit_core::EngineReportKind::Mssql(MssqlReportKind::NumaNodes);
+    let report = culprit_core::retained_synthesis::operational_reports::explain_rows(kind, description, &rows, true);
+    let culprit_core::EngineReport::Mssql(MssqlReport::NumaNodes(reports)) = report.unwrap() else {
+        panic!("the nodes of this capture")
+    };
+    let [report] = reports.as_slice() else { panic!("one capture is one report") };
     assert_eq!(report.numa_nodes.as_ref().unwrap().populations.len(), 2);
     assert!(report.groups.is_empty() && report.observed_at.is_none() && report.native_populations_complete.is_none());
     save_cost_receipt(&receipt_directory(),"numa-node-source",&serde_json::json!({"manifest":captured.manifest,"records":captured.records,"report":report,

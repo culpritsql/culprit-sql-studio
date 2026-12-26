@@ -76,8 +76,17 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool
     );
     assert!(!counters.entries.is_empty());
-    let schedulers = culprit_mssql::resources::instance::report::original::explain_captured(&original).unwrap();
-    assert_eq!(schedulers.schedulers.unwrap().entries.len(), 1);
+    let report = culprit_core::retained_synthesis::operational_reports::explain_rows(
+        culprit_core::EngineReportKind::Mssql(MssqlReportKind::InstanceResources),
+        &original.description,
+        &original.observations,
+        true,
+    )
+    .unwrap();
+    let culprit_core::EngineReport::Mssql(MssqlReport::InstanceResources(instance)) = report else {
+        panic!("the pool's part of its instance")
+    };
+    assert_eq!(instance.schedulers.unwrap().entries.len(), 1);
     let storage = culprit_mssql::resources::space::report::explain_captured(&original).unwrap();
     assert_eq!(storage.target, original.description.target);
     assert_eq!(storage.native_rows, 1);

@@ -1,104 +1,62 @@
 //! One saved capture of the shared instance. Its dataset says which populations it holds.
 use super::{InstanceResourceReport, ProcessCpuReport, numa_nodes, operational, process_cpu::profile, unavailable};
 use crate::{
-    dataset::MssqlDataset,
-    facts::snapshot::OwnSource,
-    resources::{processor_capture::ProcessorRead, sample::ResourceSample},
+    facts::snapshot::FactIn,
+    read_sources::resources::SCHEDULERS,
+    resources::{
+        instance::INSTANCE_RESOURCES_SOURCE,
+        performance::report::counter_set,
+        processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE},
+        processor_capture::ProcessorRead,
+        sample::{ResourcePoint, cpu_profile_row},
+    },
 };
 use culprit_model::{Error, Result, locate_error};
-use culprit_protocol::{
-    CollectionStop, DatasetFields, DiagnosticCaptureRef,
-    captured_snapshot::{CapturedSnapshotRead, VerifiedPopulation, VerifiedSnapshotRead},
-};
+use culprit_protocol::{CollectionStop, DatasetFields, own_rows::HostRow, saved_report::OwnRead};
 
-pub fn explain_source<'a, Source: OwnSource>(
-    source: &'a Source,
-    rows: impl IntoIterator<Item = &'a Source::Row>,
-    read_complete: bool,
-) -> Result<InstanceResourceReport> {
-    project(VerifiedPopulation::bind(source, rows, read_complete)?, None)
-}
+/// What a report about the instance rests on: the server, its schedulers and its processors. The same capture can hold more.
+pub const SOURCES: &[&str] = &[
+    INSTANCE_RESOURCES_SOURCE,
+    SCHEDULERS.id,
+    PROCESSOR_TOPOLOGY_SOURCE,
+    MSSQL_CPU_POOLS_SOURCE,
+    MSSQL_CPU_HISTORY_SOURCE,
+];
 
-pub fn explain_captured<Source: OwnSource>(
-    read: &CapturedSnapshotRead<Source, Source::Row>,
-) -> Result<InstanceResourceReport> {
-    let population = read.verified_population().map_err(|_| locate_error!(invalid()))?;
-    project(population, Some(&read.origin.capture))
-}
-
-pub fn explain_verified<Source: OwnSource>(
-    read: &VerifiedSnapshotRead<Source, Source::Row>,
-) -> Result<InstanceResourceReport> {
-    project(read.population(), Some(&read.as_read().origin.capture))
-}
-
-/// The nodes of one capture. Any other capture of the instance is refused.
-pub fn explain_nodes<Source: OwnSource>(
-    read: &CapturedSnapshotRead<Source, Source::Row>,
-) -> Result<InstanceResourceReport> {
-    if !ProcessorRead::NumaNodes.matches_source::<Source::Row>(&read.description) {
-        return Err(locate_error!(invalid()));
+/// The server as a whole, or only its processors. A capture of its memory nodes makes a report of its own.
+pub fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<InstanceResourceReport> {
+    if read.dataset == DatasetFields::Operational {
+        return operational::explain(read);
     }
-    explain_captured(read)
-}
-
-/// The processor time of one capture, without the rest of the instance.
-pub fn explain_cpu<Source: OwnSource>(read: &CapturedSnapshotRead<Source, Source::Row>) -> Result<ProcessCpuReport> {
-    if !read.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    let mut report = cpu_profile(&read.description, &read.observations, read.read_complete)?;
-    report.capture = Some(read.origin.capture.clone());
+    let mut report = unavailable();
+    report.process_cpu = Some(Box::new(explain_cpu(read)?));
     Ok(report)
 }
 
-fn project<Source: OwnSource>(
-    population: VerifiedPopulation<'_, Source, Source::Row>,
-    capture: Option<&DiagnosticCaptureRef>,
-) -> Result<InstanceResourceReport> {
-    let source = population.source();
-    let read_complete = population.is_read_complete();
-    let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
-    let holds = |dataset: MssqlDataset| header.dataset == DatasetFields::Native(dataset.into());
-    if holds(MssqlDataset::ProcessCpu) {
-        let mut cpu = cpu_profile(source, population.into_rows(), read_complete)?;
-        cpu.capture = capture.cloned();
-        let mut report = unavailable();
-        report.process_cpu = Some(Box::new(cpu));
-        return Ok(report);
-    }
-    if holds(MssqlDataset::NumaNodes) {
-        if !ProcessorRead::NumaNodes.matches_source::<Source::Row>(source) {
-            return Err(locate_error!(invalid()));
-        }
-        return numa_nodes::explain_rows(
-            source.operational_context()?,
-            &header.sources,
-            population.into_rows(),
-            header.records,
-            read_complete,
-        );
-    }
-    match header.dataset {
-        DatasetFields::Operational => operational::recorded_read(population)?.explain(),
-        _ => Err(locate_error!(invalid())),
-    }
-}
-
-fn cpu_profile<'a, Source: OwnSource>(
-    source: &Source,
-    rows: impl IntoIterator<Item = &'a Source::Row>,
-    read_complete: bool,
-) -> Result<ProcessCpuReport>
-where
-    Source::Row: 'a,
-{
-    if !ProcessorRead::ProcessCpu.matches_source::<Source::Row>(source) {
+/// The processor time of one capture, without the rest of the instance.
+pub fn explain_cpu<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<ProcessCpuReport> {
+    if !ProcessorRead::ProcessCpu.matches_lent(read) {
         return Err(locate_error!(invalid()));
     }
-    let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
-    let rows = rows.into_iter().map(ResourceSample::cpu_profile_row);
-    profile::explain_rows(source.operational_context()?, &header.sources, rows, read_complete)
+    let rows = read.rows.iter().map(|row| cpu_profile_row(row.sample, ResourcePoint::lent::<Row>(row)));
+    let mut report = profile::explain_rows(read.context.clone(), read.declared, rows, read.is_complete())?;
+    report.capture = Some(read.capture.clone());
+    Ok(report)
+}
+
+/// The nodes of one capture. Any other capture of the instance is refused.
+pub fn explain_nodes<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<InstanceResourceReport> {
+    if !ProcessorRead::NumaNodes.matches_lent(read) {
+        return Err(locate_error!(invalid()));
+    }
+    let rows = read.rows.iter().map(|row| Ok((row.sample.source.as_str(), counter_set(row)?)));
+    numa_nodes::explain_populations(
+        read.context.clone(),
+        read.declared,
+        &rows.collect::<Result<Vec<_>>>()?,
+        read.records,
+        read.is_complete(),
+    )
 }
 
 fn invalid() -> Error {

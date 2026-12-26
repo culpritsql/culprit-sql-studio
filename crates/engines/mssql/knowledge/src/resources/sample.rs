@@ -4,7 +4,7 @@ use super::{instance::MssqlInstanceResourceObservation, processor::CpuProfileRow
 use crate::{
     facts::{
         MssqlFact,
-        snapshot::{OwnRow, SnapshotSample},
+        snapshot::{FactIn, OwnRow, SnapshotSample},
     },
     operations::current::points::CurrentPoint,
 };
@@ -13,7 +13,11 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     resources::FileIoCounters,
 };
-use culprit_protocol::{CollectionStop, own_rows::SharedBody};
+use culprit_protocol::{
+    CollectionStop, ObservedSample,
+    own_rows::{HostRow, SharedBody},
+    saved_report::{ReadBody, ReadRow},
+};
 
 pub enum ResourcePoint<'a> {
     Counters(&'a NativeCounterSet),
@@ -23,16 +27,49 @@ pub enum ResourcePoint<'a> {
     Instance(&'a MssqlInstanceResourceObservation),
 }
 
+impl<'a> ResourcePoint<'a> {
+    /// What a row of a capture says that its host lends.
+    pub fn lent<Row: HostRow>(row: &ReadRow<'a, FactIn<Row>>) -> Option<Self> {
+        match row.body {
+            ReadBody::Shared(body) => Self::shared(body),
+            ReadBody::Own(fact) => Self::own(fact),
+        }
+    }
+
+    fn shared(body: SharedBody<'a>) -> Option<Self> {
+        match body {
+            SharedBody::Counters(counters) => Some(Self::Counters(counters)),
+            SharedBody::Gauge(gauge) => Some(Self::Gauge(gauge)),
+            SharedBody::Catalog(_) | SharedBody::RuntimeDistribution(_) => None,
+        }
+    }
+
+    fn own<Request, Source, Row>(fact: &'a MssqlFact<Request, Source, Row>) -> Option<Self> {
+        match fact {
+            MssqlFact::FileIo(file) => Some(Self::FileIo(file)),
+            MssqlFact::OperationalSpace(space) => Some(Self::Space(space)),
+            fact => MssqlInstanceResourceObservation::select(fact).map(Self::Instance),
+        }
+    }
+}
+
+/// The part of a processor read that one row holds.
+pub fn cpu_profile_row<'a>(
+    original: ObservedSample<'a>,
+    point: Option<ResourcePoint<'a>>,
+) -> Result<CpuProfileRow<'a>> {
+    match point {
+        Some(ResourcePoint::Counters(counters)) => CpuProfileRow::from_counters(original, counters),
+        Some(ResourcePoint::Gauge(gauge)) => CpuProfileRow::from_gauge(original, gauge),
+        _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
+    }
+}
+
 pub trait ResourceSample: SnapshotSample {
     fn resource_point(&self) -> Option<ResourcePoint<'_>>;
 
     fn cpu_profile_row(&self) -> Result<CpuProfileRow<'_>> {
-        let original = self.sample_identity();
-        match self.resource_point() {
-            Some(ResourcePoint::Counters(counters)) => CpuProfileRow::from_counters(original, counters),
-            Some(ResourcePoint::Gauge(gauge)) => CpuProfileRow::from_gauge(original, gauge),
-            _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
-        }
+        cpu_profile_row(self.sample_identity(), self.resource_point())
     }
 
     fn counter_set(&self) -> Option<&NativeCounterSet> {
@@ -45,16 +82,9 @@ pub trait ResourceSample: SnapshotSample {
 
 impl<Row: OwnRow> ResourceSample for Row {
     fn resource_point(&self) -> Option<ResourcePoint<'_>> {
-        match self.shared_body() {
-            Some(SharedBody::Counters(counters)) => return Some(ResourcePoint::Counters(counters)),
-            Some(SharedBody::Gauge(gauge)) => return Some(ResourcePoint::Gauge(gauge)),
-            Some(SharedBody::Catalog(_) | SharedBody::RuntimeDistribution(_)) => return None,
-            None => {}
+        if let Some(body) = self.shared_body() {
+            return ResourcePoint::shared(body);
         }
-        match self.native_fact()? {
-            MssqlFact::FileIo(file) => Some(ResourcePoint::FileIo(file)),
-            MssqlFact::OperationalSpace(space) => Some(ResourcePoint::Space(space)),
-            fact => MssqlInstanceResourceObservation::select(fact).map(ResourcePoint::Instance),
-        }
+        self.native_fact().and_then(ResourcePoint::own)
     }
 }

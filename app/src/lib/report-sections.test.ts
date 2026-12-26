@@ -5,7 +5,7 @@ import mysqlJson from "../../../fixtures/demo/report-sections/mysql-events.repor
 import coverage from "../../../fixtures/report-sections/mysql-events-coverage.json";
 import type { Report } from "../gen/Report";
 import { fromRust } from "../test/fixtures";
-import { healthReportFixture, nativeSection, ownSection, sharedSection } from "../test/health-report";
+import { healthReportFixture, ownSection, sharedSection } from "../test/health-report";
 import { taskSpaceReport } from "../test/task-space";
 import { ownReport, sectionBody } from "./report-sections";
 
@@ -76,14 +76,14 @@ test("measured-empty scheduler coverage carries zero while unavailable coverage 
 
 test("section lookup keeps measured empty details separate from missing and generic sections", () => {
   const report = healthReportFixture({ sections: [
-    nativeSection({ kind: "numa_nodes", body: [] }),
     sharedSection({ kind: "source_acquisitions", body: [] }),
+    ownSection({ engine: "mssql", report: { kind: "numa_nodes", body: [] } }),
     { kind: "generic", header: { id: "storage" } },
   ] });
   for (const section of report.sections) {
-    if (section.kind === "native" || section.kind === "shared") expect(section.header.id).toBe(section.detail.kind);
+    if (section.kind === "shared") expect(section.header.id).toBe(section.detail.kind);
   }
-  expect(sectionBody(report, "native", "numa_nodes")).toEqual([]);
+  expect(ownReport(report, "mssql", "numa_nodes")).toEqual([]);
   expect(sectionBody(report, "shared", "source_acquisitions")).toEqual([]);
   expect(sectionBody(report, "native", "storage")).toBeUndefined();
   expect(sectionBody(report, "shared", "provider_acquisition")).toBeUndefined();
@@ -92,6 +92,6 @@ test("section lookup keeps measured empty details separate from missing and gene
 test("a report that only one engine has is found beside the shared ones, and only once it is there", () => {
   const body = taskSpaceReport();
   const own = ownSection({ engine: "mssql", report: { kind: "task_space", body } });
-  expect(ownReport(healthReportFixture({ sections: [nativeSection({ kind: "numa_nodes", body: [] }), own] }), "mssql", "task_space")).toEqual(body);
-  expect(ownReport(healthReportFixture({ sections: [nativeSection({ kind: "numa_nodes", body: [] })] }), "mssql", "task_space")).toBeUndefined();
+  expect(ownReport(healthReportFixture({ sections: [sharedSection({ kind: "source_acquisitions", body: [] }), own] }), "mssql", "task_space")).toEqual(body);
+  expect(ownReport(healthReportFixture({ sections: [sharedSection({ kind: "source_acquisitions", body: [] })] }), "mssql", "task_space")).toBeUndefined();
 });

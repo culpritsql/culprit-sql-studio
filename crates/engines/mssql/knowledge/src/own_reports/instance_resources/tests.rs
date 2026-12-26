@@ -1,13 +1,22 @@
+use super::super::tests::{granted_policy, redacted_policy};
 use super::*;
-use crate::reports::mssql::{InstanceResourceReport, SchedulerReport};
-use culprit_model::coverage::SourceState;
-use culprit_model::{
-    CaptureIdentity,
-    coverage::StateSourceCoverage,
-    native_counters::{CounterNature, CounterUnit},
+use crate::{
+    read_sources::resources::SCHEDULERS,
+    resources::{
+        instance::report::{
+            InstanceResourceField, InstanceResourceGroup, ProcessCpuPopulationReport, ProcessCpuReport, SchedulerEntry,
+            SchedulerField, SchedulerFieldAvailability, SchedulerReport, SchedulerUnqualifiedValue,
+        },
+        processor::MSSQL_CPU_POOLS_SOURCE,
+    },
 };
-use culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE;
-use culprit_mssql_portable::reports::instance::{SchedulerEntry, SchedulerField, SchedulerFieldAvailability};
+use culprit_model::{
+    CaptureIdentity, MeasurementScope, SourceState, StateSourceCoverage,
+    i18n::ReportText,
+    native_counters::{CounterNature, CounterUnit},
+    t,
+    time::ResetMarker,
+};
 use culprit_protocol::{DiagnosticCaptureRef, ObservationReadContext};
 
 fn report() -> InstanceResourceReport {
@@ -20,7 +29,7 @@ fn report() -> InstanceResourceReport {
         explanation: None,
         unit: Some(CounterUnit::Count),
         nature: Some(CounterNature::Gauge),
-        reset: Some(culprit_model::time::ResetMarker::Unknown),
+        reset: Some(ResetMarker::Unknown),
     };
     InstanceResourceReport {
         numa_nodes: None,
@@ -33,22 +42,18 @@ fn report() -> InstanceResourceReport {
         read_complete: None,
         observed_at: None,
         native_populations_complete: None,
-        title: culprit_model::i18n::ReportText::display_only("resource title"),
+        title: ReportText::display_only("resource title"),
         summary: "resource summary".into(),
         limitations: vec![],
         groups: vec![],
         schedulers: Some(Box::new(SchedulerReport {
-            scope: culprit_model::MeasurementScope::Server,
+            scope: MeasurementScope::Server,
             population: "population".into(),
             context: Some(ObservationReadContext::Collector {
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
             }),
-            native_source: Some(StateSourceCoverage::observed(
-                culprit_mssql::read_sources::resources::SCHEDULERS.id.into(),
-                9,
-                false,
-            )),
+            native_source: Some(StateSourceCoverage::observed(SCHEDULERS.id.into(), 9, false)),
             source_state: SourceState::Partial,
             source_reason: None,
             read_complete: Some(false),
@@ -71,20 +76,8 @@ fn report() -> InstanceResourceReport {
     }
 }
 
-fn granted_policy() -> SqlDisclosure {
-    let engine =
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    super::super::granted_policy_for(engine)
-}
-
-fn redacted_policy() -> SqlDisclosure {
-    let engine =
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    SqlDisclosure::redacted(engine)
-}
-
 #[test]
-fn compact_scheduler_values_preserve_exact_inputs_typed_unknowns_and_original_counts_without_raw_context() {
+fn an_answer_keeps_whole_numbers_and_says_why_a_value_is_missing() {
     let mut report = report();
     let fields = &mut report.schedulers.as_mut().unwrap().entries[0].fields;
     fields.push(SchedulerField {
@@ -107,9 +100,9 @@ fn compact_scheduler_values_preserve_exact_inputs_typed_unknowns_and_original_co
         explanation: None,
         unit: Some(CounterUnit::Count),
         nature: Some(CounterNature::Gauge),
-        reset: Some(culprit_model::time::ResetMarker::Unknown),
+        reset: Some(ResetMarker::Unknown),
     });
-    let value = value(&report, granted_policy());
+    let value = shown(&report, granted_policy());
     let schedulers = &value["schedulers"];
     assert_eq!(schedulers["scope"], "server");
     assert_eq!(schedulers["source_state"], "partial");
@@ -128,7 +121,7 @@ fn compact_scheduler_values_preserve_exact_inputs_typed_unknowns_and_original_co
 }
 
 #[test]
-fn compact_scheduler_formatter_bounds_extra_fields_and_native_strings_independently() {
+fn an_answer_cuts_long_texts_and_long_lists_each_on_its_own() {
     let mut report = report();
     let schedulers = report.schedulers.as_mut().unwrap();
     schedulers.title = "é".repeat(4096);
@@ -137,7 +130,7 @@ fn compact_scheduler_formatter_bounds_extra_fields_and_native_strings_independen
     field.value = Some("x".repeat(4096));
     field.label = "y".repeat(4096);
     entry.fields = vec![field; 100];
-    let value = value(&report, granted_policy());
+    let value = shown(&report, granted_policy());
     let schedulers = &value["schedulers"];
     assert_eq!(schedulers["title"].as_str().unwrap().chars().count(), 512);
     let entry = &schedulers["entries"][0];
@@ -148,18 +141,15 @@ fn compact_scheduler_formatter_bounds_extra_fields_and_native_strings_independen
 }
 
 #[test]
-fn compact_spinlock_diagnostics_keep_the_raw_value_but_withhold_the_measurement_slot() {
+fn a_counter_that_needs_a_trace_flag_is_shown_but_not_as_a_measurement() {
     let mut report = report();
     let mut field = report.schedulers.as_ref().unwrap().entries[0].fields[0].clone();
     field.native_name = "spinlock_wait_count".into();
     field.value = None;
     field.availability = SchedulerFieldAvailability::InstrumentationUnqualified;
-    field.unqualified = Some(culprit_mssql_portable::reports::instance::SchedulerUnqualifiedValue {
-        native_value: "0".into(),
-        required_global_trace_flag: 8134,
-    });
+    field.unqualified = Some(SchedulerUnqualifiedValue { native_value: "0".into(), required_global_trace_flag: 8134 });
     report.schedulers.as_mut().unwrap().entries[0].fields.push(field);
-    let value = value(&report, granted_policy());
+    let value = shown(&report, granted_policy());
     let field = &value["schedulers"]["entries"][0]["fields"][1];
     assert!(field["value"].is_null());
     assert_eq!(field["availability"], "instrumentation-unqualified");
@@ -168,46 +158,14 @@ fn compact_spinlock_diagnostics_keep_the_raw_value_but_withhold_the_measurement_
 }
 
 #[test]
-fn original_numa_child_preserves_independent_coverage_bounds_nulls_and_bounded_native_fields() {
-    use crate::capture_fixtures::numa_nodes::NumaNodeCase;
-    use crate::capture_fixtures::numa_nodes::numa_node_evidence;
-    for case in [NumaNodeCase::Exact, NumaNodeCase::NativeNull, NumaNodeCase::CpuDenied, NumaNodeCase::Limited] {
-        let (source, rows) = numa_node_evidence(case);
-        let rows = rows
-            .into_iter()
-            .map(|row| match row {
-                culprit_core::telemetry::TelemetryRecord::Operational(row) => row,
-                _ => panic!(),
-            })
-            .collect::<Vec<_>>();
-        let report =
-            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
-        let value = super::value(&report, granted_policy());
-        let nodes = &value["numa_nodes"];
-        assert_eq!(nodes["scope"], "server");
-        assert_eq!(nodes["populations"].as_array().unwrap().len(), 2);
-        assert_eq!(nodes["original_read_bounds"]["from"], source.observation.snapshot().unwrap().observed_from);
-        for population in nodes["populations"].as_array().unwrap() {
-            assert!(population["entries"].as_array().unwrap().len() <= 5);
-            for entry in population["entries"].as_array().unwrap() {
-                assert!(entry["fields"].as_array().unwrap().len() <= 13);
-            }
-        }
-        for private in ["source_sha256", "original-instance", "manifest_sha256"] {
-            assert!(!value.to_string().contains(private));
-        }
-    }
-}
-
-#[test]
-fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_retained_originals() {
+fn a_saved_read_of_the_processors_shows_its_first_pools_and_no_secret_of_the_archive() {
     let mut report = report();
-    let fields = vec![culprit_mssql_portable::reports::instance::InstanceResourceField {
+    let fields = vec![InstanceResourceField {
         key: "total_cpu_usage_ms".into(),
         label: "native CPU milliseconds".into(),
         value: Some("9007199254740993".into()),
     }];
-    let population = culprit_mssql_portable::reports::instance::ProcessCpuPopulationReport {
+    let population = ProcessCpuPopulationReport {
         native_source: StateSourceCoverage::collected(MSSQL_CPU_POOLS_SOURCE.into(), 7),
         source_state: SourceState::Collected,
         read_complete: true,
@@ -218,14 +176,14 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
         summary: "original point".into(),
         limitations: vec!["no query ownership".into()],
         entries: (0..7)
-            .map(|id| culprit_mssql_portable::reports::instance::InstanceResourceGroup {
+            .map(|id| InstanceResourceGroup {
                 key: id.to_string(),
                 title: format!("pool {id}"),
                 fields: fields.clone(),
             })
             .collect(),
     };
-    let cpu = crate::reports::mssql::ProcessCpuReport {
+    let cpu = ProcessCpuReport {
         capture: Some(DiagnosticCaptureRef {
             capture: CaptureIdentity { observation_id: "original".into(), revision: None },
             manifest_sha256: "private-manifest".into(),
@@ -243,7 +201,7 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
         fields,
     };
     report.process_cpu_originals = Some(vec![cpu; 7]);
-    let value = value(&report, granted_policy());
+    let value = shown(&report, granted_policy());
     let originals = value["process_cpu_originals"].as_array().unwrap();
     assert_eq!(originals.len(), 5);
     assert_eq!(value["process_cpu_originals_available"], 7);
@@ -255,24 +213,19 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
 }
 
 #[test]
-fn shared_instance_resources_withhold_free_text_and_keep_ids_and_counts() {
+fn a_reader_without_the_grant_gets_ids_and_numbers_but_no_text_of_the_server() {
     let mut report = report();
     let schedulers = report.schedulers.as_mut().unwrap();
-    schedulers.source_reason = Some(culprit_model::i18n::ReportText::display_only("CANARY_SCHED_REASON"));
+    schedulers.source_reason = Some(ReportText::display_only("CANARY_SCHED_REASON"));
     schedulers.entries[0].observation_key = "canary-sched-obs-key".into();
-    schedulers.entries[0].fields[0].explanation =
-        Some(culprit_model::i18n::ReportText::display_only("CANARY_FIELD_EXPLANATION"));
-    schedulers.entries[1].fields[0].explanation =
-        Some(culprit_model::message!("view.schedulers.counter.queued_io").into());
-    let value = value(&report, redacted_policy());
+    schedulers.entries[0].fields[0].explanation = Some(ReportText::display_only("CANARY_FIELD_EXPLANATION"));
+    schedulers.entries[1].fields[0].explanation = Some(message!("view.schedulers.counter.queued_io").into());
+    let value = shown(&report, redacted_policy());
     let schedulers = &value["schedulers"];
     assert!(schedulers["source_reason"].is_null());
     assert_eq!(schedulers["entries"][0]["fields"][0]["value"], "9007199254740993");
     assert!(schedulers["entries"][0]["fields"][0]["explanation"].is_null());
-    assert_eq!(
-        schedulers["entries"][1]["fields"][0]["explanation"],
-        culprit_model::t!("view.schedulers.counter.queued_io")
-    );
+    assert_eq!(schedulers["entries"][1]["fields"][0]["explanation"], t!("view.schedulers.counter.queued_io"));
     let encoded = value.to_string();
     assert!(encoded.contains("canary-sched-obs-key"));
     for secret in ["CANARY_SCHED_REASON", "CANARY_FIELD_EXPLANATION"] {

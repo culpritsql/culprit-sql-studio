@@ -102,6 +102,13 @@ pub fn unavailable() -> InstanceResourceReport {
     }
 }
 
+/// The scan recorded something about its server, and it doesn't hold up.
+pub fn invalid_report() -> InstanceResourceReport {
+    let mut report = unavailable();
+    report.limitations.push(t!("view.instance_resources.invalid"));
+    report
+}
+
 pub fn unavailable_cpu_original(reason: &Message) -> ProcessCpuReport {
     let mut report = process_cpu::invalid_report();
     report.summary = reason.render();

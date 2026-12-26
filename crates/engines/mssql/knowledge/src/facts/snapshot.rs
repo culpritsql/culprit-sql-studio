@@ -67,20 +67,6 @@ pub(crate) fn original_rows<'a, Row: SnapshotSample + 'a>(
         })
 }
 
-/// Whether a snapshot carries any original inputs or coverage outcomes for the instance-resources section.
-pub fn has_instance_resource_sources(
-    has_cpu_originals: bool,
-    has_instance_resources: bool,
-    sources: &[culprit_model::SourceOutcome],
-) -> bool {
-    has_cpu_originals
-        || has_instance_resources
-        || sources.iter().any(|source| {
-            source.source == crate::resources::instance::INSTANCE_RESOURCES_SOURCE
-                || source.source == crate::read_sources::resources::SCHEDULERS.id
-        })
-}
-
 pub fn change_capture_has_originals(cdc_count: usize, change_feed_count: usize) -> bool {
     cdc_count > 0 || change_feed_count > 0
 }

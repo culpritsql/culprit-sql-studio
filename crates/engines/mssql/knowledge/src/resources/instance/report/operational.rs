@@ -1,146 +1,81 @@
-//! A server report can show one native point from a larger read. Account for
-//! every declared population before selecting the independently timed parts.
+//! A read of the server asks several sources, and each has its own time. A read of a pool has no point of the server.
 use super::{InstanceResourceRead, InstanceResourceReport, ProcessCpuReport, SchedulerReport, process_cpu, schedulers};
 use crate::{
-    facts::snapshot::OwnSource,
+    facts::snapshot::FactIn,
     read_sources::resources::SCHEDULERS,
     resources::{
         instance::INSTANCE_RESOURCES_SOURCE,
-        pool::{MssqlPoolCurrentAuthority, recorded_authority},
+        performance::report::counter_set,
+        pool::{MssqlPoolCurrentAuthority, lent_authority},
         processor::PROCESSOR_TOPOLOGY_SOURCE,
-        sample::{ResourcePoint, ResourceSample},
+        sample::{ResourcePoint, cpu_profile_row},
     },
 };
-use culprit_model::{Error, Result, SourceState, StateSourceCoverage, locate_error};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_model::{Error, Result, StateSourceCoverage, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
-    CollectionStop, DatasetFields, NativeReadContext, ObservationReadContext,
-    captured_snapshot::{OperationalSource, VerifiedPopulation},
+    CollectionStop, ObservationReadContext,
+    own_rows::HostRow,
+    saved_report::{OwnRead, ReadRow},
 };
 
-pub struct OperationalRead<'a, Row> {
-    context: NativeReadContext,
-    sources: &'a [StateSourceCoverage],
-    observations: Vec<&'a Row>,
-    read_complete: bool,
-    pool: Option<(&'a MssqlPoolCurrentAuthority, SourceState)>,
+pub(super) fn explain<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<InstanceResourceReport> {
+    let pool = lent_authority(read)?;
+    let mut report = match pool {
+        Some(authority) if !authority.matches_context(&read.context) => return Err(locate_error!(invalid())),
+        Some(_) => super::pool_operational(read.context.clone(), read.header().coverage_state()?, read.is_complete()),
+        None => super::explain(&aggregate(read)?)?,
+    };
+    report.process_cpu = process_cpu(read)?.map(Box::new);
+    report.schedulers = schedulers(read, pool)?.map(Box::new);
+    Ok(report)
 }
 
-impl<'a, Row: ResourceSample> OperationalRead<'a, Row> {
-    pub fn bind<S: OperationalSource<Row>>(
-        population: VerifiedPopulation<'a, S, Row>,
-        authority: Option<&'a MssqlPoolCurrentAuthority>,
-    ) -> Result<Self>
-    where
-        S::NativeDataset: From<MssqlDataset> + PartialEq,
-    {
-        let source = population.source();
-        let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
-        let context = source.operational_context()?;
-        if header.dataset != DatasetFields::Operational || context.target.engine() != crate::ID {
-            return Err(locate_error!(invalid()));
-        }
-        let pool = authority
-            .filter(|scope| scope.native.is_some())
-            .map(|authority| {
-                if !authority.matches_context(&context) || authority.operational_population(header).is_none() {
-                    return Err(locate_error!(invalid()));
-                }
-                Ok((authority, header.coverage_state()?))
-            })
-            .transpose()?;
-
-        Ok(Self {
-            context,
-            sources: &header.sources,
-            read_complete: population.is_read_complete(),
-            observations: population.into_rows(),
-            pool,
-        })
+/// The one point about the whole server. A read that never asked for it is no read of the server.
+fn aggregate<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<InstanceResourceRead> {
+    let source = coverage(read, INSTANCE_RESOURCES_SOURCE).ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+    let mut points = rows(read, INSTANCE_RESOURCES_SOURCE).map(|row| match ResourcePoint::lent::<Row>(row) {
+        Some(ResourcePoint::Instance(point)) => Ok(Box::new(point.clone())),
+        _ => Err(locate_error!(invalid())),
+    });
+    let read = InstanceResourceRead {
+        context: ObservationReadContext::Native { context: Box::new(read.context.clone()) },
+        source: source.clone(),
+        observation: points.next().transpose()?,
+        read_complete: read.is_complete(),
+    };
+    if points.next().is_some() || !read.is_valid() {
+        return Err(locate_error!(invalid()));
     }
+    Ok(read)
+}
 
-    pub fn explain(&self) -> Result<InstanceResourceReport> {
-        let mut report = match self.pool {
-            Some((_, state)) => super::pool_operational(self.context.clone(), state, self.read_complete),
-            None => super::explain(&self.aggregate()?)?,
-        };
-        report.process_cpu = self.process_cpu()?.map(Box::new);
-        report.schedulers = self.schedulers()?.map(Box::new);
-        Ok(report)
-    }
+fn process_cpu<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<Option<ProcessCpuReport>> {
+    let Some(coverage) = coverage(read, PROCESSOR_TOPOLOGY_SOURCE) else { return Ok(None) };
+    let rows =
+        rows(read, PROCESSOR_TOPOLOGY_SOURCE).map(|row| cpu_profile_row(row.sample, ResourcePoint::lent::<Row>(row)));
+    process_cpu::explain_source_rows(read.context.clone(), coverage, rows, read.is_complete()).map(Some)
+}
 
-    pub fn aggregate(&self) -> Result<InstanceResourceRead> {
-        let source = self.coverage(INSTANCE_RESOURCES_SOURCE).ok_or_else(|| locate_error!(invalid()))?;
-        let mut selected = self.rows(INSTANCE_RESOURCES_SOURCE);
-        let observation = match selected.next() {
-            Some(row) => {
-                let Some(ResourcePoint::Instance(point)) = row.resource_point() else {
-                    return Err(locate_error!(invalid()));
-                };
-                Some(Box::new(point.clone()))
-            }
-            None => None,
-        };
-        let read = InstanceResourceRead {
-            context: ObservationReadContext::Native { context: Box::new(self.context.clone()) },
-            source: source.clone(),
-            observation,
-            read_complete: self.read_complete,
-        };
-        if selected.next().is_some() || !read.is_valid() {
-            return Err(locate_error!(invalid()));
-        }
-        Ok(read)
-    }
+fn schedulers<Row: HostRow>(
+    read: &OwnRead<'_, FactIn<Row>>,
+    pool: Option<&MssqlPoolCurrentAuthority>,
+) -> Result<Option<SchedulerReport>> {
+    let Some(coverage) = coverage(read, SCHEDULERS.id) else { return Ok(None) };
+    let samples = rows(read, SCHEDULERS.id).map(counter_set).collect::<Result<Vec<_>>>()?;
+    schedulers::explain_source_samples(read.context.clone(), coverage, &samples, read.is_complete(), pool).map(Some)
+}
 
-    pub fn process_cpu(&self) -> Result<Option<ProcessCpuReport>> {
-        let Some(coverage) = self.coverage(PROCESSOR_TOPOLOGY_SOURCE) else { return Ok(None) };
-        let rows = self.rows(PROCESSOR_TOPOLOGY_SOURCE).map(ResourceSample::cpu_profile_row);
-        process_cpu::explain_source_rows(self.context.clone(), coverage, rows, self.read_complete).map(Some)
-    }
+fn coverage<'a, Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>, source: &str) -> Option<&'a StateSourceCoverage> {
+    read.sources.iter().copied().find(|coverage| coverage.source == source)
+}
 
-    pub fn schedulers(&self) -> Result<Option<SchedulerReport>> {
-        let Some(coverage) = self.coverage(SCHEDULERS.id) else { return Ok(None) };
-        let samples = self
-            .rows(SCHEDULERS.id)
-            .map(ResourceSample::counter_set)
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| locate_error!(invalid()))?;
-        schedulers::explain_source_samples(
-            self.context.clone(),
-            coverage,
-            &samples,
-            self.read_complete,
-            self.pool.map(|(authority, _)| authority),
-        )
-        .map(Some)
-    }
-
-    fn coverage(&self, source: &str) -> Option<&StateSourceCoverage> {
-        self.sources.iter().find(|coverage| coverage.source == source)
-    }
-
-    fn rows(&self, source: &'static str) -> impl Iterator<Item = &'a Row> + '_ {
-        self.observations.iter().copied().filter(move |row| row.sample_identity().source.as_str() == source)
-    }
+fn rows<'r, 'a, Row: HostRow>(
+    read: &'r OwnRead<'a, FactIn<Row>>,
+    source: &'static str,
+) -> impl Iterator<Item = &'r ReadRow<'a, FactIn<Row>>> {
+    read.rows.iter().filter(move |row| row.sample.source.as_str() == source)
 }
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
-}
-
-/// Read the instance's resources out of a capture, with the pool that it asked about.
-pub fn recorded_read<Source: OwnSource>(
-    population: VerifiedPopulation<'_, Source, Source::Row>,
-) -> Result<OperationalRead<'_, Source::Row>> {
-    let authority = recorded_authority(population.source())?;
-    OperationalRead::bind(population, authority)
-}
-
-pub fn read_rows<'a, Source: OwnSource>(
-    source: &'a Source,
-    rows: impl IntoIterator<Item = &'a Source::Row>,
-    read_complete: bool,
-) -> Result<InstanceResourceRead> {
-    recorded_read(VerifiedPopulation::bind(source, rows, read_complete)?)?.aggregate()
 }

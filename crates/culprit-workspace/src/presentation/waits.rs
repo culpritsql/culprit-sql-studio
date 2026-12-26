@@ -1,6 +1,6 @@
 //! Select retained wait drill-downs for the shared presentation boundary.
 
-use crate::reports::mssql::{CompilationReport, CompletedSpillReport, InstanceResourceReport, PageWaitReport};
+use crate::reports::mssql::{CompilationReport, CompletedSpillReport, PageWaitReport};
 use culprit_core::{
     Report, ResolvedReport, StatementWorkReport,
     facts::mssql::{own_reports, scan},
@@ -104,16 +104,6 @@ fn wait_counters(report: &Report) -> Result<Option<&WaitCounterReport>, String> 
         || report.snapshot.source_problem(&[source_id::WAITS]).is_some()
     {
         Err(t!("view.wait_counters.invalid"))
-    } else {
-        Ok(None)
-    }
-}
-
-fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>, String> {
-    if let Some(view) = report.sections.instance_resources() {
-        Ok(Some(view))
-    } else if scan::has_instance_resource_inputs(&report.snapshot, &report.snapshot.sources) {
-        Err(t!("view.instance_resources.invalid"))
     } else {
         Ok(None)
     }

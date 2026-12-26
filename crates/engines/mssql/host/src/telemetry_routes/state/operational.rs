@@ -417,8 +417,16 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         report.population,
         culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool
     );
-    let resources =
-        culprit_mssql::resources::instance::report::original::explain_source(&original, &observations, true).unwrap();
+    let report = culprit_core::retained_synthesis::operational_reports::explain_rows(
+        culprit_core::EngineReportKind::Mssql(MssqlReportKind::InstanceResources),
+        &original,
+        &observations,
+        true,
+    )
+    .unwrap();
+    let culprit_core::EngineReport::Mssql(MssqlReport::InstanceResources(resources)) = report else {
+        panic!("the pool's part of its instance")
+    };
     assert_eq!(resources.schedulers.unwrap().entries.len(), 1);
     assert!(resources.groups.is_empty());
 

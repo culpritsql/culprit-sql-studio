@@ -136,21 +136,6 @@ pub(super) fn completed_own(
     admit_own(kind, Box::new(captured.into_operational_read()?.into_read()), owner)
 }
 
-type Operational = RegisteredRead<CapturedOperationalRead>;
-
-impl Operational {
-    fn local(&self, captured: LocalCapturedAnalysis, owner: Engine) -> Result<CapturedScanEvidence> {
-        let LocalCapturedAnalysis::Snapshot(snapshot) = captured else {
-            return Err(DeliveryProblem::InvalidContract.error());
-        };
-        self.admit(owner, snapshot.into_read())
-    }
-
-    pub(super) fn completed(&self, captured: CompletedSnapshot, owner: Engine) -> Result<CapturedScanEvidence> {
-        self.admit(owner, Box::new(captured.into_operational_read()?.into_read()))
-    }
-}
-
 #[cfg(test)]
 mod change_capture_tests;
 #[cfg(test)]

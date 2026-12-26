@@ -231,11 +231,7 @@ where
     }
 }
 
-fn kept<'a, Fact>(
-    sources: &[&'a StateSourceCoverage],
-    rows: &[ReadRow<'a, Fact>],
-    complete: bool,
-) -> Result<Kept<'a>> {
+fn kept<'a, Fact>(sources: &[&'a StateSourceCoverage], rows: &[ReadRow<'a, Fact>], complete: bool) -> Result<Kept<'a>> {
     let counts = counts(sources, rows)?;
     let incomplete: Vec<_> = sources
         .iter()

@@ -7,7 +7,10 @@ use culprit_core::{
     evidence::EvidenceCapture,
     retained_synthesis::{collected_resources::engine_report_in, operational_reports::explain_rows},
 };
-use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+use culprit_mssql::{
+    own_reports::{MssqlReport, MssqlReportKind},
+    resources::instance::report::InstanceResourceReport,
+};
 
 macro_rules! own_reports {
     (@hold Vec $report:ident) => { vec![$report] };
@@ -72,6 +75,8 @@ own_reports! {
     counter_ratios => CounterRatios(Box<culprit_mssql_portable::reports::performance::CounterRatioReport>),
     database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>),
     full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
+    instance_resources => InstanceResources(Box<InstanceResourceReport>),
+    numa_nodes => NumaNodes(Vec<InstanceResourceReport>),
     index_configuration => IndexConfiguration(Vec<culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport>),
     indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>),
     performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>),

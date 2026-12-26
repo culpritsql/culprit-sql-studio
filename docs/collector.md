@@ -443,7 +443,7 @@ An explicitly configured MCP host can also read original local captures through 
 engine's optional `OutboxCaptureReader` adapter. `culprit mcp --evidence-outbox DIRECTORY` installs that capability;
 `analyze_capture` accepts a delegated connection, its exact original observation ID and the closed analysis choice
 `page_server_reads`, `memory_clerks`, `hyperscale_log_components`, `performance_counters`, `database_properties`,
-`instance_resources`, `compilation`, `configured_log_rates`, `connection_outcomes`, `jobs`, `request_memory`, `task_space`,
+`instance_resources`, `numa_nodes`, `compilation`, `configured_log_rates`, `connection_outcomes`, `jobs`, `request_memory`, `task_space`,
 `current_request_work`, `statement_work`, `maintenance_progress`, `completed_spills`, `storage`, `blocking` or `session_census`. The existing
 Outbox owner checks the journal association, Ready state, confirmed native shutdown, manifest and every artifact
 in one canonical verification pass before projecting the requested analysis. Page-server reads keep runtime rows

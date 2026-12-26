@@ -12,6 +12,10 @@ use culprit_model::{
         heavy::{HeavyMeasure, HeavyStatement, HeavyWork},
     },
 };
+use culprit_mssql::{
+    own_reports::{MssqlReport, MssqlReportKind},
+    resources::instance::report::InstanceResourceReport,
+};
 use culprit_protocol::{RecordedHour, runtime_population::NativeRuntimePopulationCatalog};
 
 pub(crate) mod captures;
@@ -160,13 +164,32 @@ pub(crate) fn own_report(sections: &crate::SectionSet, kind: crate::EngineReport
 }
 
 pub(crate) const DATABASE_PROPERTIES: crate::EngineReportKind =
-    crate::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::DatabaseProperties);
+    crate::EngineReportKind::Mssql(MssqlReportKind::DatabaseProperties);
+
+/// What SQL Server says about the instance that a scan ran on.
+pub(crate) fn instance_resources(sections: &crate::SectionSet) -> Option<&InstanceResourceReport> {
+    let report = own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::InstanceResources))?;
+    let crate::EngineReport::Mssql(MssqlReport::InstanceResources(report)) = report else { panic!("another report") };
+    Some(report)
+}
+
+/// The same for the rows of a test, as if they came from a saved capture.
+pub(crate) fn instance_report<'a>(
+    source: &crate::telemetry::CollectionDescription,
+    rows: impl IntoIterator<Item = &'a crate::Observation>,
+    complete: bool,
+) -> culprit_model::Result<InstanceResourceReport> {
+    let kind = crate::EngineReportKind::Mssql(MssqlReportKind::InstanceResources);
+    match crate::retained_synthesis::operational_reports::explain_rows(kind, source, rows, complete)? {
+        crate::EngineReport::Mssql(MssqlReport::InstanceResources(report)) => Ok(*report),
+        _ => panic!("another report"),
+    }
+}
 
 /// What a scan says of the server's performance counters, and beside it of one database's.
 pub(crate) fn performance_counters(
     sections: &crate::SectionSet,
 ) -> &[culprit_mssql::resources::performance::report::PerformanceCounterReport] {
-    use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
     match own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters)) {
         Some(crate::EngineReport::Mssql(MssqlReport::PerformanceCounters(reports))) => reports,
         _ => &[],

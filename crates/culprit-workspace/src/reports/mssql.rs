@@ -9,20 +9,6 @@ pub(crate) type QueryStoreStatementExplanation =
         culprit_protocol::DiagnosticEvidenceRef,
     >;
 
-pub(crate) type InstanceResourceReport = culprit_mssql_portable::reports::instance::InstanceResourceReport<
-    culprit_protocol::DiagnosticCaptureRef,
-    culprit_protocol::NativeReadContext,
-    culprit_protocol::ObservationReadContext,
->;
-pub(crate) type ProcessCpuReport = culprit_mssql_portable::reports::instance::ProcessCpuReport<
-    culprit_protocol::DiagnosticCaptureRef,
-    culprit_protocol::ObservationReadContext,
->;
-pub(crate) type SchedulerReport =
-    culprit_mssql_portable::reports::instance::SchedulerReport<culprit_protocol::ObservationReadContext>;
-pub(crate) type NumaNodeReport =
-    culprit_mssql_portable::reports::instance::NumaNodeReport<culprit_protocol::ObservationReadContext>;
-
 pub(crate) type StorageReport = culprit_mssql_portable::reports::storage::StorageReport<
     culprit_protocol::CollectionTarget,
     culprit_protocol::ObservationReadContext,

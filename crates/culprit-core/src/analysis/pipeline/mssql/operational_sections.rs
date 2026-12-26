@@ -30,9 +30,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::MANAGED_INSTANCE_RESOURCES
         .bind(|report| report.scanned(own::managed_instance::scanned, NativeDetail::ManagedInstanceResources)),
     slot::STORAGE.bind(|report| report.scanned(own::storage::scanned, NativeDetail::Storage)),
-    slot::INSTANCE_RESOURCES
-        .bind(|report| report.scanned(own::instance_resources::scanned, NativeDetail::InstanceResources)),
-    slot::NUMA_NODES.bind(|report| report.all_scanned(own::instance_resources::nodes, NativeDetail::NumaNodes)),
     slot::PAGE_SERVER_READS
         .bind(|report| report.scanned(own::page_server_reads::scanned, NativeDetail::PageServerReads)),
     slot::COMPLETED_SPILLS.bind(|report| report.scanned(own::completed_spills::scanned, NativeDetail::CompletedSpills)),

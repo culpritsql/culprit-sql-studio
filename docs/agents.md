@@ -124,7 +124,7 @@ culprit mcp --connection shop-staging --evidence-outbox /path/to/outbox
 
 `analyze_capture` takes `connection`, `observation_id` and a closed `analysis` choice. It supports `source_overhead`, `page_server_reads`,
 `memory_clerks`, `hyperscale_log_components`, `performance_counters`, `wait_counters`, `database_properties`, `instance_resources`,
-`index_configuration`, `indexed_views`, `compilation`,
+`numa_nodes`, `index_configuration`, `indexed_views`, `compilation`,
 `configured_log_rates`, `connection_outcomes`, `jobs`, `request_memory`, `task_space`, `current_request_work`,
 `statement_work`, `maintenance_progress`, `completed_spills`, `storage`, `node_resources`, `blocking` and `session_census`.
 `observation_id` is the capture's `manifest.json` → `capture.observation_id`. The connection must be delegated to the agent and match the original

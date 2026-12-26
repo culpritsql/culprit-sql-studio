@@ -1,13 +1,19 @@
-use super::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, native_work_summary, render_summary, statement};
-use crate::reports::mssql::{InstanceResourceReport, SchedulerReport};
-use culprit_model::{format, t};
-use culprit_mssql_portable::reports::instance::SchedulerEntry;
-use culprit_mssql_portable::reports::instance::SchedulerFieldAvailability;
+//! What a person reads about the shared instance: the server, its memory nodes, its schedulers and its processors.
+use crate::resources::instance::report::{
+    InstanceResourceField, InstanceResourceReport, NumaNodeFieldAvailability, ProcessCpuReport, SchedulerEntry,
+    SchedulerFieldAvailability, SchedulerReport,
+};
+use culprit_check_kit::presentation::{
+    statement,
+    text::BRIEF_FINDING_LIMIT,
+    work_summary::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, native_work_summary, render_summary},
+};
+use culprit_model::{SourceState, format, t};
 
 const NUMA_FIELD_LIMIT: usize = 13;
 const MAX_SCHEDULER_LIMITATIONS: usize = 8;
 
-pub fn instance_resources(report: &InstanceResourceReport) -> String {
+pub(in crate::own_reports) fn text(report: &InstanceResourceReport) -> String {
     render_summary(
         Summary {
             title: &report.title,
@@ -62,14 +68,13 @@ pub fn instance_resources(report: &InstanceResourceReport) -> String {
                                         "view.counter_ratios.cli.metric",
                                         label = &field.label,
                                         value = match field.availability {
-                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::Observed => field
+                                            NumaNodeFieldAvailability::Observed => field
                                                 .value
                                                 .as_deref()
                                                 .map(statement::preview)
                                                 .unwrap_or_else(|| t!("view.database_properties.unknown")),
-                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::NativeNull =>
-                                                t!("view.schedulers.value.null"),
-                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::ColumnUnavailable =>
+                                            NumaNodeFieldAvailability::NativeNull => t!("view.schedulers.value.null"),
+                                            NumaNodeFieldAvailability::ColumnUnavailable =>
                                                 t!("view.schedulers.value.unavailable"),
                                         }
                                     )
@@ -89,7 +94,7 @@ pub fn instance_resources(report: &InstanceResourceReport) -> String {
                 text.push_str(&cpu_text(cpu));
             }
             if let Some(originals) = &report.process_cpu_originals {
-                for original in originals.iter().take(crate::presentation::text::BRIEF_FINDING_LIMIT) {
+                for original in originals.iter().take(BRIEF_FINDING_LIMIT) {
                     text.push('\n');
                     text.push_str(&cpu_text(original));
                 }
@@ -102,9 +107,9 @@ pub fn instance_resources(report: &InstanceResourceReport) -> String {
                         summary: &interval.summary,
                         source: SourceQualification::Single {
                             state: Some(if interval.available {
-                                culprit_model::coverage::SourceState::Collected
+                                SourceState::Collected
                             } else {
-                                culprit_model::coverage::SourceState::Unavailable
+                                SourceState::Unavailable
                             }),
                             reason: None,
                         },
@@ -130,9 +135,6 @@ pub fn instance_resources(report: &InstanceResourceReport) -> String {
         },
     )
 }
-
-#[cfg(test)]
-mod tests;
 
 fn scheduler_text(report: &SchedulerReport) -> String {
     let mut text = native_work_summary(
@@ -171,9 +173,7 @@ fn scheduler_text(report: &SchedulerReport) -> String {
                         t!("view.counter_ratios.cli.metric", label = statement::preview(&field.label), value = value);
                     if let Some(explanation) = &field.explanation {
                         line.push(' ');
-                        line.push_str(
-                            &culprit_model::format::escaped_preview(explanation, OBSERVATION_DETAIL_CHARS).text,
-                        );
+                        line.push_str(&format::escaped_preview(explanation, OBSERVATION_DETAIL_CHARS).text);
                     }
                     line
                 })
@@ -191,12 +191,12 @@ fn scheduler_text(report: &SchedulerReport) -> String {
     text.push('\n');
     text.push_str(&t!(
         "view.schedulers.entries_displayed",
-        shown = format::digits(report.entries.len().min(crate::presentation::text::BRIEF_FINDING_LIMIT).to_string()),
+        shown = format::digits(report.entries.len().min(BRIEF_FINDING_LIMIT).to_string()),
         available = format::digits(report.entries.len().to_string())
     ));
     for limitation in report.limitations.iter().skip(1).take(MAX_SCHEDULER_LIMITATIONS - 1) {
         text.push('\n');
-        text.push_str(&culprit_model::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
+        text.push_str(&format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
     }
     text
 }
@@ -207,11 +207,11 @@ const CPU_LIMITATION_LIMIT: usize = 3;
 fn append_cpu_qualifications(text: &mut String, limitations: &[String]) {
     for limitation in limitations.iter().skip(1).take(CPU_LIMITATION_LIMIT - 1) {
         text.push('\n');
-        text.push_str(&culprit_model::format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
+        text.push_str(&format::escaped_preview(limitation, OBSERVATION_DETAIL_CHARS).text);
     }
 }
 
-fn cpu_field(field: &culprit_mssql_portable::reports::instance::InstanceResourceField) -> String {
+fn cpu_field(field: &InstanceResourceField) -> String {
     t!(
         "view.counter_ratios.cli.metric",
         label = statement::preview(&field.label),
@@ -219,7 +219,7 @@ fn cpu_field(field: &culprit_mssql_portable::reports::instance::InstanceResource
             field.value.as_deref().map(statement::preview).unwrap_or_else(|| t!("view.database_properties.unknown"))
     )
 }
-fn cpu_text(cpu: &crate::reports::mssql::ProcessCpuReport) -> String {
+fn cpu_text(cpu: &ProcessCpuReport) -> String {
     render_summary(
         Summary {
             title: &cpu.title,

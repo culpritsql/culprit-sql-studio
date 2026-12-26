@@ -35,9 +35,7 @@ fn input<'a>(
         attempt,
         cancellation,
         analysis: CompletedCaptureAnalysis::from_dataset(
-            culprit_core::LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
-            ),
+            crate::capture_fixtures::own_reports::instance_resources::ANALYSIS,
             culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                 culprit_mssql_portable::capture::MssqlDataset::ProcessCpu,
             )),
@@ -174,8 +172,7 @@ fn original_local_deadline_includes_selection_preflight_before_any_original_work
 #[test]
 fn replay_scope_and_scan_attachment_require_independent_authority() {
     use culprit_core::LocalCaptureAnalysisKind;
-    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-    let analysis = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources);
+    let analysis = crate::capture_fixtures::own_reports::instance_resources::ANALYSIS;
     assert!(CompletedCaptureAnalysis::new(analysis).plan().is_err());
     for dataset in [
         SnapshotDataset::Settings,

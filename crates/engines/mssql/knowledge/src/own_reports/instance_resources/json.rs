@@ -1,40 +1,21 @@
-use culprit_core::Report;
-use culprit_model::{disclosure::SqlDisclosure, i18n::ReportText, without_secrets};
-use culprit_mssql_portable::reports::instance::SchedulerEntry;
-use serde_json::{Value, json};
-
+//! The JSON of the shared instance: a few entries of each list, whole numbers, and only as much of a text as a reader
+//! without the grant for query text may see. `None` is the operator who reads the collector's own files.
+use crate::resources::instance::report::{
+    InstanceResourceField, InstanceResourceReport, NumaNodeReport, ProcessCpuReport, SchedulerEntry, SchedulerReport,
+};
 use culprit_check_kit::presentation::mask::is_exact_measurement;
+use culprit_model::{disclosure::SqlDisclosure, i18n::ReportText, without_secrets};
+use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;
 const NUMA_FIELD_LIMIT: usize = 13;
+const CPU_FIELD_LIMIT: usize = 8;
 const NATIVE_TEXT_LIMIT: usize = 512;
 const LIMITATION_LIMIT: usize = 8;
 
-pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosure) {
-    match crate::presentation::waits::instance_resources(report) {
-        Ok(Some(view)) => response["instance_resources"] = value_with(view, policy),
-        Ok(None) => {}
-        Err(reason) => {
-            response["instance_resources"] = json!({"available": false, "reason": reason});
-        }
-    }
-}
-
-pub fn value(report: &crate::reports::mssql::InstanceResourceReport, policy: SqlDisclosure) -> Value {
-    value_with(report, policy)
-}
-
-pub fn value_with(report: &crate::reports::mssql::InstanceResourceReport, policy: SqlDisclosure) -> Value {
-    render(report, Some(policy))
-}
-
-pub(crate) fn local_operator_value(report: &crate::reports::mssql::InstanceResourceReport) -> Value {
-    render(report, None)
-}
-
 /// A count, a clock, or the engine's word for a state.
 fn measured(raw: &str) -> String {
-    bounded(&culprit_model::without_secrets(raw))
+    bounded(&without_secrets(raw))
 }
 
 fn disclosed_id(raw: &str, policy: Option<SqlDisclosure>) -> String {
@@ -51,7 +32,7 @@ fn disclosed_observation(raw: &str, policy: Option<SqlDisclosure>) -> String {
     }
 }
 
-fn render(report: &crate::reports::mssql::InstanceResourceReport, policy: Option<SqlDisclosure>) -> Value {
+pub(super) fn value(report: &InstanceResourceReport, policy: Option<SqlDisclosure>) -> Value {
     json!({
         "title":report.title,"summary":report.summary,"source_state":report.source_state,
         "read_complete":report.read_complete,"observed_at":report.observed_at,
@@ -84,7 +65,7 @@ fn render(report: &crate::reports::mssql::InstanceResourceReport, policy: Option
     })
 }
 
-fn numa_value(nodes: &crate::reports::mssql::NumaNodeReport, policy: Option<SqlDisclosure>) -> Value {
+fn numa_value(nodes: &NumaNodeReport, policy: Option<SqlDisclosure>) -> Value {
     json!({
         "scope":nodes.scope,"read_complete":nodes.read_complete,"title":nodes.title,"summary":nodes.summary,"limitations":nodes.limitations,
         "original_read_bounds":nodes.context.as_ref().map(|context|{let(from,until)=context.bounds();json!({"from":from,"until":until})}),
@@ -95,7 +76,7 @@ fn numa_value(nodes: &crate::reports::mssql::NumaNodeReport, policy: Option<SqlD
     })
 }
 
-fn scheduler_value(report: &crate::reports::mssql::SchedulerReport, policy: Option<SqlDisclosure>) -> Value {
+fn scheduler_value(report: &SchedulerReport, policy: Option<SqlDisclosure>) -> Value {
     let sentence = |text: &ReportText| match policy {
         Some(policy) => policy.sentence(text.localized()),
         None => Some(text.to_string()),
@@ -130,14 +111,10 @@ fn bounded(value: &str) -> String {
     value.chars().take(NATIVE_TEXT_LIMIT).collect()
 }
 
-#[cfg(test)]
-mod tests;
-
-const CPU_FIELD_LIMIT: usize = 8;
-fn cpu_field(field: &culprit_mssql_portable::reports::instance::InstanceResourceField) -> Value {
+fn cpu_field(field: &InstanceResourceField) -> Value {
     json!({"key":bounded(&field.key),"label":bounded(&field.label),"value":field.value.as_deref().map(measured)})
 }
-fn cpu_value(cpu: &crate::reports::mssql::ProcessCpuReport, policy: Option<SqlDisclosure>) -> Value {
+fn cpu_value(cpu: &ProcessCpuReport, policy: Option<SqlDisclosure>) -> Value {
     json!({"title":bounded(&cpu.title),"summary":bounded(&cpu.summary),"source_state":cpu.source_state,"native_source":cpu.native_source,
         "read_complete":cpu.read_complete,"observed_at":cpu.observed_at,
         "original_observation":cpu.capture.as_ref().map(|capture| disclosed_observation(&capture.capture.observation_id, policy)),

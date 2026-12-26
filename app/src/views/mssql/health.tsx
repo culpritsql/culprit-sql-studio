@@ -58,7 +58,7 @@ export function mssqlHealthState(report: Report) {
   const completedSpillReport = sectionBody(report, "native", "completed_spills");
   const completedSpillIssue = observationReadIssue(SOURCE_IDS.STATEMENT_RUNTIME_CACHE, sources);
   const completedSpillUnexplained = Boolean((completedSpillRead || completedSpillReport) && !(completedSpillRead && completedSpillReport));
-  const numaNodes = sectionBody(report, "native", "numa_nodes") ?? [];
+  const numaNodes = ownReport(report, "mssql", "numa_nodes") ?? [];
   const numaRecorded = numaNodesRead(report.snapshot).length > 0 || sources.some((s) => s.source === SOURCE_IDS.MSSQL_CPU_NODES || s.source === SOURCE_IDS.MSSQL_MEMORY_NODES);
   const capture = changeCapture(report.snapshot);
   const cdcHistory = changeCaptureHistoryState(ownReport(report, "mssql", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);

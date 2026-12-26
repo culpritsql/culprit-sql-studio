@@ -30,7 +30,6 @@ const QUERY_TEXT: usize = 160;
 
 pub mod completed_spills;
 pub mod connection_outcomes;
-pub mod instance_resources;
 #[cfg(test)]
 mod jobs_tests;
 pub mod page_server_reads;
@@ -55,10 +54,6 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
         match section {
             PreparedSection::ManagedInstance(view) => {
                 response["managed_instance_resources"] = managed_instance_resources::value(view, policy)
-            }
-            PreparedSection::Numa(views) => {
-                response["numa_nodes"] =
-                    json!(views.iter().map(|view| instance_resources::value_with(view, policy)).collect::<Vec<_>>())
             }
             // Saved paths qualify these against the retained original or its coverage.
             // `write_engine_reports` writes them, for more readers than this one has.
@@ -289,7 +284,6 @@ impl RetainedWaits<'_> {
         wait_counters::attach(response, report);
         write_prepared(response, &report.sections, policy);
         source_acquisitions::attach(response, report, policy);
-        instance_resources::attach(response, report, policy);
         if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
             match culprit_core::analysis::replication::explain_bounded(native, true, REPLICATION_ENTRIES) {
                 Ok(evidence) => {

@@ -1,4 +1,4 @@
-import { sectionBody } from "./report-sections";
+import { ownReport } from "./report-sections";
 import { removeDetail } from "../test/health-report";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -151,7 +151,7 @@ test("Linux and unknown-platform idle remain unavailable while raw native values
 });
 test("missing or reset original CPU evidence never becomes healthy empty or measured interval", () => {
   const data = instanceResourceHealthReport("cpu_profile_reset");
-  expect(sectionBody(data, "native", "instance_resources")!.process_cpu_interval!.available).toBe(false);
+  expect(ownReport(data, "mssql", "instance_resources")!.process_cpu_interval!.available).toBe(false);
   data.snapshot.observations = [{ source: "test", scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "process-cpu-original", data: { kind: "unavailable", reason: { kind: "catalog", key: "view.process_cpu.invalid", arguments: {} } } } } } }];
   data.snapshot.pressure = null;
   data.snapshot.sources = [];

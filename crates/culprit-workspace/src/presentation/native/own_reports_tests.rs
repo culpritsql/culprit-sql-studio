@@ -12,6 +12,7 @@ mod database_properties;
 mod full_text_populations;
 mod index_configuration;
 mod indexed_views;
+mod instance_resources;
 mod performance_counters;
 mod table_full_text;
 mod table_memory;

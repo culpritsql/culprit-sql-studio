@@ -186,17 +186,20 @@ fn tempdb_source() -> CollectionDescription {
 }
 
 #[test]
-fn pool_instance_report_requires_the_declared_operational_population() {
-    use culprit_mssql::resources::instance::report::original::explain_source;
+fn the_report_about_a_pool_says_whether_its_read_is_complete_and_rests_on_no_file_of_tempdb() {
+    use crate::test_support::instance_report;
     let source = tempdb_source();
     let row = tempdb_row();
-    let present = explain_source(&source, std::slice::from_ref(&row), true).unwrap();
+    let present = instance_report(&source, [&row], true).unwrap();
     assert_eq!(present.read_complete, Some(true));
-
-    let partial = explain_source(&source, &[], false).unwrap();
+    let partial = instance_report(&source, [], false).unwrap();
     assert_eq!(partial.read_complete, Some(false));
-    assert!(explain_source(&source, &[], true).is_err());
-    assert!(explain_source(&source, &[row.clone(), row], false).is_err());
+
+    // The files belong to another report. Whoever lends the capture counts their rows, as the next test shows.
+    assert_eq!(instance_report(&source, [], true).unwrap(), present);
+    let mut foreign = row;
+    foreign.source = "another-read".into();
+    assert!(instance_report(&source, [&foreign], false).is_err());
 }
 
 #[test]

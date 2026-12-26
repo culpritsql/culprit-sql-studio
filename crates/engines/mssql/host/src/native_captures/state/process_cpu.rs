@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::coverage::SourceState;
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql::resources::{
     processor::{
         MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
@@ -68,7 +69,11 @@ async fn capture_original_profile() {
             assert_eq!(point.idle_percent(), None);
         }
     }
-    let report = culprit_mssql::resources::instance::report::original::explain_source(source, &rows, true).unwrap();
+    let kind = culprit_core::EngineReportKind::Mssql(MssqlReportKind::InstanceResources);
+    let report = culprit_core::retained_synthesis::operational_reports::explain_rows(kind, source, &rows, true);
+    let culprit_core::EngineReport::Mssql(MssqlReport::InstanceResources(report)) = report.unwrap() else {
+        panic!("the processors of this capture")
+    };
     assert_eq!(report.process_cpu.as_ref().unwrap().populations.len(), 2);
     assert!(report.process_cpu_interval.is_none());
     let retained_ring_present = history.records == 1;

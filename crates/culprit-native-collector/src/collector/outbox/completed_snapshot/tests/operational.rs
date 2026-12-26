@@ -43,8 +43,8 @@ async fn replaying_verified_schedulers_asks_only_the_engine_that_declared_the_re
     use crate::capture_fixtures::instance_resources::schedulers::{
         SchedulerCase, instance_resource_scheduler_evidence,
     };
-    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
-    use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
+    use crate::capture_fixtures::own_reports::instance_resources::{ANALYSIS, only};
+    use culprit_core::LocalSnapshotReport;
     use culprit_model::lookup_observer::observe_policy;
 
     let (source, rows) = instance_resource_scheduler_evidence(SchedulerCase::Exact);
@@ -52,14 +52,13 @@ async fn replaying_verified_schedulers_asks_only_the_engine_that_declared_the_re
     let owner = roster.require(&source.target.engine()).unwrap();
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let verified = read(&fixture).await.unwrap().into_operational_read().unwrap();
-    let kind = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources);
     let (result, _, native, _) = observe_policy(|| {
-        culprit_core::retained_synthesis::operational_reports::explain_in(kind, &verified, owner, &roster)
+        culprit_core::retained_synthesis::operational_reports::explain_in(ANALYSIS, &verified, owner, &roster)
     });
-    let LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(report)) = result.unwrap() else {
+    let LocalSnapshotReport::Engine(report) = result.unwrap() else {
         panic!("expected a SQL Server instance report");
     };
-    assert_eq!(report.schedulers.unwrap().native_rows, Some(2));
+    assert_eq!(only(&report).schedulers.as_ref().unwrap().native_rows, Some(2));
     assert_eq!(native, 0, "the declared read brings its report, so nobody looks for an engine by its ID");
 }
 

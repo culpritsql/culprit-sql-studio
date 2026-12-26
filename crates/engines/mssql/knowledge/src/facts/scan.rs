@@ -2,7 +2,7 @@
 
 use super::{
     MssqlFact,
-    snapshot::{FactIn, OwnSource, RequestIn, change_capture_has_originals, has_instance_resource_sources},
+    snapshot::{FactIn, OwnSource, RequestIn, change_capture_has_originals},
 };
 use crate::{
     agent_jobs::MssqlAgentJobsSnapshot,
@@ -113,12 +113,6 @@ culprit_protocol::scan_places! {
 /// How the original reads of the cached statements ended, also those that brought no admitted counters.
 pub fn cached_runtime_sources(sources: &[SourceOutcome]) -> impl Iterator<Item = &SourceOutcome> {
     sources.iter().filter(|source| source.source == CACHED_RUNTIME_READ_SOURCE)
-}
-
-/// Does a missing instance section leave any original inputs or coverage unexplained?
-pub fn has_instance_resource_inputs<Scan: OwnScan>(scan: &Scan, sources: &[SourceOutcome]) -> bool {
-    let has_cpu_originals = scan.facts().any(|fact| matches!(fact, MssqlFact::ProcessCpuOriginal(_)));
-    has_instance_resource_sources(has_cpu_originals, instance_resources(scan).is_some(), sources)
 }
 
 fn is_section<Request, Source, Row>(section: LabelledSection) -> impl Fn(&MssqlFact<Request, Source, Row>) -> bool {

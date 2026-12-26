@@ -20,9 +20,7 @@ use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotRe
 pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
     match kind {
         MssqlCaptureAnalysis::Section(section) => labelled(section).agent == AgentView::Masked,
-        MssqlCaptureAnalysis::PageServerReads
-        | MssqlCaptureAnalysis::ManagedInstanceResources
-        | MssqlCaptureAnalysis::InstanceResources => true,
+        MssqlCaptureAnalysis::PageServerReads | MssqlCaptureAnalysis::ManagedInstanceResources => true,
         MssqlCaptureAnalysis::WaitCounters
         | MssqlCaptureAnalysis::Compilation
         | MssqlCaptureAnalysis::RequestMemory
@@ -42,10 +40,6 @@ pub(super) fn snapshot_with(
             }
             shown_section(report, policy)
         }
-        MssqlSnapshotReport::InstanceResources(report) => match policy {
-            Some(policy) => wire::instance_resources::value_with(report, policy),
-            None => wire::instance_resources::local_operator_value(report),
-        },
         MssqlSnapshotReport::Compilation(report) => {
             super::requires_query_grant(policy)?;
             compilation(analysis, report)

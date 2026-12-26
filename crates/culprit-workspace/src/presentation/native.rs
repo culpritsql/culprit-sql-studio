@@ -49,8 +49,6 @@ pub use cache_entry_memory::cache_entry_memory;
 mod blocking;
 pub use blocking::blocking;
 mod connection_outcomes;
-mod instance_resources;
-pub use instance_resources::instance_resources;
 mod wait_counters;
 pub use connection_outcomes::connection_outcomes;
 pub use wait_counters::wait_counters;

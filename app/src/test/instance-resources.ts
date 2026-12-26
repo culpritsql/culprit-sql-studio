@@ -3,7 +3,7 @@ import type { InstanceResourceRead } from "../gen/InstanceResourceRead";
 import type { InstanceResourceReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { fromRust } from "./fixtures";
-import { healthReportFixture, nativeSection } from "./health-report";
+import { healthReportFixture, ownSection } from "./health-report";
 
 /** Actual Rust output from the canonical controlled source; UI supplies no measurement or pressure policy. */
 export function instanceResourceCase(name: keyof typeof nativeCases = "exact") {
@@ -13,7 +13,7 @@ export function instanceResourceCase(name: keyof typeof nativeCases = "exact") {
 export function instanceResourceHealthReport(name: keyof typeof nativeCases = "exact"): Report {
   const { read, report } = instanceResourceCase(name);
   return healthReportFixture({
-    sections: [nativeSection({ kind: "instance_resources", body: report })],
+    sections: [ownSection({ engine: "mssql", report: { kind: "instance_resources", body: report } })],
     snapshot: {
       id: "instance-resource-display",
       server: { engine: "mssql" },

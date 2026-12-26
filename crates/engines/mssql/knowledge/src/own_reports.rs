@@ -10,7 +10,7 @@ mod database_properties;
 pub mod full_text_populations;
 pub mod index_configuration;
 pub mod indexed_views;
-pub mod instance_resources;
+mod instance_resources;
 pub mod managed_instance;
 pub mod memory_failures;
 mod names;
@@ -46,7 +46,10 @@ use crate::{
     },
     read_sources::resources::PERFORMANCE_COUNTERS,
     report_sections,
-    resources::performance::report::PerformanceCounterReport,
+    resources::{
+        instance::report::{InstanceResourceReport, original::SOURCES as OF_THE_INSTANCE},
+        performance::report::PerformanceCounterReport,
+    },
 };
 use culprit_check_kit::own_reports::{OwnReports, Refused, ReportDecl};
 use culprit_model::{
@@ -128,6 +131,18 @@ culprit_check_kit::own_reports! {
             text: indexed_views::text,
             shown: indexed_views::shown,
         },
+        instance_resources => InstanceResources(Box<InstanceResourceReport>) {
+            own_screen: "schedulers, nodes and processor time stand below the server, each with its own time of reading",
+            header: report_sections::instance_resources,
+            text: instance_resources::text,
+            shown: instance_resources::shown,
+        },
+        numa_nodes => NumaNodes(Vec<InstanceResourceReport>) {
+            own_screen: "a list of reads, each with the nodes of the processors and those of the memory",
+            header: report_sections::numa_nodes,
+            text: instance_resources::text,
+            shown: instance_resources::shown,
+        },
         performance_counters => PerformanceCounters(Vec<PerformanceCounterReport>) {
             own_screen: "each entry has a second level of native details, and the ratios come below",
             header: report_sections::performance_counters,
@@ -172,6 +187,8 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
         ReportDecl { slot: slot::DATABASE_PROPERTIES, explain: database_properties::scanned },
         ReportDecl { slot: slot::INDEX_CONFIGURATION, explain: index_configuration::scanned },
         ReportDecl { slot: slot::INDEXED_VIEWS, explain: indexed_views::scanned },
+        ReportDecl { slot: slot::INSTANCE_RESOURCES, explain: instance_resources::scanned },
+        ReportDecl { slot: slot::NUMA_NODES, explain: instance_resources::scanned_nodes },
         ReportDecl { slot: slot::PERFORMANCE_COUNTERS, explain: performance_counters::scanned },
         ReportDecl { slot: slot::TABLE_FULL_TEXT, explain: table_full_text::scanned },
         ReportDecl { slot: slot::TABLE_MEMORY, explain: table_memory::scanned },
@@ -305,6 +322,32 @@ where
             explain: indexed_views::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::InstanceResources,
+            datasets: &[DatasetFields::Operational, instance_resources::PROCESSORS],
+            place: ReportPlace::Shared(&[SharedResourceKind::Instance, SharedResourceKind::Pool]),
+            sources: ReadSources::Only(OF_THE_INSTANCE),
+            archive: Archive::Masked("instance-resources"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Masked,
+                json: instance_resources::local,
+            }),
+            window: None,
+            explain: instance_resources::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::NumaNodes,
+            datasets: &[instance_resources::NODES],
+            place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
+            sources: ReadSources::All,
+            archive: Archive::Masked("numa-nodes"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Masked,
+                json: instance_resources::local,
+            }),
+            window: None,
+            explain: instance_resources::saved_nodes,
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::PerformanceCounters,
             datasets: &[DatasetFields::Operational, performance_counters::OF_A_DATABASE],
             place: OF_THE_SERVER,
@@ -373,14 +416,19 @@ where
                 Some(|scan, read| SavedOriginals::IndexConfigurations.append(scan, read))
             }
             MssqlReportKind::IndexedViews => Some(|scan, read| SavedOriginals::IndexedViews.append(scan, read)),
+            MssqlReportKind::InstanceResources if dataset == instance_resources::PROCESSORS => {
+                Some(|scan, read| SavedOriginals::ProcessCpu.append(scan, read))
+            }
+            MssqlReportKind::NumaNodes => Some(|scan, read| SavedOriginals::NumaNodes.append(scan, read)),
             MssqlReportKind::PerformanceCounters if dataset == performance_counters::OF_A_DATABASE => {
                 Some(performance_counters::keep)
             }
             MssqlReportKind::TableMemory => Some(|scan, read| SavedOriginals::TableMemory.append(scan, read)),
-            // A scan reads its tables and the counters of its server itself.
-            MssqlReportKind::PerformanceCounters | MssqlReportKind::TableFullText | MssqlReportKind::TableTemporal => {
-                None
-            }
+            // A scan reads its tables, its server and the counters of it itself.
+            MssqlReportKind::InstanceResources
+            | MssqlReportKind::PerformanceCounters
+            | MssqlReportKind::TableFullText
+            | MssqlReportKind::TableTemporal => None,
             MssqlReportKind::BackupHistory
             | MssqlReportKind::CounterRatios
             | MssqlReportKind::DatabaseProperties

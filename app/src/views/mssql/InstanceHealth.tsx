@@ -1,4 +1,4 @@
-import { ownReport, sectionBody } from "../../lib/report-sections";
+import { ownReport } from "../../lib/report-sections";
 import { CounterRatios } from "./CounterRatios";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
 import { SOURCE_IDS } from "../../lib/health-sources";
@@ -18,7 +18,7 @@ export function instanceHealth({ report, pressure, hasResourceOriginals }: Insta
   const counterRatios = ownReport(report, "mssql", "counter_ratios");
   const counterRatioRead = pressure?.resource_counters?.some((sample) => sample.ratios.length > 0) ?? false;
   const counterRatioIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources);
-  const instanceResources = sectionBody(report, "native", "instance_resources");
+  const instanceResources = ownReport(report, "mssql", "instance_resources");
   const instanceResourceRead = instanceResourcesRead(report.snapshot);
   const instanceResourceRecorded = hasResourceOriginals
     || sources.some((source) => source.source === SOURCE_IDS.INSTANCE_RESOURCES || source.source === SOURCE_IDS.SCHEDULERS);

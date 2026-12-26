@@ -1,11 +1,11 @@
 //! SQL Server decides which original each analysis accepts and how it can be retained.
 //! Most historical evidence keeps its own native scope even if the current database changed.
-use super::{AttachmentOption, CapturedScanEvidence, Operational, RegisteredRead, ScanAttachment, Snapshot};
+use super::{AttachmentOption, CapturedScanEvidence, RegisteredRead, ScanAttachment, Snapshot};
 use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql};
 use culprit_core::{
     EngineReportKind, LocalSnapshotReport,
     analysis::labelled,
-    facts::mssql::{attach_options as option, own_reports::MssqlReportKind, resources, scan},
+    facts::mssql::{attach_options as option, own_reports::MssqlReportKind, scan},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
         CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
@@ -39,24 +39,6 @@ fn retain_unchanged<T: PartialEq>(
         None => store(snapshot, Some(Box::new(original))),
     }
 }
-
-pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| {
-        require_valid(resources::processor_capture::ProcessorRead::ProcessCpu.matches_source(&read.description))?;
-        resources::instance::report::original::explain_captured(read).map(drop)
-    },
-    append: |snapshot, read| scan::SavedOriginals::ProcessCpu.append(snapshot, read),
-};
-
-pub(super) const NUMA_NODES: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| {
-        require_valid(resources::processor_capture::ProcessorRead::NumaNodes.matches_source(&read.description))?;
-        resources::instance::report::original::explain_captured(read).map(drop)
-    },
-    append: |snapshot, read| scan::SavedOriginals::NumaNodes.append(snapshot, read),
-};
 
 pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = RegisteredRead {
     engine: engine_ids::MSSQL,
@@ -150,8 +132,7 @@ impl ScanAttachment {
         Self::own(EngineReportKind::Mssql(MssqlReportKind::PerformanceCounters));
     pub const TABLE_MEMORY: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::TableMemory));
     pub const FULL_TEXT_POPULATIONS: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::FullTextPopulations));
-    pub const NUMA_NODES: Self =
-        Self::new(Kind::Mssql(Analysis::InstanceResources), |capture, owner| NUMA_NODES.local(capture, owner));
+    pub const NUMA_NODES: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::NumaNodes));
     pub const CHANGE_DATA_CAPTURE: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::Cdc));
     pub const CHANGE_FEED: Self = Self::own(EngineReportKind::Mssql(MssqlReportKind::ChangeFeed));
 

@@ -5,19 +5,17 @@ use culprit_model::{
     Result, SourceState, StateSourceCoverage, format, locate_error, native_counters::NativeCounterSet, t,
     time::ObservationBounds,
 };
-use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
+use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
 
 use super::super::ProcessCpuIntervalReport;
 use super::{field, invalid};
-use crate::resources::{
-    processor::{MSSQL_CPU_POOLS_SOURCE, MssqlCpuPoolPoint},
-    processor_capture::ProcessorRead,
-    sample::ResourceSample,
-};
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{
-    captured_snapshot::{CapturedSnapshotRead, OperationalSource},
-    source_observation::CollectionSource,
+use crate::{
+    facts::snapshot::FactIn,
+    resources::{
+        performance::report::counter_set,
+        processor::{MSSQL_CPU_POOLS_SOURCE, MssqlCpuPoolPoint},
+        processor_capture::ProcessorRead,
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,50 +58,26 @@ struct CpuPoolOriginal<'a> {
 }
 
 impl<'a> CpuPoolOriginal<'a> {
-    fn from_read<S, Row>(read: &'a CapturedSnapshotRead<S, Row>) -> Result<Self>
-    where
-        S: OperationalSource<Row> + CollectionSource,
-        S::NativeDataset: From<MssqlDataset> + PartialEq,
-        Row: ResourceSample + Clone,
-        S::Record: From<Row>,
-    {
-        if !read.is_valid()
-            || !read
-                .description
-                .operational_header()
-                .is_some_and(|header| ProcessorRead::ProcessCpu.matches_snapshot(&read.description, header))
-        {
+    fn from_read<Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>) -> Result<Self> {
+        if !ProcessorRead::ProcessCpu.matches_lent(read) {
             return Err(locate_error!(invalid()));
         }
-        let pool_samples = read
-            .observations
-            .iter()
-            .filter(|row| row.sample_identity().source.as_str() == MSSQL_CPU_POOLS_SOURCE)
-            .map(ResourceSample::counter_set)
-            .collect();
+        let pools = read.rows.iter().filter(|row| row.sample.source.as_str() == MSSQL_CPU_POOLS_SOURCE);
         Ok(Self {
-            capture: &read.origin.capture,
-            context: read.context()?,
-            coverage: read.source_coverage(MSSQL_CPU_POOLS_SOURCE),
-            read_complete: read.read_complete,
-            pool_samples,
+            capture: read.capture,
+            context: read.context.clone(),
+            coverage: read.declared.iter().find(|coverage| coverage.source == MSSQL_CPU_POOLS_SOURCE),
+            read_complete: read.is_complete(),
+            pool_samples: pools.map(|row| counter_set(row).ok()).collect(),
         })
     }
 }
 
-pub fn compare_cpu_originals<S, Row>(
-    first: &CapturedSnapshotRead<S, Row>,
-    second: &CapturedSnapshotRead<S, Row>,
-) -> Result<ProcessCpuIntervalReport>
-where
-    S: OperationalSource<Row> + CollectionSource,
-    S::NativeDataset: From<MssqlDataset> + PartialEq,
-    Row: ResourceSample + Clone,
-    S::Record: From<Row>,
-{
-    let first = CpuPoolOriginal::from_read(first)?;
-    let second = CpuPoolOriginal::from_read(second)?;
-    explain(&first, &second)
+pub fn compare_cpu_originals<Row: HostRow>(
+    first: &OwnRead<'_, FactIn<Row>>,
+    second: &OwnRead<'_, FactIn<Row>>,
+) -> Result<ProcessCpuIntervalReport> {
+    explain(&CpuPoolOriginal::from_read(first)?, &CpuPoolOriginal::from_read(second)?)
 }
 
 fn explain(first: &CpuPoolOriginal<'_>, second: &CpuPoolOriginal<'_>) -> Result<ProcessCpuIntervalReport> {

@@ -107,18 +107,6 @@ impl ReportPreparation<'_> {
         }
     }
 
-    /// All reports together are one section.
-    pub(super) fn all_scanned<R: EngineOwners<EngineId>, D: Contribution>(
-        &mut self,
-        explain: fn(&ReportContext<'_>, &Snapshot) -> Vec<std::result::Result<R, Refused>>,
-        detail: fn(Vec<R>) -> D,
-    ) {
-        let reports = self.admitted(explain);
-        if !reports.is_empty() {
-            self.sections.push(detail(reports).section(self.origin.clone()));
-        }
-    }
-
     /// The interpreter returned a list of independent reports with no observation for an empty list.
     pub(super) fn group<R: EngineOwners<EngineId>, D: Contribution>(
         &mut self,
@@ -249,9 +237,9 @@ pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{Snapshot, context};
+    use super::Snapshot;
     use crate::analysis::labelled::explain_scan;
-    use crate::test_support::{DATABASE_PROPERTIES, own_report, performance_counters};
+    use crate::test_support::{DATABASE_PROPERTIES, instance_resources, own_report, performance_counters};
     use culprit_check_kit::own_reports::ReportBody;
     use culprit_model::EngineId;
     use culprit_model::coverage::{SourceOutcome, SourceState};
@@ -287,7 +275,7 @@ mod tests {
             let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
             let reports = report.sections;
-            assert!(reports.instance_resources().is_none());
+            assert!(instance_resources(&reports).is_none());
             assert!(performance_counters(&reports).is_empty());
             assert!(reports.section("memory_clerks").is_none());
             assert!(own_report(&reports, DATABASE_PROPERTIES).is_none());
@@ -338,11 +326,9 @@ mod tests {
         let engine = owner.id();
         let snapshot = snapshot_with_placeholders(engine.clone());
         let raw = snapshot.clone();
-        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-        let instance = culprit_mssql::own_reports::instance_resources::scanned(&context(&raw, access), &raw);
         let source = raw.source_outcome(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id);
         let unavailable = (
-            instance.into_iter().next().unwrap().unwrap(),
+            culprit_mssql::resources::instance::report::unavailable(),
             vec![culprit_mssql::resources::performance::report::snapshot(&[], source).unwrap().unwrap()],
             explain_scan(LabelledSection::MemoryClerks, &raw).unwrap().unwrap(),
             culprit_mssql::catalog::database_properties::missing_original(SourceState::Unavailable),
@@ -361,7 +347,7 @@ mod tests {
             let reports = report.sections;
             let section = reports.section(culprit_mssql::suspect_pages::SOURCE).unwrap().clone();
             let actual = (
-                reports.instance_resources().unwrap(),
+                instance_resources(&reports).unwrap(),
                 performance_counters(&reports),
                 reports.section("memory_clerks").unwrap(),
                 ReportBody(own_report(&reports, DATABASE_PROPERTIES).unwrap()),

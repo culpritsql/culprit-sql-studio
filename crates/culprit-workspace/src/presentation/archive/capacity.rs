@@ -15,15 +15,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         )
     }
 
-    pub(super) fn instance_resources(&mut self) -> Result<()> {
-        let analysis = resources::instance_resources_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::instance_resources::value(&analysis.report, policy),
-            || native::instance_resources(&analysis.report),
-        )
-    }
-
     pub(super) fn connection_outcomes(&mut self) -> Result<()> {
         let analysis = resources::connection_outcomes_in(self.capture, self.roster)?;
         self.output.emit_projected(

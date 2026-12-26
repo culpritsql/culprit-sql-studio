@@ -48,11 +48,6 @@ impl MssqlCaptureAnalysis {
         // The dataset fits the report by now. Another owner means that the capture contradicts itself, even without a row.
         access.require_owner(MSSQL).map_err(|_| locate_error!(invalid()))?;
         match self {
-            MssqlCaptureAnalysis::InstanceResources => {
-                Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(Box::new(
-                    culprit_mssql::resources::instance::report::original::explain_verified(read)?,
-                ))))
-            }
             MssqlCaptureAnalysis::Compilation => {
                 let input = SingleSource::local(read, access)?.input;
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Compilation(Box::new(

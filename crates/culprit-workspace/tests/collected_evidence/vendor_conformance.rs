@@ -298,15 +298,7 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
         }
 
         "schedulers" => {
-            let rows = records
-                .iter()
-                .map(|row| {
-                    let TelemetryRecord::Operational(row) = row else { panic!("original scheduler Operational row") };
-                    row.clone()
-                })
-                .collect::<Vec<_>>();
-            let report =
-                culprit_mssql::resources::instance::report::original::explain_source(source, &rows, true).unwrap();
+            let report = crate::capture_fixtures::own_reports::instance_resources::explained(source, records);
             Some(json!({"instance_resources":report}))
         }
 
@@ -393,7 +385,7 @@ fn scheduler_contracts() -> Vec<Value> {
         json!({"path":"crates/engines/mssql/knowledge/src/resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/resources/schedulers.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/resources/reads/schedulers/fields.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/resources/reads/schedulers/fields.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/resources/instance/report/operational.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/resources/instance/report/operational.rs")))}),
-        json!({"path":"crates/culprit-core/src/retained_synthesis/collected_resources/mssql/instance_resources.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../culprit-core/src/retained_synthesis/collected_resources/mssql/instance_resources.rs")))}),
+        json!({"path":"crates/engines/mssql/knowledge/src/own_reports/instance_resources.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/own_reports/instance_resources.rs")))}),
         json!({"path":"tests/support/capture_fixtures/instance_resources/schedulers.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../../tests/support/capture_fixtures/instance_resources/schedulers.rs")))}),
     ]
 }

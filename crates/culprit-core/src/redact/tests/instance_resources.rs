@@ -1,6 +1,6 @@
 use crate::SnapshotDraft;
 use culprit_model::{
-    coverage::StateSourceCoverage,
+    coverage::{SourceState, StateSourceCoverage},
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
 use culprit_mssql::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
@@ -78,7 +78,7 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(culprit_mssql::facts::scan::instance_resources(&shared).is_none());
     let gap = shared.sources.iter().find(|source| source.source == INSTANCE_RESOURCES_SOURCE).unwrap();
-    assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
+    assert_eq!(gap.state, SourceState::Unavailable);
     assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.instance_resources.invalid").as_str()));
     assert_eq!(
         serde_json::to_value(
@@ -88,4 +88,26 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
         serde_json::to_value(&shared).unwrap()
     );
     assert!(culprit_mssql::facts::scan::instance_resources(&original).is_some());
+}
+
+/// A report that was left out would look like a server that was never asked.
+#[test]
+fn a_scan_whose_own_instance_read_contradicts_itself_says_so_in_its_section() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let analyzed = |snapshot: SnapshotDraft| {
+        let owner = crate::test_support::engine(&roster, &snapshot.server.engine);
+        crate::analysis::Pipeline::builtin().run_admitted(snapshot, &roster, owner).unwrap()
+    };
+    let mut read = private_instance_read();
+    let whole = analyzed(snapshot_with_instance_read(read.clone()));
+    let invalid = culprit_model::t!("view.instance_resources.invalid");
+    let report = crate::test_support::instance_resources(&whole.sections).unwrap();
+    assert_eq!((report.source_state, report.limitations.contains(&invalid)), (SourceState::Collected, false));
+
+    read.observation.as_deref_mut().unwrap().memory.process_rows = 2;
+    let refused = analyzed(snapshot_with_instance_read(read));
+    let report = crate::test_support::instance_resources(&refused.sections).unwrap();
+    assert_eq!((report.source_state, report.limitations.contains(&invalid)), (SourceState::Unavailable, true));
+    let outcome = refused.snapshot.source_outcome(INSTANCE_RESOURCES_SOURCE).unwrap();
+    assert_eq!((outcome.state, outcome.reason_text()), (SourceState::Unavailable, Some(invalid.as_str())));
 }

@@ -57,7 +57,7 @@ impl<Row: HostRow + 'static> SavedReports for FactIn<Row> {
         kind: YugabyteReportKind::NodeResources,
         datasets: &[DatasetFields::Operational],
         place: ReportPlace::Database,
-        sources: ReadSources::Only(YB_SERVERS_METRICS_SOURCE),
+        sources: ReadSources::Only(&[YB_SERVERS_METRICS_SOURCE]),
         archive: Archive::Original("node-resources"),
         local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: local }),
         // A window shows the nodes of its whole time in a section of its own.
