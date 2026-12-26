@@ -22,24 +22,31 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
 
     let (mut source, mut records) = clickhouse_failure_with_family();
-    let mut repeated = records[0].clone();
-    let TelemetryRecord::Operational(observation) = &mut repeated else { panic!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-        culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
-    )) = &mut observation.body
-    else {
-        panic!()
-    };
-    let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!() };
-    failure.query_id = "failed-insert-again".into();
-    failure.ended_us += 1000;
-    observation.key = point.identity().key().unwrap();
-    records.push(repeated);
+    let first = records.remove(0);
+    // Five failed inserts of five are just enough for an incident.
+    let queries = ["failed-insert", "failed-insert-2", "failed-insert-3", "failed-insert-4", "failed-insert-again"];
+    let failed = queries.into_iter().zip(0..).map(|(query, nth)| {
+        let mut failed = first.clone();
+        let TelemetryRecord::Operational(observation) = &mut failed else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
+        )) = &mut observation.body
+        else {
+            panic!()
+        };
+        let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!() };
+        failure.query_id = query.into();
+        failure.ended_us += 1000 * nth;
+        failure.family_runs = Some(5);
+        observation.key = point.identity().key().unwrap();
+        failed
+    });
+    records.splice(0..0, failed.collect::<Vec<_>>());
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
         panic!()
     };
-    header.records += 1;
-    header.sources[0].records += 1;
+    header.records += 4;
+    header.sources[0].records += 4;
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     let mut scan: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/clickhouse-demo.json")).unwrap();
@@ -67,12 +74,12 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         .iter()
         .find(|row| row.finding.check == "clickhouse-health")
         .expect("retained ClickHouse failure");
-    assert_eq!(retained.inputs.len(), 2);
-    assert!(retained.finding.summary.contains("2 observations"));
+    assert_eq!(retained.inputs.len(), 5);
+    assert!(retained.finding.summary.contains("5 observations"));
     assert!(retained.finding.summary.contains("TOO_MANY_PARTS"));
     assert!(retained.finding.fix.is_some());
     let live = scan_report.findings.iter().find(|row| row.id == retained.finding.id).unwrap();
-    assert!(live.summary.contains("2 observations"));
+    assert!(live.summary.contains("5 observations"));
     assert!(live.summary.contains("TOO_MANY_PARTS"));
     assert!(live.summary.contains("failed-insert-again"));
     assert!(live.summary.contains("node-a") && live.summary.contains("sales"));
@@ -334,5 +341,5 @@ fn verify_incident_journal(capture: &EvidenceCapture) {
     ));
     assert!(references.contains(&episode.first));
     assert_eq!(episode.first, episode.latest);
-    assert!(matches!(&episode.report, Some(DiagnosticReport::OriginalObservation{peers,..}) if peers.len()==1));
+    assert!(matches!(&episode.report, Some(DiagnosticReport::OriginalObservation{peers,..}) if peers.len()==4));
 }

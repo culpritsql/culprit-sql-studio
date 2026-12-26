@@ -110,7 +110,7 @@ async fn capture(sequence: u64, sql: DefinitionPayload, plan_compiled_at: &str) 
         }),
         TelemetryRecord::QueryRuntime(RuntimeMeasurement {
             key: NativeMeasurementKey { native: failed, references, cohort: Some(cohort) },
-            executions: Counter::new(2),
+            executions: Counter::new(5),
             metrics: vec![],
             page_server_reads: None,
             first_execution_at: None,
