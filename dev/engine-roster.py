@@ -69,6 +69,7 @@ class Knowledge:
     gauge: str | None
     recipe: str | None
     focus: str | None
+    diagnosis: str | None
     incidents: Incidents | None
     conditions: Conditions | None
     kept: dict[str, str]
@@ -152,17 +153,18 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "incidents", "kept", "conditions"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
-    focus = row.get("focus")
+    focus, diagnosis = row.get("focus"), row.get("diagnosis")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe), ("focus", focus),
+                        ("diagnosis", diagnosis),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -185,12 +187,14 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if "conditions" in row and (not isinstance(conditions, dict) or not {"condition"} <= conditions.keys() <= {"condition", "family"}
                                 or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in conditions.values())):
         raise ValueError(f"{tag}: conditions must be the path of a Rust type, condition, and may have a family")
-    if focus and not (recipe and signal):
-        raise ValueError(f"{tag}: a focus needs the recipe that asks it and the signal that it follows")
+    if focus and not (recipe and signal and diagnosis):
+        raise ValueError(f"{tag}: a focus needs the recipe that asks it, the signal that it follows and the diagnosis that it leads to")
+    if diagnosis and not focus:
+        raise ValueError(f"{tag}: a diagnosis needs the focus that asks for it")
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
-                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus,
+                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None, kept)
 
 
@@ -1587,6 +1591,49 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def diagnoses() -> list[str]:
+        """What the questions found that only one engine asks. What an answer means is its owner's."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.diagnosis}")
+                  for owner in owners if owner.knowledge.diagnosis]
+        native, own = "::culprit_protocol::diagnostic_revision::NativeAnswer", "::culprit_protocol::own_focus::OwnAnswer"
+
+        def answer(head: str, call: str) -> list[str]:
+            arms = " ".join(f"Self::{variant}(own) => {call}," for variant, _ in having)
+            return [f"            fn {head} {{", f"                match self {{ {arms} }}", "            }"]
+
+        return [
+            "",
+            "/// Declare the closed union of what the questions of each engine found. An answer never counts for another engine's signal.",
+            "#[macro_export]",
+            "macro_rules! engine_diagnoses {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Signal:ident) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in having),
+            "        }",
+            "",
+            f"        impl {native} for $union {{",
+            *answer("inputs(&self) -> ::culprit_protocol::DiagnosticInputs<'_>", f"{native}::inputs(own)"),
+            *answer("roles_are_valid(&self) -> bool", f"{native}::roles_are_valid(own)"),
+            *answer("came_in_time(&self) -> bool", f"{native}::came_in_time(own)"),
+            "        }",
+            "",
+            f"        impl {own} for $union {{",
+            "            type Signal = $Signal;",
+            "",
+            "            fn answers(&self, signal: &$Signal) -> bool {",
+            '                #[allow(unreachable_patterns, reason = "One engine alone may have some")]',
+            "                match (self, signal) {",
+            *(f"                    (Self::{variant}(own), $Signal::{variant}(signal)) => {own}::answers(own, signal)," for variant, _ in having),
+            "                    _ => false,",
+            "                }",
+            "            }",
+            "        }",
+            *lifts("$union", having),
+            "    };",
+            "}",
+        ]
+
     arm(EVERY, owners, False)
     for group, doc in manifest.answer_groups.items():
         lines.append(f"    // {doc}")
@@ -1640,6 +1687,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(recipes())
     if any(owner.knowledge.focus for owner in owners):
         lines.extend(focuses())
+        lines.extend(diagnoses())
     return "\n".join([*lines, ""])
 
 

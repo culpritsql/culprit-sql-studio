@@ -1,7 +1,8 @@
 //! Sealed native fixture facts exercise two-stage ownership; no receipt here qualifies production query cost.
 
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::EngineFocus;
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MssqlPageWritePlanProof,
 };
@@ -204,7 +205,10 @@ async fn mapped() -> Runtime {
     let mapped = revisions
         .iter()
         .find(|revision| {
-            matches!(revision.episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+            matches!(
+                revision.episode.report,
+                Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { .. })))
+            )
         })
         .unwrap();
     assert!(mapped.episode.analysis.needs_work());
@@ -252,12 +256,12 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let writer = revisions.iter().find(|revision| revision.episode.id == intent.episode_id).unwrap();
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
         page,
         candidates,
         blocking_contexts,
         ..
-    })) = &writer.episode.report
+    }))) = &writer.episode.report
     else {
         panic!()
     };
@@ -311,7 +315,10 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
     let episode = &revisions
         .iter()
         .find(|revision| {
-            matches!(revision.episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+            matches!(
+                revision.episode.report,
+                Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { .. })))
+            )
         })
         .unwrap()
         .episode;

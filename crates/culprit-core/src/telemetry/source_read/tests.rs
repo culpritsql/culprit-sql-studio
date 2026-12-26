@@ -5,8 +5,8 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::DiagnosticOriginalRow;
+use crate::telemetry::EngineDiagnosis;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
     CollectionSelection, CompilerWaiterObservation, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
@@ -23,6 +23,7 @@ use culprit_model::{
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -198,12 +199,12 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                 .unwrap()
         })
         .collect::<Vec<_>>();
-    let report = DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
+    let report = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission {
         report: Box::new(CompilationAdmissionReport {
             observation: references[0].clone(),
             gateways: vec![references[1].clone()],
         }),
-    });
+    }));
     assert!(
         result_source.matches_compiler_admission_input(
             &report,
@@ -385,7 +386,8 @@ fn revision_keeps_basis_after_latest_changes_and_refuses_erasing_stage_or_replac
     removed.source_reads = SourceReadStages::new();
     assert!(DiagnosticRevision::between(Some(&enrolled), removed, "2020-01-01T12:00:03Z").is_err());
     let mut replaced = enrolled.clone();
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })) = &mut replaced.report
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission { report }))) =
+        &mut replaced.report
     else {
         panic!()
     };

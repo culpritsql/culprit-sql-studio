@@ -1,6 +1,6 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
 #[cfg(test)]
-export_bindings!(DiagnosticSignal, EngineSignal, DiagnosticEpisode,);
+export_bindings!(DiagnosticSignal, EngineSignal, EngineDiagnosis, DiagnosticEpisode,);
 
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticFocus,
@@ -20,7 +20,7 @@ use culprit_model::{
     identity::{FocusedRequestBinding, NativeIdentity},
 };
 
-pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::page_waits::capture::AskedRequests;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
@@ -468,7 +468,14 @@ impl DiagnosticEpisode {
 }
 
 pub type DiagnosticReport =
-    culprit_protocol::diagnostic_revision::DiagnosticReport<OriginalObservationVerdict, NativeDiagnosticReport>;
+    culprit_protocol::diagnostic_revision::DiagnosticReport<OriginalObservationVerdict, EngineDiagnosis>;
+
+culprit_knowledge_roster::engine_diagnoses! {
+    /// What a question found that only its own engine asks. Its fields already say which one it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    pub enum EngineDiagnosis about EngineSignal
+}
 
 enum ReportRows<'a> {
     Original,
@@ -548,7 +555,9 @@ impl CollectionDescription {
         answer: &DiagnosticReport,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
-        let DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report }) = answer else {
+        let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission { report })) =
+            answer
+        else {
             return false;
         };
         let saved = self.compiler_report(&report.observation.capture_ref(), rows);
@@ -557,7 +566,11 @@ impl CollectionDescription {
 
     /// A focused grant report retains every declared raw participant from the same authenticated input.
     pub fn matches_request_memory_input(&self, answer: &DiagnosticReport, rows: &[DiagnosticOriginalRow<'_>]) -> bool {
-        let DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { observation, peers }) = answer else {
+        let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
+            observation,
+            peers,
+        })) = answer
+        else {
             return false;
         };
         answer.is_valid()

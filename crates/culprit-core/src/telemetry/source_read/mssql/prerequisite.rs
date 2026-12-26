@@ -2,10 +2,11 @@
 use super::{MssqlPrerequisite, TelemetryRecord, current_work::names_work};
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticReport,
-    DiagnosticSignal, DiagnosticSourceKind, EngineCondition, EngineSignal, NativeDiagnosticReport,
-    SourceReadExecutionScope, SourceReadPrerequisite, SourceReadQuestion, diagnostic_original_source_kind,
+    DiagnosticSignal, DiagnosticSourceKind, EngineCondition, EngineDiagnosis, EngineSignal, SourceReadExecutionScope,
+    SourceReadPrerequisite, SourceReadQuestion, diagnostic_original_source_kind,
 };
 use culprit_model::error::Result;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::{query_store::failure, source_read::prerequisite::selection::ReadTrigger};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
@@ -38,7 +39,9 @@ impl DiagnosticEpisode {
             (DiagnosticSignal::Engine(EngineSignal::Mssql(wait)), None) => ReadTrigger::from_wait(wait, None),
             (
                 DiagnosticSignal::Engine(EngineSignal::Mssql(wait)),
-                Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })),
+                Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission {
+                    report,
+                }))),
             ) => ReadTrigger::from_wait(wait, Some(report)),
             (
                 DiagnosticSignal::OriginalObservation {

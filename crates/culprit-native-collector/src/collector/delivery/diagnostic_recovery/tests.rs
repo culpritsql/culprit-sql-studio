@@ -4,13 +4,14 @@ use crate::collector::delivery::evidence::PreparedRange;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::{CommittedRange, RangeManifest};
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::DeliveryProblem, plan::digest, time::SourceContinuity,
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -336,11 +337,11 @@ async fn owned_report_rejects_replaced_lineage_even_when_native_payload_and_rece
     )
     .unwrap();
     let mut episode = fixture.episode.clone();
-    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+    episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
         observation: reference,
         blocking_contexts: vec![],
         after_wait: false,
-    }));
+    })));
     let authenticated =
         authenticate_owned_report(&fixture.store, &fixture.native, &episode, &mut BTreeSet::new()).await.unwrap();
     assert_eq!(authenticated.key().unwrap(), fixture.intent.key().unwrap());

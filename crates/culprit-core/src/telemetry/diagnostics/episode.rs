@@ -4,7 +4,7 @@ use super::{
     DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
     DiagnosticSignal, DiagnosticSourceKind, Result,
 };
-use crate::telemetry::{ActivityObservation, EngineSignal, NativeDiagnosticReport, ReplicationGauge};
+use crate::telemetry::{ActivityObservation, EngineDiagnosis, EngineSignal, ReplicationGauge};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::quiet_before_the_end;
 use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
@@ -15,7 +15,7 @@ use culprit_protocol::diagnostic_revision::{
     EpisodeHistory, OriginalSpan, RecoveryBasis, Recurrence, ReportOrigin, RevisionEpisode, RevisionEvidence,
     RevisionReport, RevisionSignal,
 };
-use culprit_protocol::own_focus::AskingIncident;
+use culprit_protocol::own_focus::{AskingIncident, OwnAnswer};
 
 impl RevisionSignal for DiagnosticSignal {
     type Gauge = ReplicationGauge;
@@ -82,7 +82,7 @@ impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
             {
                 Some(ReportOrigin::Original)
             }
-            (DiagnosticSignal::Engine(EngineSignal::Mssql(signal)), Self::Native(answer)) if answer.answers(signal) => {
+            (DiagnosticSignal::Engine(signal), Self::Native(answer)) if answer.answers(signal) => {
                 Some(ReportOrigin::Analysis)
             }
             (DiagnosticSignal::LockWait { .. }, Self::Blocking { .. })
@@ -154,9 +154,13 @@ impl DiagnosticEpisode {
         self.report.as_ref().is_some_and(DiagnosticReport::came_in_time)
     }
 
-    pub(in crate::telemetry) fn native_report(&self) -> Option<&NativeDiagnosticReport> {
+    /// What a question of this engine found, if it's the engine that asks here.
+    pub(in crate::telemetry) fn native_report<'a, Own>(&'a self) -> Option<&'a Own>
+    where
+        Option<&'a Own>: From<&'a EngineDiagnosis>,
+    {
         let DiagnosticReport::Native(answer) = self.report.as_ref()? else { return None };
-        Some(answer)
+        answer.into()
     }
 
     pub fn matches_focus(&self, focus: &DiagnosticFocus) -> bool {
@@ -208,7 +212,7 @@ impl DiagnosticEpisode {
 impl<Signal, Answer> AskingIncident<ActivityObservation, Signal, Answer> for DiagnosticEpisode
 where
     for<'a> Option<&'a Signal>: From<&'a EngineSignal>,
-    for<'a> Option<&'a Answer>: From<&'a NativeDiagnosticReport>,
+    for<'a> Option<&'a Answer>: From<&'a EngineDiagnosis>,
 {
     type Source = DiagnosticSourceKind;
 
@@ -225,7 +229,7 @@ where
     }
 
     fn own_answer(&self) -> Option<&Answer> {
-        self.native_report().and_then(Option::from)
+        self.native_report()
     }
 
     fn is_slow_request(&self) -> bool {

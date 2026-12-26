@@ -4,9 +4,9 @@ use super::{
     revision,
 };
 use crate::telemetry::{
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    NativeDiagnosticReport,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate, EngineDiagnosis,
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_protocol::{
     DiagnosticAncestryRole, DiagnosticAncestryTarget, MAX_DIAGNOSTIC_EPISODES, collector_diagnostics::forget_oldest,
 };
@@ -23,11 +23,11 @@ fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_p
     result.native_key =
         NativeRecordIdentity::Operational { source: "page wait targets".into(), key: digest(b"original page point") };
     result.row_ordinal = 17;
-    row.episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+    row.episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
         observation: result.clone(),
         blocking_contexts: vec![],
         after_wait: false,
-    }));
+    })));
     row.episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     row.inputs.push(result.clone());
     row.id = row.expected_id().unwrap();

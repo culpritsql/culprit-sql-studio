@@ -1,7 +1,8 @@
 use super::*;
 use crate::collector::fleet::investigations::tests::page_writers;
-use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_model::plan::digest;
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_protocol::{SourcePartition, batch_id};
 use tokio_util::sync::CancellationToken;
 
@@ -12,7 +13,10 @@ async fn mapped_episode(harness: &Harness) -> DiagnosticEpisode {
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
         .find(|episode| {
-            matches!(episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+            matches!(
+                episode.report,
+                Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { .. })))
+            )
         })
         .unwrap()
 }
@@ -33,7 +37,8 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
         execution_owners: BTreeMap::new(),
     };
     let mut forged = original.clone();
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &mut forged.report
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { observation, .. }))) =
+        &mut forged.report
     else {
         panic!()
     };
@@ -59,7 +64,8 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
 async fn unavailable_archived_page_evidence_withholds_the_optional_stage_without_native_work() {
     let mut harness = page_writers::mapped_harness().await;
     let mut episode = mapped_episode(&harness).await;
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &mut episode.report
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait { observation, .. }))) =
+        &mut episode.report
     else {
         panic!()
     };

@@ -2,9 +2,7 @@
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
-use crate::telemetry::{
-    ActivityObservation, DiagnosticPopulation, NativeDataset, NativeDiagnosticReport, ProviderIncident,
-};
+use crate::telemetry::{ActivityObservation, DiagnosticPopulation, EngineDiagnosis, NativeDataset, ProviderIncident};
 use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
 use culprit_checks::{
     blocking::SeenAt,
@@ -66,7 +64,7 @@ struct SelectedReport<'a, 'r> {
 enum ReportInput<'a, 'r> {
     Blocking(activity::Activity<'a>),
     CurrentRequest,
-    Native(&'r NativeDiagnosticReport),
+    Native(&'r EngineDiagnosis),
     Provider(&'r ProviderIncident),
     Original(OriginalObservation<'a>),
     Statement(&'r HeavyStatement),

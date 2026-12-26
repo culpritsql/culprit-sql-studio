@@ -3,15 +3,14 @@ use super::{
     operational_point,
 };
 use crate::retained_synthesis::{operational_reports::SingleSource, remap_integrity};
-use crate::telemetry::{
-    ActivityObservation, EngineSignal, NativeDataset, NativeDiagnosticReport, TaskSpaceObservation,
-};
+use crate::telemetry::{ActivityObservation, EngineDiagnosis, EngineSignal, NativeDataset, TaskSpaceObservation};
 use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
 use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_checks::views::retained_failures;
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
 use culprit_model::{derived_diagnosis::DerivedClaimKind, engine_access::EngineAccess, locate_error};
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::operations::compiler_receipts::CompilerInput;
 use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
@@ -211,19 +210,16 @@ impl super::IncidentExplanations<'_> {
 impl super::SelectedReport<'_, '_> {
     /// The ancestry check has already bound the report, focus and observation together
     /// through the native report owner. Select only the required report reader here.
-    pub(super) fn explain_native(
-        &self,
-        report: &NativeDiagnosticReport,
-        engine: RetainedAccess<'_>,
-    ) -> Result<Explanation> {
+    pub(super) fn explain_native(&self, report: &EngineDiagnosis, engine: RetainedAccess<'_>) -> Result<Explanation> {
+        let EngineDiagnosis::Mssql(report) = report;
         match report {
-            NativeDiagnosticReport::RequestMemory { .. } => {
+            MssqlDiagnosticReport::RequestMemory { .. } => {
                 request_memory(self.original, self.position, engine.owner(), engine.roster())
             }
-            NativeDiagnosticReport::CompilationAdmission { .. } => compilation(self.original, self.position),
-            NativeDiagnosticReport::PageWait { .. } => page(self, engine.owner()),
-            NativeDiagnosticReport::PageWaitWriters { .. } => writers(self.original, self.position, engine.owner()),
-            NativeDiagnosticReport::PageTaskHolders { .. } => holders(self.original, self.position),
+            MssqlDiagnosticReport::CompilationAdmission { .. } => compilation(self.original, self.position),
+            MssqlDiagnosticReport::PageWait { .. } => page(self, engine.owner()),
+            MssqlDiagnosticReport::PageWaitWriters { .. } => writers(self.original, self.position, engine.owner()),
+            MssqlDiagnosticReport::PageTaskHolders { .. } => holders(self.original, self.position),
         }
     }
 }

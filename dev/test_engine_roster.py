@@ -231,8 +231,8 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual(f"Self::{owner.variant}(" in signals, owner.variant in having, owner.tag)
         nobody = deepcopy(self.data)
         for row in nobody["engines"]:
-            row["knowledge"].pop("signal", None)
-            row["knowledge"].pop("focus", None)
+            for field in ("signal", "focus", "diagnosis"):
+                row["knowledge"].pop(field, None)
         self.assertNotIn("engine_signals", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
     def test_only_an_engine_with_datasets_of_its_own_has_a_place_among_them(self):
@@ -354,15 +354,30 @@ class EngineRosterTests(unittest.TestCase):
                 arms = questions.count(f"                    {place}::{owner.variant}(own) => ")
                 self.assertTrue(places)
                 self.assertEqual(arms, places if path else 0, (owner.tag, place))
-        for needed in ("recipe", "signal"):
+        for needed in ("recipe", "signal", "diagnosis"):
             without = deepcopy(self.data)
             del next(row for row in without["engines"] if row["tag"] == "mssql")["knowledge"][needed]
-            with self.assertRaisesRegex(ValueError, "a focus needs the recipe that asks it and the signal that it follows"):
+            with self.assertRaisesRegex(ValueError, "a focus needs the recipe that asks it, the signal that it follows and"):
                 roster.parse_manifest(without)
         nobody = deepcopy(self.data)
         for row in nobody["engines"]:
             row["knowledge"].pop("focus", None)
-        self.assertNotIn("engine_focuses", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+        with self.assertRaisesRegex(ValueError, "a diagnosis needs the focus that asks for it"):
+            roster.parse_manifest(nobody)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("diagnosis", None)
+        without_any = roster.render_knowledge_union(roster.parse_manifest(nobody))
+        self.assertNotIn("engine_focuses", without_any)
+        self.assertNotIn("engine_diagnoses", without_any)
+
+    def test_an_answer_counts_only_for_a_signal_of_its_own_engine(self):
+        text = roster.render_knowledge_union(self.manifest)
+        diagnoses = text.split("macro_rules! engine_diagnoses")[1].split("macro_rules!")[0]
+        for owner in self.manifest.owners:
+            path, own = owner.knowledge.diagnosis, owner.variant
+            self.assertEqual(diagnoses.count(f"            {own}($crate::{owner.tag.replace('-', '_')}::{path}),"), 1 if path else 0, owner.tag)
+            pairs = [line for line in diagnoses.splitlines() if f"(Self::{own}(own), " in line]
+            self.assertEqual([f"$Signal::{own}(signal)" in line for line in pairs], [True] if path else [], owner.tag)
 
     def test_each_engine_has_a_place_only_where_it_knows_something_alone(self):
         unions = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_kept")[1]
@@ -390,6 +405,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),
             ({"recipe": 7}, "must be the path of a Rust type"),
             ({"focus": "Question<Row>"}, "focus must be the path of a Rust type"),
+            ({"diagnosis": "found()"}, "diagnosis must be the path of a Rust type"),
             ({"recipe": None, "focus": "question::Question"}, "recipe must be the path of a Rust type"),
             ({"incidents": {"incident": "incidents::Own"}}, "incidents must be the paths of two Rust types"),
             ({"incidents": {"incident": "incidents::Own", "family": "own()"}}, "incidents must be the paths of two Rust types"),

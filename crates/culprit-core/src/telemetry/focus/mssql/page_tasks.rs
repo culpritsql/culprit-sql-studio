@@ -5,6 +5,7 @@ use crate::telemetry::{
     ActivityFrameEvidence, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal,
 };
 use culprit_model::error::Result;
+use culprit_mssql::own_focus;
 use culprit_mssql::request_work::participant::{MssqlRequestFocus, waits_for_its_workers};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{
@@ -51,7 +52,7 @@ impl DiagnosticEpisode {
             };
             return Ok(context.missing_part().unwrap_or(of_request).into());
         }
-        if !self.matches_page_wait_tasks_focus(&focus, context) {
+        if !own_focus::asks_about_tasks(self, &focus, context) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let original_requests = MssqlDiagnosticFocus::page_wait_task_requests(frame)?.asked_about(&focus.original.key);

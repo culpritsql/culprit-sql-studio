@@ -5,9 +5,18 @@ use crate::{
     CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
     activity::{ActivityRequestFocus, AskedChain, SnapshotSelectionFocus},
     collection_selection::CollectionSelection,
+    diagnostic_revision::NativeAnswer,
     diagnostic_scope::DiagnosticScope,
 };
 use culprit_model::{Result, StateSourceCoverage, i18n::Message};
+
+/// What a question of this engine found, as the engine reports it.
+pub trait OwnAnswer: NativeAnswer {
+    type Signal;
+
+    /// Whether it is the answer to what this signal asks.
+    fn answers(&self, signal: &Self::Signal) -> bool;
+}
 
 /// The incident that a question belongs to, as its engine sees it.
 pub trait AskingIncident<Request, Signal, Answer> {
@@ -33,7 +42,7 @@ pub trait FocusedQuestion: Sized {
     type Dataset;
     type Recipe;
     type Signal;
-    type Answer;
+    type Answer: OwnAnswer<Signal = Self::Signal>;
 
     fn recipe(&self) -> Self::Recipe;
     fn is_valid(&self) -> bool;

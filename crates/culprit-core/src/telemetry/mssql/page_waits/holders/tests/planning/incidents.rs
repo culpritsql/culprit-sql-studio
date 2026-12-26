@@ -1,8 +1,8 @@
 use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
+use crate::telemetry::EngineDiagnosis;
 use crate::telemetry::EngineFocus;
 use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate, DiagnosticOriginalRow,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation,
@@ -13,6 +13,7 @@ use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
@@ -526,7 +527,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             if unavailable { DiagnosticAnalysisStatus::Unresolved } else { DiagnosticAnalysisStatus::Analyzed }
         );
         assert!(
-            matches!(&episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { observation, page, parent }))
+            matches!(&episode.report, Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageTaskHolders { observation, page, parent })))
             if observation == &reference && page.as_ref() == &scenario.page_ref && parent.as_ref() == &scenario.refs[0])
         );
         assert!(revision.inputs.contains(&scenario.page_ref));
@@ -539,11 +540,11 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             )
             .unwrap();
         let mut wrong = episode.clone();
-        wrong.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+        wrong.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
             observation: reference,
             blocking_contexts: vec![],
             after_wait: false,
-        }));
+        })));
         assert!(!wrong.is_valid(), "a holder result cannot satisfy a coordinator or writer question");
     }
 }

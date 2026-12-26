@@ -2,10 +2,11 @@ use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::evidence::RangeManifest;
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::writers::MssqlPageWritePlanProof;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef};
@@ -172,12 +173,13 @@ impl WriterArchive {
         )
         .unwrap();
         episode.analysis = DiagnosticAnalysisStatus::Analyzed;
-        episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
-            observation: reference,
-            page: Box::new(focus.page.clone()),
-            candidates: original_refs[1..].to_vec(),
-            blocking_contexts: original_refs[1..].to_vec(),
-        }));
+        episode.report =
+            Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+                observation: reference,
+                page: Box::new(focus.page.clone()),
+                candidates: original_refs[1..].to_vec(),
+                blocking_contexts: original_refs[1..].to_vec(),
+            })));
         assert!(episode.is_valid());
         Self {
             root,
@@ -202,12 +204,12 @@ async fn archive_authenticates_the_writer_roster_and_every_original_role_without
         .unwrap();
     for role in ["page", "candidate", "context"] {
         let mut episode = fixture.episode.clone();
-        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+        let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
             page,
             candidates,
             blocking_contexts,
             ..
-        })) = &mut episode.report
+        }))) = &mut episode.report
         else {
             unreachable!()
         };

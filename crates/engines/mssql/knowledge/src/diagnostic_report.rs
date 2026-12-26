@@ -6,11 +6,13 @@ pub use observation::{PageEvidence, ReportObservation};
 mod page_waits;
 
 use crate::{
+    diagnostic_signal::MssqlDiagnosticSignal as Signal,
     operations::compiler_receipts::CompilationAdmissionReport,
     request_work::{memory::receipts::GrantReceipts, page_waits::writers::MAX_PAGE_WAIT_WRITER_CANDIDATES},
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS, NativeRecordIdentity, TelemetryStream,
+    diagnostic_revision::NativeAnswer, own_focus::OwnAnswer,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -51,9 +53,12 @@ impl MssqlDiagnosticReport {
     pub fn found_page(&self) -> Option<&DiagnosticEvidenceRef> {
         if let Self::PageWait { observation, after_wait: false, .. } = self { Some(observation) } else { None }
     }
+}
 
-    pub fn answers(&self, signal: &crate::diagnostic_signal::MssqlDiagnosticSignal) -> bool {
-        use crate::diagnostic_signal::MssqlDiagnosticSignal as Signal;
+impl OwnAnswer for MssqlDiagnosticReport {
+    type Signal = Signal;
+
+    fn answers(&self, signal: &Signal) -> bool {
         matches!(
             (self, signal),
             (Self::PageWait { .. } | Self::PageWaitWriters { .. }, Signal::PageWait { .. })
@@ -64,7 +69,7 @@ impl MssqlDiagnosticReport {
     }
 }
 
-impl culprit_protocol::diagnostic_revision::NativeAnswer for MssqlDiagnosticReport {
+impl NativeAnswer for MssqlDiagnosticReport {
     fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
             Self::PageWait { observation, blocking_contexts, .. } => {

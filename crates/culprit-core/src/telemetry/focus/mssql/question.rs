@@ -2,7 +2,6 @@
 use super::super::{ActivityObservation, ActivityRequestFocus, ActivityWaitFocus, DiagnosticFocus, EngineFocus};
 use crate::telemetry::{DiagnosticEpisode, PageTaskHolderFocus, PageWaitWriterFocus};
 use culprit_mssql::own_focus;
-use culprit_protocol::NativeReadContext;
 
 pub type MssqlDiagnosticFocus = culprit_mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<ActivityObservation>;
 
@@ -35,15 +34,7 @@ impl DiagnosticEpisode {
         own_focus::asks_about_holders(self, focus) && self.is_valid()
     }
 
-    pub fn matches_request_memory_focus(&self, focus: &ActivityRequestFocus) -> bool {
-        own_focus::asks_about_memory(self, focus) && self.is_valid()
-    }
-
     pub fn matches_compilation_admission_focus(&self, focus: &ActivityRequestFocus) -> bool {
         own_focus::asks_about_compiling(self, focus) && self.is_valid()
-    }
-
-    pub fn matches_page_wait_tasks_focus(&self, focus: &ActivityRequestFocus, context: &NativeReadContext) -> bool {
-        own_focus::asks_about_tasks(self, focus, context) && self.is_valid()
     }
 }

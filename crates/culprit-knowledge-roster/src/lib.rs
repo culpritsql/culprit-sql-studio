@@ -1751,3 +1751,52 @@ macro_rules! engine_focuses {
         }
     };
 }
+
+/// Declare the closed union of what the questions of each engine found. An answer never counts for another engine's signal.
+#[macro_export]
+macro_rules! engine_diagnoses {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Signal:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::diagnostic_report::MssqlDiagnosticReport),
+        }
+
+        impl ::culprit_protocol::diagnostic_revision::NativeAnswer for $union {
+            fn inputs(&self) -> ::culprit_protocol::DiagnosticInputs<'_> {
+                match self { Self::Mssql(own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::inputs(own), }
+            }
+            fn roles_are_valid(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::roles_are_valid(own), }
+            }
+            fn came_in_time(&self) -> bool {
+                match self { Self::Mssql(own) => ::culprit_protocol::diagnostic_revision::NativeAnswer::came_in_time(own), }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::OwnAnswer for $union {
+            type Signal = $Signal;
+
+            fn answers(&self, signal: &$Signal) -> bool {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match (self, signal) {
+                    (Self::Mssql(own), $Signal::Mssql(signal)) => ::culprit_protocol::own_focus::OwnAnswer::answers(own, signal),
+                    _ => false,
+                }
+            }
+        }
+
+        impl From<$crate::mssql::diagnostic_report::MssqlDiagnosticReport> for $union {
+            fn from(own: $crate::mssql::diagnostic_report::MssqlDiagnosticReport) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::diagnostic_report::MssqlDiagnosticReport> {
+            fn from(any: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+    };
+}

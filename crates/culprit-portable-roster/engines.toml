@@ -50,6 +50,7 @@ plan_rules = [
 # signal is the type of the signals that open and carry on a case of this engine alone.
 # gauge is the type of the numbers with which this engine shows that a replica falls behind.
 # recipe is the type of the focused questions that only this engine can ask.
+# diagnosis is the type of what the questions of its own found.
 # incidents names the types of the incidents that this engine finds in its own captures, and of the captures that hold them.
 # verdict is the type of the reasons that its server gives for them, if it gives any.
 # conditions names the type of the troubles that the server's own records show, and of the captures that hold them besides
@@ -103,6 +104,7 @@ datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQu
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
 focus = "focused_recipe::diagnostic::MssqlDiagnosticFocus"
+diagnosis = "diagnostic_report::MssqlDiagnosticReport"
 incidents = { incident = "diagnostic_incident::MssqlDiagnosticIncident", family = "diagnostic_incident::MssqlIncidentFamily" }
 conditions = { condition = "diagnostic_signal::original::MssqlOriginalCondition", family = "dataset::IncidentFamily" }
 reports = "own_reports::MssqlReport"

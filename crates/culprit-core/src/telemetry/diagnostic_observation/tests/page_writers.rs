@@ -16,8 +16,9 @@ use crate::telemetry::{
     analyze_diagnostic_page_writers, plan_page_wait_writer_focus,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusUpdate};
-use crate::telemetry::{DiagnosticOriginalRow, NativeDiagnosticReport};
+use crate::telemetry::{DiagnosticOriginalRow, EngineDiagnosis};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
 use culprit_mssql::request_work::page_waits::{
     PageWaitAddress, PageWaitRecheck,
@@ -34,6 +35,7 @@ use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
+use culprit_protocol::own_focus::OwnAnswer;
 
 type Baseline = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -630,20 +632,18 @@ fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
     let mut episode = scenario.mapped.checkpoint.episodes[0].clone();
     assert!(episode.is_valid());
     let Some(DiagnosticReport::Native(answer)) = &episode.report else { panic!("expected a mapped page") };
-    let DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) = &episode.signal else {
-        panic!("expected a native wait")
-    };
+    let DiagnosticSignal::Engine(signal) = &episode.signal else { panic!("expected a native wait") };
     assert!(answer.answers(signal));
-    let MssqlDiagnosticSignal::PageWait { key, statement_identity, .. } = signal else {
+    let EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { key, statement_identity, .. }) = signal else {
         panic!("expected a page wait")
     };
-    let grant = MssqlDiagnosticSignal::RequestMemory {
+    let grant = EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory {
         key: key.clone(),
         statement_identity: statement_identity.clone(),
         code: None,
-    };
+    });
     assert!(!answer.answers(&grant));
-    episode.signal = DiagnosticSignal::Engine(EngineSignal::Mssql(grant));
+    episode.signal = DiagnosticSignal::Engine(grant);
     assert!(!episode.is_valid());
 }
 
@@ -651,8 +651,10 @@ fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
 fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_without_resolving_the_wait() {
     let mut scenario = scenario(2);
     let blocker = scenario.baseline.2[1].0.clone();
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. })) =
-        &mut scenario.mapped.checkpoint.episodes[0].report
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
+        blocking_contexts,
+        ..
+    }))) = &mut scenario.mapped.checkpoint.episodes[0].report
     else {
         panic!()
     };
@@ -690,7 +692,9 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     restored_episode.verify_focused_rows(&source, &[primary()]).unwrap();
     assert!(restored_episode.verify_focused_rows(&source, &[primary(), primary()]).is_err());
     let mut incomplete = restored_report.clone();
-    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { candidates, .. }) = &mut incomplete else {
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters { candidates, .. })) =
+        &mut incomplete
+    else {
         panic!()
     };
     assert!(candidates.pop().is_some());
@@ -868,15 +872,18 @@ fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_in
     else {
         panic!()
     };
-    let mut report = DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+    let mut report = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
         observation: reference.clone(),
         page: Box::new(scenario.page_ref.clone()),
         candidates: focus.candidates.iter().map(|candidate| candidate.parent.clone()).collect(),
         blocking_contexts: scenario.baseline.2[1..].iter().map(|(reference, _)| reference.clone()).collect(),
-    });
+    }));
     assert!(report.references().count() < MAX_DIAGNOSTIC_INPUTS);
     assert!(!report.is_valid(), "the separate historical-context role remains bounded");
-    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { blocking_contexts, .. }) = &mut report
+    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+        blocking_contexts,
+        ..
+    })) = &mut report
     else {
         panic!()
     };

@@ -3,6 +3,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     plan::{DefinitionPayload, digest},
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::compiler::MAX_FOCUSED_COMPILER_GATEWAYS;
 use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -241,7 +242,8 @@ async fn the_question_after_a_compile_wait_is_asked_with_every_gateway_and_a_lon
 async fn missing_foreign_or_tampered_prerequisite_is_refused_before_reservation_and_native_construction() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
     let answered = gateway_answer(&mut runtime).await;
-    let Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })) = &answered.report
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission { report }))) =
+        &answered.report
     else {
         panic!()
     };

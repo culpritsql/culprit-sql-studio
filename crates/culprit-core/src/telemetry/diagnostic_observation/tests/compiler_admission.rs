@@ -5,14 +5,15 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, limits::resource_waiters, observe,
     request_memory,
 };
+use crate::telemetry::EngineDiagnosis;
 use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CompilerWaiterObservation,
     DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport, MssqlDiagnosticFocus,
     analyze_diagnostic_compilation_admission,
 };
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -133,12 +134,12 @@ fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and
     let (_, focus) = question();
     let (source, _, rows) = captured(focus, true);
     let records = super::operational_records(&rows);
-    let report = DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
+    let report = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission {
         report: Box::new(CompilationAdmissionReport {
             observation: rows[0].0.clone(),
             gateways: vec![rows[1].0.clone()],
         }),
-    });
+    }));
     let matches = |source: &CollectionDescription| {
         source.matches_compiler_admission_input(&report, &super::original_rows(&rows, &records))
     };
@@ -172,9 +173,9 @@ fn retained_compiler_receipts_must_name_the_observed_native_waiter_and_gateways(
     let records = super::operational_records(&rows);
     let prerequisite = CompilationAdmissionReport { observation: rows[0].0.clone(), gateways: vec![rows[1].0.clone()] };
     let matches = |prerequisite: &CompilationAdmissionReport| {
-        let report = DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
+        let report = DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission {
             report: Box::new(prerequisite.clone()),
-        });
+        }));
         let observed = prerequisite
             .references()
             .zip(&records)

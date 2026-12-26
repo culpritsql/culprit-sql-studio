@@ -6,10 +6,11 @@ use super::{
 use crate::telemetry::ActivityWaitFocusResult;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityWait, SnapshotDataset, StateSnapshotDescription};
-use crate::telemetry::{ActivityWaitFocus, NativeDiagnosticReport};
+use crate::telemetry::{ActivityWaitFocus, EngineDiagnosis};
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -235,11 +236,11 @@ fn analysis_success_requires_a_durable_typed_result_and_contiguous_revision() {
     result.stream = TelemetryStream::OperationalSamples;
     result.batch_id = batch_id("detail", result.stream).unwrap();
     result.native_key = NativeRecordIdentity::Operational { source: "page wait targets".into(), key: digest(b"page") };
-    row.episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+    row.episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
         observation: result.clone(),
         blocking_contexts: vec![],
         after_wait: false,
-    }));
+    })));
     row.id = row.expected_id().unwrap();
     assert!(!row.is_valid(), "result must be one of the exact input receipts");
     row.inputs.push(result);

@@ -7,9 +7,10 @@
 //! 6. Shared tempdb PFS/GAM/SGAM vs application index leaf keeping the waiter in its application database.
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 
+use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
@@ -261,12 +262,12 @@ async fn synthesize_writers(
     )
     .unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
-    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+    episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
         observation: writers_ref,
         page: Box::new(page_ref),
         candidates: focus_clone.candidates.iter().map(|c| c.parent.clone()).collect(),
         blocking_contexts: vec![],
-    }));
+    })));
 
     let mut rec_cap_opt = None;
     if resolved {
@@ -498,11 +499,11 @@ async fn synthesize_page_with_waiters(
         rec_cap_opt = Some(rec_cap);
     } else {
         episode.analysis = DiagnosticAnalysisStatus::Analyzed;
-        episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+        episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
             observation: page_ref,
             blocking_contexts: vec![],
             after_wait: false,
-        }));
+        })));
     }
     let diag_cap = seal_diagnostics(episode, seq + 3).await;
     let mut ctx: Vec<&EvidenceCapture> = vec![&act_cap, &page_cap];
@@ -594,11 +595,11 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
     )
     .unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Analyzed;
-    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders {
+    episode.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageTaskHolders {
         observation: holders_ref,
         page: Box::new(page_ref),
         parent: Box::new(parent_ref.clone()),
-    }));
+    })));
     let diag_cap = seal_diagnostics(episode, seq + 3).await;
     let out = policy(false)
         .synthesize_captures(&diag_cap, &[&act_cap, &page_cap, &holders_cap], RECORDED_AT, &display())
@@ -834,12 +835,12 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         )
         .unwrap();
         ep.analysis = DiagnosticAnalysisStatus::Analyzed;
-        ep.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+        ep.report = Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
             observation: writers_ref,
             page: Box::new(page_ref),
             candidates: cand_refs,
             blocking_contexts: vec![],
-        }));
+        })));
         let diag_cap = seal_diagnostics(ep, 9_100_063).await;
         let out = policy(false)
             .synthesize_captures(&diag_cap, &[&act_cap, &page_cap, &writers_cap], RECORDED_AT, &display())
