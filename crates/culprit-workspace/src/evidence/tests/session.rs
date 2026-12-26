@@ -210,7 +210,8 @@ async fn later_recovery_work_gets_only_the_unspent_absolute_time_and_drops_its_o
     let before = io_counts(&fixture);
     let error = session.read(&fixture.request.range_id, &fixture.request.families).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
-    assert_eq!(Instant::now() - started, Duration::from_millis(20), "read two cannot restart the caller's deadline");
+    // 80 of the 100 ms are over, and the last tenth belongs to the answer.
+    assert_eq!(Instant::now() - started, Duration::from_millis(10), "read two cannot restart the caller's deadline");
     assert!(io_counts(&fixture).0 > before.0, "the test must start the owned recovery operation");
     assert_eq!(fixture.objects.active.load(Ordering::SeqCst), 0);
     fixture.objects.stall.store(false, Ordering::SeqCst);

@@ -96,7 +96,7 @@ async fn a_read_of_the_texts_that_may_still_run_costs_the_incident_only_the_text
 async fn an_incident_of_a_node_that_has_no_role_gets_its_question_asked() {
     let yugabyte = EngineId::from_static("yugabyte");
     let mut source = investigation_fixture().baseline_source;
-    source.target = DatabaseIdentity::server(yugabyte.clone(), "app", "fixture.invalid", 5433, None).into();
+    source.target = DatabaseIdentity::server(yugabyte.clone(), "db", "fixture.invalid", 5433, None).into();
     let SourceObservation::Activity { snapshot, .. } = &source.observation else { panic!("the fixture has a poll") };
     assert_eq!(snapshot.database_writable, None);
     source.partition = SourcePartition::InstanceLocal {
