@@ -69,6 +69,9 @@ macro_rules! rights {
 pub const OPEN: &[DeclaredRight] = &[];
 /// Objects and columns of the database. The catalog leaves out what the login may not see.
 pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW DEFINITION")];
+/// The audits of the server and their specifications. Azure SQL Database keeps its setting outside the database.
+pub const AUDITS: &[DeclaredRight] =
+    &[DeclaredRight { right: "VIEW ANY DEFINITION", on: &[SINCE_2022, BEFORE_2022, MANAGED_INSTANCE] }];
 /// A login without this right isn't let into the database, whatever other rights it has.
 pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
 /// Sessions, requests and their locks, and what one database has used.

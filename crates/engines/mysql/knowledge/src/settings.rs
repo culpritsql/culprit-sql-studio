@@ -69,6 +69,7 @@ impl VariableSet {
         match self {
             Self::Configuration => all_setting_names()
                 .chain(EXTRA_CONFIGURATION_NAMES.iter().copied())
+                .chain(crate::audit_trail::VARIABLES)
                 .find(|candidate| candidate.eq_ignore_ascii_case(requested))
                 .ok_or_else(invalid),
             Self::Status => STATUS

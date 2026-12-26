@@ -12,6 +12,7 @@ pub mod activity;
 pub mod admission_history;
 pub mod analysis_policy;
 mod application_locks;
+mod audit_trail;
 pub mod auto_increment;
 pub mod blocking_capture;
 pub mod capture_dataset;

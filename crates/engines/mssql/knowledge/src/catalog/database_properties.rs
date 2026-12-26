@@ -26,21 +26,32 @@ pub use integrity::IntegrityCheck;
 pub use replica_role::{MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable};
 pub use report::{DatabasePropertiesReport, DatabasePropertyField, explain, missing_original};
 
-/// Independent observations from the database property and session encryption reads.
+/// Independent observations from the database property, session encryption and audit reads.
 pub struct DatabasePosture {
     pub unencrypted_sessions: Option<u64>,
+    pub auditing_enabled: Option<bool>,
     pub integrity_check: Option<IntegrityCheck>,
 }
 
 impl DatabasePosture {
-    pub fn observed(unencrypted_sessions: Option<u64>, integrity_check: Option<IntegrityCheck>) -> Option<Self> {
-        (unencrypted_sessions.is_some() || integrity_check.is_some())
-            .then_some(Self { unencrypted_sessions, integrity_check })
+    pub fn observed(
+        unencrypted_sessions: Option<u64>,
+        auditing_enabled: Option<bool>,
+        integrity_check: Option<IntegrityCheck>,
+    ) -> Option<Self> {
+        (unencrypted_sessions.is_some() || auditing_enabled.is_some() || integrity_check.is_some()).then_some(Self {
+            unencrypted_sessions,
+            auditing_enabled,
+            integrity_check,
+        })
     }
 
     pub fn snapshot(&self) -> culprit_model::PostureSnapshot {
-        let mut posture =
-            culprit_model::PostureSnapshot { unencrypted_sessions: self.unencrypted_sessions, ..Default::default() };
+        let mut posture = culprit_model::PostureSnapshot {
+            unencrypted_sessions: self.unencrypted_sessions,
+            auditing_enabled: self.auditing_enabled,
+            ..Default::default()
+        };
         if let Some(check) = self.integrity_check {
             posture.record(check.reading());
         }

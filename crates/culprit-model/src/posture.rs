@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub const POSTURE_SOURCE: &str = "posture";
+/// The read of an engine that says whether its server keeps an audit trail. It records which right is missing.
+pub const AUDIT_TRAIL_SOURCE: &str = "audit-trail";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]

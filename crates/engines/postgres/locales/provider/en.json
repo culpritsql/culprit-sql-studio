@@ -82,6 +82,7 @@
   "provider.postgres.signal.wal_buffers_full": "WAL buffer full writes",
   "provider.postgres.source.advice_settings": "the settings advice depends on",
   "provider.postgres.source.archiver": "shared WAL archive failure counters",
+  "provider.postgres.source.audit_trail": "whether the server keeps an audit trail",
   "provider.postgres.source.bloat_estimate": "estimated table bloat",
   "provider.postgres.source.checkpoints": "checkpoint counters",
   "provider.postgres.source.checksum_failures": "data page checksum failures in this database (12+)",

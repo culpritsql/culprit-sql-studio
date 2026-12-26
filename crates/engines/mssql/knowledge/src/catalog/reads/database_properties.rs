@@ -191,7 +191,9 @@ pub async fn collect_posture(
         None
     };
 
-    DatabasePosture::observed(unencrypted_sessions, integrity_check)
+    let auditing_enabled = super::audit_trail::read(client, probe, coverage).await;
+
+    DatabasePosture::observed(unencrypted_sessions, auditing_enabled, integrity_check)
 }
 
 #[cfg(test)]

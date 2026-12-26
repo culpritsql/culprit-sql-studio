@@ -1,4 +1,4 @@
-//! The `audit-disabled` check: server or database audit logging is disabled.
+//! The `audit-disabled` check: the server keeps no record of who changed rights and objects.
 
 use super::*;
 use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};

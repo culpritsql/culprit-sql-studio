@@ -1,6 +1,6 @@
 {
   "_meta": {},
-  "check.audit_log.postgres": "Turn on auditing with the pgaudit extension, and send its log to durable storage.",
+  "check.audit_log.postgres": "Set log_statement to ddl. The log then has each statement that changes a role, a right or an object, and that needs no restart. For a trail of its own, load the pgaudit extension with shared_preload_libraries and set pgaudit.log to 'ddl, role'. Send the log to durable storage.",
   "check.checkpoint_pressure.fix": "Inspect the checkpoint log (log_checkpoints) during normal load before changing anything. If it confirms frequent checkpoints caused by WAL filling max_wal_size, check free disk space and consider giving WAL more room: {how} Backups and manual checkpoints need no WAL-size fix.",
   "check.checkpoint_pressure.fix_cost": "WAL takes more disk, and crash recovery can take a little longer.",
   "check.checkpoint_pressure.impact": "{percent}% requested",

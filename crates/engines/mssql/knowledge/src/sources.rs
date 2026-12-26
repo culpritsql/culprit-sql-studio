@@ -80,6 +80,14 @@ pub const UNENCRYPTED_SESSIONS: Source = Source {
     needs: rights::STATE,
 };
 pub const FOREIGN_KEYS: Source = read_sources::catalog::FOREIGN_KEYS.delivering(&[]);
+/// sys.server_audits and the audit specifications of the server and the database: whether they record who changes rights
+/// and objects.
+pub const AUDIT_TRAIL: Source = Source {
+    name: culprit_model::posture::AUDIT_TRAIL_SOURCE,
+    reads: culprit_model::key!("provider.mssql.source.audit_trail"),
+    delivers: &[],
+    needs: rights::AUDITS,
+};
 /// Statistics objects: when each was updated and how many rows changed since.
 pub const STATISTICS: Source = read_sources::catalog::STATISTICS.delivering(&[Capability::Statistics]);
 /// The optimizer's missing-index requests.
@@ -270,6 +278,7 @@ pub const ALL: &[Source] = &[
     DATABASE_SETTINGS,
     DATABASE_PROPERTIES,
     UNENCRYPTED_SESSIONS,
+    AUDIT_TRAIL,
     SCOPED_SETTINGS,
     SERVER_SETTINGS,
     SERVER_START,

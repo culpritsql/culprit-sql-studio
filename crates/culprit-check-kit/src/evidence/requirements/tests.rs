@@ -1374,6 +1374,24 @@ fn any_fact_about_integrity_checks_is_enough_to_judge_them() {
     assert!(!judged(PostureSnapshot { last_full_backup_days: Some(1.0), ..nothing() }));
 }
 
+/// A login that can't see the audits of its server gets the reader's own reason, with the right it lacks. The other
+/// facts of the same scan don't hide it.
+#[test]
+fn an_unseen_audit_trail_says_why() {
+    let judged = |auditing_enabled| {
+        let mut fields = fields();
+        let hidden = outcome(culprit_model::posture::AUDIT_TRAIL_SOURCE, SourceState::Unavailable, Some("a right"));
+        fields.sources.push(hidden);
+        let posture = PostureSnapshot { unencrypted_sessions: Some(0), auditing_enabled, ..Default::default() };
+        let scan = ScopedSource(assemble(fields), Some(posture));
+        let access = EngineAccess::admitted(profile::engine());
+        assess_in(&[Requirement::Posture(PostureMeasure::Auditing)], &scan, access)
+    };
+    assert!(matches!(judged(None), CheckEvidence::Unavailable(reason) if reason.text() == "a right"));
+    // The control plane of a cloud knows it without the login.
+    assert!(matches!(judged(Some(false)), CheckEvidence::Available));
+}
+
 #[test]
 fn engine_contributions_drive_sharding_settings_applicability_and_per_node_resets() {
     let sharded = profile::sharded_engine();

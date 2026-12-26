@@ -227,6 +227,7 @@ mod tests {
         };
         let mut probe = crate::probe::tests::probe(3, false);
         let row = |value| Rec::of(&[("unencrypted_sessions", value)]);
+        let audits = |kept, all| Rec::of(&[("is_kept", Val::Bool(kept)), ("sees_all", Val::Bool(all))]);
         let zero = row(Val::Int(0));
         for (rows, expected) in [
             (vec![zero.clone()], Some(0)),
@@ -235,24 +236,28 @@ mod tests {
             (vec![row(Val::Int(-1))], None),
             (vec![row(Val::Null)], None),
         ] {
-            let mut reader = FakeRead::new(vec![Ok(rows)]);
+            let mut reader = FakeRead::new(vec![Ok(rows), Ok(vec![audits(false, true)])]);
             let mut coverage = culprit_model::Coverage::default();
-            let observed = super::collect_posture(&mut reader, &probe, None, &mut coverage).await;
-            assert_eq!(observed.and_then(|posture| posture.unencrypted_sessions), expected);
+            let observed = super::collect_posture(&mut reader, &probe, None, &mut coverage).await.unwrap();
+            assert_eq!((observed.unencrypted_sessions, observed.auditing_enabled), (expected, Some(false)));
             let source = culprit_mssql_knowledge::sources::UNENCRYPTED_SESSIONS.name;
             let outcomes = coverage.outcomes();
-            let [outcome] = &outcomes[..] else { panic!("one read, one outcome: {outcomes:?}") };
+            let [outcome, _] = &outcomes[..] else { panic!("two reads, two outcomes: {outcomes:?}") };
             assert!(
                 outcome.source == source
                     && (outcome.state == culprit_model::SourceState::Collected) == expected.is_some()
             );
-            assert_eq!(reader.calls.len(), 1);
+            assert_eq!(reader.calls.len(), 2);
         }
         probe.can_view_database_state = Some(false);
-        let mut reader = FakeRead::new(vec![]);
+        // It may not count the sessions. Whether the server audits anything stays open, and the scan names the right.
+        let mut reader = FakeRead::new(vec![Ok(vec![audits(false, false)])]);
         let mut coverage = culprit_model::Coverage::default();
         assert!(super::collect_posture(&mut reader, &probe, None, &mut coverage).await.is_none());
-        assert!(reader.calls.is_empty() && coverage.outcomes().is_empty());
+        let outcomes = coverage.outcomes();
+        let [outcome] = &outcomes[..] else { panic!("one read, one outcome: {outcomes:?}") };
+        assert_eq!(outcome.source, culprit_mssql_knowledge::sources::AUDIT_TRAIL.name);
+        assert!(outcome.reason_text().unwrap().contains("VIEW ANY DEFINITION"), "{outcome:?}");
     }
 
     #[tokio::test]

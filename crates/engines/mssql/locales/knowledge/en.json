@@ -211,7 +211,7 @@
       "view.task_space.invalid_capture": "cbd3b8d2439579103d2d9d55bb9d5a0aa885abc8f305eed61ddd4bf123f17305"
     }
   },
-  "check.audit_log.mssql": "Turn on SQL Server Audit, or Azure SQL Auditing in Azure, and write its records to durable storage.",
+  "check.audit_log.mssql": "Create a server audit that writes to durable storage, and in this database an audit specification with DATABASE_PERMISSION_CHANGE_GROUP, DATABASE_PRINCIPAL_CHANGE_GROUP and SCHEMA_OBJECT_CHANGE_GROUP. Then turn both on. In Azure SQL Database, turn on Auditing in the portal instead.",
   "check.compilation_policy.impact": "Recorded compilation work",
   "check.compilation_policy.info.description": "An explicit statement recompile directive accompanies expensive repeated compilation over this retained query entry's lifetime.",
   "check.compilation_policy.info.title": "Repeated compilation policy",
@@ -898,6 +898,8 @@
   "native_logs.mssql.timeline.detail": "This time is reported by an explicitly selected XML artifact with an explicit UTC offset. The native feed, retention continuity and current database owner are unverified; timing alone establishes no query cause.",
   "native_logs.mssql.unplaced": "Some supplied events have no qualified UTC offset. Their original timestamps or missing clocks are retained without placing them on a UTC timeline.",
   "native_logs.mssql.xel_timeline.detail": "This time is decoded from an explicitly selected binary Extended Events (.xel) artifact's session clock. The native feed, retention continuity and current database owner are unverified; timing alone establishes no query cause.",
+  "provider.mssql.audit_trail.hidden": "This login sees no audit, and it would not see one of the server: that takes the right VIEW ANY DEFINITION there. So nobody knows whether the server keeps an audit trail.",
+  "provider.mssql.audit_trail.outside": "Azure SQL keeps this setting outside the database, under Auditing of the server or the database in the portal. A login of the database cannot ask for it.",
   "provider.mssql.signal.batch_requests": "{whole, select, server {Batch requests (whole server)} other {Batch requests}}",
   "provider.mssql.signal.grant_wait_ms": "{whole, select, instance {Recorded memory-grant wait time (whole instance)} other {Recorded memory-grant wait time}}",
   "provider.mssql.signal.new_connections": "{whole, select, server {New connections (whole server)} other {New connections}}",

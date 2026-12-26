@@ -192,6 +192,7 @@
   "provider.mssql.signal.threadpool_waiting": "Tasks in this database without a worker",
   "provider.mssql.signal.threadpool_waiting.healthy": "One observation; sample again to establish whether the queue persists",
   "provider.mssql.signal.version_store.healthy": "small, and shrinking when transactions end",
+  "provider.mssql.source.audit_trail": "whether the server keeps an audit trail",
   "provider.mssql.source.availability_group_state": "availability group state",
   "provider.mssql.source.cache_entry_memory": "selected cache objects and their native cache-key attributes",
   "provider.mssql.source.check_constraints": "CHECK constraint definitions",

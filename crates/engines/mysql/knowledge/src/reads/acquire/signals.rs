@@ -125,9 +125,14 @@ pub async fn collect(
             scope: "server".into(),
         });
     }
+    let auditing_enabled = crate::audit_trail::read(conn, probe, &mut coverage).await;
+    let posture = PostureSnapshot {
+        unencrypted_sessions,
+        auditing_enabled,
+        page_checksums: crate::settings::page_checksums(&base.settings),
+        ..Default::default()
+    };
     super::collect::record_coverage(base, coverage);
-    let page_checksums = crate::settings::page_checksums(&base.settings);
-    let posture = PostureSnapshot { unencrypted_sessions, page_checksums, ..Default::default() };
     Readings { operations, replication: replicas, connections, posture }
 }
 

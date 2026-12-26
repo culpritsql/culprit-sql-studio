@@ -9,6 +9,7 @@ use crate::{
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
+pub mod audit_trail;
 pub mod columns;
 pub mod columnstore_rowgroups;
 pub mod database_properties;

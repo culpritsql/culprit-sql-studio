@@ -3,7 +3,7 @@
 //! A capture is judged together with the tables, indexes and settings that were saved last. They explain what the checks
 //! find. A check that is only about them has nothing new to say, so it waits for the capture that brings them.
 
-use crate::evidence::requirements::{QueryMeasure, Requirement, TableMeasure};
+use crate::evidence::requirements::{PostureMeasure, QueryMeasure, Requirement, TableMeasure};
 use culprit_model::{EngineOwners, SourceId, coverage::same_source, coverage::sources};
 
 /// What is saved beside other captures.
@@ -96,6 +96,10 @@ impl Captured {
             Requirement::Query(_) => own(named(&[sources::WORKLOAD])),
             Requirement::Deadlocks => own(named(&[sources::DEADLOCKS])),
             Requirement::Pressure { timed_files: true, .. } => own(named(&[sources::FILE_LATENCY])),
+            Requirement::Posture(PostureMeasure::Auditing) => own(named(&[
+                culprit_model::posture::POSTURE_SOURCE,
+                culprit_model::posture::AUDIT_TRAIL_SOURCE,
+            ])),
             Requirement::Posture(_) => own(named(&[culprit_model::posture::POSTURE_SOURCE])),
             Requirement::Observed(..)
             | Requirement::Additional(_)

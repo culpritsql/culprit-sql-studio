@@ -135,14 +135,16 @@ fn mssql_integrity_check_skips_azure_sql_db_and_replicas() {
     }
 }
 
-/// The two reads fail apart: what one of them answered stays, and two that failed leave no posture to judge.
+/// The reads fail apart: what one of them answered stays, and if all failed there is no posture to judge.
 #[test]
-fn one_of_the_two_reads_is_enough_for_a_posture() {
-    let sessions = DatabasePosture::observed(Some(3), None).unwrap().snapshot();
+fn one_of_the_reads_is_enough_for_a_posture() {
+    let sessions = DatabasePosture::observed(Some(3), None, None).unwrap().snapshot();
     assert_eq!((sessions.unencrypted_sessions, sessions.last_integrity_check_days), (Some(3), None));
-    let check = DatabasePosture::observed(None, Some(IntegrityCheck::Recorded { days: 2.0 })).unwrap().snapshot();
+    let check = DatabasePosture::observed(None, None, Some(IntegrityCheck::Recorded { days: 2.0 })).unwrap().snapshot();
     assert_eq!((check.unencrypted_sessions, check.last_integrity_check_days), (None, Some(2.0)));
-    assert!(DatabasePosture::observed(None, None).is_none());
+    let audits = DatabasePosture::observed(None, Some(false), None).unwrap().snapshot();
+    assert_eq!((audits.auditing_enabled, audits.unencrypted_sessions), (Some(false), None));
+    assert!(DatabasePosture::observed(None, None, None).is_none());
 }
 
 /// The database's age says how long a check could have run, not when one did.
@@ -156,7 +158,7 @@ fn a_database_without_a_recorded_check_never_gets_the_age_of_one() {
     point.last_good_checkdb_without_offset = Some("1900-01-01T00:00:00".into());
     point.catalog_created_without_offset = Some("2018-01-01T00:00:00".into());
     let check = original.scan_integrity_check(Deployment::Boxed);
-    let posture = DatabasePosture::observed(None, check).unwrap().snapshot();
+    let posture = DatabasePosture::observed(None, None, check).unwrap().snapshot();
     assert_eq!(posture.last_integrity_check_days, None);
     assert!(posture.days_without_integrity_check.is_some_and(|days| days > 400.0), "{posture:?}");
 

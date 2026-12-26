@@ -248,6 +248,13 @@ pub const SERVER_VARIABLES: Source = Source {
     delivers: &[],
     needs: rights::OPEN,
 };
+/// The variables of the audit plugins and of the general log: whether the server records who changes rights and objects.
+pub const AUDIT_TRAIL: Source = Source {
+    name: culprit_model::posture::AUDIT_TRAIL_SOURCE,
+    reads: culprit_model::catalog_key!("provider.mysql.source.audit_trail"),
+    delivers: &[],
+    needs: rights::OPEN,
+};
 /// Uptime: when the server started, which is when its counters began.
 pub const SERVER_START: Source = Source {
     name: "server-start",
@@ -328,6 +335,7 @@ pub const ALL: &[Source] = &[
     FILE_LATENCY,
     CONNECTIONS,
     SERVER_VARIABLES,
+    AUDIT_TRAIL,
     SERVER_START,
     PLATFORM,
     SERVER_ROLE,

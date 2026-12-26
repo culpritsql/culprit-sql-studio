@@ -20,6 +20,7 @@ pub mod statements;
 pub mod wait_policy;
 
 pub mod analysis_policy;
+mod audit_trail;
 pub mod autovacuum;
 pub mod backend_activity;
 mod check_list;

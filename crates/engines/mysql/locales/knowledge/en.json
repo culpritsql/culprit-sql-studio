@@ -10,7 +10,7 @@
       "view.metadata_queue.candidate.victim": "5bf53b2a58fa6892b277c3ebcc540da33edf6fc60e854dd8349049851c0a8796"
     }
   },
-  "check.audit_log.mysql": "Turn on the server's audit plugin, and send its log to durable storage. On Amazon RDS, export the audit log to CloudWatch.",
+  "check.audit_log.mysql": "Turn on the audit plugin that this server has: server_audit on MariaDB, Amazon RDS and Aurora, audit_log on MySQL Enterprise and Percona Server, or the parameter audit_log_enabled on Azure. Then send its log to durable storage. On Amazon RDS, export the audit log to CloudWatch.",
   "check.cluster_health.fix": "Inspect cluster membership, node logs and state transfer with the cluster owner. Check network and capacity, and route traffic only to suitable nodes. Do not bootstrap a component, disable flow control or force quorum from this observation alone.",
   "check.cluster_health.fix_absent": "Read the error log of that member and remove the cause that it names, such as the network or a transaction that only this member has. Then run START GROUP_REPLICATION there. Don't force the membership while other members are online.",
   "check.cluster_health.fix_none_to_spare": "Find out whether a member is missing. If so, read its error log, remove the cause and run START GROUP_REPLICATION there, or add a new member. With three members, the group can lose one and still takes writes.",
@@ -190,6 +190,7 @@
   "incident.unanswered.mysql.holders": "While a request waits for a lock, sys.innodb_lock_waits shows who holds it. For a lock on a whole table, look at the oldest open transactions in information_schema.innodb_trx. Both need the PROCESS privilege.",
   "incident.unanswered.mysql.long_request": "While it runs, EXPLAIN FOR CONNECTION {session} shows its plan. MySQL allows that only to the same login and to one with all global privileges. On MariaDB, the statement is SHOW EXPLAIN FOR {session}, and the PROCESS privilege is enough.",
   "pipeline.note.mariadb_lock_time": "{n, plural, one {MariaDB counts the whole run of a statement the slow query log writes to its table as lock time, so the lock time of {count} statement is left out as unknown rather than read as waiting.} other {MariaDB counts the whole run of a statement the slow query log writes to its table as lock time, so the lock time of {count} statements is left out as unknown rather than read as waiting.}}",
+  "provider.mysql.audit_trail.hidden": "This server has no audit plugin that Culprit can see: the community edition of MySQL has none of its own, and Cloud SQL lists its own only under SHOW PLUGINS. So nobody knows whether the server keeps an audit trail.",
   "provider.mysql.page_checksums.turn_on": "Set innodb_checksum_algorithm to crc32, also in the configuration file. A page gets its checksum when the server writes it the next time.",
   "provider.mysql.signal.history_length": "{whole, select, within {Undo logs not yet purged} other {Undo logs not yet purged (whole server)}}",
   "provider.mysql.signal.row_lock_time": "{whole, select, within {Time waiting for row locks since start} other {Time waiting for row locks since start (whole server)}}",

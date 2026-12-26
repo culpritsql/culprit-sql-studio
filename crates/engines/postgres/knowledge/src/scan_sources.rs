@@ -94,6 +94,13 @@ pub const UNENCRYPTED_SESSIONS: Source = Source {
     delivers: &[],
     needs: rights::ALL_STATS,
 };
+/// pg_settings and pg_db_role_setting: whether pgaudit or the server's log records who changes rights and objects.
+pub const AUDIT_TRAIL: Source = Source {
+    name: culprit_model::posture::AUDIT_TRAIL_SOURCE,
+    reads: culprit_model::key!("provider.postgres.source.audit_trail"),
+    delivers: &[],
+    needs: rights::OPEN,
+};
 /// pg_stat_activity: the oldest transaction holding cleanup back.
 pub const OPEN_TRANSACTIONS: Source = PostgresRead::Autovacuum.source();
 pub const CLEANUP_SLOTS: Source = Source {
@@ -177,6 +184,7 @@ pub const MISC: &[Source] = &[
     CONNECTIONS,
     WAL_BUFFERS,
     UNENCRYPTED_SESSIONS,
+    AUDIT_TRAIL,
     OPEN_TRANSACTIONS,
     CLEANUP_SLOTS,
     CLEANUP_PREPARED,
@@ -208,6 +216,7 @@ pub const ALL: &[Source] = &[
     CONNECTIONS,
     WAL_BUFFERS,
     UNENCRYPTED_SESSIONS,
+    AUDIT_TRAIL,
     OPEN_TRANSACTIONS,
     CLEANUP_SLOTS,
     CLEANUP_PREPARED,

@@ -10,7 +10,7 @@ use culprit_model::engine_access::EngineAccess;
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::{DeadlockReport, PortablePlan};
-use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
+use culprit_model::posture::{AUDIT_TRAIL_SOURCE, POSTURE_SOURCE, PostureSnapshot};
 use culprit_model::resources::{Pressure, Signal, SignalStatus, StorageIdentities};
 use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::waits::{RecordedWait, SignalScope, WaitClass, WaitStat};
@@ -1269,6 +1269,13 @@ fn posture_evidence<S: ScanEvidenceSource + ?Sized>(
     if let Some(evidence) = unread(s, policy, &[POSTURE_SOURCE]) {
         return evidence;
     }
+    let is_audited = s.posture().and_then(|posture| posture.auditing_enabled);
+    if matches!(measure, PostureMeasure::Auditing)
+        && is_audited.is_none()
+        && let Some(evidence) = unread(s, policy, &[AUDIT_TRAIL_SOURCE])
+    {
+        return evidence;
+    }
     let Some(posture) = s.posture() else {
         return Insufficient(message!("evidence.posture_unmeasured").into());
     };
@@ -1276,7 +1283,7 @@ fn posture_evidence<S: ScanEvidenceSource + ?Sized>(
         PostureMeasure::PublicEndpoint => posture.public_network_access.is_some(),
         PostureMeasure::TransportEncryption => posture.tls_enforced.is_some() || posture.unencrypted_sessions.is_some(),
         PostureMeasure::PasswordAuth => posture.password_auth_enabled.is_some(),
-        PostureMeasure::Auditing => posture.auditing_enabled.is_some(),
+        PostureMeasure::Auditing => is_audited.is_some(),
         PostureMeasure::BackupRetention => {
             posture.backup_retention_days.is_some()
                 || posture.last_full_backup_days.is_some()

@@ -261,7 +261,12 @@ impl Scan<'_> {
             } else {
                 None
             };
-        let posture = PostureSnapshot { unencrypted_sessions, ..Default::default() };
+        let auditing_enabled = if probe.version_num >= crate::audit_trail::MIN_VERSION {
+            coverage.read(&sources::AUDIT_TRAIL, crate::audit_trail::read(client).await)
+        } else {
+            None
+        };
+        let posture = PostureSnapshot { unencrypted_sessions, auditing_enabled, ..Default::default() };
         ServerReads { settings, pressure: (pressure, coverage), posture }
     }
 

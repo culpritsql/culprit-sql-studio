@@ -64,6 +64,7 @@ fn the_scan_reports_the_existing_coverage_names() {
             "file latency",
             "connections",
             "server variables",
+            "audit-trail",
             "server-start",
             "platform",
             "server-role",

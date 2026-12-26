@@ -185,6 +185,7 @@
   "provider.mysql.slow_log.periods": "Both periods count only runs read from the slow query log; logging filters and thresholds may have differed.",
   "provider.mysql.slow_log.threshold": "These totals include only runs read from the slow query log. The current long_query_time setting is {threshold}; historical session thresholds and other logging filters are not established.",
   "provider.mysql.slow_log.threshold_unknown": "These totals include only runs read from the slow query log. Historical timing thresholds and other logging filters are not established.",
+  "provider.mysql.source.audit_trail": "whether the server keeps an audit trail",
   "provider.mysql.source.cluster_health": "Galera readiness and flow control (where enabled)",
   "provider.mysql.source.columns": "columns",
   "provider.mysql.source.connection_limit": "the connection limit",
