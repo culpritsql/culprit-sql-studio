@@ -18,7 +18,8 @@ from telemetry_fixture import run_test, test_binary
 from test_workspace import launcher
 
 # For the protocols of ClickHouse itself, MySQL and PostgreSQL. The server opens them without being told.
-OTHER_PORTS = [9000, 9004, 9005]
+POSTGRES_PORT = 9005
+OTHER_PORTS = [9000, 9004, POSTGRES_PORT]
 SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
 
 
@@ -249,6 +250,7 @@ def left_out_on_23(db, what):
 
 
 def verify_execution_spills(db):
+    """Says whether this release counts what a join writes to disk."""
     settings = db.run("SELECT name FROM system.settings WHERE name LIKE 'max_bytes%before_external%'").stdout.splitlines()
     # Without its share of the memory, a sort of an older release goes by the bytes alone.
     sort_share = ",max_bytes_ratio_before_external_sort=0" if "max_bytes_ratio_before_external_sort" in settings else ""
@@ -288,6 +290,7 @@ def verify_execution_spills(db):
         assert request["database"] == "orders" and int(request["started_us"]) < int(request["ended_us"]), row
         assert int(row["value"]) >= threshold, row
         print(f"{label} spill: {row['value']} compressed bytes", flush=True)
+    return "join" in workloads
 
 
 def report_pressure_read_cost(db):
@@ -492,7 +495,10 @@ def verify_logins_with_a_fixed_lock_limit(db, question_test, env, password):
 
 def verify_answers_that_never_block(db, question_test, env, password):
     db.run(f"CREATE USER one_row_reader IDENTIFIED BY '{password}' SETTINGS max_result_rows=1")
-    ports = ",".join(published_port(db.container, port) for port in OTHER_PORTS)
+    asked = OTHER_PORTS
+    if left_out_on_23(db, "PostgreSQL's port, because this release takes a request there and never answers"):
+        asked = [port for port in asked if port != POSTGRES_PORT]
+    ports = ",".join(published_port(db.container, port) for port in asked)
     run_test(question_test, "native_tests::a_wrong_port_and_a_result_that_is_too_large_never_block_the_connection",
              env | {"CULPRIT_TEST_CLICKHOUSE_OTHER_PORTS": ports, "CULPRIT_SMOKE_USER": "source_reader",
                     "CULPRIT_SMOKE_PASSWORD": password, "CULPRIT_SMOKE_LIMITED_USER": "one_row_reader",
@@ -646,7 +652,7 @@ def verify(image, provider_test, question_test, cli):
         assert not db.observe("execution", **(focus | {"query_id": "not-the-request"}))
         actual = db.observe("part_history", table="events", node=rejection["node"])
         assert sum(row["event"] == "NewPart" for row in actual) == 3
-        verify_execution_spills(db)
+        counts_join_spills = verify_execution_spills(db)
         if provider_test or cli:
             password = uuid.uuid4().hex
             db.run(f"CREATE USER source_reader IDENTIFIED BY '{password}'")
@@ -658,7 +664,8 @@ def verify(image, provider_test, question_test, cli):
                 db.run(f"GRANT SELECT ON system.{system_table} TO catalog_reader")
             port = published_port(db.container)
             env = os.environ | {"CULPRIT_TEST_CLICKHOUSE_PORT": port, "CULPRIT_TEST_CLICKHOUSE_PASSWORD": password,
-                                "CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS": str(int(recorded_plans))}
+                                "CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS": str(int(recorded_plans)),
+                                "CULPRIT_TEST_CLICKHOUSE_JOIN_SPILLS": str(int(counts_join_spills))}
             if cli:
                 verify_cli(cli,port,password,db)
             if provider_test:

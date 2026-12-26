@@ -212,10 +212,10 @@ async fn disposable_http_source() {
         ClickHouseIncident::ExternalJoin,
         ClickHouseIncident::ExternalSort,
     ] {
-        assert!(
-            crate::snapshot::observations(&snapshot).any(|point| point.incident() == Some(incident)),
-            "{incident:?}"
-        );
+        let is_expected =
+            incident != ClickHouseIncident::ExternalJoin || release_has("CULPRIT_TEST_CLICKHOUSE_JOIN_SPILLS");
+        let is_seen = crate::snapshot::observations(&snapshot).any(|point| point.incident() == Some(incident));
+        assert_eq!(is_seen, is_expected, "{incident:?}");
     }
     let workload = snapshot.workload.as_ref().unwrap();
     let period = culprit_model::changes::Period {
@@ -442,12 +442,17 @@ async fn disposable_http_source() {
     assert_eq!(focused.close().await, SourceShutdown::Quiescent);
 }
 
-async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHouseBinding, snapshot: &Snapshot) {
-    let expected = match std::env::var("CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS").as_deref() {
+/// The smoke test says it of each thing that not every release has.
+fn release_has(thing: &str) -> bool {
+    match std::env::var(thing).as_deref() {
         Ok("0") => false,
         Ok("1") => true,
-        _ => panic!("the fixture must identify whether the server supports logged plans"),
-    };
+        _ => panic!("the smoke test must say whether this release has it: {thing}"),
+    }
+}
+
+async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHouseBinding, snapshot: &Snapshot) {
+    let expected = release_has("CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS");
     let target = snapshot.identity.as_ref().unwrap();
     let queries = snapshot.queries();
     let (position, query) =

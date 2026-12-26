@@ -121,14 +121,14 @@ async fn login_whose_profile_fixes_the_lock_limit_still_reads() {
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
-/// The fixture names ClickHouse's ports for its own protocol and those of MySQL and PostgreSQL. One of the two logins
-/// has a profile that doesn't let a result have two rows.
+/// The fixture names ClickHouse's ports for its own protocol and those of MySQL and PostgreSQL, as far as the release
+/// answers there. One of the two logins has a profile that doesn't let a result have two rows.
 #[tokio::test]
 #[ignore = "requires the owned ClickHouse fixture"]
 async fn a_wrong_port_and_a_result_that_is_too_large_never_block_the_connection() {
     let ports = lost_read::environment("CULPRIT_TEST_CLICKHOUSE_OTHER_PORTS");
     let ports = ports.split(',').map(|port| port.parse().unwrap()).collect::<Vec<u16>>();
-    assert_eq!(ports.len(), 3);
+    assert!(ports.len() >= 2, "{ports:?}");
     for port in ports {
         let provider = login(Limited, port);
         let error = provider.run("SELECT 1", 10).await.unwrap_err();
