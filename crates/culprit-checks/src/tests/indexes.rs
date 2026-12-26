@@ -131,7 +131,10 @@ fn every_rule_says_first_that_others_wait_for_its_drop() {
             .index("events", "ix_same_2", &["same"], read(100_000.0))
             .index("events", "ix_day_note", &["day", "note"], read(10.0))
             .index("events", "ix_day_state_note", &["day", "state", "note"], read(100_000.0))
-            .index("events", "ix_unread", &["unread"], read(0.0))
+            .index("events", "ix_unread", &["unread"], |index| {
+                // Below 64 KB nobody would miss it, and the rule keeps quiet.
+                (index.reads, index.size_bytes) = (Some(0.0), Some(MB));
+            })
             .index("events", "ix_a", &["a"], read(100_000.0))
             .index("events", "ix_b", &["b"], read(100_000.0));
         catalog(fixture, rule, 10.0).remove(0).fix.unwrap()
