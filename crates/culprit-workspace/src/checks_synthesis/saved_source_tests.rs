@@ -102,7 +102,6 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
 
     // These describe a whole server or pool, and no check judges one by them. The capture publishes that as the reason.
     const NO_CHECK_OF_A_SERVER: &[&str] = &[
-        "clickhouse.node-health",
         "mssql.instance-wait-counters",
         "mssql.pool-operational",
         "mssql.pool-wait-counters",

@@ -74,8 +74,10 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for ClickhouseFact {
         }
     }
 
-    fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
-        None
+    fn use_for_a_server(source: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
+        // A node that waits for its worker pool, or runs out of processor time or memory, opens an incident. What the
+        // checks look at comes with the captures of its databases.
+        matches!(source, SavedSource::Snapshot(Operational)).then_some(ScanUse::EvidenceOnly(EvidenceUse::Incidents))
     }
 
     fn supplies(source: SavedSource<Infallible>) -> &'static [DeclaredSource] {
