@@ -1119,9 +1119,9 @@ target or completed/paused/failed maintenance history from a current statement a
 
 `blocking` reads a focused native blocking capture with `--analysis blocking`. It selects only original Activity
 observations and uses the same pure graph and explanation as the SDK. Native session/request generations, every
-reported owner, original evidence references and read boundaries remain separate. Prepared-transaction placeholder
-0 is unresolved transaction ownership, not a session or a particular GID; a same-session relationship does not
-identify an owning request. Missing archived rows, changed requests and unqualified original scope remain explicit
+reported owner, original evidence references and read boundaries remain separate. PostgreSQL's prepared transactions
+are named by their transaction ID and GID. The placeholder 0 is one that the read couldn't name, not a session; a
+same-session relationship does not identify an owning request. Missing archived rows, changed requests and unqualified original scope remain explicit
 gaps. This analysis opens no source database and never replaces the original incident with a later baseline. Text
 output limits displayed relationships and chains; JSON retains the full analysis within the caller's output cap.
 The existing MCP `blocking` tool reads Live; it does not read an archive range.
