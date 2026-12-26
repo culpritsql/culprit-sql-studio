@@ -8,9 +8,9 @@ const TEXT_CHARS: usize = 2048;
 fn text(value: &str) -> String {
     format::escaped_preview(value, TEXT_CHARS).text
 }
-/// SQL to read or copy: its line breaks stay.
-fn statement(sql: &str) -> String {
-    format::text_excerpt(&format::terminal_text(sql), TEXT_CHARS)
+/// SQL to read or copy, or advice in paragraphs: its line breaks stay.
+fn lines(text: &str) -> String {
+    format::terminal_excerpt(text, TEXT_CHARS).text
 }
 pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) -> Result<String> {
     let mut paragraphs = vec![t!(
@@ -37,14 +37,14 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
             paragraphs.push(t!("window.cli.finding", title = text(&finding.title), summary = text(&finding.summary)));
             paragraphs.push(text(&row.placement.qualification));
             if let Some(fix) = &finding.fix {
-                paragraphs.push(t!("window.cli.action", action = text(&fix.summary)));
+                paragraphs.push(t!("window.cli.action", action = lines(&fix.summary)));
                 if let Some(sql) = &fix.sql {
                     let policy = culprit_model::disclosure::SqlDisclosure::redacted(roster.require(row.engine())?);
-                    paragraphs.push(statement(&policy.present_suggested(sql)?));
+                    paragraphs.push(lines(&policy.present_suggested(sql)?));
                 }
             }
             for verify in &finding.verify {
-                paragraphs.push(t!("window.cli.verify", verify = text(verify)));
+                paragraphs.push(t!("window.cli.verify", verify = lines(verify)));
             }
             paragraphs.push(super::cases::case(row.engine(), &row.finding.case));
             paragraphs.extend(row.finding.unlinked_note());
@@ -76,7 +76,7 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
                         if let Some(reason) = &query.reason {
                             paragraphs.push(text(reason));
                         }
-                        paragraphs.push(statement(&query.text));
+                        paragraphs.push(lines(&query.text));
                     }
                 }
             }
@@ -121,7 +121,7 @@ fn answers(listed: &RankedAnswers) -> Vec<String> {
         paragraphs.extend(answer.headline.as_deref().map(text));
         match &answer.statements {
             Some(ListedStatements::First(RankedStatement { kind, sql: Some(sql) })) => {
-                paragraphs.extend([words::answered(*kind).render(), statement(sql)]);
+                paragraphs.extend([words::answered(*kind).render(), lines(sql)]);
             }
             Some(ListedStatements::Ring(ListedRing { first, more })) => {
                 for member in first {
@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn sql_keeps_its_lines_and_a_name_its_quotes() {
         assert_eq!(
-            super::statement("CREATE INDEX \"ix\"\r\n    ON orders (note) WHERE note <> 'a\\b';\u{1b}[2J"),
+            super::lines("CREATE INDEX \"ix\"\r\n    ON orders (note) WHERE note <> 'a\\b';\u{1b}[2J"),
             "CREATE INDEX \"ix\"\n    ON orders (note) WHERE note <> 'a\\b';\\u{1b}[2J"
         );
         assert_eq!(super::text("can't open \"HOST\\SQL01\"\n"), "can't open \"HOST\\SQL01\"\\n");

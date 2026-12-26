@@ -55,7 +55,7 @@ pub fn payload_excerpt(payload: &DefinitionPayload) -> Option<String> {
 /// Native reports can retain a complete redacted statement without its grammar. Without span boundaries, any
 /// shortened version risks exposing part of a name. Keep the complete template, with its line breaks, when it fits.
 pub fn sql_excerpt(text: &str) -> String {
-    let excerpt = format::excerpt(&format::terminal_text(text), HUMAN_PREVIEW_CHARS);
+    let excerpt = format::terminal_excerpt(text, HUMAN_PREVIEW_CHARS);
     if excerpt.truncated { culprit_model::REDACTED_PLACEHOLDER.to_owned() } else { excerpt.text }
 }
 

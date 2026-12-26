@@ -41,6 +41,11 @@ pub fn terminal_text(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+/// Several lines for a terminal, cut to `limit` characters: SQL, or advice in paragraphs.
+pub fn terminal_excerpt(text: &str, limit: usize) -> TextPreview {
+    excerpt(&terminal_text(text), limit)
+}
+
 /// A control character, or one that turns the reading direction around and so changes the order of what is shown.
 fn steers_a_terminal(character: char) -> bool {
     character.is_control() || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -88,6 +93,13 @@ mod tests {
             terminal_text("CREATE INDEX \"ix\"\r\nON t (a)\n\t-- it's \\ \u{1b}[2J\rgone\u{202e}"),
             "CREATE INDEX \"ix\"\nON t (a)\n\t-- it's \\ \\u{1b}[2J\\rgone\\u{202e}"
         );
+    }
+
+    #[test]
+    fn an_excerpt_for_a_terminal_keeps_paragraphs_and_counts_what_is_shown() {
+        let advice = "End it.\n\nThen \u{1b}look.";
+        assert_eq!(terminal_excerpt(advice, 64).text, "End it.\n\nThen \\u{1b}look.");
+        assert_eq!(terminal_excerpt(advice, 9), TextPreview { text: "End it.\n\n…".into(), truncated: true });
     }
 
     #[test]

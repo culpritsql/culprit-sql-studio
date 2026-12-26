@@ -132,8 +132,7 @@ fn append_statement(output: &mut String, known: &DerivedStatement) {
 fn append_sql(output: &mut String, sql: &DefinitionPayload) {
     let shown = match sql.shown_text() {
         Some(text) => {
-            let text = format::text_excerpt(&format::terminal_text(&text), OBSERVATION_DETAIL_CHARS);
-            t!("evidence.cli.page_holders.sql", sql = text)
+            t!("evidence.cli.page_holders.sql", sql = lines(&text))
         }
         None => statement::sql(Some(sql)),
     };
@@ -153,6 +152,11 @@ fn append_detail(output: &mut String, line: String) {
 
 pub(super) fn sentences(messages: &[Message]) -> String {
     messages.iter().map(|message| preview(&message.render())).collect::<Vec<_>>().join(" ")
+}
+
+/// SQL, or advice in paragraphs: its line breaks stay.
+pub(super) fn lines(text: &str) -> String {
+    format::terminal_excerpt(text, OBSERVATION_DETAIL_CHARS).text
 }
 
 pub(super) fn preview(text: &str) -> String {

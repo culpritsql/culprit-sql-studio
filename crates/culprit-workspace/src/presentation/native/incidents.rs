@@ -1,7 +1,7 @@
 //! Human output reads the same closed derived fields as JSON; it never promotes a victim or candidate.
 
 use super::{
-    cases::{append, append_case, preview},
+    cases::{append, append_case, lines, preview},
     *,
 };
 use culprit_core::IncidentReadReport;
@@ -39,8 +39,8 @@ pub fn incidents(report: &IncidentReadReport) -> String {
         if incident.case.claims.is_empty() {
             append(&mut output, t!("incident.cli.mechanism_unknown"));
         }
-        append(&mut output, t!("incident.cli.action", action = preview(&incident.developer_action)));
-        append(&mut output, t!("incident.cli.verification", verification = preview(&incident.verification)));
+        append(&mut output, t!("incident.cli.action", action = lines(&incident.developer_action)));
+        append(&mut output, t!("incident.cli.verification", verification = lines(&incident.verification)));
     }
     for gap in &report.gaps {
         if let culprit_protocol::IncidentReadGap::DamagedRows { damaged } = gap {
@@ -132,7 +132,7 @@ mod tests {
             .reported_by(Some(client(application)), evidence("55"))
     }
 
-    fn lines(engine: &EngineId, participant: &DerivedParticipant) -> String {
+    fn written(engine: &EngineId, participant: &DerivedParticipant) -> String {
         let mut output = String::new();
         append_participant(&mut output, engine, participant);
         output
@@ -178,6 +178,16 @@ mod tests {
             archive_work: Default::default(),
             candidate_rows: 0,
         }
+    }
+
+    #[test]
+    fn advice_in_paragraphs_keeps_them_and_nothing_in_it_steers_the_terminal() {
+        let mut report = report_of(engine_ids::MSSQL, holder("nightly-import"));
+        report.incidents[0].developer_action = "End the transaction.\n\nThen look at the\u{1b}[2J job.".into();
+        report.incidents[0].verification = "Look again.\n\nNobody waits.".into();
+        let printed = incidents(&report);
+        assert!(printed.contains("End the transaction.\n\nThen look at the\\u{1b}[2J job."), "{printed}");
+        assert!(printed.contains("Look again.\n\nNobody waits."), "{printed}");
     }
 
     /// Nothing is known of what it runs. Who it is and what it waited for is still the answer.
@@ -239,7 +249,7 @@ mod tests {
         };
         let other = at_noon(shared, Role::Contributor)
             .reported_by(Some(client(&format!("foreign\n\u{1b}[31m{}", "x".repeat(2000)))), evidence("42"));
-        let text = lines(&engine_ids::MSSQL, &other);
+        let text = written(&engine_ids::MSSQL, &other);
         assert!(text.contains(&t!("view.case.who.shared", id = "42")), "{text}");
         assert!(text.contains("foreign"));
         assert!(!text.contains('\u{1b}'));
@@ -253,7 +263,7 @@ mod tests {
             let mut holder = holder("orders");
             let statement = DerivedStatement::new(text);
             holder.statements.push(DerivedParticipantStatement::Current { statement });
-            lines(&engine_ids::MSSQL, &holder)
+            written(&engine_ids::MSSQL, &holder)
         };
         let columns = "customer_id, ".repeat(200);
         let long = sql(&format!("SELECT {columns} last_column FROM orders"));
@@ -275,6 +285,6 @@ mod tests {
             let text = incidents(&report_of(foreign, holder(application)));
             assert!(!text.contains(JOB), "{text}");
         }
-        assert!(!lines(&engine_ids::MSSQL, &holder("app-worker")).contains(JOB));
+        assert!(!written(&engine_ids::MSSQL, &holder("app-worker")).contains(JOB));
     }
 }
