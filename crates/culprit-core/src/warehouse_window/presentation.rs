@@ -7,8 +7,8 @@ pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     report.qualifications.clear();
     if report.request.view == WarehouseWindowView::EarlyWarnings {
         keep_warnings(report);
-        let nobody_looked = report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::NoPublishedAnalyses));
-        if report.published.is_empty() && report.request.after.is_none() && !nobody_looked {
+        // Nothing was found only if everything that looked at the window was read.
+        if report.published.is_empty() && report.request.after.is_none() && report.gaps.is_empty() {
             report.qualifications.push(culprit_model::t!("window.reader.no_warnings"));
         }
     }

@@ -85,6 +85,11 @@ impl<D: ArchiveDomain> RecordLookup<D> {
     pub(super) fn source(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&D::Source>> {
         Ok(self.rows.get(&key(reference)?).map(OriginalRows::source))
     }
+    /// False if this action had no room to look the row up. Nobody knows then whether it is there.
+    pub(super) fn was_asked_for(&self, reference: &DiagnosticEvidenceRef) -> Result<bool> {
+        let key = key(reference)?;
+        Ok(self.rows.contains_key(&key) || self.unavailable.contains_key(&key.0))
+    }
     pub(super) fn gaps(&self, reference: &DiagnosticEvidenceRef) -> Result<Vec<EvidenceGap>> {
         let key = key(reference)?;
         Ok(match self.rows.get(&key) {
@@ -142,7 +147,8 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
                 .checked_add(missing.len())
                 .is_none_or(|count| count > MAX_DIAGNOSTIC_ANCESTRY_LINKS)
             {
-                return Err(capacity());
+                self.is_limited = true;
+                continue;
             }
             let expected = missing[0].capture_ref();
             let availability = self.authenticate_header(&range, &expected).await?;
@@ -153,7 +159,11 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
                 }
                 continue;
             }
-            let selected = Arc::new(self.session.read_records(&missing).await?);
+            let selected = match self.session.read_records(&missing).await {
+                Ok(selected) => Arc::new(selected),
+                Err(error) if self.stops_at(&error) => continue,
+                Err(error) => return Err(error),
+            };
             self.require_selected_header(&range, selected.metadata())?;
             self.selected_records.remember(selected.clone())?;
             for reference in missing {

@@ -129,7 +129,7 @@ async fn published_pages_keep_fixed_namespace_window_cutoff_and_explicit_continu
         pages.push(report.published[0].context.capture.capture.clone());
         let Some(next) = report.next else { break };
         if let Some(previous) = &request.after {
-            assert!(next.position > previous.position);
+            assert_ne!(next.position, previous.position, "the worst case decides the order, and not the position");
         }
         request.after = Some(next);
     }

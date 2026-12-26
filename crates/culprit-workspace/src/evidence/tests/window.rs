@@ -4,7 +4,7 @@ use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 
 use super::lifecycle::fixture::Fixture;
 use super::*;
-use culprit_core::{telemetry::*, *};
+use culprit_core::{evidence::CommittedRange, telemetry::*, *};
 use culprit_model::plan::digest;
 use culprit_model::{
     MeasurementScope, Roster,
@@ -268,7 +268,7 @@ enum PublishedCase {
     ForgedPosition,
     ConflictingBody,
 }
-async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: PublishedCase) {
+async fn current_findings(fixture: &Fixture) -> DerivedDiagnosis {
     let token = CancellationToken::new();
     let mut session = fixture.service.session(IncidentRequest::default_budget(), &token).unwrap();
     let original = session
@@ -291,8 +291,12 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
     .unwrap();
     let display =
         DerivedDisplayContext { connection_alias: "window-source".into(), environment: None, database_name: None };
-    let mut diagnosis = synthesizer.synthesize_captures(&original, &[], original.collected_until(), &display).unwrap();
+    let diagnosis = synthesizer.synthesize_captures(&original, &[], original.collected_until(), &display).unwrap();
     assert!(!diagnosis.findings.is_empty(), "the actual installed pure rules produce this controlled finding");
+    diagnosis
+}
+async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: PublishedCase) {
+    let mut diagnosis = current_findings(fixture).await;
     if matches!(case, PublishedCase::ForgedPosition) {
         // Keep all declared positions distinct so only comparison with the original can reject this receipt.
         let reference = diagnosis.findings[0]
@@ -315,15 +319,30 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
     if matches!(case, PublishedCase::ConflictingBody) {
         diagnosis.findings[0].finding.caveats.push("Conflicting imported interpretation.".into());
     }
+    let observed = observed_source(fixture).await;
+    publish_analysis(fixture, observed, diagnosis, sequence).await;
+}
+/// Of the history that every test begins with.
+async fn observed_source(fixture: &Fixture) -> CollectionDescription {
+    let token = CancellationToken::new();
+    let mut session = fixture.service.session(EvidenceReadBudget::default(), &token).unwrap();
+    session.read(&fixture.request.range_id, &[EvidenceFamily::QueryRuntime]).await.unwrap().source().clone()
+}
+/// The analysis is about the database of `observed`.
+async fn publish_analysis(
+    fixture: &Fixture,
+    observed: CollectionDescription,
+    diagnosis: DerivedDiagnosis,
+    sequence: u64,
+) -> CommittedRange {
     diagnosis.validate().unwrap();
     let source = CollectionDescription {
-        target: original.source().target.clone(),
-        partition: original.source().partition.clone(),
         source: DERIVED_DIAGNOSIS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::DerivedDiagnosis(Box::new(diagnosis.description.clone())),
+        ..observed
     };
-    fixture.append_capture(source, diagnosis.into_records().collect(), sequence).await;
+    fixture.append_capture(source, diagnosis.into_records().collect(), sequence).await
 }
 
 #[tokio::test]
@@ -642,6 +661,7 @@ async fn window_telemetry_projects_authenticated_resource_samples_within_compati
     assert_eq!(telemetry.resources[0].samples[1].memory_pct, Some(68.0));
 }
 
+mod archive_size;
 mod volume;
 
 mod missing;

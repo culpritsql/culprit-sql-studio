@@ -95,20 +95,23 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
     let used = calibration.completed_metrics().clone();
     assert!(used.queries > 1 && used.response_bytes >= 1024 && used.proof_bytes > 0);
     assert!(used.proof_bytes > captured.metrics().proof_bytes, "the action also pays authenticated metadata reads");
+    calibration.read(&fixture.request.range_id, &fixture.request.families).await.unwrap();
+    let twice = calibration.completed_metrics().clone();
+    assert!(twice.proof_bytes < used.proof_bytes * 2, "one action opens the manifest of a range only once");
     let largest_row = u64::from(fixture.largest_row_response_bytes);
     assert!(largest_row > 0);
     let original_history = fixture.objects.snapshot();
     for limit in ["queries", "responses", "proofs"] {
         let mut budget = fixture.request.budget;
         match limit {
-            "queries" => budget.max_queries = used.queries * 2 - 1,
+            "queries" => budget.max_queries = twice.queries - 1,
             "responses" => {
                 // Every first-read prefix plus a required row fits. Charging the actual response leaves less
                 // than the largest authenticated row bound, so the next read cannot receive a fresh allowance.
                 budget.max_bytes = used.response_bytes.checked_add(largest_row).unwrap() - 1;
                 budget.page_bytes = u64::from(budget.page_bytes).min(budget.max_bytes).try_into().unwrap();
             }
-            "proofs" => budget.max_proof_bytes = used.proof_bytes * 2 - 1,
+            "proofs" => budget.max_proof_bytes = twice.proof_bytes - 1,
             _ => unreachable!(),
         }
         let cancellation = CancellationToken::new();

@@ -78,6 +78,14 @@ impl AnalyticalReadStore for PublishedFixture {
             response_bytes: serde_json::to_vec(&self.publication).unwrap().len(),
         })
     }
+    async fn window_analyses(
+        &self,
+        contract: &Contract,
+        query: &PublishedResourceQuery,
+        limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.originals.window_analyses(contract, query, limit).await
+    }
     async fn unanalyzed_intervals(
         &self,
         _: &Contract,

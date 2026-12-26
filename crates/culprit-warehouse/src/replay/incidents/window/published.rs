@@ -1,11 +1,14 @@
 //! Published output remains tied to exact selected inputs. Neither arrival time nor a native label places a row.
 use super::{
-    ArchiveDomain, Assembly, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata, JsonSizeError,
-    MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery, capacity,
-    invalid, reference,
+    Arc, ArchiveDomain, Assembly, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily,
+    JsonSizeError, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceCursor, PublishedResourceRequest,
+    PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery, WindowOriginal, capacity, invalid,
+    reference,
+    selection::{self, Listing},
 };
-use crate::replay::target;
+use crate::replay::{resources::selection_of, target};
 use culprit_evidence::analytical::publication::PublishedSource;
+use culprit_evidence::analytical::ranked_answers::CountedCase;
 use culprit_evidence::{
     delivery::evidence::range_id_for,
     reader_contract::archive::{
@@ -14,28 +17,190 @@ use culprit_evidence::{
 };
 use culprit_model::{UtcInstant, derived_diagnosis::DerivedInputRole, plan::digest};
 use culprit_protocol::{
-    DiagnosticEvidenceRef, EvidenceGap, IncidentEvidenceAvailability, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
-    WindowNativeClock, WindowRowPlacement, WindowRowTime,
+    DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap,
+    MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceGap, WindowNativeClock, WindowRowPlacement, WindowRowTime,
 };
 use std::collections::{BTreeMap, BTreeSet};
 mod placement;
 use placement::ObservationTimes;
 
-pub(super) async fn read<D: ArchiveDomain>(
+/// What one page has of the analyses that it lists.
+pub(super) struct ReadPage<D: ArchiveDomain> {
+    pub(super) published: Vec<D::Publication>,
+    pub(super) originals: Vec<WindowOriginal<D::Collection>>,
+    /// How many of the listed ones it got to.
+    pub(super) included: usize,
+    pub(super) next: Option<PublishedResourceCursor>,
+    /// Every capture that the list names was there, and nothing was left for want of room.
+    pub(super) complete: bool,
+}
+
+/// Read the listed analyses one after the other. When the allowance ends, the page ends too, before the analysis that
+/// had no room any more. The next page begins with that one, so it is neither lost nor half told.
+pub(super) async fn read_page<D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
+    request: &WarehouseWindowQuery,
+    listing: &Listing,
+    gaps: &mut Vec<WarehouseWindowGap>,
+) -> Result<ReadPage<D>> {
+    let (mut published, mut originals) = (Published::default(), Vec::new());
+    let (mut included, mut complete, mut is_cut) = (0, listing.complete, false);
+    for listed in &listing.analyses {
+        if included > 0 && assembly.session.is_nearly_spent() {
+            is_cut = true;
+            break;
+        }
+        let mark = (gaps.len(), assembly.gaps.len());
+        match assembly.named_analysis(&listed.range_id, request).await? {
+            NamedAnalysis::NotCommitted => {
+                gaps.push(WarehouseWindowGap::PublicationDiscovery {
+                    gaps: vec![PublishedResourceGap::OriginalUnavailable],
+                });
+                complete = false;
+            }
+            // Nothing was read, so there is no answer that the error would hide.
+            NamedAnalysis::NoRoom if included == 0 => return Err(capacity()),
+            NamedAnalysis::NoRoom => {
+                is_cut = true;
+                break;
+            }
+            NamedAnalysis::Read(capture) => {
+                let original = selection::original(&capture, reference(&capture)?, request, gaps)?;
+                let has_room = published.add(assembly, &capture, &listed.cases, included == 0, request, gaps).await?;
+                if !has_room {
+                    gaps.truncate(mark.0);
+                    assembly.gaps.truncate(mark.1);
+                    assembly.captures.remove(&listed.range_id);
+                    is_cut = true;
+                    break;
+                }
+                originals.push(original);
+            }
+        }
+        included += 1;
+        if assembly.is_limited {
+            is_cut = true;
+            break;
+        }
+    }
+    if is_cut {
+        gaps.push(WarehouseWindowGap::ReadLimitReached);
+    }
+    Ok(ReadPage {
+        published: published.output,
+        originals,
+        included,
+        next: listing.next(included),
+        complete: complete && !is_cut,
+    })
+}
+
+/// The analyses among the originals of a workload, and which of its intervals no analysis has read.
+pub(super) async fn read_all<D: ArchiveDomain>(
     assembly: &mut Assembly<'_, D>,
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<Vec<D::Publication>> {
-    let captures = assembly.captures.values().cloned().collect::<Vec<_>>();
-    let mut output = Vec::new();
-    let mut bodies = BTreeMap::new();
-    let mut covered = BTreeSet::new();
-    for capture in captures {
-        let Some(description) = capture.source().observation_envelope().diagnosis() else { continue };
-        let analysis = reference(&capture)?;
+    let mut published = Published::default();
+    for capture in assembly.captures.values().cloned().collect::<Vec<_>>() {
+        if capture.source().observation_envelope().diagnosis().is_some() {
+            published.add(assembly, &capture, &[], true, request, gaps).await?;
+        }
+    }
+    for capture in assembly.captures.values() {
+        if matches!(
+            capture.source().observation_envelope(),
+            culprit_protocol::source_observation::SourceObservationEnvelope::QueryHistory(_)
+        ) {
+            let original = reference(capture)?;
+            if !published.covered.contains(&original.key()?) {
+                gaps.push(WarehouseWindowGap::RawWithoutPublishedAnalysis { original });
+            }
+        }
+    }
+    Ok(published.output)
+}
+
+enum NamedAnalysis<D: ArchiveDomain> {
+    Read(Arc<EvidenceCapture<D>>),
+    NotCommitted,
+    NoRoom,
+}
+
+impl<D: ArchiveDomain> Assembly<'_, D> {
+    /// The warehouse only named the range. Its capture says whether it is an analysis of this database.
+    async fn named_analysis(&mut self, range: &str, request: &WarehouseWindowQuery) -> Result<NamedAnalysis<D>> {
+        const FAMILIES: [EvidenceFamily; 3] =
+            [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
+        let capture = match self.session.read_named(range, &FAMILIES).await {
+            Ok(Some(capture)) => capture,
+            Ok(None) => return Ok(NamedAnalysis::NotCommitted),
+            Err(error) if self.stops_at(&error) => return Ok(NamedAnalysis::NoRoom),
+            Err(error) => return Err(error),
+        };
+        let source = capture.source();
+        let database = target::<D>(source)?.database().ok_or_else(invalid)?;
+        let is_asked_for = IncidentDatabaseSelector::from_route(database)? == request.resource.database
+            && source.observation_envelope().diagnosis().is_some()
+            && PublishedResourceRequest { window: None, after: None, ..selection_of(request) }
+                .accepts_acquisition(capture.collected_from(), capture.collected_until());
+        if !is_asked_for {
+            return Err(invalid());
+        }
+        let capture = Arc::new(capture);
+        self.metadata.remove(range);
+        self.captures.insert(range.into(), capture.clone());
+        Ok(NamedAnalysis::Read(capture))
+    }
+}
+
+struct Published<D: ArchiveDomain> {
+    output: Vec<D::Publication>,
+    /// Two captures of one analysis have the same rows. By its scope and ID: its place in the output, and its rows.
+    bodies: BTreeMap<(String, String), (usize, String)>,
+    /// The inputs of all analyses.
+    covered: BTreeSet<String>,
+}
+
+impl<D: ArchiveDomain> Default for Published<D> {
+    fn default() -> Self {
+        Self { output: Vec::new(), bodies: BTreeMap::new(), covered: BTreeSet::new() }
+    }
+}
+
+impl<D: ArchiveDomain> Published<D> {
+    /// False if the proofs of this analysis had no room any more and it isn't to be `kept` without them.
+    async fn add(
+        &mut self,
+        assembly: &mut Assembly<'_, D>,
+        capture: &Arc<EvidenceCapture<D>>,
+        cases: &[CountedCase],
+        kept: bool,
+        request: &WarehouseWindowQuery,
+        gaps: &mut Vec<WarehouseWindowGap>,
+    ) -> Result<bool> {
+        let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
+        let analysis = reference(capture)?;
         let mut complete = capture.is_read_complete();
         let mut only_waits = complete || EvidenceGap::not_visible_yet(capture.gaps());
         let mut observation_ids = BTreeSet::new();
+        // The rows that a finding or an incident names come first. The other inputs only complete the picture.
+        let mut requested = BTreeMap::new();
+        for record in capture.records() {
+            let references = match D::published(&record.row().record).ok_or_else(invalid)? {
+                ArchivedRow::Finding(finding) => finding.references().collect::<Vec<_>>(),
+                ArchivedRow::Change(change) => change.references().collect::<Vec<_>>(),
+                ArchivedRow::Incident(incident) => vec![incident.revision_reference()],
+            };
+            for reference in references {
+                if requested.len() < MAX_DIAGNOSTIC_ANCESTRY_LINKS {
+                    requested.insert(serde_json::to_vec(reference).map_err(|_| invalid())?, reference.clone());
+                } else {
+                    assembly.is_limited = true;
+                }
+            }
+        }
+        let selected = assembly.record_lookup(&requested.into_values().collect::<Vec<_>>()).await?;
         for input in &description.inputs {
             let range = range_id_for(assembly.contract, &input.capture.capture)?;
             match assembly.authenticate_header(&range, &input.capture).await? {
@@ -46,31 +211,19 @@ pub(super) async fn read<D: ArchiveDomain>(
                 }
                 IncidentEvidenceAvailability::LimitReached => (complete, only_waits) = (false, false),
             }
-            covered.insert(input.capture.key()?);
+            self.covered.insert(input.capture.key()?);
             if input.role == DerivedInputRole::Observation && !observation_ids.insert(input.capture.key()?) {
                 return Err(invalid());
             }
+        }
+        if assembly.is_limited && !kept {
+            return Ok(false);
         }
         if !complete && !only_waits {
             gaps.push(WarehouseWindowGap::UnavailableAnalysisInputs { analysis: analysis.clone() });
         }
         // Keep the gap's position until the original owners have been admitted and the clock is known.
         gaps.push(WarehouseWindowGap::UnplacedNativeClock { original: analysis.clone() });
-        let mut requested = BTreeMap::new();
-        for record in capture.records() {
-            let references = match D::published(&record.row().record).ok_or_else(invalid)? {
-                ArchivedRow::Finding(finding) => finding.references().collect::<Vec<_>>(),
-                ArchivedRow::Change(change) => change.references().collect::<Vec<_>>(),
-                ArchivedRow::Incident(incident) => vec![incident.revision_reference()],
-            };
-            for reference in references {
-                requested.insert(serde_json::to_vec(reference).map_err(|_| invalid())?, reference.clone());
-                if requested.len() > MAX_DIAGNOSTIC_ANCESTRY_LINKS {
-                    return Err(capacity());
-                }
-            }
-        }
-        let selected = assembly.record_lookup(&requested.into_values().collect::<Vec<_>>()).await?;
         let headers_complete = complete;
         let mut findings = Vec::new();
         let mut changes = Vec::new();
@@ -107,8 +260,11 @@ pub(super) async fn read<D: ArchiveDomain>(
                             until: instant(&description.observed_until)?,
                         },
                     };
-                    if incident_clock.overlaps(&request.window)? == Some(true) {
-                        assembly.observe_incident(incident, description, &capture).await?;
+                    let answer = incident.reading().answer;
+                    let is_listed = cases.iter().any(|case| case.kind == answer.kind && case.case_id == answer.case_id);
+                    // One that began before the window and still goes on belongs to it.
+                    if is_listed || incident_clock.overlaps(&request.window)? == Some(true) {
+                        assembly.observe_incident(incident, description, capture).await?;
                     }
                 }
             }
@@ -120,42 +276,31 @@ pub(super) async fn read<D: ArchiveDomain>(
                 false => WarehouseWindowGap::IncompletePublishedAnalysis { analysis: capture },
             });
         }
-        let body = complete.then(|| body_fingerprint(&capture)).transpose()?;
+        let body = complete.then(|| body_fingerprint(capture)).transpose()?;
         let scope = D::captured_range(capture.source())?.scope_id;
         let key = (scope, description.analysis_id.clone());
-        if let Some((index, previous)) = bodies.get(&key) {
+        if let Some((index, previous)) = self.bodies.get(&key) {
             if body.as_ref().is_some_and(|body| body != previous) {
                 return Err(DeliveryProblem::Conflict.error());
             }
             if body.is_some() {
-                let previous: &mut D::Publication = &mut output[*index];
+                let previous: &mut D::Publication = &mut self.output[*index];
                 previous.add_copy(analysis);
-                continue;
+                return Ok(true);
             }
         }
         if let Some(body) = body {
-            bodies.insert(key, (output.len(), body));
+            self.bodies.insert(key, (self.output.len(), body));
         }
-        output.push(D::Publication::from_original(
+        self.output.push(D::Publication::from_original(
             AnalysisContext { capture: analysis, description: description.clone() },
             target::<D>(capture.source())?.engine(),
             findings,
             changes,
             complete,
         ));
+        Ok(true)
     }
-    for capture in assembly.captures.values() {
-        if matches!(
-            capture.source().observation_envelope(),
-            culprit_protocol::source_observation::SourceObservationEnvelope::QueryHistory(_)
-        ) {
-            let original = reference(capture)?;
-            if !covered.contains(&original.key()?) {
-                gaps.push(WarehouseWindowGap::RawWithoutPublishedAnalysis { original });
-            }
-        }
-    }
-    Ok(output)
 }
 
 pub(super) fn place<D: ArchiveDomain>(
@@ -208,7 +353,9 @@ fn authenticate_rows<'a, D: ArchiveDomain>(
 ) -> Result<bool> {
     let mut complete = true;
     for reference in references {
-        if selected.selected(reference)?.is_none() {
+        if !selected.was_asked_for(reference)? {
+            (complete, *only_waits) = (false, false);
+        } else if selected.selected(reference)?.is_none() {
             let gaps = selected.gaps(reference)?;
             *only_waits &= EvidenceGap::not_visible_yet(&gaps);
             assembly.gaps.push(IncidentReadGap::OriginalUnavailable { reference: Box::new(reference.clone()), gaps });

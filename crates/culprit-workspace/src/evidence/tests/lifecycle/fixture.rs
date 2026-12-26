@@ -251,6 +251,40 @@ impl AnalyticalReadStore for Store {
         rows.truncate(request.selection.page_rows as usize + 1);
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
+    async fn window_analyses(
+        &self,
+        contract: &culprit_evidence::delivery::contract::Contract,
+        request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        let database = request.database.as_ref().map(|database| database.key());
+        let mut published = self.published();
+        published.retain(|(_, values)| {
+            values["RecoveryStoreId"].as_str() == Some(request.recovery_store_id.as_str())
+                && values["DatabaseSelector"].as_str() == database
+        });
+        let published: Vec<_> = published.into_iter().map(|(_, values)| values).collect();
+        let saved = self.rows.lock().unwrap();
+        let rows = |batch: &str, stream: TelemetryStream| {
+            let schema = self.catalog.get(stream).unwrap();
+            saved.get(batch).into_iter().flatten().map(|row| schema.logical_values(row).unwrap()).collect()
+        };
+        Ok(culprit_evidence::analytical::test_support::window_analyses(&published, rows, request))
+    }
+    async fn fleet_candidates(
+        &self,
+        contract: &culprit_evidence::delivery::contract::Contract,
+        request: &culprit_evidence::analytical::evidence::FleetResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        let published = self.published();
+        let published = published.iter().map(|(row, values)| (row, values.clone()));
+        Ok(culprit_evidence::analytical::test_support::fleet_candidates(published, request))
+    }
     async fn unanalyzed_intervals(
         &self,
         contract: &culprit_evidence::delivery::contract::Contract,
@@ -328,6 +362,12 @@ impl AnalyticalReadStore for Store {
     }
 }
 impl Store {
+    fn published(&self) -> Vec<(Vec<Value>, Map<String, Value>)> {
+        let mut rows: Vec<_> = self.additional_publications.lock().unwrap().values().filter_map(Clone::clone).collect();
+        rows.extend(self.publication.lock().unwrap().iter().cloned());
+        let schema = self.catalog.publication();
+        rows.into_iter().map(|row| (row.clone(), schema.logical_values(&row).unwrap())).collect()
+    }
     pub(in crate::evidence::tests) fn replace_publication(&self, field: &str, value: Value) {
         let schema = self.catalog.publication();
         let index = schema.columns().iter().position(|column| column.name == field).unwrap();

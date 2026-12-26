@@ -147,6 +147,16 @@ pub enum WarehouseWindowGap {
     NoPublishedOriginals,
     NoPublishedAnalyses,
     MorePublishedAnalyses,
+    /// The window has so many more cases than this page and the ones before it tell.
+    MoreCases {
+        cases: u32,
+    },
+    /// So many analyses of the window announce more than the warehouse has of them.
+    UnreadAnalyses {
+        analyses: u32,
+    },
+    /// The page ends here because one read may not cost more.
+    ReadLimitReached,
     PublicationDiscovery {
         gaps: Vec<PublishedResourceGap>,
     },
@@ -293,6 +303,15 @@ impl WarehouseWindowGap {
             Self::NoPublishedOriginals => culprit_model::t!("window.reader.no_originals"),
             Self::NoPublishedAnalyses => culprit_model::t!("window.reader.no_answers"),
             Self::MorePublishedAnalyses => culprit_model::t!("window.reader.more"),
+            Self::MoreCases { cases } => {
+                let count = culprit_model::format::count(f64::from(*cases));
+                culprit_model::t!("window.reader.more_cases", n = *cases, count = count)
+            }
+            Self::UnreadAnalyses { analyses } => {
+                let count = culprit_model::format::count(f64::from(*analyses));
+                culprit_model::t!("window.reader.unread_analyses", n = *analyses, count = count)
+            }
+            Self::ReadLimitReached => culprit_model::t!("window.reader.read_limit"),
             Self::PublicationDiscovery { gaps }
                 if gaps.iter().all(|gap| *gap == PublishedResourceGap::NotPublished) =>
             {

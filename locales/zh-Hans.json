@@ -6324,6 +6324,7 @@
       "window.reader.incomplete": "de65faaf1a991cbe35d9752230276141d75bf38672106e0d3695b49ee3b02e12",
       "window.reader.incomplete_original": "e0524a755e6f3b2e0dc0850a20b9164c7f74fa2604b5ddb45759c5c852aa9a9d",
       "window.reader.more": "75dd13dd37a099401ac1bac122f1a4b6e6726c39b4f5e8bc2e2fa21c12e72272",
+      "window.reader.more_cases": "1120eb0cd073246a33176ccb8b2fda3f2348e1b93714929445bdd874b8e1f279",
       "window.reader.no_answers": "762e71ee5eadce88e8ee8456516b4ae08d8dd1e42954978bee639a778d80a728",
       "window.reader.no_intervals": "18386d693f7593765f22fdef1b79fee7ef90f7178a63e5f7bc255f74b5d878ab",
       "window.reader.no_originals": "45863597acec1e028d22a89add62896b1a026f0250fb8ccc76d13a183aeade5e",
@@ -6336,6 +6337,7 @@
       "window.reader.partial": "90ad467423aa4d7ade2fb54f3db702f520986a92db5bde53d89b0e6cc8f07368",
       "window.reader.population": "005af5703f83846766e5732d0ede68c956e5f53284dbf70b0a2547fe72b92cd2",
       "window.reader.raw_only": "f8ca632124b5f380bc198d938bdcf565461e17852d40e0ed993e6b3986d04bd3",
+      "window.reader.read_limit": "b8129493f95b1b986fe74e4e592e498d01278bec8d68dfb4eec569d2f414b340",
       "window.reader.revision": "47b57f97e187e151966a55790eec371846de9c02b465c465f8a8418a57bca04b",
       "window.reader.row_incomplete": "bc5066e2a82d0d1bd9f16e7380751279592a3f4c937b537652800ceb53e0404a",
       "window.reader.row_outside": "0b63a4b246e8f4afd8bac83c6d88f1eb97296bf75f03bdd6541d229def94e22c",
@@ -6347,6 +6349,7 @@
       "window.reader.unavailable_inputs": "d61b534ec907d78c7b394122a8527948572f0493a69048b746cd3f1a0ded9903",
       "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
+      "window.reader.unread_analyses": "7410eeb4d9e2aa0556665925588bbae44fb637aaa9adacdf0bdf350ce6b4e816",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
@@ -12668,6 +12671,7 @@
   "window.reader.incomplete": "已存储的分析结论可用，但部分原始输入未能通过真实性校验。",
   "window.reader.incomplete_original": "某个原始区间不完整；缺失的执行次数或测量值并非为零。",
   "window.reader.more": "还有更多已发布的分析结果；请使用相同的资源、UTC 窗口和截止时间继续读取。",
+  "window.reader.more_cases": "{n, plural, other {此时段还有 {count} 个案例未在此列出。}}最严重的排在最前。",
   "window.reader.no_answers": "在限定选择范围内未找到已发布的诊断结论；这并不能证明数据库处于健康状态。",
   "window.reader.no_intervals": "没有可用于重建工作负载的兼容原生运行时区间。",
   "window.reader.no_originals": "在限定选择范围内未找到已发布的原始记录；原生健康状况仍然未知。",
@@ -12680,6 +12684,7 @@
   "window.reader.partial": "当前页不能确立对所请求时间窗口的完整覆盖。",
   "window.reader.population": "某执行样本集未知，不与其他样本集合并。",
   "window.reader.raw_only": "已保留原生原始记录，但没有已发布的诊断结论覆盖这些选定输入。",
+  "window.reader.read_limit": "本次读取已达到上限。这里显示到那时为止读到的内容，最严重的案例在前。如有下一页请继续，或选择更短的时段。",
   "window.reader.revision": "原始修订版本存在冲突，无法唯一选定原生区间。",
   "window.reader.row_incomplete": "已记录的行仍可使用，但其原始证据不完整。",
   "window.reader.row_outside": "保留的时钟处于选定窗口之外；该行作为显式上下文保留。",
@@ -12691,6 +12696,7 @@
   "window.reader.unavailable_inputs": "某项已发布分析引用的原始输入当前在此归档中不可用。",
   "window.reader.unlinked_inputs": "{n, plural, other {此诊断项还依据另外 {count} 个原始行，但它们没有链接。}}链接指向最重要的行。",
   "window.reader.unplaced": "某条原始记录缺少适用于此窗口的有效 UTC 时钟。",
+  "window.reader.unread_analyses": "{n, plural, other {此时段有 {count} 项分析尚未完整到达数据仓库。它们发现了什么目前尚不清楚。}}",
   "window.reader.unsupported": "某条已保留的原始记录在此窗口下无受支持的分析路径。",
   "window.reader.workload_not_requested": "当前仅显示已发布的诊断结果；完整工作负载重建可通过单独的限定请求获取。"
 }

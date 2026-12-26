@@ -2,9 +2,8 @@
 use super::{
     ArchiveDomain, CollectedEvidenceMetrics, CommittedRange, DeliveryProblem, DiagnosticCaptureRef,
     EvidenceCaptureMetadata, EvidenceReadBudget, EvidenceService, Future, MetadataAccounting, ReadFence, Result,
-    SessionUsage, TypedRecoveryReader, capacity,
+    SessionUsage, TypedRecoveryReader, capacity, ranges::KnownRanges,
 };
-use culprit_evidence::delivery::recovery::reopen;
 use std::sync::Arc;
 
 /// An exact original could not be located as committed in this selected recovery namespace. This is not a
@@ -27,6 +26,7 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
     pub(super) async fn open(
         service: &'a EvidenceService<D>,
         range_id: &str,
+        ranges: &KnownRanges<D>,
         budget: EvidenceReadBudget,
         fence: ReadFence,
     ) -> Result<Self> {
@@ -38,13 +38,22 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
         );
         // Missing/unvalidated root, transport, permission and integrity failures remain errors.
         let recovery = TypedRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
-        let range = match reopen(&recovery, range_id).await {
+        let range = match ranges.open(&recovery, range_id).await {
             Ok(range) => Some(range),
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => None,
             Err(error) => return Err(error),
         };
         fence.check()?;
         Ok(Self { service, recovery, range, accounting, budget, fence })
+    }
+    pub(super) fn is_committed(&self) -> bool {
+        self.range.is_some()
+    }
+    /// What it took to find out where the original is, or that there is none.
+    pub(super) fn usage(&self) -> Result<SessionUsage> {
+        self.fence.check()?;
+        let metrics = CollectedEvidenceMetrics { proof_bytes: self.accounting.work()?.bytes, ..Default::default() };
+        Ok(SessionUsage { metrics, candidate_rows: 0 })
     }
     pub(super) async fn read<T, F, Reading>(self, read: F) -> Result<(T, SessionUsage)>
     where
@@ -62,10 +71,8 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
         self,
         reference: &DiagnosticCaptureRef,
     ) -> Result<(EvidenceMetadataLookup<D>, SessionUsage)> {
-        if self.range.is_none() {
-            self.fence.check()?;
-            let metrics = CollectedEvidenceMetrics { proof_bytes: self.accounting.work()?.bytes, ..Default::default() };
-            return Ok((EvidenceMetadataLookup::NotCommitted, SessionUsage { metrics, candidate_rows: 0 }));
+        if !self.is_committed() {
+            return Ok((EvidenceMetadataLookup::NotCommitted, self.usage()?));
         }
         self.read(|service, range, _recovery, budget| async move {
             let metadata = service.reader.read_metadata(&range, budget).await?;

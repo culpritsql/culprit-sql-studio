@@ -15548,6 +15548,7 @@
   "window.reader.incomplete": "The stored interpretation is available, but some original inputs could not be authenticated.",
   "window.reader.incomplete_original": "An original interval is incomplete; missing executions or measurements are not zero.",
   "window.reader.more": "More published analyses are available; continue with the same resource, UTC window and cutoff.",
+  "window.reader.more_cases": "{n, plural, one {{count} more case of this window isn't listed here.} other {{count} more cases of this window aren't listed here.}} The worst come first.",
   "window.reader.no_answers": "No published diagnosis was found in the bounded selection; this does not establish a healthy database.",
   "window.reader.no_intervals": "No compatible native runtime intervals are available for workload reconstruction.",
   "window.reader.no_originals": "No published original was found in the bounded selection; native health remains unknown.",
@@ -15561,6 +15562,7 @@
   "window.reader.partial": "This page does not establish complete coverage of the requested window.",
   "window.reader.population": "An execution population is unknown; it is not combined with another population.",
   "window.reader.raw_only": "Native originals are retained, but no published diagnosis covers those selected inputs.",
+  "window.reader.read_limit": "This read reached its limit. What was read until then is here, the worst cases first. Go on with the next page if there is one, or ask for a shorter window.",
   "window.reader.revision": "Conflicting original revisions prevent a unique native interval selection.",
   "window.reader.row_incomplete": "The recorded row remains available with incomplete original evidence.",
   "window.reader.row_outside": "The retained clock is outside the selected window; the row remains explicit context.",
@@ -15572,6 +15574,7 @@
   "window.reader.unavailable_inputs": "A published analysis refers to original inputs that are currently unavailable in this archive.",
   "window.reader.unlinked_inputs": "{n, plural, one {This finding rests on {count} more original row that has no link.} other {This finding rests on {count} more original rows that have no link.}} The links lead to the rows that matter most.",
   "window.reader.unplaced": "An original has no qualified UTC clock for this window.",
+  "window.reader.unread_analyses": "{n, plural, one {{count} analysis of this window hasn't fully arrived in the warehouse. What it found isn't known yet.} other {{count} analyses of this window haven't fully arrived in the warehouse. What they found isn't known yet.}}",
   "window.reader.unsupported": "A retained original has no supported analysis route for this window.",
   "window.reader.workload_not_requested": "Published answers are shown; full workload reconstruction is available as a separate bounded request."
 }

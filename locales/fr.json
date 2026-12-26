@@ -14045,6 +14045,7 @@
       "window.reader.incomplete": "de65faaf1a991cbe35d9752230276141d75bf38672106e0d3695b49ee3b02e12",
       "window.reader.incomplete_original": "e0524a755e6f3b2e0dc0850a20b9164c7f74fa2604b5ddb45759c5c852aa9a9d",
       "window.reader.more": "75dd13dd37a099401ac1bac122f1a4b6e6726c39b4f5e8bc2e2fa21c12e72272",
+      "window.reader.more_cases": "1120eb0cd073246a33176ccb8b2fda3f2348e1b93714929445bdd874b8e1f279",
       "window.reader.no_answers": "762e71ee5eadce88e8ee8456516b4ae08d8dd1e42954978bee639a778d80a728",
       "window.reader.no_intervals": "18386d693f7593765f22fdef1b79fee7ef90f7178a63e5f7bc255f74b5d878ab",
       "window.reader.no_originals": "45863597acec1e028d22a89add62896b1a026f0250fb8ccc76d13a183aeade5e",
@@ -14058,6 +14059,7 @@
       "window.reader.partial": "90ad467423aa4d7ade2fb54f3db702f520986a92db5bde53d89b0e6cc8f07368",
       "window.reader.population": "005af5703f83846766e5732d0ede68c956e5f53284dbf70b0a2547fe72b92cd2",
       "window.reader.raw_only": "f8ca632124b5f380bc198d938bdcf565461e17852d40e0ed993e6b3986d04bd3",
+      "window.reader.read_limit": "b8129493f95b1b986fe74e4e592e498d01278bec8d68dfb4eec569d2f414b340",
       "window.reader.revision": "47b57f97e187e151966a55790eec371846de9c02b465c465f8a8418a57bca04b",
       "window.reader.row_incomplete": "bc5066e2a82d0d1bd9f16e7380751279592a3f4c937b537652800ceb53e0404a",
       "window.reader.row_outside": "0b63a4b246e8f4afd8bac83c6d88f1eb97296bf75f03bdd6541d229def94e22c",
@@ -14069,6 +14071,7 @@
       "window.reader.unavailable_inputs": "d61b534ec907d78c7b394122a8527948572f0493a69048b746cd3f1a0ded9903",
       "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
+      "window.reader.unread_analyses": "7410eeb4d9e2aa0556665925588bbae44fb637aaa9adacdf0bdf350ce6b4e816",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
@@ -28111,6 +28114,7 @@
   "window.reader.incomplete": "L’interprétation enregistrée est disponible, mais certaines entrées originales n’ont pas pu être authentifiées.",
   "window.reader.incomplete_original": "Un intervalle original est incomplet ; les exécutions ou mesures manquantes ne sont pas nulles.",
   "window.reader.more": "D’autres analyses publiées sont disponibles ; continuer avec la même ressource, la même période UTC et la même limite.",
+  "window.reader.more_cases": "{n, plural, one {{count} autre cas de cette période n’est pas indiqué ici.} other {{count} autres cas de cette période ne sont pas indiqués ici.}} Les plus graves viennent en premier.",
   "window.reader.no_answers": "Aucun diagnostic publié n’a été trouvé dans la sélection bornée ; cela n’établit pas le bon état de la base.",
   "window.reader.no_intervals": "Aucun intervalle natif d’exécution compatible n’est disponible pour reconstruire la charge.",
   "window.reader.no_originals": "Aucun original publié n’a été trouvé dans la sélection bornée ; l’état natif reste inconnu.",
@@ -28124,6 +28128,7 @@
   "window.reader.partial": "Cette page n’établit pas une couverture complète de la période demandée.",
   "window.reader.population": "Une population d’exécutions est inconnue ; elle n’est pas combinée avec une autre population.",
   "window.reader.raw_only": "Les originaux natifs sont conservés, mais aucun diagnostic publié ne couvre ces entrées sélectionnées.",
+  "window.reader.read_limit": "Cette lecture a atteint sa limite. Voici ce qui a été lu jusque-là, les cas les plus graves en premier. Passez à la page suivante s’il y en a une, ou demandez une période plus courte.",
   "window.reader.revision": "Des révisions originales en conflit empêchent une sélection unique de l’intervalle natif.",
   "window.reader.row_incomplete": "La ligne enregistrée reste disponible avec des preuves originales incomplètes.",
   "window.reader.row_outside": "L’horloge conservée est hors de la période sélectionnée ; la ligne reste un contexte explicite.",
@@ -28135,6 +28140,7 @@
   "window.reader.unavailable_inputs": "Une analyse publiée référence des entrées originales actuellement indisponibles dans cette archive.",
   "window.reader.unlinked_inputs": "{n, plural, one {Ce constat s’appuie sur {count} autre ligne d’origine qui n’a pas de lien.} other {Ce constat s’appuie sur {count} autres lignes d’origine qui n’ont pas de lien.}} Les liens mènent aux lignes les plus importantes.",
   "window.reader.unplaced": "Un original ne dispose pas d’une horloge UTC qualifiée pour cette période.",
+  "window.reader.unread_analyses": "{n, plural, one {{count} analyse de cette période n’est pas encore entièrement arrivée dans l’entrepôt. On ne sait pas encore ce qu’elle a trouvé.} other {{count} analyses de cette période ne sont pas encore entièrement arrivées dans l’entrepôt. On ne sait pas encore ce qu’elles ont trouvé.}}",
   "window.reader.unsupported": "Un original conservé ne dispose pas de parcours d’analyse pris en charge pour cette période.",
   "window.reader.workload_not_requested": "Les réponses publiées sont affichées ; la reconstruction complète de la charge est disponible dans une demande bornée distincte."
 }

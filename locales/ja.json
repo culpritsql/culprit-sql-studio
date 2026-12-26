@@ -6324,6 +6324,7 @@
       "window.reader.incomplete": "de65faaf1a991cbe35d9752230276141d75bf38672106e0d3695b49ee3b02e12",
       "window.reader.incomplete_original": "e0524a755e6f3b2e0dc0850a20b9164c7f74fa2604b5ddb45759c5c852aa9a9d",
       "window.reader.more": "75dd13dd37a099401ac1bac122f1a4b6e6726c39b4f5e8bc2e2fa21c12e72272",
+      "window.reader.more_cases": "1120eb0cd073246a33176ccb8b2fda3f2348e1b93714929445bdd874b8e1f279",
       "window.reader.no_answers": "762e71ee5eadce88e8ee8456516b4ae08d8dd1e42954978bee639a778d80a728",
       "window.reader.no_intervals": "18386d693f7593765f22fdef1b79fee7ef90f7178a63e5f7bc255f74b5d878ab",
       "window.reader.no_originals": "45863597acec1e028d22a89add62896b1a026f0250fb8ccc76d13a183aeade5e",
@@ -6336,6 +6337,7 @@
       "window.reader.partial": "90ad467423aa4d7ade2fb54f3db702f520986a92db5bde53d89b0e6cc8f07368",
       "window.reader.population": "005af5703f83846766e5732d0ede68c956e5f53284dbf70b0a2547fe72b92cd2",
       "window.reader.raw_only": "f8ca632124b5f380bc198d938bdcf565461e17852d40e0ed993e6b3986d04bd3",
+      "window.reader.read_limit": "b8129493f95b1b986fe74e4e592e498d01278bec8d68dfb4eec569d2f414b340",
       "window.reader.revision": "47b57f97e187e151966a55790eec371846de9c02b465c465f8a8418a57bca04b",
       "window.reader.row_incomplete": "bc5066e2a82d0d1bd9f16e7380751279592a3f4c937b537652800ceb53e0404a",
       "window.reader.row_outside": "0b63a4b246e8f4afd8bac83c6d88f1eb97296bf75f03bdd6541d229def94e22c",
@@ -6347,6 +6349,7 @@
       "window.reader.unavailable_inputs": "d61b534ec907d78c7b394122a8527948572f0493a69048b746cd3f1a0ded9903",
       "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
+      "window.reader.unread_analyses": "7410eeb4d9e2aa0556665925588bbae44fb637aaa9adacdf0bdf350ce6b4e816",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
@@ -12668,6 +12671,7 @@
   "window.reader.incomplete": "保存された解釈は利用可能ですが、一部の元の入力データの真正性を検証できませんでした。",
   "window.reader.incomplete_original": "元の区間が不完全です。欠落している実行回数や計測値は 0 ではありません。",
   "window.reader.more": "さらに公開済みの分析があります。同じリソース、UTC ウィンドウ、およびカットオフで続きを取得してください。",
+  "window.reader.more_cases": "{n, plural, other {この期間のほかの {count} 件のケースは、ここには表示されていません。}}深刻なものから順に並んでいます。",
   "window.reader.no_answers": "上限付き選択範囲内に公開済みの診断は見つかりませんでした。これはデータベースが健全であることを証明するものではありません。",
   "window.reader.no_intervals": "ワークロードの再構築に利用できる互換性のあるネイティブ実行時区間がありません。",
   "window.reader.no_originals": "上限付き選択範囲内に公開済みの元データは見つかりませんでした。ネイティブの健全性は不明のままです。",
@@ -12680,6 +12684,7 @@
   "window.reader.partial": "このページだけでは、要求されたウィンドウ全体の完全なカバレッジは確定しません。",
   "window.reader.population": "実行母集団が不明なため、他の母集団とは統合されません。",
   "window.reader.raw_only": "ネイティブの元データは保持されていますが、選択された入力を対象とする公開済みの診断がありません。",
+  "window.reader.read_limit": "この読み取りは上限に達しました。それまでに読み取った内容を、深刻なケースから順に示しています。次のページがあれば続けるか、より短い期間を指定してください。",
   "window.reader.revision": "元のリビジョンが競合しているため、一意なネイティブ区間を選択できません。",
   "window.reader.row_incomplete": "記録された行は、元の証跡が不完全な状態で引き続き利用可能です。",
   "window.reader.row_outside": "保持されたクロックが選択ウィンドウ外にありますが、行は明示的なコンテキストとして保持されます。",
@@ -12691,6 +12696,7 @@
   "window.reader.unavailable_inputs": "公開済みの分析が、このアーカイブ内で現在利用できない元の入力データを参照しています。",
   "window.reader.unlinked_inputs": "{n, plural, other {この検出項目の根拠となる元の行がほかに {count} 行あり、それらへのリンクはありません。}}リンクは最も重要な行を示します。",
   "window.reader.unplaced": "元データにこのウィンドウに対する確定済みの UTC クロックがありません。",
+  "window.reader.unread_analyses": "{n, plural, other {この期間の {count} 件の分析は、まだウェアハウスにすべて届いていません。何が見つかったかはまだわかりません。}}",
   "window.reader.unsupported": "保持された元データには、このウィンドウに対するサポートされた分析経路がありません。",
   "window.reader.workload_not_requested": "公開済みの診断結果を表示しています。完全なワークロードの再構築は、別の上限付きリクエストとして利用可能です。"
 }

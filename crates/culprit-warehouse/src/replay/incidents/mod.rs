@@ -162,6 +162,8 @@ struct Assembly<'a, D: ArchiveDomain> {
     gaps: Vec<IncidentReadGap>,
     candidate_rows: u32,
     capture_limit: usize,
+    /// Something had no room any more. What was read before stays, and whoever asked is told that it isn't everything.
+    is_limited: bool,
 }
 impl<'a, D: ArchiveDomain> Assembly<'a, D> {
     fn new(session: EvidenceSession<'a, D>, contract: &'a Contract) -> Self {
@@ -180,11 +182,30 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             gaps: vec![],
             candidate_rows: 0,
             capture_limit: MAX_INCIDENT_CAPTURES,
+            is_limited: false,
         }
     }
     async fn read(mut self, request: &IncidentRequest) -> Result<IncidentReport<D>> {
         self.collect(request).await?;
+        if self.is_limited && self.incidents.is_empty() {
+            return Err(capacity());
+        }
         self.finish(request).await
+    }
+    /// Whether a read ended because its allowance is used up. Any other failure stays one.
+    fn stops_at(&mut self, error: &Error) -> bool {
+        let is_limit = self.session.reached_limit(error);
+        self.is_limited |= is_limit;
+        is_limit
+    }
+    fn note_capture_limit(&mut self) {
+        self.note(IncidentReadGap::CaptureLimit);
+    }
+    /// Once is enough for a gap that names nothing.
+    fn note(&mut self, gap: IncidentReadGap) {
+        if !self.gaps.contains(&gap) {
+            self.gaps.push(gap);
+        }
     }
     async fn collect(&mut self, request: &IncidentRequest) -> Result<()> {
         let window = request.discovery(None, None);
@@ -206,7 +227,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         mut episodes: BTreeSet<(String, u32)>,
     ) -> Result<()> {
         if episodes.len() > MAX_INCIDENT_EPISODES {
-            self.gaps.push(IncidentReadGap::EpisodeLimit);
+            self.note(IncidentReadGap::EpisodeLimit);
             episodes = episodes.into_iter().take(MAX_INCIDENT_EPISODES).collect();
         }
         for (episode, controller) in episodes {
@@ -215,12 +236,24 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
                 if self.candidate_rows as usize + MAX_INCIDENT_CANDIDATE_PAGE_ROWS as usize + 1
                     > MAX_INCIDENT_CANDIDATES
                 {
-                    self.gaps.push(IncidentReadGap::CandidateLimit);
+                    self.note(IncidentReadGap::CandidateLimit);
                     break;
                 }
                 let selection = request.discovery(Some((&episode, controller)), after);
-                let page = self.discover(selection.clone()).await?;
+                let page = match self.discover(selection.clone()).await {
+                    Ok(page) => page,
+                    Err(error) if self.stops_at(&error) => {
+                        self.note(IncidentReadGap::CandidateLimit);
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
                 for hint in &page.candidates {
+                    // What is left proves the evidence of the revisions that are there already.
+                    if self.session.is_nearly_spent() || self.revisions.len() >= MAX_INCIDENT_HISTORY_REVISIONS {
+                        self.note(IncidentReadGap::CandidateLimit);
+                        return Ok(());
+                    }
                     self.candidate(hint, &selection).await?;
                 }
                 let Some(next) = page.next else {
@@ -332,10 +365,17 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         } else if !self.metadata.contains_key(range)
             && self.captures.len() + self.metadata.len() + self.missing_originals.len() >= self.capture_limit
         {
-            self.gaps.push(IncidentReadGap::CaptureLimit);
+            self.note_capture_limit();
             return Ok(None);
         }
-        let capture = self.session.read(range, &families).await?;
+        let capture = match self.session.read(range, &families).await {
+            Ok(capture) => capture,
+            Err(error) if self.stops_at(&error) => {
+                self.note_capture_limit();
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
         if let Some(cached) = self.captures.get(range)
             && (cached.capture() != capture.capture()
                 || cached.capture_manifest_sha256() != capture.capture_manifest_sha256()
@@ -436,6 +476,9 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             self.analyses.insert(analysis_key, context);
         }
         let selected = self.record_lookup(std::slice::from_ref(&original)).await?;
+        if !selected.was_asked_for(&original)? {
+            return Ok(None);
+        }
         let Some(row) = selected.selected(&original)? else {
             self.gaps.push(IncidentReadGap::OriginalUnavailable {
                 reference: Box::new(original.clone()),
@@ -450,9 +493,10 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         let revision = D::bind_revision(source, &original, row.row(), entry, description)?;
         for input in &description.inputs {
             let key = digest(&serde_json::to_vec(&(&original, input)).map_err(|_| invalid())?);
-            self.input_captures.entry(key).or_insert_with(|| (original.clone(), input.clone()));
-            if self.input_captures.len() > MAX_DIAGNOSTIC_ANCESTRY_LINKS {
-                return Err(capacity());
+            if self.input_captures.len() < MAX_DIAGNOSTIC_ANCESTRY_LINKS || self.input_captures.contains_key(&key) {
+                self.input_captures.entry(key).or_insert_with(|| (original.clone(), input.clone()));
+            } else {
+                self.note_capture_limit();
             }
         }
         let key = (entry.controller_version, entry.episode_id.clone(), entry.revision);
