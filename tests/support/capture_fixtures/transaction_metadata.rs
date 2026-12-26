@@ -296,7 +296,8 @@ pub fn transaction_metadata_result_at(
     until: &str,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     use TransactionMetadataCase::*;
-    let (key, _, mechanism) = focus.transaction_metadata_participant().unwrap();
+    let culprit_core::telemetry::SourceReadPrerequisite::Postgres(proof) = &focus.prerequisite else { panic!() };
+    let (key, _, mechanism) = proof.participant();
     let mut caches = vec![
         PostgresSubtransactionCache {
             backend_id: 7,
@@ -615,7 +616,7 @@ pub fn transaction_metadata_slru_pair(
     row.key = point.key().unwrap();
     assert!(rows.iter().all(TelemetryRecord::is_valid));
     assert!(
-        matches!(&rows[0],TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point))), .. }) if culprit_core::telemetry::transaction_metadata_fits_source(point, &earlier))
+        matches!(&rows[0],TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point))), .. }) if point.answers(&earlier))
     );
     [(earlier, rows), (later, current)]
 }

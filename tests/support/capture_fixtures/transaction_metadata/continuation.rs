@@ -114,7 +114,7 @@ pub fn transaction_metadata_continuation_result(
             point.caches = caches;
         }
         row.key = point.key().unwrap();
-        assert!(culprit_core::telemetry::transaction_metadata_fits_source(point, &source));
+        assert!(point.answers(&source));
     }
     assert!(records.iter().all(TelemetryRecord::is_valid));
     (source, records)
