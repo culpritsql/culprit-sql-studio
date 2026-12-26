@@ -257,7 +257,8 @@ fn shared_undo_says_how_long_its_history_is_and_whose_it_is() {
     let plain = shared(None, None);
     assert_eq!(plain.summary, "Keep transactions short.");
     assert_eq!(plain.confidence, Confidence::Medium);
-    assert!(shared(Some(5.0), None).summary.contains("undo history (the whole server's) is 5 undo logs"));
+    let long = shared(Some(5.0), None).summary;
+    assert!(long.contains("The undo history of the whole server is 5 undo logs long now."), "{long}");
     assert_eq!(shared(Some(0.0), None).summary, "Keep transactions short.");
     assert!(shared(None, Some("billing")).summary.contains("It runs in database billing."));
     assert_eq!(shared(None, Some("ORDERS")).summary, "Keep transactions short.", "the scanned database itself");
