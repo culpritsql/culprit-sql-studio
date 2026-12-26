@@ -153,6 +153,7 @@ impl FileReader {
         let handle = guard.handle();
         let caller = self.fence.start_work()?;
         let worker = self.fence.start_work()?;
+        let unanswered = culprit_read::Unanswered::begin();
         self.partial_coverage();
         let observation = observer.map(|observer| accounting.observe(observer.reader_started()));
         let interruption = Interruption::default();
@@ -176,7 +177,7 @@ impl FileReader {
         let ended = tokio::select! {
             biased;
             result = &mut task => Ok(result),
-            () = culprit_read::stop_asked() => Err(CollectionStop::Cancelled),
+            () = unanswered.stop_asked() => Err(CollectionStop::Cancelled),
             () = tokio::time::sleep(remaining) => Err(CollectionStop::TimedOut),
         };
         let result = match ended {

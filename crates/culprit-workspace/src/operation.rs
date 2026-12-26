@@ -6,6 +6,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     limits::{QUERY_TIMEOUT, SETTLEMENT_ALLOWANCE, timeout_error},
 };
+use culprit_read::Unanswered;
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
@@ -80,8 +81,9 @@ pub(crate) async fn within<T>(timeout: Duration, future: impl Future<Output = Re
 
 /// A caller who asks for a stop gets the provider's own answer, for as long as a server may take to confirm it.
 pub(crate) async fn while_wanted<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+    let unanswered = Unanswered::begin();
     let without_answer = async {
-        culprit_read::stop_asked().await;
+        unanswered.stop_asked().await;
         tokio::time::sleep(SETTLEMENT_ALLOWANCE).await;
     };
     tokio::select! {
@@ -93,10 +95,11 @@ pub(crate) async fn while_wanted<T>(future: impl Future<Output = Result<T>>) -> 
 
 /// Work of an admitted read before anything is sent to its database. Whoever asks for a stop doesn't wait for it.
 pub(crate) async fn unless_stopped<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    let unanswered = Unanswered::begin();
     tokio::select! {
         biased;
         result = work => result,
-        () = culprit_read::stop_asked() => Err(CollectionStop::Cancelled.error()),
+        () = unanswered.stop_asked() => Err(CollectionStop::Cancelled.error()),
     }
 }
 
@@ -137,17 +140,13 @@ mod tests {
 
     /// How a read ends that nobody wants any more, right from its beginning.
     async fn unwanted(work: impl Future<Output = Result<()>>) -> CollectionStop {
-        let read = async {
-            let _unanswered = culprit_read::Unanswered::begin();
-            work.await
-        };
-        CollectionStop::from_error(&culprit_read::stoppable(async {}, read).await.unwrap().unwrap_err())
+        CollectionStop::from_error(&culprit_read::stoppable(async {}, work).await.unwrap().unwrap_err())
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_provider_that_hears_of_a_stop_gives_its_own_answer_and_any_other_is_dropped() {
         let hears = within(QUERY_TIMEOUT, async {
-            culprit_read::stop_asked().await;
+            Unanswered::begin().stop_asked().await;
             Err(CollectionStop::CancellationUnconfirmed.error())
         });
         assert_eq!(unwanted(hears).await, CollectionStop::CancellationUnconfirmed);

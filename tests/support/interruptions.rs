@@ -83,14 +83,7 @@ async fn started<E: Engine>(behavior: Behavior, call: E::Call) -> Started<E> {
     let engine = Arc::new(E::start(behavior).await);
     let stop = Arc::new(tokio::sync::Notify::new());
     let (owner, asked) = (engine.clone(), stop.clone());
-    let running = tokio::spawn(async move {
-        let read = async {
-            // Workspace holds this around every read, so whoever cancels stays for the server's answer.
-            let _unanswered = culprit_read::Unanswered::begin();
-            owner.call(call).await
-        };
-        culprit_read::stoppable(asked.notified(), read).await
-    });
+    let running = tokio::spawn(async move { culprit_read::stoppable(asked.notified(), owner.call(call)).await });
     until(&*engine, Event::StatementStarted, call).await;
     Started { engine, running, stop }
 }

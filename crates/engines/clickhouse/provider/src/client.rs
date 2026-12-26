@@ -1017,10 +1017,7 @@ mod failure_tests {
         let left = person.dispatch("SELECT 1".into(), vec![], QueryOutput::Display { rows: 1 });
         assert!(tokio::time::timeout(Duration::from_millis(200), left).await.is_err());
         assert_eq!(client.shutdown(), SourceShutdown::Quiescent, "the next statement may run");
-        let read = async {
-            let _unanswered = culprit_read::Unanswered::begin();
-            person.dispatch("SELECT 1".into(), vec![], QueryOutput::Display { rows: 1 }).await
-        };
+        let read = person.dispatch("SELECT 1".into(), vec![], QueryOutput::Display { rows: 1 });
         let stopped = culprit_read::stoppable(tokio::time::sleep(Duration::from_millis(200)), read);
         let answer = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap();
         let error = answer.expect("the read says itself how it ended").unwrap_err();

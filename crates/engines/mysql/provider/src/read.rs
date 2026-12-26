@@ -132,6 +132,8 @@ pub struct ReadSession {
     accounting: Accounting,
     observation: Option<culprit_read::StatementSettlement>,
     closed: bool,
+    /// Whoever no longer wants the read waits until this session is closed.
+    _unanswered: culprit_read::Unanswered,
 }
 impl ReadSession {
     /// Manual scans collect several independent source groups. Their total work is bounded here, and every query
@@ -161,6 +163,7 @@ impl ReadSession {
             closed: false,
             accounting,
             observation,
+            _unanswered: culprit_read::Unanswered::begin(),
         }
     }
     async fn start(&mut self, request: owned::Request, output: RowOutput<Rec>) -> Result<oneshot::Sender<()>> {

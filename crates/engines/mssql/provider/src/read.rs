@@ -185,6 +185,8 @@ pub(crate) struct ReadSession {
     profile: Option<culprit_read::NativeProfileGuard>,
     uses: ReadUse,
     observation: Option<culprit_read::ReaderObservation<crate::ReaderWork>>,
+    /// Whoever no longer wants the read waits until this session is closed.
+    unanswered: culprit_read::Unanswered,
 }
 
 impl ReadSession {
@@ -299,6 +301,7 @@ impl ReadSession {
             uses: ReadUse::EVERYTHING,
             session_setup: observed.then(qualification::SetupWork::observation),
             observation,
+            unanswered: culprit_read::Unanswered::begin(),
         }
     }
 
@@ -567,8 +570,9 @@ impl ReadSession {
         let before = self.time.remaining();
         let acquisition = self.pool.get_observed(self.session_setup.as_ref(), attempt.as_ref(), &connecting);
         // The settings that were sent to a new session are answered even if nobody wants the read any more.
+        let unanswered = &self.unanswered;
         let nothing_sent = async {
-            culprit_read::stop_asked().await;
+            unanswered.stop_asked().await;
             if connecting.may_run() {
                 std::future::pending().await
             }

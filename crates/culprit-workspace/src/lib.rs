@@ -130,7 +130,7 @@ pub use connection::{ConnectionEdit, ConnectionRemoval};
 pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
 pub use culprit_protocol::connection::SshConfig;
 /// A caller who no longer wants a read asks it to stop, and a provider hears of that.
-pub use culprit_read::{Unanswered, stop_asked, stoppable};
+pub use culprit_read::{Unanswered, stoppable};
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use import::{ImportCandidate, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport};

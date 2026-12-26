@@ -269,11 +269,18 @@ pub struct SettledClient {
     /// Present until the driver has ended.
     open: Option<(tokio::task::JoinHandle<()>, StopRequest)>,
     fence: ReadFence,
+    /// Its caller hears of the end only from `finish`.
+    unanswered: culprit_read::Unanswered,
 }
 
 impl SettledClient {
     pub fn from_observed(session: ObservedSession) -> Self {
-        Self { client: Some(session.client), open: Some((session.connection, session.stop)), fence: session.fence }
+        Self {
+            client: Some(session.client),
+            open: Some((session.connection, session.stop)),
+            fence: session.fence,
+            unanswered: culprit_read::Unanswered::begin(),
+        }
     }
 
     pub fn client(&self) -> &WireClient {
@@ -287,7 +294,7 @@ impl SettledClient {
         let reason = tokio::select! {
             biased;
             result = &mut work => return Outcome { result, stopped: false },
-            () = culprit_read::stop_asked() => CollectionStop::Cancelled,
+            () = self.unanswered.stop_asked() => CollectionStop::Cancelled,
             () = tokio::time::sleep_until(deadline) => CollectionStop::TimedOut,
         };
         let (_, stop) = self.open.as_ref().expect("SettledClient used after finish");

@@ -779,9 +779,9 @@ impl culprit_workspace::Provider for EndsWhenAsked {
         unreachable!("nobody asks for a plan")
     }
     async fn live(&self) -> Result<culprit_core::LiveState> {
-        let _unanswered = culprit_workspace::Unanswered::begin();
+        let unanswered = culprit_workspace::Unanswered::begin();
         self.asked.notify_one();
-        culprit_workspace::stop_asked().await;
+        unanswered.stop_asked().await;
         tokio::task::yield_now().await;
         self.confirmed.store(true, std::sync::atomic::Ordering::SeqCst);
         Err(culprit_model::error_detail::CollectionStop::Cancelled.error())

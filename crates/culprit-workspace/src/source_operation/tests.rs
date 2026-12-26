@@ -69,7 +69,7 @@ impl FixtureProvider {
     async fn work(&self, limit: std::time::Duration) -> Result<()> {
         if self.0.runs_until_stopped.load(Ordering::Acquire) {
             self.0.entered.notify_one();
-            crate::stop_asked().await;
+            Unanswered::begin().stop_asked().await;
             self.0.uncertain.store(self.0.never_confirms_a_stop.load(Ordering::Acquire), Ordering::Release);
             return Err(CollectionStop::Cancelled.error());
         }

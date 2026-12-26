@@ -445,7 +445,6 @@ async fn nobody_waits_for_a_login_that_a_person_has_stopped() {
     let connector = crate::connect::loopback(silent.local_addr().unwrap().port());
     for collector in [false, true] {
         let read = async {
-            let _unanswered = culprit_read::Unanswered::begin();
             if collector {
                 return ReadSession::new(connector.clone(), CollectionBudget::default())
                     .query("SELECT 1", 1)

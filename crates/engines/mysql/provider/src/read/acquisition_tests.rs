@@ -288,10 +288,7 @@ async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_c
 async fn nobody_waits_for_a_login_that_a_person_has_stopped() {
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (connector, _) = recorded(silent.local_addr().unwrap().port());
-    let read = async {
-        let _unanswered = culprit_read::Unanswered::begin();
-        statement(connector.clone(), "SELECT 1".into(), 1, StatementKind::Read).await
-    };
+    let read = statement(connector.clone(), "SELECT 1".into(), 1, StatementKind::Read);
     let stopped = culprit_read::stoppable(tokio::time::sleep(Duration::from_millis(100)), read);
     let answer = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap();
     let error = answer.expect("the read says itself how it ended").unwrap_err();

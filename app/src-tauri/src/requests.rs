@@ -294,9 +294,9 @@ mod tests {
         let old = tokio::spawn(async move {
             previous
                 .run_read("main", "old", async {
-                    let _unanswered = culprit_workspace::Unanswered::begin();
+                    let unanswered = culprit_workspace::Unanswered::begin();
                     started.send(()).unwrap();
-                    culprit_workspace::stop_asked().await;
+                    unanswered.stop_asked().await;
                     tokio::task::yield_now().await;
                     server.store(true, Ordering::SeqCst);
                     Err::<(), _>(CollectionStop::Cancelled.error())

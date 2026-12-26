@@ -151,6 +151,8 @@ pub struct ReadSession {
     refused: Option<culprit_model::Error>,
     /// Whether it opens another connection after a statement that has stopped.
     continues: bool,
+    /// Whoever no longer wants the read waits until this session is closed.
+    _unanswered: culprit_read::Unanswered,
 }
 #[derive(Clone, Copy)]
 enum SessionSetup {
@@ -191,6 +193,7 @@ impl ReadSession {
             login: None,
             refused: None,
             continues: false,
+            _unanswered: culprit_read::Unanswered::begin(),
         }
     }
     /// For a caller that checks by itself which server the next connection reaches.

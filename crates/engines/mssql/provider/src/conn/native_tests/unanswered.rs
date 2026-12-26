@@ -72,10 +72,6 @@ async fn a_person_who_leaves_during_the_login_leaves_nothing_behind() {
     for asks in [false, true] {
         let read = until_settled(&pool, 100 * LIMIT, |_, _| Box::pin(std::future::pending::<Answer<()>>()));
         if asks {
-            let read = async {
-                let _unanswered = culprit_read::Unanswered::begin();
-                read.await
-            };
             let stopped = culprit_read::stoppable(tokio::time::sleep(LIMIT), read);
             let answer = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap();
             let error = answer.expect("the read says itself how it ended").unwrap_err();
