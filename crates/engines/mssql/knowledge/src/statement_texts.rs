@@ -22,6 +22,9 @@ mod tests;
 /// One read asks for this many different texts.
 pub const MAX_TEXTS: usize = 128;
 
+/// The texts are read twice if somebody begins to change a procedure in between.
+pub const MOST_QUERIES: u32 = 2;
+
 /// How long the read waits for the lock of a module that somebody began to change after the read had asked about it. The
 /// second try then leaves that module out. Together they end early enough for a poll of a busy server.
 const SHORT_LOCK_WAIT_MS: u32 = 100;

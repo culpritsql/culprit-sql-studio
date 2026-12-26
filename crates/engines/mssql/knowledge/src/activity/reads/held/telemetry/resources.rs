@@ -1,12 +1,12 @@
 //! Compiler, memory, task and worker observations retain the evidence needed by their own final check.
-use super::{ActivityReader, HeldProof, HeldRequest, SqlServerSession};
+use super::{ActivityReader, HeldProof, HeldRequest, SqlServerSession, participants::AFTER_A_STOP_QUERIES};
 use crate::request_work::{
     compiler::{CompilerLookup, CompilerRead, MAX_FOCUSED_COMPILER_GATEWAYS},
     memory::capture::{GrantLookup, GrantRead},
     task_space::TaskSpaceRead,
     workers::{MAX_WORKER_TASKS, MAX_WORKER_WAITERS, WorkerReadScope, WorkerStarvationRead},
 };
-use crate::{local_source::Context, row::invalid_data};
+use crate::{local_source::Context, row::invalid_data, statement_texts};
 use culprit_model::{ObservationBounds, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext};
 
@@ -44,6 +44,11 @@ impl HeldProof for CompilerProof {
         reader.verify_compiler_admission(&proof.0).await
     }
 }
+/// Which server it is, asked three times with three queries each, who has its workers, and twice whether they still do.
+const WORKER_QUERIES: u32 = 12;
+/// What a question about the workers sends at most: 15.
+pub const MAX_WORKER_QUERIES: u32 = WORKER_QUERIES + statement_texts::MOST_QUERIES + AFTER_A_STOP_QUERIES;
+
 pub fn worker_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: 1,
@@ -52,7 +57,7 @@ pub fn worker_budget(caller: &CollectionBudget) -> CollectionBudget {
         page_bytes: 1024 * 1024,
         total_bytes: 4 * 1024 * 1024,
         max_sql_bytes: 4096,
-        max_queries: 13,
+        max_queries: MAX_WORKER_QUERIES,
         statement_timeout_ms: 1000,
         total_timeout_ms: 5000,
         ..CollectionBudget::default()

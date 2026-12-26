@@ -1737,10 +1737,10 @@ These investigations say what causes a shortage, and they are asked while it las
 | Memory grants | No limit | `mssql.focused-request-memory` |
 | Memory of the server | No limit | No question: every read needs some of it |
 
-With a full log two of them can still miss their answer. SQL Server renews statistics of its system tables when it makes a
-plan, writes them to that log and waits about a second for each one before it goes on without. A question that still needs
-its plan then runs out of time: `mssql.worker-starvation` until its plan is there, and `mssql.blocking` for as long as
-those statistics are due. `mssql.current-request-work` answered each time.
+While the log is full, two of the answers can lack a part. SQL Server renews statistics of its system tables when it makes
+a plan, writes them to that log and waits about a second for each one before it goes on without them. A question leaves out
+what takes longer than a second: `mssql.worker-starvation` the texts of the statements, and `mssql.blocking` the names of
+the locked tables. Who holds the workers or the lock is in the answer either way.
 
 Only a read that asked for the same load and was let through ends the wait, never an activity poll and never a load that
 couldn't be measured. Then the overdue polls go first, one after the other, and the other reads follow. The first

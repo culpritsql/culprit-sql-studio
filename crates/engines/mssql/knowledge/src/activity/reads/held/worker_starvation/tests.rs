@@ -1,11 +1,12 @@
 use super::fixture::{context_from_owner, replies, row};
 use super::*;
 use crate::activity::reads::held::page_targets::fixture::participant;
+use crate::activity::reads::held::telemetry::resources::MAX_WORKER_QUERIES;
 use crate::activity::reads::held::worker_starvation::{decode, sql};
 use crate::request_work::workers::WorkerStarvationEvidence;
 use crate::row::{Val, lacks, names, replace};
 use crate::session::ReadResult;
-use crate::session::scripted::{FakeRead, refusal};
+use crate::session::scripted::{FakeRead, Pinned, refusal};
 use culprit_model::{ErrorCode, SourceState};
 use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown};
 
@@ -68,8 +69,8 @@ async fn changed_worker_scope_stops_before_querying_the_population() {
 }
 
 #[tokio::test]
-async fn every_native_error_stops_followup_checks_and_final_context_even_if_underlying_reader_could_reopen() {
-    for index in [3, 4, 5, 6] {
+async fn an_error_in_a_question_that_the_answer_needs_ends_it_there() {
+    for index in [3, 4, 6] {
         let mut replies = replies(3);
         replies[index] = Err(refusal(ErrorCode::QueryFailed, 208));
         let expected = expected_from_owner().await;
@@ -79,6 +80,51 @@ async fn every_native_error_stops_followup_checks_and_final_context_even_if_unde
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(reader.session().closed, 1);
     }
+}
+/// Somebody begins to change a procedure while the texts are read, so they are read again. That is the longest way.
+#[tokio::test]
+async fn texts_that_come_too_late_or_are_refused_cost_only_the_texts() {
+    use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+    let expected = expected_from_owner().await;
+    let whole = activity_reader(replies(3)).capture_worker_starvation(&expected).await.unwrap().point;
+    let late = || Err(ReadError::Stopped(CollectionStop::TimedOut));
+    let being_changed = || Err(refusal(ErrorCode::Timeout, 1222));
+    for (texts, reason, queries) in [
+        (vec![late()], PayloadUnavailable::NotInTime, 14),
+        (vec![being_changed(), late()], PayloadUnavailable::NotInTime, MAX_WORKER_QUERIES),
+        (vec![being_changed(), being_changed()], PayloadUnavailable::SourceUnavailable, 14),
+        (vec![Err(refusal(ErrorCode::PermissionDenied, 300))], PayloadUnavailable::Restricted, 13),
+        (vec![Err(refusal(ErrorCode::QueryFailed, 208))], PayloadUnavailable::SourceUnavailable, 13),
+    ] {
+        let mut answers = replies(3);
+        answers.splice(5..6, texts);
+        let io = FakeRead::new(answers).with_generation(1).with_binding(Pinned).with_query_limit(MAX_WORKER_QUERIES);
+        let mut reader = reader_with_io(io);
+        let captured = reader.capture_worker_starvation(&expected).await.unwrap();
+        let until = &captured.point.context.observed_until;
+        assert!(reader.verify_worker_starvation(&captured.owner, until).await.unwrap(), "{reason:?}");
+        assert_eq!(reader.query_count(), queries, "{reason:?}");
+        assert_eq!(captured.point.requests[0].observation.statement, DefinitionPayload::Unavailable { reason });
+        assert_ne!(captured.point, whole);
+        let mut with_text = captured.point;
+        with_text.requests[0].observation.statement = whole.requests[0].observation.statement.clone();
+        assert_eq!(with_text, whole, "everything else is there");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+/// A second question that takes too long has no part that could be missing, so the answer ends there.
+#[tokio::test]
+async fn a_second_question_that_comes_too_late_ends_the_answer() {
+    let expected = expected_from_owner().await;
+    let mut answers = replies(3);
+    for index in [5, 6] {
+        answers[index] = Err(ReadError::Stopped(CollectionStop::TimedOut));
+    }
+    let mut reader = reader_with_io(FakeRead::new(answers).with_generation(1).with_binding(Pinned));
+    let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(reader.query_count(), 8, "seven questions, and the driver's own after the first late one");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_and_withholds_current_sql_attribution() {

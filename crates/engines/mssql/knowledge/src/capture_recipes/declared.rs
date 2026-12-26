@@ -567,7 +567,7 @@ pub const DECLARED: &[CaptureRead] = &[
         uses: Uses {
             workers: AtMost(1),
             data_reads: AtMost(0),
-            // A full log can keep it from an answer: its plan needs statistics that are due and can't be written.
+            // A full log can cost it the texts: their plan needs statistics that are due and can't be written.
             log_writes: AtMost(0),
             memory_grants: AtMost(1_584),
             at_high_cpu: None,
@@ -1219,7 +1219,7 @@ pub const DECLARED: &[CaptureRead] = &[
         uses: Uses {
             workers: AtMost(1),
             data_reads: AtMost(46),
-            // A full log can keep it from an answer: its plan needs statistics that are due and can't be written.
+            // A full log can cost it the tables' names: their plan needs statistics that are due and can't be written.
             log_writes: AtMost(0),
             memory_grants: AtMost(3_776),
             at_high_cpu: None,

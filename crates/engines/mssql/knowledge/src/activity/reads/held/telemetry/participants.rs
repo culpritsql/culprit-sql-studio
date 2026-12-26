@@ -20,11 +20,11 @@ pub const MAX_POLL_QUERIES: u32 = 8;
 const CLOSURE_QUERIES: u32 = MAX_POLL_QUERIES + 1;
 /// Two additional endpoint snapshots for a selected schema-lock victim.
 const SCHEMA_LOCK_QUERIES: u32 = 2;
-/// The texts of the chain, which are read twice if somebody begins to change a procedure in between, who took the lock,
-/// and what the locked object is called.
-const CHAIN_QUERIES: u32 = 4;
-/// If one of them runs out of time, the driver asks for the state of the session before the next one.
-const AFTER_A_STOP_QUERIES: u32 = 1;
+/// The texts of the chain, who took the lock, and what the locked object is called.
+const CHAIN_QUERIES: u32 = crate::statement_texts::MOST_QUERIES + 2;
+/// If a question that only adds to an answer runs out of time, the driver asks for the state of the session before the
+/// next one.
+pub(super) const AFTER_A_STOP_QUERIES: u32 = 1;
 /// What a follow-up sends at most while the request still waits for a lock on rows or pages: 14, as everybody around it is
 /// asked about in two statements.
 pub const MAX_ROW_LOCK_QUERIES: u32 = CLOSURE_QUERIES + CHAIN_QUERIES + AFTER_A_STOP_QUERIES;

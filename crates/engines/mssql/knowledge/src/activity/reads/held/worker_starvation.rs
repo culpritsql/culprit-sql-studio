@@ -1,5 +1,6 @@
 //! Finite worker-resource questions use the held Activity reader and its source/participant/SQL owners.
-//! All native errors stop this source; a missing request never means ended/recovered under filtered visibility.
+//! An error in one of its questions stops this source, except in the one for the texts, which only add to the answer.
+//! A missing request never means ended/recovered under filtered visibility.
 use super::participants::{Check, RequestState};
 use super::{
     ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
@@ -16,7 +17,6 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, t};
-use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
 pub mod decode;
@@ -66,14 +66,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
             })
             .map(|(index, _)| population.frame.records[*index].facts.key.clone())
             .collect::<BTreeSet<_>>();
-        let detail = self.enrich(&mut population.frame, &selected, false, self.options.budget.max_sql_bytes).await?;
-        // The shared enrichment owner can preserve optional SQL failure for interactive callers. This source
-        // must not dispatch checks after a native error or silently reacquire a replacement session/SET.
-        if let ActivityDetailStatus::Unavailable { code } = detail {
-            let mut error = CollectionStop::SourceUnavailable.error();
-            error.code = code;
-            return Err(error);
-        }
+        // Without the texts, the answer still says who holds the workers, and each request says why its text is missing.
+        // While the log is full, SQL Server can take longer for them than a statement may. The driver keeps the session
+        // for the rest of the questions, and the last one proves that it was the same all the time.
+        self.enrich(&mut population.frame, &selected, false, self.options.budget.max_sql_bytes).await?;
         let after = self.request_participants(&population.frame, &indices).await?;
         let requests = checked_requests(population.frame, &before, &after);
         let final_owner = super::database_context::recheck(self, &owner).await?;
