@@ -517,6 +517,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::jobs::JobExecution::<(), (), ()>::export(&config)?;
     crate::reports::jobs::JobExecutionProjection::<(), (), ()>::export(&config)?;
     crate::reports::statement_outcomes::StatementOutcomeCounts::<()>::export(&config)?;
+    crate::derived_diagnosis::AnsweredStatementKind::export(&config)?;
     crate::derived_diagnosis::DerivedDiagnosisCounts::export(&config)?;
     crate::derived_diagnosis::DerivedOutputGap::export(&config)?;
     crate::derived_diagnosis::EvidenceUse::export(&config)?;

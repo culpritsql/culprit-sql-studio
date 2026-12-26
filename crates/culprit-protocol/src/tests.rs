@@ -757,6 +757,15 @@ fn export_protocol_declarations() {
     reports::session_census_report::SessionClientDatabase::export(&config).unwrap();
     reports::session_census_report::RecentClientPopulationCoverage::export(&config).unwrap();
     reports::session_census_report::SessionCensusRecentClients::export(&config).unwrap();
+    activity::CountedSessions::export(&config).unwrap();
+    derived_diagnosis::DerivedAnswerKind::export(&config).unwrap();
+    derived_diagnosis::RankedAnswer::export(&config).unwrap();
+    derived_diagnosis::RankedAnswers::export(&config).unwrap();
+    crate::custody::EvidenceOrigin::export(&config).unwrap();
+    crate::outbox::FailedPiece::export(&config).unwrap();
+    crate::outbox::FailedStage::export(&config).unwrap();
+    crate::incident_read::IncidentInterpretation::export(&config).unwrap();
+    crate::incident_read::OtherInterpretation::export(&config).unwrap();
     derived_diagnosis::DerivedInputReference::export(&config).unwrap();
     derived_diagnosis::DerivedDiagnosisDescription::export(&config).unwrap();
     derived_diagnosis::DerivedDiagnosis::<(), ()>::export(&config).unwrap();
