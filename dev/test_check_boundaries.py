@@ -4914,7 +4914,8 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
     def test_owner_graph_checks_all_targets_and_standalone_browser(self):
         family = BOUNDARIES.FAMILY_PACKAGE
         with patch.object(BOUNDARIES, "tree_output",
-                          return_value=[family, "culprit-postgres-portable", "culprit-yugabyte-portable"]) as graph, \
+                          return_value=[family, "culprit-postgres-family-knowledge", "culprit-postgres-portable",
+                                        "culprit-yugabyte-portable"]) as graph, \
                 patch.object(BOUNDARIES, "verify") as verify:
             BOUNDARIES.verify_portable_owner_dependencies(self.root, self.manifest)
         verify.assert_any_call(self.owner.package, BOUNDARIES.ALL_FEATURES, BOUNDARIES.KNOWLEDGE_IO, target="all",
