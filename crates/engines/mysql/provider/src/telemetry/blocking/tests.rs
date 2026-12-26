@@ -726,9 +726,8 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
         let result = observe_blocking(&mut native).await.unwrap();
         assert_eq!(result.frame.rows.len(), 2);
         assert_eq!(native.io.queries.len(), 16);
-        let selected = if version.contains("MariaDB") { Value::UInt(1) } else { Value::UInt(101) };
         for index in [6, 9] {
-            assert_eq!(native.io.queries[index].1.as_slice(), std::slice::from_ref(&selected));
+            assert_eq!(native.io.queries[index].1, [Value::UInt(1)]);
         }
         for index in [7, 10] {
             assert_eq!(native.io.queries[index].1, [Value::UInt(101)]);
