@@ -109,7 +109,7 @@ use culprit_core::engines::builtin_analysis_policies;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
 use culprit_model::sql::lexer::clean_identifier;
 use culprit_model::{
-    EngineId, PortablePlanRule, Severity, format,
+    EngineId, PortablePlanRule, Severity,
     plan::{NodeKind, PlanKind, PlanNode, PlanWarning},
 };
 use culprit_model::{PlanRuleId, Properties};
@@ -3386,10 +3386,6 @@ fn is_system_object(object: &str) -> bool {
     [ids::MSSQL, ids::MYSQL, ids::POSTGRES, ids::SQLITE].iter().any(|owner| is_engine_system_object(owner, object))
 }
 
-fn rows_text(rows: f64) -> String {
-    if rows >= 10.0 { format::count(rows.round()) } else { format::count((rows * 10.0).round() / 10.0) }
-}
-
 fn fixture_table_catalog(tables: &[CatalogTable], owner: &EngineId) -> culprit_core::SnapshotDraft {
     let json = if owner == &ids::MSSQL {
         include_str!("../../../../fixtures/mssql-demo.json")
@@ -3433,12 +3429,6 @@ fn scan_advice_sql(owner: EngineId, target: &str, predicate: &str) -> Option<Str
         .into_iter()
         .find(|item| item.rule == PortablePlanRule::ScanFilter.id())
         .and_then(|item| granted_advice(source.engine_id(), item.fix_sql.as_ref()))
-}
-
-fn registered_insights(plan: &Plan) -> culprit_model::plan::PlanInsights {
-    let input =
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan));
-    culprit_core::analysis::plan_presentation::insights_in(input).unwrap()
 }
 
 fn project_stopped_catalog(plan: &mut Plan, tables: &[CatalogTable]) {
