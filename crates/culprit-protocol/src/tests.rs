@@ -825,6 +825,7 @@ fn export_protocol_declarations() {
     blocking::LongRuns::export(&config).unwrap();
     blocking::PausingRequest::export(&config).unwrap();
     blocking::PollWatch::export(&config).unwrap();
+    blocking::RecordedCrowd::export(&config).unwrap();
     blocking::ShortWaits::export(&config).unwrap();
     blocking::SpokenFor::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();
