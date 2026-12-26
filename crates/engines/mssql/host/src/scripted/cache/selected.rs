@@ -23,9 +23,9 @@ enum Failure {
     FinalRoleChanged,
     Cancelled,
 }
-fn row_of(read: CacheRead, selected: &CachedStatementContext) -> NativeRow {
+fn row_of(selected: &CachedStatementContext) -> NativeRow {
     replace(
-        &native::frame(read, Some(true)),
+        &native::frame(CacheRead::RetainedPlans, Some(true)),
         &[
             ("database_id", Val::Int(7)),
             ("plan_handle", Val::Text(selected.identity.plan_handle.for_the_server().unwrap().into())),
@@ -74,7 +74,7 @@ async fn asked(total: u32, failure: Failure) -> (CollectionRequest, CachedStatem
         },
         budget: bounded_budget(&CollectionBudget { max_queries: total, ..CollectionBudget::default() }),
     };
-    let mut row = row_of(CacheRead::RetainedPlans, &selected);
+    let mut row = row_of(&selected);
     let expected = native::binding_row(row.clone());
     let replies = vec![
         Ok(vec![metadata.clone()]),
@@ -166,7 +166,7 @@ pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
     else {
         panic!()
     };
-    let row = row_of(CacheRead::StatementDefinitions, context);
+    let row = replace(&native::frame(CacheRead::StatementDefinitions, Some(true)), &[("database_id", Val::Int(7))]);
     let statements = vec![CachedStatementLocator::from(context.as_ref())];
     focus.question = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);
     focus.prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements });

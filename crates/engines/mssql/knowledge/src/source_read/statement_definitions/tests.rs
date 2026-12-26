@@ -1,52 +1,51 @@
 use super::*;
 use crate::activity::MssqlActivityPoint;
-use crate::plan_cache::definitions::MssqlCachedDefinition;
-use crate::test_support::{page_waits::reference, request_memory::context, type_schema, workers::request};
+use crate::plan_cache::{definitions::MssqlStatementPlan, reads::statement_plans::fixture};
+use crate::test_support::{page_waits::reference, request_memory::context, workers::request};
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 type Prerequisite = MssqlPrerequisite<MssqlActivityPoint>;
-type Rows = Vec<(DiagnosticEvidenceRef, MssqlCachedDefinition)>;
+type Rows = Vec<(DiagnosticEvidenceRef, MssqlStatementPlan)>;
 
-/// The statement that begins at this byte of the batch, compiled for the time given.
-fn definition(start: u32, compiled: u8) -> MssqlCachedDefinition {
-    let retained = type_schema::retained();
-    let mut context = retained.context;
-    context.identity.statement_start_bytes = start;
-    context.identity.plan_generation = compiled.to_string();
-    MssqlCachedDefinition {
-        context,
-        query_plan_hash: None,
-        statement: retained.statement,
-        estimated_plan: retained.batch_plan,
-        module_parameters: None,
-        current_type_schema: None,
-        relational_input_proof: None,
+/// The statement that begins at this byte of the batch.
+fn statement(start: u32) -> CachedStatementLocator {
+    let handle = |byte: u8| crate::row::hex(&[byte; 32]).into();
+    CachedStatementLocator {
+        database_id: 7,
+        plan_handle: handle(1),
+        sql_handle: handle(2),
+        statement_start_bytes: start,
+        statement_end_bytes: -1,
     }
 }
 
 fn asked(starts: &[u32]) -> Prerequisite {
-    let statements = starts.iter().map(|start| (&definition(*start, 1).context).into()).collect();
-    MssqlPrerequisite::ObservedStatements { statements }
+    MssqlPrerequisite::ObservedStatements { statements: starts.iter().copied().map(statement).collect() }
 }
 
-fn rows(definitions: &[MssqlCachedDefinition]) -> Rows {
+/// What the server answers about the statement in this place of the question.
+fn plan(place: u32, start: u32) -> MssqlStatementPlan {
+    MssqlStatementPlan { place, locator: statement(start), ..fixture::plan() }
+}
+
+fn rows(plans: &[MssqlStatementPlan]) -> Rows {
     let original = reference(NativeRecordIdentity::Operational { source: "any".into(), key: "any".into() }, 0);
-    let received = |(at, definition): (usize, &MssqlCachedDefinition)| {
-        let key = definition.context.identity.key().unwrap();
+    let received = |(at, plan): (usize, &MssqlStatementPlan)| {
+        let key = plan.key().unwrap();
         let native_key = NativeRecordIdentity::ObjectDefinition { source: STATEMENT_DEFINITIONS_SOURCE.into(), key };
         let stream = native_key.stream();
         let batch_id = culprit_protocol::batch_id(&original.capture.observation_id, stream).unwrap();
         let receipt =
             DiagnosticEvidenceRef { native_key, stream, batch_id, row_ordinal: at as u32, ..original.clone() };
-        (receipt, definition.clone())
+        (receipt, plan.clone())
     };
-    definitions.iter().enumerate().map(received).collect()
+    plans.iter().enumerate().map(received).collect()
 }
 
 fn borrowed(
-    rows: &[(DiagnosticEvidenceRef, MssqlCachedDefinition)],
-) -> impl Iterator<Item = Result<(&DiagnosticEvidenceRef, &MssqlCachedDefinition)>> {
-    rows.iter().map(|(receipt, definition)| Ok((receipt, definition)))
+    rows: &[(DiagnosticEvidenceRef, MssqlStatementPlan)],
+) -> impl Iterator<Item = (&DiagnosticEvidenceRef, &MssqlStatementPlan)> {
+    rows.iter().map(|(receipt, plan)| (receipt, plan))
 }
 
 fn receipts(source_state: SourceState) -> SnapshotReceipts {
@@ -66,62 +65,61 @@ fn receipts(source_state: SourceState) -> SnapshotReceipts {
 }
 
 fn answered(asked: &Prerequisite, rows: &Rows, state: SourceState) -> Result<StatementDefinitionsAnswer> {
-    StatementDefinitionsAnswer::from_definitions(receipts(state), asked, borrowed(rows))
+    StatementDefinitionsAnswer::from_plans(receipts(state), asked, borrowed(rows))
 }
 
 #[test]
-fn every_statement_of_the_question_is_in_the_answer_with_all_its_plans_or_without_any() {
+fn every_statement_of_the_question_is_in_the_answer_with_its_plan_or_without() {
     let question = asked(&[0, 40, 80]);
-    let rows = rows(&[definition(80, 1), definition(0, 1), definition(80, 2)]);
-    let answer = answered(&question, &rows, SourceState::Collected).unwrap();
+    let answer = answered(&question, &rows(&[plan(2, 80), plan(0, 0)]), SourceState::Collected).unwrap();
     let found = answer.statements.iter().map(|statement| {
-        let ordinals = statement.definitions.iter().map(|definition| definition.row_ordinal).collect::<Vec<_>>();
-        (statement.locator.statement_start_bytes, ordinals)
+        (statement.locator.statement_start_bytes, statement.plan.as_ref().map(|plan| plan.row_ordinal))
     });
-    // The one in the middle isn't in the cache any more.
-    assert_eq!(found.collect::<Vec<_>>(), [(0, vec![1]), (40, vec![]), (80, vec![0, 2])]);
-    assert_eq!(answer.references().count(), 4);
+    // The server has removed the plan of the one in the middle.
+    assert_eq!(found.collect::<Vec<_>>(), [(0, Some(1)), (40, None), (80, Some(0))]);
+    assert_eq!(answer.references().count(), 3);
     assert!(answer.matches_prerequisite(&question));
     assert!(!answer.matches_prerequisite(&asked(&[0, 40])) && !answer.matches_prerequisite(&asked(&[80, 40, 0])));
     let gone = answered(&question, &Vec::new(), SourceState::Empty).unwrap();
-    assert_eq!(gone.definitions().count(), 0);
+    assert_eq!(gone.plans().count(), 0);
 }
 
 #[test]
 fn a_statement_that_nobody_asked_for_and_a_state_that_contradicts_the_rows_are_refused() {
     let question = asked(&[0]);
-    let own = rows(&[definition(0, 1)]);
+    let own = rows(&[plan(0, 0)]);
     assert!(answered(&question, &own, SourceState::Collected).is_ok());
     assert!(answered(&question, &own, SourceState::Partial).is_ok());
-    assert!(answered(&question, &rows(&[definition(40, 1)]), SourceState::Collected).is_err());
+    for (why, other) in [("another statement", plan(0, 40)), ("a place that the question doesn't have", plan(1, 0))] {
+        assert!(answered(&question, &rows(&[other]), SourceState::Collected).is_err(), "{why}");
+    }
+    assert!(answered(&question, &rows(&[plan(0, 0), plan(0, 0)]), SourceState::Collected).is_err(), "twice");
     assert!(answered(&question, &own, SourceState::Empty).is_err());
     assert!(answered(&question, &Vec::new(), SourceState::Collected).is_err());
     assert!(answered(&MssqlPrerequisite::ObservedWorkerQueue, &own, SourceState::Collected).is_err());
     // The receipt names another statement than the row that it came with.
-    let mut swapped = rows(&[definition(0, 1), definition(0, 2)]);
+    let mut swapped = rows(&[plan(0, 0), plan(1, 40)]);
     swapped[0].0.native_key = swapped[1].0.native_key.clone();
-    assert!(answered(&question, &swapped, SourceState::Collected).is_err());
+    assert!(answered(&asked(&[0, 40]), &swapped, SourceState::Collected).is_err());
 }
 
 #[test]
-fn a_saved_answer_agrees_with_every_definition_that_can_still_be_read() {
-    let all = rows(&[definition(0, 1), definition(40, 1)]);
+fn a_saved_answer_agrees_with_every_plan_that_can_still_be_read() {
+    let all = rows(&[plan(0, 0), plan(1, 40)]);
     let answer = answered(&asked(&[0, 40]), &all, SourceState::Collected).unwrap();
-    let verify = |complete, kept: &[(DiagnosticEvidenceRef, MssqlCachedDefinition)]| {
+    let verify = |complete, kept: &[(DiagnosticEvidenceRef, MssqlStatementPlan)]| {
         answer.verify_selection(complete, borrowed(kept)).is_ok()
     };
     assert!(verify(true, &all) && !verify(true, &all[..1]));
     assert!(verify(false, &all) && verify(false, &all[1..]) && verify(false, &[]));
-    let mut other = rows(&[definition(0, 2)]);
+    let mut other = rows(&[plan(0, 0)]);
     other[0].0.row_ordinal = 7;
-    assert!(!verify(false, &other), "a plan that the answer doesn't know");
+    assert!(!verify(false, &other), "a row that the answer doesn't know");
 }
 
 #[test]
 fn a_question_names_one_to_sixteen_different_statements() {
-    let named = |count: u32| -> Vec<CachedStatementLocator> {
-        (0..count).map(|at| (&definition(at * 2, 1).context).into()).collect()
-    };
+    let named = |count: u32| -> Vec<CachedStatementLocator> { (0..count).map(|at| statement(at * 2)).collect() };
     assert!(!admits_selection(&named(0)) && admits_selection(&named(1)));
     assert!(admits_selection(&named(16)) && !admits_selection(&named(17)));
     let mut twice = named(2);
@@ -135,7 +133,7 @@ fn a_question_names_one_to_sixteen_different_statements() {
     assert!(!admits_selection(&unknown));
 }
 
-/// The incident can begin with a poll or with the runtime counters, never with a definition.
+/// The incident can begin with a poll or with the runtime counters, never with a plan.
 #[test]
 fn a_question_follows_a_poll_or_the_counters() {
     let question = asked(&[0]);
@@ -143,7 +141,7 @@ fn a_question_follows_a_poll_or_the_counters() {
     let poll = receipts(SourceState::Empty).basis;
     let counters = reference(NativeRecordIdentity::Operational { source: "any".into(), key: "any".into() }, 0);
     assert!(question.accepts_basis(&poll, &target) && question.accepts_basis(&counters, &target));
-    assert!(!question.accepts_basis(&rows(&[definition(0, 1)])[0].0, &target));
+    assert!(!question.accepts_basis(&rows(&[plan(0, 0)])[0].0, &target));
     assert!(question.is_valid_for(MssqlQuestion::StatementDefinitions));
     assert!(!question.is_valid_for(MssqlQuestion::RelationalInputContext));
     assert!(!asked(&[]).is_valid_for(MssqlQuestion::StatementDefinitions));

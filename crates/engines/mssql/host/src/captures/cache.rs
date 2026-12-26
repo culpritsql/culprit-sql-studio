@@ -77,6 +77,8 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
                 let definition = Box::new(read.bind(source)?);
                 (definition.is_complete_scope(), object(name, MssqlFact::MssqlCachedDefinition(definition))?)
             }
+            // It is what the question asked for, whatever the rest of the cache has.
+            CacheRow::StatementPlan(found) => (true, object(name, MssqlFact::MssqlStatementPlan(found))?),
             CacheRow::Retained(read) => {
                 let definition = Box::new(read.bind(source)?);
                 (definition.is_complete_scope(), object(name, MssqlFact::MssqlRetainedPlan(definition))?)

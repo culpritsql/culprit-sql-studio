@@ -1,6 +1,5 @@
-//! The texts and plans of the plan cache: those that a question names, or all of them. Of all, the statements that cost
-//! the server the most come first, and the capture ends with what it has when the time, the pages or the bytes run out,
-//! or when the server comes under load.
+//! The texts and plans of the plan cache. The statements that cost the server the most come first, and the capture ends
+//! with what it has when the time, the pages or the bytes run out, or when the server comes under load.
 use super::CacheRecipe;
 use crate::capture_room::{CaptureRoom, PageRoom};
 use crate::plan_cache::definitions::MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES;
@@ -13,7 +12,6 @@ use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
 use crate::row::{NativeRow, RowError, invalid_data};
 use crate::session::{ReadError, SqlServerSession, StreamQuery, StreamTime};
-use crate::source_read::statement_definitions::{MAX_SELECTED_STATEMENTS, admits_selection};
 use crate::sql_parameter::limit_parameter;
 use culprit_model::{Result, coverage::CostliestPart, serialization::json_size};
 use culprit_protocol::CollectionBudget;
@@ -22,28 +20,8 @@ use culprit_protocol::CollectionBudget;
 const AUTHORITY_AND_RECHECK: u32 = 10;
 /// The record around a definition.
 const RECORD_BYTES: usize = 1_024;
-/// Three questions about the server before and after, two checks of its load, one list, and the session's own settings.
-const MAX_SELECTED_QUERIES: u32 = 10;
-const MAX_SELECTED_STATEMENT_MS: u32 = 1_000;
-const MAX_SELECTED_MS: u32 = 5_000;
 
-/// `SELECTED`: only the statements that a question names.
-pub struct CachedDefinitions<const SELECTED: bool>;
-pub type ByRank = CachedDefinitions<false>;
-pub const BY_RANK: ByRank = CachedDefinitions;
-pub const SELECTED: CachedDefinitions<true> = CachedDefinitions;
-
-/// A statement that isn't there any more costs nothing, so the limits are those of sixteen whole ones.
-pub fn selected_budget(caller: &CollectionBudget) -> CollectionBudget {
-    caller.intersection(&CollectionBudget {
-        page_rows: MAX_SELECTED_STATEMENTS as u32,
-        max_snapshot_rows: 2 * MAX_SELECTED_STATEMENTS as u32,
-        max_queries: MAX_SELECTED_QUERIES,
-        statement_timeout_ms: MAX_SELECTED_STATEMENT_MS,
-        total_timeout_ms: MAX_SELECTED_MS,
-        ..CollectionBudget::upper_limits()
-    })
-}
+pub struct CachedDefinitions;
 
 pub struct Layout {
     limits: cached_definitions::Limits,
@@ -65,17 +43,11 @@ impl Layout {
 }
 
 #[async_trait::async_trait]
-impl<const SELECTED: bool> CacheRecipe for CachedDefinitions<SELECTED> {
+impl CacheRecipe for CachedDefinitions {
     type Layout = Layout;
-    const READ: CacheRead = if SELECTED { CacheRead::StatementDefinitions } else { CacheRead::Definitions };
+    const READ: CacheRead = CacheRead::Definitions;
     fn require_platform(&self, context: &crate::local_source::Context) -> Result<()> {
-        if !crate::platform::supports_current_type_schema(context.activity.edition, context.activity.major) {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::Unsupported,
-                culprit_model::t!("collection.unsupported"),
-            ));
-        }
-        Ok(())
+        super::require_type_schema(context)
     }
     async fn layout<R: SqlServerSession>(
         &self,
@@ -85,16 +57,11 @@ impl<const SELECTED: bool> CacheRecipe for CachedDefinitions<SELECTED> {
     ) -> Result<Option<Self::Layout>> {
         let limits = cached_definitions::Limits::from_budget(budget)?;
         let rows = budget.max_snapshot_rows as usize;
-        let ranking = match (SELECTED, selected) {
-            (false, None) => {
-                let ranked = reader.query(&listed::ranking_sql(), limit_parameter(rows)?, rows).await;
-                Ranking::decode(&ranked.map_err(ReadError::into_error)?)?
-            }
-            (true, Some(CacheSelection::Statements(statements))) if admits_selection(statements) => {
-                Ranking { statements: statements.clone(), of: statements.len() as u64 }
-            }
-            _ => return Err(invalid_data()),
-        };
+        if selected.is_some() {
+            return Err(invalid_data());
+        }
+        let ranked = reader.query(&listed::ranking_sql(), limit_parameter(rows)?, rows).await;
+        let ranking = Ranking::decode(&ranked.map_err(ReadError::into_error)?)?;
         // Each list checks the load of the server and then asks.
         let lists = budget.max_queries.saturating_sub(AUTHORITY_AND_RECHECK) / 2;
         Ok(Some(Layout {
@@ -134,17 +101,10 @@ impl<const SELECTED: bool> CacheRecipe for CachedDefinitions<SELECTED> {
     }
     fn keep(&self, row: &CacheRow, layout: &mut Self::Layout) -> Result<bool> {
         let CacheRow::Definition(read) = row else { return Err(invalid_data()) };
-        if !layout.room.has_row() {
-            return Ok(false);
-        }
         let proof = read.evidence.as_ref().map_or(0, |_| MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES);
         let definition = json_size(&read.definition, usize::MAX).map_err(|_| invalid_data())?;
         let bytes = definition + proof + RECORD_BYTES;
-        if !layout.pages.has_room(bytes) {
-            layout.room.end();
-            return Ok(false);
-        }
-        let kept = layout.room.keep(bytes)?;
+        let kept = layout.room.keep_on_page(&mut layout.pages, bytes)?;
         layout.kept += u64::from(kept);
         Ok(kept)
     }
@@ -164,7 +124,7 @@ impl<const SELECTED: bool> CacheRecipe for CachedDefinitions<SELECTED> {
         layout.asked == statements.len() && statements.len() as u64 == *of && !layout.room.is_cut_short()
     }
     fn part(&self, layout: &Self::Layout) -> Option<CostliestPart> {
-        (!SELECTED && !self.is_whole(layout)).then_some(CostliestPart { read: layout.kept, of: layout.ranking.of })
+        (!self.is_whole(layout)).then_some(CostliestPart { read: layout.kept, of: layout.ranking.of })
     }
 }
 

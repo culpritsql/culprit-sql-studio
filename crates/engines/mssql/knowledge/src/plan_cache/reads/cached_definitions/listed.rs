@@ -74,15 +74,21 @@ pub fn parameter(statements: &[CachedStatementLocator]) -> Result<SqlParameter> 
     Ok(SqlParameter::Text(selectors))
 }
 
-/// One row for each statement that the cache still has. The text and the plan are read first, and only then which text the
-/// plan belongs to. So a plan handle that was used again in between is seen.
-pub fn list_sql(limits: &Limits) -> String {
-    let projection = Projection::AcquisitionFrame;
+/// The text and the plan of each statement in [`parameter`], in `@bodies`.
+pub(crate) fn bodies() -> String {
     let bodies = crate::changing_modules::bodies(
         "SELECT n.value('@ordinal[1]','int'),CONVERT(varbinary(64),n.value('@sql[1]','varchar(130)'),1),\
          CONVERT(varbinary(64),n.value('@plan[1]','varchar(130)'),1),n.value('@begin[1]','int'),\
          n.value('@end[1]','int') FROM @wanted.nodes('/statements/statement') wanted(n)",
     );
+    format!("DECLARE /* culprit */ @wanted xml=CONVERT(xml,@P1);\n{bodies}")
+}
+
+/// One row for each statement that the cache still has. The text and the plan are read first, and only then which text the
+/// plan belongs to. So a plan handle that was used again in between is seen.
+pub fn list_sql(limits: &Limits) -> String {
+    let projection = Projection::AcquisitionFrame;
+    let bodies = bodies();
     let context = projection.context_columns("qs", "qs", "qs.compilation_database_id");
     let module = relational_inputs::module_columns("qs");
     let current_types = relational_inputs::type_schema::columns();
@@ -92,8 +98,7 @@ pub fn list_sql(limits: &Limits) -> String {
         cached_payload::columns("body.statement_text", "statement_bytes", "statement_text", &limits.sql.to_string());
     let plan = cached_payload::columns("qs.query_plan", "plan_bytes", "query_plan", &limits.plan.to_string());
     projection.batch(format!(
-        r#"DECLARE /* culprit */ @wanted xml=CONVERT(xml,@P1);
-{bodies}WITH selected AS (SELECT qs.plan_handle,qs.sql_handle,qs.statement_start_offset,qs.statement_end_offset,
+        r#"{bodies}WITH selected AS (SELECT qs.plan_handle,qs.sql_handle,qs.statement_start_offset,qs.statement_end_offset,
  qs.creation_time,qs.plan_generation_num,qs.query_hash,qs.query_plan_hash,plan_of.database_id AS compilation_database_id,
  CONVERT(varchar(130),plan_of.sql_handle,1) AS plan_sql_handle,b.text,b.dbid,b.objectid,b.number,b.encrypted,b.query_plan,
  b.text_changing,b.plan_changing

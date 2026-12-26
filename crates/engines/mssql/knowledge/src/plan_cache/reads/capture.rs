@@ -20,6 +20,7 @@ pub mod cached_definitions;
 pub mod cached_runtime;
 pub mod grants;
 pub mod retained_definitions;
+pub mod statement_plans;
 /// Cache plans carry a row-level database and role witness. Grant statistics are observed on an Azure primary,
 /// including partially identified sessions whose evidence cannot establish complete scope.
 #[derive(Clone, Copy)]
@@ -111,6 +112,13 @@ pub trait CacheRecipe: Send + Sync {
         Ok(())
     }
 }
+/// The texts and the types of the parameters are there from SQL Server 2016 on, and on every managed one.
+fn require_type_schema(context: &Context) -> Result<()> {
+    if crate::platform::supports_current_type_schema(context.activity.edition, context.activity.major) {
+        return Ok(());
+    }
+    Err(culprit_model::Error::new(culprit_model::ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
+}
 async fn admit(reader: &mut impl SqlServerSession, owner: &Context) -> Result<()> {
     if owner.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
         crate::resources::reads::admission::admit_resources(reader).await
@@ -199,7 +207,9 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         let mut kept = Vec::with_capacity(rows.len());
         for mut row in decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))? {
             if self.recipe.keep(&row, layout)? {
-                twins.number(row.statement_mut())?;
+                if let Some(statement) = row.counted_statement() {
+                    twins.number(statement)?;
+                }
                 kept.push(row);
             }
         }
@@ -273,8 +283,8 @@ impl StreamRequest for CacheRequest {
         match read {
             CacheRead::StatementGrants => hold!(grants::Grants),
             CacheRead::Runtime => hold!(cached_runtime::CachedRuntime),
-            CacheRead::Definitions => hold!(cached_definitions::BY_RANK),
-            CacheRead::StatementDefinitions => hold!(cached_definitions::SELECTED),
+            CacheRead::Definitions => hold!(cached_definitions::CachedDefinitions),
+            CacheRead::StatementDefinitions => hold!(statement_plans::StatementPlans),
             CacheRead::RetainedPlans => hold!(retained_definitions::RetainedPlans),
         }
     }

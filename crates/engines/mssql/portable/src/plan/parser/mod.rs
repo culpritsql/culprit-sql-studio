@@ -15,6 +15,7 @@ use super::OwnerPlan;
 
 mod hash_join;
 mod memory_feedback;
+mod memory_need;
 mod names;
 mod operator;
 mod page_server_io;
@@ -26,6 +27,7 @@ mod scan_completion;
 mod statement_input;
 mod statistics;
 mod writes;
+pub use memory_need::{MemoryNeed, MemoryStep, memory_need};
 pub use writes::{PlannedWrites, WriteTarget, planned_writes};
 
 #[cfg(any(feature = "native-profile", test))]

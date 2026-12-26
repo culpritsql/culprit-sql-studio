@@ -21,7 +21,7 @@ use crate::local_source::Detail;
 use crate::native_failures;
 use crate::operations::{cdc, change_capture::MssqlChangeCaptureFamily, change_feed, reads::change_capture};
 use crate::plan_cache::reads::cache_entry_memory;
-use crate::plan_cache::reads::capture::{cached_definitions, retained_definitions};
+use crate::plan_cache::reads::capture::{retained_definitions, statement_plans};
 use crate::plan_cache::reads::summary::summary_sql;
 use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
 use crate::platform;
@@ -1551,7 +1551,7 @@ pub const DECLARED: &[CaptureRead] = &[
         editions: &[],
         sources: &[STATEMENT_DEFINITIONS_SOURCE],
         rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Inclusive(cached_definitions::selected_budget),
+        limit: CaptureLimit::Inclusive(statement_plans::budget),
         uses: Uses::UNMEASURED,
         builtin_safety: false,
         measured_profile: false,

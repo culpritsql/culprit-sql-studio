@@ -56,6 +56,18 @@ impl CaptureRoom {
         Ok(true)
     }
 
+    /// The same for a row that also needs room on a page.
+    pub fn keep_on_page(&mut self, pages: &mut PageRoom, bytes: usize) -> Result<bool> {
+        if !self.has_row() {
+            return Ok(false);
+        }
+        if !pages.has_room(bytes) {
+            self.end();
+            return Ok(false);
+        }
+        self.keep(bytes)
+    }
+
     /// Whether another statement may run into its limit when the capture has only `left`.
     pub fn has_time(&self, left: Duration) -> bool {
         left >= self.statement_limit + RECHECK_RESERVE

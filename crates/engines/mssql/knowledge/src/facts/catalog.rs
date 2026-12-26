@@ -59,6 +59,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
             Self::MssqlPartitionBoundary(boundary) => boundary.key(),
             Self::MssqlCachedDefinition(definition) => definition.context.identity.key(),
             Self::MssqlRetainedPlan(definition) => definition.context.identity.key(),
+            Self::MssqlStatementPlan(named) => named.key(),
             _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
@@ -72,6 +73,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
             Self::MssqlPartitionBoundary(boundary) => boundary.is_valid(),
             Self::MssqlCachedDefinition(definition) => definition.is_valid(),
             Self::MssqlRetainedPlan(definition) => definition.is_valid(),
+            Self::MssqlStatementPlan(named) => named.is_valid(),
             _ => false,
         }
     }
@@ -80,6 +82,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
             Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(grammar),
             Self::MssqlCachedDefinition(definition) => definition.redact(),
             Self::MssqlRetainedPlan(definition) => definition.redact(),
+            Self::MssqlStatementPlan(named) => named.redact(),
             Self::MssqlPartitionBoundary(boundary) => {
                 if let Some(value) = &mut boundary.display_value {
                     value.redact_partition_bound(grammar);

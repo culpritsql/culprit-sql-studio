@@ -9,10 +9,7 @@ use crate::telemetry::streamed::cache_script as rows;
 use culprit_mssql_knowledge::{
     plan_cache::reads::{
         cached_definitions::{fixture, listed::STATEMENTS_PER_LIST},
-        capture::{
-            CacheCapture,
-            cached_definitions::{BY_RANK, ByRank, SELECTED},
-        },
+        capture::{CacheCapture, cached_definitions::CachedDefinitions, statement_plans::StatementPlans},
     },
     plan_cache::runtime::CachedStatementLocator,
     plan_capture::cache::{CacheFocus, CacheRead, CacheRow, CacheSelection},
@@ -27,7 +24,7 @@ fn busy() -> Rec {
 }
 
 /// The load is checked before the ranking and before each of the two lists.
-fn capture(loads: [Rec; 2]) -> StreamReader<StreamingRead, CacheCapture<ByRank>> {
+fn capture(loads: [Rec; 2]) -> StreamReader<StreamingRead, CacheCapture<CachedDefinitions>> {
     let row = rows::frame(CacheRead::Definitions, Some(true));
     let ranked = |at: usize| {
         let statement = replace(&row, &[("plan_handle", Val::Text(format!("0x{:04x}", at + 1)))]);
@@ -47,7 +44,7 @@ fn capture(loads: [Rec; 2]) -> StreamReader<StreamingRead, CacheCapture<ByRank>>
         .map(|statements| Ok(ReadBatch { rows: vec![row.clone(); statements], complete: true }));
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches: false };
     let budget = CollectionBudget::default();
-    StreamReader::bind(io, CacheCapture::new(BY_RANK, budget, None, "fixture.invalid".into(), 1433))
+    StreamReader::bind(io, CacheCapture::new(CachedDefinitions, budget, None, "fixture.invalid".into(), 1433))
 }
 
 #[tokio::test]
@@ -96,16 +93,15 @@ async fn a_question_about_a_statement_of_another_database_is_refused_before_the_
     let server = Server::Boxed(16);
     let row = in_this_database(&rows::frame(CacheRead::StatementDefinitions, Some(true)));
     let context = owner(server).await;
-    let own = CachedStatementLocator::from(&rows::statement_context(row.clone()));
+    let own = culprit_mssql_knowledge::plan_cache::reads::statement_plans::fixture::locator();
     for (database_id, read) in [(own.database_id, true), (own.database_id + 1, false)] {
         let mut answers = admitted();
-        answers
-            .extend::<[Answer; 2]>([(&["@plans xml"], vec![rows::binding_row(row.clone())]), (&[], vec![row.clone()])]);
+        answers.extend::<[Answer; 1]>([(&[], vec![row.clone()])]);
         let focus = CacheFocus {
             selected: CacheSelection::Statements(vec![CachedStatementLocator { database_id, ..own.clone() }]),
             owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
         };
-        let capture = CacheCapture::new(SELECTED, CollectionBudget::default(), Some(focus), HOST.into(), PORT);
+        let capture = CacheCapture::new(StatementPlans, CollectionBudget::default(), Some(focus), HOST.into(), PORT);
         let mut source = StreamReader::bind(server.answering(answers), capture);
         let opened = async {
             source.describe().await?;

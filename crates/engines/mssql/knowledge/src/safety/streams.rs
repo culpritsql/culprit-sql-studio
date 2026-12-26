@@ -7,7 +7,7 @@ use crate::catalog::{
 use crate::plan_cache::reads::{
     actual,
     cached_definitions::{Limits, listed},
-    cached_runtime, grants, relational_inputs, retained_definitions,
+    cached_runtime, grants, relational_inputs, retained_definitions, statement_plans,
 };
 use crate::query_store::reads::{compilation, costs};
 use crate::resources::{hyperscale_log_components as hyperscale, instance::pressure, reads::sql as resources};
@@ -62,7 +62,7 @@ pub(crate) fn cached_definitions(budget: &CollectionBudget) -> Result<Vec<String
 }
 
 pub(crate) fn statement_definitions(budget: &CollectionBudget) -> Result<Vec<String>> {
-    Ok(admitted(vec![listed::list_sql(&Limits::from_budget(budget)?)]))
+    Ok(admitted(vec![statement_plans::sql(&Limits::from_budget(budget)?)]))
 }
 
 pub(crate) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {

@@ -157,6 +157,7 @@ where
             | Self::MssqlDmlTrigger(_)
             | Self::MssqlPartitionBoundary(_)
             | Self::MssqlCachedDefinition(_)
+            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)

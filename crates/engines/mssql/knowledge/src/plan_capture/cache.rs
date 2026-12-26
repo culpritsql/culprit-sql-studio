@@ -2,7 +2,7 @@
 use super::DefinitionRead;
 use crate::dataset::LocalResourceRead;
 use crate::plan_cache::{
-    definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition},
+    definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition, MssqlStatementPlan},
     runtime::{CachedStatementContext, CachedStatementIdentity, CachedStatementLocator, CachedStatementRuntime},
 };
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
@@ -85,6 +85,7 @@ pub enum CacheRow {
     StatementGrants(Box<crate::plan_cache::grants::StatementGrantStatistics>),
     Runtime(Box<CachedStatementRuntime>),
     Definition(Box<DefinitionRead<MssqlCachedDefinition>>),
+    StatementPlan(Box<MssqlStatementPlan>),
     Retained(Box<DefinitionRead<MssqlRetainedPlanDefinition>>),
 }
 impl CacheRow {
@@ -92,19 +93,22 @@ impl CacheRow {
         match self {
             Self::StatementGrants(_) => read == CacheRead::StatementGrants,
             Self::Runtime(_) => read == CacheRead::Runtime,
-            Self::Definition(_) => matches!(read, CacheRead::Definitions | CacheRead::StatementDefinitions),
+            Self::Definition(_) => read == CacheRead::Definitions,
+            Self::StatementPlan(_) => read == CacheRead::StatementDefinitions,
             Self::Retained(_) => read == CacheRead::RetainedPlans,
         }
     }
 
-    pub(crate) fn statement_mut(&mut self) -> &mut CachedStatementIdentity {
+    /// The name of a row that the cache can have twice. A question names each of its statements once.
+    pub(crate) fn counted_statement(&mut self) -> Option<&mut CachedStatementIdentity> {
         let context = match self {
+            Self::StatementPlan(_) => return None,
             Self::StatementGrants(row) => &mut row.context,
             Self::Runtime(row) => &mut row.context,
             Self::Definition(read) => &mut read.definition.context,
             Self::Retained(read) => &mut read.definition.context,
         };
-        &mut context.identity
+        Some(&mut context.identity)
     }
 }
 /// What a question asks the cache for, and the server that has to answer it.

@@ -104,7 +104,12 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
     use crate::telemetry::streamed::cache_script as rows;
     let writable = (kind != CacheRead::StatementGrants).then_some(true);
     let row = in_this_database(&rows::frame(kind, writable));
-    let statement = rows::statement_context(row.clone());
+    // The answer to a question about single statements names a statement only by its place.
+    let named = match kind {
+        CacheRead::StatementDefinitions => in_this_database(&rows::frame(CacheRead::Definitions, writable)),
+        _ => row.clone(),
+    };
+    let statement = rows::statement_context(named.clone());
     let layouts = match kind {
         CacheRead::Runtime => vec![vec![], rows::spill_columns()],
         CacheRead::StatementGrants => vec![vec![rows::grant_columns(true)]],
@@ -128,8 +133,8 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
         for (layout, selected) in layouts.iter().flat_map(|layout| selections.iter().map(move |one| (layout, *one))) {
             let mut answers = admitted();
             answers.extend::<[Answer; 6]>([
-                (&["AS statements"], rows::ranking(&row)),
-                (&["@plans xml"], vec![rows::binding_row(row.clone())]),
+                (&["AS statements"], rows::ranking(&named)),
+                (&["@plans xml"], vec![rows::binding_row(named.clone())]),
                 (&["sys.all_columns"], layout.clone()),
                 (&["AS last_actual"], vec![rows::feature(1, 1)]),
                 (&["LAST_QUERY_PLAN_STATS"], vec![Rec::of(&[("value", Val::Int(1))])]),

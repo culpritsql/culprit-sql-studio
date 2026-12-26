@@ -2,7 +2,7 @@
 use super::{super::MssqlAnswer, LendsFollowups, Proof, invalid};
 use crate::{
     facts::MssqlFact,
-    plan_cache::definitions::{MssqlCachedDefinition, scope},
+    plan_cache::definitions::{MssqlStatementPlan, scope},
     request_work::{
         memory::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS},
         task_space::TaskSpaceObservation,
@@ -85,19 +85,16 @@ where
         LogRateAnswer::from_components(read.receipts, components)
     }
 
-    fn definitions<'a, Host: LendsFollowups<Self, N, L>>(
-        read: &VerifiedRead<'a, Host>,
-    ) -> impl Iterator<Item = Result<AnswerFact<'a, MssqlCachedDefinition>>> {
-        let source = read.rows.source();
-        read.facts(move |fact| scope::cached_definition(fact, source))
+    fn statement_plan(&self) -> Option<&MssqlStatementPlan> {
+        if let Self::MssqlStatementPlan(found) = self { Some(found) } else { None }
     }
 
     fn statement_definitions<Host: LendsFollowups<Self, N, L>>(
         read: VerifiedRead<'_, Host>,
         proof: &Proof<N, L>,
     ) -> Result<StatementDefinitionsAnswer> {
-        let definitions = Self::definitions::<Host>(&read).collect::<Vec<_>>();
-        StatementDefinitionsAnswer::from_definitions(read.receipts, proof, definitions)
+        let plans = read.facts(Self::statement_plan).collect::<Result<Vec<_>>>()?;
+        StatementDefinitionsAnswer::from_plans(read.receipts, proof, plans)
     }
 
     /// The plan that the server kept, which says nothing about how this run of it went.
@@ -220,7 +217,8 @@ where
             }
             MssqlAnswer::LogRate(answer) => return answer.verify_selection(complete, read.facts(Self::component)),
             MssqlAnswer::StatementDefinitions(answer) => {
-                return answer.verify_selection(complete, Self::definitions::<Host>(&read));
+                return answer
+                    .verify_selection(complete, read.facts(Self::statement_plan).collect::<Result<Vec<_>>>()?);
             }
             MssqlAnswer::TemporaryResources(answer) => {
                 return answer.verify_selection(declared, complete, &Self::task_rows::<Host>(&read)?);

@@ -9,7 +9,7 @@ use crate::agent_jobs::{
 };
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
 use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
-use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
+use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition, MssqlStatementPlan};
 use crate::plan_cache::grants::{StatementGrantSnapshot, StatementGrantStatistics};
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
@@ -206,6 +206,7 @@ pub enum MssqlFact<Request, Source, Row> {
     MssqlDmlTrigger(Box<MssqlDmlTrigger>),
     MssqlPartitionBoundary(Box<MssqlPartitionBoundary>),
     MssqlCachedDefinition(Box<MssqlCachedDefinition>),
+    MssqlStatementPlan(Box<MssqlStatementPlan>),
     MssqlRetainedPlan(Box<MssqlRetainedPlanDefinition>),
     AvailabilityGroup(Box<AvailabilityReplicaSample>),
     GeoLink(Box<GeoReplicationSample>),
@@ -501,6 +502,10 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
                 fields.add(Sql, "statement/payload", &definition.statement.payload);
                 fields.add(Plan, "estimated_plan/payload", &definition.estimated_plan.payload);
             }
+            Self::MssqlStatementPlan(named) => {
+                fields.add(Sql, "statement/payload", &named.statement.payload);
+                fields.add(Plan, "plan/payload", &named.plan.payload);
+            }
             Self::MssqlRetainedPlan(retained) => {
                 fields.add(Sql, "statement/payload", &retained.statement.payload);
                 fields.add(Plan, "batch_plan/payload", &retained.batch_plan.payload);
@@ -692,6 +697,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlDmlTrigger(_)
             | Self::MssqlPartitionBoundary(_)
             | Self::MssqlCachedDefinition(_)
+            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
@@ -812,6 +818,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlDmlTrigger(_)
             | Self::MssqlPartitionBoundary(_)
             | Self::MssqlCachedDefinition(_)
+            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)
@@ -909,6 +916,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlDmlTrigger(_)
             | Self::MssqlPartitionBoundary(_)
             | Self::MssqlCachedDefinition(_)
+            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_) => {}
             // Whole reads belong to a scan. The archive takes their rows one by one.
             Self::ManagedInstanceResources(_)
@@ -1350,6 +1358,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::MssqlDmlTrigger(_)
             | Self::MssqlPartitionBoundary(_)
             | Self::MssqlCachedDefinition(_)
+            | Self::MssqlStatementPlan(_)
             | Self::MssqlRetainedPlan(_)
             | Self::AvailabilityGroup(_)
             | Self::GeoLink(_)

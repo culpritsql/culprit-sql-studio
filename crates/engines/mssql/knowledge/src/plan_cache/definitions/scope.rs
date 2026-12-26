@@ -167,16 +167,7 @@ pub fn parameter_context_matches_source(
         && proof.matches_contents(definition)
 }
 
-/// The row of a question about cached statements, if its proofs belong to the read that brought it.
-pub fn cached_definition<'a, Request, Source, Row>(
-    fact: &'a MssqlFact<Request, Source, Row>,
-    source: &impl OriginalDefinitions,
-) -> Option<&'a MssqlCachedDefinition> {
-    let MssqlFact::MssqlCachedDefinition(definition) = fact else { return None };
-    cached_plan_proofs_match(definition, source).then_some(definition)
-}
-
-/// The same for the kept plan of a request.
+/// The kept plan of a request, if its proofs belong to the read that brought it.
 pub fn retained_plan<'a, Request, Source, Row>(
     fact: &'a MssqlFact<Request, Source, Row>,
     source: &impl OriginalDefinitions,

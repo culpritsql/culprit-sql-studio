@@ -3,6 +3,9 @@ use crate::row::{NativeRow, database_writable};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
+/// What [`Projection::AcquisitionFrame`] adds to a row, inside its own batch.
+pub const ROLE_COLUMN: &str = "@culprit_cache_updateability AS updateability";
+
 #[derive(Clone, Copy)]
 pub enum Projection {
     Statement,
@@ -13,10 +16,9 @@ impl Projection {
     pub fn context_columns(self, cache: &str, text: &str, database: &str) -> String {
         match self {
             Self::Statement => super::context_columns_from(cache, text, database),
-            Self::AcquisitionFrame => format!(
-                "{},@culprit_cache_updateability AS updateability",
-                Self::Statement.context_columns(cache, text, database),
-            ),
+            Self::AcquisitionFrame => {
+                format!("{},{ROLE_COLUMN}", Self::Statement.context_columns(cache, text, database),)
+            }
         }
     }
 

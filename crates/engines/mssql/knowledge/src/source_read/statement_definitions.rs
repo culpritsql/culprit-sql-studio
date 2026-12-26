@@ -1,7 +1,7 @@
 //! The texts and plans of the statements that an incident names, as the plan cache still has them after the poll. A
 //! statement that isn't there any more is an answer too: nobody has to ask for it again.
 use super::prerequisite::MssqlPrerequisite;
-use crate::plan_cache::{definitions::MssqlCachedDefinition, runtime::CachedStatementLocator};
+use crate::plan_cache::{definitions::MssqlStatementPlan, runtime::CachedStatementLocator};
 use culprit_model::{Result, SourceState, locate_error};
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
@@ -20,9 +20,8 @@ pub const MAX_SELECTED_STATEMENTS: usize = 16;
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct SelectedStatement {
     pub locator: CachedStatementLocator,
-    /// The records with its text and plan, more than one if it was compiled again. After a complete read, none means
-    /// that the cache of this database doesn't have the statement: it was removed, or it has never run to its end.
-    pub definitions: Vec<DiagnosticEvidenceRef>,
+    /// The record with its text and plan. After a complete read, none means that the server has removed the plan.
+    pub plan: Option<DiagnosticEvidenceRef>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -50,21 +49,19 @@ pub fn admits_selection(statements: &[CachedStatementLocator]) -> bool {
 fn select<'a>(
     result: &DiagnosticCaptureRef,
     asked: impl IntoIterator<Item = &'a CachedStatementLocator>,
-    definitions: impl IntoIterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlCachedDefinition)>>,
+    plans: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a MssqlStatementPlan)>,
 ) -> Result<Vec<SelectedStatement>> {
     let invalid = || locate_error!(CollectionStop::InvalidPage.error());
-    let mut statements = asked
-        .into_iter()
-        .map(|locator| SelectedStatement { locator: locator.clone(), definitions: Vec::new() })
-        .collect::<Vec<_>>();
-    for definition in definitions {
-        let (receipt, definition) = definition?;
-        let key = definition.context.identity.key()?;
-        if !matches_receipt(receipt, result) || definition_key(receipt) != Some(key.as_str()) {
+    let mut statements =
+        asked.into_iter().map(|locator| SelectedStatement { locator: locator.clone(), plan: None }).collect::<Vec<_>>();
+    for (receipt, found) in plans {
+        let statement = statements.get_mut(found.place as usize).ok_or_else(invalid)?;
+        let is_its_own = statement.locator.is_same(&found.locator)
+            && matches_receipt(receipt, result)
+            && definition_key(receipt) == Some(found.key()?.as_str());
+        if !is_its_own || statement.plan.replace(receipt.clone()).is_some() {
             return Err(invalid());
         }
-        let statement = statements.iter_mut().find(|statement| statement.locator.finds(&definition.context));
-        statement.ok_or_else(invalid)?.definitions.push(receipt.clone());
     }
     Ok(statements)
 }
@@ -81,14 +78,14 @@ fn matches_receipt(receipt: &DiagnosticEvidenceRef, result: &DiagnosticCaptureRe
 }
 
 impl StatementDefinitionsAnswer {
-    pub fn from_definitions<'a, Row>(
+    pub fn from_plans<'a, Row>(
         read: SnapshotReceipts,
         prerequisite: &'a MssqlPrerequisite<Row>,
-        definitions: impl IntoIterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlCachedDefinition)>>,
+        plans: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a MssqlStatementPlan)>,
     ) -> Result<Self> {
         let asked = prerequisite.statements().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         let answer = Self {
-            statements: select(&read.result, asked, definitions)?,
+            statements: select(&read.result, asked, plans)?,
             basis: read.basis,
             basis_context: read.basis_context,
             result: read.result,
@@ -100,14 +97,14 @@ impl StatementDefinitionsAnswer {
 
     pub fn is_valid(&self) -> bool {
         let asked = self.statements.iter().map(|statement| statement.locator.clone()).collect::<Vec<_>>();
-        let has_definitions = self.definitions().next().is_some();
+        let has_plans = self.plans().next().is_some();
         self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && admits_selection(&asked)
-            && self.definitions().all(|receipt| matches_receipt(receipt, &self.result))
+            && self.plans().all(|receipt| matches_receipt(receipt, &self.result))
             && match self.source_state {
-                SourceState::Collected => has_definitions,
+                SourceState::Collected => has_plans,
                 SourceState::Partial => true,
-                SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => !has_definitions,
+                SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => !has_plans,
             }
     }
 
@@ -117,29 +114,27 @@ impl StatementDefinitionsAnswer {
             .is_some_and(|asked| asked.iter().eq(self.statements.iter().map(|statement| &statement.locator)))
     }
 
-    /// A definition that is missing from an incomplete archive doesn't take the saved answer back. One that the answer
+    /// A plan that is missing from an incomplete archive doesn't take the saved answer back. One that the answer
     /// doesn't know does.
     pub fn verify_selection<'a>(
         &'a self,
         read_complete: bool,
-        definitions: impl IntoIterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlCachedDefinition)>>,
+        plans: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a MssqlStatementPlan)>,
     ) -> Result<()> {
-        let found = select(&self.result, self.statements.iter().map(|statement| &statement.locator), definitions)?;
+        let found = select(&self.result, self.statements.iter().map(|statement| &statement.locator), plans)?;
         let agrees = match read_complete {
             true => found == self.statements,
-            false => found.iter().zip(&self.statements).all(|(found, saved)| {
-                found.definitions.iter().all(|definition| saved.definitions.contains(definition))
-            }),
+            false => found.iter().zip(&self.statements).all(|(found, saved)| found.plan.is_none() || found == saved),
         };
         agrees.then_some(()).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
     }
 
-    pub fn definitions(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.statements.iter().flat_map(|statement| &statement.definitions)
+    pub fn plans(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.statements.iter().filter_map(|statement| statement.plan.as_ref())
     }
 
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        std::iter::once(&self.basis).chain(self.definitions())
+        std::iter::once(&self.basis).chain(self.plans())
     }
 }
 
