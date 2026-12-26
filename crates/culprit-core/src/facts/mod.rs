@@ -57,10 +57,7 @@ use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
-use culprit_mysql_knowledge::galera::ClusterHealth;
-use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_protocol::DefinitionReference;
-use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 culprit_knowledge_roster::engine_facts! {
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -241,10 +238,6 @@ impl EngineFact {
         self.with_native_failures(|buffer| buffer.source().count)
     }
 
-    pub fn is_operational_health(&self) -> bool {
-        ask!(health, self, |fact| fact.is_operational_health(), false)
-    }
-
     pub fn is_jobs_fact(&self) -> bool {
         ask!(jobs, self, |fact| fact.is_jobs_fact(), false)
     }
@@ -411,9 +404,8 @@ pub struct CountersSummary<'a> {
     pub spaces: Vec<&'a SpaceUsage>,
     pub counters: Vec<&'a OperationalCounter>,
     pub sequences: Vec<&'a SequenceCapacity>,
-    pub multixacts: Vec<&'a FreezeAge>,
-    pub sqlite: Option<&'a SqliteFileHealth>,
-    pub cluster: Option<&'a ClusterHealth>,
+    /// What only the engine of the server records about its health.
+    pub health: Vec<&'a EngineFact>,
 }
 
 impl Snapshot {
@@ -425,9 +417,12 @@ impl Snapshot {
             spaces: self.spaces().collect(),
             counters: self.counters().collect(),
             sequences: self.sequences().collect(),
-            multixacts: self.observations.iter().filter_map(|obs| obs.body.engine_fact()?.as_multixact()).collect(),
-            sqlite: sqlite::file_health(self),
-            cluster: mysql::cluster_health(self),
+            health: self
+                .observations
+                .iter()
+                .filter_map(|obs| obs.body.engine_fact())
+                .filter(|fact| fact.health_text().is_some())
+                .collect(),
         }
     }
 
@@ -436,7 +431,7 @@ impl Snapshot {
     pub fn has_operational_health(&self) -> bool {
         self.observations.iter().any(|obs| match &obs.body {
             ObservationBody::Space(_) | ObservationBody::Counter(_) | ObservationBody::Sequence(_) => true,
-            ObservationBody::Engine(fact) => fact.is_operational_health(),
+            ObservationBody::Engine(fact) => fact.health_text().is_some(),
             _ => false,
         })
     }

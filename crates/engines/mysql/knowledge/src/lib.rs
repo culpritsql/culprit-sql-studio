@@ -37,6 +37,7 @@ pub mod operations;
 mod own_answers;
 pub mod own_conditions;
 mod own_failures;
+mod own_health;
 pub mod own_histories;
 mod own_incidents;
 pub mod own_rows;

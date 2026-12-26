@@ -19,6 +19,7 @@ pub mod foreign_key_words;
 pub mod foreign_keys;
 pub mod guidance;
 mod own_answers;
+mod own_health;
 pub mod own_rows;
 pub mod own_scans;
 pub mod plan_labels;

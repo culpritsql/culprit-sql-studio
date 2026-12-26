@@ -126,13 +126,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         }
     }
 
-    pub fn as_multixact(&self) -> Option<&FreezeAge> {
-        match self {
-            Self::MultixactFreezeAge(age) => Some(age),
-            _ => None,
-        }
-    }
-
     pub fn jobs_context(&self) -> Option<&culprit_protocol::NativeReadContext> {
         match self {
             Self::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
@@ -210,10 +203,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
     ) -> Option<culprit_check_kit::sections::failures::FailureView<'_, PostgresLogFailureObservation>> {
         let Self::LogFailures(buffer) = self else { return None };
         Some(crate::native_failures::view(buffer))
-    }
-
-    pub fn is_operational_health(&self) -> bool {
-        matches!(self, Self::MultixactFreezeAge(_))
     }
 
     pub fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot<Focus, Row>> {

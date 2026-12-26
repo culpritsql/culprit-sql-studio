@@ -36,26 +36,12 @@ impl SqliteFact {
         };
         (source, culprit_model::MeasurementScope::Database)
     }
-
-    pub fn is_operational_health(&self) -> bool {
-        self.file_health().is_some()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::foreign_keys::BrokenForeignKey;
-
-    #[test]
-    fn sqlite_file_health_fact_is_operational_health() {
-        let fact = SqliteFact::FileHealth(Box::new(SqliteFileHealth { wal_bytes: Some(4096.0), before: None }));
-        assert!(fact.is_operational_health());
-        assert!(
-            !SqliteFact::BrokenForeignKeys(Box::default()).is_operational_health(),
-            "the rows say nothing of health"
-        );
-    }
 
     #[test]
     fn a_broken_key_keeps_its_count_and_not_its_row_ids() {

@@ -211,7 +211,8 @@ fn cluster_health_words(case: &ClusterCase) -> Words {
     }
 }
 
-fn node_state(health: &ClusterHealth) -> String {
+/// How the node answered when it was asked, for the finding and for the waits.
+pub(crate) fn node_state(health: &ClusterHealth) -> String {
     [
         t!(
             "check.cluster_health.summary.status",

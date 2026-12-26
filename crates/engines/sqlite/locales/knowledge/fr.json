@@ -87,6 +87,9 @@
       "ui.schema_model.virtual_missing": "5c327710ef8740d0c2b55020fddf41fd19fb1b13b9ade58d1079a036ad7806dd",
       "view.dashboard.replication.none_sqlite": "5b718db3693abe72657d3f433c79c3cc59284e71f653600ec6836f4a7c68a676",
       "view.dashboard.waits.sqlite": "61bec10b3847e52680a985efcd98052c06a70f95cf5e48f210d022c5b6592fac",
+      "view.health.sqlite_wal": "16082ada0d8c944c75bdaec858466659da7ecfeecb0bd96121ee35631894a5d9",
+      "view.health.sqlite_wal_limit": "f35dbcc26b298842de28759a93380f81a9968066c30a099278465fe8104c8050",
+      "view.health.sqlite_wal_unknown": "a7de77c51cb35e38146b01a2b76e34826d3948b55b6b25e45bff7f56d3181dd9",
       "view.waits.source.sqlite": "cafa80b397636cf3b9b8bb5ffe5cc63840ea2a1eefcfc80a9ebc9e214a85fa41"
     }
   },
@@ -176,5 +179,8 @@
   "ui.schema_model.virtual_missing": "La définition d’origine de la table virtuelle n’a pas été collectée. Lisez-la dans la base de données avant de la recréer.",
   "view.dashboard.replication.none_sqlite": "Un fichier SQLite n’a pas de réplicas : rien ne peut prendre de retard.",
   "view.dashboard.waits.sqlite": "SQLite ne garde aucune trace des attentes : il n’a pas de serveur, et un processus d’écriture qui doit attendre reçoit SQLITE_BUSY dans l’application.",
+  "view.health.sqlite_wal": "Allocation du WAL SQLite lors de l’analyse : {size}.",
+  "view.health.sqlite_wal_limit": "L’allocation ne mesure pas le travail qui n’a pas encore fait l’objet d’un point de contrôle.",
+  "view.health.sqlite_wal_unknown": "Allocation du WAL SQLite lors de l’analyse : inconnue.",
   "view.waits.source.sqlite": "SQLite ne conserve aucune attente"
 }

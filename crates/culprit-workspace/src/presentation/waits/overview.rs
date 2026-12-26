@@ -86,11 +86,6 @@ impl<'a> RetainedOverview<'a> {
             )
             .expect("writing to a String");
         }
-        if let Some(wal) = &self.operations.sqlite {
-            let size = wal.wal_bytes.map_or_else(|| t!("cli.unknown"), format::bytes);
-            writeln!(text, "{} {}", t!("cli.waits.wal", size = size), t!("cli.waits.wal_not_work"))
-                .expect("writing to a String");
-        }
         for seq in &self.operations.sequences {
             let line = t!(
                 "cli.waits.sequence",
@@ -103,24 +98,8 @@ impl<'a> RetainedOverview<'a> {
             writeln!(text, "{}: {line} {}", seq.name, t!("cli.waits.sequence_no_forecast"))
                 .expect("writing to a String");
         }
-        for age in &self.operations.multixacts {
-            writeln!(text, "{}: {}", age.subject, t!("cli.waits.multixact", age = format::count(age.age)))
-                .expect("writing to a String");
-        }
-        if let Some(cluster) = &self.operations.cluster {
-            let state = cluster.local_state.clone().unwrap_or_else(|| t!("cli.waits.state_unknown"));
-            writeln!(
-                text,
-                "{}",
-                t!(
-                    "cli.waits.galera",
-                    ready = flag_label(cluster.ready),
-                    connected = flag_label(cluster.connected),
-                    primary = flag_label(cluster.primary_component),
-                    state = state
-                )
-            )
-            .expect("writing to a String");
+        for line in self.operations.health.iter().filter_map(|fact| fact.health_text()) {
+            writeln!(text, "{line}").expect("writing to a String");
         }
         text
     }
@@ -130,13 +109,6 @@ fn scope_label(scope: FileScope) -> String {
     match scope {
         FileScope::Database => t!("cli.waits.scope.database"),
         FileScope::Server => t!("cli.waits.scope.server"),
-    }
-}
-fn flag_label(value: Option<bool>) -> String {
-    match value {
-        Some(true) => t!("cli.yes"),
-        Some(false) => t!("cli.no"),
-        None => t!("cli.unknown"),
     }
 }
 

@@ -42,6 +42,7 @@ mod own_cleanup;
 mod own_commits;
 pub mod own_conditions;
 mod own_failures;
+mod own_health;
 pub mod own_histories;
 mod own_incidents;
 mod own_logs;

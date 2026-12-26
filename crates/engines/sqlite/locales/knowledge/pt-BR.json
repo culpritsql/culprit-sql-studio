@@ -15,6 +15,9 @@
       "ui.schema_model.virtual_missing": "5c327710ef8740d0c2b55020fddf41fd19fb1b13b9ade58d1079a036ad7806dd",
       "view.dashboard.replication.none_sqlite": "5b718db3693abe72657d3f433c79c3cc59284e71f653600ec6836f4a7c68a676",
       "view.dashboard.waits.sqlite": "61bec10b3847e52680a985efcd98052c06a70f95cf5e48f210d022c5b6592fac",
+      "view.health.sqlite_wal": "16082ada0d8c944c75bdaec858466659da7ecfeecb0bd96121ee35631894a5d9",
+      "view.health.sqlite_wal_limit": "f35dbcc26b298842de28759a93380f81a9968066c30a099278465fe8104c8050",
+      "view.health.sqlite_wal_unknown": "a7de77c51cb35e38146b01a2b76e34826d3948b55b6b25e45bff7f56d3181dd9",
       "view.waits.source.sqlite": "cafa80b397636cf3b9b8bb5ffe5cc63840ea2a1eefcfc80a9ebc9e214a85fa41"
     }
   },
@@ -32,5 +35,8 @@
   "ui.schema_model.virtual_missing": "A definição original da tabela virtual não foi coletada. Leia-a do banco de dados antes de recriá-la.",
   "view.dashboard.replication.none_sqlite": "Um arquivo SQLite não tem réplicas: nada pode ficar atrasado.",
   "view.dashboard.waits.sqlite": "O SQLite não mantém registro de esperas: ele não tem servidor, e uma gravação que precisa aguardar recebe SQLITE_BUSY na aplicação.",
+  "view.health.sqlite_wal": "Alocação do WAL do SQLite na varredura: {size}.",
+  "view.health.sqlite_wal_limit": "A alocação não mede trabalho sem checkpoint.",
+  "view.health.sqlite_wal_unknown": "Alocação do WAL do SQLite na varredura: desconhecida.",
   "view.waits.source.sqlite": "O SQLite não mantém esperas"
 }

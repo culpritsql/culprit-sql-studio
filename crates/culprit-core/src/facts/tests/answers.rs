@@ -60,12 +60,13 @@ fn the_health_an_engine_records_reaches_the_counters_summary() {
     for snapshot in [&postgres, &mysql, &sqlite] {
         assert!(snapshot.has_operational_health(), "{:?}", snapshot.server.engine);
     }
-    assert_eq!(postgres.counters_summary().multixacts.iter().map(|age| age.age).collect::<Vec<_>>(), [1000.0]);
-    assert_eq!(mysql.counters_summary().cluster.unwrap().local_state.as_deref(), Some("Joined"));
-    assert_eq!(sqlite.counters_summary().sqlite.unwrap().wal_bytes, Some(4096.0));
+    assert_eq!(postgres.counters_summary().health, [&multixact()]);
+    assert_eq!(mysql.counters_summary().health, [&cluster()]);
+    assert_eq!(sqlite.counters_summary().health, [&file_health()]);
     let yugabyte: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
     assert!(!yugabyte.has_operational_health(), "a node reading is not a health verdict");
+    assert!(yugabyte.counters_summary().health.is_empty());
 }
 
 #[test]

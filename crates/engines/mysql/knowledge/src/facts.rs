@@ -176,10 +176,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
-    pub fn is_operational_health(&self) -> bool {
-        matches!(self, Self::ClusterHealth(_))
-    }
-
     pub fn is_jobs_fact(&self) -> bool {
         matches!(self, Self::ScheduledEvents { .. })
     }

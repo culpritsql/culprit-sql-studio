@@ -5,6 +5,7 @@ use crate::{CommitPipelineFact, Observation};
 use culprit_check_kit::{
     own_cleanup::{CleanupFinding, CleanupParts, CleanupRow, OwnCleanup, invalid_cleanup},
     own_commits::{CommitRow, CommitWords, OwnCommits},
+    own_health::OwnHealth,
 };
 use culprit_model::{
     Error, Result, SourceOutcome, cleanup_report::CleanupReference, locate_error, t, time::ResetMarker,
@@ -31,6 +32,11 @@ pub(crate) fn cleanup_parts(rows: &[&Observation], sources: &[SourceOutcome]) ->
 }
 
 impl EngineFact {
+    /// What the fact says about the health of its server, in the words of its engine. `None` if it's about something else.
+    pub fn health_text(&self) -> Option<String> {
+        ask!(health, self, |own| own.health_text(), None)
+    }
+
     /// The row of the report on commits that this fact is, if its engine puts it there.
     pub(crate) fn commit_observation(&self, original: CommitPipelineOriginal) -> Option<CommitPipelineFact> {
         ask!(

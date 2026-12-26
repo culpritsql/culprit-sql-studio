@@ -893,6 +893,7 @@ keys = [
   "view.dashboard.waits.postgres",
   "view.dashboard.waits.postgres_io_timing",
   "view.dashboard.waits.postgres_sample",
+  "view.health.multixact",
   "view.jobs.configuration_check.recorded",
   "view.jobs.limit.duplicates",
   "view.jobs.limit.history",
@@ -1079,6 +1080,9 @@ keys = [
   "ui.schema_model.virtual_missing",
   "view.dashboard.replication.none_sqlite",
   "view.dashboard.waits.sqlite",
+  "view.health.sqlite_wal",
+  "view.health.sqlite_wal_limit",
+  "view.health.sqlite_wal_unknown",
   "view.waits.source.sqlite",
 ]
 

@@ -338,6 +338,7 @@
   "view.dashboard.waits.postgres": "PostgreSQL keeps no history of what sessions wait on.",
   "view.dashboard.waits.postgres_io_timing": "Turn on track_io_timing to measure disk time per statement, or sample what it waits on right now.",
   "view.dashboard.waits.postgres_sample": "Sample what it waits on right now to see where time goes.",
+  "view.health.multixact": "{age} MultiXact IDs old when scanned (independent of ordinary XID age).",
   "view.jobs.configuration_check.recorded": "A function is configured to validate job configuration when the job is created or altered. This current metadata does not establish a past run’s procedure or outcome.",
   "view.jobs.continuous_aggregates.boolean": "{value, select, true {Yes} false {No} other {Unknown}}",
   "view.jobs.continuous_aggregates.boundary": "Materialization boundary (exclusive)",
