@@ -486,6 +486,9 @@ fn selected_database_request_absence_does_not_authorize_idle_connection_with_a_f
     assert!(!query.contains("sys.dm_exec_connections"));
     assert_eq!(query.matches("FROM sys.dm_exec_sessions s").count(), 1);
     assert!(query.contains("PARTITION BY st.session_id"));
+    // Joined as it is, the view has a row per database, and the sort of them asks for a grant from the queue for large ones.
+    assert_eq!(query.matches("sys.dm_tran_database_transactions").count(), 1);
+    assert!(query.contains("sys.dm_tran_database_transactions d\n") && query.contains("GROUP BY d.transaction_id) dt"));
     assert!(!query.contains("WHERE st.session_id=s.session_id"));
     assert!(
         !crate::activity::reads::held::visibility::connections()
