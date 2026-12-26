@@ -186,16 +186,27 @@ impl WorkerStarvationFixture<'_> {
 
     /// The workers and the queued requests of each scheduler, to show why a probe still found a free worker.
     pub async fn scheduler_loads(&self) -> Result<Vec<String>> {
-        let mut client = self.fixture.client("mssql-worker-scheduler-loads").await?;
-        let rows = crate::conn::query(
-            &mut client,
-            "SELECT /* culprit fixture */ CONCAT(scheduler_id,': ',current_workers_count,' workers, ',active_workers_count,' active, ',work_queue_count,' queued') AS scheduler_load
+        self.lines(
+            "SELECT /* culprit fixture */ CONCAT(scheduler_id,': ',current_workers_count,' workers, ',active_workers_count,' active, ',work_queue_count,' queued') AS line
              FROM sys.dm_os_schedulers WHERE status='VISIBLE ONLINE' ORDER BY scheduler_id",
         )
         .await
-        .map_err(map_error);
+    }
+
+    /// How many tasks wait, and for what.
+    pub async fn waiting_tasks(&self) -> Result<Vec<String>> {
+        self.lines(
+            "SELECT /* culprit fixture */ CONCAT(COUNT(*),' ',CASE WHEN GROUPING(wait_type)=1 THEN N'in all' ELSE COALESCE(wait_type,N'without a name') END) AS line
+             FROM sys.dm_os_waiting_tasks GROUP BY ROLLUP(wait_type) ORDER BY COUNT(*) DESC",
+        )
+        .await
+    }
+
+    async fn lines(&self, sql: &str) -> Result<Vec<String>> {
+        let mut client = self.fixture.client("mssql-worker-shortage-numbers").await?;
+        let rows = crate::conn::query(&mut client, sql).await.map_err(map_error);
         owned_case::retire(client).await?;
-        rows?.iter().map(|row| text(row, "scheduler_load")).collect()
+        rows?.iter().map(|row| text(row, "line")).collect()
     }
 
     /// Ends the burst and waits for its actors while the sustained actors remain blocked on the gate.

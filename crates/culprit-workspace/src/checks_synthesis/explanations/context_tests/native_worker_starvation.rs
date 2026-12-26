@@ -24,6 +24,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
+    LimitedResource,
     derived_diagnosis::DerivedAttributionStatus,
     error::{ErrorCode, Result},
     error_detail::CollectionStop,
@@ -77,8 +78,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     // The burst sends requests until `drain_burst`, so these captures find a queue however long they take.
     let shared_subject = CollectionSubject::Shared { resource: started.instance.clone() };
     let op_sel = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    // Nobody polls an instance, so these two reads alone have to open its incident and to ask who holds the workers. The
-    // reads of its databases wait until the server has less to do.
+    // Nobody polls an instance, so these two reads alone have to open its incident and to ask who holds the workers.
     let (mut checkpoint, mut opened, mut queue_during_burst, mut schedulers) = (None, None, Vec::new(), Vec::new());
     for _ in 0..2 {
         let read =
@@ -92,6 +92,13 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         checkpoint = Some(update.checkpoint);
         schedulers.push(read);
     }
+    // A server that is short of workers has hundreds of waiting tasks, and still says what it is short of. Only the reads
+    // that add to that wait.
+    let waiting = fixture.waiting_tasks().await?;
+    let refused = Box::pin(readers::database_read(fixture, cancellation))
+        .await
+        .inspect_err(|error| report_failure("worker load of a database read", error))?;
+    assert_eq!((refused.resource, refused.value.is_some()), (Some(LimitedResource::Workers), true), "{refused:?}");
     let checkpoint = checkpoint.expect("two reads");
     assert!(checkpoint.watch.is_none(), "no poll took part");
     assert_eq!(checkpoint.episodes.len(), 1, "one incident for all schedulers: {queue_during_burst:?}");
@@ -221,6 +228,8 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         "starved_probe_status": format!("{:?}", started.starved_probe_status),
         "starved_probe_shutdown": format!("{:?}", started.starved_probe_shutdown),
         "worker_queue_during_burst": queue_during_burst,
+        "waiting_tasks_during_burst": waiting,
+        "refused_database_read": refused,
         "worker_queue_after_recovery": queue_after_recovery,
         "assigned_workers": report.evidence.assigned_workers,
         "observed_tasks": report.evidence.observed_tasks,
