@@ -2,10 +2,13 @@
 use culprit_model::{
     Error, ErrorCode, Result, SourceOutcome, SourceState, format, i18n, key, locate_error, message, t,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, captured_snapshot::CapturedSnapshotRead};
 
 use super::MssqlIndexConfiguration;
-use crate::catalog::MssqlCatalogAvailability;
+use crate::{
+    catalog::{MssqlCatalogAvailability, interpretation::CatalogOriginal},
+    facts::snapshot::OwnSource,
+};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.index_configuration.title"));
@@ -245,6 +248,12 @@ pub(in crate::catalog) fn apply_missing_configurations(
         source.reason = Some(message!("view.index_configuration.not_retained").into());
     }
     source
+}
+
+pub fn explain_capture<Source: OwnSource, D>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+) -> Result<IndexConfigurationReport<D>> {
+    CatalogOriginal::from_capture(read, CAPTURE)?.configurations()
 }
 
 pub const CAPTURE: crate::catalog::interpretation::CatalogSource<'static> =

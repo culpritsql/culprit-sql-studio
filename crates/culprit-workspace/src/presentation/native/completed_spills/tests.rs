@@ -2,14 +2,16 @@ use super::*;
 use crate::capture_fixtures::Recovery;
 use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
 use crate::reports::mssql::CompletedSpillReport;
-use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_core::telemetry::*;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     plan::{PayloadUnavailable, digest},
     t,
 };
-use culprit_mssql::plan_cache::runtime::read::cached_statement_read_id;
+use culprit_mssql::plan_cache::runtime::{
+    read::cached_statement_read_id,
+    spills_report::binding::{SpillEvidence, SpillRecord},
+};
 use culprit_protocol::DiagnosticEvidenceRef;
 
 fn report() -> CompletedSpillReport {
@@ -23,15 +25,15 @@ fn report_for(name: &str) -> CompletedSpillReport {
     let (definition_read_id, definition_rows) = receipts(&definition_source, &definition_records, 2);
     let runtime_sources = outcomes(&case.runtime.0);
     let definition_sources = outcomes(&definition_source);
-    CompletedSpillEvidence::explain(
-        CompletedSpillEvidence {
+    SpillEvidence::explain(
+        SpillEvidence {
             read_id: runtime_read_id,
             source: &case.runtime.0,
             rows: runtime_rows,
             sources: runtime_sources,
             read_complete: true,
         },
-        Some(CompletedSpillEvidence {
+        Some(SpillEvidence {
             read_id: definition_read_id,
             source: &definition_source,
             rows: definition_rows,
@@ -45,7 +47,7 @@ fn receipts<'a>(
     source: &CollectionDescription,
     records: &'a [TelemetryRecord],
     sequence: u64,
-) -> (String, Vec<CompletedSpillRecord<'a>>) {
+) -> (String, Vec<SpillRecord<'a, CollectionDescription>>) {
     let recovery =
         Recovery::capture("unit:spill-renderer", &digest(b"schema"), source.clone(), records.to_vec(), sequence);
     let rows = records
@@ -53,7 +55,7 @@ fn receipts<'a>(
         .enumerate()
         .map(|(index, record)| {
             let row = ExportedRecord::new(source, &recovery.manifest.capture, record.clone()).unwrap();
-            CompletedSpillRecord::captured(
+            SpillRecord::captured(
                 DiagnosticEvidenceRef::from_export(
                     source,
                     &recovery.manifest.capture_manifest_sha256,

@@ -58,7 +58,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
         let read = operational::read_rows(&source, &rows, true)?;
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
+        let report = culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [
@@ -84,7 +84,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
         let read = operational::read_rows(&source, &rows, true)?;
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
+        let report = culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [
@@ -105,15 +105,15 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
+        let report = culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"source":source,"report":report}));
     }
     for case in crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::ALL {
         let [first, second] =
             crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(case);
-        let mut report = culprit_core::analysis::instance_resources::explain_captured(&second)?;
+        let mut report = culprit_mssql::resources::instance::report::original::explain_captured(&second)?;
         report.process_cpu_originals = Some(vec![
-            *culprit_core::analysis::instance_resources::explain_captured(&first)?.process_cpu.unwrap(),
+            *culprit_mssql::resources::instance::report::original::explain_captured(&first)?.process_cpu.unwrap(),
             *report.process_cpu.take().unwrap(),
         ]);
         report.process_cpu_interval = Some(Box::new(compare_cpu_originals(&first, &second)?));

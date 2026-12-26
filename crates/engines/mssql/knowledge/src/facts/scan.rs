@@ -6,7 +6,11 @@ use super::{
 };
 use crate::{
     agent_jobs::MssqlAgentJobsSnapshot,
-    catalog::{database_properties::DatabasePropertiesRead, indexes::MssqlIndexedViewCatalog},
+    catalog::{
+        database_properties::DatabasePropertiesRead,
+        indexes::MssqlIndexedViewCatalog,
+        projection::{MssqlIndexExt, MssqlTableExt},
+    },
     labelled::AttachedRead,
     memory_failures::MemoryFailureSnapshot,
     native_failures::extended_events::MssqlExtendedEventsSnapshot,
@@ -32,23 +36,36 @@ use crate::{
     snapshot_facts::MssqlSnapshotFacts,
 };
 use culprit_model::{MeasurementScope, Result, ScanReference, SourceOutcome, coverage::sources::INDEXES};
-use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
+use culprit_mssql_portable::{
+    capture::{LabelledSection, MssqlChangeCaptureFamily},
+    reports::page_reads::PageServerReadSummary,
+};
 use culprit_protocol::{
     capture_history::{OperationalReceipt, RecordedRead, SavedCapture},
     captured_snapshot::CapturedSnapshotRead,
     own_rows::Lends,
-    own_scan::{HostScan, Place, RowOf, SavedReads, ScanFacts, ScanMeasures},
+    own_scan::{HostScan, OwnCatalog, OwnPlans, Place, RowOf, SavedReads, ScanFacts, ScanMeasures},
     settings::SettingObservation,
 };
 
 /// The host's scan, as SQL Server sees it.
 pub trait OwnScan:
-    HostScan<Source: OwnSource> + ScanFacts<FactIn<RowOf<Self>>> + ScanMeasures + Lends<MssqlSnapshotFacts>
+    HostScan<Source: OwnSource>
+    + ScanFacts<FactIn<RowOf<Self>>>
+    + ScanMeasures
+    + Lends<MssqlSnapshotFacts>
+    + OwnCatalog<MssqlTableExt, MssqlIndexExt>
+    + OwnPlans<PageServerReadSummary>
 {
 }
 
 impl<Scan> OwnScan for Scan where
-    Scan: HostScan<Source: OwnSource> + ScanFacts<FactIn<RowOf<Scan>>> + ScanMeasures + Lends<MssqlSnapshotFacts>
+    Scan: HostScan<Source: OwnSource>
+        + ScanFacts<FactIn<RowOf<Scan>>>
+        + ScanMeasures
+        + Lends<MssqlSnapshotFacts>
+        + OwnCatalog<MssqlTableExt, MssqlIndexExt>
+        + OwnPlans<PageServerReadSummary>
 {
 }
 
@@ -127,13 +144,9 @@ pub fn cached_runtime_sources(sources: &[SourceOutcome]) -> impl Iterator<Item =
 }
 
 /// Does a missing instance section leave any original inputs or coverage unexplained?
-pub fn has_instance_resource_inputs<Scan: OwnScan>(
-    scan: &Scan,
-    has_current_resources: bool,
-    sources: &[SourceOutcome],
-) -> bool {
+pub fn has_instance_resource_inputs<Scan: OwnScan>(scan: &Scan, sources: &[SourceOutcome]) -> bool {
     let has_cpu_originals = scan.facts().any(|fact| matches!(fact, MssqlFact::ProcessCpuOriginal(_)));
-    has_instance_resource_sources(has_cpu_originals, has_current_resources, sources)
+    has_instance_resource_sources(has_cpu_originals, instance_resources(scan).is_some(), sources)
 }
 
 fn is_section<Request, Source, Row>(section: LabelledSection) -> impl Fn(&MssqlFact<Request, Source, Row>) -> bool {

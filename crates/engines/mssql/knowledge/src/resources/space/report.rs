@@ -1,20 +1,25 @@
 //! Exact allocation and catalog-file evidence is informational; unlike populations are never added together.
 use culprit_model::Counter;
 use culprit_model::{
-    Result, SourceOutcome, SourceState, StateSourceCoverage, format,
+    Result, SourceOutcome, SourceState, StateSourceCoverage,
+    error_detail::DeliveryProblem,
+    format,
     i18n::LocalizedText,
     locate_error,
     resources::FileScope,
     storage_summary::{StorageField, StorageFileSummary},
     t,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, DatasetFields, ObservationReadContext, captured_snapshot::CapturedSnapshotRead,
+};
 
 use super::{
     OperationalSpace, SpaceAllocationKind, StoragePopulation,
     allocations::{tempdb_log_explanation, tempdb_log_free_bytes},
 };
 use crate::{
+    facts::snapshot::OwnSource,
     resources::files::{MssqlDatabaseFile, StorageFileSizeBasis},
     storage_file_census,
 };
@@ -31,8 +36,24 @@ pub type StorageReport = culprit_mssql_portable::reports::storage::StorageReport
     culprit_protocol::ObservationReadContext,
 >;
 
-use super::read::StorageRead;
 pub use super::read::{StorageObservationRow, StorageRow};
+use super::read::{StorageRead, StorageSource};
+
+/// The files and spaces of one saved capture. A capture without a source of either is another kind of read.
+pub fn explain_captured<Source: OwnSource + StorageSource>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+) -> Result<StorageReport> {
+    if read.description.operational_header().is_none_or(|header| {
+        header.dataset != DatasetFields::Operational
+            || !header.sources.iter().any(|source| StorageRead::recognizes(&source.source))
+    }) {
+        return Err(DeliveryProblem::UnsupportedSchema.error());
+    }
+    if !read.is_valid() {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    explain(&StorageRead::from_source(&read.description, &read.observations, read.read_complete)?)
+}
 
 pub fn explain(read: &StorageRead) -> Result<StorageReport> {
     if !read.is_valid() {

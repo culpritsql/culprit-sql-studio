@@ -1,6 +1,5 @@
 use super::IndexConfigurationReport;
 use super::LocalCaptureReadPlan as Plan;
-use crate::analysis::table_catalog::recorded;
 use crate::evidence::OperationalRows;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotDataset as Dataset;
@@ -9,7 +8,8 @@ use culprit_model::{Result, engine_access::EngineAccess};
 use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
 use culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport;
-use culprit_mssql::catalog::interpretation::CatalogOriginal;
+use culprit_mssql::catalog::indexes::{configuration_report, indexed_views_report};
+use culprit_mssql::catalog::interpretation::{CatalogOriginal, CatalogSource};
 use culprit_mssql::labelled::labelled;
 use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
 use culprit_mssql::operations::{cdc::CdcReport, change_feed::ChangeFeedReport, table_memory::TableMemoryReport};
@@ -51,7 +51,7 @@ fn database_properties(input: OperationalRows<'_>, access: EngineAccess) -> Resu
 
 fn performance_counters(input: OperationalRows<'_>, access: EngineAccess) -> Result<PerformanceCounterReport> {
     let selected = input.selected(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)?;
-    crate::analysis::performance_counters::explain_source_in(
+    culprit_mssql::resources::performance::report::explain_source(
         input.source,
         selected.coverage,
         selected.rows(),
@@ -59,6 +59,11 @@ fn performance_counters(input: OperationalRows<'_>, access: EngineAccess) -> Res
         access,
     )
     .map_err(invalid_receipt)
+}
+
+fn catalog(rows: OperationalRows<'_>) -> Result<CatalogOriginal<'_>> {
+    let observations = rows.observations.iter().copied();
+    CatalogOriginal::from_rows(rows.source, observations, CatalogSource::Recorded, rows.read_complete)
 }
 
 native_analyses!(
@@ -75,13 +80,13 @@ native_analyses!(
         DatabaseProperties(DatabasePropertiesReport) => &[Dataset::Operational];
             database_properties_in(All, database_properties, owner = access),
         TableFullText(TableFullTextReport) => &[Dataset::Tables];
-            table_full_text(Sole, |rows| recorded(rows).and_then(CatalogOriginal::full_text).map_err(invalid_receipt), admitted = table_full_text_in),
+            table_full_text(Sole, |rows| catalog(rows).and_then(CatalogOriginal::full_text).map_err(invalid_receipt), admitted = table_full_text_in),
         TableTemporal(TableTemporalReport) => &[Dataset::Tables];
-            table_temporal(Sole, |rows| recorded(rows).and_then(CatalogOriginal::temporal).map_err(invalid_receipt), admitted = table_temporal_in),
+            table_temporal(Sole, |rows| catalog(rows).and_then(CatalogOriginal::temporal).map_err(invalid_receipt), admitted = table_temporal_in),
         IndexConfiguration(IndexConfigurationReport) => &[Dataset::Indexes, Dataset::Tables];
-            index_configuration(Sole, |rows| recorded(rows)?.configurations(), local = crate::analysis::index_configuration::explain_captured, admitted = index_configuration_in),
+            index_configuration(Sole, |rows| catalog(rows)?.configurations(), local = configuration_report::explain_capture, admitted = index_configuration_in),
         IndexedViews(IndexedViewsReport) => &[Dataset::Indexes];
-            indexed_views(Sole, |rows| recorded(rows)?.indexed_views(), local = crate::analysis::indexed_views::explain_captured, admitted = indexed_views_in),
+            indexed_views(Sole, |rows| catalog(rows)?.indexed_views(), local = indexed_views_report::explain_capture, admitted = indexed_views_in),
         InstanceResources(InstanceResourceReport) => &[
                 Dataset::Operational,
                 Dataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)),

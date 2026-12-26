@@ -5,7 +5,10 @@ use crate::reports::mssql::PageWaitReport;
 use crate::reports::mssql::PerformanceCounterReport;
 use crate::reports::mssql::{CompilationReport, InstanceResourceReport};
 use culprit_core::{
-    Report, ResolvedReport, StatementWorkReport, facts::mssql::scan, source_id, telemetry::StatementCounterSnapshot,
+    Report, ResolvedReport, StatementWorkReport,
+    facts::mssql::{own_reports, scan},
+    source_id,
+    telemetry::StatementCounterSnapshot,
 };
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
 use culprit_mssql_portable::reports::{admission::CompilerAdmissionReport, performance::PERFORMANCE_COUNTERS_SOURCE};
@@ -79,7 +82,8 @@ struct CompletedSpillsUnavailable {
 }
 
 fn completed_spills(report: &Report) -> Result<Option<CompletedSpillReport>, CompletedSpillsUnavailable> {
-    match culprit_core::analysis::completed_spills::explain_snapshot(&report.snapshot) {
+    let snapshot = &report.snapshot;
+    match own_reports::completed_spills::explain(snapshot, &snapshot.server, snapshot.identity.as_ref()) {
         Ok(Some(view)) => Ok(Some(view)),
         Ok(None) | Err(_) => match completed_spills_unavailable(report) {
             Some(gap) => Err(gap),
@@ -121,7 +125,7 @@ fn performance_counters(report: &Report) -> Result<Option<&[PerformanceCounterRe
 fn instance_resources(report: &Report) -> Result<Option<&InstanceResourceReport>, String> {
     if let Some(view) = report.sections.instance_resources() {
         Ok(Some(view))
-    } else if culprit_core::analysis::instance_resources::has_inputs(&report.snapshot) {
+    } else if scan::has_instance_resource_inputs(&report.snapshot, &report.snapshot.sources) {
         Err(t!("view.instance_resources.invalid"))
     } else {
         Ok(None)

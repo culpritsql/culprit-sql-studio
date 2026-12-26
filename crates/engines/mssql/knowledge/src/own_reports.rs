@@ -2,14 +2,22 @@
 
 pub mod change_capture;
 pub mod compiler_admission;
+pub mod completed_spills;
 pub mod counter_ratios;
 pub mod database_properties;
 pub mod full_text_populations;
+pub mod index_configuration;
+pub mod indexed_views;
+pub mod instance_resources;
 pub mod managed_instance;
 pub mod memory_failures;
+pub mod page_server_reads;
 pub mod page_waits;
+pub mod performance_counters;
 pub mod query_compilation;
 pub mod request_memory;
+pub mod storage;
+pub mod table_catalog;
 pub mod table_memory;
 mod task_space;
 

@@ -18,12 +18,13 @@ fn report(case: IndexConfigurationCase) -> IndexConfigurationReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::index_configuration::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-        description: &description,
-        observations: &observations,
-        source: &source,
-        read_complete: true,
-    })
+    culprit_mssql::catalog::interpretation::CatalogOriginal::from_rows(
+        &description,
+        observations.iter().copied(),
+        culprit_mssql::catalog::interpretation::CatalogSource::Archive(&source),
+        true,
+    )
+    .and_then(culprit_mssql::catalog::interpretation::CatalogOriginal::configurations)
     .unwrap()
 }
 #[test]

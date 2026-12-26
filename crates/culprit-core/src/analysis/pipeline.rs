@@ -42,7 +42,7 @@ mod mysql;
 mod operational_reports;
 pub use operational_reports::shared_sections;
 pub(crate) mod postgres_cleanup;
-use culprit_protocol::{capture_history as recorded_operational, derived_diagnosis::responsibility::Responsibility};
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 mod replication;
 mod runtime_populations;
 mod statement_work;

@@ -2,7 +2,7 @@ use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDat
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::{Roster, locate_error};
-use culprit_mssql::resources::space::report::StorageReport;
+use culprit_mssql::resources::space::report::{self, StorageReport};
 
 pub fn storage(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<StorageReport>>> {
     storage_impl(capture, None)
@@ -29,7 +29,6 @@ fn storage_impl(
         roster.require(&capture.source().target.engine())?;
         culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture), roster)?;
     }
-    let report = culprit_core::analysis::storage::explain(&read)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let report = report::explain(&read).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(capture.with_report(Box::new(report)))
 }

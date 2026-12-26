@@ -8,7 +8,12 @@ use crate::catalog::{
     projection::{MssqlIndexExt, MssqlTableExt},
     tables::{TableFullTextReport, TableTemporalReport, full_text_report, temporal_report},
 };
-use culprit_model::{EngineId, Result, SourceOutcome, coverage::consistent_source, locate_error};
+use culprit_model::{
+    EngineId, Result, SourceOutcome,
+    catalog::{IndexStat, TableStat},
+    coverage::consistent_source,
+    locate_error,
+};
 use culprit_protocol::DatasetFields;
 
 pub struct CatalogScan<'a> {
@@ -28,6 +33,18 @@ pub struct Index<'a> {
     pub table: &'a str,
     pub name: &'a str,
     pub native: &'a MssqlIndexExt,
+}
+
+impl<'a> From<(&'a TableStat, &'a MssqlTableExt)> for Table<'a> {
+    fn from((table, native): (&'a TableStat, &'a MssqlTableExt)) -> Self {
+        Self { schema: &table.schema, name: &table.name, is_heap: table.is_heap, native }
+    }
+}
+
+impl<'a> From<(&'a IndexStat, &'a MssqlIndexExt)> for Index<'a> {
+    fn from((index, native): (&'a IndexStat, &'a MssqlIndexExt)) -> Self {
+        Self { schema: &index.schema, table: &index.table, name: &index.name, native }
+    }
 }
 
 impl CatalogScan<'_> {

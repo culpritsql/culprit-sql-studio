@@ -2,7 +2,6 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::views::mssql::storage::allocations;
 use culprit_check_kit::Contributed;
 
 use culprit_model::SnapshotBase;
@@ -19,8 +18,9 @@ pub(crate) fn allocation_readings(
     source: crate::ResolvedSnapshot<'_>,
     base: &SnapshotBase,
 ) -> Contributed<Vec<AllocationReading>> {
-    let readings =
-        allocations(source.wire()).unwrap_or_default().into_iter().map(AllocationEvidence::reading).collect();
+    let scan = source.wire();
+    let evidence = AllocationEvidence::from_read(culprit_mssql::facts::scan::storage_read(scan), scan.spaces());
+    let readings = evidence.unwrap_or_default().into_iter().map(AllocationEvidence::reading).collect();
     Contributed::new(crate::analysis::portable::scan_origin(source, base), readings)
 }
 

@@ -1,10 +1,9 @@
-use super::{
-    CollectionDescription, PerformanceCounterReport, Result, Snapshot, SnapshotDataset, counter_set,
-    explain_snapshot_in, explain_source_in, owner,
+use crate::SnapshotDraft as Snapshot;
+use crate::telemetry::{
+    CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
-use crate::telemetry::{NativeDataset, SourceObservation, StateSnapshotDescription};
-use culprit_model::MeasurementScope;
 use culprit_model::coverage::SourceOutcome;
+use culprit_model::{MeasurementScope, Result};
 use culprit_model::{coverage::SourceState, t, time::ResetMarker};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -17,6 +16,9 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
+use culprit_mssql::resources::performance::report::{
+    self as owner, PerformanceCounterReport, counter_set, explain_source,
+};
 use culprit_mssql::resources::performance::{
     DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
     MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY,
@@ -25,8 +27,13 @@ use culprit_mssql::resources::performance::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::performance::PerformanceCounterAvailability;
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, own_scan::ScanMeasures};
 use std::collections::BTreeMap;
+
+fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<PerformanceCounterReport>> {
+    let access = crate::analysis::test_engine_access(snapshot);
+    owner::snapshot(access.resolved().spec(), snapshot.counters(), &snapshot.sources)
+}
 
 fn captured(
     context: &NativeReadContext,
@@ -38,7 +45,7 @@ fn captured(
     owner::CapturedCounters::Server(context).explain(
         engine.resolved().spec(),
         coverage,
-        observations.iter().map(|row| counter_set(row, coverage)),
+        observations.iter().map(|&row| counter_set(row, coverage)),
         read_complete,
     )
 }
@@ -320,9 +327,7 @@ fn a_shared_scan_explains_the_same_counters() {
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample()]);
-    let explained = |snapshot: &Snapshot| {
-        explain_snapshot_in(snapshot, crate::analysis::test_engine_access(snapshot)).unwrap().unwrap()
-    };
+    let explained = |snapshot: &Snapshot| explain_snapshot(snapshot).unwrap().unwrap();
     let original = explained(&snapshot);
     assert_eq!(original.entries.len(), 2);
     let shared = crate::test_support::shared(&snapshot);
@@ -373,9 +378,9 @@ fn a_shared_scan_keeps_a_ratio_and_its_counters() {
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![set]);
-    let original = explain_snapshot_in(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap().unwrap();
+    let original = explain_snapshot(&snapshot).unwrap().unwrap();
     let shared = crate::test_support::shared(&snapshot);
-    let report = explain_snapshot_in(&shared, crate::analysis::test_engine_access(&shared)).unwrap().unwrap();
+    let report = explain_snapshot(&shared).unwrap().unwrap();
     assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(original).unwrap());
     let ratio = &report.ratios.as_ref().unwrap().entries[0];
     assert!(ratio.metrics.iter().any(|metric| metric.key == "view.counter_ratios.metric.percent"));
@@ -468,7 +473,7 @@ fn database_evidence() -> (CollectionDescription, crate::Observation) {
 fn selected_database_report_keeps_only_its_three_fields_and_never_infers_a_rate_or_shared_population() {
     let (source, row) = database_evidence();
     let coverage = &source.observation.snapshot().unwrap().sources[0];
-    let report = explain_source_in(
+    let report = explain_source(
         &source,
         coverage,
         &[&row],
@@ -515,7 +520,7 @@ fn selected_report_refuses_foreign_source_counter_clock_or_native_database_befor
         }
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         assert!(
-            explain_source_in(
+            explain_source(
                 &source,
                 coverage,
                 &[&row],

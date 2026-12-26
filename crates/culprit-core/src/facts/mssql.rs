@@ -8,7 +8,7 @@ use culprit_mssql::{
 };
 
 /// What Workspace still asks SQL Server through Core, until its own files of SQL Server move too.
-pub use culprit_mssql::{facts::scan, operations, resources};
+pub use culprit_mssql::{catalog, facts::scan, operations, own_reports, query_store, resources};
 
 mod investigations;
 mod kept;

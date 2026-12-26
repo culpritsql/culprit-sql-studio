@@ -3,10 +3,11 @@ use culprit_model::{
     Error, ErrorCode, LocalizedText, Result, SourceId, SourceOutcome, SourceState, i18n::Message, locate_error,
     message, t,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, captured_snapshot::CapturedSnapshotRead};
 
 use super::configuration_report::entry as configuration_entry;
 use super::{MssqlIndexParentKind, MssqlIndexSnapshot};
+use crate::{catalog::interpretation::CatalogOriginal, facts::snapshot::OwnSource};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.indexed_views.title"));
@@ -158,6 +159,12 @@ fn render_snapshot(
     }
     report.limitations.push(t!("view.indexed_views.limit.scan"));
     Ok(report)
+}
+
+pub fn explain_capture<Source: OwnSource>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+) -> Result<IndexedViewsReport> {
+    CatalogOriginal::from_capture(read, CAPTURE)?.indexed_views()
 }
 
 pub const CAPTURE: crate::catalog::interpretation::CatalogSource<'static> =

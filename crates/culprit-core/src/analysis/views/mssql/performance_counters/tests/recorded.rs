@@ -2,9 +2,9 @@ use super::{
     CollectionTarget, MeasurementScope, MeasurementValue, Snapshot, SnapshotDataset, SourceObservation,
     SourcePartition, SourceState, database_evidence, digest, outcome, sample, t,
 };
-use crate::analysis::views::mssql::performance_counters::{explain_database_captured, explain_recorded};
 use crate::telemetry::{CapturedOperationalRead, RecordedOperationalRead, TelemetryRecord};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
+use culprit_mssql::resources::performance::report::explain_database_captured;
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
@@ -32,6 +32,12 @@ fn original() -> CapturedOperationalRead {
         .unwrap()
         .into_read()
 }
+fn analyzed(snapshot: Snapshot) -> crate::Report {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+}
+
 fn snapshot(recorded: RecordedOperationalRead) -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -53,12 +59,7 @@ fn saved_counter_populations_keep_distinct_original_counts_scope_and_clocks() {
     let mut scan = snapshot(captured(original.clone()));
     scan.server.database = "a-new-current-database".into();
     scan.identity = None;
-    let report = {
-        let snapshot = scan;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-    };
+    let report = analyzed(scan);
     assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2);
     let shared = &report.sections.performance_counters().unwrap_or_default()[0];
     let selected = &report.sections.performance_counters().unwrap_or_default()[1];
@@ -193,8 +194,7 @@ fn unavailable_marker_roundtrips_without_acquiring_original_identity_or_shared_s
     let recorded =
         RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.performance_counters.invalid") };
     let decoded = serde_json::from_slice(&serde_json::to_vec(&recorded).unwrap()).unwrap();
-    let report =
-        explain_recorded(&decoded, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).unwrap();
+    let report = analyzed(snapshot(decoded)).sections.performance_counters().unwrap().last().unwrap().clone();
     assert_eq!(report.population, PerformanceCounterPopulation::SelectedDatabase);
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert_eq!(report.native_counter_rows, None);
@@ -205,12 +205,7 @@ fn unavailable_marker_roundtrips_without_acquiring_original_identity_or_shared_s
 fn malformed_shared_counter_rows_cannot_withdraw_or_relabel_an_authenticated_selected_population() {
     let mut scan = snapshot(captured(original()));
     scan.pressure.as_mut().unwrap().native.resource_counters.as_mut().unwrap()[0].scope = MeasurementScope::Database;
-    let report = {
-        let snapshot = scan;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-    };
+    let report = analyzed(scan);
     assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2);
     assert_eq!(
         report.sections.performance_counters().unwrap_or_default()[0].population,

@@ -28,7 +28,8 @@ fn processor_cpu_text_uses_the_canonical_point_with_exact_totals_and_independent
                 row
             })
             .collect::<Vec<_>>();
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true).unwrap();
+        let report =
+            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
         let cpu = report.process_cpu.as_ref().unwrap();
         let text = instance_resources(&report);
         assert!(text.contains(&cpu.title) && text.contains(&cpu.summary));
@@ -120,7 +121,8 @@ fn scheduler_text_retains_each_native_field_exact_values_nullable_states_and_ori
                 row
             })
             .collect::<Vec<_>>();
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true).unwrap();
+        let report =
+            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
         let schedulers = report.schedulers.as_ref().unwrap();
         let text = instance_resources(&report);
         assert!(text.contains(&schedulers.title) && text.contains(&schedulers.summary));
@@ -157,7 +159,8 @@ fn scheduler_text_bounds_and_escapes_each_native_field_without_hiding_later_queu
             row
         })
         .collect::<Vec<_>>();
-    let mut report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true).unwrap();
+    let mut report =
+        culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
     let schedulers = report.schedulers.as_mut().unwrap();
     schedulers.entries[0].fields[0].value = Some(format!("\x1b[31m\n{}", "x".repeat(4096)));
     let extra = schedulers.entries[0].fields[0].clone();
@@ -184,7 +187,8 @@ fn modern_scheduler_cli_never_words_raw_spinlock_zero_or_positive_as_measured_ac
                 row
             })
             .collect::<Vec<_>>();
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true).unwrap();
+        let report =
+            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
         let text = instance_resources(&report);
         assert!(text.contains(&t!(
             "view.schedulers.value.unqualified",
@@ -209,7 +213,8 @@ fn numa_cli_keeps_both_original_populations_exact_values_and_separate_null_or_un
                 row
             })
             .collect::<Vec<_>>();
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true).unwrap();
+        let report =
+            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
         let nodes = report.numa_nodes.as_ref().unwrap();
         let text = instance_resources(&report);
         for population in &nodes.populations {
@@ -242,7 +247,8 @@ fn numa_cli_bounds_each_field_and_entry_without_hiding_the_other_native_populati
             row
         })
         .collect::<Vec<_>>();
-    let mut report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true).unwrap();
+    let mut report =
+        culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
     let nodes = report.numa_nodes.as_mut().unwrap();
     nodes.populations[0].entries[0].fields[0].value = Some(format!("\x1b[31m\n{}", "x".repeat(4096)));
     let expected_entries = nodes.populations[0].entries.len().min(5);
@@ -267,7 +273,7 @@ fn boxed_cpu_cli_keeps_original_pool_totals_interval_denominator_and_unknown_idl
     use crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals;
     for case in ProcessCpuIntervalCase::ALL {
         let [first, second] = process_cpu_interval_originals(case);
-        let mut report = culprit_core::analysis::instance_resources::explain_captured(&second).unwrap();
+        let mut report = culprit_mssql::resources::instance::report::original::explain_captured(&second).unwrap();
         report.process_cpu_interval = Some(Box::new(
             culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals(&first, &second)
                 .unwrap(),
@@ -288,7 +294,7 @@ fn boxed_cpu_cli_bounds_each_original_population_field_without_control_character
     let [_, second] = crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(
         crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase::Exact,
     );
-    let mut report = culprit_core::analysis::instance_resources::explain_captured(&second).unwrap();
+    let mut report = culprit_mssql::resources::instance::report::original::explain_captured(&second).unwrap();
     let cpu = report.process_cpu.as_mut().unwrap();
     cpu.populations[0].entries[0].fields[0].value = Some(format!("\x1b[31m\n{}", "x".repeat(4096)));
     let extra = cpu.populations[0].entries[0].fields[0].clone();
@@ -306,7 +312,7 @@ fn same_record_other_process_cpu_and_both_raw_inputs_fit_the_existing_eight_fiel
     use crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals;
     for case in ProcessCpuIntervalCase::ALL {
         let [_, original] = process_cpu_interval_originals(case);
-        let report = culprit_core::analysis::instance_resources::explain_captured(&original).unwrap();
+        let report = culprit_mssql::resources::instance::report::original::explain_captured(&original).unwrap();
         let cpu = report.process_cpu.as_ref().unwrap();
         let text = instance_resources(&report);
         if case == ProcessCpuIntervalCase::HistoryDenied {

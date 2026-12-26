@@ -264,7 +264,12 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
 #[test]
 fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_reports() {
     let mut foreign = data(1);
-    let section = culprit_core::analysis::completed_spills::explain_snapshot(&foreign.snapshot).unwrap();
+    let section = culprit_mssql::own_reports::completed_spills::explain(
+        &foreign.snapshot,
+        &foreign.snapshot.server,
+        foreign.snapshot.identity.as_ref(),
+    )
+    .unwrap();
     set_section!(foreign, Native::CompletedSpills, section.map(Box::new));
     let CollectionTarget::Database(database) =
         &mut culprit_mssql::facts::scan::cached_runtime_mut(&mut foreign.snapshot).unwrap().description.target
@@ -276,7 +281,12 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
     let read = culprit_mssql::facts::scan::cached_runtime_mut(&mut duplicate.snapshot).unwrap();
     read.observations[1] = read.observations[0].clone();
     let mut derived_only = data(1);
-    let section = culprit_core::analysis::completed_spills::explain_snapshot(&derived_only.snapshot).unwrap();
+    let section = culprit_mssql::own_reports::completed_spills::explain(
+        &derived_only.snapshot,
+        &derived_only.snapshot.server,
+        derived_only.snapshot.identity.as_ref(),
+    )
+    .unwrap();
     set_section!(derived_only, Native::CompletedSpills, section.map(Box::new));
     culprit_mssql::facts::scan::set_cached_runtime(&mut derived_only.snapshot, None).unwrap();
     for input in [&foreign, &duplicate, &derived_only] {
@@ -290,7 +300,13 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
 #[test]
 fn valid_native_input_is_explained_once_without_trusting_a_stale_precomputed_view() {
     let mut data = data(1);
-    let mut stale = culprit_core::analysis::completed_spills::explain_snapshot(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_mssql::own_reports::completed_spills::explain(
+        &data.snapshot,
+        &data.snapshot.server,
+        data.snapshot.identity.as_ref(),
+    )
+    .unwrap()
+    .unwrap();
     stale.summary = "stale-derived-summary-canary".into();
     stale.entries[0].metrics[0].text = Some("42".into());
     data.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(stale)));
@@ -328,8 +344,15 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
         ExportedRecord::new(source, &capture, TelemetryRecord::Operational(read.observations[0].clone())).unwrap();
     let receipt = DiagnosticEvidenceRef::from_export(source, &digest(b"original-manifest"), &record, 0).unwrap();
     receipt.validate_canonical_record(source, &record.record).unwrap();
-    let mut entry =
-        culprit_core::analysis::completed_spills::explain_snapshot(&data.snapshot).unwrap().unwrap().entries.remove(0);
+    let mut entry = culprit_mssql::own_reports::completed_spills::explain(
+        &data.snapshot,
+        &data.snapshot.server,
+        data.snapshot.identity.as_ref(),
+    )
+    .unwrap()
+    .unwrap()
+    .entries
+    .remove(0);
     let policy = redacted_policy();
     let native = point(&entry, policy).unwrap();
     entry.observation = CompletedSpillReference::Captured { reference: Box::new(receipt.clone()) };

@@ -18,14 +18,13 @@ fn report(case: TableTemporalCase) -> TableTemporalReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::table_catalog::temporal_from_original(
-        culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-            description: &description,
-            observations: &observations,
-            source: &source,
-            read_complete: true,
-        },
+    culprit_mssql::catalog::interpretation::CatalogOriginal::from_rows(
+        &description,
+        observations.iter().copied(),
+        culprit_mssql::catalog::interpretation::CatalogSource::Archive(&source),
+        true,
     )
+    .and_then(culprit_mssql::catalog::interpretation::CatalogOriginal::temporal)
     .unwrap()
 }
 #[test]

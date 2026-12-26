@@ -18,7 +18,7 @@ use std::sync::{Arc, LazyLock};
 pub(super) struct ReportPreparation<'a> {
     pub(super) snapshot: &'a mut Snapshot,
     pub(super) engine: EngineId,
-    access: EngineAccess,
+    pub(super) access: EngineAccess,
     origin: SectionProvenance,
     sections: Vec<Result<ReportSection>>,
 }
@@ -76,32 +76,44 @@ impl ReportPreparation<'_> {
         explained.map_err(|refused| self.snapshot.record_unavailable_evidence(&refused.source, refused.reason)).ok()
     }
 
-    /// A report that an engine makes of the scan, in the place of a section that Core still lists itself.
-    pub(super) fn scanned<R: EngineOwners<EngineId>, Body: From<R>, D: Contribution>(
+    /// The reports that an engine makes of the scan, in the place of a section that Core still lists itself. One that
+    /// doesn't hold up takes none of the others with it.
+    fn admitted<R: EngineOwners<EngineId>, Said: IntoIterator<Item = std::result::Result<R, Refused>>>(
         &mut self,
-        explain: fn(&ReportContext<'_>, &Snapshot) -> Option<std::result::Result<R, Refused>>,
+        explain: fn(&ReportContext<'_>, &Snapshot) -> Said,
+    ) -> Vec<R> {
+        if R::FIXED_OWNER.is_some_and(|owner| owner != self.engine) {
+            return Vec::new();
+        }
+        let explained = explain(&context(self.snapshot, self.access), self.snapshot);
+        explained.into_iter().filter_map(|report| self.admit(report)).collect()
+    }
+
+    /// Each report is a section of its own.
+    pub(super) fn scanned<R, Said, Body, D>(
+        &mut self,
+        explain: fn(&ReportContext<'_>, &Snapshot) -> Said,
         detail: fn(Body) -> D,
-    ) {
-        if R::FIXED_OWNER.is_none_or(|owner| owner == self.engine)
-            && let Some(report) = explain(&context(self.snapshot, self.access), self.snapshot)
-            && let Some(report) = self.admit(report)
-        {
+    ) where
+        R: EngineOwners<EngineId>,
+        Said: IntoIterator<Item = std::result::Result<R, Refused>>,
+        Body: From<R>,
+        D: Contribution,
+    {
+        for report in self.admitted(explain) {
             self.sections.push(detail(report.into()).section(self.origin.clone()));
         }
     }
 
-    /// The same for several reports in one section. One that doesn't hold up takes none of the others with it.
+    /// All reports together are one section.
     pub(super) fn all_scanned<R: EngineOwners<EngineId>, D: Contribution>(
         &mut self,
         explain: fn(&ReportContext<'_>, &Snapshot) -> Vec<std::result::Result<R, Refused>>,
         detail: fn(Vec<R>) -> D,
     ) {
-        if R::FIXED_OWNER.is_none_or(|owner| owner == self.engine) {
-            let explained = explain(&context(self.snapshot, self.access), self.snapshot);
-            let reports: Vec<_> = explained.into_iter().filter_map(|report| self.admit(report)).collect();
-            if !reports.is_empty() {
-                self.sections.push(detail(reports).section(self.origin.clone()));
-            }
+        let reports = self.admitted(explain);
+        if !reports.is_empty() {
+            self.sections.push(detail(reports).section(self.origin.clone()));
         }
     }
 
@@ -240,7 +252,6 @@ pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) ->
 
 #[cfg(test)]
 mod tests {
-    use super::super::mssql::{instance_resources, performance_counters};
     use super::{Snapshot, context};
     use crate::analysis::labelled::explain_scan;
     use culprit_model::EngineId;
@@ -327,11 +338,13 @@ mod tests {
         let narrow = culprit_portable_roster::builtin_subset(&[owner.id()]).unwrap();
         let engine = owner.id();
         let snapshot = snapshot_with_placeholders(engine.clone());
-        let mut raw = snapshot.clone();
+        let raw = snapshot.clone();
         let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+        let reports = culprit_mssql::own_reports::performance_counters::scanned(&context(&raw, access), &raw);
+        let instance = culprit_mssql::own_reports::instance_resources::scanned(&context(&raw, access), &raw);
         let unavailable = (
-            instance_resources::explain(&mut raw).unwrap(),
-            performance_counters::explain(&mut raw, access),
+            instance.into_iter().next().unwrap().unwrap(),
+            reports.into_iter().collect::<Result<Vec<_>, _>>().unwrap(),
             explain_scan(LabelledSection::MemoryClerks, &raw).unwrap().unwrap(),
             culprit_mssql::own_reports::database_properties::scanned(&context(&raw, access), &raw).unwrap().unwrap(),
             explain_scan(LabelledSection::SuspectPages, &raw).unwrap().unwrap(),

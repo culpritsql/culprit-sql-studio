@@ -61,7 +61,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     assert_eq!(scan_report.body.entries.len(), clerks.body.entries.len());
     let coverage = original.source_coverage(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).unwrap();
     let rows = original.observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
-    let counters = culprit_core::analysis::performance_counters::explain_source_in(
+    let counters = culprit_mssql::resources::performance::report::explain_source(
         &original.description,
         coverage,
         &rows,
@@ -76,9 +76,9 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool
     );
     assert!(!counters.entries.is_empty());
-    let schedulers = culprit_core::analysis::instance_resources::explain_captured(&original).unwrap();
+    let schedulers = culprit_mssql::resources::instance::report::original::explain_captured(&original).unwrap();
     assert_eq!(schedulers.schedulers.unwrap().entries.len(), 1);
-    let storage = culprit_core::analysis::storage::explain_captured(&original).unwrap();
+    let storage = culprit_mssql::resources::space::report::explain_captured(&original).unwrap();
     assert_eq!(storage.target, original.description.target);
     assert_eq!(storage.native_rows, 1);
     assert_eq!(storage.observed_rows, 1);
@@ -109,7 +109,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     authority.native.as_mut().unwrap().after = "f".repeat(64);
     assert!(!tampered.is_valid());
     assert!(explain_captured(LabelledSection::MemoryClerks, &tampered).is_err());
-    assert!(culprit_core::analysis::storage::explain_captured(&tampered).is_err());
+    assert!(culprit_mssql::resources::space::report::explain_captured(&tampered).is_err());
 }
 
 #[tokio::test]

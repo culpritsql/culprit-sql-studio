@@ -109,7 +109,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
             export_roundtrip(&description, &format!("local-file-{ed}-{writable}"), row.clone());
         }
         let storage = StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap();
-        let report = culprit_core::analysis::storage::explain(&storage).unwrap();
+        let report = culprit_mssql::resources::space::report::explain(&storage).unwrap();
         let summary = report.file_summary.as_ref().unwrap();
         assert_eq!(
             (summary.data_file_count, summary.log_file_count, summary.other_file_count),
@@ -128,7 +128,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     let (mut source, _) = source(denied, &operational_request(), Some(1));
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
-    let report = culprit_core::analysis::storage::explain(
+    let report = culprit_mssql::resources::space::report::explain(
         &StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap(),
     )
     .unwrap();
@@ -143,7 +143,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     let (mut source, _) = super::super::source(unknown, &operational_request(), Some(1));
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
-    let summary = culprit_core::analysis::storage::explain(
+    let summary = culprit_mssql::resources::space::report::explain(
         &StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap(),
     )
     .unwrap()
@@ -196,9 +196,10 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
                 assert_eq!(file.reset, ResetMarker::Unknown);
             }
         }
-        let report =
-            culprit_core::analysis::storage::explain(&StorageRead::from_source(&description, &obs, true).unwrap())
-                .unwrap();
+        let report = culprit_mssql::resources::space::report::explain(
+            &StorageRead::from_source(&description, &obs, true).unwrap(),
+        )
+        .unwrap();
         assert_eq!(report.source_state, SourceState::Collected);
         let versions =
             obs.iter().find(|row| row.source == culprit_mssql::read_sources::resources::VERSION_STORE.id).unwrap();
@@ -406,7 +407,7 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         .unwrap();
     let perfs = observations.iter().filter(|row| row.source == perf.source).collect::<Vec<_>>();
     let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap();
-    let report = culprit_core::analysis::performance_counters::explain_source_in(
+    let report = culprit_mssql::resources::performance::report::explain_source(
         &original,
         perf,
         &perfs,
@@ -418,7 +419,8 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         report.population,
         culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool
     );
-    let resources = culprit_core::analysis::instance_resources::explain_source(&original, &observations, true).unwrap();
+    let resources =
+        culprit_mssql::resources::instance::report::original::explain_source(&original, &observations, true).unwrap();
     assert_eq!(resources.schedulers.unwrap().entries.len(), 1);
     assert!(resources.groups.is_empty());
 

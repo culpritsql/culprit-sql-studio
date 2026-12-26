@@ -186,7 +186,7 @@ fn tempdb_source() -> CollectionDescription {
 
 #[test]
 fn pool_instance_report_requires_the_declared_operational_population() {
-    use crate::analysis::instance_resources::explain_source;
+    use culprit_mssql::resources::instance::report::original::explain_source;
     let source = tempdb_source();
     let row = tempdb_row();
     let present = explain_source(&source, std::slice::from_ref(&row), true).unwrap();

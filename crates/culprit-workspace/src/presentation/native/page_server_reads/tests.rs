@@ -158,7 +158,7 @@ fn original_archive_fragment_renders_its_native_ids_without_definition_or_sql_lo
         .enumerate()
         .map(|(ordinal, exported)| {
             let TelemetryRecord::QueryRuntime(runtime) = &exported.record else { panic!() };
-            culprit_core::analysis::page_server_reads::RuntimeEvidence {
+            culprit_protocol::captured_snapshot::history::ReferencedRuntime {
                 reference: CapturedRecordReference::from_export(&read, &case.source, exported, ordinal as u32).unwrap(),
                 runtime,
             }
@@ -171,7 +171,7 @@ fn original_archive_fragment_renders_its_native_ids_without_definition_or_sql_lo
         integrity_complete: true,
         ..Default::default()
     };
-    let report = culprit_core::analysis::page_server_reads::PageServerReadEvidence {
+    let report = culprit_mssql::query_store::page_server_reads::report::ArchiveRead {
         source: &case.source,
         read: &read,
         reference_coverage: &reference_coverage,

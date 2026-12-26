@@ -37,8 +37,10 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(row)
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        reports
-            .insert(name, culprit_core::analysis::storage::explain(&StorageRead::from_source(&source, &rows, true)?)?);
+        reports.insert(
+            name,
+            culprit_mssql::resources::space::report::explain(&StorageRead::from_source(&source, &rows, true)?)?,
+        );
     }
     let path = recordings::folder().join("storage.sample.json");
     std::fs::write(path, serde_json::to_string_pretty(&reports)? + "\n")?;

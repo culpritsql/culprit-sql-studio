@@ -32,9 +32,7 @@ pub mod wait_counters;
 pub(crate) mod waits;
 
 pub use mssql::{
-    backup_history, cache_entry_memory, columnstore_rowgroups, compilation, completed_spills, index_configuration,
-    indexed_views, instance_resources, labelled, output_grant_retention, page_server_reads, page_waits,
-    performance_counters, query_runtime_fragments, query_wait_fragments, request_memory, statement_grants, storage,
-    table_catalog, tuning,
+    backup_history, cache_entry_memory, columnstore_rowgroups, compilation, labelled, output_grant_retention,
+    page_waits, query_runtime_fragments, query_wait_fragments, request_memory, statement_grants, table_catalog, tuning,
 };
 pub use mysql::runtime_distributions;

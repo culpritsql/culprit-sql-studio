@@ -2,6 +2,7 @@
 use super::reference;
 use culprit_core::{
     Report,
+    facts::mssql::own_reports,
     page_server_read_report::{CollectedPageServerReadsAnalysis, PageServerReadEntry, PageServerReadReport},
 };
 use culprit_model::disclosure::SqlDisclosure;
@@ -32,7 +33,8 @@ impl Origin<'_> {
 }
 
 pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosure) -> Result<()> {
-    let view = match culprit_core::analysis::page_server_reads::explain_snapshot(&report.snapshot) {
+    let snapshot = &report.snapshot;
+    let view: PageServerReadReport = match own_reports::page_server_reads::explain(snapshot, &snapshot.sources) {
         Ok(Some(view)) => view,
         _ => {
             unavailable(response, report);

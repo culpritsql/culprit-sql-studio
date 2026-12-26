@@ -1195,14 +1195,13 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
             row
         })
         .collect::<Vec<_>>();
-    let mut idx_report = culprit_core::analysis::index_configuration::explain(
-        culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-            description: &idx_ev.0,
-            observations: &idx_obs,
-            source: &idx_src,
-            read_complete: true,
-        },
+    let mut idx_report = culprit_mssql::catalog::interpretation::CatalogOriginal::from_rows(
+        &idx_ev.0,
+        idx_obs.iter().copied(),
+        culprit_mssql::catalog::interpretation::CatalogSource::Archive(&idx_src),
+        true,
     )
+    .and_then(culprit_mssql::catalog::interpretation::CatalogOriginal::configurations)
     .unwrap();
     idx_report.source_reason = Some(culprit_model::i18n::ReportText::display_only("CANARY_IDX_SOURCE_REASON"));
     idx_report.entries[0].parent_schema = "canary_idx_schema".into();

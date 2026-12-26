@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::collected_resources::page_server_reads::original_rows;
-use culprit_core::analysis::page_server_reads::PageServerReadEvidence;
 use culprit_core::telemetry::*;
 use culprit_model::{
     error::Result,

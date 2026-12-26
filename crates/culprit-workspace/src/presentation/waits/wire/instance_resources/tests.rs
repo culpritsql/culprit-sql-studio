@@ -180,7 +180,8 @@ fn original_numa_child_preserves_independent_coverage_bounds_nulls_and_bounded_n
                 _ => panic!(),
             })
             .collect::<Vec<_>>();
-        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true).unwrap();
+        let report =
+            culprit_mssql::resources::instance::report::original::explain_source(&source, &rows, true).unwrap();
         let value = super::value(&report, granted_policy());
         let nodes = &value["numa_nodes"];
         assert_eq!(nodes["scope"], "server");

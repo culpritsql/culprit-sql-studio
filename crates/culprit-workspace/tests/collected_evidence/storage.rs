@@ -78,7 +78,7 @@ async fn authentic_storage_capture_keeps_exact_quantities_populations_file_meani
             true,
         )
         .unwrap();
-        let expected = culprit_core::analysis::storage::explain(&read).unwrap();
+        let expected = culprit_mssql::resources::space::report::explain(&read).unwrap();
         crate::capture_fixtures::storage::file_summary::assert_storage_file_summary(&analysis.report, case);
         assert_eq!(serde_json::to_value(analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(fixture.recovery_object_reads(), opened);

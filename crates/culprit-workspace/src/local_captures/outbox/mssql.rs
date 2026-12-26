@@ -93,7 +93,7 @@ fn explain_page_server_reads(
             Ok(ReferencedQueryDefinition { reference: *reference, definition })
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = PageServerReadEvidence {
+    let report = culprit_core::facts::mssql::query_store::page_server_reads::report::ArchiveRead {
         source: &source,
         read: &read,
         reference_coverage: &reference_coverage,

@@ -1,7 +1,7 @@
 use super::{
-    Evidence, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, SourceState, TelemetryRecord, t,
+    ArchiveRead, Evidence, PageServerReadEntryIdentity, PageServerReadReport, PageServerReadStatistics,
+    ReferencedRuntime, SourceState, TelemetryRecord, t,
 };
-use crate::reports::page_server_read_report::PageServerReadReport;
 use culprit_model::error::Result;
 use culprit_model::runtime_measurement::StatementReferences;
 use culprit_protocol::captured_snapshot::CapturedRecordReference;
@@ -31,8 +31,12 @@ fn unresolved(evidence: &mut Evidence, index: usize) {
     };
 }
 
-fn explain(evidence: &Evidence, rows: &[RuntimeEvidence<'_>], read_complete: bool) -> Result<PageServerReadReport> {
-    PageServerReadEvidence {
+fn explain(
+    evidence: &Evidence,
+    rows: &[ReferencedRuntime<'_, PageServerReadStatistics>],
+    read_complete: bool,
+) -> Result<PageServerReadReport> {
+    ArchiveRead {
         source: &evidence.source,
         read: &evidence.read,
         reference_coverage: &evidence.reference_coverage,
@@ -76,7 +80,7 @@ fn omitted_body_rows_keep_original_positions_and_semantic_gaps_independent() {
     assert!(report.limitations.contains(&t!("view.page_server_reads.limit.references")));
     assert!(explain(&evidence, &rows[2..], true).is_err());
     let duplicate = (0..2)
-        .map(|_| RuntimeEvidence { reference: rows[2].reference.clone(), runtime: rows[2].runtime })
+        .map(|_| ReferencedRuntime { reference: rows[2].reference.clone(), runtime: rows[2].runtime })
         .collect::<Vec<_>>();
     assert!(explain(&evidence, &duplicate, false).is_err());
 }

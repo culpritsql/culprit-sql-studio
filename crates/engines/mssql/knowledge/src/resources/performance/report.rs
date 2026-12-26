@@ -21,7 +21,7 @@ use super::{
 };
 
 mod capture;
-pub use capture::CapturedCounters;
+pub use capture::{CapturedCounters, counter_set, explain_database_captured, explain_source};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.performance_counters.title"));

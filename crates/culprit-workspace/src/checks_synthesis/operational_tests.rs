@@ -226,7 +226,8 @@ fn a_storage_read_gap_has_the_same_reason_in_the_report_and_snapshot() {
     original.rows.clear();
     original.gaps = &gaps;
     let report = retained_projection_report(&original).unwrap();
-    let storage = culprit_core::analysis::storage::explain_snapshot(&report.snapshot).unwrap().unwrap();
+    let read = culprit_mssql::facts::scan::storage_read(&report.snapshot).unwrap();
+    let storage = culprit_mssql::resources::space::report::explain(read).unwrap();
     assert_eq!(storage.sources[0].state, SourceState::Partial);
     assert!(storage.sources[0].reason.is_some());
     assert_eq!(report.snapshot.source_outcome(source_id::LOG_CAPACITY), Some(&storage.sources[0]));

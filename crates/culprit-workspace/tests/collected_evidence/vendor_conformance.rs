@@ -309,7 +309,8 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
                     row.clone()
                 })
                 .collect::<Vec<_>>();
-            let report = culprit_core::analysis::instance_resources::explain_source(source, &rows, true).unwrap();
+            let report =
+                culprit_mssql::resources::instance::report::original::explain_source(source, &rows, true).unwrap();
             Some(json!({"instance_resources":report}))
         }
 
@@ -337,7 +338,7 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
                 .collect::<Vec<_>>();
             let snapshot = source.observation.snapshot().unwrap();
             let [coverage] = snapshot.sources.as_slice() else { panic!("one original selected source") };
-            let report = culprit_core::analysis::performance_counters::explain_source_in(
+            let report = culprit_mssql::resources::performance::report::explain_source(
                 source,
                 coverage,
                 &rows,

@@ -1,4 +1,4 @@
-use super::{CompletedSpillEvidence, CompletedSpillRecord};
+use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
 use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
@@ -14,8 +14,8 @@ use culprit_model::{
 use culprit_mssql::plan_cache::runtime::read::{
     CachedRuntimeReadOrigin, cached_statement_read_id, cached_statement_read_key,
 };
-use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReference;
-use culprit_mssql::plan_cache::runtime::spills_report::explain_read;
+use culprit_mssql::plan_cache::runtime::spills_report::binding::{SpillEvidence, SpillRecord};
+use culprit_mssql::plan_cache::runtime::spills_report::{CompletedSpillReference, CompletedSpillReport, explain_read};
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload},
     runtime::CachedRuntimeMetric,
@@ -25,6 +25,13 @@ use culprit_mssql_portable::reports::statements::{CompletedSpillState, Completed
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub(crate) mod fixture;
 use fixture::{Evidence, report};
+
+type CompletedSpillRecord<'a> = SpillRecord<'a, CollectionDescription>;
+type CompletedSpillEvidence<'a> = SpillEvidence<'a, CollectionDescription>;
+
+pub(crate) fn explain_snapshot(snapshot: &Snapshot) -> culprit_model::Result<Option<CompletedSpillReport>> {
+    culprit_mssql::own_reports::completed_spills::explain(snapshot, &snapshot.server, snapshot.identity.as_ref())
+}
 
 #[test]
 fn native_spills_zero_and_missing_keep_distinct_meanings_and_exact_counts() {

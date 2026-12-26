@@ -108,9 +108,8 @@ fn shared_counter_reads_cannot_replace_partial_coverage_with_collected() {
     let engine = culprit_model::engine_access::EngineAccess::admitted(
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     );
-    let explain = |outcome| {
-        culprit_core::analysis::performance_counters::explain_source_in(&source, outcome, &[row], true, engine)
-    };
+    let explain =
+        |outcome| culprit_mssql::resources::performance::report::explain_source(&source, outcome, &[row], true, engine);
     let original = explain(coverage).unwrap();
     assert_eq!(original.source_state, Some(SourceState::Partial));
     assert_eq!(original.read_complete, Some(true));

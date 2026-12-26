@@ -1,4 +1,3 @@
-use super::{MssqlCatalogEvidence, explain, explain_snapshot};
 use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::DatabaseIdentity;
@@ -9,9 +8,39 @@ use culprit_mssql::catalog::indexes::configuration_report::{MAX_PARTITIONS, entr
 use culprit_mssql::catalog::indexes::{
     MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexSnapshot,
 };
+use culprit_mssql::catalog::interpretation::{
+    CatalogOriginal, CatalogSource,
+    scan::{CatalogScan, Index, Table},
+};
+use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
+use culprit_protocol::own_scan::OwnCatalog;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
+
+fn explain(
+    description: &CollectionDescription,
+    rows: &[&crate::Observation],
+    source: &SourceOutcome,
+    read_complete: bool,
+) -> culprit_model::Result<crate::IndexConfigurationReport> {
+    CatalogOriginal::from_rows(description, rows.iter().copied(), CatalogSource::Archive(source), read_complete)?
+        .configurations()
+}
+
+fn explain_snapshot(
+    snapshot: &Snapshot,
+    dataset: SnapshotDataset,
+) -> culprit_model::Result<Option<crate::IndexConfigurationReport>> {
+    let catalog = CatalogScan { engine: &snapshot.server.engine, sources: &snapshot.sources };
+    match dataset {
+        SnapshotDataset::Indexes => {
+            catalog.indexes(OwnCatalog::<MssqlTableExt, MssqlIndexExt>::indexes(snapshot).map(Index::from))
+        }
+        _ => catalog.heaps(OwnCatalog::<MssqlTableExt, MssqlIndexExt>::tables(snapshot).map(Table::from)),
+    }
+}
+
 fn configuration() -> MssqlIndexConfiguration {
     serde_json::from_value(json!({
         "parent_kind":"table","parent_object":{"database_id":5,"object_id":100,"created_without_offset":"2026-11-10T07:00:00.123"},
@@ -178,13 +207,7 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
     let original = row(configuration());
     let source = source(1);
     let source_outcome = outcome(SourceState::Collected);
-    let report = explain(MssqlCatalogEvidence {
-        description: &source,
-        observations: &[&original],
-        source: &source_outcome,
-        read_complete: true,
-    })
-    .unwrap();
+    let report = explain(&source, &[&original], &source_outcome, true).unwrap();
     assert_eq!(report.context.unwrap().target, source.target);
     assert_eq!(report.native_rows, Some(1));
     for cause in ["dataset", "engine", "source", "duplicate", "generation", "database"] {
@@ -243,23 +266,14 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
         } else {
             vec![&changed]
         };
-        assert!(
-            explain(MssqlCatalogEvidence {
-                description: &changed_source,
-                observations: &rows,
-                source: &source_outcome,
-                read_complete: true
-            })
-            .is_err(),
-            "{cause}"
-        );
+        assert!(explain(&changed_source, &rows, &source_outcome, true).is_err(), "{cause}");
     }
 }
 #[test]
 fn retained_catalog_reasons_come_only_from_the_original_source_coverage() {
     let observation = row(configuration());
     let interpret = |description: &CollectionDescription, claim: &SourceOutcome, read_complete: bool| {
-        explain(MssqlCatalogEvidence { description, observations: &[&observation], source: claim, read_complete })
+        explain(description, &[&observation], claim, read_complete)
     };
     let complete = source(1);
     let mut supplied = outcome(SourceState::Collected);
@@ -288,13 +302,7 @@ fn incomplete_original_and_presentation_prefix_remain_distinct_from_complete_nat
     let original = row(configuration());
     let source = source(2);
     let source_outcome = outcome(SourceState::Partial);
-    let report = explain(MssqlCatalogEvidence {
-        description: &source,
-        observations: &[&original],
-        source: &source_outcome,
-        read_complete: false,
-    })
-    .unwrap();
+    let report = explain(&source, &[&original], &source_outcome, false).unwrap();
     assert_eq!(report.native_rows, Some(2));
     assert_eq!(report.observed_rows, 1);
     assert_eq!(report.read_complete, Some(false));
@@ -324,14 +332,7 @@ fn catalog_interpretation_cannot_upgrade_partial_coverage_to_collected() {
             snapshot.sources[0] =
                 StateSourceCoverage::observed(culprit_model::coverage::sources::INDEXES.into(), 1, false);
         }
-        let interpret = |state| {
-            explain(MssqlCatalogEvidence {
-                description: &description,
-                observations: &[&original],
-                source: &outcome(state),
-                read_complete: complete,
-            })
-        };
+        let interpret = |state| explain(&description, &[&original], &outcome(state), complete);
         assert_eq!(interpret(SourceState::Partial).unwrap().source_state, Some(SourceState::Partial));
         assert!(interpret(SourceState::Collected).is_err());
     }

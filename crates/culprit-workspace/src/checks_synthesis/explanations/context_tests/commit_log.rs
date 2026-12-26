@@ -104,7 +104,7 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
         let original = capture.verified_original().unwrap();
         let raw = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap().into_read();
         let read = StorageRead::from_source(original.source(), &raw.observations, true).unwrap();
-        let summary = culprit_core::analysis::storage::explain(&read).unwrap().file_summary.unwrap();
+        let summary = culprit_mssql::resources::space::report::explain(&read).unwrap().file_summary.unwrap();
         assert_eq!(summary.source_state, SourceState::Collected, "each original census is coherent before comparison");
         assert_eq!(summary.log_file_count, Some(1));
         let at = if index == 0 { "2020-01-01T12:00:00.5Z" } else { "2020-01-01T12:00:02.5Z" };

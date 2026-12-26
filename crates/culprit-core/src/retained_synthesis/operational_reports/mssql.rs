@@ -50,7 +50,7 @@ impl MssqlCaptureAnalysis {
         match self {
             MssqlCaptureAnalysis::InstanceResources => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(Box::new(
-                    culprit_core::analysis::instance_resources::explain_verified(read)?,
+                    culprit_mssql::resources::instance::report::original::explain_verified(read)?,
                 ))))
             }
             MssqlCaptureAnalysis::Compilation => {

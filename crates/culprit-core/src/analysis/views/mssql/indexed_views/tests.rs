@@ -1,4 +1,3 @@
-use super::{MssqlCatalogEvidence, explain, explain_snapshot};
 use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::RecordedOperationalRead;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
@@ -9,10 +8,29 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     t,
 };
+use culprit_mssql::catalog::indexes::indexed_views_report::{IndexedViewsReport, current};
 use culprit_mssql::catalog::indexes::{MssqlIndexSnapshot, MssqlIndexedViewCatalog};
+use culprit_mssql::catalog::interpretation::{CatalogOriginal, CatalogSource};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage, MssqlIndexUsageCounters};
 use culprit_protocol::{CollectionTarget, SourcePartition};
+
+fn explain(
+    description: &CollectionDescription,
+    rows: &[&crate::Observation],
+    source: &SourceOutcome,
+    read_complete: bool,
+) -> culprit_model::Result<IndexedViewsReport> {
+    CatalogOriginal::from_rows(description, rows.iter().copied(), CatalogSource::Archive(source), read_complete)?
+        .indexed_views()
+}
+
+fn explain_snapshot(snapshot: &Snapshot) -> culprit_model::Result<Option<IndexedViewsReport>> {
+    culprit_mssql::facts::scan::indexed_views(snapshot)
+        .map(|catalog| current(&snapshot.server.engine, &snapshot.sources, catalog))
+        .transpose()
+}
+
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {
         parent_kind: MssqlIndexParentKind::IndexedView,
@@ -187,13 +205,7 @@ fn current_and_original_keep_view_identity_usage_unknown_reset_and_local_clock_w
     assert_eq!(current.observed_view_indexes, 1);
     assert!(current.context.is_none());
     let (source, row) = original();
-    let report = explain(MssqlCatalogEvidence {
-        description: &source,
-        observations: &[&row],
-        source: &outcome(SourceState::Collected),
-        read_complete: true,
-    })
-    .unwrap();
+    let report = explain(&source, &[&row], &outcome(SourceState::Collected), true).unwrap();
     assert_eq!(report.context.unwrap().target, source.target);
     assert_eq!(report.native_index_rows, Some(1));
     let entry = &report.entries[0];
@@ -317,16 +329,7 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
             _ => changed.source = culprit_model::coverage::sources::TABLES.into(),
         }
         let rows = if cause == "duplicate" { vec![&changed, &changed] } else { vec![&changed] };
-        assert!(
-            explain(MssqlCatalogEvidence {
-                description: &changed_source,
-                observations: &rows,
-                source: &outcome(SourceState::Collected),
-                read_complete: true
-            })
-            .is_err(),
-            "{cause}"
-        );
+        assert!(explain(&changed_source, &rows, &outcome(SourceState::Collected), true).is_err(), "{cause}");
     }
 }
 

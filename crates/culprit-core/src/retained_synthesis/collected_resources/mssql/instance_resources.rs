@@ -4,8 +4,8 @@ use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
-use culprit_mssql::resources::instance::report::InstanceResourceReport;
 use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
+use culprit_mssql::resources::instance::report::{InstanceResourceReport, original};
 use culprit_mssql::resources::{instance::INSTANCE_RESOURCES_SOURCE, pool};
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -33,7 +33,7 @@ fn instance_resources_impl(
                 roster.require(&capture.source().target.engine())?;
                 culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture), roster)?;
             }
-            crate::analysis::instance_resources::explain_verified(&original)?
+            original::explain_verified(&original)?
         }
         SnapshotDataset::Operational | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
             let report = explain_rows(capture, dataset)?;
@@ -66,8 +66,7 @@ fn explain_rows(capture: &EvidenceCapture, dataset: SnapshotDataset) -> Result<I
     }
 
     let rows = inputs.iter().flat_map(|input| input.rows().iter().copied());
-    let report =
-        crate::analysis::instance_resources::explain_source(capture.source(), rows, capture.is_read_complete());
+    let report = original::explain_source(capture.source(), rows, capture.is_read_complete());
     if pool { report } else { report.map_err(|cause| remap_integrity(&cause, |error| locate_error!(error))) }
 }
 

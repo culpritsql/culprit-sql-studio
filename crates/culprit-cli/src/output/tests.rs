@@ -478,15 +478,12 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     );
     let shared =
-        culprit_core::analysis::performance_counters::explain_source_in(&source, coverage, &observations, true, engine)
+        culprit_mssql::resources::performance::report::explain_source(&source, coverage, &observations, true, engine)
             .unwrap();
-    let selected = culprit_core::analysis::performance_counters::explain_recorded(
-        &culprit_core::telemetry::RecordedOperationalRead::Unavailable {
-            reason: culprit_model::message!("view.performance_counters.invalid"),
-        },
-        engine,
-    )
-    .unwrap();
+    let selected = culprit_mssql::resources::performance::report::unavailable(
+        culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase,
+        &culprit_model::message!("view.performance_counters.invalid"),
+    );
     report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![shared, selected]));
     let value = serde_json::to_value(report_json(&report, Some(Path::new("saved-report.json")))).unwrap();
     assert_eq!(

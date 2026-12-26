@@ -27,12 +27,13 @@ fn report(case: IndexedViewsCase) -> IndexedViewsReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::indexed_views::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-        description: &description,
-        observations: &rows,
-        source: &source,
-        read_complete: true,
-    })
+    culprit_mssql::catalog::interpretation::CatalogOriginal::from_rows(
+        &description,
+        rows.iter().copied(),
+        culprit_mssql::catalog::interpretation::CatalogSource::Archive(&source),
+        true,
+    )
+    .and_then(culprit_mssql::catalog::interpretation::CatalogOriginal::indexed_views)
     .unwrap()
 }
 

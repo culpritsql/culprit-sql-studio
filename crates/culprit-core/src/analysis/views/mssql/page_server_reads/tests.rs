@@ -1,5 +1,8 @@
-use super::{PageServerReadEvidence, RuntimeEvidence, Workload, explain_workload};
-use crate::{SnapshotDraft as Snapshot, page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
+use crate::{
+    SnapshotDraft as Snapshot, Workload,
+    page_server_read_report::{PageServerReadEntryIdentity, PageServerReadReport},
+    telemetry::*,
+};
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{
@@ -10,11 +13,13 @@ use culprit_model::{
     time::{SourceContinuity, TelemetryInterval},
 };
 use culprit_mssql::query_store::fragments::MAX_FRAGMENT_ENTRIES;
-use culprit_mssql::query_store::page_server_reads::PageServerProperty;
+use culprit_mssql::query_store::page_server_reads::{PageServerProperty, report::ArchiveRead};
 use culprit_mssql_portable::reports::page_reads::{
     PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };
-use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
+use culprit_protocol::captured_snapshot::{
+    CapturedReadRef, CapturedRecordReference, CapturedStreamRows, history::ReferencedRuntime,
+};
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     CollectionTarget, DefinitionCoverage, DiagnosticEvidenceRef, QueryHistoryDescription,
@@ -170,11 +175,11 @@ impl Evidence {
             .collect();
         Self { source, records, references, read, reference_coverage }
     }
-    fn rows(&self) -> Vec<RuntimeEvidence<'_>> {
+    fn rows(&self) -> Vec<ReferencedRuntime<'_, PageServerReadStatistics>> {
         self.records
             .iter()
             .zip(&self.references)
-            .map(|(runtime, reference)| RuntimeEvidence { reference: reference.clone(), runtime })
+            .map(|(runtime, reference)| ReferencedRuntime { reference: reference.clone(), runtime })
             .collect()
     }
 }
@@ -195,7 +200,7 @@ fn an_empty_history_without_a_native_declaration_still_needs_the_sql_server_owne
             evidence.read.streams.clone(),
         )
         .unwrap();
-        let result = PageServerReadEvidence {
+        let result = ArchiveRead {
             source: &source,
             read: &read,
             reference_coverage: &evidence.reference_coverage,
@@ -216,7 +221,7 @@ fn an_empty_history_without_a_native_declaration_still_needs_the_sql_server_owne
 #[test]
 fn native_float_and_bigint_statistics_are_context_not_current_cost_or_delay() {
     let evidence = Evidence::new(2);
-    let report = PageServerReadEvidence {
+    let report = ArchiveRead {
         source: &evidence.source,
         read: &evidence.read,
         reference_coverage: &evidence.reference_coverage,
@@ -286,7 +291,7 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
             }
         }
         assert!(
-            PageServerReadEvidence {
+            ArchiveRead {
                 source: &evidence.source,
                 read: &evidence.read,
                 reference_coverage: &evidence.reference_coverage,
@@ -303,7 +308,7 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
     let mut evidence = Evidence::new(2);
     diagnostic_mut(&mut evidence.references[1]).capture.observation_id = "c".repeat(32);
     assert!(
-        PageServerReadEvidence {
+        ArchiveRead {
             source: &evidence.source,
             read: &evidence.read,
             reference_coverage: &evidence.reference_coverage,
@@ -321,9 +326,9 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
 fn the_same_valid_original_position_cannot_supply_two_runtime_fragments() {
     let evidence = Evidence::new(2);
     let mut rows = evidence.rows();
-    rows[1] = RuntimeEvidence { reference: rows[0].reference.clone(), runtime: rows[0].runtime };
+    rows[1] = ReferencedRuntime { reference: rows[0].reference.clone(), runtime: rows[0].runtime };
     assert!(
-        PageServerReadEvidence {
+        ArchiveRead {
             source: &evidence.source,
             read: &evidence.read,
             reference_coverage: &evidence.reference_coverage,
@@ -341,7 +346,7 @@ fn the_same_valid_original_position_cannot_supply_two_runtime_fragments() {
 fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
     let evidence = Evidence::new(1);
     assert!(
-        PageServerReadEvidence {
+        ArchiveRead {
             source: &evidence.source,
             read: &evidence.read,
             reference_coverage: &evidence.reference_coverage,
@@ -353,7 +358,7 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
         .explain()
         .is_err()
     );
-    let missing = PageServerReadEvidence {
+    let missing = ArchiveRead {
         source: &evidence.source,
         read: &evidence.read,
         reference_coverage: &evidence.reference_coverage,
@@ -368,7 +373,7 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
     assert!(missing.entries.is_empty());
     assert!(missing.limitations.contains(&t!("view.page_server_reads.limit.read")));
     let empty_evidence = Evidence::new(0);
-    let empty = PageServerReadEvidence {
+    let empty = ArchiveRead {
         source: &empty_evidence.source,
         read: &empty_evidence.read,
         reference_coverage: &empty_evidence.reference_coverage,
@@ -395,7 +400,7 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
         empty_evidence.read.streams.clone(),
     )
     .unwrap();
-    let unavailable = PageServerReadEvidence {
+    let unavailable = ArchiveRead {
         source: &unavailable_source,
         read: &unavailable_read,
         reference_coverage: &empty_evidence.reference_coverage,
@@ -408,6 +413,14 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
     .unwrap();
     assert_eq!(unavailable.availability, Some(PageServerReadAvailability::Unavailable));
     assert!(unavailable.limitations.contains(&t!("view.page_server_reads.unavailable")));
+}
+
+fn explain_workload(workload: &Workload) -> culprit_model::Result<PageServerReadReport> {
+    let mut snapshot: Snapshot =
+        serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.workload = Some(workload.clone());
+    let report = culprit_mssql::own_reports::page_server_reads::explain(&snapshot, &[])?;
+    Ok(report.expect("the scan has plans with page-server reads"))
 }
 
 fn workload() -> Workload {
@@ -448,7 +461,7 @@ fn plan_summaries_keep_exact_counts_and_never_average_distinct_plans_or_outcomes
         statistics: Box::new(different),
     }));
     workload.queries[0].plans.push(next);
-    let report = explain_workload(&workload, None).unwrap();
+    let report = explain_workload(&workload).unwrap();
     assert_eq!(report.entries.len(), 2);
     assert_eq!(report.entries[0].executions, "9007199254740993");
     assert_eq!(report.entries[1].executions, "7");
@@ -464,7 +477,7 @@ fn plan_summaries_keep_exact_counts_and_never_average_distinct_plans_or_outcomes
         panic!()
     };
     *execution_type = None;
-    assert!(explain_workload(&workload, None).is_err(), "a mixed outcome average is refused");
+    assert!(explain_workload(&workload).is_err(), "a mixed outcome average is refused");
     let PageServerReadSummary::Derived { statistics, .. } =
         workload.queries[0].plans[1].page_server_reads.as_mut().unwrap().as_mut()
     else {
@@ -474,7 +487,7 @@ fn plan_summaries_keep_exact_counts_and_never_average_distinct_plans_or_outcomes
     statistics.minimum_pages = None;
     statistics.maximum_pages = None;
     assert!(
-        explain_workload(&workload, None).unwrap().entries[1]
+        explain_workload(&workload).unwrap().entries[1]
             .explanation
             .limitations
             .contains(&t!("view.page_server_reads.limit.outcomes"))
@@ -484,7 +497,7 @@ fn plan_summaries_keep_exact_counts_and_never_average_distinct_plans_or_outcomes
 #[test]
 fn bounded_presentation_still_validates_every_original_row_and_retains_full_counts() {
     let mut evidence = Evidence::new(MAX_FRAGMENT_ENTRIES + 1);
-    let report = PageServerReadEvidence {
+    let report = ArchiveRead {
         source: &evidence.source,
         read: &evidence.read,
         reference_coverage: &evidence.reference_coverage,
@@ -500,7 +513,7 @@ fn bounded_presentation_still_validates_every_original_row_and_retains_full_coun
     assert!(report.presentation_limited && report.read_complete);
     evidence.records.last_mut().unwrap().page_server_reads.as_mut().unwrap().last_pages = Some("0".into());
     assert!(
-        PageServerReadEvidence {
+        ArchiveRead {
             source: &evidence.source,
             read: &evidence.read,
             reference_coverage: &evidence.reference_coverage,
@@ -519,14 +532,14 @@ fn bounded_presentation_still_validates_every_original_row_and_retains_full_coun
 fn display_plan_labels_do_not_replace_native_plan_identity_or_authorize_a_different_plan() {
     let mut workload = workload();
     workload.queries[0].plans[0].id = digest(b"archive definition display id");
-    assert!(explain_workload(&workload, None).is_ok());
+    assert!(explain_workload(&workload).is_ok());
     let PageServerReadSummary::NativeFragment { native: Some(native), .. } =
         workload.queries[0].plans[0].page_server_reads.as_mut().unwrap().as_mut()
     else {
         panic!()
     };
     native.qualifiers.insert("plan_id".into(), "5".into());
-    assert!(explain_workload(&workload, None).is_err());
+    assert!(explain_workload(&workload).is_err());
 }
 
 fn diagnostic_mut(reference: &mut CapturedRecordReference) -> &mut DiagnosticEvidenceRef {

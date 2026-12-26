@@ -22,7 +22,7 @@ fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_val
                 (row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
             })
             .collect::<Vec<_>>();
-        let report = culprit_core::analysis::performance_counters::explain_source_in(
+        let report = culprit_mssql::resources::performance::report::explain_source(
             &source,
             coverage,
             &rows,
@@ -78,7 +78,7 @@ fn report(case: PerformanceCounterCase, missing: bool) -> PerformanceCounterRepo
             (!missing && row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::performance_counters::explain_source_in(
+    culprit_mssql::resources::performance::report::explain_source(
         &source,
         coverage,
         &rows,
@@ -100,7 +100,7 @@ fn database_report(case: DatabasePerformanceCounterCase) -> PerformanceCounterRe
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::performance_counters::explain_source_in(
+    culprit_mssql::resources::performance::report::explain_source(
         &source,
         coverage,
         &observations,
@@ -287,7 +287,7 @@ fn common_report(
             (row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::performance_counters::explain_source_in(
+    culprit_mssql::resources::performance::report::explain_source(
         &source,
         coverage,
         &rows,

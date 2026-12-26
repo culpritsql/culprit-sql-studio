@@ -4,12 +4,12 @@ use super::{CapturedScanEvidence, Operational, RegisteredRead, ScanAttachment, S
 use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql};
 use culprit_core::{
     LocalSnapshotReport,
-    analysis::{self, labelled},
-    facts::mssql::{operations, resources::processor_capture::ProcessorRead, scan},
+    analysis::labelled,
+    facts::mssql::{catalog::indexes, operations, resources, scan},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
         CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
-        RecordedManagedInstanceResourceRead, RecordedOperationalRead, RecordedPoolSettingsRead,
+        NativeDataset, RecordedManagedInstanceResourceRead, RecordedOperationalRead, RecordedPoolSettingsRead,
     },
 };
 use culprit_model::{Engine, error::Result, error_detail::DeliveryProblem};
@@ -43,8 +43,8 @@ fn retain_unchanged<T: PartialEq>(
 pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| {
-        require_valid(ProcessorRead::ProcessCpu.matches_source(&read.description))?;
-        analysis::instance_resources::explain_captured(read).map(drop)
+        require_valid(resources::processor_capture::ProcessorRead::ProcessCpu.matches_source(&read.description))?;
+        resources::instance::report::original::explain_captured(read).map(drop)
     },
     append: |snapshot, read| scan::SavedOriginals::ProcessCpu.append(snapshot, read),
 };
@@ -52,21 +52,21 @@ pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
 pub(super) const NUMA_NODES: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| {
-        require_valid(ProcessorRead::NumaNodes.matches_source(&read.description))?;
-        analysis::instance_resources::explain_captured(read).map(drop)
+        require_valid(resources::processor_capture::ProcessorRead::NumaNodes.matches_source(&read.description))?;
+        resources::instance::report::original::explain_captured(read).map(drop)
     },
     append: |snapshot, read| scan::SavedOriginals::NumaNodes.append(snapshot, read),
 };
 
 pub(in crate::scan) const INDEXED_VIEWS: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| analysis::indexed_views::explain_captured(read).map(drop),
+    validate: |read, _| indexes::indexed_views_report::explain_capture(read).map(drop),
     append: |snapshot, read| scan::SavedOriginals::IndexedViews.append(snapshot, read),
 };
 
 pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| analysis::index_configuration::explain_captured(read).map(drop),
+    validate: |read, _| indexes::configuration_report::explain_capture::<_, NativeDataset>(read).map(drop),
     append: |snapshot, read| scan::SavedOriginals::IndexConfigurations.append(snapshot, read),
 };
 
@@ -96,7 +96,7 @@ pub(in crate::scan) const FULL_TEXT_POPULATIONS: Operational = Operational {
 
 pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, owner| analysis::performance_counters::explain_database_captured(read, owner).map(drop),
+    validate: |read, owner| resources::performance::report::explain_database_captured(read, owner).map(drop),
     append: |snapshot, read| {
         require_empty(scan::database_performance_counters(snapshot))?;
         // Never join the independent original into the current scan's shared counters or grading.

@@ -68,7 +68,7 @@ pub fn explain_in(
             )?,
         ))),
         LocalCaptureAnalysisKind::Storage => {
-            Ok(LocalSnapshotReport::Storage(Box::new(culprit_core::analysis::storage::explain_captured(read)?)))
+            Ok(LocalSnapshotReport::Storage(Box::new(culprit_mssql::resources::space::report::explain_captured(read)?)))
         }
         LocalCaptureAnalysisKind::IncidentHistory
         | LocalCaptureAnalysisKind::SourceOverhead

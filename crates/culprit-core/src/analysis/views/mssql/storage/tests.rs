@@ -1,11 +1,17 @@
-use super::{Snapshot, explain, explain_snapshot};
+use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::t;
 use culprit_mssql::resources::files::{MssqlDatabaseFile, StorageFileSizeBasis};
 use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
+use culprit_mssql::resources::space::report::{StorageReport, explain};
 use culprit_protocol::ObservationReadContext;
+
+fn explain_snapshot(snapshot: &Snapshot) -> culprit_model::Result<Option<StorageReport>> {
+    culprit_mssql::facts::scan::storage_read(snapshot).map(explain).transpose()
+}
+
 pub(crate) fn read() -> StorageRead {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/storage.native.json")))

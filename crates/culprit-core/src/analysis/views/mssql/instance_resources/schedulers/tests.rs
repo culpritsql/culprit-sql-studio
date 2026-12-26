@@ -13,12 +13,22 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     time::ResetMarker,
 };
-use culprit_mssql::resources::instance::report::{SchedulerReport, operational};
+use culprit_mssql::resources::instance::report::{SchedulerReport, operational, snapshot::InstanceSnapshot};
 use culprit_mssql::resources::{
     MSSQL_SCHEDULER_OBJECT, native_fields::MssqlNativeFieldKind, schedulers::MSSQL_SCHEDULER_FIELDS,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, own_scan::ScanMeasures};
 use std::collections::BTreeMap;
+
+fn schedulers(snapshot: &Snapshot) -> Result<Option<SchedulerReport>> {
+    InstanceSnapshot {
+        engine: &snapshot.server.engine,
+        sources: &snapshot.sources,
+        aggregate: None,
+        counters: snapshot.counters(),
+    }
+    .schedulers()
+}
 
 fn sample(id: u32) -> NativeCounterSet {
     let mut sample = NativeCounterSet {
@@ -156,10 +166,10 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_a_shared_sca
         state: SourceState::Collected,
         reason: None,
     });
-    let report = super::super::snapshot_resources(&snapshot).schedulers().unwrap().unwrap();
+    let report = schedulers(&snapshot).unwrap().unwrap();
     assert!(report.context.is_none() && report.read_complete.is_none() && report.native_rows.is_none());
     let shared = crate::test_support::shared(&snapshot);
-    let kept = super::super::snapshot_resources(&shared).schedulers().unwrap().unwrap();
+    let kept = schedulers(&shared).unwrap().unwrap();
     assert!(serde_json::to_string(&shared).unwrap().contains("HIDDEN ONLINE"));
     assert_eq!(serde_json::to_value(kept).unwrap(), serde_json::to_value(report).unwrap());
 }

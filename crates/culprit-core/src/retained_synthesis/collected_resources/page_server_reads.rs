@@ -1,11 +1,12 @@
 //! Original runtime and optional definitions keep independent authenticated source/row/read contexts.
 use super::{CollectionDescription, EvidenceCapture, Result, TelemetryRecord, invalid};
 use crate::page_server_read_report::CollectedPageServerReadsAnalysis;
-use culprit_core::analysis::page_server_reads::{PageServerReadEvidence, RuntimeEvidence};
 use culprit_evidence::original_projection::query_history::QueryDefinitionSelection;
 use culprit_model::locate_error;
+use culprit_mssql::query_store::page_server_reads::report::ArchiveRead;
+use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 use culprit_protocol::TelemetryStream;
-use culprit_protocol::captured_snapshot::CapturedReadRef;
+use culprit_protocol::captured_snapshot::{CapturedReadRef, history::ReferencedRuntime};
 
 pub fn page_server_reads_in(
     capture: &EvidenceCapture,
@@ -32,7 +33,7 @@ pub fn page_server_reads(
     let context = culprit_evidence::original_projection::context::from_capture(capture);
     let rows = original_rows(capture.source(), &read, &context.records)?;
     let definition_capture = definitions.map(|capture| capture.query_definitions(culprit_mssql::ID)).transpose()?;
-    let report = PageServerReadEvidence {
+    let report = ArchiveRead {
         source: capture.source(),
         read: &read,
         reference_coverage: capture.reference_coverage(),
@@ -55,7 +56,7 @@ pub fn original_rows<'a>(
     source: &CollectionDescription,
     read: &CapturedReadRef,
     records: impl IntoIterator<Item = &'a crate::collected_analysis::CollectedAnalysisRecord>,
-) -> Result<Vec<RuntimeEvidence<'a>>> {
+) -> Result<Vec<ReferencedRuntime<'a, PageServerReadStatistics>>> {
     let original = read.bind(source)?;
     records
         .into_iter()
@@ -63,7 +64,7 @@ pub fn original_rows<'a>(
             let TelemetryRecord::QueryRuntime(runtime) = &record.row.record else {
                 return Err(locate_error!(invalid()));
             };
-            Ok(RuntimeEvidence { reference: original.analysis_reference(record)?, runtime })
+            Ok(ReferencedRuntime { reference: original.analysis_reference(record)?, runtime })
         })
         .collect()
 }

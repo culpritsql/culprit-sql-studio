@@ -17,14 +17,13 @@ fn report(case: TableFullTextCase) -> culprit_mssql_portable::reports::catalog::
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::table_catalog::full_text_from_original(
-        culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-            description: &description,
-            observations: &rows,
-            source: &source,
-            read_complete: true,
-        },
+    culprit_mssql::catalog::interpretation::CatalogOriginal::from_rows(
+        &description,
+        rows.iter().copied(),
+        culprit_mssql::catalog::interpretation::CatalogSource::Archive(&source),
+        true,
     )
+    .and_then(culprit_mssql::catalog::interpretation::CatalogOriginal::full_text)
     .unwrap()
 }
 

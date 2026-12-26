@@ -491,7 +491,9 @@ fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_auth
 
 #[test]
 fn recorded_tempdb_allocation_parts_require_their_original_measurements() {
-    use crate::analysis::storage::allocations;
+    use culprit_mssql::{facts::scan::storage_read, resources::space::allocations::AllocationEvidence};
+    let allocations =
+        |scan: &crate::SnapshotDraft| AllocationEvidence::from_read(storage_read(scan), scan.spaces()).map(drop);
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();

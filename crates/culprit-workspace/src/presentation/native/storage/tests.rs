@@ -12,7 +12,8 @@ fn exact_native_bytes_and_unknown_used_space_keep_the_same_shared_interpretation
         row
     });
     let report =
-        culprit_core::analysis::storage::explain(&StorageRead::from_source(&source, rows, true).unwrap()).unwrap();
+        culprit_mssql::resources::space::report::explain(&StorageRead::from_source(&source, rows, true).unwrap())
+            .unwrap();
     let text = storage(&report);
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(&t!("ui.memory_failures.not_reported")));
@@ -32,7 +33,7 @@ fn file_summary_cli_reuses_the_canonical_census_before_entry_limits_without_refo
         StorageCase::FileCensusLarge,
     ] {
         let (source, rows) = crate::capture_fixtures::storage::storage_evidence(case);
-        let report = culprit_core::analysis::storage::explain(
+        let report = culprit_mssql::resources::space::report::explain(
             &StorageRead::from_source(
                 &source,
                 rows.iter().map(|row| {
@@ -77,7 +78,7 @@ fn native_original_database_label_is_escaped_only_for_human_output_without_chang
             _ => unreachable!(),
         }
     }
-    let report = culprit_core::analysis::storage::explain(
+    let report = culprit_mssql::resources::space::report::explain(
         &StorageRead::from_source(
             &source,
             rows.iter().map(|row| {

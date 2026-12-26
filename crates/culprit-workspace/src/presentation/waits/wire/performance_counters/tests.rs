@@ -166,7 +166,7 @@ fn compact_common_counters_include_the_canonical_fraction_without_raw_native_lab
                 (row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
             })
             .collect::<Vec<_>>();
-        let report = culprit_core::analysis::performance_counters::explain_source_in(
+        let report = culprit_mssql::resources::performance::report::explain_source(
             &source,
             coverage,
             &rows,

@@ -27,7 +27,7 @@ use culprit_model::coverage::SourceState;
 fn the_instance_report_checks_every_declared_source_before_selecting_its_own_point() {
     use crate::capture_fixtures::instance_resources::instance_resource_evidence;
     use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
-    use culprit_core::analysis::instance_resources::explain_source;
+    use culprit_mssql::resources::instance::report::original::explain_source;
 
     let (mut source, points) = instance_resource_evidence(InstanceResourceCase::Exact);
     let (clerks, records) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
@@ -634,7 +634,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
             "the altered native-shaped row is structurally valid"
         );
         assert!(!altered.is_valid(), "changed same-record inputs cannot borrow the original receipt");
-        assert!(culprit_core::analysis::instance_resources::explain_captured(&altered).is_err());
+        assert!(culprit_mssql::resources::instance::report::original::explain_captured(&altered).is_err());
     }
     let mut foreign = second;
     let SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.description.partition else { panic!() };

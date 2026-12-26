@@ -304,11 +304,14 @@ impl Fixture {
             integrity_complete: true,
             ..Default::default()
         };
-        crate::analysis::page_server_reads::PageServerReadEvidence {
+        culprit_mssql::query_store::page_server_reads::report::ArchiveRead {
             source: &self.runtime_source,
             read,
             reference_coverage: &coverage,
-            rows: &[crate::analysis::page_server_reads::RuntimeEvidence { reference, runtime: &self.runtime }],
+            rows: &[culprit_protocol::captured_snapshot::history::ReferencedRuntime {
+                reference,
+                runtime: &self.runtime,
+            }],
             selected_rows: 1,
             read_complete: true,
             definitions: Some(self.evidence(definition_read, rows, selected, complete)),
