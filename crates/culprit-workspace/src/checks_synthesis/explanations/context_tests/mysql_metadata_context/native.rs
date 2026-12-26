@@ -30,9 +30,12 @@ use std::{
     mem::{size_of, size_of_val},
 };
 use tokio_util::sync::CancellationToken;
-/// What the question sends here. One request waits in front of the one that it's about, and every lock has a session, so
-/// nobody asks for the name of a prepared transaction.
-const SENT: u32 = METADATA_MAX_QUERIES - 1;
+/// What the question sends here. One request waits in front of the one that it's about, nobody waits in `GET_LOCK()`, and
+/// every lock has a session, so nobody asks for the name of a prepared transaction.
+const SENT: u32 = METADATA_MAX_QUERIES - QUERIES_BY_NAME - 1;
+/// It still answers without the texts, which take two queries, and without the locks of the request in front, which take
+/// four. With one query less it proves nothing.
+const TOO_FEW: u32 = SENT - 2 - 4 - 1;
 struct Factory(Arc<dyn Provider>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
@@ -90,12 +93,12 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     })).map_err(|_|invalid())?;
     let answer = Box::new(native_answer(&basis, &selected, &focus)?);
     require_native_context(fixture, &selected, &answer)?;
-    eprintln!("owned metadata context phase: refusal with one query less");
+    eprintln!("owned metadata context phase: refusal with too few queries");
     active(&cancellation)?;
     let strict = Box::pin(crate::registry::mysql_server_tests::strict_refusal(
         &fixture.specification,
         &selected.manifest.request,
-        METADATA_MAX_QUERIES - QUERIES_BY_NAME - 1,
+        TOO_FEW,
     ))
     .await?;
     eprintln!("owned metadata context phase: release original actors and capture ended refusal");
@@ -231,8 +234,7 @@ fn require_native_context(
     capture: &Captured,
     answer: &MetadataLockContextAnswer,
 ) -> Result<()> {
-    // One request waits in front of the one that is asked about, and nobody waits in `GET_LOCK()`.
-    if capture.manifest.source_queries != METADATA_MAX_QUERIES - QUERIES_BY_NAME
+    if capture.manifest.source_queries != SENT
         || capture.manifest.request.budget.max_queries != METADATA_MAX_QUERIES
         || capture.manifest.request.budget.page_rows != 1
         || answer.evidence.status != MetadataQueueStatus::Unavailable
