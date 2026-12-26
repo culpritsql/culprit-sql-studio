@@ -96,7 +96,10 @@ pub fn ended_lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<Strin
     names(DiagnosticLifecycle::ALL.iter().filter(|lifecycle| lifecycle.has_ended()), quoted)
 }
 /// What the rows of the warehouse call these values.
-fn names<T: Serialize>(values: impl Iterator<Item = T>, quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+pub(super) fn names<T: Serialize>(
+    values: impl Iterator<Item = T>,
+    quoted: impl Fn(&str) -> Result<String>,
+) -> Result<String> {
     let names = values.map(|value| {
         let name = serde_json::to_value(value).map_err(|_| locate_error!(invalid()))?;
         quoted(name.as_str().ok_or_else(|| locate_error!(invalid()))?)

@@ -1,5 +1,6 @@
 //! Shared analytical preparation and proofs; destination crates own physical layouts and query dialects.
 pub mod answer;
+pub mod arrivals;
 pub mod catalog;
 pub mod envelope;
 pub mod evidence;

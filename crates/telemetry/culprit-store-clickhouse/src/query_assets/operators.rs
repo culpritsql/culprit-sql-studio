@@ -1,5 +1,6 @@
 //! ClickHouse query models use the same eligible publication and Gold views as ordinary readers.
 use culprit_evidence::analytical::{
+    arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
     query_helpers::{
         QueryHelperBinding,
         operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
@@ -66,10 +67,19 @@ fn alert_query(n: &str, alert: OperatorAlert) -> String {
     match alert {
         OperatorAlert::IncidentRecorded => incident_query(n, &window),
         OperatorAlert::DeadlockRecorded => format!(
-            "SELECT DISTINCT ResourceId,SourceId,EventPosition,toFloat64(1) AS Value FROM {n}DeadlockWindow({window})"
+            r#"SELECT N.ConnectionAlias AS ConnectionAlias,D.ResourceId AS ResourceId,D.SourceId AS SourceId,D.EventPosition AS EventPosition,{happened} AS HappenedAt,{arrived} AS ArrivedAt,toFloat64(1) AS Value
+FROM {n}NewDeadlocks({window}) AS D ANY LEFT JOIN {n}Names(asof=now64(9,'UTC')) AS N ON D.ResourceId=N.ResourceId"#,
+            happened = if_late("D.EventAt"),
+            arrived = if_late("D.ArrivedAt"),
         ),
         OperatorAlert::DataUnavailable => availability_query(n),
     }
+}
+/// One of both times, if they are so far apart that a reader has to know them.
+fn if_late(time: &str) -> String {
+    format!(
+        "if(dateDiff('second',D.EventAt,D.ArrivedAt)>{BOTH_TIMES_AFTER_SECONDS},formatDateTime({time},'%Y-%m-%d %H:%i:%S UTC','UTC'),'')"
+    )
 }
 /// One row for each of the worst new incidents, and one for all others with their number.
 fn incident_query(n: &str, window: &str) -> String {
@@ -101,16 +111,19 @@ fn availability_query(n: &str) -> String {
         r#"WITH Sources AS (SELECT * FROM {n}SourceStates(asof=now64(9,'UTC'),max_age_seconds={age}) WHERE IsRegular),
 Collection AS (SELECT * FROM Sources WHERE SourceName NOT IN ({local})),
 States AS (
-    SELECT ResourceId,LogicalSourceId,'diagnosis' AS Kind,toFloat64(NOT {quiet}) AS Value FROM {n}StatusRows(asof=now64(9,'UTC'),max_age_seconds={age})
-    UNION ALL SELECT ResourceId,LogicalSourceId,'collection' AS Kind,toFloat64(State='stale') AS Value FROM Collection
-    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,'diagnosis-unavailable' AS Kind,toFloat64(1) AS Value FROM Collection
+    SELECT ResourceId,LogicalSourceId,'' AS EpisodeId,'' AS Incident,'diagnosis' AS Kind,toFloat64(NOT {quiet}) AS Value FROM {n}StatusRows(asof=now64(9,'UTC'),max_age_seconds={age})
+    UNION ALL SELECT ResourceId,LogicalSourceId,'' AS EpisodeId,'' AS Incident,'collection' AS Kind,toFloat64(State='stale') AS Value FROM Collection
+    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,EpisodeId,Incident,'{held_back}' AS Kind,toFloat64(1) AS Value FROM {n}HeldBackIncidents(asof=now64(9,'UTC')) WHERE LastRecordedAt>=now64(9,'UTC')-INTERVAL {NEWS_HOURS} HOUR
+    UNION ALL SELECT ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'diagnosis-unavailable' AS Kind,toFloat64(1) AS Value FROM Collection
         WHERE ResourceKind='database' AND State!='no-longer-read' AND isNotNull(UsualSeconds) AND ResourceId NOT IN (SELECT ResourceId FROM Sources WHERE SourceName='{analyses}')
-    UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'namespace-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Sources)=0
-    UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'acquisition-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Collection)=0 AND (SELECT count() FROM Sources)>0
+    UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'namespace-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Sources)=0
+    UNION ALL SELECT '' AS ResourceId,'' AS LogicalSourceId,'' AS EpisodeId,'' AS Incident,'acquisition-unavailable' AS Kind,toFloat64(1) AS Value WHERE (SELECT count() FROM Collection)=0 AND (SELECT count() FROM Sources)>0
 )
-SELECT ResourceId,LogicalSourceId,Kind,max(Value) AS Value FROM States GROUP BY ResourceId,LogicalSourceId,Kind"#,
+SELECT any(ifNull(N.ConnectionAlias,'')) AS ConnectionAlias,S.ResourceId AS ResourceId,S.LogicalSourceId AS LogicalSourceId,S.EpisodeId AS EpisodeId,S.Incident AS Incident,S.Kind AS Kind,max(S.Value) AS Value
+FROM States AS S ANY LEFT JOIN {n}Names(asof=now64(9,'UTC')) AS N ON S.ResourceId=N.ResourceId GROUP BY ResourceId,LogicalSourceId,EpisodeId,Incident,Kind"#,
         age = operators::OBSERVATION_MAX_AGE_SECONDS,
         quiet = quiet(),
+        held_back = operators::HELD_BACK_INCIDENT,
         local = names(&LOCAL_SOURCES),
         analyses = DERIVED_DIAGNOSIS_SOURCE,
     )

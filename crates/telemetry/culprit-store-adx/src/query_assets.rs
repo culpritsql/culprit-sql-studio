@@ -1,6 +1,7 @@
 //! Offline namespace-bound helpers consume published Gold; no KQL detector or native current-state inference.
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
+    arrivals,
     query_helpers::{
         QueryExample, QueryHelperAssets, QueryHelperBinding, ended_lifecycles, lifecycles, listed,
         render_friendly_query, statuses_that_show_absence,
@@ -12,6 +13,8 @@ use culprit_evidence::analytical::{
 };
 use culprit_model::Result;
 use culprit_protocol::{TelemetryStream, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE};
+/// A finding that an alert may tell, in the rows as they were published and as the views read them.
+const IS_SERIOUS: &str = "Actionability in (\"needs-attention\",\"optional-improvement\") and not(Inactive) and InputReadComplete and tostring(todynamic(OutputCoverage).findings.state) == \"evaluated\"";
 pub(crate) fn string(value: &str) -> Result<String> {
     serde_json::to_string(value).map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
 }
@@ -51,21 +54,39 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         let ranges = format!("ContractId == {contract} and RecoveryStoreId == {store} and {ranges}");
         eligibility::published_where(&catalog, &format!("{n}{function}(asof:datetime) {{"), &ranges, &history)
     };
+    let stored = format!("ContractId == {contract} and CollectedUntil >= {history} and CollectedUntil <= asof");
     let rows = |stream, function: &str| -> Result<String> {
         let command = eligibility::eligible_among(
             catalog.get(stream)?,
             &format!("{n}{function}(asof:datetime)"),
             &format!("{n}AnalysisReads(asof)"),
-            &format!("ContractId == {contract} and CollectedUntil >= {history} and CollectedUntil <= asof"),
+            &stored,
         );
         Ok(command.trim_end().into())
     };
+    let arriving = "(window_from:datetime,window_until:datetime,asof:datetime)";
+    let arrived_reads = eligibility::published_where(
+        &catalog,
+        &format!(
+            "{n}ArrivedReads{arriving} {{\nlet Arrived=materialize({n}NewPublications(window_from,window_until,asof) | project RangeId);"
+        ),
+        "RangeId in (Arrived)",
+        &history,
+    );
+    let arrived_deadlocks = eligibility::eligible_among(
+        deadlocks,
+        &format!("{n}ArrivedDeadlocks{arriving}"),
+        &format!("{n}ArrivedReads(window_from,window_until,asof)"),
+        &stored,
+    );
     let newest = format!(
         "SourceName !in ({local}) and RangeId in ({n}Reads(asof) | join kind=leftsemi ({n}Sources(asof) | project ResourceId,LogicalSourceId,IsRegular,ReadAt=LastReadAt) on ResourceId,LogicalSourceId,IsRegular,ReadAt | project RangeId)"
     );
     let mut values = vec![
         ("$ANALYSIS_READS", publications("AnalysisReads", &format!("SourceName == {derived}"))),
         ("$NEWEST_READS", publications("NewestReads", &newest)),
+        ("$ARRIVED_READS", arrived_reads),
+        ("$ARRIVED_DEADLOCKS", arrived_deadlocks.trim_end().into()),
         ("$INCIDENT_ROWS", rows(TelemetryStream::DerivedIncidents, "IncidentRows")?),
         ("$FINDING_ROWS", rows(TelemetryStream::DerivedFindings, "FindingRows")?),
         ("$CHANGE_ROWS", rows(TelemetryStream::DerivedChanges, "ChangeRows")?),
@@ -83,6 +104,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$WORST_FIRST", WORST_FIRST.into()),
         ("$MOST_NEW", MOST_NEW_CASES.to_string()),
         ("$PUBLICATIONS", PUBLICATIONS.into()),
+        ("$IS_SERIOUS", IS_SERIOUS.into()),
         ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
         ("$LIFECYCLES", lifecycles(string)?),
         ("$ENDED", ended_lifecycles(string)?),
@@ -90,6 +112,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$CONCLUSIVE", statuses_that_show_absence(false, string)?),
     ];
     values.extend(source_rhythm::numbers());
+    values.extend(arrivals::numbers(string)?);
     let text = render_friendly_query(include_str!("kql/friendly.kql"), &values)?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding)?);
@@ -140,6 +163,13 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         query: format!(
             "declare query_parameters(resource:string,max_age:timespan);\n{name}StatusNow(resource,max_age) | where {}",
             operators::missing_data()
+        ),
+    });
+    examples.push(QueryExample {
+        name: "held-back-incidents",
+        query: format!(
+            "declare query_parameters(resource:string);\n{name}HeldBackIncidents(now()) | where ConnectionAlias == resource and LastRecordedAt >= now()-{}h",
+            arrivals::NEWS_HOURS
         ),
     });
     examples.push(QueryExample {

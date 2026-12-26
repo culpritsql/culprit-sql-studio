@@ -15,9 +15,10 @@ const CORRELATION_DIGEST_HEX: usize = 32;
 
 /// What Culprit's own status query calls the evidence of a resource. A batch comes from outside, so any other word in
 /// its place stays hidden.
-const AVAILABILITY_STATES: [&str; 14] = [
+const AVAILABILITY_STATES: [&str; 15] = [
     "observed",
     "stale",
+    "no-longer-read",
     "partial",
     "incomplete-output",
     "collector-failing",

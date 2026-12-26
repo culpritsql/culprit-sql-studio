@@ -1,6 +1,7 @@
 //! Parameterized read helpers above the shared eligibility templates. No native detector is implemented in SQL.
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
+    arrivals,
     query_helpers::{
         QueryExample, QueryHelperAssets, QueryHelperBinding, ended_lifecycles, lifecycles, listed,
         render_friendly_query, statuses_that_show_absence,
@@ -12,6 +13,8 @@ use culprit_evidence::analytical::{
 };
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::{TelemetryStream, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE};
+/// A finding that an alert may tell, in the rows as they were published and as the views read them.
+const IS_SERIOUS: &str = "Actionability IN ('needs-attention','optional-improvement') AND NOT Inactive AND InputReadComplete AND JSONExtractString(OutputCoverage,'findings','state')='evaluated'";
 pub(crate) fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
@@ -44,6 +47,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let n = &binding.policy.name;
     let (contract, store) = (literal(&binding.contract_id), literal(&binding.recovery_store_id));
     let asof = "asof={asof:DateTime64(9, 'UTC')}";
+    let arriving = format!("from={{from:DateTime64(9, 'UTC')}},until={{until:DateTime64(9, 'UTC')}},{asof}");
     let analyses = format!("{n}AnalysisReads({asof})");
     let local = LOCAL_SOURCES.map(literal).join(",");
     let derived = literal(DERIVED_DIAGNOSIS_SOURCE);
@@ -63,6 +67,18 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let mut values = vec![
         ("$ANALYSIS_READS", publications("AnalysisReads", &format!("SourceName={derived}"))),
         ("$NEWEST_READS", publications("NewestReads", &newest)),
+        (
+            "$ARRIVED_READS",
+            publications("ArrivedReads", &format!("RangeId IN (SELECT RangeId FROM {n}NewPublications({arriving}))")),
+        ),
+        (
+            "$ARRIVED_DEADLOCKS",
+            eligibility::eligible_among(
+                deadlocks,
+                &format!("{n}ArrivedDeadlocks"),
+                &format!("{n}ArrivedReads({arriving})"),
+            ),
+        ),
         ("$INCIDENT_ROWS", rows(TelemetryStream::DerivedIncidents, "IncidentRows")?),
         ("$FINDING_ROWS", rows(TelemetryStream::DerivedFindings, "FindingRows")?),
         ("$CHANGE_ROWS", rows(TelemetryStream::DerivedChanges, "ChangeRows")?),
@@ -83,6 +99,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$WORST_FIRST", WORST_FIRST.into()),
         ("$MOST_NEW", MOST_NEW_CASES.to_string()),
         ("$PUBLICATIONS", PUBLICATIONS.into()),
+        ("$IS_SERIOUS", IS_SERIOUS.into()),
         ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, |check| Ok(literal(check)))?),
         ("$LIFECYCLES", lifecycles(|name| Ok(literal(name)))?),
         ("$ENDED", ended_lifecycles(|name| Ok(literal(name)))?),
@@ -90,6 +107,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$CONCLUSIVE", statuses_that_show_absence(false, |status| Ok(literal(status)))?),
     ];
     values.extend(source_rhythm::numbers());
+    values.extend(arrivals::numbers(|name| Ok(literal(name)))?);
     let text = render_friendly_query(include_str!("sql/friendly.sql"), &values)?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding, &history)?);
@@ -146,6 +164,10 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     examples.push(QueryExample {
         name: "evidence-availability-alert",
         query: format!("SELECT * FROM {n}StatusNow(resource={{resource:String}},max_age_seconds={{max_age_seconds:UInt32}}) WHERE {}", operators::missing_data()),
+    });
+    examples.push(QueryExample {
+        name: "held-back-incidents",
+        query: format!("SELECT * FROM {n}HeldBackIncidents(asof=now64(9,'UTC')) WHERE ConnectionAlias={{resource:String}} AND LastRecordedAt>=now64(9,'UTC')-INTERVAL {} HOUR", arrivals::NEWS_HOURS),
     });
     examples.push(QueryExample {
         name: "native-deadlock-window",

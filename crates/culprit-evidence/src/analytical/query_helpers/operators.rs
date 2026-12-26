@@ -1,6 +1,10 @@
 //! Import documents for existing Grafana installations. Adapters own their query syntax.
 use super::*;
-use crate::analytical::source_rhythm;
+use crate::analytical::{
+    arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
+    ranked_answers::MOST_NEW_CASES,
+    source_rhythm,
+};
 use culprit_model::locate_error;
 use culprit_model::t;
 use serde_json::{Value, json};
@@ -13,16 +17,27 @@ pub const QUERY_TIMEOUT_SECONDS: u32 = 30;
 pub const OBSERVATION_MAX_AGE_SECONDS: u32 = 30 * 60;
 
 /// These states of the status raise no alarm. What an analysis couldn't judge stays visible in its row, and a database that
-/// nobody has read for a week isn't news.
-pub const QUIET_STATES: [&str; 3] = ["observed", "partial", "no-longer-read"];
+/// nobody has read for a week isn't news. An incident without its first revision has an alarm of its own that names it,
+/// and the state about it would never end.
+pub const QUIET_STATES: [&str; 4] = ["observed", "partial", "no-longer-read", "first-observation-unavailable"];
 
-/// What tells one incident from another in an alert. Neither another analysis nor a later revision changes it, so an
-/// incident raises one alarm.
-pub const INCIDENT_LABELS: [&str; 6] =
-    ["ResourceId", "TargetId", "OriginalScopeId", "OriginalSource", "EpisodeId", "ControllerVersion"];
+/// What tells one incident from another in an alert, after the name of its database for whoever reads it. Neither another
+/// analysis nor a later revision changes it, so an incident raises one alarm.
+pub const INCIDENT_LABELS: [&str; 7] = [
+    "ConnectionAlias",
+    "ResourceId",
+    "TargetId",
+    "OriginalScopeId",
+    "OriginalSource",
+    "EpisodeId",
+    "ControllerVersion",
+];
 /// The label `Kind` of an incident that has its own alarm, and of the one alarm that counts the others.
 pub const NAMED_INCIDENT: &str = "incident";
 pub const OTHER_INCIDENTS: &str = "other-incidents";
+/// The label `Kind` of the alarm for an incident that isn't told, because its first revision is missing or contradicts
+/// another copy of it.
+pub const HELD_BACK_INCIDENT: &str = "incident-held-back";
 
 #[derive(Serialize)]
 pub struct OperatorDeploymentAssets {
@@ -127,8 +142,17 @@ impl OperatorAlert {
     }
     fn description(self) -> String {
         match self {
-            Self::IncidentRecorded => t!("query_helpers.operator.alert.incident_note"),
-            Self::DeadlockRecorded => t!("query_helpers.operator.alert.deadlock_note"),
+            Self::IncidentRecorded => t!(
+                "query_helpers.operator.alert.incident_note",
+                minutes = NOTIFICATION_WINDOW_SECONDS / 60,
+                count = MOST_NEW_CASES
+            ),
+            Self::DeadlockRecorded => t!(
+                "query_helpers.operator.alert.deadlock_note",
+                minutes = NOTIFICATION_WINDOW_SECONDS / 60,
+                late = BOTH_TIMES_AFTER_SECONDS / 60,
+                hours = NEWS_HOURS
+            ),
             Self::DataUnavailable => t!(
                 "query_helpers.operator.alert.coverage_note",
                 minutes = OBSERVATION_MAX_AGE_SECONDS / 60,

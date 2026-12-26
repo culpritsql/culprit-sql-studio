@@ -4,9 +4,10 @@ use super::{STORE, configured};
 use crate::catalog::SchemaCatalog;
 use culprit_evidence::{
     analytical::{
+        arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
         query_helpers::{
             QueryHelperBinding,
-            operators::{INCIDENT_LABELS, NAMED_INCIDENT, OTHER_INCIDENTS},
+            operators::{HELD_BACK_INCIDENT, INCIDENT_LABELS, NAMED_INCIDENT, OTHER_INCIDENTS},
         },
         ranked_answers::{MOST_ANSWERS, MOST_NEW_CASES, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, WORST_FIRST},
         source_rhythm,
@@ -101,7 +102,7 @@ fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for
 }
 
 #[test]
-fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_original_observation_to_latest_head() {
+fn episode_heads_precede_window_and_rules_selection_and_alerts_show_the_latest_state_of_what_arrived_first() {
     let assets = configured(binding()).unwrap();
     let text = assets.commands.join("\n");
     let basis = text.find("PilotHeadBasis").unwrap();
@@ -113,8 +114,12 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
         "newer resolved revisions cannot be hidden by pinning an older interpreter first"
     );
     let alert = definition(&assets.commands, "PilotNewIncidentWindow");
-    assert!(alert.contains("PilotNewAnalyses(") && alert.contains("PilotHeads"), "what arrived, and how it is now");
+    assert!(
+        alert.contains("PilotNewPublications(") && alert.contains("PilotConsistentOriginal"),
+        "what arrived, and how it is now"
+    );
     assert!(alert.contains("InputReadComplete") && alert.contains("FirstRecordedObservation"));
+    assert!(!alert.contains(&format!("{NEWS_HOURS}*1h")) && !alert.contains(&format!("INTERVAL {NEWS_HOURS} HOUR")));
     // An alert says since when it goes on, or until when it did. That is no reason to raise one or to be silent.
     for told in ["SeenFrom", "NativeFirstSeenAt", "SeenUntil", "NativeLastSeenAt", "IsOpen"] {
         assert_eq!(alert.matches(told).count(), 1, "nothing is selected by {told}");
@@ -149,20 +154,52 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
 }
 
 /// An alert that goes by the time of an event misses what is delivered after an outage. One that goes by the time of an
-/// analysis raises everything again after each update. Both ask for the first arrival of a judgement.
+/// analysis raises everything again after each update. One that goes by the first analysis of a read misses what only a
+/// later one can see. So each asks for the first arrival of the incident, the finding or the deadlock itself.
 #[test]
-fn every_alert_about_an_analysis_asks_for_the_first_arrival_of_its_judgement() {
+fn every_alert_asks_for_the_first_arrival_of_the_case_itself() {
     let assets = configured(binding()).unwrap();
-    let first = definition(&assets.commands, "PilotNewAnalyses");
-    for identity in ["ResourceId", "JudgedSourceId", "JudgedReadUntil"] {
-        assert!(first.matches(identity).count() >= 2, "{identity} says which read was judged");
+    let publications = definition(&assets.commands, "PilotNewPublications");
+    assert!(publications.contains("ArrivedAt") && !publications.contains("CollectedUntil <"), "however late it is");
+    // The rows of the deadlocks come with their own publications, or each look would read the whole archive.
+    let arrived = definition(&assets.commands, "PilotArrivedReads");
+    assert!(arrived.contains("PilotNewPublications("));
+    let deadlocks = definition(&assets.commands, "PilotArrivedDeadlocks");
+    assert!(deadlocks.contains("PilotArrivedReads(") && !deadlocks.contains("Namespace"));
+    for (name, arrived, table, identity) in [
+        (
+            "PilotNewIncidentWindow",
+            "PilotNewPublications(",
+            "CulpritIncidentsV1",
+            ["EpisodeId", "TargetId", "OriginalScopeId", "ControllerVersion"],
+        ),
+        (
+            "PilotNewFindings",
+            "PilotNewPublications(",
+            "CulpritFindingsV1",
+            ["ResourceId", "CaseId", "Severity", "JudgedReadUntil"],
+        ),
+        (
+            "PilotNewDeadlocks",
+            "PilotArrivedDeadlocks(",
+            "CulpritDeadlocksV1",
+            ["ResourceId", "SourceId", "EventPosition", "EventAt"],
+        ),
+    ] {
+        let first = definition(&assets.commands, name);
+        assert!(first.contains(arrived), "{name} starts from what arrived");
+        assert!(first.contains(table), "{name} looks for an earlier copy in the table itself, whoever wrote it");
+        for column in identity {
+            assert!(first.matches(column).count() >= 2, "{name} finds an earlier copy by {column}");
+        }
+        assert!(!first.contains("rules-2"), "{name}: a copy by other rules is one too");
     }
-    assert!(
-        first.contains("ArrivedAt") && first.contains("CollectedUntil"),
-        "the search for an earlier one is bounded"
-    );
-    assert_eq!(first.matches("rules-2").count(), 0, "an analysis by other rules was one too");
-    assert!(definition(&assets.commands, "PilotNewFindings").contains("PilotNewAnalyses("));
+    let findings = definition(&assets.commands, "PilotNewFindings");
+    let mildest_first = findings.replace('\'', "\"").contains(r#""low","medium","high""#);
+    assert!(mildest_first, "a severity that rises is news");
+    for old_is_no_news in ["PilotNewFindings", "PilotNewDeadlocks"] {
+        assert!(definition(&assets.commands, old_is_no_news).contains(&NEWS_HOURS.to_string()), "{old_is_no_news}");
+    }
     let most = format!("Rank<={MOST_NEW_CASES}");
     for (name, from) in [
         ("PilotNewIncidents", "PilotNewIncidentWindow("),
@@ -351,11 +388,20 @@ fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explic
     }
     assert!(incident.contains(&MOST_NEW_CASES.to_string()), "after an outage the worst come first");
     let native = rules[1]["data"][0]["model"][STORE.query].as_str().unwrap();
-    assert!(native.contains("DeadlockWindow(") && native.contains("EventPosition") && !native.contains("VictimCount"));
+    assert!(native.contains("PilotNewDeadlocks(") && native.contains("EventPosition"));
+    assert!(!native.contains("VictimCount"), "a new alarm for the same deadlock");
+    for label in ["ConnectionAlias", "HappenedAt", "ArrivedAt", &BOTH_TIMES_AFTER_SECONDS.to_string()] {
+        assert!(native.contains(label), "whoever is called knows where and when it was: {label}");
+    }
     let availability = rules[2]["data"][0]["model"][STORE.query].as_str().unwrap();
     for state in ["namespace-unavailable", "acquisition-unavailable", "diagnosis-unavailable", "stale"] {
         assert!(availability.contains(state));
     }
+    for told in ["PilotHeldBackIncidents(", HELD_BACK_INCIDENT, "Incident", "EpisodeId", "ConnectionAlias"] {
+        assert!(availability.contains(told), "an incident that can't be told has an alarm that names it: {told}");
+    }
+    let held_back = assets.examples.iter().find(|example| example.name == "held-back-incidents").unwrap();
+    assert!(held_back.query.contains("PilotHeldBackIncidents(") && held_back.query.contains(&NEWS_HOURS.to_string()));
     let shown =
         [definition(&assets.commands, "PilotStatusRows"), definition(&assets.commands, "PilotCollectionStatus")];
     for asks in shown.into_iter().chain([availability]) {

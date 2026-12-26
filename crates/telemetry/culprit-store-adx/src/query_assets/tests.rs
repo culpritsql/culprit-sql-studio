@@ -78,7 +78,7 @@ fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_aler
             command.contains("VIEW PilotNewIncidentWindow ") || command.contains("function PilotNewIncidentWindow(")
         })
         .unwrap();
-    assert!(alert.contains("PilotConsistentOriginals("));
+    assert!(alert.contains("PilotConsistentOriginalKeys("));
     let status = definitions
         .iter()
         .find(|command| command.contains("VIEW PilotStatusRows ") || command.contains("function PilotStatusRows("))
@@ -174,7 +174,7 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
     }
     let query = &assets.examples.iter().find(|example| example.name == "evidence-availability-alert").unwrap().query;
     assert!(query.contains("PilotStatusNow(resource,max_age)") && query.contains("LateSources"));
-    assert!(query.contains("not(State in (\"observed\",\"partial\",\"no-longer-read\"))"));
+    assert!(query.contains(&super::operators::missing_data()));
 }
 
 #[test]

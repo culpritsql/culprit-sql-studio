@@ -1,5 +1,6 @@
 //! ADX query models for an existing Grafana data source. All rows still enter through namespace eligibility.
 use culprit_evidence::analytical::{
+    arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
     query_helpers::{
         QueryHelperBinding,
         operators::{self, OperatorAlert, OperatorDeploymentAssets, OperatorPanel, QUIET_STATES},
@@ -60,10 +61,18 @@ fn alert_query(n: &str, alert: OperatorAlert) -> String {
     match alert {
         OperatorAlert::IncidentRecorded => incident_query(n, window),
         OperatorAlert::DeadlockRecorded => format!(
-            "{n}DeadlockWindow(ago({window}s),now(),now())\n| project ResourceId,SourceId,EventPosition,Value=1.0\n| distinct *"
+            r#"{n}NewDeadlocks(ago({window}s),now(),now())
+| join kind=leftouter ({n}Names(now())) on ResourceId
+| extend IsLate=datetime_diff("second",ArrivedAt,EventAt) > {BOTH_TIMES_AFTER_SECONDS}
+| project ConnectionAlias,ResourceId,SourceId,EventPosition,HappenedAt=iff(IsLate,{happened},""),ArrivedAt=iff(IsLate,{arrived},""),Value=1.0"#,
+            happened = shown("EventAt"),
+            arrived = shown("ArrivedAt"),
         ),
         OperatorAlert::DataUnavailable => availability_query(n),
     }
+}
+fn shown(time: &str) -> String {
+    format!(r#"strcat(format_datetime({time},"yyyy-MM-dd HH:mm:ss")," UTC")"#)
 }
 /// One row for each of the worst new incidents, and one for all others with their number.
 fn incident_query(n: &str, window: u32) -> String {
@@ -100,12 +109,16 @@ union
 ({n}StatusRows(now(),{age}s) | project ResourceId,LogicalSourceId,Kind="diagnosis",Value=iff({quiet},0.0,1.0)),
 (Collection | project ResourceId,LogicalSourceId,Kind="collection",Value=iff(State == "stale",1.0,0.0)),
 (Collection | where ResourceKind == "database" and State != "no-longer-read" and isnotnull(UsualSeconds) | join kind=leftanti Diagnosed on ResourceId | project ResourceId,LogicalSourceId="",Kind="diagnosis-unavailable",Value=1.0),
+({n}HeldBackIncidents(now()) | where LastRecordedAt >= now()-{NEWS_HOURS}h | project ResourceId,LogicalSourceId="",EpisodeId,Incident,Kind="{held_back}",Value=1.0),
 (print ResourceId="",LogicalSourceId="",Kind="namespace-unavailable",Value=1.0 | where toscalar(States | count) == 0),
 (print ResourceId="",LogicalSourceId="",Kind="acquisition-unavailable",Value=1.0 | where toscalar(Collection | count) == 0 and toscalar(States | count) > 0),
 (print ResourceId="",LogicalSourceId="",Kind="arrival-time-unavailable",Value=1.0 | where toscalar({n}UndatedArrivals(now()) | count) > 0)
-| summarize Value=max(Value) by ResourceId,LogicalSourceId,Kind"#,
+| summarize Value=max(Value) by ResourceId,LogicalSourceId,EpisodeId,Incident,Kind
+| join kind=leftouter ({n}Names(now())) on ResourceId
+| project ConnectionAlias,ResourceId,LogicalSourceId,EpisodeId,Incident,Kind,Value"#,
         age = operators::OBSERVATION_MAX_AGE_SECONDS,
         quiet = quiet(),
+        held_back = operators::HELD_BACK_INCIDENT,
         local = names(&LOCAL_SOURCES),
         analyses = DERIVED_DIAGNOSIS_SOURCE,
     )

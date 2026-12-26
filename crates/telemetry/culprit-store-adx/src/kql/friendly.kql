@@ -30,6 +30,13 @@ Aged
 
 $ANALYSIS_READS
 
+.create-or-alter function $NNames(asof:datetime) {
+$PUBLICATIONS
+| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and SourceName == $ANALYSES and CollectedUntil >= max_of($FROM,asof-$UNREAD_AFTER_DAYS*1d) and CollectedUntil <= asof
+| summarize Names=make_set(ConnectionAlias) by ResourceId
+| project ResourceId,ConnectionAlias=strcat_array(array_sort_asc(Names),", ")
+}
+
 .create-or-alter function $NHeaders(asof:datetime) {
 $NAnalysisReads(asof) | extend Header=SourceDescription.observation.data
 }
@@ -254,38 +261,58 @@ $NArrivals()
 | where ArrivedAt == datetime(1970-01-01)
 }
 
-.create-or-alter function $NNewAnalyses(window_from:datetime,window_until:datetime,asof:datetime) {
-let Judgements=$NArrivals() | where SourceName == $ANALYSES and isnotnull(JudgedReadUntil);
-let Arrived=Judgements
+.create-or-alter function $NFirstArrivals(Ranges:(RangeId:string)) {
+$NArrivals() | where RangeId in ((Ranges | project RangeId)) | summarize FirstArrivedAt=min(ArrivedAt) by RangeId
+}
+
+.create-or-alter function $NNewPublications(window_from:datetime,window_until:datetime,asof:datetime) {
+let Arrived=$NArrivals()
     | where ContractId == $CONTRACT and RecoveryStoreId == $STORE and ArrivedAt >= window_from and ArrivedAt < window_until
     | where window_from >= $FROM and window_from < window_until and window_until <= asof
-    | distinct ResourceId,JudgedSourceId,JudgedReadUntil;
-let Ranges=materialize(Judgements
-    | where CollectedUntil >= toscalar(Arrived | summarize min(JudgedReadUntil))
-    | join kind=leftsemi Arrived on ResourceId,JudgedSourceId,JudgedReadUntil
-    | summarize FirstArrivedAt=min(ArrivedAt) by ResourceId,JudgedSourceId,JudgedReadUntil,RangeId);
-let First=Ranges | summarize FirstArrivedAt=min(FirstArrivedAt) by ResourceId,JudgedSourceId,JudgedReadUntil;
-Ranges
-| join kind=leftsemi First on ResourceId,JudgedSourceId,JudgedReadUntil,FirstArrivedAt
-| where FirstArrivedAt >= window_from
-| project RangeId,FirstArrivedAt
+    | distinct RangeId;
+$NFirstArrivals(Arrived) | where FirstArrivedAt >= window_from
 }
 
 .create-or-alter function $NNewIncidentWindow(window_from:datetime,window_until:datetime,asof:datetime) {
-let New=materialize($NNewAnalyses(window_from,window_until,asof));
-let Begun=$NIncidentRows(asof)
+let Arrived=materialize($NNewPublications(window_from,window_until,asof));
+let Begun=materialize($NIncidentRows(asof)
+    | where Revision == todecimal(1) and RangeId in ((Arrived | project RangeId))
+    | summarize BegunAt=min(OriginalRecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion);
+let Since=toscalar(Begun | summarize min(BegunAt))-1d;
+let Copies=materialize(CulpritIncidentsV1
+    | where CollectedUntil >= Since and Revision == todecimal(1) and EpisodeId in ((Begun | project EpisodeId))
+    | join kind=leftsemi Begun on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+    | distinct ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,RangeId);
+let New=materialize(Copies
+    | join kind=inner ($NFirstArrivals(Copies)) on RangeId
+    | summarize ArrivedAt=min(FirstArrivedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+    | where ArrivedAt >= window_from);
+let Rows=materialize($NIncidentRows(asof) | where EpisodeId in ((New | project EpisodeId)) | join kind=leftsemi New on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion);
+let Consistent=materialize($NConsistentOriginalKeys(Rows));
+let First=Rows
     | where Revision == todecimal(1)
-    | join kind=inner New on RangeId
-    | summarize ArrivedAt=min(FirstArrivedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion;
-let First=$NConsistentOriginals(asof)
-    | where Revision == todecimal(1)
+    | join kind=leftsemi Consistent on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision
     | summarize FirstRecordedObservation=take_any(OriginalRecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion;
-$NHeads(asof) | where InputReadComplete and tostring(OutputCoverage.incidents.state) == "evaluated"
-| join kind=inner Begun on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+Rows
+| join kind=leftsemi (Consistent | summarize Revision=max(Revision) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision
+| join kind=inner ($NShownAnalyses(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId,RecordedAt,AnalysisId
+| summarize arg_min(RangeId,*) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+| join kind=inner New on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | join kind=inner First on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | project ResourceId,EpisodeId,CaseId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,ArrivedAt,FirstRecordedObservation,IsOpen=Lifecycle !in ($ENDED),SeenFrom=todatetime(NativeFirstSeenAt),SeenUntil=todatetime(NativeLastSeenAt),
     ConnectionAlias,DatabaseName,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
     OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,Revision,RevisionId,InterpretationRecordedAt=RecordedAt,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions
+}
+
+.create-or-alter function $NHeldBackIncidents(asof:datetime) {
+let Rows=materialize($NIncidentRows(asof));
+Rows
+| order by Revision asc,RecordedAt asc,AnalysisId asc
+| extend CulpritRow=row_number()
+| summarize LastRecordedAt=max(OriginalRecordedAt),arg_max(Revision,ConnectionAlias),arg_min(CulpritRow,Title) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+| join kind=leftouter ($NOriginalRevisionCensus(Rows) | where Revision == todecimal(1) | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,IsClear=OriginalValid) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+| where not(coalesce(IsClear,false))
+| project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,ConnectionAlias,Incident=Title,Reason=iff(isnull(IsClear),"first-revision-missing","first-revision-unclear"),LastRecordedAt
 }
 
 .create-or-alter function $NNewIncidents(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
@@ -367,11 +394,27 @@ Selected
 
 .create-or-alter function $NNewFindings(resource:string,window_from:datetime,window_until:datetime,asof:datetime) {
 let Matches=$NResourceSelection(resource,asof) | where MatchCount == 1 | project ResourceId;
-let New=materialize($NNewAnalyses(window_from,window_until,asof));
-$NFindingRows(asof)
-| join kind=leftsemi Matches on ResourceId
-| join kind=inner New on RangeId
-| where Actionability in ("needs-attention","optional-improvement") and not(Inactive) and InputReadComplete and tostring(OutputCoverage.findings.state) == "evaluated"
+let Arrived=materialize($NNewPublications(window_from,window_until,asof));
+let Found=materialize($NFindingRows(asof)
+    | where RangeId in ((Arrived | project RangeId))
+    | join kind=leftsemi Matches on ResourceId
+    | join kind=inner Arrived on RangeId
+    | where $IS_SERIOUS and JudgedReadUntil >= FirstArrivedAt-$NEWS_HOURS*1h);
+let Since=toscalar(Found | summarize min(JudgedReadUntil))-$NEWS_HOURS*1h;
+let Copies=materialize(CulpritFindingsV1
+    | where CollectedUntil >= Since and CaseId in ((Found | project CaseId)) and $IS_SERIOUS
+    | project ResourceId,CaseId,Severity,RangeId,JudgedAt=coalesce(JudgedReadUntil,CollectedUntil));
+let Told=Copies
+    | join kind=inner ($NFirstArrivals(Copies) | where FirstArrivedAt < window_from) on RangeId
+    | where JudgedAt >= FirstArrivedAt-$NEWS_HOURS*1h
+    | project ResourceId,CaseId,ToldSeverity=array_index_of(dynamic([$SEVERITIES]),Severity),ToldFor=JudgedAt;
+let Known=Found
+    | project ResourceId,CaseId,RangeId,FindingId,JudgedReadUntil,NowSeverity=array_index_of(dynamic([$SEVERITIES]),Severity)
+    | join kind=inner Told on ResourceId,CaseId
+    | where ToldSeverity >= NowSeverity and ToldFor >= JudgedReadUntil-$NEWS_HOURS*1h
+    | distinct RangeId,FindingId;
+Found
+| join kind=leftanti Known on RangeId,FindingId
 | project ResourceId,ArrivedAt=FirstArrivedAt,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,Outlook,DeveloperAction,Verification,Caveats,Guidance,
     OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,ConfiguredRules=coalesce($NConfiguredInterpretation(Analyzer,RulesVersion),false),FindingEvaluations,OutputCoverage,OutputLimitations,ContextIssues
 | order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
@@ -427,6 +470,27 @@ Selected
 CulpritDeadlocksV1NamespaceRows($CONTRACT,$STORE,$FROM,asof)
 | where window_from >= $FROM and window_from < window_until and window_until <= asof and EventAt >= window_from and EventAt < window_until
 | project ResourceId,ResourceKind,SourceId,LogicalSourceId,EventPosition,EventAt,Pattern,ProcessCount,ResourceCount,VictimCount,DetailState,Details,CollectedFrom,CollectedUntil
+}
+
+$ARRIVED_READS
+
+$ARRIVED_DEADLOCKS
+
+.create-or-alter function $NNewDeadlocks(window_from:datetime,window_until:datetime,asof:datetime) {
+let Found=materialize($NArrivedDeadlocks(window_from,window_until,asof));
+let Since=toscalar(Found | summarize min(EventAt))-1d;
+let Copies=materialize(CulpritDeadlocksV1
+    | where CollectedUntil >= Since and EventPosition in ((Found | project EventPosition))
+    | join kind=leftsemi Found on ResourceId,SourceId,EventPosition,EventAt
+    | distinct ResourceId,SourceId,EventPosition,EventAt,RangeId);
+let New=Copies
+    | join kind=inner ($NFirstArrivals(Copies)) on RangeId
+    | summarize ArrivedAt=min(FirstArrivedAt) by ResourceId,SourceId,EventPosition,EventAt
+    | where ArrivedAt >= window_from and EventAt >= ArrivedAt-$NEWS_HOURS*1h;
+Found
+| join kind=inner New on ResourceId,SourceId,EventPosition,EventAt
+| summarize arg_max(CollectedUntil,ArrivedAt,Pattern,ProcessCount,VictimCount) by ResourceId,SourceId,EventPosition,EventAt
+| project-away CollectedUntil
 }
 
 .create-or-alter function $NDeadlocksDuring(resource:string,window_from:datetime,window_until:datetime) {
