@@ -42,7 +42,7 @@ fn a_saved_read_with_a_source_that_nobody_declared_names_the_rule_that_refused_i
             sources: vec![StateSourceCoverage::collected(source.into(), 0)],
         };
         let read = RetainedCleanup::from_snapshot(&target, &partition, &snapshot, []);
-        let rule = read.err().and_then(|error| error.code_rule());
+        let rule = read.err().and_then(|error| error.diagnostic().and_then(|diagnostic| diagnostic.code_rule()));
         assert_eq!(rule.as_ref().map(|rule| rule.as_str()), refused_by);
     }
 }
