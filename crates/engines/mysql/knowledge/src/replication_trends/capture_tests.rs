@@ -7,7 +7,7 @@ use crate::{
     group_replication::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE},
     reads::Flavor,
 };
-use culprit_model::{CaptureIdentity, SharedResourceIdentity, SharedResourceKind, plan::digest};
+use culprit_model::{CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, plan::digest};
 use culprit_protocol::{
     ObservedSample, ObservedSourceId, REPRESENTATION_VERSION, TelemetryStream, batch_id,
     own_rows::test_support::SavedRead, replication_pressure::OwnMembers,
@@ -237,7 +237,8 @@ fn a_node_that_is_on_but_said_nothing_is_no_empty_or_complete_healthy_population
 fn counted(saved: &Saved, row: &Fact, source: &str, key: &str) -> (usize, bool) {
     let source = ObservedSourceId::new(source);
     let sample = ObservedSample::plain(&source, key, MeasurementScope::Server);
-    let capture = CaptureIdentity { observation_id: "member".into(), revision: None };
+    let revision = CaptureRevision { outbox_id: "box".into(), owner_epoch: "1".into(), sequence: "1".into() };
+    let capture = CaptureIdentity { observation_id: "member".into(), revision: Some(revision) };
     let stream = TelemetryStream::OperationalSamples;
     let reference = DiagnosticEvidenceRef {
         origin: Default::default(),
@@ -252,6 +253,7 @@ fn counted(saved: &Saved, row: &Fact, source: &str, key: &str) -> (usize, bool) 
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     };
+    assert!(reference.is_valid(), "or no row has counters");
     let (read, snapshot) = (&saved.read, &saved.read.snapshot);
     assert_eq!(saved.scope.member_read(read, snapshot).is_some(), saved.bound().is_some());
     let readings = saved.scope.member_readings(read, snapshot, sample, row, &reference);
