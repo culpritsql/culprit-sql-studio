@@ -192,7 +192,7 @@ impl super::IncidentExplanations<'_> {
         activity: &super::activity::Activity<'_>,
         request: &ActivityObservation,
         episode: &DiagnosticEpisode,
-        answers: Option<&super::Answers>,
+        answers: super::ChainReads<'_, ActivityObservation>,
         owner: super::Engine,
     ) -> Result<Explanation> {
         let trouble = match &episode.signal {

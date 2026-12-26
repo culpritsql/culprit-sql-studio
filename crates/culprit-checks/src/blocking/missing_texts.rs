@@ -8,23 +8,27 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus,
-    activity::{ActivityBlockingFocusResult, AnswerPart, MissingPart, MissingReason, RequestCode},
+    activity::{AnswerPart, ChainReads, MissingPart, MissingReason, RequestCode},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::participants::{DerivedParticipants, DerivedStatement},
 };
 
-/// Everything that an incident about a chain doesn't know, with the reason. `answers` came last.
+/// Everything that an incident about a chain doesn't know, with the reason.
 pub fn about_gaps<Row>(
     taken: &DerivedParticipants,
     analysis: DiagnosticAnalysisStatus,
     issue: Option<&DiagnosticAnalysisIssue>,
-    answers: Option<&ActivityBlockingFocusResult<Row>>,
+    reads: ChainReads<'_, Row>,
 ) -> Vec<Message> {
-    let missing = answers.map(|answers| answers.missing.as_slice()).unwrap_or_default();
+    let missing = reads.missing();
     // Its own sentence says why the question about them brought nothing.
     let asked = missing.iter().any(|one| one.part == AnswerPart::Statements);
     let texts = (!asked).then(|| about_missing_texts(taken, analysis, issue)).flatten();
-    texts.into_iter().chain(answers.and_then(about_left_out)).chain(missing.iter().map(about_missing_part)).collect()
+    texts
+        .into_iter()
+        .chain(about_left_out(reads.left_out()))
+        .chain(missing.into_iter().map(about_missing_part))
+        .collect()
 }
 
 /// `None` if every text was asked for. Each one that didn't come then has its own reason.
@@ -46,8 +50,8 @@ fn about_missing_texts(
 }
 
 /// One question has a limit, and an incident says so if it cost something.
-fn about_left_out<Row>(answers: &ActivityBlockingFocusResult<Row>) -> Option<Message> {
-    (answers.left_out > 0).then(|| message!("view.blocking.texts.left_out", count = answers.left_out))
+fn about_left_out(count: u32) -> Option<Message> {
+    (count > 0).then(|| message!("view.blocking.texts.left_out", count = count))
 }
 
 fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {

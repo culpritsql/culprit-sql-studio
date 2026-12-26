@@ -1,11 +1,13 @@
 use super::*;
 use crate::blocking::{
     SeenAt,
-    made_up_engine::{ENGINE, Point, focus_on, idle_session, index, receipt, request, session_owner, waits_on},
+    made_up_engine::{
+        ENGINE, Point, chain_read, focus_on, idle_session, index, receipt, request, session_owner, waits_on,
+    },
     taking_part,
 };
 use culprit_model::ErrorCode;
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, activity::ActivityBlockingFocusResult};
 use std::collections::BTreeMap;
 
 /// One session waits for another one that runs nothing.
@@ -76,7 +78,9 @@ fn gaps(missing: Vec<MissingPart>, left_out: u32) -> Vec<String> {
     let named = chain(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     let answers = ActivityBlockingFocusResult { missing, left_out, ..focus_on(&request("60")) };
     let issue = stopped(CollectionStop::TimedOut);
-    about_gaps(&named, DiagnosticAnalysisStatus::Partial, issue.as_ref(), Some(&answers))
+    let capture = receipt(&request("60")).capture_ref();
+    let reads = [chain_read(&answers, &[], &capture)];
+    about_gaps(&named, DiagnosticAnalysisStatus::Partial, issue.as_ref(), reads.as_slice().into())
         .iter()
         .map(Message::render)
         .collect()

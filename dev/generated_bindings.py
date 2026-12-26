@@ -193,7 +193,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DiagnosticLifecycle FocusedSnapshotHeader PagedCaptureHeader PagedSnapshotDescription
     DiagnosticRecoveryProof
     EarlierTexts EndedCase LongRequest LongRun LongRuns PausingRequest PollWatch RunKey ShortWaits UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
-    EndedStatement Recurrence StatementPause StatementRecurrence
+    EndedStatement Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry QueryIdGeneration IntervalRecording PartlyRecorded
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
     NativeRuntimePopulation NativeRuntimePopulationCatalog

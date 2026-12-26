@@ -63,7 +63,7 @@ async fn a_read_of_the_texts_that_may_still_run_costs_the_incident_only_the_text
 
     let incident = incident(&runtime).await;
     assert_eq!(incident.lifecycle, DiagnosticLifecycle::Active);
-    assert!(incident.report.is_none() && incident.statements.is_none());
+    assert!(incident.report.is_none() && incident.answers.is_empty());
     let Some(DiagnosticAnalysisIssue::SourceUnavailable { stopped, .. }) = &incident.issue else {
         panic!("{:?}", incident.issue)
     };

@@ -13,10 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
-    activity::{
-        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityLock, LockTaker, NativeSessionDetails,
-        PreviousRequest, RequestPoint,
-    },
+    activity::{ActivityFrameEvidence, ActivityLock, ChainReads, NativeSessionDetails, PreviousRequest, RequestPoint},
     blocking::{WaitNode, WaitPlace, WaitPosition},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
@@ -38,7 +35,7 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     place: &Place<'_, N, L>,
     request: &RequestPoint<N, L>,
-    answers: Option<&Answers<N, L>>,
+    answers: ChainReads<'_, RequestPoint<N, L>>,
 ) -> Result<IncidentExplanation> {
     let sought = match trouble {
         Trouble::Wait(MssqlDiagnosticSignal::RequestMemory { .. }) => Sought::Memory,
@@ -54,9 +51,9 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     };
     // The incident of a lock wait stands for everybody behind the same session.
     let others = (sought == Sought::Lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
-    let answers = answers.filter(|_| sought == Sought::Lock);
-    let taken = answers.is_some_and(|answers| knows_taker(request, answers));
-    let lock = answers.and_then(|answers| about_lock(request, answers, taken));
+    // Somebody further down the chain can have taken another lock.
+    let taken = sought == Sought::Lock && wanted(request).any(|resource| answers.names_taker_of(resource));
+    let lock = (sought == Sought::Lock).then(|| about_lock(request, answers, taken)).flatten();
     let mut words = sought.words(wait_end(issue, lifecycle), place, request, others, lock);
     if sought == Sought::Lock
         && !taken
@@ -82,7 +79,6 @@ fn cut_off<N: NativeSessionDetails, L: ActivityLock, Source>(
 }
 
 type Place<'a, N, L> = WaitPlace<'a, RequestPoint<N, L>>;
-type Answers<N, L> = ActivityBlockingFocusResult<RequestPoint<N, L>>;
 
 /// What the answers still said about the lock. The statement that took it stands with its session, so no sentence
 /// repeats it here.
@@ -92,7 +88,11 @@ struct AboutLock {
 }
 
 /// `None` if the answers say nothing about the lock.
-fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>, taken: bool) -> Option<AboutLock> {
+fn about_lock<N, L>(
+    request: &RequestPoint<N, L>,
+    answers: ChainReads<'_, RequestPoint<N, L>>,
+    taken: bool,
+) -> Option<AboutLock> {
     let object = wanted(request).find_map(|resource| answers.object_behind(resource));
     let unknown = match (object, taken) {
         (None, false) => return None,
@@ -110,14 +110,6 @@ fn about_lock<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>, taken
         )
     });
     Some(AboutLock { object, unknown })
-}
-
-/// Somebody further down the chain can have taken another lock.
-fn knows_taker<N, L>(request: &RequestPoint<N, L>, answers: &Answers<N, L>) -> bool {
-    answers.answers.iter().any(|answer| {
-        let is_known = !matches!(answer.lock, None | Some(LockTaker::Unknown { .. }));
-        is_known && answer.held.as_ref().is_some_and(|held| wanted(request).any(|resource| *resource == held.resource))
-    })
 }
 
 fn wanted<N, L>(request: &RequestPoint<N, L>) -> impl Iterator<Item = &ObservedWaitResource> {

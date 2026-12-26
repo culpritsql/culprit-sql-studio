@@ -17,8 +17,9 @@ use culprit_model::{
 use culprit_protocol::{
     UnknownWaitOwner,
     activity::{
-        ActivitySessionContext, ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer,
-        ChainMember, CodeContent, CodeIdentity, CodePhase, HeldLock, LockedObject, RequestCode,
+        ActivityBlockingFocusResult, ActivitySessionContext, ActivityWait, BlockingClosureDescription,
+        BlockingClosureStatus, ChainAnswer, ChainMember, ChainRead, CodeContent, CodeIdentity, CodePhase, HeldLock,
+        LockTaker, LockedObject, RequestCode,
     },
     derived_diagnosis::participants::DerivedUnproven,
 };
@@ -101,13 +102,17 @@ fn explained_with(
     (lifecycle, issue): (DiagnosticLifecycle, Option<&DiagnosticAnalysisIssue>),
     place: &Found<'_>,
     complete: bool,
-    answers: Option<&ActivityBlockingFocusResult<MssqlActivityPoint>>,
+    result: Option<&ActivityBlockingFocusResult<MssqlActivityPoint>>,
 ) -> Words {
     let rows = std::slice::from_ref(request);
     let context = context();
     let source = ActivitySource::read(&context, &context.observed_from, rows.len());
     let receipts = receipts(&source, rows);
     let frame = frame(&source, rows, &receipts, complete);
+    let capture = receipts[0].capture_ref();
+    let read = |result| ChainRead { result, rows: Vec::new(), read_at: "2026-11-13T10:00:00Z", capture: &capture };
+    let reads = result.map(read).into_iter().collect::<Vec<_>>();
+    let answers = ChainReads::from(reads.as_slice());
     let explanation: IncidentExplanation = explain(trouble, lifecycle, issue, &frame, place, request, answers).unwrap();
     let text = |message: Option<Message>| message.map(|message| message.render());
     let mechanism = Some(told(&explanation)).filter(|said| !said.is_empty());
@@ -292,7 +297,8 @@ fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
         let frame = frame(source, &rows, &receipts, true);
         let place = behind(node(&blocker, WaitPosition::LastKnown));
         let explanation: IncidentExplanation =
-            explain(trouble, DiagnosticLifecycle::Active, None, &frame, &place, &rows[row], None).unwrap();
+            explain(trouble, DiagnosticLifecycle::Active, None, &frame, &place, &rows[row], ChainReads::default())
+                .unwrap();
         told(&explanation)
     };
     assert!(!said(&source, BLOCKED, 0).contains("sessions"));

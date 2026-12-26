@@ -1,21 +1,21 @@
 //! Who took part in a case, as one read shows it: what each session did and ran, and who waited for whom.
 //!
 //! It blames nobody. The end of a chain is a session, and the statement next to it is only what it ran at that moment.
-use super::earlier_texts::ChainRead;
+use super::earlier_texts;
 use super::last_request::transaction_start;
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
 use culprit_model::{
     ActivityKey, Counter, Result,
     derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis},
-    plan::DefinitionPayload,
+    plan::{DefinitionPayload, PayloadUnavailable},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{
         ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, ActivityWaitClass, AskedChain,
-        ChainAnswer, ChainMember, LockTaker, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint,
-        RequestWork,
+        ChainAnswer, ChainMember, ChainRead, ChainReads, LockTaker, NativeSessionDetails, PreviousRequest, RequestCode,
+        RequestPoint, RequestWork, WorkText,
     },
     blocking::{BlockingClassifier, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
@@ -34,8 +34,8 @@ pub struct SeenAt<'f, 'a, Row> {
     pub receipts: &'f BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
     pub at: &'f str,
     pub sees_every_session: bool,
-    /// The follow-up that read the texts of what these rows only name.
-    pub answers: Option<ChainRead<'f, Row>>,
+    /// The follow-ups that read the texts of what these rows only name.
+    pub answers: ChainReads<'f, Row>,
     /// A read before this case that has the texts of the same statements.
     pub earlier: Option<ChainRead<'f, Row>>,
 }
@@ -47,7 +47,7 @@ impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
         at: &'f str,
         sees_every_session: bool,
     ) -> Self {
-        Self { index, receipts, at, sees_every_session, answers: None, earlier: None }
+        Self { index, receipts, at, sees_every_session, answers: ChainReads::default(), earlier: None }
     }
 }
 
@@ -60,8 +60,8 @@ impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>
 }
 
 impl<'f, N: NativeSessionDetails + Clone, L: Clone> SeenAt<'f, '_, RequestPoint<N, L>> {
-    pub fn with_answers(self, answers: Option<ChainRead<'f, RequestPoint<N, L>>>) -> Self {
-        Self { answers, ..self }
+    pub fn with_answers(self, answers: &'f [ChainRead<'f, RequestPoint<N, L>>]) -> Self {
+        Self { answers: answers.into(), ..self }
     }
 
     pub fn with_earlier(self, earlier: Option<ChainRead<'f, RequestPoint<N, L>>>) -> Self {
@@ -70,11 +70,11 @@ impl<'f, N: NativeSessionDetails + Clone, L: Clone> SeenAt<'f, '_, RequestPoint<
 
     /// The row with its text. One from before this case comes with its receipt, and only if there is no other.
     fn with_text<'r>(&self, row: &'r RequestPoint<N, L>) -> (Cow<'r, RequestPoint<N, L>>, Option<DerivedEarlierText>) {
-        let own = self.answers.as_ref().and_then(|read| read.result.texts_for(row));
-        let shown = own.map_or(Cow::Borrowed(row), |answer| Cow::Owned(with_answer(row, answer)));
+        let own = self.answers.texts_of(row);
+        let shown = own.fold(Cow::Borrowed(row), |shown, text| Cow::Owned(with_text(shown.into_owned(), text)));
         let earlier = self.earlier.as_ref().filter(|_| !shows_a_text(&shown));
-        match earlier.and_then(|read| Some((read.text_of(row)?, read.receipt()))) {
-            Some((answer, receipt)) => (Cow::Owned(with_answer(&shown, answer)), Some(receipt)),
+        match earlier.and_then(|read| earlier_texts::text_and_receipt(read, row)) {
+            Some((text, receipt)) => (Cow::Owned(with_text(shown.into_owned(), text)), Some(receipt)),
             None => (shown, None),
         }
     }
@@ -86,19 +86,24 @@ fn shows_a_text<N, L>(row: &RequestPoint<N, L>) -> bool {
     [Some(&row.statement), batch, ended].into_iter().flatten().any(DefinitionPayload::is_available)
 }
 
-/// A text that the row has itself stays.
-fn with_answer<N: Clone, L: Clone>(row: &RequestPoint<N, L>, answer: &ChainAnswer) -> RequestPoint<N, L> {
-    let mut row = row.clone();
+/// A text that the row already shows stays. As long as there is none, the last read says why.
+fn with_text<N, L>(mut row: RequestPoint<N, L>, text: WorkText<'_>) -> RequestPoint<N, L> {
+    let nobody_asked = PayloadUnavailable::NotCollected;
     if row.idle {
-        let ended = answer.code.clone().map(|code| PreviousRequest::Code { code });
-        row.previous = row.previous.or(ended);
+        let has_ended_work = match &row.previous {
+            Some(PreviousRequest::Code { code }) => code.is_known(),
+            Some(PreviousRequest::Statement { .. }) => true,
+            None => false,
+        };
+        if let Some(code) = text.code.filter(|_| !has_ended_work) {
+            row.previous = Some(PreviousRequest::Code { code: code.clone() });
+        }
         return row;
     }
-    if !row.statement.is_available() {
-        row.statement = answer.statement.clone();
+    if !row.statement.is_available() && *text.statement != (DefinitionPayload::Unavailable { reason: nobody_asked }) {
+        row.statement = text.statement.clone();
     }
-    let has_batch = row.code.as_ref().and_then(RequestCode::batch).is_some_and(DefinitionPayload::is_available);
-    if let Some(code) = answer.code.as_ref().filter(|_| !has_batch) {
+    if let Some(code) = text.code.filter(|_| !row.code.as_ref().is_some_and(RequestCode::is_known)) {
         row.code = Some(code.clone());
     }
     row
@@ -396,9 +401,8 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             transaction.id = row.open_transaction().map(str::to_owned);
             transaction.began = transaction_start(row, self.start_times_round_to_ms);
         }
-        let read = self.seen.answers.as_ref();
-        Some(match read.and_then(|read| Some((read.capture, read.result.answer_about(row)?))) {
-            Some((read, answer)) => with_lock(participant, answer, read, &receipt),
+        Some(match self.seen.answers.lock_of(row) {
+            Some((answer, read)) => with_lock(participant, answer, read.capture, &receipt),
             None => Ok(participant),
         })
     }
@@ -480,11 +484,9 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
     /// it only came first.
     fn with_lock_of(&self, owner: &ActivityWaitOwner, mut edge: DerivedWaitEdge) -> DerivedWaitEdge {
         let Some(DerivedWaitResource::Identified { resource }) = &edge.resource else { return edge };
-        let Some(answers) = self.seen.answers.as_ref().map(|read| read.result) else { return edge };
-        let held = self.candidates.iter().find(|one| one.party == *owner && one.waiters > 0).and_then(|one| {
-            let held = answers.answer_about(one.row?)?.held.as_ref()?;
-            held.mode.as_ref().filter(|_| held.resource == *resource)
-        });
+        let answers = self.seen.answers;
+        let blocker = self.candidates.iter().find(|one| one.party == *owner && one.waiters > 0);
+        let held = blocker.and_then(|one| answers.held_by(one.row?, resource)?.mode.as_ref());
         if let Some(object) = answers.object_behind(resource).filter(|_| edge.object.is_none()) {
             edge.object = Some(object.name.clone());
             edge.index = object.index.clone();
@@ -506,7 +508,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
                 }
             }
         }
-        let answers = self.seen.answers.as_ref().map(|read| read.result);
+        let answers = self.seen.answers;
         shared.retain(|(_, rows)| rows.len() > 1);
         shared.sort_by_key(|(resource, rows)| (Reverse(rows.len()), &resource.native.id));
         taken.omitted_shared_waits = count(shared.len().saturating_sub(MAX_SHARED_WAITS));
@@ -521,14 +523,14 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             let longest = rows.iter().max_by_key(|row| waited_ms(row));
             let evidence = longest.and_then(|row| self.seen.receipts.get(&row.key)).map(|&one| one.clone());
             let counted = |(wait_type, waiters): (&str, u32)| DerivedWaitCount { wait_type: wait_type.into(), waiters };
-            let object = answers.and_then(|answers| answers.object_behind(resource));
+            let object = answers.object_behind(resource);
             taken.share(DerivedSharedWait {
                 observed_at: self.seen.at.into(),
                 resource: resource.clone(),
                 object: object.map(|object| object.name.clone()),
                 object_seen_at: object.map(|object| object.seen_at.clone()),
                 object_kind: object.and_then(|object| object.kind),
-                being_changed: answers.and_then(|answers| answers.is_being_changed(resource)),
+                being_changed: answers.is_being_changed(resource),
                 by_type: by_type.into_iter().map(counted).collect(),
                 longest_ms: longest.and_then(|row| waited_ms(row)),
                 evidence: evidence.into_iter().collect(),

@@ -416,8 +416,12 @@ Focused follow-up binds both the original partition and native database updateab
 without a process restart. On every engine, a follow-up completes and checks its main answer before anything optional
 runs, so a later query that times out or is refused costs only its own part. What an error costs is decided by
 [`MissingReason`](../crates/culprit-protocol/src/activity/missing_parts.rs); an engine only says which errors its server
-can go on after. Diagnostic manifests privately bind every original episode scope; both analytical stores
-publish opaque scope references and restore them only from that authenticated manifest before receipt verification.
+can go on after. A case keeps at most four answers, and each only for what no earlier one said, so a later answer never
+costs a text that was there. [`KeptAnswer`](../crates/culprit-protocol/src/diagnostic_revision/kept_answers.rs) owns that
+rule, and [`ChainReads`](../crates/culprit-protocol/src/activity/chain_reads.rs) decides which of them speaks for a
+session. Two answers are never joined into one. Diagnostic manifests privately bind every original episode scope; both
+analytical stores publish opaque scope references and restore them only from that authenticated manifest before receipt
+verification.
 
 Execution populations are separate from connected compute. `RuntimePopulationCatalog` carries source-owned native
 alternatives and display messages; `NativeRuntimePopulationCatalog` retains the same facts without display labels.

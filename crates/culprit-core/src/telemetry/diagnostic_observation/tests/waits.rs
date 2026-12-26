@@ -4,12 +4,12 @@ use super::{
     frame, frame_for, lock_wait_actor, observe, observe_again,
 };
 use crate::telemetry::{ActivityBlockingFocusResult, activity::tests::native_session_context};
-use culprit_checks::blocking::ChainRead;
+use culprit_checks::blocking::remember_texts;
 use culprit_model::{Counter, EngineId, plan::DefinitionPayload};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticAnalysisStatus, UnknownWaitOwner,
-    activity::{ChainAnswer, ChainMember},
+    activity::{ChainAnswer, ChainMember, ChainRead},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -276,7 +276,8 @@ fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
     capture.capture.observation_id = "texts".into();
     let watch = before.watch.as_mut().unwrap();
     let read_at = watch.at.as_str().to_owned();
-    ChainRead { result: &result, read_at: &read_at, capture: &capture }.remember_in(watch).unwrap();
+    let read = ChainRead { result: &result, rows: Vec::new(), read_at: &read_at, capture: &capture };
+    remember_texts(&read, watch).unwrap();
     for (hash, known) in [("AB12", Some(&capture)), ("CD34", None)] {
         let next = observe(&frame(2, vec![ran("70", "52", hash), idle("52", "9002")], true), Some(&before));
         assert_eq!(only(&next.checkpoint.episodes).earlier_texts.as_ref(), known);

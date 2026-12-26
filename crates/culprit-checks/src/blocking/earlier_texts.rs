@@ -12,42 +12,36 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticCaptureRef,
     activity::{
-        ActivityBlockingFocusResult, ActivityLock, ChainAnswer, ChainMember, NativeSessionDetails, RequestPoint,
-        WorkKind, WorkName,
+        ActivityLock, ChainAnswer, ChainMember, ChainRead, NativeSessionDetails, RequestPoint, WorkKind, WorkName,
+        WorkText,
     },
     blocking::{EarlierTexts, PollWatch},
     derived_diagnosis::participants::{DerivedEarlierText, DerivedParticipants},
 };
 use std::collections::BTreeSet;
 
-/// A read about the sessions of a chain, when it was taken, and its receipt.
-pub struct ChainRead<'f, Row> {
-    pub result: &'f ActivityBlockingFocusResult<Row>,
-    pub read_at: &'f str,
-    pub capture: &'f DiagnosticCaptureRef,
+/// The text of the same statement in a read before this case, and where it stands.
+pub(super) fn text_and_receipt<'f, N: NativeSessionDetails, L>(
+    read: &ChainRead<'f, RequestPoint<N, L>>,
+    row: &RequestPoint<N, L>,
+) -> Option<(WorkText<'f>, DerivedEarlierText)> {
+    let name = Name::of(row.work_name(), row.query_hash.as_deref())?;
+    let mut answers = read.result.answers.iter().filter(|answer| answer.has_text());
+    let answer = answers.find(|answer| Name::of_answer(answer).as_ref() == Some(&name))?;
+    let receipt = DerivedEarlierText { read_at: read.read_at.into(), capture: read.capture.clone() };
+    Some((WorkText::answered(answer), receipt))
 }
 
-impl<'f, N: NativeSessionDetails, L> ChainRead<'f, RequestPoint<N, L>> {
-    pub(super) fn text_of(&self, row: &RequestPoint<N, L>) -> Option<&'f ChainAnswer> {
-        let name = Name::of(row.work_name(), row.query_hash.as_deref())?;
-        self.result.answers.iter().find(|answer| answer.has_text() && Name::of_answer(answer).as_ref() == Some(&name))
+/// What the next polls have to know of this read. A server that has started again gives the same names to others.
+pub fn remember_texts<Row>(read: &ChainRead<'_, Row>, watch: &mut PollWatch) -> Result<()> {
+    if read.result.focus.parent.source_scope_id != watch.scope_id {
+        return Ok(());
     }
-
-    pub(super) fn receipt(&self) -> DerivedEarlierText {
-        DerivedEarlierText { read_at: self.read_at.into(), capture: self.capture.clone() }
-    }
-
-    /// What the next polls have to know of this read. A server that has started again gives the same names to others.
-    pub fn remember_in(&self, watch: &mut PollWatch) -> Result<()> {
-        if self.result.focus.parent.source_scope_id != watch.scope_id {
-            return Ok(());
-        }
-        let with_text = self.result.answers.iter().filter(|answer| answer.has_text());
-        let statements = with_text.filter_map(Name::of_answer).map(Name::digest).collect::<Result<_>>()?;
-        let read_at = UtcInstant::parse(self.read_at)?;
-        watch.remember_texts(EarlierTexts { capture: self.capture.clone(), read_at, statements });
-        Ok(())
-    }
+    let with_text = read.result.answers.iter().filter(|answer| answer.has_text());
+    let statements = with_text.filter_map(Name::of_answer).map(Name::digest).collect::<Result<_>>()?;
+    let read_at = UtcInstant::parse(read.read_at)?;
+    watch.remember_texts(EarlierTexts { capture: read.capture.clone(), read_at, statements });
+    Ok(())
 }
 
 /// The earlier read that has the most texts of this chain. One incident refers to one of them.

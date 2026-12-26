@@ -57,8 +57,9 @@ impl<'a> RevisionEvidence<'a> {
         if let Some(report) = &history.report {
             self.inputs(Role::ReportedEvidence, report)?;
         }
-        for texts in [&history.statements, &history.earlier_texts].into_iter().flatten() {
-            self.capture(Role::SourceResult, texts)?;
+        let answers = history.answers.iter().map(|answer| &answer.capture);
+        for capture in answers.chain(&history.earlier_texts) {
+            self.capture(Role::SourceResult, capture)?;
         }
         for stage in history.source_reads.iter() {
             self.inputs(Role::SourceBasis, &stage.focus)?;

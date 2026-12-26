@@ -3,8 +3,8 @@
 
 use super::{
     ActivityFocusSource, ActivityIndex, ActivityKey, ActivityLock, ActivityRequestFocus, AnswerPart, AskedChain,
-    BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, HeldLock, LockTaker, LockedObject, MissingPart,
-    MissingReason, NativeSessionDetails, RequestPoint, RequestSession, WorkKind, WorkName, all_observed,
+    BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, HeldLock, LockTaker, MissingPart, MissingReason,
+    RequestPoint, RequestSession, WorkName, all_observed,
     chain::{are_valid, is_zero},
     missing_parts,
 };
@@ -13,7 +13,6 @@ use culprit_model::{
     ActivityScopeBasis, ObservationBounds,
     error::ErrorCode,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    wait_resources::ObservedWaitResource,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -99,40 +98,6 @@ impl<Row> ActivityBlockingFocusResult<Row> {
     pub fn settled(&self) -> bool {
         self.request_end == BlockingRequestState::SameStatement
             && self.closure.status == BlockingClosureStatus::Observed
-    }
-}
-
-impl<N, L> ActivityBlockingFocusResult<RequestPoint<N, L>> {
-    /// What the server said about this row of a poll. The same session can have run something else in another poll.
-    pub fn answer_about(&self, row: &RequestPoint<N, L>) -> Option<&ChainAnswer>
-    where
-        N: NativeSessionDetails,
-    {
-        let name = Some(row.work_name()?);
-        self.answers.iter().find(|answer| answer.key == row.key && answer.ran == name)
-    }
-
-    /// The texts of what this row ran. The same statement has the same text, whichever session ran it.
-    pub fn texts_for(&self, row: &RequestPoint<N, L>) -> Option<&ChainAnswer>
-    where
-        N: NativeSessionDetails,
-    {
-        let name = row.work_name()?;
-        let is_shared = name.kind != WorkKind::LastRequest;
-        let mut same = self.answers.iter().filter(|answer| answer.ran.as_ref() == Some(&name));
-        self.answer_about(row).or_else(|| same.find(|_| is_shared))
-    }
-
-    /// The name of what somebody in the question waited for. Everybody who waits for the same thing gets it from there.
-    pub fn object_behind(&self, resource: &ObservedWaitResource) -> Option<&LockedObject> {
-        self.answers.iter().filter_map(|answer| answer.waited_for.as_ref()).find(|object| object.resource == *resource)
-    }
-
-    /// Whether one of those who had this lock changed the object itself. `None` if nobody listed the locks.
-    pub fn is_being_changed(&self, resource: &ObservedWaitResource) -> Option<bool> {
-        let held = self.answers.iter().filter_map(|answer| answer.held.as_ref());
-        let modes = held.filter(|held| held.resource == *resource).filter_map(|held| held.mode.as_ref());
-        modes.map(|mode| mode.changes_object).reduce(|one, other| one || other)
     }
 }
 

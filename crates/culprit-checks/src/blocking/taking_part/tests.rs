@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     blocking::made_up_engine::{
-        ENGINE, Point, after_request, capture, focus_on, idle_session, in_transaction, index, receipt, request,
-        session_owner, text_of, waits_on, with_memory,
+        ENGINE, Point, after_request, capture, chain_read, focus_on, idle_session, in_transaction, index, receipt,
+        request, session_owner, text_of, waits_on, with_memory,
     },
     case::Case as WholeCase,
 };
@@ -364,13 +364,19 @@ fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusRes
 }
 
 fn read_with(rows: &[Point], result: &ActivityBlockingFocusResult<Point>) -> DerivedParticipants {
-    let read = ChainRead { result, read_at: AT, capture: &follow_up() };
-    seen(rows, true, |seen| taking_part(&seen.with_answers(Some(read)), &rows[0].key, None, &ENGINE).unwrap())
+    read_after(rows, &[(result, &[])])
 }
 
 /// The read after the poll, in which the server was asked about the chain.
 fn follow_up() -> DiagnosticCaptureRef {
     capture("follow-up")
+}
+
+/// Several follow-ups, each with the rows that it still found.
+fn read_after(rows: &[Point], reads: &[(&ActivityBlockingFocusResult<Point>, &[Point])]) -> DerivedParticipants {
+    let capture = follow_up();
+    let reads: Vec<_> = reads.iter().map(|(result, found)| chain_read(result, found, &capture)).collect();
+    seen(rows, true, |seen| taking_part(&seen.with_answers(&reads), &rows[0].key, None, &ENGINE).unwrap())
 }
 
 fn shown<'t>(taken: &'t DerivedParticipants, id: &str) -> Option<&'t str> {
@@ -408,6 +414,29 @@ fn a_text_never_belongs_to_another_statement_of_the_same_session() {
     let taken = read_with(&opened, &asked(&later, &texts));
     assert_eq!(shown(&taken, "60"), Some("UPDATE orders"));
     assert_eq!((shown(&taken, "61"), shown(&taken, "51")), (None, None));
+}
+
+/// The first question found the head and the second one others. What it said of the head doesn't get lost.
+#[test]
+fn a_later_answer_adds_to_the_first_and_never_takes_a_text_away() {
+    let rows = [
+        without_text(behind("60", session("51"), 900)),
+        without_text(behind("61", session("51"), 800)),
+        after_request(idle_session("51"), "10:58", "10:59"),
+    ];
+    let mut second = rows.clone();
+    second[2] = after_request(idle_session("51"), "11:01", "11:02");
+    let first = asked(&rows, &[(&rows[2], "UPDATE orders; WAIT")]);
+    let second = asked(&second, &[(&second[1], "DELETE orders"), (&second[2], "SELECT 1")]);
+    let taken = read_after(&rows, &[(&first, &[]), (&second, &[])]);
+    assert_eq!((shown(&taken, "51"), shown(&taken, "61")), (Some("UPDATE orders; WAIT"), Some("DELETE orders")));
+
+    // A session that still took part shows its text in its own row. A later question found it gone.
+    let mut found = rows[0].clone();
+    found.statement = DefinitionPayload::from_redacted_text("UPDATE orders".into());
+    let nothing = asked(&rows, &[]);
+    let taken = read_after(&rows, &[(&nothing, std::slice::from_ref(&found)), (&nothing, &[])]);
+    assert_eq!(shown(&taken, "60"), Some("UPDATE orders"));
 }
 
 fn on_lock(mut row: Point, id: &str) -> Point {

@@ -7,7 +7,7 @@ use crate::telemetry::{
 };
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::{
-    blocking::{ChainRead, SeenAt},
+    blocking::SeenAt,
     case::{CaseExplanation, JudgedExplanation, Originals},
     views::retained_failures::FailurePoint,
 };
@@ -26,12 +26,10 @@ use culprit_model::{derived_diagnosis::DerivedClaimKind, locate_error, workload:
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticLifecycle,
+    activity::{ChainRead, ChainReads},
     derived_diagnosis::participants::DerivedParticipants,
     diagnostic_revision::{Recurrence, RevisionEvidence},
 };
-
-/// What a server said about the sessions of a chain.
-type Answers = culprit_protocol::activity::ActivityBlockingFocusResult<ActivityObservation>;
 
 pub(super) mod source_answers;
 #[cfg(test)]
@@ -213,7 +211,9 @@ impl<'a> IncidentExplanations<'a> {
             if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
                 if unexplained {
                     let poll = activity::recorded(basis)?;
-                    let mut recorded = Self::recorded_request(&poll, actor, episode, self.answers(episode)?, owner)?;
+                    let answers = self.answers(episode)?;
+                    let answers = ChainReads::from(answers.as_slice());
+                    let mut recorded = Self::recorded_request(&poll, actor, episode, answers, owner)?;
                     if case.has_claims() {
                         // An answer about the whole database gave the cause. It doesn't name the request that waited.
                         recorded = Explanation { victim_summary: recorded.victim_summary, ..Explanation::default() };
@@ -231,10 +231,13 @@ impl<'a> IncidentExplanations<'a> {
             }
         }
         if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
+            // A report can stand on a read that added nothing, and that one says too what it missed.
             let of_report = episode.report.as_ref().map(|report| report.evidence().capture_ref());
-            let answers = self.texts(episode.statements.as_ref().or(of_report.as_ref()))?.map(|read| read.result);
+            let of_report = of_report.filter(|own| episode.answers.iter().all(|answer| answer.capture != *own));
+            let mut answers = self.answers(episode)?;
+            answers.extend(self.chain_read(of_report.as_ref())?);
             let (taken, issue) = (case.participants(), episode.issue.as_ref());
-            let gaps = culprit_checks::blocking::about_gaps(taken, episode.analysis, issue, answers);
+            let gaps = culprit_checks::blocking::about_gaps(taken, episode.analysis, issue, answers.as_slice().into());
             let earlier = culprit_checks::blocking::about_earlier_texts(taken);
             earlier.into_iter().chain(gaps).for_each(|sentence| case.add_limitation(sentence));
         }
@@ -279,26 +282,28 @@ impl<'a> IncidentExplanations<'a> {
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
         let resource = episode.signal.contended_resource();
-        let answers = self.texts(episode.statements.as_ref())?;
-        let earlier = self.texts(episode.earlier_texts.as_ref())?;
-        let seen = SeenAt::from(&frame).with_answers(answers).with_earlier(earlier);
+        let answers = self.answers(episode)?;
+        let earlier = self.chain_read(episode.earlier_texts.as_ref())?;
+        let seen = SeenAt::from(&frame).with_answers(&answers).with_earlier(earlier);
         culprit_checks::blocking::taking_part(&seen, &actor.key, resource, owner.spec()).map(Some)
     }
 
-    /// What the server said about the chain when it was asked for this incident.
-    fn answers<'r>(&'r self, episode: &'r DiagnosticEpisode) -> Result<Option<&'r Answers>> {
-        Ok(self.texts(episode.statements.as_ref())?.map(|read| read.result))
+    /// What the server said about the chain when it was asked for this incident, the earliest answer first.
+    fn answers<'r>(&'r self, episode: &'r DiagnosticEpisode) -> Result<Vec<ChainRead<'r, ActivityObservation>>> {
+        episode.answers.iter().filter_map(|answer| self.chain_read(Some(&answer.capture)).transpose()).collect()
     }
 
-    /// What this capture brought back of the statements that a poll had named.
-    fn texts<'r>(
+    /// What this capture brought back about the sessions that a poll had named.
+    fn chain_read<'r>(
         &'r self,
         capture: Option<&'r DiagnosticCaptureRef>,
     ) -> Result<Option<ChainRead<'r, ActivityObservation>>> {
         let Some(capture) = capture else { return Ok(None) };
         let Some(read) = self.originals.capture(capture)? else { return Ok(None) };
-        let found = read.projection().source().observation.focused_blocking_result();
-        Ok(found.map(|(point, result)| ChainRead { result, read_at: &point.observed_until, capture }))
+        let read = read.projection();
+        let rows = read.records().iter().filter_map(|record| record.row().record.activity_observation()).collect();
+        let found = read.source().observation.focused_blocking_result();
+        Ok(found.map(|(point, result)| ChainRead { result, rows, read_at: &point.observed_until, capture }))
     }
 }
 

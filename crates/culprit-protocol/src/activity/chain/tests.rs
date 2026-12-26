@@ -1,4 +1,5 @@
 use super::*;
+use crate::activity::CodeContent;
 use culprit_model::{NativeActivityIdentity, wait_resources::WaitResourceKind};
 
 /// The longest that a server's own column has: 128 characters of three bytes each.

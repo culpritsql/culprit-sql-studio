@@ -4,10 +4,11 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode,
     DiagnosticInvestigationIntent, DiagnosticReport,
 };
-use culprit_checks::blocking::ChainRead;
+use culprit_checks::blocking::remember_texts;
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::diagnostic_revision::FocusResult;
+use culprit_protocol::activity::ChainRead;
+use culprit_protocol::diagnostic_revision::{FocusResult, NewAnswer};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity};
 
@@ -28,14 +29,14 @@ pub fn analyze_diagnostic_blocking(
     if !frame.accepts_focused_blocking(result) {
         return Err(culprit_model::locate_error!(invalid()));
     }
+    let own_rows = rows.iter().map(|row| row.observation).collect();
+    let answered = ChainRead { result, rows: own_rows, read_at: &read.observed_until, capture: input };
     let mut update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
         |_| {
             let known = result.answers.iter().any(|answer| answer.is_known());
-            let found = |found: FocusResult<DiagnosticReport>| {
-                if known { found.with_statements(input.clone()) } else { found }
-            };
+            let found = |found: FocusResult<DiagnosticReport>| found.with_answer(NewAnswer::of(&answered));
             let late = result.ran_out_of_time().then(DiagnosticAnalysisIssue::not_in_time);
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
@@ -70,7 +71,7 @@ pub fn analyze_diagnostic_blocking(
         },
     )?;
     if let Some(watch) = update.checkpoint.watch.as_mut() {
-        ChainRead { result, read_at: &read.observed_until, capture: input }.remember_in(watch)?;
+        remember_texts(&answered, watch)?;
     }
     Ok(update)
 }

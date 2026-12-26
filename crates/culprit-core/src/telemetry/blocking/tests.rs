@@ -30,7 +30,7 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use culprit_protocol::{ActivitySnapshotDescription, SourcePartition};
-use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
     activity::{
@@ -38,6 +38,7 @@ use culprit_protocol::{
         EndedRequest, HeldLock, HeldLockMode, LockTaker, MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
     },
     derived_diagnosis::participants::DerivedUnproven,
+    diagnostic_revision::AnsweredPart,
 };
 
 mod maintenance;
@@ -770,9 +771,68 @@ fn a_chain_that_is_gone_leaves_its_statements_if_the_server_still_knew_them() {
         let issue =
             if known { DiagnosticAnalysisIssue::OnlyStatements } else { DiagnosticAnalysisIssue::NativeContextGone };
         assert_eq!((episode.issue.as_ref(), episode.report.is_none()), (Some(&issue), true));
-        assert_eq!(episode.statements, known.then_some(input));
+        let kept: Vec<_> = episode.answers.iter().map(|answer| &answer.capture).collect();
+        assert_eq!(kept, if known { vec![&input] } else { vec![] });
         assert_eq!(episode.recovery, None, "a later look at the sessions says nothing about the end of the wait");
     }
+}
+
+/// One follow-up about the same wait, with what `change` makes of its answer.
+fn follow_up(
+    checkpoint: &DiagnosticCheckpoint,
+    sequence: &str,
+    change: impl FnOnce(&mut ActivityBlockingFocusResult, &[ActivityObservation]),
+) -> (DiagnosticCheckpoint, DiagnosticCaptureRef) {
+    let (mut source, _, mut rows) = fixture(true);
+    rows[0].wait.as_mut().unwrap().owners.retain(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result: read }), .. } =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
+    change(read, &rows);
+    let references = references_of(&format!("read-{sequence}"), sequence, &source, &rows);
+    let observed = rows
+        .iter()
+        .zip(&references)
+        .map(|(observation, reference)| DiagnosticActivityRow { reference, observation })
+        .collect::<Vec<_>>();
+    let input = references[0].capture_ref();
+    let at = "2026-11-13T11:00:01Z";
+    let update = analyze_diagnostic_blocking(&source, &input, &observed, checkpoint, at, None).unwrap();
+    (update.checkpoint, input)
+}
+
+/// The first answer named the statement of the blocker. By the next one the blocker runs something else, and only the
+/// text of another session is new.
+#[test]
+fn the_text_of_a_blocker_stays_in_the_case_when_a_later_answer_has_other_texts() {
+    let (_, asked, _) = fixture(true);
+    let (_, opened) = original_checkpoint(&asked.focus);
+    let late = MissingPart { part: AnswerPart::ObjectName, reason: MissingReason::NotInTime };
+    let read = |checkpoint: &DiagnosticCheckpoint, sequence: &str, texts: &[(&str, &str)]| {
+        follow_up(checkpoint, sequence, |read, rows| {
+            let about = |(session, text): &(&str, &str)| {
+                let mut row = rows[1].clone();
+                row.key.session.id = (*session).into();
+                let statement = DefinitionPayload::from_redacted_text((*text).into());
+                ChainAnswer { statement, ..ChainAnswer::about(&ChainMember::of(&row)) }
+            };
+            read.answers = texts.iter().map(about).collect();
+            read.missing = vec![late.clone()];
+        })
+    };
+    let (first, first_input) = read(&opened, "2", &[("43", "UPDATE orders SET paid = ?")]);
+    let (second, second_input) = read(&first, "3", &[("43", "SELECT ?"), ("44", "DELETE orders")]);
+    let (third, _) = read(&second, "4", &[("44", "DELETE orders")]);
+    let [head, other] = third.episodes[0].answers.as_slice() else { panic!("two of them said something new") };
+    assert_eq!((&head.capture, head.has_text_of_a_blocker), (&first_input, true));
+    assert!(head.adds.iter().any(|one| one.session.id == "43" && one.parts.contains(&AnsweredPart::Text)));
+    assert_eq!((&other.capture, other.has_text_of_a_blocker), (&second_input, false));
+    assert_eq!(other.adds.iter().map(|one| one.session.id.as_str()).collect::<Vec<_>>(), ["44"]);
+    let mut twice = third.clone();
+    twice.episodes[0].answers.push(head.clone());
+    assert!(third.is_valid() && !twice.is_valid(), "a case refers to each of them once");
 }
 
 /// The follow-up read who waits for whom, and one of its later questions ran out of time. The chain counts, the incident
@@ -784,25 +844,7 @@ fn a_part_that_ran_out_of_time_keeps_the_question_open_and_never_costs_an_answer
     let refused = MissingReason::Refused { code: ErrorCode::PermissionDenied };
     let late_issue = Some(DiagnosticAnalysisIssue::not_in_time());
     let answered = |checkpoint: &DiagnosticCheckpoint, sequence: &str, missing: Vec<MissingPart>| {
-        let (mut source, _, mut rows) = fixture(true);
-        rows[0].wait.as_mut().unwrap().owners.retain(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
-        let SourceObservation::Activity {
-            header: Some(ActivityCaptureHeader::FocusedBlocking { result: read }), ..
-        } = &mut source.observation
-        else {
-            unreachable!()
-        };
-        read.missing = missing;
-        let references = references_of(&format!("read-{sequence}"), sequence, &source, &rows);
-        let observed = rows
-            .iter()
-            .zip(&references)
-            .map(|(observation, reference)| DiagnosticActivityRow { reference, observation })
-            .collect::<Vec<_>>();
-        let input = references[0].capture_ref();
-        let at = "2026-11-13T11:00:01Z";
-        let update = analyze_diagnostic_blocking(&source, &input, &observed, checkpoint, at, None).unwrap();
-        (update.checkpoint, input)
+        follow_up(checkpoint, sequence, |read, _| read.missing = missing)
     };
     let (_, asked, _) = fixture(true);
     let (_, opened) = original_checkpoint(&asked.focus);

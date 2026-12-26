@@ -1,4 +1,5 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
+use super::kept_answers::{self, KeptAnswer};
 use super::{DiagnosticRevision, FocusIntent, Recurrence, RevisionEpisode, StatementPause};
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
@@ -30,6 +31,7 @@ pub enum TransitionViolation {
     Recurrence,
     WholeHour,
     SourceRead,
+    KeptAnswer,
     Investigation,
 }
 
@@ -67,11 +69,11 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<HeavyWork>>", optional)]
     pub whole_hour: Vec<HeavyWork>,
-    /// The follow-up that read the statements of the poll by their names. It can have them without a row, because the
-    /// sessions were gone by then.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub statements: Option<DiagnosticCaptureRef>,
+    /// The follow-ups that said something about the sessions that a poll had named, the earliest first. They can say it
+    /// without a row, because the sessions were gone by then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<KeptAnswer>>", optional)]
+    pub answers: Vec<KeptAnswer>,
     /// A read before this incident that has the text of the same statements. It is known when the incident opens.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -159,7 +161,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             recovery: None,
             recurrence: None,
             whole_hour: Vec::new(),
-            statements: None,
+            answers: Vec::new(),
             earlier_texts: None,
             can_be_named_later: false,
             investigation_event: None,
@@ -266,6 +268,7 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
             && self.signal.original_span().is_none_or(|span| span.accepts(self))
             && self.investigation_event.as_deref().is_none_or(valid_digest)
             && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
+            && kept_answers::are_valid(&self.answers)
             && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
             && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
@@ -285,9 +288,9 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
         self.report.as_ref().map(RevisionReport::evidence)
     }
 
-    /// Whether a follow-up found the wait, or at least statements that the poll had named.
+    /// Whether a follow-up found the wait, or at least something about the sessions that the poll had named.
     pub fn brought_something(&self) -> bool {
-        self.report.is_some() || self.statements.is_some()
+        self.report.is_some() || !self.answers.is_empty()
     }
 
     pub fn analysis_is_consistent(&self) -> bool
@@ -427,6 +430,9 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if !recurrence_follows {
             return Err(TransitionViolation::Recurrence);
         }
+        if !kept_answers::follow(&self.answers, &next.answers) {
+            return Err(TransitionViolation::KeptAnswer);
+        }
         // Later analysis can settle a pending question. A recurrence needs its own opening receipt, unless the quiet hours
         // were a pause.
         if self.lifecycle == DiagnosticLifecycle::Resolved
@@ -517,7 +523,7 @@ mod tests {
             recovery: None,
             recurrence: None,
             whole_hour: Vec::new(),
-            statements: None,
+            answers: Vec::new(),
             earlier_texts: None,
             can_be_named_later: false,
             investigation_event: None,

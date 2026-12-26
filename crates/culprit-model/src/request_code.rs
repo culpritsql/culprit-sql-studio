@@ -117,6 +117,15 @@ impl RequestCode {
             }
     }
 
+    /// Whether it says more than the server's handle: the text of the batch, or the name of the module.
+    pub fn is_known(&self) -> bool {
+        match &self.content {
+            CodeContent::Unknown => false,
+            CodeContent::Batch { text } => text.is_available(),
+            CodeContent::Module { name, .. } => name.is_some(),
+        }
+    }
+
     /// The whole batch, if it was read.
     pub fn batch(&self) -> Option<&DefinitionPayload> {
         match &self.content {

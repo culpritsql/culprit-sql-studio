@@ -669,6 +669,9 @@ fn validate_original_transition(before: &DiagnosticEpisode, current: &Diagnostic
         TransitionViolation::SourceRead => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_source_read_transition_valid")
         }
+        TransitionViolation::KeptAnswer => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_answers_kept")
+        }
         TransitionViolation::Investigation => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_investigation_matches")
         }

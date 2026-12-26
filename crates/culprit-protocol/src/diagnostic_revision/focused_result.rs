@@ -1,8 +1,7 @@
 //! A focused explanation can change only disposition and report. It cannot rewrite the original symptom, peak, native
 //! clocks or other owed questions, and it says nothing about whether the trouble goes on. The polls do.
-use crate::{
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
-};
+use super::kept_answers::{NewAnswer, keep};
+use crate::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_model::identity::FocusedRequestBinding;
 
 pub struct FocusResult<Report> {
@@ -11,17 +10,17 @@ pub struct FocusResult<Report> {
     report: Option<Report>,
     /// The report lacks something that the server can show at another time.
     has_gaps: bool,
-    statements: Option<DiagnosticCaptureRef>,
+    answer: Option<NewAnswer>,
 }
 
 impl<Report> FocusResult<Report> {
     fn new(analysis: DiagnosticAnalysisStatus, issue: Option<DiagnosticAnalysisIssue>, report: Option<Report>) -> Self {
-        Self { analysis, issue, report, has_gaps: false, statements: None }
+        Self { analysis, issue, report, has_gaps: false, answer: None }
     }
 
-    /// The same capture also has statements that the poll had named.
-    pub fn with_statements(self, capture: DiagnosticCaptureRef) -> Self {
-        Self { statements: Some(capture), ..self }
+    /// What the same capture says about the sessions that the question named.
+    pub fn with_answer(self, answer: NewAnswer) -> Self {
+        Self { answer: Some(answer), ..self }
     }
 
     /// A report with gaps doesn't take the place of an earlier one.
@@ -64,8 +63,8 @@ impl<Report> FocusResult<Report> {
         {
             state.report = Some(report.into());
         }
-        if self.statements.is_some() {
-            state.statements = self.statements;
+        if let Some(answer) = self.answer {
+            keep(&mut state.answers, answer);
         }
         // Another try wouldn't find it either once the wait is over.
         let gone = is_late || matches!(state.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));

@@ -7,8 +7,8 @@
 //! The rows themselves stay in the poll. A question and its answer are described in one file of limited size, so both have
 //! a limit here, and what doesn't fit is counted.
 use super::{
-    ActivityLock, ActivityRequestFocus, ActivityWaitOwner, CodeContent, NativeSessionDetails, RequestCode,
-    RequestPoint, RequestSession, RequestWork, WorkKind, WorkName,
+    ActivityLock, ActivityRequestFocus, ActivityWaitOwner, NativeSessionDetails, RequestCode, RequestPoint,
+    RequestSession, RequestWork, WorkKind, WorkName,
 };
 use crate::derived_diagnosis::{participants::DerivedUnproven, valid_derived_utc};
 use culprit_model::{
@@ -309,14 +309,15 @@ impl ChainAnswer {
     /// Whether it says more than the poll did: a text, the name of a procedure, or what took the lock.
     pub fn is_known(&self) -> bool {
         self.statement.is_available()
-            || self.lock.as_ref().is_some_and(|lock| !matches!(lock, LockTaker::Unknown { .. }))
+            || self.names_lock_taker()
             || self.held.is_some()
             || self.waited_for.is_some()
-            || self.code.as_ref().is_some_and(|code| match &code.content {
-                CodeContent::Batch { text } => text.is_available(),
-                CodeContent::Module { name, .. } => name.is_some(),
-                CodeContent::Unknown => false,
-            })
+            || self.code.as_ref().is_some_and(RequestCode::is_known)
+    }
+
+    /// Whether it shows that what the row ran took the lock.
+    pub fn names_lock_taker(&self) -> bool {
+        !matches!(self.lock, None | Some(LockTaker::Unknown { .. }))
     }
 
     /// Whether it has the SQL of a statement or of a whole batch.
@@ -336,13 +337,12 @@ impl ChainAnswer {
             }
             LockTaker::Unknown { reason } => reason.is_valid(),
         });
-        let is_proven = !matches!(self.lock, None | Some(LockTaker::Unknown { .. }));
         self.key.is_valid()
             && self.query_hash.as_deref().is_none_or(valid_activity_label)
             && self.statement.is_valid()
             && self.code.as_ref().is_none_or(RequestCode::is_valid)
             && lock_fits
-            && self.held.as_ref().map_or(!is_proven, HeldLock::is_valid)
+            && self.held.as_ref().map_or(!self.names_lock_taker(), HeldLock::is_valid)
             && self.waited_for.as_ref().is_none_or(LockedObject::is_valid)
     }
 

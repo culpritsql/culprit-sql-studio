@@ -17,8 +17,8 @@ use culprit_protocol::{
     TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
-        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, NativeSessionDetails, RequestPoint, RunKey,
-        RunningRequest,
+        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainRead, NativeSessionDetails, RequestPoint,
+        RunKey, RunningRequest,
     },
     batch_id,
     blocking::{BlockingClassifier, HeadKind},
@@ -315,6 +315,15 @@ pub(crate) fn event_receipt() -> DiagnosticEvidenceRef {
         stream,
         ..receipt(&request("1"))
     }
+}
+
+/// One follow-up, with the rows of those who still took part.
+pub(crate) fn chain_read<'f>(
+    result: &'f ActivityBlockingFocusResult<Point>,
+    rows: &'f [Point],
+    capture: &'f DiagnosticCaptureRef,
+) -> ChainRead<'f, Point> {
+    ChainRead { result, rows: rows.iter().collect(), read_at: "2026-11-13T11:00:02Z", capture }
 }
 
 /// The settled answer to "who blocks this request?".

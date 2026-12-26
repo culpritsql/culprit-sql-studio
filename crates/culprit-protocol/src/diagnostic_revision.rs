@@ -7,6 +7,8 @@ use ts_rs::TS;
 
 mod focused_result;
 pub use focused_result::FocusResult;
+mod kept_answers;
+pub use kept_answers::{AnsweredPart, AnsweredSession, KeptAnswer, MAX_KEPT_ANSWERS, NewAnswer};
 mod focus;
 pub use focus::{FocusIntent, FocusPlan, FocusedCheckpoint};
 mod baseline;

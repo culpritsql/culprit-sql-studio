@@ -490,6 +490,9 @@ fn export_protocol_declarations() {
     diagnostic_revision::Recurrence::export(&config).unwrap();
     diagnostic_revision::StatementRecurrence::export(&config).unwrap();
     diagnostic_revision::StatementPause::export(&config).unwrap();
+    diagnostic_revision::AnsweredPart::export(&config).unwrap();
+    diagnostic_revision::AnsweredSession::export(&config).unwrap();
+    diagnostic_revision::KeptAnswer::export(&config).unwrap();
     diagnostic_revision::EndedStatement::export(&config).unwrap();
     collector_fleet::DiagnosticAttemptReceipt::export(&config).unwrap();
     collector_fleet::DiagnosticAnalysisIssue::export(&config).unwrap();

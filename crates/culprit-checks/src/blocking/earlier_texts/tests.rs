@@ -7,7 +7,7 @@ use culprit_model::{
     NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_protocol::activity::ChainMember;
+use culprit_protocol::activity::{ActivityBlockingFocusResult, ChainMember};
 use std::collections::BTreeMap;
 
 const READ_AT: &str = "2026-11-13T10:00:00Z";
@@ -51,6 +51,13 @@ fn watch() -> PollWatch {
     watched(None, &scope, &UtcInstant::parse(AT).unwrap(), true)
 }
 
+fn chain_read<'f>(
+    result: &'f ActivityBlockingFocusResult<Point>,
+    capture: &'f DiagnosticCaptureRef,
+) -> ChainRead<'f, Point> {
+    ChainRead { result, rows: Vec::new(), read_at: READ_AT, capture }
+}
+
 /// Session 60 waits for session 51.
 fn chain(waiter: Point, head: Point) -> Vec<Point> {
     let mut waiter = waiter;
@@ -62,7 +69,7 @@ fn chain(waiter: Point, head: Point) -> Vec<Point> {
 fn a_text_of_an_earlier_read_belongs_only_to_the_same_name_with_the_same_hash() {
     let before = runs("7", "handle:1", Some("AB"));
     let (result, capture) = (read(&[(&before, "UPDATE orders")]), capture("earlier"));
-    let earlier = || ChainRead { result: &result, read_at: READ_AT, capture: &capture };
+    let earlier = || chain_read(&result, &capture);
     let shown = |row: Point| {
         let rows = chain(row, runs("51", "other", Some("CD")));
         poll(&rows, |seen| taking_part(&seen.with_earlier(Some(earlier())), &rows[0].key, None, &ENGINE).unwrap())
@@ -86,17 +93,16 @@ fn the_read_of_the_incident_itself_counts_more_than_an_earlier_one() {
     let row = runs("60", "handle:1", Some("AB"));
     let rows = chain(row.clone(), runs("51", "other", Some("CD")));
     let (before, capture) = (read(&[(&row, "earlier")]), capture("earlier"));
-    let earlier = || ChainRead { result: &before, read_at: READ_AT, capture: &capture };
+    let earlier = || chain_read(&before, &capture);
     let mut own = read(&[(&rows[0], "its own")]);
     for (answer, expected) in [
         (sql("its own"), "its own"),
         (DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }, "earlier"),
     ] {
         own.answers = vec![answered(&rows[0], answer)];
+        let reads = [chain_read(&own, &capture)];
         let taken = poll(&rows, |seen| {
-            let own = ChainRead { result: &own, read_at: READ_AT, capture: &capture };
-            taking_part(&seen.with_answers(Some(own)).with_earlier(Some(earlier())), &rows[0].key, None, &ENGINE)
-                .unwrap()
+            taking_part(&seen.with_answers(&reads).with_earlier(Some(earlier())), &rows[0].key, None, &ENGINE).unwrap()
         });
         let statement = taken.get("60").unwrap().statements[0].statement();
         assert_eq!(text_of(&statement.sql), Some(expected));
@@ -110,7 +116,7 @@ fn a_new_incident_gets_the_read_that_has_most_of_its_texts() {
     let mut watch = watch();
     let mut remember = |id: &str, texts: &[(&Point, &str)]| {
         let capture = capture(id);
-        ChainRead { result: &read(texts), read_at: READ_AT, capture: &capture }.remember_in(&mut watch).unwrap();
+        remember_texts(&chain_read(&read(texts), &capture), &mut watch).unwrap();
     };
     remember("both", &[(&waiter, "UPDATE orders"), (&head, "DELETE orders")]);
     remember("neither", &[(&runs("9", "handle:3", Some("EF")), "SELECT 1")]);
@@ -128,11 +134,11 @@ fn nothing_is_remembered_without_a_text_or_after_the_server_started_again() {
     let mut nothing = read(&[(&row, "")]);
     nothing.answers = vec![answered(&row, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing })];
     let mut watch = watch();
-    ChainRead { result: &nothing, read_at: READ_AT, capture: &capture }.remember_in(&mut watch).unwrap();
+    remember_texts(&chain_read(&nothing, &capture), &mut watch).unwrap();
     assert!(watch.texts.is_empty());
     other.scope_id = "0".repeat(64);
     let result = read(&[(&row, "UPDATE orders")]);
-    ChainRead { result: &result, read_at: READ_AT, capture: &capture }.remember_in(&mut other).unwrap();
+    remember_texts(&chain_read(&result, &capture), &mut other).unwrap();
     assert!(other.texts.is_empty());
 }
 
@@ -140,7 +146,7 @@ fn nothing_is_remembered_without_a_text_or_after_the_server_started_again() {
 fn a_read_is_remembered_for_one_day() {
     let (result, capture) = (read(&[(&runs("60", "handle:1", Some("AB")), "UPDATE orders")]), capture("earlier"));
     let mut watch = watch();
-    ChainRead { result: &result, read_at: READ_AT, capture: &capture }.remember_in(&mut watch).unwrap();
+    remember_texts(&chain_read(&result, &capture), &mut watch).unwrap();
     let after = |at: &str| watched(Some(&watch), &watch.scope_id, &UtcInstant::parse(at).unwrap(), true).texts.len();
     assert_eq!((after("2026-11-14T10:00:30Z"), after("2026-11-14T11:00:00Z")), (1, 0));
     let restarted = watched(Some(&watch), &"0".repeat(64), &UtcInstant::parse(AT).unwrap(), true);
