@@ -996,7 +996,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         "SQL SECURITY DEFINER",
         "SQL SECURITY INVOKER",
     ],
-    redact_routine_kinds: &["PROCEDURE", "FUNCTION", "TRIGGER"],
+    redact_definition_kinds: &["PROCEDURE", "FUNCTION", "TRIGGER"],
     calls: None,
     redact_explain_forms: &[
         &["FORMAT", "=", "JSON"],

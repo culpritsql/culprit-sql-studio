@@ -63,12 +63,12 @@ fn value_at(scanner: &mut MultiModeScanner<'_, '_>, from: usize) -> Result<Optio
 }
 
 /// The kind of an object with a body, and where the word for it ends.
-pub(super) fn routine_kind_at(
+pub(super) fn kind_at(
     scanner: &mut MultiModeScanner<'_, '_>,
     grammar: &GrammarProfile,
     at: usize,
 ) -> Result<Option<(&'static str, usize)>, RedactLimit> {
-    for &kind in grammar.redact_routine_kinds {
+    for &kind in grammar.redact_definition_kinds {
         if let Some(end) = match_token_sequence(scanner, at, &[kind])? {
             return Ok(Some((kind, end)));
         }

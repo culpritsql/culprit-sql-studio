@@ -1374,7 +1374,7 @@ fn classify_ddl<'a>(
         modifiers.write(scanner, end, items, prev_was_line_start)?;
         return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, kind)));
     }
-    if let Some((kind, end)) = definition::routine_kind_at(scanner, grammar, modifiers.end)? {
+    if let Some((kind, end)) = definition::kind_at(scanner, grammar, modifiers.end)? {
         modifiers.write(scanner, end, items, prev_was_line_start)?;
         if verb_upper == "DROP" {
             return Ok(StmtClass::Template(ActiveStmtState::from_ddl(&verb_upper, Defines::Other)));
@@ -3257,7 +3257,7 @@ mod tests {
             maintenance: None,
             redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"],
             redact_ddl_modifiers: &["UNIQUE"],
-            redact_routine_kinds: &[],
+            redact_definition_kinds: &[],
             calls: None,
             redact_explain_forms: &[&[]],
             redact_explain_paren_options: &[],

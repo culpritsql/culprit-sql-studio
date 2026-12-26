@@ -197,7 +197,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES"],
     redact_ddl_modifiers: &["TEMP", "TEMPORARY", "UNIQUE"],
-    redact_routine_kinds: &["TRIGGER"],
+    redact_definition_kinds: &["TRIGGER"],
     calls: None,
     redact_explain_forms: &[&["QUERY", "PLAN"], &[]],
     redact_explain_paren_options: &[],

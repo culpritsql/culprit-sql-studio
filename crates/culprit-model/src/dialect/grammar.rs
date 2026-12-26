@@ -77,7 +77,7 @@ pub struct GrammarProfile {
     pub redact_ddl_modifiers: &'static [&'static str],
     /// The kinds of objects with a body, such as `PROCEDURE` (uppercase ASCII). A `CREATE` or `ALTER` shows the name of the
     /// object, and the table of a trigger, and hides the rest. A `DROP` has no value and is shown.
-    pub redact_routine_kinds: &'static [&'static str],
+    pub redact_definition_kinds: &'static [&'static str],
     /// What this engine has in front of a statement or instead of one. Where it's declared, `(@name type, ...)` can also
     /// stand before a template statement (S5). `None` for an engine that keeps no such text.
     pub calls: Option<&'static dyn CallSyntax>,

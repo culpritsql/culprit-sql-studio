@@ -3,7 +3,7 @@ use crate::dialect::GrammarProfile;
 
 fn assert_shown(cases: &[(&str, &str)]) {
     let grammar = GrammarProfile {
-        redact_routine_kinds: &["ROUTINE", "TRIGGER"],
+        redact_definition_kinds: &["ROUTINE", "TRIGGER"],
         redact_ddl_modifiers: &["OR REPLACE", "OWNED BY =", "SAFE"],
         redact_known_non_template_leads: &[&["CREATE"], &["ALTER"], &["DROP"]],
         ..dual_mode_grammar()

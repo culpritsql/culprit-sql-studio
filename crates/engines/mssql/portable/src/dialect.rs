@@ -279,7 +279,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         "XML",
         "PRIMARY",
     ],
-    redact_routine_kinds: &["PROCEDURE", "PROC", "FUNCTION", "TRIGGER"],
+    redact_definition_kinds: &["PROCEDURE", "PROC", "FUNCTION", "TRIGGER"],
     calls: Some(&crate::calls::TransactSql),
     redact_explain_forms: &[],
     redact_explain_paren_options: &[],
