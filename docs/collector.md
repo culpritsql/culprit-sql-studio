@@ -2015,6 +2015,11 @@ its source. Three cases still fail as a whole: a capture without room for even o
 `max_pages`, and a single statement whose answer is larger than `total_bytes`, because the reader stops it on the way. A
 capture of a SQLite file fails at its row limit too.
 
+The reads of tables and indexes of PostgreSQL run by themselves every six hours and take up to 10,000 rows in one
+second. They begin with the largest ones and look no further one up after 0.6 seconds, so a very large database gives a
+part and not a failed read. The source then says how many there are. No check judges a part of a catalog, so each check
+that needs this one reports that it had no evidence, and why: the read, its limit and the number of rows. The same holds
+for a catalog of SQL Server that was read only in part.
 ### SQL Server catalogs in pages
 
 SQL Server's tables, indexes, columns and statistics are read in pages, each with a statement of its own that has one

@@ -1,6 +1,7 @@
 //! Queries and original rows for each registered PostgreSQL stream.
 use super::native::{self, metadata::Metadata};
 use crate::{
+    catalog_scan::ListLimit,
     family::{catalog::DefinitionIdentity as _, statement_history::StatementRead},
     paged_capture::{INDEXES, PageRead as Recipe, PageRow, STATEMENTS, TABLES},
     retention::{self, RetentionCoverage},
@@ -9,6 +10,8 @@ use culprit_check_kit::statement_changes::{CounterEpoch, StatementRecord};
 use culprit_model::{GrammarProfile, Result};
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::text_query::Row;
+use std::time::Duration;
+
 pub(super) fn sources(recipe: Recipe, meta: &Metadata) -> Vec<String> {
     match recipe {
         Recipe::Statements | Recipe::Definitions => vec![STATEMENTS.into()],
@@ -76,13 +79,19 @@ pub(super) fn query(
             meta.replay_pause_access,
             limit,
         ),
-        Recipe::Indexes => Ok(crate::catalog_scan::index_query(meta.version, false, Some(limit))),
+        Recipe::Indexes => Ok(crate::catalog_scan::index_query(meta.version, false, Some(first(limit, budget)))),
         Recipe::Tables => Ok(crate::catalog_scan::table_query(
             meta.version,
             crate::catalog_scan::SizeRead::CatalogEstimate,
-            Some(limit),
+            Some(first(limit, budget)),
         )),
     }
+}
+
+/// A statement that runs into its time limit loses all that it has read. So it looks nothing more up after three fifths of
+/// that time, and has the rest to sort its rows and to send them.
+fn first(rows: usize, budget: &CollectionBudget) -> ListLimit {
+    ListLimit { rows, within: Duration::from_millis((budget.statement_timeout_ms * 3 / 5).into()) }
 }
 
 pub(super) fn statements(

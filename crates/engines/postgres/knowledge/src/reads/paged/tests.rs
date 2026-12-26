@@ -185,6 +185,7 @@ async fn only_an_approved_read_of_the_counters_vouches_for_the_start_of_an_entry
             memory_access: native::memory::Access::Unsupported,
             acquisition,
             rows_read: 0,
+            all_rows: None,
             statements: Some(StatementRead::new(work, MeasurementScope::Database, None, None)),
             unread_texts: None,
         };
@@ -341,6 +342,8 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
     assert_eq!(scopes(Recipe::Tables, 2, Some(2)).await, [(true, None)]);
     let first = SourcePart::FirstRows { of: Some(20_000) };
     assert_eq!(scopes(Recipe::Tables, 3, Some(20_000)).await, [(false, Some(first))]);
+    let in_time = SourcePart::RowsInTime { of: 20_000 };
+    assert_eq!(scopes(Recipe::Tables, 1, Some(20_000)).await, [(false, Some(in_time))], "the server stopped before");
     for (rows, all) in [(2, (true, None)), (3, (false, Some(SourcePart::UnknownRest)))] {
         let told = scopes(Recipe::Operational, rows, None).await;
         assert!(told.len() > 1 && told.iter().all(|scope| *scope == all), "{told:?}");
@@ -349,21 +352,29 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
 
 /// Without an order the server picks which rows a limit keeps, and the next capture can have other ones.
 #[test]
-fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
-    use crate::catalog_scan::{SizeRead, index_query, sequence_query, table_query};
+fn a_list_with_a_limit_begins_with_the_largest_and_ends_before_its_statement_has_to() {
+    use crate::catalog_scan::{ListLimit, SizeRead, index_query, sequence_query, table_query};
+    let limit = Some(ListLimit { rows: 7, within: std::time::Duration::from_millis(600) });
     let tables = |limit| table_query(180_000, SizeRead::CatalogEstimate, limit);
     let indexes = |limit| index_query(180_000, false, limit);
-    // At the end of the statement a limit made PostgreSQL look up every relation for each index.
-    for list in [tables(Some(7)), indexes(Some(7))] {
-        let (before, rest) = list.split_once("FROM (SELECT k.oid FROM ").unwrap();
-        let (relations, after) = rest.split_once(" ORDER BY k.oid LIMIT 7) listed").unwrap();
-        assert!(before.contains(&format!("(SELECT count(*) FROM {relations}) AS all_rows")), "it counts what it lists");
-        assert!(!after.contains(" LIMIT 7"), "{after}");
-    }
-    for (list, whole) in [(tables(Some(7)), tables(None)), (indexes(Some(7)), indexes(None))] {
-        assert_eq!(list.replace(" LIMIT 7", ""), whole, "a scan reads the same rows as the collector");
+    for (list, whole) in [(tables(limit), tables(None)), (indexes(limit), indexes(None))] {
+        let (_, relations) = whole.split_once("(SELECT count(*) FROM ").unwrap();
+        let (relations, _) = relations.split_once(") AS all_rows").unwrap();
+        let every = format!("(SELECT k.oid FROM {relations} ORDER BY k.oid) listed");
+        assert!(whole.contains(&every), "a scan has no limit, and it counts what it lists: {whole}");
+        let (before, after) = list.split_once("(SELECT placed.oid").unwrap();
+        let (first, after) = after.split_once(" OFFSET 0) listed").unwrap();
+        assert!(first.contains(&format!("SELECT k.oid FROM {relations} ORDER BY k.relpages DESC, k.oid LIMIT 7)")));
+        assert!(first.ends_with("placed.place = 1 OR clock_timestamp() < statement_timestamp() + interval '600 ms'"));
+        assert_eq!(format!("{before}(SELECT k.oid FROM {relations} ORDER BY k.oid) listed{after}"), whole);
     }
     assert!(sequence_query(Some(7)).ends_with(".oid LIMIT 7"));
+    for recipe in [Recipe::Tables, Recipe::Indexes] {
+        let budget = CollectionBudget { statement_timeout_ms: 1_000, ..CollectionBudget::upper_limits() };
+        let (memory, owner) = (native::memory::Access::Unsupported, crate::reads::fixture_owner());
+        let sql = rows::query(recipe, &metadata(180_000), &budget, memory, owner.spec(), 8).unwrap();
+        assert!(sql.contains("LIMIT 8") && sql.contains("interval '600 ms'"), "{sql}");
+    }
 }
 
 /// The rows of a page can be fewer than the source has, so each of them names all.

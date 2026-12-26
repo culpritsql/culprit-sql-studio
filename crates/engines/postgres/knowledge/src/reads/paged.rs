@@ -100,7 +100,7 @@ pub(super) const SETTINGS_LIMIT: CollectionBudget = CollectionBudget {
 };
 
 /// The session's own setup, two database and member bounds, and one list. A database with more tables or indexes than this
-/// keeps those with the lowest OIDs, and the capture says how many there are. COSTS
+/// keeps the largest ones, and the capture says how many there are. COSTS
 pub(super) const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: 10_000,
     page_rows: 250,
@@ -330,7 +330,13 @@ impl PageObservation {
     }
 
     fn is_cut(&self) -> bool {
-        left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget))
+        left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget)) || self.ran_out_of_time()
+    }
+
+    /// The list ended below its limit of rows although the server has more.
+    fn ran_out_of_time(&self) -> bool {
+        let limit = row_limit(self.request.recipe, &self.request.budget);
+        !left_out_rows(self.rows_read, limit) && self.all_rows.is_some_and(|all| (self.rows_read as u64) < all)
     }
 
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
@@ -397,10 +403,10 @@ impl PageObservation {
         let cut = self.is_cut();
         let complete_scope = visible && !cut;
         // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
-        let part = cut.then_some(if sources.len() == 1 {
-            SourcePart::FirstRows { of: self.all_rows }
-        } else {
-            SourcePart::UnknownRest
+        let part = cut.then_some(match self.all_rows {
+            Some(of) if self.ran_out_of_time() => SourcePart::RowsInTime { of },
+            of if sources.len() == 1 => SourcePart::FirstRows { of },
+            _ => SourcePart::UnknownRest,
         });
         Ok(SnapshotRecheck {
             settings_context: self.acquisition.as_ref().and_then(|_| self.request.settings(after.version)),

@@ -919,6 +919,10 @@ pub enum SourcePart {
     FirstRows {
         of: Option<u64>,
     },
+    /// The rows that a read managed in its time, the largest objects first. The source has `of`.
+    RowsInTime {
+        of: u64,
+    },
     /// The first rows up to a limit of bytes. The next one had no room any more.
     FirstBytes,
     /// One statement read this source together with others and ended at its limit of rows. A row that it left out can
@@ -939,6 +943,7 @@ impl SourcePart {
             | Self::CostliestOfMore(_)
             | Self::FailureKinds(_)
             | Self::FirstRows { .. }
+            | Self::RowsInTime { .. }
             | Self::FirstBytes
             | Self::UnknownRest => true,
             Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
@@ -1324,6 +1329,11 @@ impl StateSourceCoverage {
                 self.all_rows = of;
                 (None, None, None)
             }
+            Some(SourcePart::RowsInTime { of }) => {
+                self.stopped = Some(CollectionStop::TimedOut);
+                self.all_rows = Some(of);
+                (None, None, None)
+            }
             Some(SourcePart::FirstBytes) => {
                 self.stopped = Some(CollectionStop::ByteLimit);
                 (None, None, None)
@@ -1390,13 +1400,20 @@ impl StateSourceCoverage {
         {
             return None;
         }
-        let is_limit = |stop: &CollectionStop| matches!(stop, CollectionStop::RowLimit | CollectionStop::ByteLimit);
-        let stop = self.stopped.filter(|stop| self.state == SourceState::Partial && is_limit(stop))?;
+        let stop = self.stopped.filter(|_| self.state == SourceState::Partial)?;
         let (source, rows) = (self.source.as_str(), self.records as usize);
-        Some(match self.all_rows {
-            _ if rows == 0 => stop.message(),
-            Some(all) => crate::message!("collection.more_rows_of", rows = rows, all = all as usize, source = source),
-            None => crate::message!("collection.more_rows", rows = rows, source = source),
+        Some(match (stop, self.all_rows) {
+            (CollectionStop::RowLimit | CollectionStop::ByteLimit, _) if rows == 0 => stop.message(),
+            (CollectionStop::TimedOut, Some(all)) => {
+                crate::message!("collection.rows_in_time", rows = rows, all = all as usize, source = source)
+            }
+            (CollectionStop::RowLimit | CollectionStop::ByteLimit, Some(all)) => {
+                crate::message!("collection.more_rows_of", rows = rows, all = all as usize, source = source)
+            }
+            (CollectionStop::RowLimit | CollectionStop::ByteLimit, None) => {
+                crate::message!("collection.more_rows", rows = rows, source = source)
+            }
+            _ => return None,
         })
     }
 
@@ -1660,14 +1677,16 @@ mod tests {
 
     #[test]
     fn a_source_with_only_its_first_rows_says_so_and_proves_no_absence() {
-        let (many, of, none) = (
+        let (many, of, in_time, none) = (
             "Only the first 500 rows of tables were read. There are more.",
             "Only the first 500 of the 1200 rows of tables were read. One read takes no more.",
+            "Only 500 of the 1200 rows of tables were read, because the time of one read was over. It begins with the largest.",
             "The telemetry source stopped before the read completed.",
         );
         for (rows, words, part, stop) in [
             (500, many, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
             (500, of, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
+            (500, in_time, SourcePart::RowsInTime { of: 1_200 }, CollectionStop::TimedOut),
             (0, none, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
             (0, none, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
             (500, many, SourcePart::FirstBytes, CollectionStop::ByteLimit),
