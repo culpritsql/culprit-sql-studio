@@ -30,7 +30,7 @@ pub fn write_hour(page: &HourPage, mut number: impl FnMut(&CauseSubject) -> Resu
     out.text(&page.epoch);
     out.text_rules(page.text_rules);
     out.text(page.read_at.as_str());
-    out.text(page.input.as_str());
+    out.digest(&page.input);
     out.count(page.covered.parts().len());
     for &(from, until) in page.covered.parts() {
         out.whole(from.into());
@@ -60,7 +60,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
     let epoch = from.text()?.to_owned();
     let text_rules = from.text_rules()?;
     let read_at = UtcInstant::parse(from.text()?)?;
-    let input = Digest::parse(from.text()?)?;
+    let input = from.digest()?;
     let mut covered = Covered::default();
     for _ in 0..from.whole()? {
         covered.add(&Covered::part(from.small()?, from.small()?)?);
@@ -78,8 +78,8 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
     }
     let followed = from.followed(subjects)?;
     let Place { scope, source, at, plans } = place;
-    let plans = plans.as_deref().map(read_plans).transpose()?.unwrap_or_default();
     let hour = UtcHour(at);
+    let plans = plans.as_deref().map(|plans| read_plans(plans, hour)).transpose()?.unwrap_or_default();
     let page = HourPage {
         scope,
         source,
@@ -106,13 +106,13 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
 }
 
 /// They have a place of their own, so that they can go without the page. `None` if there are no plans.
-pub fn write_plans(queries: &PlansOfQueries) -> Option<Vec<u8>> {
-    if queries.is_empty() {
+pub fn write_plans(page: &HourPage) -> Option<Vec<u8>> {
+    if page.plans.is_empty() {
         return None;
     }
     let mut out = Writer(Vec::new());
-    out.count(queries.len());
-    for (query, plans) in queries {
+    out.count(page.plans.len());
+    for (query, plans) in &page.plans {
         out.digest(query);
         out.count(plans.len());
         for (id, plan) in plans {
@@ -124,19 +124,24 @@ pub fn write_plans(queries: &PlansOfQueries) -> Option<Vec<u8>> {
                 out.whole(amount.is_some().into());
                 amount.into_iter().for_each(|amount| out.number(amount, false));
             }
-            out.number(plan.first.millis() as f64, false);
-            out.number(plan.last.millis() as f64, false);
+            // Both are close to the start of their hour, and small numbers need fewer bytes.
+            out.number((plan.first.millis() - start_ms(page.hour)) as f64, false);
+            out.number((plan.last.millis() - plan.first.millis()) as f64, false);
         }
     }
     Some(out.0)
 }
 
-fn read_plans(saved: &[u8]) -> Result<PlansOfQueries> {
+fn start_ms(hour: UtcHour) -> i64 {
+    hour.0.saturating_mul(3_600_000)
+}
+
+fn read_plans(saved: &[u8], hour: UtcHour) -> Result<PlansOfQueries> {
     let mut from = Reader(saved);
     let mut queries = PlansOfQueries::new();
     for _ in 0..from.whole()? {
         let query = from.digest()?;
-        let plans = (0..from.whole()?).map(|_| Ok((from.digest()?, from.plan()?))).collect::<Result<_>>()?;
+        let plans = (0..from.whole()?).map(|_| Ok((from.digest()?, from.plan(hour)?))).collect::<Result<_>>()?;
         queries.insert(query, plans);
     }
     if from.0.is_empty() { Ok(queries) } else { Err(locate_error!(super::integrity())) }
@@ -319,12 +324,23 @@ impl Writer {
         left_out: &BTreeMap<LedgerMeasure, LeftOut>,
         mut number: impl FnMut(&CauseSubject) -> Result<u64>,
     ) -> Result<()> {
-        self.count(entries.len());
-        for (key, &value) in entries {
-            self.whole(number(&key.subject)?);
-            self.whole(key.by.as_ref().map(&mut number).transpose()?.map_or(0, |by| by + 1));
-            self.whole(code(key.measure));
-            self.value(value);
+        let measures: BTreeSet<_> = entries.keys().map(|key| key.measure).collect();
+        self.count(measures.len());
+        measures.iter().for_each(|&measure| self.whole(code(measure)));
+        // All numbers of a subject follow one another, so it's named once for all of them.
+        let entries: Vec<_> = entries.iter().collect();
+        let is_one = |(one, _): &(&LedgerKey, &LedgerValue), (other, _): &(&LedgerKey, &LedgerValue)| {
+            (&one.subject, &one.by) == (&other.subject, &other.by)
+        };
+        self.count(entries.chunk_by(is_one).count());
+        for own in entries.chunk_by(is_one) {
+            let (key, _) = own[0];
+            self.whole(number(&key.subject)? << 1 | u64::from(key.by.is_some()));
+            if let Some(by) = &key.by {
+                self.whole(number(by)?);
+            }
+            self.bits(measures.iter().map(|measure| own.iter().any(|(key, _)| key.measure == *measure)));
+            own.iter().for_each(|(_, value)| self.value(**value));
         }
         self.count(left_out.len());
         for (&measure, left) in left_out {
@@ -343,8 +359,12 @@ impl Writer {
         if some.is_empty() {
             return;
         }
-        let mut bits = vec![0_u8; entries.len().div_ceil(8)];
-        for (place, _) in entries.keys().enumerate().filter(|(_, key)| some.contains(key)) {
+        self.bits(entries.keys().map(|key| some.contains(key)));
+    }
+
+    fn bits(&mut self, all: impl ExactSizeIterator<Item = bool>) {
+        let mut bits = vec![0_u8; all.len().div_ceil(8)];
+        for (place, _) in all.enumerate().filter(|(_, is_set)| *is_set) {
             bits[place / 8] |= 1 << (place % 8);
         }
         self.0.extend(bits);
@@ -420,9 +440,14 @@ impl<'a> Reader<'a> {
         if self.whole()? == 0 {
             return Ok(BTreeSet::new());
         }
-        let bits = self.bytes(entries.len().div_ceil(8))?;
-        let named = entries.keys().enumerate().filter(|(place, _)| bits[place / 8] & (1 << (place % 8)) != 0);
-        Ok(named.map(|(_, key)| key.clone()).collect())
+        Ok(self.set_bits(entries.keys())?.into_iter().cloned().collect())
+    }
+
+    /// Those whose bit is set.
+    fn set_bits<T>(&mut self, all: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>> {
+        let bits = self.bytes(all.len().div_ceil(8))?;
+        let set = all.enumerate().filter(|(place, _)| bits[place / 8] & (1 << (place % 8)) != 0);
+        Ok(set.map(|(_, one)| one).collect())
     }
 
     fn small<T: TryFrom<u64>>(&mut self) -> Result<T> {
@@ -442,12 +467,13 @@ impl<'a> Reader<'a> {
         if self.whole()? == 0 { Ok(None) } else { Ok(Some(self.number()?.0)) }
     }
 
-    fn plan(&mut self) -> Result<PlanInHour> {
+    fn plan(&mut self, hour: UtcHour) -> Result<PlanInHour> {
         let native_id = self.text()?.to_owned();
         let ((runs, is_known), (elapsed_ms, is_forced)) = (self.number()?, self.number()?);
         let (cpu_ms, logical_reads) = (self.known()?, self.known()?);
-        let mut ended = || UtcInstant::from_millis(self.number()?.0 as i64);
-        let (first, last) = (ended()?, ended()?);
+        let first = start_ms(hour).saturating_add(self.number()?.0 as i64);
+        let last = first.saturating_add(self.number()?.0 as i64);
+        let (first, last) = (UtcInstant::from_millis(first)?, UtcInstant::from_millis(last)?);
         let is_forced = is_known.then_some(is_forced);
         Ok(PlanInHour { native_id, runs, elapsed_ms, cpu_ms, logical_reads, first, last, is_forced })
     }
@@ -492,15 +518,16 @@ impl<'a> Reader<'a> {
 
     fn numbers(&mut self, subjects: &BTreeMap<u64, CauseSubject>) -> Result<Numbers> {
         let subject = |number: u64| subjects.get(&number).cloned().ok_or_else(|| locate_error!(super::integrity()));
+        let measures = (0..self.whole()?).map(|_| self.measure()).collect::<Result<Vec<_>>>()?;
         let mut entries = BTreeMap::new();
         for _ in 0..self.whole()? {
-            let named = subject(self.whole()?)?;
-            let by = match self.whole()? {
-                0 => None,
-                by => Some(subject(by - 1)?),
-            };
-            let measure = self.measure()?;
-            entries.insert(LedgerKey { subject: named, by, measure }, self.value(measure)?);
+            let saved = self.whole()?;
+            let named = subject(saved >> 1)?;
+            let by = if saved & 1 == 1 { Some(subject(self.whole()?)?) } else { None };
+            for &measure in self.set_bits(measures.iter())? {
+                let key = LedgerKey { subject: named.clone(), by: by.clone(), measure };
+                entries.insert(key, self.value(measure)?);
+            }
         }
         let mut left_out = BTreeMap::new();
         for _ in 0..self.whole()? {

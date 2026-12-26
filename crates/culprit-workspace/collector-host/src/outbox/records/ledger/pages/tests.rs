@@ -131,13 +131,40 @@ fn the_plans_of_an_hour_come_back_as_they_were_saved() {
     let mut dictionary = Dictionary::default();
     let saved = write_hour(&page, |subject| dictionary.number(subject)).unwrap();
     let read = |plans| read_hour(Place { plans, ..place(500_000) }, &saved, &dictionary.subjects());
-    let written = write_plans(&page.plans).unwrap();
+    let written = write_plans(&page).unwrap();
     assert_eq!(read(Some(written.clone())).unwrap(), page);
-    assert_eq!((read(None).unwrap(), write_plans(&BTreeMap::new())), (hour(), None));
+    assert_eq!((read(None).unwrap(), write_plans(&hour())), (hour(), None));
     for cut in [0, 1, 40, written.len() - 1] {
         assert!(read(Some(written[..cut].into())).is_err(), "{cut} bytes");
     }
     assert!(read(Some([written, vec![0]].concat())).is_err());
+}
+
+/// A database can have hundreds of pages with 18 numbers for each of 32 statements, and there is little room for them.
+#[test]
+fn a_subject_is_named_once_for_all_its_numbers() {
+    let statement = |number: u8| StatementId::HashOnly { hash: format!("{number:02X}"), schema: None };
+    let entries = |measures: &[WorkMeasure], by: Option<&str>| {
+        let key = |number, &measure: &WorkMeasure| LedgerKey {
+            subject: CauseSubject::Statement { id: statement(number) },
+            by: by.map(application),
+            measure: work(measure),
+        };
+        let of = |number| measures.iter().map(move |measure| (key(number, measure), sum(1.0, WorkExtent::Exact)));
+        (0..10).flat_map(of).collect::<BTreeMap<_, _>>()
+    };
+    let bytes = |entries| {
+        let page = HourPage { entries, left_out: BTreeMap::new(), partly_listed: BTreeSet::new(), ..hour() };
+        let page = HourPage { large_so_far: BTreeSet::new(), matching_calls: BTreeMap::new(), ..page };
+        write_hour(&page, |subject| Dictionary::default().number(subject)).unwrap().len()
+    };
+    let [one, two] = [&[WorkMeasure::Elapsed][..], &[WorkMeasure::Elapsed, WorkMeasure::Calls]].map(|measures| {
+        let alone = entries(measures, None);
+        let [of_all, caused] = [alone.clone(), entries(measures, Some("web"))].map(bytes);
+        assert_eq!(caused - of_all, 10, "each names who caused it");
+        of_all
+    });
+    assert_eq!(two - one, 1 + 10, "the measure, and then only its numbers");
 }
 
 #[test]

@@ -54,9 +54,10 @@ fn page(scope: &str, hour: i64, entries: Vec<(LedgerKey, f64)>) -> HourPage {
     }
 }
 
-/// Of so many queries, each with one plan.
-fn plans(queries: usize) -> PlansOfQueries {
-    let at = |second| UtcInstant::parse(&format!("2030-05-06T04:30:{second}.123Z")).unwrap();
+/// Of so many queries, each with one plan that ran in this hour.
+fn plans(queries: usize, hour: i64) -> PlansOfQueries {
+    let start = UtcHour(hour).start().unwrap().millis();
+    let at = |second: i64| UtcInstant::from_millis(start + (30 * 60 + second) * 1_000 + 123).unwrap();
     let of = |query: usize| {
         let id = Digest::sha256(&query.to_le_bytes());
         let amount = query as f64 * 611_953.0 + 0.123;
@@ -253,13 +254,16 @@ fn the_counted_size_is_that_of_everything_that_is_saved() {
     use std::cmp::Ordering::{Greater, Less};
     assert_eq!(change(&|tx| save_hour(tx, &busy(30, 1))), Greater);
     assert_eq!(change(&|tx| save_hour(tx, &busy(55, 2))), Greater);
-    let with_plans = HourPage { plans: plans(1), ..busy(55, 2) };
+    let with_plans = HourPage { plans: plans(1, 55), ..busy(55, 2) };
     assert_eq!(change(&|tx| save_hour(tx, &with_plans)), Greater);
     assert_eq!(change(&|tx| save_hour(tx, &busy(55, 2))), Less);
     change(&|tx| close_day(tx, &day_of(&busy(30, 1))));
     assert_eq!(change(&|tx| remove_hour(tx, "database-1", "history", UtcHour(55))), Less);
     assert_eq!(change(&|tx| forget_before(tx, "database-1", UtcDay(9))), Less);
 }
+
+/// For a hundred unused indexes and the days on which nobody read them.
+const FOR_INDEXES: u64 = 64 * 1024;
 
 /// Eleven days of hours and 24 more days, each with 32 statements that did every kind of work and also failed, and
 /// another statement in the list every hour. Others were left out in each hour, and parts of it left out the listed ones
@@ -294,7 +298,7 @@ fn a_full_ledger_of_one_database_fits_its_room() {
             (key.measure, LeftOut { subjects: 5_000, value, highest: value.size(), unidentified: value })
         });
         page.left_out = left_out.collect();
-        page.plans = plans(if hour >= 34 * 24 - 1 { 120 } else { 16 });
+        page.plans = plans(if hour >= 34 * 24 - 1 { 120 } else { 16 }, hour);
         page
     };
     journal
@@ -304,7 +308,7 @@ fn a_full_ledger_of_one_database_fits_its_room() {
         })
         .unwrap();
     let used = journal.with_conn(|conn| scope_bytes(conn, "database-1")).unwrap();
-    assert!(used < room(1, &OutboxLimits::default()), "{used} bytes");
+    assert!(used + FOR_INDEXES < room(1, &OutboxLimits::default()), "{used} bytes");
     let charged = journal.with_conn(charged_bytes).unwrap();
     assert_eq!(charged, used);
     let read = hours_of(&journal, "database-1");

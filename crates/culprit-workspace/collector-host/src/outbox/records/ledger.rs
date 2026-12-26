@@ -71,7 +71,7 @@ pub fn save_hour(tx: &CaptureTx<'_>, page: &HourPage) -> Result<()> {
     tx.db()
         .execute(
             "INSERT OR REPLACE INTO ledger_hours(scope,at,source,subjects,page,plans) VALUES(?1,?2,?3,?4,?5,?6)",
-            params![scope, page.hour.0, page.source, subjects as i64, bytes, pages::write_plans(&page.plans)],
+            params![scope, page.hour.0, page.source, subjects as i64, bytes, pages::write_plans(page)],
         )
         .map_err(failed_here!())?;
     count_bytes(tx, scope)
