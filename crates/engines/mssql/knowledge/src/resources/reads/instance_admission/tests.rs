@@ -101,6 +101,7 @@ async fn a_server_that_is_short_of_one_resource_answers_the_reads_that_add_nothi
         data_reads: resource == DataReads,
         log_writes: resource == LogWrites,
         memory_grants: resource == MemoryGrants,
+        may_run_at_high_cpu: false,
     };
     for (changes, resources) in full() {
         let row = replace(&instance_pressure_row(), &changes);

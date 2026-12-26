@@ -1,13 +1,15 @@
 //! What Culprit asks while a server is short of something, for each resource that a limit measures.
 //!
 //! A question that makes the shortage worse is stopped by the same limit, and then nobody says what causes it.
-use super::*;
 use crate::{
     capture_recipes::{CaptureRead, DECLARED},
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_ENTERPRISE},
     resources::reads::admission::tests::loads_of_each_check,
 };
-use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
+use culprit_model::{
+    LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers},
+    MeasuredLoad,
+};
 use culprit_protocol::RecipePurpose;
 use std::collections::BTreeSet;
 

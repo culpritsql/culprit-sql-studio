@@ -5,12 +5,14 @@
 
 use super::investigation_case::{GENERAL, after_the_counters_of_requests, general};
 use super::scripted_server::{AZURE, Collector, ENTERPRISE, LASTING_MS, Owner, Reply, SLOW_MS, Script, Server, Wait};
-use super::shard::minutes_before_an_hour_ends;
+use super::shard::{Accepted, minutes_before_an_hour_ends};
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, Workers};
 use culprit_mssql::{row::Val, sql_parameter::SqlParameter};
 use culprit_mssql_provider::native_test_support::scripted::{RecordedHours, ScriptError};
+use culprit_protocol::CollectionStatus;
+use std::{collections::BTreeMap, sync::Mutex};
 
 const SHOP: &str = "shop";
 const BLOCKING: &str = "mssql.blocking";
@@ -150,12 +152,15 @@ async fn a_shortage_that_a_question_adds_to_and_a_load_that_nobody_knows_still_s
     }
 }
 
-/// A read that the load stopped isn't a failure of this test.
+/// The complete polls of each database. A read that the load stopped isn't a failure of this test.
 #[derive(Default)]
-struct Asked;
+struct Asked(Mutex<BTreeMap<String, usize>>);
 
 impl ServiceReporter for Asked {
-    fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
+    fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        if event.schedule == "activity" && event.status == CollectionStatus::Complete {
+            *self.0.lock().unwrap().entry(event.target.clone()).or_default() += 1;
+        }
         Ok(())
     }
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
@@ -163,5 +168,11 @@ impl ServiceReporter for Asked {
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, entry: Result<DeliveryEntry>) -> Result<()> {
         entry.map(drop)
+    }
+}
+
+impl Accepted for Asked {
+    fn accepted(&self, database: &str) -> usize {
+        self.0.lock().unwrap().get(database).copied().unwrap_or_default()
     }
 }
