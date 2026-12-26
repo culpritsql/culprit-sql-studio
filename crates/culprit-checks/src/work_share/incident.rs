@@ -138,6 +138,7 @@ pub fn explanation(opened: &HeavyStatement) -> IncidentExplanation {
         claims: details(opened).into_iter().map(|said| (DerivedClaimKind::Observed, said)).collect(),
         action: next_step(opened),
         verify: Some(verification()),
+        limitations: failures::without_errors(opened).into_iter().collect(),
         ..Default::default()
     }
 }

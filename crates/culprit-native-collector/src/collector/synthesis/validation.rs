@@ -85,19 +85,19 @@ impl SynthesisInput {
             }
         }
         let rows = AuthenticatedRows(authenticated_rows);
-        let polls = self.rows_of_polls()?;
+        let kept = self.kept_rows()?;
         for incident in &diagnosis.incidents {
             let earlier = self.earlier_answer(incident)?;
             for reference in incident.referenced_evidence() {
                 let is_known =
                     || earlier.is_some_and(|answer| answer.referenced_evidence().any(|row| row == reference));
                 if !is_known() {
-                    rows.require(reference, &polls)?;
+                    rows.require(reference, &kept)?;
                 }
             }
         }
         for reference in diagnosis.findings.iter().flat_map(DerivedFinding::referenced_evidence) {
-            rows.require(reference, &polls)?;
+            rows.require(reference, &kept)?;
         }
         for reference in diagnosis.changes.iter().flat_map(DerivedChange::referenced_evidence) {
             rows.owner(reference)?;
@@ -105,10 +105,13 @@ impl SynthesisInput {
         Ok(rows)
     }
 
-    /// Of the short waits, the collector kept what a poll said about everybody who took part, and nothing else of the poll.
-    fn rows_of_polls(&self) -> Result<BTreeSet<String>> {
-        let kept = self.seen_waits.iter().flat_map(|page| &page.kept);
-        kept.flat_map(|wait| wait.taken.evidence()).map(DiagnosticEvidenceRef::key).collect()
+    /// Rows that the collector saw earlier and kept something of. Of the short waits, that is what a poll said about
+    /// everybody who took part, and of another incident everything that its last answer rests on.
+    fn kept_rows(&self) -> Result<BTreeSet<String>> {
+        let waits = self.seen_waits.iter().flat_map(|page| &page.kept);
+        let of_waits = waits.flat_map(|wait| wait.taken.evidence());
+        let of_others = self.earlier_answers.others.iter().flat_map(|other| other.case.participants.evidence());
+        of_waits.chain(of_others).map(DiagnosticEvidenceRef::key).collect()
     }
 
     /// The answer that this one took something over from. Its rows were authenticated before it was saved, so it has to be

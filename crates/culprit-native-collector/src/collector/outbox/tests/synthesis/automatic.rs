@@ -1143,6 +1143,7 @@ async fn malformed_terminal_health_cannot_be_reported_as_an_empty_healthy_queue(
 }
 
 mod answers;
+mod failed_without_a_lock;
 mod failures;
 mod held_up_hour;
 mod hours;

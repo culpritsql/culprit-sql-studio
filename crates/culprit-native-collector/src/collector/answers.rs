@@ -1,22 +1,32 @@
 //! Keeps the last answer about each incident. An incident can go on for much longer than its originals are kept here, and
 //! then only the last answer still has who took part and with which SQL.
 use crate::collector::outbox::{
-    records::answers::{self as saved, LastAnswer, SavedAnswer},
+    records::{
+        answers::{self as saved, LastAnswer, SavedAnswer},
+        diagnostics::answers_since,
+    },
     repository::{CaptureTx, JournalRead, decode, encode},
 };
 use culprit_core::{
     retained_synthesis::EarlierAnswers,
-    telemetry::{DerivedIncident, DiagnosticEpisode, ExportedRecord, ObservationBody, TelemetryRecord},
+    telemetry::{
+        CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DerivedIncident, DiagnosticEpisode, ExportedRecord,
+        ObservationBody, TelemetryRecord,
+    },
 };
-use culprit_model::{Result, parse_utc_instant};
-use culprit_protocol::OutboxLimits;
-use std::collections::BTreeSet;
+use culprit_model::{Result, UtcInstant, parse_utc_instant};
+use culprit_protocol::{OutboxLimits, diagnostic_checkpoint_key};
+use std::{collections::BTreeSet, time::Duration};
 
 /// A plan or a closed hour can explain an incident a day after it ended. As long as it goes on, it doesn't get too old.
 const SECONDS_KEPT: i64 = 2 * 24 * 3600;
 const MOST_BYTES: u64 = 32 * 1024 * 1024;
 /// The rest of the journal belongs to what isn't delivered yet.
 const PART_OF_JOURNAL: u64 = 16;
+/// For a failure, the answers about other incidents from so long before it are read, and at most so many. Which of them
+/// has to do with it, the analysis decides.
+const BEFORE_FAILURE: Duration = Duration::from_secs(3600);
+const MOST_OTHERS: u32 = 32;
 
 pub(crate) struct NewAnswer {
     pub incident: DerivedIncident,
@@ -34,16 +44,29 @@ pub(crate) fn episodes(rows: &[ExportedRecord]) -> impl Iterator<Item = &Diagnos
     })
 }
 
-/// The last answers about the incidents that these rows diagnose.
-pub(crate) fn about(conn: &JournalRead<'_>, rows: &[ExportedRecord]) -> Result<EarlierAnswers> {
+/// The last answers about the incidents that these rows diagnose. If a server's log showed one of them, also those about
+/// other incidents, because an error names nobody who held the lock. The log of a server has the errors of all its
+/// databases, so theirs count too.
+pub(crate) fn about(
+    conn: &JournalRead<'_>,
+    source: &CollectionDescription,
+    rows: &[ExportedRecord],
+) -> Result<EarlierAnswers> {
     let mut answers = EarlierAnswers::default();
     let ids: BTreeSet<_> = episodes(rows).map(|episode| &episode.id).collect();
-    for id in ids {
+    for id in &ids {
         match saved::read(conn, id)? {
             Some(LastAnswer::Kept(answer)) => answers.kept.push(decode(&answer)?),
-            Some(LastAnswer::NotKept) => answers.not_kept.push(id.clone()),
+            Some(LastAnswer::NotKept) => answers.not_kept.push((*id).clone()),
             None => {}
         }
+    }
+    let failed = episodes(rows).filter(|episode| episode.is_from_failure_log());
+    if let Some(first) = failed.map(|episode| &episode.last_seen_at).min() {
+        let key = diagnostic_checkpoint_key(&source.target, DIAGNOSTIC_CONTROLLER_VERSION)?;
+        let since = UtcInstant::from_datetime(first.datetime() - BEFORE_FAILURE)?;
+        answers.others = answers_since(conn, &key, &source.target.telemetry_id()?, &since, MOST_OTHERS)?;
+        answers.others.retain(|other: &DerivedIncident| !ids.contains(&other.entry.episode_id));
     }
     Ok(answers)
 }

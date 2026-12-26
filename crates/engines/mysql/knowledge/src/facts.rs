@@ -74,10 +74,12 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         row.incident_weight()
     }
 
-    /// The server's own log names no statement and no client.
+    /// The server's own log names no statement and no client. A statement that didn't get a lock isn't in there at all: only
+    /// its session is told about errors 1205 and 1213.
     pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
         let Self::MysqlErrorLog(row) = self else { return None };
-        Some(RecordedFailure { position: row.position, ..RecordedFailure::default() })
+        let at = Some(row.logged_at.as_str());
+        Some(RecordedFailure { position: row.position, at, ..RecordedFailure::default() })
     }
 
     /// What this row adds to the trouble that it shows.

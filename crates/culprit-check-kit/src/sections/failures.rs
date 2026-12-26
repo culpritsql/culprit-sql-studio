@@ -61,12 +61,29 @@ pub trait NativeFailureBuffer<'a> {
     fn entries(&self) -> Vec<RetainedFailureExplanation>;
 }
 
+/// The server's own error says that the statement didn't get a lock that somebody else held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockFailure {
+    /// It waited for as long as it may, or it wasn't allowed to wait at all.
+    NotInTime,
+    /// The server ended it to resolve a deadlock.
+    Deadlock,
+}
+
 /// One failure of a server's log, as the engine that knows the log describes it. Only what that row says is in here, so
 /// none of it is a causal identity.
 #[derive(Clone, Debug, Default)]
 pub struct RecordedFailure<'a> {
     /// Its place in the read, which also finds its explanation.
     pub position: u32,
+    /// `None` if the log doesn't say in which time zone.
+    pub at: Option<&'a str>,
+    /// The name of the database in which it failed.
+    pub database: Option<&'a str>,
+    /// The number of the session that failed, if the log has it. Another session can have the same one later.
+    pub session: Option<&'a str>,
+    /// `None` for every other error.
+    pub lock: Option<LockFailure>,
     /// What failed, if the log has it. That can be a whole batch.
     pub statement: Option<&'a DefinitionPayload>,
     pub client: Option<&'a ActivityClient>,

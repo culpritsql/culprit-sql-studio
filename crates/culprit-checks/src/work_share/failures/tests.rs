@@ -53,6 +53,15 @@ fn it_counts_the_failed_runs_and_says_what_was_normal() {
     assert_eq!(new[1], "In the 20 hours before that Culprit read, none of its runs failed.");
 }
 
+/// Whoever held a lock can be why they failed, and the counts of a query history don't have the error that says so.
+#[test]
+fn counted_failures_say_that_their_errors_are_missing() {
+    let unknown = [culprit_model::message!("view.case.limit.failed_without_error")];
+    assert_eq!(incident::explanation(&opened(failed(40, 1_000, 3))).limitations, unknown);
+    let slow = HeavyWork { measure: HeavyMeasure::Elapsed, ..failed(400, 1_000, 3) };
+    assert_eq!(incident::explanation(&opened(slow)).limitations, []);
+}
+
 #[test]
 fn a_running_or_partly_lost_hour_says_so() {
     let part = ReadPart { from: at("2030-05-06T04:00:00Z"), until: at("2030-05-06T04:20:00Z"), seconds: 1_200 };

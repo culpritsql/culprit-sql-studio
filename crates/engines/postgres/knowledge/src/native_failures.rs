@@ -1,7 +1,7 @@
 //! Retained native server conditions and their diagnostic wording.
 
 use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
-use culprit_check_kit::sections::failures::{FailureView, RecordedFailure, entry};
+use culprit_check_kit::sections::failures::{FailureView, LockFailure, RecordedFailure, entry};
 use culprit_model::{i18n::ReportText, message};
 pub mod log;
 pub mod structured_logs;
@@ -43,8 +43,17 @@ pub fn incident_weight(row: &log::PostgresLogFailureObservation) -> Option<Failu
 }
 
 pub fn recorded_failure(row: &log::PostgresLogFailureObservation) -> RecordedFailure<'_> {
+    let lock = match row.kind() {
+        PostgresFailureKind::LockNotAvailable => Some(LockFailure::NotInTime),
+        PostgresFailureKind::Deadlock => Some(LockFailure::Deadlock),
+        _ => None,
+    };
     RecordedFailure {
         position: row.position,
+        at: row.timestamp_utc.as_deref(),
+        database: row.database.as_deref(),
+        session: row.process_id.as_deref(),
+        lock,
         statement: Some(&row.statement),
         client: None,
         deadlock: row.deadlock_graph(),

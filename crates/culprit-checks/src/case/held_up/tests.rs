@@ -24,6 +24,8 @@ use culprit_protocol::{
     },
 };
 
+mod failed_runs;
+
 const UPDATE: &str = "UPDATE app.day_totals SET state = 1";
 
 fn query(id: &str) -> NativeQueryIdentity {

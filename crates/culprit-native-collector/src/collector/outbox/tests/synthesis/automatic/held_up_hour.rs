@@ -58,18 +58,23 @@ fn waiting_and_holding() -> [ActivityObservation; 2] {
     let mut waiter = ActivityObservation { statement: without_text(), ..named_update() };
     waiter.elapsed_ms = Some(Counter::new(60));
     waiter.waiting_on_lock = Some(true);
-    waiter.wait = Some(ActivityWait {
+    waiter.wait = Some(lock_of(&holder, Counter::new(40)));
+    [waiter, holder]
+}
+
+pub(super) fn lock_of(holder: &ActivityObservation, waited_ms: Counter) -> ActivityWait {
+    let session = &holder.key.session;
+    ActivityWait {
         class: None,
         identified_resources: vec![],
         native_type: Some("LCK_M_X".into()),
-        elapsed_ms: Some(Counter::new(40)),
+        elapsed_ms: Some(waited_ms),
         owners: vec![ActivityWaitOwner::Session {
-            id: holder.key.session.id.clone(),
-            generation: Some(holder.key.session.generation.clone()),
+            id: session.id.clone(),
+            generation: Some(session.generation.clone()),
         }],
         resources: None,
-    });
-    [waiter, holder]
+    }
 }
 
 /// The update ran for 100 seconds in this hour and waited for locks in 90 of them.

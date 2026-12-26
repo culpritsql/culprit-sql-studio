@@ -68,6 +68,8 @@ pub struct EarlierAnswers {
     pub kept: Vec<DerivedIncident>,
     /// The incidents that had one, for which there was no room.
     pub not_kept: Vec<String>,
+    /// Those of other incidents of the same database or server, if one of the primary's can need them.
+    pub others: Vec<DerivedIncident>,
 }
 
 pub struct ChecksSynthesizer {

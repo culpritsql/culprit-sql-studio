@@ -6,8 +6,8 @@ use culprit_model::{CaptureIdentity, CaptureRevision};
 use culprit_protocol::DiagnosticCaptureRef;
 mod cases;
 pub use cases::{
-    CaseStep, LaterRead, WaitingCase, add_later_read, cases_to_compare, closed_case, compared, discard_later_read,
-    follow_cases, next_later_read,
+    CaseStep, LaterRead, WaitingCase, add_later_read, answers_since, cases_to_compare, closed_case, compared,
+    discard_later_read, follow_cases, next_later_read,
 };
 mod checkpoint;
 pub use checkpoint::{CheckpointPage, checkpoint_keys, checkpoint_page, replace_checkpoint, saved_checkpoint};
@@ -84,7 +84,7 @@ CREATE TABLE diagnostic_heads(controller_key TEXT PRIMARY KEY,controller_version
 CREATE TABLE diagnostic_original_groups(group_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL,row_ordinal INTEGER NOT NULL CHECK(row_ordinal>=0),charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0));
 CREATE TABLE diagnostic_steps(observation_id TEXT PRIMARY KEY,input_id TEXT NOT NULL,controller_key TEXT NOT NULL,expected_head TEXT,step_id TEXT NOT NULL,update_json TEXT,update_digest TEXT NOT NULL,result_json TEXT,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)),UNIQUE(input_id,step_id));
 CREATE TABLE diagnostic_hours(number INTEGER PRIMARY KEY AUTOINCREMENT,observation_id TEXT NOT NULL,history TEXT NOT NULL,recorded TEXT NOT NULL,UNIQUE(observation_id,history));
-CREATE TABLE diagnostic_cases(incident TEXT PRIMARY KEY,controller_key TEXT NOT NULL,changed_at INTEGER NOT NULL,revision INTEGER NOT NULL,episode TEXT,compared INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE diagnostic_cases(incident TEXT PRIMARY KEY,controller_key TEXT NOT NULL,changed_at INTEGER NOT NULL,revision INTEGER NOT NULL,episode TEXT,compared INTEGER NOT NULL DEFAULT 0,server TEXT);
 CREATE INDEX diagnostic_cases_of ON diagnostic_cases(controller_key);
 CREATE TABLE diagnostic_later_reads(number INTEGER PRIMARY KEY AUTOINCREMENT,observation_id TEXT NOT NULL UNIQUE,controller_key TEXT NOT NULL,added_at INTEGER NOT NULL);
 CREATE TABLE diagnostic_seen_waits(controller_key TEXT NOT NULL,hour INTEGER NOT NULL,waited_for TEXT NOT NULL,longest INTEGER NOT NULL,page TEXT NOT NULL,PRIMARY KEY(controller_key,hour,waited_for));

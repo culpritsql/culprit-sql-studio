@@ -1,4 +1,5 @@
 //! Who or what can be responsible for the troubles that only SQL Server has, and what a reader is told as long as nobody is found.
+use culprit_check_kit::who::or_had_the_lock;
 use culprit_model::{
     derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role},
     message,
@@ -58,13 +59,13 @@ pub const OUT_OF_MEMORY: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.mssql.out_of_memory"),
 };
 
-/// An event session recorded a failure.
+/// An event session recorded a failure. If the statement didn't get a lock, whoever held that lock is responsible.
 pub const RECORDED_EVENT: Responsibility = Responsibility::OneOf {
-    who: &[
+    who: &or_had_the_lock::<3, 10>([
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::IntermediateBlocker),
         Suspect::Session(Role::Contributor),
-    ],
+    ]),
     unknown: || message!("who.mssql.event"),
 };
 

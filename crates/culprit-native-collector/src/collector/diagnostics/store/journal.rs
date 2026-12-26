@@ -128,12 +128,15 @@ fn follow_cases(tx: &CaptureTx<'_>, scope: &str, update: &DiagnosticUpdate) -> R
         .map(|revision| &revision.episode)
         // The history itself has recorded these, so it already said what it knows.
         .filter(|episode| !matches!(episode.signal.original_span(), Some(OriginalSpan::Historical)))
-        .map(|episode| stored::CaseStep {
-            incident: &episode.id,
-            revision: episode.revision,
-            over: (!episode.retained_in_checkpoint()).then_some(episode),
+        .map(|episode| {
+            Ok(stored::CaseStep {
+                incident: &episode.id,
+                revision: episode.revision,
+                over: (!episode.retained_in_checkpoint()).then_some(episode),
+                server: episode.scope.partition.member().map(|server| server.telemetry_id()).transpose()?,
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     stored::follow_cases(tx, scope, &open, &steps, &update.analyzed_at)
 }
 

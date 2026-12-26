@@ -5,6 +5,7 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
+
 /// Whoever can hold a lock for which others wait.
 const HAD_THE_LOCK: [Suspect; 7] = [
     Suspect::Statement(StatementEvidence::StatementTransaction),
@@ -16,6 +17,18 @@ const HAD_THE_LOCK: [Suspect; 7] = [
     Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::RanAsParticipant),
 ];
 
+/// These, or whoever held a lock. `ALL` is the number of both together.
+pub const fn or_had_the_lock<const OWN: usize, const ALL: usize>(own: [Suspect; OWN]) -> [Suspect; ALL] {
+    assert!(ALL == OWN + HAD_THE_LOCK.len());
+    let mut all = [HAD_THE_LOCK[0]; ALL];
+    let mut at = 0;
+    while at < ALL {
+        all[at] = if at < OWN { own[at] } else { HAD_THE_LOCK[at - OWN] };
+        at += 1;
+    }
+    all
+}
+
 /// Somebody waited for a lock.
 pub const LOCK_HOLDER: Responsibility =
     Responsibility::OneOf { who: &HAD_THE_LOCK, unknown: || message!("view.case.who.lock") };
@@ -26,10 +39,7 @@ pub const LOCK_TIME: Responsibility =
 
 /// A statement needed a large part of the recorded time. It did that work itself, or it waited for somebody else's lock.
 pub const HEAVY_STATEMENT: Responsibility = Responsibility::OneOf {
-    who: &{
-        let [one, two, three, four, five, six, seven] = HAD_THE_LOCK;
-        [Suspect::Statement(StatementEvidence::MeasuredWork), one, two, three, four, five, six, seven]
-    },
+    who: &or_had_the_lock::<1, 8>([Suspect::Statement(StatementEvidence::MeasuredWork)]),
     unknown: || message!("view.case.who.heavy_statement"),
 };
 
@@ -82,11 +92,15 @@ pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
     unknown: || message!("view.case.who.measured_statement"),
 };
 
-/// The history of a statement says that its runs were stopped or failed. It has no error text.
+/// The history of a statement says that its runs were stopped or failed. It has no error, so it can name a session that held
+/// the statement up in that time, and nothing confirms that this is why the runs failed.
 pub const STOPPED_STATEMENT: Responsibility = Responsibility::OneOf {
     who: &[
         Suspect::Statement(StatementEvidence::MeasuredWork),
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
+        Suspect::Session(Role::HeadBlocker),
+        Suspect::Session(Role::LastKnownBlocker),
+        Suspect::Session(Role::Holder),
     ],
     unknown: || message!("view.case.who.stopped_statement"),
 };
@@ -103,13 +117,13 @@ pub const SAMPLED_STATEMENT: Responsibility = Responsibility::OneOf {
     unknown: || message!("view.case.who.sampled_statement"),
 };
 
-/// A statement failed.
+/// A statement failed. If its error says that it didn't get a lock, whoever held the lock is responsible.
 pub const FAILED_STATEMENT: Responsibility = Responsibility::OneOf {
-    who: &[
+    who: &or_had_the_lock::<3, 10>([
         Suspect::Statement(StatementEvidence::MeasuredWork),
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::Contributor),
-    ],
+    ]),
     unknown: || message!("view.case.who.failed_statement"),
 };
 

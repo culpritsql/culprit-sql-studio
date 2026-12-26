@@ -117,6 +117,56 @@ impl Case {
     }
 }
 
+/// What a case shows of one moment: a session that waited then, everybody for whom it waited, directly or through others,
+/// and what is known about them for that moment. `None` if the case doesn't know for whom it waited, or no longer tells that
+/// look for all of them.
+pub(super) fn shown_at(case: &DerivedParticipants, waiter: &str, moment: &str) -> Option<DerivedParticipants> {
+    let waits: Vec<_> = case.edges.iter().filter(|edge| edge.observed_at == moment).collect();
+    let mut chain = vec![waiter];
+    let mut place = 0;
+    while let Some(id) = chain.get(place).copied() {
+        place += 1;
+        for blocker in waits.iter().filter(|edge| edge.waiter == id).filter_map(|edge| edge.blocker_id()) {
+            if !chain.contains(&blocker) {
+                chain.push(blocker);
+            }
+        }
+    }
+    if chain.len() < 2 {
+        return None;
+    }
+    let is_worker = |part: &&ResponsiblePart| part.worker().is_some_and(|id| chain.contains(&id));
+    let participants = DerivedParticipants {
+        entries: chain.iter().filter_map(|id| Some(entry_at(case.get(id)?, moment))).collect(),
+        edges: waits.into_iter().filter(|edge| chain.contains(&edge.waiter.as_str())).cloned().collect(),
+        parts: case.parts.iter().filter(is_worker).cloned().collect(),
+        ..DerivedParticipants::default()
+    };
+    let mut then = Case { participants, ..Case::default() };
+    then.drop_what_counts_for_nothing();
+    let parts = std::mem::take(&mut then.participants.parts);
+    then.participants.parts = parts.into_iter().map(|part| then.with_telling_looks(part)).collect();
+    let is_of_then = |known: &Statement| {
+        let seen_at = known.statement().observed_at.as_deref();
+        !is_context(known) || seen_at.is_none_or(|at| at == moment)
+    };
+    then.participants.entries.iter_mut().for_each(|entry| entry.statements.retain(is_of_then));
+    // Without the row or the part that showed somebody then, nothing can be said about that moment.
+    Case::default().merge(then.participants.clone()).ok()?;
+    Some(then.participants)
+}
+
+fn entry_at(entry: &DerivedParticipant, moment: &str) -> DerivedParticipant {
+    let mut entry = entry.clone();
+    entry.roles.retain(|at| at.when.is_look_at(moment));
+    entry.sightings.retain(|seen| seen.observed_at == moment);
+    for gap in &mut entry.unproven {
+        gap.when.retain(|when| when.is_look_at(moment));
+    }
+    entry.unproven.retain(|gap| !gap.when.is_empty());
+    entry
+}
+
 /// Something has to show that it took part, so the last row stays if there is no other.
 fn keep_rows(entry: &mut DerivedParticipant, stays: impl Fn(&DiagnosticEvidenceRef) -> bool) {
     let last = entry.evidence.last().cloned();

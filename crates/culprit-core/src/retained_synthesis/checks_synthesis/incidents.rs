@@ -194,6 +194,9 @@ pub(super) fn project(
         revisions.is_read_complete(),
     )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+    let polls = replay.polls.iter().flat_map(|page| &page.kept).map(|wait| wait.capture.clone());
+    let others = explanations.other_answers().iter().flat_map(|other| other.case.captures());
+    let kept: Vec<_> = polls.chain(others).collect();
     let mut output = Vec::with_capacity(history.entries.len());
     let mut without_evidence = Vec::new();
     for entry in history.entries {
@@ -215,8 +218,7 @@ pub(super) fn project(
         let engine = replay.engine.id();
         let mut incident =
             explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;
-        let kept = replay.polls.iter().flat_map(|page| &page.kept);
-        incident.case.name_kept(kept.map(|wait| &wait.capture));
+        incident.case.name_kept(&kept);
         if let Some(earlier) = earlier {
             incident.take_over_from(earlier, description);
         }

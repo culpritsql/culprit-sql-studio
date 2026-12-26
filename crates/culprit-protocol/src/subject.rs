@@ -295,6 +295,14 @@ impl SourcePartition {
         !matches!(target, CollectionTarget::ConfiguredConnection(_)) && self.is_valid_for(target) && self.is_qualified()
     }
 
+    /// The process that was read, if the source names it.
+    pub fn member(&self) -> Option<&SharedResourceIdentity> {
+        match self {
+            Self::Target => None,
+            Self::InstanceLocal { member, .. } => member.as_ref(),
+        }
+    }
+
     /// What a question about one native process lacks here. A target namespace never names a process.
     pub fn missing_part(&self) -> Option<MissingIdentity> {
         match self {

@@ -45,9 +45,9 @@ pub mod words;
 pub use culprit_check_kit::who;
 pub use explanation::{CaseExplanation, JudgedExplanation};
 pub use finding::{has_room_for, of_finding, of_recorded_work};
-pub(crate) use ring::may_be_responsible;
-
+pub use held_up::of_failed_runs;
 pub use history::{find_in_history, with_later_history};
+pub(crate) use ring::may_be_responsible;
 
 /// One case while its evidence is put together.
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -73,6 +73,12 @@ pub(super) fn next_step(opened: &HeavyStatement) -> Option<Message> {
     Some(message!("check.work_share.failed.fix"))
 }
 
+/// Whoever held a lock can be the reason why they failed. Only an error of the server itself would say so.
+pub(super) fn without_errors(opened: &HeavyStatement) -> Option<Message> {
+    of(opened)?;
+    Some(message!("view.case.limit.failed_without_error"))
+}
+
 fn before(work: &HeavyWork) -> Message {
     let read = MessageValue::Count(f64::from(work.hours_read));
     if work.highest_before == 0 {

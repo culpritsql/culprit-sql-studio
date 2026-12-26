@@ -150,7 +150,7 @@ impl Files {
             let (source, rows) = (input.primary().source(), input.primary().records());
             Ok((
                 ledger::to_compare(conn, source, rows)?,
-                answers::about(conn, rows)?,
+                answers::about(conn, source, rows)?,
                 seen_waits::during(conn, source, rows)?,
             ))
         })?;

@@ -1,8 +1,8 @@
 //! Episode lifecycle, evidence joins and the questions eligible for a later observation.
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
-    PageWaitWriterFocus, Result,
+    DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
+    DiagnosticSignal, DiagnosticSourceKind, PageWaitWriterFocus, Result,
 };
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
@@ -96,6 +96,12 @@ impl DiagnosticEpisode {
         self.envelope_is_valid()
             && self.source_reads.is_valid()
             && self.source_reads.iter().all(|stage| stage.matches_episode(self))
+    }
+
+    /// Whether a server's log showed it, which has the errors of failed statements.
+    pub fn is_from_failure_log(&self) -> bool {
+        let population = &self.scope.population;
+        matches!(population, DiagnosticPopulation::Source { source: DiagnosticSourceKind::NativeFailures, .. })
     }
 
     fn envelope_is_valid(&self) -> bool {

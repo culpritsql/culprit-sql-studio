@@ -27,12 +27,15 @@ fn revision(number: u64) -> EpisodeRevision {
 fn step(journal: &mut Journal, hour: i64, number: u64, open: &[&str], over: Option<&str>) {
     let ids: Vec<_> = open.iter().map(|name| id(name)).collect();
     let ended = over.map(|name| (id(name), format!("{name}, as it ended")));
-    let mut steps: Vec<_> =
-        ids.iter().map(|incident| CaseStep { incident, revision: revision(number), over: None }).collect();
+    let mut steps: Vec<_> = ids
+        .iter()
+        .map(|incident| CaseStep { incident, revision: revision(number), over: None, server: None })
+        .collect();
     steps.extend(ended.iter().map(|(incident, episode)| CaseStep {
         incident,
         revision: revision(number),
         over: Some(episode),
+        server: None,
     }));
     let open = ids.iter().map(String::as_str).collect();
     journal.with_tx(|tx| follow_cases(tx, DATABASE, &open, &steps, &at(hour))).unwrap();
@@ -246,7 +249,7 @@ fn an_incident_of_another_database_stays() {
     step(&mut journal, 0, 1, &["wait"], None);
     answered(&mut journal, "wait", 1);
     let other = id("elsewhere");
-    let steps = [CaseStep::<String> { incident: &other, revision: EpisodeRevision::FIRST, over: None }];
+    let steps = [CaseStep::<String> { incident: &other, revision: EpisodeRevision::FIRST, over: None, server: None }];
     let open = BTreeSet::from([other.as_str()]);
     journal.with_tx(|tx| follow_cases(tx, "archive", &open, &steps, &at(1))).unwrap();
     read(&mut journal, "first", 1);
@@ -259,7 +262,7 @@ fn a_very_large_incident_isnt_kept_after_its_end() {
     let mut journal = journal(root.path(), 1 << 30);
     step(&mut journal, 0, 1, &["wait"], None);
     let (incident, episode) = (id("wait"), "x".repeat(MAX_EPISODE_BYTES + 1));
-    let steps = [CaseStep { incident: &incident, revision: revision(2), over: Some(&episode) }];
+    let steps = [CaseStep { incident: &incident, revision: revision(2), over: Some(&episode), server: None }];
     journal.with_tx(|tx| follow_cases(tx, DATABASE, &BTreeSet::new(), &steps, &at(1))).unwrap();
     assert_eq!(ended(&journal, "wait"), None);
 }
@@ -291,6 +294,41 @@ fn incidents_that_are_over_go_first_when_there_are_too_many() {
     assert_eq!(journal.with_conn(count).unwrap(), MAX_CASES);
     assert!(is_kept(&journal, "wait"), "it's the oldest, but it goes on");
     assert!(ended(&journal, "newer").is_some() && ended(&journal, "newest").is_some());
+}
+
+#[test]
+fn the_newest_answers_of_a_database_or_of_its_server_are_found_by_their_time() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    step(&mut journal, 0, 1, &["early", "late", "silent"], Some("over"));
+    let answer = |journal: &mut Journal, incident: &str, hour: i64| {
+        let (episode_id, answer) = (&*id(incident), &*encode(&incident).unwrap());
+        let saved_at = at(hour).datetime().timestamp();
+        let saved = SavedAnswer { episode_id, revision: 1, saved_at, is_open: true, answer };
+        journal.with_tx(|tx| answers::save(tx, &saved)).unwrap();
+    };
+    let on = |journal: &mut Journal, key: &str, incident: &str, server: &str| {
+        let incident = id(incident);
+        let (revision, server) = (EpisodeRevision::FIRST, Some(server.to_owned()));
+        let steps = [CaseStep::<String> { incident: &incident, revision, over: None, server }];
+        let open = BTreeSet::from([incident.as_str()]);
+        journal.with_tx(|tx| follow_cases(tx, key, &open, &steps, &at(0))).unwrap();
+    };
+    on(&mut journal, "archive", "in the archive", "one server");
+    on(&mut journal, "billing", "in billing", "another server");
+    for (incident, hour) in [("early", 1), ("over", 2), ("late", 3), ("in the archive", 4), ("in billing", 5)] {
+        answer(&mut journal, incident, hour);
+    }
+    let of = |key: &str, server: &str, hour, most| {
+        journal.with_conn(|conn| answers_since::<String>(conn, key, server, &at(hour), most)).unwrap()
+    };
+    let since = |key: &str, hour, most| of(key, "", hour, most);
+    assert_eq!(since(DATABASE, 1, 9), ["late", "over", "early"]);
+    assert_eq!(since(DATABASE, 2, 9), ["late", "over"], "from this time on");
+    assert_eq!(since(DATABASE, 1, 1), ["late"], "the newest ones");
+    assert!(since("customers", 0, 9).is_empty() && since(DATABASE, 4, 9).is_empty());
+    assert_eq!(of("the log", "one server", 0, 9), ["in the archive"], "a log is about all databases of its server");
+    assert_eq!(of(DATABASE, "one server", 3, 9), ["in the archive", "late"]);
 }
 
 #[test]

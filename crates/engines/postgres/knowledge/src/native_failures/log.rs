@@ -429,6 +429,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_failure_says_whether_the_statement_did_not_get_a_lock_and_where_it_ran() {
+        use culprit_check_kit::sections::failures::LockFailure;
+        let lock = |sql_state: &str| {
+            let row = PostgresLogFailureObservation { sql_state: sql_state.into(), ..observation() };
+            crate::native_failures::recorded_failure(&row).lock
+        };
+        assert_eq!(["55P03", "40P01"].map(lock), [Some(LockFailure::NotInTime), Some(LockFailure::Deadlock)]);
+        assert_eq!(["40001", "57014", "53200"].map(lock), [None; 3]);
+        let row = observation();
+        let failed = crate::native_failures::recorded_failure(&row);
+        let expected = (Some("2026-11-13T12:00:01.123000000Z"), Some("app"), Some("539"));
+        assert_eq!((failed.at, failed.database, failed.session), expected);
+    }
+
     fn deadlock() -> PostgresLogFailureObservation {
         let mut observation = observation();
         observation.sql_state = "40P01".into();

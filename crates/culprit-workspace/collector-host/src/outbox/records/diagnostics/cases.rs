@@ -25,6 +25,8 @@ pub struct CaseStep<'a, E> {
     pub revision: EpisodeRevision,
     /// The whole incident if it's over. Any other one is in the checkpoint of its database.
     pub over: Option<&'a E>,
+    /// The ID of the server on which it was seen, if the read knew it.
+    pub server: Option<String>,
 }
 
 /// A read that can say more about incidents that are known already.
@@ -63,10 +65,11 @@ pub fn follow_cases<E: serde::Serialize>(
         }
         tx.db()
             .execute(
-                "INSERT INTO diagnostic_cases(incident,controller_key,changed_at,revision,episode) VALUES(?1,?2,?3,?4,?5)
+                "INSERT INTO diagnostic_cases(incident,controller_key,changed_at,revision,episode,server)
+                 VALUES(?1,?2,?3,?4,?5,?6)
                  ON CONFLICT(incident) DO UPDATE SET changed_at=excluded.changed_at,revision=excluded.revision,
-                   episode=excluded.episode",
-                params![step.incident, controller_key, millis(now), number(step.revision)?, over],
+                   episode=excluded.episode,server=excluded.server",
+                params![step.incident, controller_key, millis(now), number(step.revision)?, over, step.server],
             )
             .map_err(failed_here!())?;
     }
@@ -84,6 +87,30 @@ pub fn closed_case<E: DeserializeOwned>(conn: &JournalRead<'_>, incident: &str) 
         .optional()
         .map_err(failed_here!())?;
     saved.flatten().as_deref().map(capture_journal::decode).transpose()
+}
+
+/// The answers about incidents that were saved since then, the newest first and at most so many: those with this key, and
+/// those that were seen on this server in any of its databases.
+pub fn answers_since<A: DeserializeOwned>(
+    conn: &JournalRead<'_>,
+    controller_key: &str,
+    server: &str,
+    since: &UtcInstant,
+    most: u32,
+) -> Result<Vec<A>> {
+    let mut query = conn
+        .db()
+        .prepare(
+            "SELECT a.answer FROM diagnostic_cases c JOIN incident_answers a ON a.episode_id=c.incident
+             WHERE (c.controller_key=?1 OR c.server=?2) AND a.saved_at>=?3 AND a.answer IS NOT NULL
+             ORDER BY a.saved_at DESC,c.incident LIMIT ?4",
+        )
+        .map_err(failed_here!())?;
+    let since = since.datetime().timestamp();
+    let answers = query
+        .query_map(params![controller_key, server, since, most], |row| row.get::<_, String>(0))
+        .map_err(failed_here!())?;
+    answers.map(|answer| capture_journal::decode(&answer.map_err(failed_here!())?)).collect()
 }
 
 pub fn add_later_read(tx: &CaptureTx<'_>, controller_key: &str, observation_id: &str, now: &UtcInstant) -> Result<()> {

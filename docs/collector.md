@@ -2492,6 +2492,15 @@ hour saw, each with everybody who took part, for a day. When a statement stands 
 because it waited for locks, its finding and its incident also say who held it up in the waits that were seen, and in
 how many polls. They count only if the history knows the waiting statement as one of its own queries.
 
+A statement can also fail because it didn't get a lock in time, or because the server ended it to resolve a deadlock.
+Then whoever held the lock is responsible. The incident of the failures names them if two things are known: the server's
+own error gives one of these two reasons, and another incident saw the same statement wait for a lock at most a minute
+before. Both need the same text in the same database, and the same session if the log has its number. The errors come
+from SQL Server's `system_health` or event session (1222 and 1205) and from PostgreSQL's log (55P03 and 40P01). In
+PostgreSQL, a client chooses its own lock timeout, so 55P03 alone opens no incident. Without a wait that was seen, the
+incident says what is missing. Query histories only count failures, and the error logs of MySQL and
+MariaDB don't have these errors, so nobody is named there. An incident about counted failures says so.
+
 Everybody who waits behind the same session is one incident, for as long as that session's transaction goes on. Everybody
 who waits for the same page is one incident too. Such waits come and go within milliseconds, so one poll without them
 says little: the incident ends when the polls have covered 15 minutes without a wait for the page. If the wait returns

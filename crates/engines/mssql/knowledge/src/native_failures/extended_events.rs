@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{
     incident_limit::{FailureWeight, RepeatedFailure},
-    sections::failures::RecordedFailure,
+    sections::failures::{LockFailure, RecordedFailure},
 };
 #[cfg(test)]
 use culprit_model::SharedResourceIdentity;
@@ -80,8 +80,20 @@ fn repeated(error: String, row: &MssqlExtendedEventObservation) -> FailureWeight
 }
 
 pub fn recorded_failure(row: &MssqlExtendedEventObservation) -> RecordedFailure<'_> {
+    // https://learn.microsoft.com/en-us/sql/relational-databases/errors-events/database-engine-events-and-errors
+    let lock = match row.kind {
+        MssqlExtendedEventKind::ErrorReported { number: 1222, .. } => Some(LockFailure::NotInTime),
+        MssqlExtendedEventKind::ErrorReported { number: 1205, .. } => Some(LockFailure::Deadlock),
+        MssqlExtendedEventKind::ErrorReported { .. }
+        | MssqlExtendedEventKind::Attention { .. }
+        | MssqlExtendedEventKind::DeadlockReport { .. } => None,
+    };
     RecordedFailure {
         position: row.position,
+        at: row.timestamp_utc.as_deref(),
+        database: row.database.as_deref(),
+        session: row.session_id.as_deref(),
+        lock,
         statement: Some(&row.statement),
         client: row.client.as_ref(),
         deadlock: None,
@@ -302,6 +314,33 @@ mod tests {
                 culprit_mssql_portable::PROFILE.grammar(),
             ),
         }
+    }
+
+    #[test]
+    fn an_error_says_whether_the_statement_did_not_get_a_lock() {
+        let error = |number| MssqlExtendedEventKind::ErrorReported {
+            number,
+            severity: 16,
+            state: 1,
+            intercepted: None,
+            user_defined: None,
+        };
+        let lock = |kind| recorded_failure(&MssqlExtendedEventObservation { kind, ..event_row() }).lock;
+        assert_eq!(
+            [1222, 1205].map(|number| lock(error(number))),
+            [Some(LockFailure::NotInTime), Some(LockFailure::Deadlock)]
+        );
+        assert_eq!([2627, 3960, 701].map(|number| lock(error(number))), [None; 3]);
+        assert_eq!(lock(MssqlExtendedEventKind::Attention { native_duration: None }), None, "the client gave up");
+    }
+
+    #[test]
+    fn a_failure_says_when_and_where_it_happened_and_in_which_session() {
+        let row = MssqlExtendedEventObservation { timestamp_utc: Some("2026-10-25T01:30:00Z".into()), ..event_row() };
+        let failed = recorded_failure(&row);
+        let expected = (Some("2026-10-25T01:30:00Z"), Some("context-only"), Some("59"));
+        assert_eq!((failed.at, failed.database, failed.session), expected);
+        assert_eq!(recorded_failure(&event_row()).at, None, "the local time doesn't say which hour it was");
     }
 
     /// `None`: it opens nothing. `Some(true)`: one is enough. `Some(false)`: only again and again.

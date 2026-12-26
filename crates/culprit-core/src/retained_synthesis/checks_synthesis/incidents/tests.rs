@@ -214,7 +214,7 @@ fn saved(answer: JudgedExplanation, episode: &DiagnosticEpisode) -> EarlierAnswe
     incident.entry.reasons = explanation.limitations.into_iter().map(Into::into).collect();
     let claims = explanation.claims.into_iter().map(|(kind, claim)| DerivedClaim { kind, text: claim.into() });
     incident.case = DerivedCase::new(verdict, claims.collect(), explanation.participants);
-    EarlierAnswers { kept: vec![incident], not_kept: Vec::new() }
+    EarlierAnswers { kept: vec![incident], ..EarlierAnswers::default() }
 }
 
 fn texts(answer: &JudgedExplanation) -> Vec<DefinitionPayload> {
@@ -261,9 +261,9 @@ async fn an_answer_that_was_not_kept_is_missed_in_the_next_ones() {
     let versions = versions(&[&first, &second]);
     let limit = culprit_model::message!("view.synthesis.limit.earlier_answer_not_kept");
     let local = [&first, &second];
-    let of_another = EarlierAnswers { kept: Vec::new(), not_kept: vec!["another incident".into()] };
+    let of_another = EarlierAnswers { not_kept: vec!["another incident".into()], ..EarlierAnswers::default() };
     assert!(!answered(&local, &versions[1], &of_another).explanation.limitations.contains(&limit));
-    let not_kept = EarlierAnswers { kept: Vec::new(), not_kept: vec![versions[1].id.clone()] };
+    let not_kept = EarlierAnswers { not_kept: vec![versions[1].id.clone()], ..EarlierAnswers::default() };
     let missed = answered(&local, &versions[1], &not_kept);
     assert!(missed.explanation.limitations.contains(&limit));
     let next = answered(&[&second], &later(&versions[1]), &saved(missed, &versions[1]));
