@@ -15,10 +15,7 @@ use crate::{
     pressure_checks::utilization::limits_in_use,
     query_store::{
         self, RecordedMode,
-        compilation::{
-            capture::{CompilationPoint, CompilationSample, CompilationSnapshot},
-            saved,
-        },
+        compilation::{capture::CompilationSample, saved},
     },
     read_sources::catalog::SEQUENCE_CAPACITY,
     resources::{
@@ -92,22 +89,12 @@ impl<Source, Row> ScanSource<Row> for Source where
 
 /// A host's row, as these reads take it.
 pub trait ScanRow<Fact>:
-    SavedRow
-    + ResourceSample
-    + SnapshotSample<NativeFact = Fact>
-    + StorageEvidence
-    + CompilationSample
-    + From<CompilationPoint>
+    SavedRow + ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence + CompilationSample + Clone
 {
 }
 
 impl<Row, Fact> ScanRow<Fact> for Row where
-    Row: SavedRow
-        + ResourceSample
-        + SnapshotSample<NativeFact = Fact>
-        + StorageEvidence
-        + CompilationSample
-        + From<CompilationPoint>
+    Row: SavedRow + ResourceSample + SnapshotSample<NativeFact = Fact> + StorageEvidence + CompilationSample + Clone
 {
 }
 
@@ -376,7 +363,7 @@ where
     let rows: Vec<_> = capture.rows().collect();
     let (read, outcome) = saved::read(context, rows.into_iter(), outcome, capture.statements)?;
     let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
-    parts.facts.push(MssqlFact::QueryCompilation(Box::new(CompilationSnapshot::from_read(read, Row::from))));
+    parts.facts.push(MssqlFact::QueryCompilation(Box::new(read)));
     parts.about = capture.rows.iter().map(|(position, row)| (row.sample().key.to_owned(), *position)).collect();
     Ok(parts)
 }

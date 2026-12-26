@@ -31,6 +31,16 @@ impl culprit_mssql::query_store::compilation::capture::CompilationSample for cra
         };
         Some(native)
     }
+
+    fn compilation_mut(&mut self) -> Option<&mut culprit_mssql::query_store::compilation::MssqlQueryCompilation> {
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &mut self.body
+        else {
+            return None;
+        };
+        Some(native)
+    }
 }
 
 #[cfg(test)]

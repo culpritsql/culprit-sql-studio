@@ -28,6 +28,8 @@ pub struct CompilationSnapshot<Row> {
 
 pub trait CompilationSample: SnapshotSample {
     fn compilation(&self) -> Option<&MssqlQueryCompilation>;
+    /// To add the statement to a saved row, which stays the same row with the same key.
+    fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation>;
 }
 impl<Row: CompilationSample> CompilationSnapshot<Row> {
     pub fn matches_database_namespace(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {

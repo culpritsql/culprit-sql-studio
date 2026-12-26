@@ -1,12 +1,12 @@
 //! Compile counters out of a saved capture. It names its queries, and their statements were saved with a query history.
 use super::{
     MssqlQueryCompilation,
-    capture::{CompilationPoint, CompilationRead, CompilationSample},
+    capture::{CompilationSample, CompilationSnapshot},
     report::bind_cases,
-    view::lacks_its_statement,
+    view::{invalid, lacks_its_statement},
 };
 use crate::query_store::definitions::binding::DefinitionIndex;
-use culprit_model::{LocalizedText, Result, SourceOutcome, SourceState, message};
+use culprit_model::{LocalizedText, Result, SourceOutcome, SourceState, locate_error, message};
 use culprit_protocol::{
     NativeReadContext,
     captured_snapshot::history::{HistorySource, definitions::QueryDefinitionEvidence},
@@ -19,22 +19,30 @@ pub(crate) fn read<'a, Row, Source>(
     rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
     outcome: SourceOutcome,
     statements: Option<QueryDefinitionEvidence<'a, Source>>,
-) -> Result<(CompilationRead, SourceOutcome)>
+) -> Result<(CompilationSnapshot<Row>, SourceOutcome)>
 where
-    Row: CompilationSample + 'a,
+    Row: CompilationSample + Clone + 'a,
     Source: HistorySource<Record: From<&'a QueryDefinition>> + DefinitionSource,
 {
     let saved = statements.map(|saved| DefinitionIndex::for_compiler(saved, Some(&context))).transpose()?;
-    let cases = bind_cases(rows, saved.as_ref(), Some(&outcome))?;
+    let cases = bind_cases(rows.clone(), saved.as_ref(), Some(&outcome))?;
     let counted: Vec<_> = cases.iter().map(|case| case.with_statement()).collect();
     let outcome = judged(outcome, &counted);
-    let read = CompilationRead {
+    let read = CompilationSnapshot {
+        source: crate::read_sources::query_store::QUERY_COMPILATION.id.into(),
         observed_from: context.observed_from.clone(),
         observed_until: context.observed_until.clone(),
         context: Some(context),
-        observations: counted.into_iter().map(CompilationPoint::new).collect::<Result<_>>()?,
+        observations: rows.zip(counted).map(|(row, counted)| completed(row, counted)).collect::<Result<_>>()?,
     };
     Ok((read, outcome))
+}
+
+/// The saved row itself, with the statement that belongs to its counters.
+fn completed<Row: CompilationSample + Clone>(row: &Row, counted: MssqlQueryCompilation) -> Result<Row> {
+    let mut row = row.clone();
+    *row.compilation_mut().ok_or_else(|| locate_error!(invalid()))? = counted;
+    if row.is_valid() { Ok(row) } else { Err(locate_error!(invalid())) }
 }
 
 /// Without its statement, an expensive query can't be judged, and the read must not look as if all were fine.

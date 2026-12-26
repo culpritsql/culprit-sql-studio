@@ -2,6 +2,7 @@ use crate::{PlanAttachment, QueryNative, WorkloadNative, WorkloadPlanSlot};
 use culprit_model::{
     Result,
     plan::PortablePlan,
+    waits::WaitStat,
     workload::{self, QueryEvidence},
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -17,7 +18,7 @@ pub fn split_workload<P, C, V, W>(
     measured: impl Fn(
         Measured<C, V, W>,
         &mut QueryNative,
-    ) -> Measured<workload::QueryCosts, workload::PlanVariant, workload::WaitStat>,
+    ) -> Measured<workload::QueryCosts, workload::PlanVariant, WaitStat>,
 ) -> Result<(Option<workload::Workload>, WorkloadNative)> {
     let mut native = WorkloadNative::default();
     let split = |position: usize, query: workload::QueryStat<P, C, V, W>| {

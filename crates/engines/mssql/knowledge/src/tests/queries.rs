@@ -71,6 +71,10 @@ impl CompilationSample for Compiled {
     fn compilation(&self) -> Option<&MssqlQueryCompilation> {
         Some(&self.native)
     }
+
+    fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation> {
+        Some(&mut self.native)
+    }
 }
 
 /// A statement that asks to be recompiled at every run was compiled this often, for `average_ms` each.
