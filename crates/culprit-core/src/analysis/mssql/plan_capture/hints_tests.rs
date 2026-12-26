@@ -68,7 +68,7 @@ fn test_source(dataset: SnapshotDataset) -> CollectionDescription {
     }
 }
 
-const SQL: &str = "SELECT COUNT_BIG(*) AS completed FROM @Rows AS r INNER HASH JOIN dbo.Items AS s WITH(READCOMMITTEDLOCK) ON s.id=r.id OPTION(FORCE ORDER,MAXDOP 1,USE HINT('QUERY_PLAN_PROFILE'))";
+const SQL: &str = "SELECT COUNT_BIG(*) AS completed FROM @Rows AS r INNER HASH JOIN dbo.Items AS s WITH(READCOMMITTEDLOCK) ON s.id=r.id AND s.kind=7 OPTION(FORCE ORDER,MAXDOP 1,USE HINT('QUERY_PLAN_PROFILE'))";
 const PREFIX: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
 
 fn context(sql: &str) -> CachedStatementContext {
@@ -149,8 +149,12 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
     let source = test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let definition = stored_definition(&source);
     assert!(definition.is_valid());
-    let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };
-    assert!(!text.contains("USE HINT") && text.contains("ON s.id=r.id …"));
+    // The value is hidden and the hints are shown, as in the statement that the proof belongs to.
+    let shown = "AND s.kind=? OPTION(FORCE ORDER,MAXDOP 1,USE HINT('QUERY_PLAN_PROFILE'))";
+    let DefinitionPayload::Available { text: plan, .. } = &definition.estimated_plan.payload else { panic!() };
+    let DefinitionPayload::Available { text: statement, .. } = &definition.statement.payload else { panic!() };
+    assert!(statement.ends_with(shown), "{statement}");
+    assert!(plan.replace("&apos;", "'").contains(statement.as_str()), "{plan}");
     let [native_source] = source.observation.snapshot().unwrap().sources.as_slice() else {
         panic!("one original native definition source")
     };
@@ -193,15 +197,16 @@ fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampe
         parsed.root.children[0].facts().relational_input.unwrap().qualified_kind(),
         RelationalInputKind::Unknown
     );
-    for defect in ["binding", "scope", "body"] {
+    let other_hints = SQL.replace("MAXDOP 1", "MAXDOP 2");
+    for defect in ["binding", "scope", "body", "hints"] {
         let mut changed = definition.clone();
         match defect {
             "binding" => changed.relational_input_proof.as_mut().unwrap().bindings[0].node_id = 3,
             "scope" => changed.relational_input_proof.as_mut().unwrap().source_scope = digest(b"another-owner"),
-            _ => {
-                changed.statement = stored_payload("SELECT * FROM @Rows", |text, policy| {
-                    DefinitionPayload::sql_with_grammar(text, policy.grammar())
-                })
+            another_text => {
+                let text = if another_text == "body" { "SELECT * FROM @Rows" } else { &other_hints };
+                changed.statement =
+                    stored_payload(text, |text, policy| DefinitionPayload::sql_with_grammar(text, policy.grammar()))
             }
         }
         assert!(parse_cached_definition(&changed, &source).is_err(), "{defect}");
