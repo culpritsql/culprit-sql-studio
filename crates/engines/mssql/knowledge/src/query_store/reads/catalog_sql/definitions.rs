@@ -139,13 +139,15 @@ const PLAN_COLUMNS: &str = concat!(
 
 // SQL Server returns complete bounded values or NULL. The client handles all compression.
 fn payloads(kind: Kind, width: usize, families: bool) -> String {
-    let (columns, payload, joins) = match kind {
+    // At most 250 IDs, and every join is by a key. With loops SQL Server reserves no memory for the texts.
+    let (columns, payload, joins, by_key) = match kind {
         Kind::Query => (
             QUERY_COLUMNS,
             "t.query_sql_text",
             format!(
                 "{QUERY_JOINS}\nLEFT JOIN sys.query_context_settings c ON c.context_settings_id = q.context_settings_id"
             ),
+            ", LOOP JOIN",
         ),
         Kind::Plan => (
             PLAN_COLUMNS,
@@ -153,6 +155,7 @@ fn payloads(kind: Kind, width: usize, families: bool) -> String {
             format!(
                 "{PLAN_JOIN}\nLEFT JOIN sys.query_store_query q ON q.query_id = p.query_id\nLEFT JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id"
             ),
+            "",
         ),
     };
     let (family_columns, family_joins) =
@@ -178,7 +181,7 @@ fn payloads(kind: Kind, width: usize, families: bool) -> String {
        AND t.has_restricted_text = 0 THEN {payload} END AS payload
 {ids}
 {joins}{family_joins}
-WHERE ids.id >= 0 OPTION (MAXDOP 1)"#
+WHERE ids.id >= 0 OPTION (MAXDOP 1{by_key})"#
     )
 }
 
@@ -218,6 +221,18 @@ mod tests {
         ] {
             assert!(payloads(Kind::Query, 1, false).contains(column));
             assert!(!payloads(Kind::Plan, 1, false).contains(column));
+        }
+    }
+
+    /// Plain joins with the variants asked for 13 to 26 MB on SQL Server 2022, also for a single text.
+    #[test]
+    fn a_text_with_its_variant_is_found_by_keys_and_in_loops() {
+        for width in WIDTHS {
+            let sql = payloads(Kind::Query, width, true);
+            assert!(sql.ends_with("OPTION (MAXDOP 1, LOOP JOIN)"));
+            let variants = &sql[sql.find("sys.query_store_query_variant").expect("the variants")..];
+            assert!(!variants.contains("JOIN sys."), "{variants}");
+            assert_eq!(sql.matches("OUTER APPLY (SELECT TOP (1)").count(), 3);
         }
     }
 

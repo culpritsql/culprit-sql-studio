@@ -17,9 +17,12 @@ pub const COLUMNS: &str = concat!(
     catalog_sql::plan_identity_columns!("dispatcher", "dispatcher_"),
     ",dispatcher.query_id AS dispatcher_query_id"
 );
+/// Each ID is the key of its view, so there is one row at most. With plain joins SQL Server expected many more, and asked
+/// for up to 26 MB to read 250 texts.
 pub const JOINS: &str = r#"
-LEFT JOIN sys.query_store_query_variant v ON v.query_variant_query_id=ids.id
-LEFT JOIN sys.query_store_query parent ON parent.query_id=v.parent_query_id
-LEFT JOIN sys.query_store_plan dispatcher ON dispatcher.plan_id=v.dispatcher_plan_id"#;
+OUTER APPLY (SELECT TOP (1) f.query_variant_query_id,f.parent_query_id,f.dispatcher_plan_id
+ FROM sys.query_store_query_variant f WHERE f.query_variant_query_id=ids.id) v
+OUTER APPLY (SELECT TOP (1) * FROM sys.query_store_query f WHERE f.query_id=v.parent_query_id) parent
+OUTER APPLY (SELECT TOP (1) * FROM sys.query_store_plan f WHERE f.plan_id=v.dispatcher_plan_id) dispatcher"#;
 
 pub use crate::query_store::variants::decode;
