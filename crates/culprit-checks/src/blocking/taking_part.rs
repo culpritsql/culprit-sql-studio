@@ -74,6 +74,11 @@ impl<'f, 'a, Row> SeenAt<'f, 'a, Row> {
     pub fn with_wait_rules(self, wait_rules: &'f WaitRules) -> Self {
         Self { wait_rules, ..self }
     }
+
+    /// For rows that nobody has recorded.
+    pub fn with_receipts(self, receipts: &'f BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>) -> Self {
+        Self { receipts, ..self }
+    }
 }
 
 impl<'f, 'a, Row: culprit_protocol::activity::ActivityFrameEntry, Source>

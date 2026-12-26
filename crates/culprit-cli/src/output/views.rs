@@ -1,4 +1,4 @@
-use culprit_checks::blocking::code_note;
+use culprit_checks::{blocking::code_note, case::words};
 use culprit_core::analysis::plan_presentation::{PlanInput, redact_plan_in};
 use culprit_core::{LiveState, ResolvedReport};
 use culprit_model::disclosure::{SqlDisclosure, project_insights};
@@ -478,6 +478,15 @@ impl Out {
                 self.paint(RED, "!"),
                 t!("cli.live.blocked", n = waiting, count = waiting.to_string())
             ));
+        }
+        for shortage in &live.finished.shortages {
+            self.line(format_args!("{} {}", self.paint(RED, "!"), shortage.headline));
+            for said in words::in_short(&shortage.case) {
+                self.line(format_args!("  {}", said.render()));
+            }
+            for note in &shortage.notes {
+                self.line(format_args!("  {note}"));
+            }
         }
         for note in live.all_notes() {
             self.line(t!("cli.live.limitation", note = note));

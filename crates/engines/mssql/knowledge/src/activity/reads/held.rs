@@ -412,17 +412,22 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
 
     /// Asks in which queues the requests had memory or waited for some, if somebody in this frame waits. It has to be the
-    /// last question of a read, so that a refusal or a stop costs only this answer.
+    /// last question of a read, so that a refusal or a stop costs only this answer. If no time is left, nobody is asked.
     pub async fn ask_memory_queues_last(
         &mut self,
         frame: &mut ActivityFrame,
         seen: Reservations,
+        has_time: bool,
     ) -> Result<Option<QueryMemoryGap>> {
         if !query_memory::is_awaited(&frame.records) {
             return Ok(None);
         }
         let of_azure_database = frame.context.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
-        let answer = self.io.query(&query_memory::query(), Vec::new(), 1).await.map_err(ReadError::into_error);
+        let answer = if has_time {
+            self.io.query(&query_memory::query(), Vec::new(), 1).await.map_err(ReadError::into_error)
+        } else {
+            Err(CollectionStop::TimedOut.error())
+        };
         query_memory::give_queues(&mut frame.records, seen, answer, of_azure_database)
     }
 

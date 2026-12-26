@@ -255,7 +255,7 @@ fn signals(
     policy: &ActivityPolicy,
     engine: culprit_model::EngineId,
 ) -> Vec<DiagnosticSignal> {
-    if matches!(row.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference) {
+    if !crate::engines::signals::is_of_here(row) {
         return Vec::new();
     }
     let mut signals = Vec::new();
@@ -290,7 +290,7 @@ fn signals(
         });
     }
     // The lock waits of a poll are read together, because a chain is one case.
-    signals.extend(crate::engines::signals::seen_in(&engine, row));
+    signals.extend(crate::engines::signals::seen_in(&engine, row).into_iter().map(DiagnosticSignal::own));
     signals
 }
 

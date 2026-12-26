@@ -1,7 +1,8 @@
 use super::*;
 use crate::activity::reads::held::{
-    census,
-    fixture::{FakeRead, baseline_reader, census_row, replace},
+    IdentityDetail, census,
+    fixture::{FakeRead, baseline_reader, census_row, details, reader, replace},
+    live,
 };
 use crate::activity::reads::{held::ActivityReader, roster::fixture::REQUEST_GROUP, session_context::RESERVED_PAGES};
 use crate::row::Val;
@@ -100,6 +101,42 @@ async fn a_poll_asks_for_the_queues_only_if_somebody_waits_for_memory() {
     // This poll is one of Azure SQL Database, which shows a login only its own database.
     let gap = unlisted(frame.snapshot.coverage.query_memory);
     assert_eq!((gap.counted.len(), gap.at_least, gap.others_are_hidden), (0, false, true));
+}
+
+/// The texts say what the holder runs, and a stop of theirs ends the session.
+#[tokio::test]
+async fn a_live_view_asks_for_the_queues_after_the_texts_unless_these_ran_out_of_time() {
+    async fn viewed(
+        rows: [NativeRow; 2],
+        texts: ReadResult<Vec<NativeRow>>,
+    ) -> (Vec<Option<MemoryQueue>>, Option<QueryMemoryGap>, usize) {
+        let entries = grant(42, LARGE, 0, ASKED) + &grant(43, LARGE, 40, ASKED);
+        let mut reader = reader(vec![Ok(rows.into()), texts, answer(&entries)], IdentityDetail::Endpoint);
+        let (seen, _) = live::read(&mut reader, false).await.unwrap();
+        let sessions = seen.census.rows.iter().map(|row| &row.point.session_context);
+        let queues = sessions.map(|session| session.query_memory().unwrap()[0].queue.clone()).collect();
+        (queues, seen.census.snapshot.coverage.query_memory, reader.session().calls.len())
+    }
+    let texts = || Ok(vec![details(0, "SELECT 1"), details(1, "SELECT 2")]);
+    let waiting = || [asks(42, 0), asks(43, 5)];
+
+    let (queues, gap, asked) = viewed(waiting(), texts()).await;
+    assert_eq!((queues, asked), (vec![Some(queue(LARGE)), Some(queue(LARGE))], 4));
+    assert!(unlisted(gap).others_are_hidden, "nothing else is missing");
+    let (queues, gap, asked) = viewed(waiting(), Err(refusal(ErrorCode::PermissionDenied, 300))).await;
+    assert!(gap.is_some() && queues == [Some(queue(LARGE)), Some(queue(LARGE))], "the server goes on after a refusal");
+    assert_eq!(asked, 4);
+
+    let late = || Err(ReadError::Stopped(CollectionStop::TimedOut));
+    let (queues, gap, asked) = viewed(waiting(), late()).await;
+    assert_eq!((queues, asked), (vec![None, None], 3));
+    assert_eq!(gap, Some(QueryMemoryGap::Unread(UnreadAnswer::Stopped(CollectionStop::TimedOut))));
+    // The workload groups are known without that question.
+    let (queues, gap, asked) = viewed([asks_in(2, 42, 0), asks_in(2, 43, 900)], late()).await;
+    assert_eq!((queues, asked), (vec![Some(likely_queue("2", LARGE)); 2], 3));
+    assert_eq!(unlisted(gap).unread_queues, Some(UnreadAnswer::Stopped(CollectionStop::TimedOut)));
+    let (_, gap, asked) = viewed([asks(42, 900), asks(43, 5)], texts()).await;
+    assert_eq!((gap, asked), (None, 3), "nobody waits for memory");
 }
 
 /// Another query can have asked in the time between the two questions, and a number is used again.

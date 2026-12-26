@@ -54,6 +54,7 @@ pub use spoken_for::{LockCase, case_of, goes_on_in, speak_for};
 pub(crate) use status::blocking_status;
 pub(crate) use taking_part::largest_that_fits;
 pub use taking_part::{SeenAt, has_most_of, rest_of_the_chain, taking_part};
+pub(crate) use waits::waited_ms;
 pub use waits::{ListedSessions, Waits, longest_of_each, stopped_waiting, waits_for_lock};
 pub(crate) use wording::transaction_name;
 pub use wording::{code_note, statement_label};

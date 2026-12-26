@@ -535,7 +535,8 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
         notes,
         taken_at,
         sessions,
-        finished: culprit_core::model::FinishedRead { idle_in_transaction, blocking_incomplete, notes_beside_blocking },
+        finished:
+            culprit_core::model::FinishedRead { idle_in_transaction, blocking_incomplete, notes_beside_blocking, shortages },
         waits,
         session_actions,
         session_actions_note,
@@ -558,6 +559,7 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
     for session in sessions {
         live_session(session, policy);
     }
+    shortages.iter_mut().for_each(|shortage| live_shortage(shortage, policy));
     let Some(culprit_core::Blocking { chains, waiting, note }) = blocking else { return };
     public(waiting);
     *note = note.as_ref().map(|note| policy.report_text(note));
@@ -587,6 +589,24 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
         *advice = policy.report_text(advice);
         block_node(tree, policy);
     }
+}
+
+fn live_shortage(shortage: &mut culprit_protocol::blocking::LiveShortage, policy: SqlDisclosure) {
+    let culprit_protocol::blocking::LiveShortage {
+        waited_for,
+        headline,
+        waiters,
+        longest_wait_ms,
+        status,
+        advice,
+        notes,
+        case,
+    } = shortage;
+    public((waited_for, waiters, longest_wait_ms, status));
+    for said in std::iter::once(headline).chain(advice).chain(notes) {
+        *said = policy.report_text(said);
+    }
+    case.redact_for_sharing(policy.grammar());
 }
 
 fn block_node(node: &mut culprit_core::BlockNode, policy: SqlDisclosure) {
@@ -750,6 +770,31 @@ mod tests {
         let shown = query_store_preview(&statement, policy).unwrap();
         assert_eq!(shown, policy.sql(complete));
         assert!(!shown.contains("tenant_private_literal"));
+    }
+
+    /// The statement of whoever has the memory holds a value, and so does a sentence that the server wrote.
+    #[test]
+    fn a_shortage_hides_the_values_and_keeps_who_is_responsible() {
+        use culprit_core::model::live_fixture::{HAS_MEMORY, waits_for_query_memory};
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let census = waits_for_query_memory("SELECT name FROM people WHERE card = 'secret-card' ORDER BY name");
+        let mut seen: culprit_core::LiveState = serde_json::from_value(serde_json::json!({
+            "sessions": [], "notes": [], "waits": [], "taken_at": "2026-01-01T00:00:00Z", "session_actions": [],
+            "blocking": null, "activity_census": census,
+        }))
+        .unwrap();
+        seen.finish_read(engine.spec());
+        seen.finished.shortages[0].notes.push("near 'secret-card'".into());
+        assert!(serde_json::to_string(&seen.finished).unwrap().contains("secret-card"));
+
+        let whole = seen.finished.shortages[0].clone();
+        live(&mut seen, SqlDisclosure::redacted(engine));
+        let shown = serde_json::to_string(&seen).unwrap();
+        assert!(!shown.contains("secret-card") && shown.contains("FROM people"), "{shown}");
+        let masked = &seen.finished.shortages[0];
+        assert_eq!((&masked.headline, &masked.advice), (&whole.headline, &whole.advice));
+        assert!(masked.case.headline.as_ref().unwrap().text().contains(HAS_MEMORY));
     }
 
     #[test]

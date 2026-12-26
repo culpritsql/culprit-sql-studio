@@ -5,6 +5,7 @@ use culprit_checks::{blocking::code_note, case::words};
 use culprit_model::{EngineId, i18n::Message, plan::DefinitionPayload, t};
 use culprit_protocol::{
     activity::CodePhase,
+    blocking::LiveShortage,
     derived_diagnosis::{
         DerivedCase,
         participants::{DerivedParticipant, DerivedStatement},
@@ -15,6 +16,19 @@ pub(super) fn case(engine: &EngineId, answer: &DerivedCase) -> String {
     let mut output = String::new();
     append_case(&mut output, engine, answer);
     output.trim_start().to_owned()
+}
+
+/// Something that sessions wait for right now because there isn't enough of it, and who has it.
+pub fn live_shortage(engine: &EngineId, shortage: &LiveShortage) -> String {
+    let mut output = preview(&shortage.headline);
+    for headline in &shortage.case.headline {
+        append(&mut output, sentences(&[headline.message()]));
+    }
+    append_case(&mut output, engine, &shortage.case);
+    for said in shortage.notes.iter().chain(&shortage.advice) {
+        append(&mut output, preview(said));
+    }
+    output
 }
 
 /// Who took part with what, who waited for whom, and what else is responsible.

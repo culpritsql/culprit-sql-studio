@@ -28,7 +28,7 @@ pub(super) const CONTEXT_LIMIT: usize = 16;
 const TEXT_CHARS: usize = 1024;
 
 #[derive(Serialize)]
-pub(super) struct Case<'a> {
+pub(crate) struct Case<'a> {
     headline: Option<String>,
     attribution_status: DerivedAttributionStatus,
     confidence: ShownConfidence,

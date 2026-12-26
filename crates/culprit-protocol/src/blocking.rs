@@ -21,6 +21,7 @@ pub mod queue;
 mod recorded;
 mod recurring;
 mod seen;
+mod shortage;
 mod spoken_for;
 mod waits;
 pub use client::{ClientWait, KnownClient};
@@ -34,6 +35,7 @@ pub use recurring::{
     ShortWaits, StillRequest, UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,
 };
 pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits, ShortWait};
+pub use shortage::LiveShortage;
 pub use spoken_for::{CaseLink, MAX_SPOKEN_FOR, SampledWait, SpokenFor};
 pub use waits::{WaitHead, WaitNode, WaitPlace, WaitPosition};
 

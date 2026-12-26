@@ -20,7 +20,8 @@ pub async fn read<R: SqlServerSession>(
     };
     let mut pending = super::capture::PendingActivityFrame::begin(reader, authority).await?;
     pending.require_complete()?;
-    // The sessions are there. The server is checked first, and their SQL comes last, because it can cost only itself then.
+    // The sessions are there. The server is checked first. Their SQL and the queues for memory come last, because each of
+    // them can cost only itself then.
     let (completed, is_late) = pending.finish_view(reader).await?;
     let context = completed.action_context;
     let mut frame = completed.frame;
@@ -32,6 +33,11 @@ pub async fn read<R: SqlServerSession>(
     } else {
         reader.enrich_last(&mut frame, &keys, limit).await?
     };
+    let mut snapshot = completed.snapshot;
+    // Nothing follows a question that ran out of time.
+    let has_time = !is_late && reason != Some(MissingReason::NotInTime);
+    snapshot.coverage.query_memory =
+        reader.ask_memory_queues_last(&mut frame, completed.reservations, has_time).await?;
     let missing = reason.map(|reason| MissingPart { part: AnswerPart::Statements, reason }).into_iter().collect();
     let mut notes: Vec<ReportText> = Vec::new();
     if qualify_actions && context.is_none() {
@@ -61,7 +67,7 @@ pub async fn read<R: SqlServerSession>(
         })
         .collect();
     let live = LiveReading {
-        census: ActivityFrame { context: completed.context, snapshot: completed.snapshot, rows },
+        census: ActivityFrame { context: completed.context, snapshot, rows },
         action_context: context,
         notes,
         missing,

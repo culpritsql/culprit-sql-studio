@@ -3,6 +3,8 @@ use ts_rs::TS;
 
 use culprit_model::snapshot_options::SnapshotOptions;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod live_fixture;
 mod native_facts;
 #[cfg(test)]
 mod snapshot_admission_tests;
@@ -54,6 +56,7 @@ mod telemetry_model {
     use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
     use culprit_protocol::{
         ActivityBlockingStatus, Session, SessionActionRequest, SessionActionRoute, SessionActionTarget,
+        blocking::LiveShortage,
     };
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -337,6 +340,11 @@ mod telemetry_model {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         pub notes_beside_blocking: bool,
+        /// What sessions wait for because there isn't enough of it for all of them, and who has it. The server names nobody
+        /// whom they wait for, so none of this is in `blocking`. Empty also if the engine's read doesn't show such waits.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<LiveShortage>>", optional)]
+        pub shortages: Vec<LiveShortage>,
     }
 
     impl FinishedRead {
@@ -376,7 +384,8 @@ mod telemetry_model {
 
     impl LiveState {
         /// Records what only the finished read can say: which sessions `profile`, the engine's own classifier, calls
-        /// idle in a transaction, whether everyone who waits was found, and who is responsible for each chain.
+        /// idle in a transaction, whether everyone who waits was found, and who is responsible for each chain and for each
+        /// shortage.
         pub fn finish_read(&mut self, profile: &culprit_model::Profile) {
             let idle_in_transaction = self
                 .sessions
@@ -388,6 +397,10 @@ mod telemetry_model {
                 .collect();
             self.finished.blocking_incomplete = self.blocking_incomplete();
             self.finished.idle_in_transaction = idle_in_transaction;
+            match self.shortages(profile) {
+                Ok(shortages) => self.finished.shortages = shortages,
+                Err(failed) => self.notes.push(culprit_checks::case::live::no_answer(&failed)),
+            }
             let Some(blocking) = &mut self.blocking else { return };
             let read = culprit_checks::case::live::LiveRead {
                 engine: profile.id,
@@ -397,6 +410,21 @@ mod telemetry_model {
                 is_complete: !self.finished.blocking_incomplete,
             };
             self.notes.extend(culprit_checks::case::live::answer(blocking, profile, &read));
+        }
+
+        /// Only a read with the rows of an activity poll shows who has what the others wait for. The same signals are
+        /// asked as for an incident.
+        fn shortages(&self, profile: &culprit_model::Profile) -> culprit_model::error::Result<Vec<LiveShortage>> {
+            use culprit_checks::{
+                blocking::SeenAt,
+                case::live::{SeenSessions, shortages},
+            };
+            let Some(read) = &self.activity_census else { return Ok(Vec::new()) };
+            let frame = read.live_frame()?;
+            let wait_rules = crate::own_policies(profile.id).wait_rules;
+            let seen = SeenAt::from(&frame).with_wait_rules(wait_rules);
+            let sessions = SeenSessions { engine: profile.id, seen, coverage: &frame.native().coverage };
+            shortages(sessions, profile, |row| crate::engines::signals::seen_in(profile.id, row))
         }
 
         /// How many sessions wait for another one. Every answer about live sessions gives this number.

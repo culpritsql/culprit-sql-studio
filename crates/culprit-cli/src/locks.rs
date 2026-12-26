@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_workspace::{
     Workspace,
-    presentation::{records, statement::bounded_template},
+    presentation::{native, records, statement::bounded_template},
 };
 
 use crate::output::{Format, Out};
@@ -57,6 +57,10 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
         out.value(&records::blocking(live));
         return Ok(0);
     }
+    for shortage in &live.finished.shortages {
+        out.line(native::live_shortage(&prepared.engine().id(), shortage));
+        out.line("");
+    }
     let Some(blocking) = live.blocking.as_ref().filter(|b| !b.chains.is_empty()) else {
         if live.blocking_incomplete() {
             out.line(t!("cli.blocking.incomplete"));
@@ -65,8 +69,10 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
             }
             return Ok(0);
         }
-        let active = prepared.active_session_count();
-        out.line(t!("cli.blocking.none", n = active, count = active.to_string()));
+        if live.finished.shortages.is_empty() {
+            let active = prepared.active_session_count();
+            out.line(t!("cli.blocking.none", n = active, count = active.to_string()));
+        }
         return Ok(0);
     };
     let policy = SqlDisclosure::redacted(prepared.engine());
@@ -373,6 +379,23 @@ mod tests {
             node_line(&live.blocking.as_ref().unwrap().chains[0].tree, &Out::new(Format::Json), test_policy(), 0);
         assert!(text.contains("original_head") && text.contains("original-owner-program"));
         assert!(!text.contains("later_request") && !text.contains("later-program"));
+    }
+
+    #[test]
+    fn a_shortage_is_printed_with_who_has_it_and_what_that_session_runs() {
+        use culprit_core::model::live_fixture::{HAS_MEMORY, WAITS_FOR_MEMORY, waits_for_query_memory};
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let mut live = blocking_live(&[]);
+        live.activity_census = Some(Box::new(waits_for_query_memory("SELECT name FROM people ORDER BY name")));
+        live.finish_read(engine.spec());
+        let [shortage] = &live.finished.shortages[..] else { panic!("{:?}", live.finished.shortages) };
+        let text = native::live_shortage(&engine.id(), shortage);
+        assert!(text.starts_with(shortage.headline.as_str()), "{text}");
+        for words in [HAS_MEMORY, WAITS_FOR_MEMORY, "FROM people"] {
+            assert!(text.contains(words), "{words} is missing in {text}");
+        }
+        assert_eq!(records::blocking(&live)["shortages"][0], json!(shortage));
     }
 
     #[test]

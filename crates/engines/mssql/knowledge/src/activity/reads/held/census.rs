@@ -18,7 +18,7 @@ pub async fn capture<R: SqlServerSession>(
     }
     let CompletedActivityFrame { context, mut snapshot, mut frame, reservations, .. } = pending.finish(reader).await?;
     // The poll has its answer, so this can only add to it.
-    snapshot.coverage.query_memory = reader.ask_memory_queues_last(&mut frame, reservations).await?;
+    snapshot.coverage.query_memory = reader.ask_memory_queues_last(&mut frame, reservations, true).await?;
     Ok(ActivityFrame { context, snapshot, rows: redacted_points(frame.records) })
 }
 

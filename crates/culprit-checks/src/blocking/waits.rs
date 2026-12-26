@@ -374,7 +374,7 @@ fn locks_waited_for<S, L>(row: &ActivityPoint<S, L>) -> impl Iterator<Item = &Na
     locks.map(|lock| &lock.native)
 }
 
-pub(super) fn waited_ms<S, L>(row: &ActivityPoint<S, L>) -> Option<culprit_model::Counter> {
+pub(crate) fn waited_ms<S, L>(row: &ActivityPoint<S, L>) -> Option<culprit_model::Counter> {
     row.wait.as_ref()?.elapsed_ms
 }
 

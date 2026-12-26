@@ -1,9 +1,9 @@
-//! The answer about each chain that is on the screen. The same rules put it together as an incident's: only the rows come
-//! from the live view, where one look is all there is and nobody keeps it.
+//! The answer about each chain and each shortage that is on the screen. The same rules put it together as an incident's:
+//! only the rows come from the live view, where one look is all there is and nobody keeps it.
 use super::{Case, JudgedCase, who};
 use crate::blocking::{SeenAt, doubt_heads, taking_part};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, EngineId, GrammarProfile, NativeActivityIdentity, Result,
+    ActivityKey, ActivityScopeBasis, Counter, EngineId, Error, GrammarProfile, NativeActivityIdentity, Result,
     i18n::ReportText,
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -24,6 +24,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     convert::Infallible,
 };
+
+mod shortage;
+pub use shortage::{SeenSessions, shortages};
 
 /// The rows of a session that the server identifies only by its number.
 const LIVE_SESSIONS: &str = "live-sessions";
@@ -49,8 +52,12 @@ pub fn answer<Native, C: BlockingClassifier + ?Sized>(
     if !read.is_complete {
         doubt_heads(blocking);
     }
-    let failed = answers(blocking, classifier, read).err()?;
-    Some(ReportText::worded(|| t!("view.case.live.no_answer", reason = failed.message.as_str())))
+    answers(blocking, classifier, read).err().map(|failed| no_answer(&failed))
+}
+
+/// The sessions are worth showing without the answer, so this stands beside them.
+pub fn no_answer(failed: &Error) -> ReportText {
+    ReportText::worded(|| t!("view.case.live.no_answer", reason = failed.message.as_str()))
 }
 
 fn answers<Native, C: BlockingClassifier + ?Sized>(

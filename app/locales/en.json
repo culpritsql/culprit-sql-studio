@@ -1532,6 +1532,7 @@
   "ui.live.reading": "Reading sessions…",
   "ui.live.resource_usage": "{memory} in use · {read} read · {written} written",
   "ui.live.resume": "Resume",
+  "ui.live.shortages": "What sessions wait for because there isn't enough of it for all of them",
   "ui.live.show_idle": "Show idle",
   "ui.live.spark.label": "Active sessions over the last {n, plural, one {{minutes} minute} other {{minutes} minutes}}: peak {peak}",
   "ui.live.spark.label_blocked": "Active sessions over the last {n, plural, one {{minutes} minute} other {{minutes} minutes}}: peak {peak}; up to {blocked} blocked",

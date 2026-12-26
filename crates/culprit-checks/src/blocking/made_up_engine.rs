@@ -245,26 +245,26 @@ pub(super) fn after_request<Lock>(point: Point<Lock>, began: &str, ended: &str) 
 }
 
 /// The queue for memory that everybody uses unless a test says otherwise.
-pub(super) const QUEUE: &str = "large";
+pub(crate) const QUEUE: &str = "large";
 
 /// Says how much memory the server has set aside for its statement. Without any it waits for some.
-pub(super) fn with_memory<Lock>(point: Point<Lock>, bytes: u64) -> Point<Lock> {
+pub(crate) fn with_memory<Lock>(point: Point<Lock>, bytes: u64) -> Point<Lock> {
     with_memory_in(point, Some(QUEUE), bytes)
 }
 
 /// The same in another queue, or in one that the server didn't name.
-pub(super) fn with_memory_in<Lock>(point: Point<Lock>, queue: Option<&str>, bytes: u64) -> Point<Lock> {
+pub(crate) fn with_memory_in<Lock>(point: Point<Lock>, queue: Option<&str>, bytes: u64) -> Point<Lock> {
     with_memory_of(point, queue.map(|id| MemoryQueue { identity: NativeIdentity::new(id), is_concluded: false }), bytes)
 }
 
-pub(super) fn with_memory_of<Lock>(point: Point<Lock>, queue: Option<MemoryQueue>, bytes: u64) -> Point<Lock> {
+pub(crate) fn with_memory_of<Lock>(point: Point<Lock>, queue: Option<MemoryQueue>, bytes: u64) -> Point<Lock> {
     let memory = QueryMemory { queue, reserved_bytes: Counter::new(bytes) };
     let details = Details { query_memory: Some(vec![memory]), ..details_of(&point) };
     with_details(point, details)
 }
 
 /// A request that waits for the memory to run its query. Nobody blocks it.
-pub(super) fn waits_for_memory<Lock>(id: &str) -> Point<Lock> {
+pub(crate) fn waits_for_memory<Lock>(id: &str) -> Point<Lock> {
     let mut point = with_memory(request(id), 0);
     waits_on(&mut point, Vec::new());
     point.waiting_on_lock = Some(false);

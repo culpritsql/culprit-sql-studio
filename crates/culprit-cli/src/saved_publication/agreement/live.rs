@@ -270,12 +270,13 @@ impl Blocked {
     }
 }
 
-/// The record of the sessions as the doors print it: the parts of its blocking beside each other, and the sessions in
-/// the order of the answer.
+/// The record of the sessions as the doors print it: the parts of its blocking beside each other, what there isn't enough
+/// of also if that is nothing, and the sessions in the order of the answer.
 fn sessions_as_printed(live: &LiveState, answer: &Value) -> Value {
     let mut record = json!(live);
     record["waiting"] = json!(Blocked::of(&record).waiting);
     record["incomplete"] = json!(live.blocking_incomplete());
+    record["shortages"] = json!(live.finished.shortages);
     record["chains"] = json!(live.blocking.as_ref().map(|blocking| &blocking.chains[..]).unwrap_or_default());
     if let Some(printed) = answer["sessions"].as_array() {
         let rows = record["sessions"].as_array().unwrap();

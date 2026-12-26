@@ -1231,6 +1231,7 @@ mod provider_acquisition;
 pub use provider_acquisition::{provider_acquisition, provider_acquisition_brief};
 
 mod cases;
+pub use cases::live_shortage;
 mod incidents;
 pub use incidents::incidents;
 #[cfg(test)]

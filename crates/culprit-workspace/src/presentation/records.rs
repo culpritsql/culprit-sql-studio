@@ -69,6 +69,20 @@ const CHAIN: &[&str] = &[
     "case.confidence",
 ];
 
+/// Something that sessions wait for because there isn't enough of it. The headline of the case names who has it.
+const SHORTAGE: &[&str] = &[
+    "waited_for",
+    "headline",
+    "waiters",
+    "longest_wait_ms",
+    "status",
+    "advice",
+    "notes",
+    "case.status",
+    "case.headline",
+    "case.confidence",
+];
+
 /// The sessions running now, the blocked ones first and then the longest running, of which `limit` are listed. How many
 /// wait is counted by the record that saw them, so it doesn't depend on who is in the list.
 pub fn live(live: &LiveState, limit: usize) -> Result<Value> {
@@ -88,6 +102,7 @@ pub fn live(live: &LiveState, limit: usize) -> Result<Value> {
         "incomplete": live.blocking_incomplete(),
         "notes": live.all_notes().collect::<Vec<_>>(),
         "sessions_total": live.sessions.len(),
+        "shortages": rows(live.finished.shortages.iter().map(value).collect(), SHORTAGE)?,
         "sessions": rows(sessions.into_iter().take(limit).map(value).collect(), SESSION)?,
         "waits": rows(live.waits.iter().map(value).collect(), &["category", "wait_type", "wait_ms"])?,
     });
@@ -95,12 +110,14 @@ pub fn live(live: &LiveState, limit: usize) -> Result<Value> {
     Ok(record)
 }
 
-/// Who blocks whom now. `incomplete` says that someone may be missing, so no chains then doesn't mean that nobody waits.
+/// Who blocks whom now, and what there isn't enough of for everybody. `incomplete` says that someone may be missing, so no
+/// chains then doesn't mean that nobody waits.
 pub fn blocking(live: &LiveState) -> Value {
     json!({
         "taken_at": live.taken_at,
         "waiting": live.waiting(),
         "chains": live.blocking.as_ref().map(|blocking| &blocking.chains[..]).unwrap_or_default(),
+        "shortages": live.finished.shortages,
         "incomplete": live.blocking_incomplete(),
         "notes": live.all_notes().collect::<Vec<_>>(),
     })
