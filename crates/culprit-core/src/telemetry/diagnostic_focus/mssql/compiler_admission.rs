@@ -61,7 +61,7 @@ pub fn analyze_diagnostic_compilation_admission(
     }
     let update = checkpoint.apply(
         [&result.focus.parent],
-        |before| before.owes_primary_analysis() && before.matches_compilation_admission_focus(&result.focus),
+        |before| before.analysis.needs_work() && before.matches_compilation_admission_focus(&result.focus),
         |_| Ok(result.compiler_analysis(snapshot, input, report.as_ref()).map(EngineDiagnosis::from)),
     )?;
     super::super::blocking::with_texts_remembered(update, result.read(input).as_ref())

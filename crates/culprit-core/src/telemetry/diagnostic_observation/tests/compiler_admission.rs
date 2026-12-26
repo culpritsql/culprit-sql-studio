@@ -240,6 +240,47 @@ fn exact_compiler_waiter_produces_a_distinct_question_and_retains_every_gateway_
     assert!(report.references().all(|reference| revision.inputs.contains(reference)));
 }
 
+/// The server can answer after the wait is over. The incident says all the time that it is being asked about, so nobody
+/// is too late, whichever of the two rules for open work decides.
+#[test]
+fn an_answer_about_compiling_is_never_too_late_for_its_incident() {
+    use DiagnosticAnalysisStatus as Status;
+    let (mut waiting, focus) = question();
+    (waiting.episodes[0].analysis, waiting.episodes[0].issue) = (Status::Collecting, None);
+    let nobody = request_memory::memory_frame(4, vec![], true);
+    let over = observe(&nobody, Some(&super::after_fifteen_quiet_minutes(&waiting))).checkpoint;
+    let [ended] = over.episodes.as_slice() else { panic!("the answer is still to come") };
+    assert!(ended.lifecycle.has_ended());
+
+    let (source, input, rows) = captured(focus, true);
+    let records = super::operational_records(&rows);
+    let rows = super::original_rows(&rows, &records);
+    for asked in [&waiting, &over] {
+        let answered =
+            analyze_diagnostic_compilation_admission(&source, &input, &rows, asked, "2020-01-01T01:05:00Z", None)
+                .unwrap();
+        let [revision] = answered.revisions.as_slice() else { panic!("one incident asked") };
+        assert_eq!(revision.episode.lifecycle, asked.episodes[0].lifecycle);
+        assert_eq!(revision.episode.analysis, Status::Analyzed);
+        // The rules differ only about one that ended with a part of its answer, and nobody is asked about that one.
+        for analysis in [
+            Status::Pending,
+            Status::Deferred,
+            Status::Collecting,
+            Status::Partial,
+            Status::Analyzed,
+            Status::Recorded,
+            Status::Unresolved,
+        ] {
+            let mut incident = revision.episode.clone();
+            incident.analysis = analysis;
+            let ended_with_a_part = incident.lifecycle.has_ended() && analysis == Status::Partial;
+            let owes = incident.owes_primary_analysis();
+            assert_eq!(owes, analysis.needs_work() && !ended_with_a_part, "{analysis:?}");
+        }
+    }
+}
+
 #[test]
 fn missing_waiter_missing_gateway_duplicate_or_replaced_statement_never_settles_the_original_as_recovered() {
     let (checkpoint, focus) = question();
