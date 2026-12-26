@@ -3,6 +3,7 @@
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset,
     group_replication::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationPoint},
+    replication_trends::ReplicationCaptureScope,
 };
 
 use super::*;
@@ -41,7 +42,7 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
     assert_eq!(capture.manifest.status, CollectionStatus::Complete);
     let source = capture.manifest.description.as_ref().unwrap();
     assert_eq!(source.target, CollectionTarget::Shared(context.member.clone()));
-    let retained_context = group_replication_context(source).unwrap();
+    let (scope, retained_context) = recorded(source).unwrap();
     assert!(retained_context.has_qualified_local_owner());
     assert_eq!(retained_context.database_writable, None);
     let snapshot = source.observation.snapshot().unwrap();
@@ -56,7 +57,7 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
         else {
             panic!("native group point")
         };
-        assert!(culprit_core::telemetry::group_point_fits_source(point, source));
+        assert!(scope.accepts_group_point(&retained_context, point));
         assert_eq!(point.group_id(), expected_group);
         match point.as_ref() {
             MysqlGroupReplicationPoint::Member(member) => {
@@ -105,7 +106,7 @@ async fn owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead
         capture(&server, &mut captures, MysqlDataset::GroupReplication, &context, "owned-group-replication").await;
     assert_eq!(capture.manifest.status, CollectionStatus::Complete);
     let source = capture.manifest.description.as_ref().unwrap();
-    assert!(group_replication_context(source).is_ok());
+    assert!(matches!(recorded(source), Some((ReplicationCaptureScope::Group(..), _))));
     assert!(capture.records.is_empty());
     let snapshot = source.observation.snapshot().unwrap();
     assert!(

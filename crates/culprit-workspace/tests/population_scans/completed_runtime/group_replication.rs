@@ -165,3 +165,42 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     assert_same_section(section(&shared), section(&report));
     assert_eq!(copies(&shared.snapshot), copies(&report.snapshot));
 }
+
+/// A read of a member that failed, of a group and of a node, and a scan that keeps both.
+#[test]
+fn reads_of_a_member_stay_with_a_scan_of_the_same_engine() {
+    use culprit_mysql_knowledge::{group_replication::MYSQL_GROUP_REPLICATION_SOURCE, reads::sources::CLUSTER_HEALTH};
+    use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
+
+    let with_both = |json: &str| {
+        let mut scan: SnapshotDraft = serde_json::from_str(json).unwrap();
+        let failed = |reason| RecordedOperationalRead::Unavailable { reason };
+        let node = failed(culprit_model::message!("view.galera.invalid"));
+        scan.add(CLUSTER_HEALTH.name, MeasurementScope::Server, MysqlFact::Galera(node));
+        let group = failed(culprit_model::message!("view.group_replication.invalid"));
+        scan.add(MYSQL_GROUP_REPLICATION_SOURCE, MeasurementScope::Server, MysqlFact::GroupReplication(group));
+        scan
+    };
+    let both = culprit_portable_roster::builtin_subset(&[POSTGRES, MYSQL]).unwrap();
+    let analyzed =
+        |scan, engine| culprit_core::analysis::analyze_admitted(scan, &[], &both, both.require(&engine).unwrap());
+    let own = with_both(include_str!("../../../../../fixtures/mysql-demo.json"));
+    let report = analyzed(own.clone(), MYSQL).unwrap();
+    let [EngineReport::Mysql(MysqlReport::GroupReplication(group)), EngineReport::Mysql(MysqlReport::Galera(node))] =
+        report.sections.engine_reports().collect::<Vec<_>>()[..]
+    else {
+        panic!("both reports of MySQL, in the order that it chose")
+    };
+    assert_eq!(node[0].sources[0].state, SourceState::Unavailable);
+    assert_eq!(group[0].sources[0].state, SourceState::Unavailable);
+
+    let without_mysql = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
+    assert_eq!(
+        culprit_core::ResolvedSnapshot::resolve(&own, &without_mysql).err(),
+        Some(without_mysql.resolve(&MYSQL).unwrap_err())
+    );
+
+    let foreign = with_both(include_str!("../../../../../fixtures/postgres-demo.json"));
+    assert!(foreign.checked_pair().is_err());
+    assert!(analyzed(foreign, POSTGRES).is_err());
+}

@@ -1,23 +1,17 @@
-use super::{CollectionDescription, group_point_fits_source, group_replication_context};
-use crate::telemetry::SourceObservation;
-use crate::telemetry::{
-    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ReplicationGauge,
-    TelemetryRecord,
+//! A statistics row of a group belongs to the read of the statistics, live and in a saved capture.
+
+use super::*;
+use culprit_core::telemetry::ReplicationGauge;
+use culprit_model::SharedResourceKind;
+use culprit_mysql_knowledge::{
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    group_replication::{
+        MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember,
+        MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+    },
+    replication_trends::MysqlReplicationGauge,
 };
-use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
-use culprit_model::Counter;
-use culprit_model::SourceContinuity;
-use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceKind, StateSourceCoverage};
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
-use culprit_mysql_knowledge::group_replication::{
-    MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE,
-};
-use culprit_mysql_knowledge::group_replication::{
-    MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
-};
-use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
-use culprit_protocol::replication_pressure::ReplicationSource;
-use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
+
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
         group_id: "group-native".into(),
@@ -35,6 +29,7 @@ fn point() -> MysqlGroupReplicationPoint {
         local_rollback: Some(Counter::new(1)),
     }))
 }
+
 fn source() -> CollectionDescription {
     let member = culprit_mysql_knowledge::instance::resource(
         culprit_mysql_knowledge::reads::Flavor::Mysql,
@@ -57,7 +52,7 @@ fn source() -> CollectionDescription {
                     StateSourceCoverage::collected(MYSQL_GROUP_STATISTICS_SOURCE.into(), 1),
                 ],
             },
-            crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope {
+            EngineFact::Mysql(MysqlFact::GroupReplicationScope {
                 metadata: Box::new(MysqlGroupReplicationMetadata {
                     observed_at: "2020-01-01T00:00:00Z".into(),
                     group_id: Some("group-native".into()),
@@ -69,37 +64,67 @@ fn source() -> CollectionDescription {
         ),
     }
 }
+
 fn row(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
-    TelemetryRecord::Operational(crate::Observation::sample(
+    TelemetryRecord::Operational(Observation::sample(
         point.source(),
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-            crate::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
-        )),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(Box::new(point)))),
     ))
 }
+
 #[test]
-fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identity() {
+fn live_and_replayed_group_statistics_cannot_borrow_a_member_position() {
+    let bind = |header: &CollectionDescription| {
+        let SourceObservation::Snapshot {
+            snapshot,
+            scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { metadata })),
+            ..
+        } = &header.observation
+        else {
+            panic!()
+        };
+        let CollectionTarget::Shared(member) = &header.target else { panic!() };
+        let owner = InstanceCapture {
+            member: member.clone(),
+            process_epoch: header.partition.native_epoch().unwrap().into(),
+            observed_from: snapshot.observed_from.clone(),
+            observed_until: snapshot.observed_until.clone(),
+        };
+        let capture = FrozenCapture::GroupReplication {
+            owner,
+            metadata: *metadata.clone(),
+            points: vec![point()],
+            coverage: snapshot.sources.clone(),
+        };
+        bind_mysql_frozen(capture, &request(header))
+    };
+    let mut header = source();
+    let live = bind(&header).unwrap();
+    assert_eq!(live.description, header);
+    assert_eq!(live.records, [row(point())]);
+    assert!(!header.replication_samples(&live.records[0]).is_empty());
+
+    let SourceObservation::Snapshot { snapshot, .. } = &mut header.observation else { panic!() };
+    snapshot.sources = vec![
+        StateSourceCoverage::collected(MYSQL_GROUP_MEMBERS_SOURCE.into(), 1),
+        StateSourceCoverage::observed(MYSQL_GROUP_STATISTICS_SOURCE.into(), 0, false),
+    ];
+    assert!(bind(&header).is_err());
+    let (scope, context) = recorded(&header).unwrap();
+    assert!(!scope.accepts_group_point(&context, &point()));
+    assert!(header.replication_samples(&live.records[0]).is_empty());
+}
+
+#[test]
+fn a_stored_group_row_is_the_row_that_was_read() {
     let roster = culprit_portable_roster::builtin_roster();
-    let point = point();
     let source = source();
-    assert!(group_point_fits_source(&point, &source));
-    assert_eq!(
-        serde_json::from_value::<MysqlGroupReplicationPoint>(serde_json::to_value(&point).unwrap()).unwrap(),
-        point
-    );
-    let capture = CaptureIdentity { observation_id: "original".into(), revision: None };
-    let exported = ExportedRecord::new_in(
-        &source,
-        &capture,
-        row(point.clone()),
-        crate::test_support::engine(&roster, &source.target.engine()),
-    )
-    .unwrap();
-    assert_eq!(exported.record, row(point));
+    assert_eq!(exported(&source, row(point()), &roster).unwrap().record, row(point()));
     assert_eq!(source.snapshot_read_context().unwrap().database_writable, None);
     assert!(source.target.database().is_none());
 }
+
 #[test]
 fn recorded_group_gauges_require_the_original_source_key_and_clock() {
     let source = source();
@@ -130,35 +155,13 @@ fn recorded_group_gauges_require_the_original_source_key_and_clock() {
 }
 
 #[test]
-fn missing_required_nullable_fields_cannot_become_zero() {
-    for field in ["certification_queue", "conflicts", "applier_queue", "view_id"] {
-        let mut json = serde_json::to_value(point()).unwrap();
-        json["data"].as_object_mut().unwrap().remove(field);
-        assert!(serde_json::from_value::<MysqlGroupReplicationPoint>(json).is_err(), "{field}");
-    }
-}
-#[test]
 fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_family() {
-    let roster = culprit_portable_roster::builtin_subset(&[
-        culprit_portable_roster::engine_ids::POSTGRES,
-        culprit_portable_roster::engine_ids::MYSQL,
-    ])
-    .unwrap();
     for change in
         ["target", "member", "epoch", "engine", "group", "clock", "plugin", "layout", "dataset", "generic", "source"]
     {
         let mut source = source();
         match change {
-            "target" => {
-                source.target = culprit_model::identity::DatabaseIdentity::server(
-                    culprit_portable_roster::engine_ids::MYSQL,
-                    "db",
-                    "route.invalid",
-                    3306,
-                    None,
-                )
-                .into()
-            }
+            "target" => source.target = database(),
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     panic!()
@@ -169,21 +172,13 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
                 let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
                 *epoch = None;
             }
-            "engine" => {
-                let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
-                target.engine = culprit_portable_roster::engine_ids::POSTGRES;
-                let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
-                    panic!()
-                };
-                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
-            }
+            "engine" => belongs_to_another_engine(&mut source),
             "source" => source.source = "replication-channels".into(),
             _ => {
                 let SourceObservation::Snapshot {
                     snapshot,
                     header: None,
-                    scope:
-                        Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { metadata })),
+                    scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { metadata })),
                 } = &mut source.observation
                 else {
                     panic!()
@@ -199,46 +194,13 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
                 }
             }
         }
-        if change == "engine" {
-            assert!(group_replication_context(&source).is_err());
-        }
-        let owner_id = if change == "engine" {
-            culprit_portable_roster::engine_ids::POSTGRES
-        } else {
-            culprit_portable_roster::engine_ids::MYSQL
-        };
-        let specimen = row(point());
-        if change == "engine" {
-            let owner = roster.require(&source.target.engine()).unwrap();
-            let native = specimen.clone().into_export(&source, owner.spec()).expect_err(change);
-            assert_eq!(
-                native.diagnostic().unwrap().locator_in_test(),
-                Some("telemetry.export.scoped_operational_row_matches")
-            );
-        }
-        let error = ExportedRecord::new_in(
-            &source,
-            &CaptureIdentity { observation_id: "original".into(), revision: None },
-            specimen,
-            crate::test_support::engine(&roster, &owner_id),
-        )
-        .expect_err(change);
-        if change == "engine" {
-            assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.owner_matches_capture"));
-        }
+        is_refused(&source, row(point()), change);
     }
 }
+
 #[test]
 fn known_shared_instance_selection_is_required_without_database_scope_from_names() {
-    let source = source();
-    let CollectionTarget::Shared(resource) = source.target else { panic!() };
-    let request = CollectionRequest {
-        subject: CollectionSubject::Shared { resource },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
-            MysqlDataset::GroupReplication,
-        ))),
-        budget: CollectionBudget::default(),
-    };
+    let request = request(&source());
     assert!(request.validate().is_ok());
     let mut wrong = request.clone();
     wrong.subject = CollectionSubject::Database;
@@ -255,7 +217,7 @@ fn membership_failures_require_a_native_adverse_state_in_the_observed_group() {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { .. })),
+        scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { .. })),
     } = &mut header.observation
     else {
         panic!()
@@ -288,14 +250,4 @@ fn membership_failures_require_a_native_adverse_state_in_the_observed_group() {
             "{state} in {group}"
         );
     }
-}
-
-#[test]
-fn replacing_the_observer_namespace_invalidates_its_group_receipt() {
-    let mut source = source();
-    let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
-    target.namespace = NativeIdentity::new("mariadb-server-uid");
-    let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { panic!() };
-    *member = Some(target.clone());
-    assert!(group_replication_context(&source).is_err());
 }

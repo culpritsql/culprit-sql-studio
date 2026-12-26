@@ -440,7 +440,7 @@ fn bind_instance_rows(
 }
 
 #[cfg(test)]
-mod group_replication_tests;
+pub(crate) mod replication_tests;
 #[cfg(test)]
 mod scheduled_event_tests;
 #[cfg(test)]

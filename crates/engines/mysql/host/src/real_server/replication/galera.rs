@@ -26,8 +26,9 @@ async fn verify_native_component() {
     assert_eq!(captured.manifest.source_queries, 17);
     let source = captured.manifest.description.as_ref().unwrap();
     assert_eq!(source.target, CollectionTarget::Shared(context.member.clone()));
-    assert!(galera_context(source).unwrap().has_qualified_local_owner());
-    assert_eq!(galera_context(source).unwrap().database_writable, None);
+    let (scope, context) = recorded(source).unwrap();
+    assert!(context.has_qualified_local_owner());
+    assert_eq!(context.database_writable, None);
     let snapshot = source.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 1);
     assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Collected);
@@ -39,7 +40,7 @@ async fn verify_native_component() {
     else {
         panic!()
     };
-    assert!(galera_point_fits_source(point, source));
+    assert!(scope.accepts_galera_point(&context, point));
     assert_eq!(point.ready, Some(true));
     assert_eq!(point.connected, Some(true));
     assert_eq!(point.component_status.as_deref(), Some("Primary"));

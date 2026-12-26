@@ -1,31 +1,6 @@
 use super::*;
-use crate::galera::MARIADB_GALERA_FIELDS;
+use crate::replication_trends::capture_tests::galera_point as point;
 use culprit_model::{Counter, NativeIdentity, SharedResourceKind, SourceState, error::ErrorCode, format};
-
-fn point() -> MariadbGaleraPoint {
-    MariadbGaleraPoint {
-        observed_from: "2020-01-01T00:00:00Z".into(),
-        observed_until: "2020-01-01T00:00:01Z".into(),
-        available_variables: MARIADB_GALERA_FIELDS.map(str::to_owned).into(),
-        ready: Some(true),
-        connected: Some(true),
-        component_status: Some("Primary".into()),
-        local_state: Some("4".into()),
-        local_state_comment: Some("Synced".into()),
-        cluster_size: Some(Counter::new(3)),
-        cluster_state_uuid: Some("aaaaaaaa-0000-4000-8000-000000000001".into()),
-        local_state_uuid: Some("aaaaaaaa-0000-4000-8000-000000000001".into()),
-        node_uuid: Some("bbbbbbbb-0000-4000-8000-000000000002".into()),
-        receive_queue: Some(Counter::new(2)),
-        send_queue: Some(Counter::new(3)),
-        certification_failures: Some(Counter::new(9_007_199_254_740_993)),
-        applier_aborts: Some(Counter::new(7)),
-        replays: Some(Counter::new(11)),
-        local_commits: Some(Counter::new(u64::MAX)),
-        paused_fraction: Some("0.125000".into()),
-        paused_nanoseconds: Some(Counter::new(123_456_789)),
-    }
-}
 
 fn row(point: MariadbGaleraPoint) -> Row {
     Row {

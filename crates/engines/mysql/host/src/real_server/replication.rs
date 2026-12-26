@@ -1,4 +1,5 @@
 use super::operational::OwnedServer;
+use crate::captures::replication_tests::recorded;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;

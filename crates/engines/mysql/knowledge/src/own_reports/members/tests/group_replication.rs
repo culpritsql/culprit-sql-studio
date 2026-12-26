@@ -3,25 +3,8 @@ use crate::group_replication::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupStatistics,
 };
 use crate::replication_reports::group_replication::{MAX_GROUP_REPLICATION_ENTRIES, unavailable};
+use crate::replication_trends::capture_tests::group_statistics as statistics;
 use culprit_model::{Counter, SourceState, error::ErrorCode, format};
-
-fn statistics() -> MysqlGroupReplicationPoint {
-    MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
-        group_id: "group-native".into(),
-        member_id: "remote-member".into(),
-        channel: "group_replication_applier".into(),
-        observed_at: "2020-01-01T00:00:00.5Z".into(),
-        view_id: Some("view-original".into()),
-        certification_queue: Some(Counter::new(0)),
-        checked: Some(Counter::new(u64::MAX)),
-        conflicts: Some(Counter::new(9_007_199_254_740_993)),
-        rows_validating: None,
-        applier_queue: Some(Counter::new(3)),
-        remote_applied: None,
-        local_proposed: Some(Counter::new(17)),
-        local_rollback: Some(Counter::new(1)),
-    }))
-}
 
 fn row(point: MysqlGroupReplicationPoint) -> Row {
     Row {

@@ -1,11 +1,7 @@
 //! MySQL and MariaDB telemetry observations, replication membership, and metadata lock contexts.
 
-mod galera;
-mod group_replication;
 mod metadata_lock_context;
 mod replication_original;
 
-pub use galera::{galera_context, galera_point_fits_source};
-pub use group_replication::{group_point_fits_source, group_replication_context};
 pub use metadata_lock_context::MetadataLockContextDescription;
 pub use metadata_lock_context::MetadataLockContextReceipt;

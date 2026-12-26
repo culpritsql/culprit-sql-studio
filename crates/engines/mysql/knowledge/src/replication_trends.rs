@@ -490,6 +490,8 @@ pub fn channel_lag(data: &impl ChannelMeasurements) -> Option<GaugeSample> {
 }
 
 #[cfg(test)]
+pub(crate) mod capture_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
