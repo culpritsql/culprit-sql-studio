@@ -80,16 +80,34 @@ pub enum CollectedAnalysisLimit {
     ExecutionPopulationUnknown,
 }
 
+/// The part of an analysis that a limitation is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+#[serde(rename_all = "kebab-case")]
+pub enum LimitedPart {
+    /// A saved row, by its ID.
+    Row(OriginalDigest),
+    Query(String),
+    Plan(String),
+    Finding(String),
+}
+
 #[derive(Clone, Debug, Serialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CollectedAnalysisLimitation {
-    pub record_id: Option<OriginalDigest>,
+    /// Without it, the limitation is about the whole analysis.
+    pub about: Option<LimitedPart>,
     pub reason: CollectedAnalysisLimit,
 }
 
 impl CollectedAnalysisLimitation {
-    pub fn new(record_id: Option<OriginalDigest>, reason: CollectedAnalysisLimit) -> Self {
-        Self { record_id, reason }
+    pub fn new(about: Option<LimitedPart>, reason: CollectedAnalysisLimit) -> Self {
+        Self { about, reason }
+    }
+
+    /// `row` is the ID of the row, if the collector gave it one.
+    pub fn of_row(row: Option<impl Into<OriginalDigest>>, reason: CollectedAnalysisLimit) -> Self {
+        Self::new(row.map(|id| LimitedPart::Row(id.into())), reason)
     }
 }
 

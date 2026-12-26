@@ -2,7 +2,7 @@ use super::fixture::Fixture;
 use crate::capture_fixtures::query_cohorts::QueryCohortCase;
 use crate::capture_fixtures::query_cohorts::query_cohort_evidence;
 use culprit_core::{QueryStat, collected_analysis::CollectedQueryAnalysis, telemetry::*};
-use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, LimitedPart};
 use culprit_model::{
     plan::DefinitionPayload,
     runtime_measurement::{MeasurementValue, NativeDefinitionReference, RuntimeMetricKey},
@@ -396,8 +396,11 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
     assert!(insight.fix_sql.is_none());
     assert!(!insight.fix.is_empty() && !insight.verify.is_empty());
     assert!(
-        analysis.analyses[0].limitations.iter().any(|limit| limit.record_id.as_deref() == Some(archived.id.as_str())
-            && limit.reason == CollectedAnalysisLimit::ExecutableFixPrerequisitesUnknown)
+        analysis.analyses[0]
+            .limitations
+            .iter()
+            .any(|limit| limit.about == Some(LimitedPart::Query(archived.id.clone()))
+                && limit.reason == CollectedAnalysisLimit::ExecutableFixPrerequisitesUnknown)
     );
     assert!(analysis.context.records.iter().any(|row| matches!(&row.row.record,
         TelemetryRecord::PlanDefinition(plan) if matches!(&plan.plan,

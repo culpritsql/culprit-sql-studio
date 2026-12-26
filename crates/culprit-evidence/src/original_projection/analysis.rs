@@ -1,7 +1,7 @@
 //! Apply coverage and size limits to the complete report over authenticated captures.
 use culprit_model::{
     Result,
-    derived_diagnosis::{CollectedAnalysisLimit as Limit, CollectedAnalysisLimitation as Limitation},
+    derived_diagnosis::{CollectedAnalysisLimit as Limit, CollectedAnalysisLimitation as Limitation, LimitedPart},
     error_detail::DeliveryProblem,
     finding::Finding,
     locate_error,
@@ -121,7 +121,10 @@ pub fn apply_executable_fix_policy<'a, Facts: 'a, F: NativePlanFacts, C, V, W>(
         if let Some(fix) = &mut finding.fix
             && fix.sql.take().is_some()
         {
-            limitations.push(Limitation::new(Some(finding.id.to_string()), Limit::ExecutableFixPrerequisitesUnknown));
+            limitations.push(Limitation::new(
+                Some(LimitedPart::Finding(finding.id.to_string())),
+                Limit::ExecutableFixPrerequisitesUnknown,
+            ));
         }
     }
     for query in workload.into_iter().flat_map(|workload| &mut workload.queries) {
@@ -134,7 +137,10 @@ pub fn apply_executable_fix_policy<'a, Facts: 'a, F: NativePlanFacts, C, V, W>(
             changed |= culprit_protocol::synthesis_archived_advice::withhold_plan_sql(plan);
         }
         if changed {
-            limitations.push(Limitation::new(Some(query.id.clone()), Limit::ExecutableFixPrerequisitesUnknown));
+            limitations.push(Limitation::new(
+                Some(LimitedPart::Query(query.id.clone())),
+                Limit::ExecutableFixPrerequisitesUnknown,
+            ));
         }
     }
 }

@@ -942,7 +942,7 @@ mod tests {
             assessments: vec![],
             locked: vec![],
             limitations: vec![culprit_model::derived_diagnosis::CollectedAnalysisLimitation {
-                record_id: None,
+                about: None,
                 reason: culprit_model::derived_diagnosis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable,
             }],
             provenance: AnalysisProvenance {

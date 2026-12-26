@@ -1,7 +1,8 @@
 use super::{
-    CapturedTotals, CollectedAnalysisLimit, CollectedRuntimeTimeTotal, CountedWaits, MAX_EXACT_COUNT, MeasurementRules,
-    MeasurementValue, RecordedWork, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    RuntimeSummary, StatementOrigin, StatementReferences, TelemetryInterval, UnreadWork, WorkMeasure,
+    CapturedTotals, CollectedAnalysisLimit, CollectedRuntimeTimeTotal, CountedWaits, LimitedPart, MAX_EXACT_COUNT,
+    MeasurementRules, MeasurementValue, RecordedWork, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey,
+    RuntimeMetricUnit, RuntimeSummary, StatementOrigin, StatementReferences, TelemetryInterval, UnreadWork,
+    WorkMeasure,
 };
 use crate::{
     NativeIdentity, WaitClass,
@@ -76,7 +77,7 @@ fn weight_only_measured_fragments_and_preserve_unprojected_spread() {
     assert_eq!(aggregate.stddev, None);
     assert_eq!(limits.len(), 1);
     assert_eq!(limits[0].reason, CollectedAnalysisLimit::MetricNotProjected);
-    assert_eq!(limits[0].record_id.as_deref(), Some("group"));
+    assert_eq!(limits[0].about, Some(LimitedPart::Query("group".into())));
 }
 
 #[test]
@@ -193,7 +194,7 @@ fn a_fragment_outside_its_native_window_never_becomes_a_workload() {
     let rows = [(Some("fragment"), &row)];
     assert!(RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), RULES, &mut limits).unwrap().is_none());
     assert_eq!(limits.len(), 1);
-    assert_eq!(limits[0].record_id.as_deref(), Some("fragment"));
+    assert_eq!(limits[0].about, Some(LimitedPart::Row("fragment".into())));
     assert_eq!(limits[0].reason, CollectedAnalysisLimit::RuntimeBounds);
 }
 
@@ -234,7 +235,7 @@ fn incompatible_or_absent_reads_do_not_create_partial_totals_or_hide_runtime() {
         assert_eq!((total.logical_reads, total.physical_reads), (None, None));
         if unit.is_some() {
             assert_eq!(limits[0].reason, CollectedAnalysisLimit::MetricNotProjected);
-            assert_eq!(limits[0].record_id.as_deref(), Some("b"));
+            assert_eq!(limits[0].about, Some(LimitedPart::Row("b".into())));
         }
     }
 }

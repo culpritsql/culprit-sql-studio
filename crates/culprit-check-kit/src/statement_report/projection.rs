@@ -7,7 +7,7 @@ use super::{
 };
 use crate::statement_changes::{CountedStatements, StatementInterval, entry_key};
 use culprit_model::{
-    LocalizedText, NativeQueryIdentity, OriginalDigest, Result, WorkloadKind,
+    LocalizedText, NativeQueryIdentity, Result, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
     i18n::MessageValue,
     message,
@@ -79,20 +79,18 @@ pub fn project_population<Server: CountedServer>(
             None => row.sample,
         };
         let Some(metrics) = StatementQueryMetrics::from_sample(effective_sample)? else {
-            limitations.push(CollectedAnalysisLimitation::new(
-                row.record_id.map(OriginalDigest::from),
+            limitations.push(CollectedAnalysisLimitation::of_row(
+                row.record_id,
                 StatementQueryMetrics::unavailable_reason(effective_sample),
             ));
             denominator = None;
             partial = true;
-            record_definition_gap(&mut limitations, row.record_id.map(OriginalDigest::from), joined.copied());
+            record_definition_gap(&mut limitations, row.record_id, joined.copied());
             continue;
         };
         let Some(calls) = exact_calls(effective_sample) else {
-            limitations.push(CollectedAnalysisLimitation::new(
-                row.record_id.map(OriginalDigest::from),
-                CollectedAnalysisLimit::CounterPrecision,
-            ));
+            limitations
+                .push(CollectedAnalysisLimitation::of_row(row.record_id, CollectedAnalysisLimit::CounterPrecision));
             denominator = None;
             partial = true;
             continue;
@@ -100,7 +98,7 @@ pub fn project_population<Server: CountedServer>(
         // An unknown definition can hide the query, but never its measured work.
         denominator = denominator.and_then(|totals| totals.add(calls, metrics.total_time_ms));
         let Some((def, text)) = joined.copied().and_then(application_text::<Server>) else {
-            record_definition_gap(&mut limitations, row.record_id.map(OriginalDigest::from), joined.copied());
+            record_definition_gap(&mut limitations, row.record_id, joined.copied());
             partial = true;
             continue;
         };
@@ -110,9 +108,8 @@ pub fn project_population<Server: CountedServer>(
         let id = scoped_id(&effective_sample.identity)?;
         let mut query = build_query_stat::<Server>(id.clone(), text.into_owned(), metrics, effective_sample)?;
         query.text_is_cut = def.sql.is_cut();
-        let record_id = row.record_id.map(OriginalDigest::from);
         limitations
-            .extend(doubts::<Server>(def).map(|doubt| CollectedAnalysisLimitation::new(record_id.clone(), doubt)));
+            .extend(doubts::<Server>(def).map(|doubt| CollectedAnalysisLimitation::of_row(row.record_id, doubt)));
         let preceding =
             intervals.previous.as_ref().map(|interval| attach_baseline::<Server>(interval, &key, &mut query));
         let preceding = preceding.transpose()?.flatten();
@@ -236,28 +233,26 @@ fn doubts<Server: CountedServer>(definition: Definition<'_>) -> impl Iterator<It
 
 fn record_definition_gap(
     limitations: &mut Vec<CollectedAnalysisLimitation>,
-    record_id: Option<OriginalDigest>,
+    record_id: Option<&str>,
     def: Option<Definition<'_>>,
 ) {
     match def {
         None => {
-            limitations.push(CollectedAnalysisLimitation::new(
-                record_id.clone(),
-                CollectedAnalysisLimit::MissingQueryDefinition,
-            ));
             limitations
-                .push(CollectedAnalysisLimitation::new(record_id, CollectedAnalysisLimit::UnknownStatementOrigin));
+                .push(CollectedAnalysisLimitation::of_row(record_id, CollectedAnalysisLimit::MissingQueryDefinition));
+            limitations
+                .push(CollectedAnalysisLimitation::of_row(record_id, CollectedAnalysisLimit::UnknownStatementOrigin));
         }
         Some(def) => {
             if def.origin == StatementOrigin::Unknown {
-                limitations.push(CollectedAnalysisLimitation::new(
-                    record_id.clone(),
+                limitations.push(CollectedAnalysisLimitation::of_row(
+                    record_id,
                     CollectedAnalysisLimit::UnknownStatementOrigin,
                 ));
             }
             if !def.sql.is_available() {
                 limitations
-                    .push(CollectedAnalysisLimitation::new(record_id, CollectedAnalysisLimit::QueryTextUnavailable));
+                    .push(CollectedAnalysisLimitation::of_row(record_id, CollectedAnalysisLimit::QueryTextUnavailable));
             }
         }
     }

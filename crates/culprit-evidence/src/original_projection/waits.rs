@@ -112,7 +112,7 @@ impl<'a> WaitProjection<'a> {
                 Some(WaitDisposition::Ignore) => continue,
                 None | Some(WaitDisposition::Unknown) => {
                     complete = false;
-                    limitations.push(CollectedAnalysisLimitation::new(
+                    limitations.push(CollectedAnalysisLimitation::of_row(
                         export.record_id.clone(),
                         CollectedAnalysisLimit::UnknownWaitCategory,
                     ));
@@ -122,7 +122,7 @@ impl<'a> WaitProjection<'a> {
             let total = totals.entry(class).or_default();
             if !row.total.as_ref().is_some_and(|waited| total.add(waited, row.unit)) {
                 complete = false;
-                limitations.push(CollectedAnalysisLimitation::new(
+                limitations.push(CollectedAnalysisLimitation::of_row(
                     export.record_id.clone(),
                     CollectedAnalysisLimit::CounterPrecision,
                 ));

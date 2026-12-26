@@ -236,8 +236,11 @@ mod tests {
     };
     use culprit_evidence::analytical::evidence::EvidenceFamily;
     use culprit_model::{
-        NativePlanIdentity, derived_diagnosis::CollectedAnalysisLimit, finding::QueryRef,
-        runtime_measurement::RuntimeMetricKey, workload::family::RecordedQuery,
+        NativePlanIdentity,
+        derived_diagnosis::{CollectedAnalysisLimit, LimitedPart},
+        finding::QueryRef,
+        runtime_measurement::RuntimeMetricKey,
+        workload::family::RecordedQuery,
     };
 
     /// The example's own engine can't tell which queries are one statement. Here each text is one.
@@ -419,11 +422,12 @@ mod tests {
         let analyses = analyze_in(&capture, None, &crate::analysis::Pipeline::builtin(), &roster).unwrap();
         let [analysis] = analyses.analyses.as_slice() else { panic!("one population") };
         assert!(analysis.query_inputs.is_empty());
-        let id = &original.records()[runtime].row().record_id;
+        let row = original.records()[runtime].row().record_id.clone().map(LimitedPart::Row);
         assert!(
-            analysis.limitations.iter().any(|limit| {
-                &limit.record_id == id && limit.reason == CollectedAnalysisLimit::QueryTextUnavailable
-            })
+            analysis
+                .limitations
+                .iter()
+                .any(|limit| { limit.about == row && limit.reason == CollectedAnalysisLimit::QueryTextUnavailable })
         );
     }
 

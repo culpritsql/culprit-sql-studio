@@ -186,7 +186,7 @@ fn separate_sections_of_one_window_add_up_and_a_statement_left_out_is_told() {
     let hour = |time, total| section("a", time, &[("7", "SELECT 1", 10.0, total)]);
     let mut late = hour(NEXT_HOUR, 300.0);
     late.analysis.limitations =
-        vec![CollectedAnalysisLimitation { record_id: None, reason: Limit::MissingQueryDefinition }];
+        vec![CollectedAnalysisLimitation { about: None, reason: Limit::MissingQueryDefinition }];
     let [compared] = &compare(vec![hour(MORNING, 100.0)], vec![hour(MORNING, 100.0), late])[..] else {
         panic!("one execution population")
     };

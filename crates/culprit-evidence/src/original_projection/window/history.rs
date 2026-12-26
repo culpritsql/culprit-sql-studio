@@ -9,7 +9,7 @@ use culprit_model::{
     Result, TelemetryInterval,
     derived_diagnosis::{
         CollectedAnalysisLimit as Limit, CollectedAnalysisLimitation as Limitation, CollectedQueryInput,
-        CollectedQueryPopulation, runtime::CapturedTotals,
+        CollectedQueryPopulation, LimitedPart, runtime::CapturedTotals,
     },
     identity::NativePlanIdentity,
     locate_error,
@@ -205,7 +205,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             recorded_waits.push(wait);
             let key = source.group_key(&wait.key, &self.population)?;
             if !runtime_plans.contains(&(key.clone(), source.plan_key(&wait.key.references)?)) {
-                limitations.push(Limitation::new(record.record_id.clone(), Limit::WaitWithoutRuntime));
+                limitations.push(Limitation::of_row(record.record_id.clone(), Limit::WaitWithoutRuntime));
                 wait_joins_complete = false;
                 prepared.partial = true;
                 continue;
@@ -265,7 +265,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         let mut groups = Groups::new();
         for &(record, runtime) in &self.runtime {
             let mut omit = |reason| {
-                limitations.push(Limitation::new(record.record_id.clone(), reason));
+                limitations.push(Limitation::of_row(record.record_id.clone(), reason));
                 *partial = true;
             };
             let joined = resolve(&runtime.key.references)?;
@@ -286,7 +286,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
                 continue;
             }
             if runtime.key.references.plan.is_some() && joined.plan.is_none() {
-                limitations.push(Limitation::new(record.record_id.clone(), Limit::MissingPlanDefinition));
+                limitations.push(Limitation::of_row(record.record_id.clone(), Limit::MissingPlanDefinition));
             }
             let key = self.source.group_key(&runtime.key, &self.population)?;
             groups

@@ -1,8 +1,8 @@
 //! Project qualified application measurements. A missing plan cannot be reconstructed
 //! from another variant, and the engine owns interpretation of remote-page evidence.
 use super::{
-    Limit, Limitation, NativeGroup, NativePlanFacts, Plan, PlanVariant, PlanWire, QueryStat, ReadProjection, Result,
-    RuntimePageStatistics, RuntimeRow, TelemetryInterval, invalid, locate_error,
+    Limit, Limitation, LimitedPart, NativeGroup, NativePlanFacts, Plan, PlanVariant, PlanWire, QueryStat,
+    ReadProjection, Result, RuntimePageStatistics, RuntimeRow, TelemetryInterval, invalid, locate_error,
 };
 use crate::original_projection::window::NativeQuery;
 use culprit_model::{
@@ -25,7 +25,7 @@ impl Plan<'_> {
             plan.facts_mut().constants_redacted = true;
             return Ok(Some(plan));
         }
-        limitations.push(Limitation::new(Some(self.id.to_owned()), Limit::PlanUnavailable));
+        limitations.push(Limitation::new(Some(LimitedPart::Plan(self.id.to_owned())), Limit::PlanUnavailable));
         Ok(None)
     }
 }
@@ -91,7 +91,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     if temporary_work.is_none()
         && fragments.iter().any(|(_, row)| row.metric(&RuntimeMetricKey::TemporaryStorage).is_some())
     {
-        limitations.push(Limitation::new(Some(id.into()), Limit::MetricNotProjected));
+        limitations.push(Limitation::new(Some(LimitedPart::Query(id.into())), Limit::MetricNotProjected));
     }
     let native_plan_identity = plan
         .as_ref()

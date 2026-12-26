@@ -75,7 +75,7 @@ pub fn retained_summary<Row>(
             return Some(Box::new(summary));
         }
     }
-    limitations.push(CollectedAnalysisLimitation::new(
+    limitations.push(CollectedAnalysisLimitation::of_row(
         rows.first().and_then(|(record, _)| record.record_id.clone()),
         CollectedAnalysisLimit::MetricNotProjected,
     ));

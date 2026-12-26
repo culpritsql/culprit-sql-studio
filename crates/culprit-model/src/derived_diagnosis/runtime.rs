@@ -2,9 +2,10 @@
 //! membership, disjoint periods and source-scoped definition references.
 use super::{
     CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryRuntimeTotals, CollectedRuntimeTimeTotal,
+    LimitedPart,
 };
 use crate::{
-    NativeIdentity, OriginalDigest, Result, TelemetryInterval,
+    NativeIdentity, Result, TelemetryInterval,
     error_detail::DeliveryProblem,
     locate_error,
     native_counters::MAX_EXACT_COUNT,
@@ -340,10 +341,8 @@ impl RuntimeSummary {
                 RuntimeMetricKey::PhysicalReads => physical_reads.is_none(),
                 _ => true,
             }) {
-                limitations.push(CollectedAnalysisLimitation::new(
-                    record_id.map(OriginalDigest::from),
-                    CollectedAnalysisLimit::MetricNotProjected,
-                ));
+                limitations
+                    .push(CollectedAnalysisLimitation::of_row(record_id, CollectedAnalysisLimit::MetricNotProjected));
             }
         }
         if period.executions == 0 {
@@ -354,7 +353,7 @@ impl RuntimeSummary {
         if multiple {
             if stddev.is_some() {
                 limitations.push(CollectedAnalysisLimitation::new(
-                    Some(id.into()),
+                    Some(LimitedPart::Query(id.into())),
                     CollectedAnalysisLimit::MetricNotProjected,
                 ));
             }
@@ -392,10 +391,7 @@ fn measured_period(
     part.min_ms = duration.minimum.as_ref().and_then(measured);
     part.max_ms = duration.maximum.as_ref().and_then(measured);
     if duration.minimum.is_some() && part.min_ms.is_none() || duration.maximum.is_some() && part.max_ms.is_none() {
-        limitations.push(CollectedAnalysisLimitation::new(
-            record_id.map(OriginalDigest::from),
-            CollectedAnalysisLimit::CounterPrecision,
-        ));
+        limitations.push(CollectedAnalysisLimitation::of_row(record_id, CollectedAnalysisLimit::CounterPrecision));
     }
     part
 }
@@ -489,7 +485,7 @@ fn omitted<T>(
     reason: CollectedAnalysisLimit,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<T>> {
-    limitations.push(CollectedAnalysisLimitation::new(record_id.map(OriginalDigest::from), reason));
+    limitations.push(CollectedAnalysisLimitation::of_row(record_id, reason));
     Ok(None)
 }
 

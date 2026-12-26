@@ -98,7 +98,7 @@ impl CaptureExport for TestRow {
             representation_version: culprit_protocol::REPRESENTATION_VERSION,
             capture: capture.clone(),
             batch_id: batch_id(&capture.observation_id, record.stream)?,
-            record_id: Some(record.key.clone()),
+            record_id: Some(record.key.clone().into()),
             record,
         })
     }

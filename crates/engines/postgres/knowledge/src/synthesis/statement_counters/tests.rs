@@ -9,7 +9,7 @@ use culprit_check_kit::statement_report::{
 use culprit_model::{
     Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, Result,
     SharedResourceIdentity, SharedResourceKind, UtcInstant, WaitClass,
-    derived_diagnosis::CollectedAnalysisLimit,
+    derived_diagnosis::{CollectedAnalysisLimit, LimitedPart},
     plan::DefinitionPayload,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
@@ -198,7 +198,7 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
     let projection = project_population(point, &definitions, &Intervals::default(), scoped, |_| None).unwrap();
     assert!(projection.partial);
     assert!(projection.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::MissingQueryDefinition
-        && limit.record_id.as_deref() == Some("1")));
+        && limit.about == Some(LimitedPart::Row("1".into()))));
     let workload = projection.workload.unwrap();
     assert_eq!(workload.total_executions, 35.0);
     assert_eq!(workload.total_time_ms, 350.0);

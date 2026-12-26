@@ -175,7 +175,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
     ChangeEvent Changes JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
     StatementOutcomeCounts
-    CollectedAnalysisLimit CollectedAnalysisLimitation CollectedQueryPopulation
+    CollectedAnalysisLimit CollectedAnalysisLimitation LimitedPart CollectedQueryPopulation
     CollectedQueryInput CollectedQueryRuntimeTotals CollectedRuntimeTimeTotal
     CauseId CauseIdentity SubjectId
     DerivedDiagnosisCounts DerivedOutputGap EvidenceUse DerivedOutputCoverage DerivedOutputCoverageSet

@@ -45,7 +45,13 @@ fn work(calls: f64, elapsed_ms: f64, waits: &[(WaitClass, f64)]) -> RecordedWork
 
 fn row(stream: TelemetryStream, native_key: NativeRecordIdentity, record_id: String) -> DiagnosticEvidenceRef {
     let batch_id = batch_id("made-up", stream).unwrap();
-    DiagnosticEvidenceRef { stream, native_key, record_id, batch_id, ..made_up_engine::event_receipt() }
+    DiagnosticEvidenceRef {
+        stream,
+        native_key,
+        record_id: record_id.into(),
+        batch_id,
+        ..made_up_engine::event_receipt()
+    }
 }
 
 fn measured() -> DiagnosticEvidenceRef {
