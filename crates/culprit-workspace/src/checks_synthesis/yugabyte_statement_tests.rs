@@ -5,7 +5,11 @@ use crate::TelemetryRequest;
 use culprit_model::{Severity, derived_diagnosis::DerivedOutputCoverage, finding::Actionability};
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, connection::ConnectionSpec};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourceShutdown,
+    connection::ConnectionSpec,
+};
+use culprit_yugabyte_knowledge::{paged_capture::PLAN_CACHE, statements};
 use std::sync::Mutex;
 
 /// What the node says when it's asked at this time. It has one statement, and the plan that this one used last.
@@ -25,8 +29,57 @@ const USES_AN_INDEX: &str = r#"[{"Plan":{"Node Type":"Index Scan","Relation Name
     "Plan Width":8,"Index Cond":"(invoice_id = 7)"}}]"#;
 
 fn row(fields: &[(&'static str, &str)]) -> Reply {
-    let (names, values) = fields.iter().map(|(name, value)| (*name, (*value).to_owned())).unzip();
-    Reply::Rows(names, vec![values])
+    rows([fields.iter().map(|(name, value)| (*name, Some(*value))).collect()])
+}
+
+fn rows<'a>(rows: impl IntoIterator<Item = Vec<(&'static str, Option<&'a str>)>>) -> Reply {
+    let mut names = Vec::new();
+    let values = |row: Vec<(&'static str, Option<&'a str>)>| {
+        names = row.iter().map(|(name, _)| *name).collect();
+        row.into_iter().map(|(_, value)| value.map(str::to_owned)).collect()
+    };
+    let values = rows.into_iter().map(values).collect();
+    Reply::Rows(names, values)
+}
+
+/// `invoice_lines` with the index of its primary key. The key is hashed, as YugabyteDB does it if nobody says otherwise.
+fn table() -> Reply {
+    let named = [("native_id", "100"), ("schema_name", "public"), ("name", "invoice_lines"), ("kind", "r")];
+    let more = [("persistence", "p"), ("has_pk", "t"), ("owner_oid", "10"), ("row_estimate", "50000")];
+    let known = named.into_iter().chain(more).map(|(name, value)| (name, Some(value)));
+    rows([known.chain([("partition_of", None)]).collect()])
+}
+
+fn columns() -> Reply {
+    let column = |(ordinal, name): (usize, &str)| {
+        let id = format!("100:{ordinal}");
+        let values = format!(
+            r#"{{"schema_name":"public","table_name":"invoice_lines","column_name":"{name}","relation_oid":"100",
+                "ordinal":"{ordinal}","type_oid":"20","type_modifier":"-1","data_type":"bigint","nullable":false}}"#
+        );
+        let has_definition = Some("f".to_owned());
+        vec![Some(id), Some(values), None, has_definition]
+    };
+    let names = vec!["native_id", "native_values", "definition", "has_definition"];
+    Reply::Rows(
+        names,
+        ["id", "invoice_id", "line_total"].into_iter().enumerate().map(|(at, name)| column((at + 1, name))).collect(),
+    )
+}
+
+fn index(
+    id: &'static str,
+    name: &'static str,
+    primary: &'static str,
+    column: &'static str,
+) -> Vec<(&'static str, Option<&'static str>)> {
+    let named = [("native_id", id), ("schema_name", "public"), ("name", name), ("table_name", "invoice_lines")];
+    let state = [("primary", primary), ("unique", primary), ("ready", "t"), ("valid", "t"), ("access_method", "lsm")];
+    let key = [("key_numbers", column), ("key_count", "1"), ("attribute_count", "1"), ("options", "4")];
+    let types =
+        [("relation_oid", "100"), ("native_opclasses", "9942"), ("native_collations", "0"), ("key_opclasses", "")];
+    let known = named.into_iter().chain(state).chain(key).chain(types).map(|(name, value)| (name, Some(value)));
+    known.chain(["partition_of", "expression_md5", "predicate_md5"].map(|name| (name, None))).collect()
 }
 
 impl Node {
@@ -61,7 +114,7 @@ impl Node {
             sql if sql.contains("AS trusted") => row(&[("trusted", "true")]),
             sql if sql.contains("AS attname") => {
                 let columns = statement.iter().chain(&counted).chain(&docdb).chain(&on_disk).map(|(name, _)| *name);
-                let columns = columns.chain(["query", "toplevel"]).map(|name| vec![name.to_owned()]);
+                let columns = columns.chain(["query", "toplevel"]).map(|name| vec![Some(name.to_owned())]);
                 Reply::Rows(vec!["attname"], columns.collect())
             }
             sql if sql.contains("AS planid") => {
@@ -83,6 +136,13 @@ impl Node {
                 let epoch = [("observed_at", &*now), ("all_reset", "2020-01-01T05:10:00Z"), ("removals", "0")];
                 let block = [("toplevel", "true"), ("temp_block_bytes", "8192")];
                 row(&[&statement[..], &block, &counted, &docdb, &on_disk, &epoch].concat())
+            }
+            sql if sql.contains("AS row_estimate") => table(),
+            sql if sql.contains("AS native_values") => columns(),
+            sql if sql.contains("AS key_opclasses") => {
+                let own = index("101", "invoice_lines_pkey", "t", "1");
+                let used = (self.plan == USES_AN_INDEX).then(|| index("102", "ix_invoice_lines_invoice", "f", "2"));
+                rows([own].into_iter().chain(used))
             }
             _ => Reply::Empty,
         }
@@ -161,24 +221,32 @@ async fn the_heaviest_statement_of_a_node_with_little_work_needs_no_attention() 
     assert_eq!(heavy_statement(&report), Some((Severity::Low, Actionability::OptionalImprovement)));
 }
 
-/// The node keeps the plans of its statements. Until now nobody looked at them, so three checks never ran on YugabyteDB.
+/// The node keeps the plans of its statements. Whether an index is missing is known only with the list of its indexes, and
+/// only if that says which of their columns are hashed.
 #[tokio::test]
 async fn a_heavy_statement_is_judged_by_the_plan_that_its_node_used_last() {
     let counters = SnapshotDataset::StatementCounters;
     for (plan, is_reported) in [(READS_THE_WHOLE_TABLE, true), (USES_AN_INDEX, false)] {
+        let node = |clock, calls, busy_ms| Node { plan, ..at(clock, calls, busy_ms) };
         let reads = [
-            (SnapshotDataset::StatementDefinitions, at("11:15", 1, 10.0)),
-            (SnapshotDataset::RetainedPlans, Node { plan, ..at("11:20", 1, 10.0) }),
-            (counters, at("11:45", 24, 750.0)),
-            (counters, at("12:00", 424, 800_750.0)),
+            (SnapshotDataset::Tables, node("11:05", 1, 10.0)),
+            (SnapshotDataset::Columns, node("11:06", 1, 10.0)),
+            (SnapshotDataset::Indexes, node("11:07", 1, 10.0)),
+            (SnapshotDataset::StatementDefinitions, node("11:15", 1, 10.0)),
+            (SnapshotDataset::RetainedPlans, node("11:20", 1, 10.0)),
+            (counters, node("11:45", 24, 750.0)),
+            (counters, node("12:00", 424, 800_750.0)),
         ];
         let report = report(&reads).await;
-        assert_eq!(report.description.inputs.len(), 4, "the read, the one before it, the texts and the plans");
+        let checked = &report.description.finding_evaluations;
         let found = report.findings.iter().find(|row| row.finding.check == "filtered-scan");
-        assert_eq!(found.is_some(), is_reported, "{:?}", report.findings);
+        assert_eq!(found.is_some(), is_reported, "{:?} {checked:#?}", report.findings);
         let Some(found) = found else { continue };
-        let [_, text, _, plan] = found.inputs.as_slice() else { panic!("{:?}", found.inputs) };
-        assert_eq!(text.stream, plan.stream);
-        assert_ne!(text.capture_ref(), plan.capture_ref(), "the last link leads to the plan");
+        let definition = |input: &DiagnosticEvidenceRef| match &input.native_key {
+            NativeRecordIdentity::ObjectDefinition { source, .. } => Some(source.clone()),
+            _ => None,
+        };
+        let definitions: Vec<_> = found.inputs.iter().filter_map(definition).collect();
+        assert_eq!(definitions, [statements::SOURCE, PLAN_CACHE], "its links lead to the SQL and to the plan");
     }
 }
