@@ -2459,7 +2459,7 @@ async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence
     assert_eq!(entry.state, OutboxCaptureState::Incomplete);
     let capture_directory = outbox_path.join("captures").join(&entry.capture.observation_id);
     let bytes = std::fs::read(capture_directory.join("manifest.json")).unwrap();
-    assert_eq!(receipt.manifest_sha256, Some(culprit_model::plan::digest(&bytes)));
+    assert_eq!(receipt.manifest_sha256, Some(culprit_model::plan::digest(&bytes).into()));
     let manifest: CollectionManifest = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(manifest.capture, entry.capture);
     assert!(matches!(manifest.status, CollectionStatus::Incomplete(_)));

@@ -43,7 +43,7 @@ fn of_the_same_hash(id: &str) -> History {
 fn capture(at: &str) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: at.into(), revision: None },
-        manifest_sha256: digest(at.as_bytes()),
+        manifest_sha256: digest(at.as_bytes()).into(),
         source_scope_id: digest(b"source"),
     }
 }

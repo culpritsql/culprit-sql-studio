@@ -83,7 +83,7 @@ fn result(name: &str) -> DiagnosticCaptureRef {
                 sequence: "2".into(),
             }),
         },
-        manifest_sha256: digest(format!("manifest:{name}").as_bytes()),
+        manifest_sha256: digest(format!("manifest:{name}").as_bytes()).into(),
         source_scope_id: digest(b"focused-page-source-scope"),
     }
 }

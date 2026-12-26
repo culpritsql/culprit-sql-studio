@@ -202,7 +202,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
     let fixture = ManualArchive::new().await;
     let mut source = fixture.source.clone();
     let mut other = capture_reference(&fixture.original).unwrap();
-    other.manifest_sha256 = digest(b"not-the-original-manifest");
+    other.manifest_sha256 = digest(b"not-the-original-manifest").into();
     let SourceObservation::Snapshot {
         header: None,
         scope:

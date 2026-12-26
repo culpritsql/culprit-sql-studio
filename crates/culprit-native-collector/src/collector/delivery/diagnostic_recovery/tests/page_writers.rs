@@ -212,7 +212,7 @@ async fn archive_authenticates_the_writer_roster_and_every_original_role_without
             unreachable!()
         };
         match role {
-            "page" => page.payload_sha256 = digest(b"foreign mapped page body"),
+            "page" => page.payload_sha256 = digest(b"foreign mapped page body").into(),
             "candidate" => {
                 candidates.pop();
             }

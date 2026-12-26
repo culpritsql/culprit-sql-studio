@@ -434,7 +434,7 @@ pub fn readable_secondary_answer(
     let result = DiagnosticCaptureRef {
         capture: capture.clone(),
         source_scope_id: source.captured_range().unwrap().scope_id,
-        manifest_sha256: digest(b"recovery-result-manifest"),
+        manifest_sha256: digest(b"recovery-result-manifest").into(),
     };
     let exports = rows
         .into_iter()

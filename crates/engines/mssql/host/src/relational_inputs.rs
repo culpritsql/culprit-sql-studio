@@ -108,12 +108,12 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     .unwrap();
     definition.statement = MssqlCachedPayload {
         source_utf16_bytes: definition.context.source_text_bytes,
-        native_sha256: Some(digest(sql.as_bytes())),
+        native_sha256: Some(digest(sql.as_bytes()).into()),
         payload: DefinitionPayload::sql_with_grammar(sql, culprit_mssql_portable::PROFILE.grammar()),
     };
     definition.batch_plan = MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(xml.as_bytes())),
+        native_sha256: Some(digest(xml.as_bytes()).into()),
         payload: culprit_plans::redact::plan_in(&xml, culprit_mssql_portable::PLAN_POLICY),
     };
     definition.parameter_context_proof =

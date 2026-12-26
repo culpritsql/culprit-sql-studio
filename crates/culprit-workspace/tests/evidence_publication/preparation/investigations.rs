@@ -177,7 +177,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
     let recovery = focused_capture(&intent);
     let capture = DiagnosticCaptureRef {
         capture: recovery.manifest.capture.clone(),
-        manifest_sha256: recovery.manifest.digest().unwrap(),
+        manifest_sha256: recovery.manifest.digest().unwrap().into(),
         source_scope_id: recovery.manifest.source.captured_range().unwrap().scope_id,
     };
     let attempt = DiagnosticAttemptReceipt {

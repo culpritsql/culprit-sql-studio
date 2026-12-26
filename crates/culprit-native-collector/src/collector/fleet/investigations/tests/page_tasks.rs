@@ -523,7 +523,7 @@ async fn changed_route_refuses_before_open_and_failed_native_describe_keeps_the_
             )
             .unwrap();
             assert!(bytes.len() <= crate::collector::collection_files::MAX_MANIFEST_BYTES);
-            assert_eq!(receipt.manifest_sha256, Some(digest(&bytes)));
+            assert_eq!(receipt.manifest_sha256, Some(digest(&bytes).into()));
             let manifest: CollectionManifest = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
             assert!(manifest.description.is_none());

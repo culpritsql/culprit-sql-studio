@@ -65,7 +65,7 @@ fn execution_profile_replay_rechecks_both_current_work_and_activity_receipts() {
 
     let mut focus = fixture.focus.clone();
     let mut foreign = fixture.work_ref.clone();
-    foreign.payload_sha256 = digest(b"other-work-body");
+    foreign.payload_sha256 = digest(b"other-work-body").into();
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(proof)) =
         &mut focus.prerequisite
     else {

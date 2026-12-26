@@ -19,6 +19,7 @@ use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 pub(super) use metadata::MetadataAccounting;
 pub use original::EvidenceMetadataLookup;
 use original::OriginalRead;
+pub(super) use original::metadata_reference;
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -163,7 +164,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                     return Err(capacity());
                 }
                 if references.iter().any(|reference| {
-                    !reference.is_valid()
+                    !reference.can_be_opened()
                         || reference.capture != first.capture
                         || reference.manifest_sha256 != first.manifest_sha256
                         || reference.source_scope_id != first.source_scope_id
@@ -189,7 +190,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     ) -> Result<EvidenceMetadataLookup<D>> {
         let range_id = range_id_for(&self.service.contract, &reference.capture)?;
         self.perform(
-            |_| if reference.is_valid() { Ok(()) } else { Err(DeliveryProblem::InvalidContract.error()) },
+            |_| if reference.can_be_opened() { Ok(()) } else { Err(DeliveryProblem::InvalidContract.error()) },
             |service, budget, fence| async move {
                 OriginalRead::open(service, &range_id, budget, fence).await?.metadata(reference).await
             },

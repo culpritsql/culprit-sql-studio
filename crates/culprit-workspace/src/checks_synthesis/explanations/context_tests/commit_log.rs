@@ -366,10 +366,10 @@ async fn commit_wait_authority_requires_the_exact_primary_receipt_and_complete_a
 
     original.gaps = &[];
     let mut changed = reference.clone();
-    changed.payload_sha256 = digest(b"another-original-activity-body");
+    changed.payload_sha256 = digest(b"another-original-activity-body").into();
     assert!(changed.is_valid());
     assert!(explain_in(&[&original], &changed, access).is_err());
-    replace_first_payload_digest(&mut original, changed.payload_sha256.clone());
+    replace_first_payload_digest(&mut original, changed.payload_sha256.as_str().into());
     assert!(explain_in(&[&original], &changed, access).is_err());
 }
 

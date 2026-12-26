@@ -34,7 +34,7 @@ fn page(hour: u32, waited_for: Option<ObservedWaitResource>, longest: Option<u64
     let digest = Digest::json(&hour).unwrap().as_str().to_owned();
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: format!("poll {hour}"), revision: None },
-        manifest_sha256: digest.clone(),
+        manifest_sha256: digest.as_str().into(),
         source_scope_id: digest,
     };
     let wait = SeenWait { at: at(hour), capture, waiting: 1, longest: longest.map(Counter::new), taken };

@@ -122,7 +122,7 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
                 point.catchup_distance_bytes = Counter::new(1);
             }
             "ordinal" => changed.origin.positions[0].row_ordinal = 1,
-            "digest" => changed.origin.positions[0].payload_sha256 = digest(b"replacement"),
+            "digest" => changed.origin.positions[0].payload_sha256 = digest(b"replacement").into(),
             "dataset" => {
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
                     &mut changed.description.observation

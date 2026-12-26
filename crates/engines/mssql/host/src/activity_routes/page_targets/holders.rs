@@ -358,7 +358,7 @@ async fn a_withheld_token_keeps_the_actual_rechecks_null_native_fields_and_origi
     assert_eq!(value["native_task"]["blocking_session_id"], serde_json::Value::Null);
     let text = serde_json::to_string(&receipt).unwrap();
     assert!(!text.contains(&scenario.rows[0].statement_identity.as_ref().unwrap().id));
-    assert!(!text.contains(&scenario.references[0].manifest_sha256));
+    assert!(!text.contains(scenario.references[0].manifest_sha256.as_str()));
     assert!(!text.contains("SELECT"));
     let before = scenario.page.clone();
     let mut outcomes = BTreeMap::new();

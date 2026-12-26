@@ -207,7 +207,7 @@ fn build_scalar_retained(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
                     ),
                     source_utf16_bytes: Some(Counter::new(sql.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(sql.as_bytes())),
+                    native_sha256: Some(digest(sql.as_bytes()).into()),
                 },
                 module_parameters: None,
                 current_type_schema: None,
@@ -222,7 +222,7 @@ fn build_scalar_retained(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
                     source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(xml.as_bytes())),
+                    native_sha256: Some(digest(xml.as_bytes()).into()),
                 },
             };
             def.parameter_context_proof = Some(bind_retained_parameter_context(source, &def, param_ctx).unwrap());
@@ -258,7 +258,7 @@ fn build_scalar_retained(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
                     ),
                     source_utf16_bytes: Some(Counter::new(sql.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(sql.as_bytes())),
+                    native_sha256: Some(digest(sql.as_bytes()).into()),
                 },
                 module_parameters: None,
                 current_type_schema: None,
@@ -273,7 +273,7 @@ fn build_scalar_retained(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                     ),
                     source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
-                    native_sha256: Some(digest(xml.as_bytes())),
+                    native_sha256: Some(digest(xml.as_bytes()).into()),
                 },
             };
             def.parameter_context_proof = Some(bind_retained_parameter_context(source, &def, param_ctx).unwrap());

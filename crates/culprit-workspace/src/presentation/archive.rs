@@ -11,7 +11,7 @@ use culprit_core::{
     collected_analysis::CollectedEvidenceContext, evidence::EvidenceCapture,
     retained_synthesis::report_parts::ReportPartsBuilder,
 };
-use culprit_model::{Roster, disclosure::SqlDisclosure};
+use culprit_model::{Roster, advice_sql::for_any_reader, disclosure::SqlDisclosure};
 use culprit_model::{error::Result, error_detail::DeliveryProblem, format, identity::NativeIdentity, t};
 use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_warehouse::evidence::Analysis;
@@ -48,7 +48,8 @@ pub fn present_captures(
     captures: ReadCaptures,
     output: &mut impl EvidencePresenter,
 ) -> Result<bool> {
-    present_selected(plan, &captures, service.roster(), service.pipeline(), output)?;
+    // The JSON is put together before the host writes it, so the scope of its writer would come too late.
+    for_any_reader(|| present_selected(plan, &captures, service.roster(), service.pipeline(), output))?;
     Ok(captures.is_read_complete())
 }
 
@@ -161,7 +162,7 @@ pub fn present_source_overhead(
 ) -> Result<bool> {
     let complete = metadata.is_read_complete();
     let analysis = resources::source_overhead_in(metadata, roster)?;
-    output.emit(&analysis, || native::collected_source_overhead(&analysis))?;
+    for_any_reader(|| output.emit(&analysis, || native::collected_source_overhead(&analysis)))?;
     Ok(complete)
 }
 

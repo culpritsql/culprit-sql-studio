@@ -45,11 +45,11 @@ fn historical_references_must_match_their_link_even_when_the_payload_was_not_reo
         match stale {
             "capture" => link.capture.capture = other.capture,
             "manifest" => link.capture.manifest_sha256 = other.manifest_sha256,
-            "scope" => link.capture.source_scope_id = other.manifest_sha256,
-            "row" => link.reference.as_mut().unwrap().payload_sha256.clear(),
+            "scope" => link.capture.source_scope_id = other.manifest_sha256.as_str().into(),
+            "row" => link.reference.as_mut().unwrap().payload_sha256 = Default::default(),
             "missing" => {
                 link.reference = None;
-                link.capture.manifest_sha256.clear();
+                link.capture.manifest_sha256 = Default::default();
             }
             _ => unreachable!(),
         }

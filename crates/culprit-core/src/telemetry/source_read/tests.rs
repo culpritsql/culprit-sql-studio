@@ -390,7 +390,7 @@ fn revision_keeps_basis_after_latest_changes_and_refuses_erasing_stage_or_replac
     else {
         panic!()
     };
-    report.observation.payload_sha256 = digest(b"foreign-gateway-original");
+    report.observation.payload_sha256 = digest(b"foreign-gateway-original").into();
     assert!(report.is_valid(), "a structurally valid foreign receipt still cannot replace the enrolled prerequisite");
     assert!(DiagnosticRevision::between(Some(&enrolled), replaced, "2020-01-01T12:00:03Z").is_err());
 }
@@ -560,7 +560,7 @@ fn result_capture(original: &Original) -> DiagnosticCaptureRef {
                 sequence: "3".into(),
             }),
         },
-        manifest_sha256: digest(b"actual-completed-source-read-manifest"),
+        manifest_sha256: digest(b"actual-completed-source-read-manifest").into(),
         source_scope_id: description(original, "2020-01-01T12:00:03Z").captured_range().unwrap().scope_id,
     }
 }
@@ -734,7 +734,7 @@ fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
     assert!(revision.is_valid());
     let mut other = result;
     other.capture.observation_id = "different-completed-compilation-history".into();
-    other.manifest_sha256 = digest(b"another actual result");
+    other.manifest_sha256 = digest(b"another actual result").into();
     assert!(seal(other).is_err());
 }
 
@@ -891,7 +891,7 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     else {
         panic!()
     };
-    observation.payload_sha256 = digest(b"different-valid-digest");
+    observation.payload_sha256 = digest(b"different-valid-digest").into();
     assert!(changed.is_valid());
     assert!(!changed.matches_prerequisite_input(
         &original.source,

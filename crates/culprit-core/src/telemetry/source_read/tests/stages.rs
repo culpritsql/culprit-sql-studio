@@ -78,7 +78,7 @@ fn exact_focus_transition_preserves_siblings_and_rejects_same_question_rebinding
     stages.transition(&compiler.focus, SourceReadStageState::Collecting, DiagnosticLifecycle::Active).unwrap();
     assert_eq!(stages.get(log.focus.question), Some(&sibling));
     let mut foreign = compiler.focus.clone();
-    foreign.basis.manifest_sha256 = digest(b"foreign-native-original");
+    foreign.basis.manifest_sha256 = digest(b"foreign-native-original").into();
     assert!(foreign.is_valid());
     assert!(!stages.needs_admission(&foreign, DiagnosticLifecycle::Active));
     let before = stages.clone();
@@ -218,7 +218,7 @@ fn one_exhaustive_reference_owner_retains_prerequisites_and_still_obeys_revision
     for ordinal in 0..MAX_DIAGNOSTIC_INPUTS {
         let mut reference = compiler.focus.basis.as_ref().clone();
         reference.row_ordinal = ordinal as u32;
-        reference.payload_sha256 = digest(format!("controlled-distinct-input-{ordinal}").as_bytes());
+        reference.payload_sha256 = digest(format!("controlled-distinct-input-{ordinal}").as_bytes()).into();
         if !overflowing.inputs.contains(&reference) {
             overflowing.inputs.push(reference);
         }

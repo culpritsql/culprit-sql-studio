@@ -1,6 +1,9 @@
 //! Delegation/cancellation/presentation only. The Engine controls reopen genuine canonical archive originals.
 
-use super::super::incidents::tests::{Host, body, report};
+use super::super::{
+    contract_tests::disclosure_probe::OriginalDigests,
+    incidents::tests::{Host, body, report},
+};
 use super::*;
 use culprit_checks::case::Case;
 use culprit_core::*;
@@ -166,6 +169,11 @@ async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unkn
     let value = body(&result);
     assert_eq!(value["discovery_complete"], false);
     assert_eq!(value["workload"], json!({ "kind": "not-requested" }));
+    let originals = OriginalDigests::default().withheld_in(&window_report(&host));
+    assert!(!originals.is_empty());
+    assert_eq!(originals.shown_in(&serde_json::to_string(&result).unwrap()), None);
+    let incident = &value["incidents"]["incidents"][0];
+    assert_eq!(incident["revision_reference"]["payload_sha256"], "withheld", "{incident}");
     assert!(value["next"]["selection_key"].is_string());
     assert_eq!(value["request"]["as_of"], request(&host).as_of);
     assert_eq!(reader.calls.load(Ordering::SeqCst), 1);

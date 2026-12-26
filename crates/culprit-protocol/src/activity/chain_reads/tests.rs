@@ -22,13 +22,13 @@ fn parent() -> DiagnosticEvidenceRef {
     DiagnosticEvidenceRef {
         capture: CaptureIdentity { observation_id: "poll".into(), revision: None },
         origin: EvidenceOrigin::Capture,
-        manifest_sha256: digest(),
+        manifest_sha256: digest().into(),
         source_scope_id: digest(),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(answer().key),
         batch_id: digest(),
         record_id: digest(),
-        payload_sha256: digest(),
+        payload_sha256: digest().into(),
         representation_version: crate::REPRESENTATION_VERSION,
         row_ordinal: 0,
     }

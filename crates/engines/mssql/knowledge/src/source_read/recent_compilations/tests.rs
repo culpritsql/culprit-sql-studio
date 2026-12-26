@@ -138,7 +138,7 @@ fn a_saved_answer_has_to_agree_with_every_query_that_can_still_be_read() {
 #[test]
 fn a_query_of_another_answer_is_refused() {
     let mut other = rows(&[query(1, None)]);
-    other[0].0.manifest_sha256 = culprit_model::plan::digest(b"another answer");
+    other[0].0.manifest_sha256 = culprit_model::plan::digest(b"another answer").into();
     let read = receipts(QUERY_COMPILATION.id, SourceState::Collected);
     assert!(RecentCompilationsAnswer::from_compilations(read, borrowed(&other)).is_err());
 }

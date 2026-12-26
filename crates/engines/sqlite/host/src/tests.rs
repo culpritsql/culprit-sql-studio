@@ -1,6 +1,6 @@
 use super::*;
 use culprit_model::{
-    CaptureIdentity, error::Result, error_detail::CollectionStop, interactive::ExplainMode,
+    CaptureIdentity, advice_sql::for_any_reader, error::Result, error_detail::CollectionStop, interactive::ExplainMode,
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::provider_observation::ProviderReadKind;
@@ -217,6 +217,7 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
             writer.busy_timeout(Duration::from_millis(20)).unwrap();
             writer.execute("UPDATE items SET name='private-value'", []).unwrap();
             let mut cursor = None;
+            let (mut stored, mut shown) = (String::new(), String::new());
             loop {
                 let CollectionRead::Page { records, next_cursor } = source
                     .read_page(dataset.stream(), cursor.as_deref())
@@ -237,12 +238,19 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
                     )
                     .unwrap();
                 }
-                assert!(!serde_json::to_string(&records).unwrap().contains("private-value"));
+                stored += &serde_json::to_string(&records).unwrap();
+                shown += &for_any_reader(|| serde_json::to_string(&records)).unwrap();
                 cursor = next_cursor;
                 if cursor.is_none() {
                     break;
                 }
             }
+            assert!(!stored.contains("private-value"));
+            // The SQL of an index can have a value too, so only a store gets the digest that tells its versions apart.
+            let version = culprit_model::plan::digest(b"CREATE INDEX ix_name ON items(name)");
+            let has_indexes = matches!(dataset, SnapshotDataset::Indexes | SnapshotDataset::Objects);
+            assert_eq!(stored.contains(&version), has_indexes, "{dataset:?}");
+            assert!(!shown.contains(&version), "{dataset:?}");
             let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
             assert!(completed.observation.covers_request(), "{dataset:?}: {:?}", completed.observation);
             assert_eq!(source.close().await, SourceShutdown::Quiescent);

@@ -8,7 +8,7 @@ fn capture(id: &str) -> DiagnosticCaptureRef {
             observation_id: id.into(),
             revision: Some(CaptureRevision { outbox_id: "box".into(), owner_epoch: "1".into(), sequence: "1".into() }),
         },
-        manifest_sha256: "1".repeat(64),
+        manifest_sha256: "1".repeat(64).into(),
         source_scope_id: "2".repeat(64),
     }
 }

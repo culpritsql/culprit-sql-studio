@@ -59,12 +59,12 @@ fn focus() -> ActivityWaitFocus {
                 origin: Default::default(),
                 batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
                 capture,
-                manifest_sha256: digest(b"manifest"),
+                manifest_sha256: digest(b"manifest").into(),
                 source_scope_id: digest(b"scope"),
                 stream: TelemetryStream::ActivityObservations,
                 native_key: NativeRecordIdentity::Activity(original.key.clone()),
                 record_id: digest(b"record"),
-                payload_sha256: digest(b"payload"),
+                payload_sha256: digest(b"payload").into(),
                 representation_version: REPRESENTATION_VERSION,
                 row_ordinal: 0,
             },
@@ -531,7 +531,7 @@ fn page_wait_tasks_require_the_original_activity_owner_and_ordered_native_clock(
     let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else { unreachable!() };
     *epoch = Some("restarted".into());
     let mut replaced = original.clone();
-    replaced.manifest_sha256 = digest(b"another-original");
+    replaced.manifest_sha256 = digest(b"another-original").into();
     for mismatched in [
         restarted,
         receipt(Some(replaced), Some(true), &at),
@@ -639,7 +639,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
     else {
         unreachable!()
     };
-    result.focus.parent.manifest_sha256 = digest(b"another original capture");
+    result.focus.parent.manifest_sha256 = digest(b"another original capture").into();
     assert!(result.is_valid());
     assert_ne!(source.captured_range().unwrap().scope_id, scope);
     assert_ne!(source.scoped_id("native-observation", &"native-row").unwrap(), record);
@@ -725,7 +725,7 @@ fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_re
         let mut changed = first.clone();
         match field {
             "ordinal" => changed.participant.parent.row_ordinal += 1,
-            "manifest" => changed.participant.parent.manifest_sha256 = digest(b"another manifest"),
+            "manifest" => changed.participant.parent.manifest_sha256 = digest(b"another manifest").into(),
             "source" => changed.participant.source = "another native source".into(),
             "epoch" => changed.participant.epoch = "another source incarnation".into(),
             "clock" => changed.participant.original_observed_at = "2020-01-01T00:00:01Z".into(),

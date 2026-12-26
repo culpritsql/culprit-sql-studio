@@ -119,6 +119,59 @@ pub fn violation(output: &str) -> Option<String> {
     [COLUMN, TABLE, SCHEMA].into_iter().find_map(|name| cut_name(&folded, name))
 }
 
+/// The digests of rows, of captures and of texts with their values. An original can have a value that an answer leaves
+/// out, and its digest would confirm a guess of it, so only somebody with the originals gets one. They are looked for by
+/// themselves and not by the name of a field, so one that gets into an answer under another name is found too.
+#[derive(Default)]
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub struct OriginalDigests(BTreeSet<String>);
+
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+impl OriginalDigests {
+    /// Adds the digest that whoever tries values would make of an original.
+    pub fn of(mut self, original: &[u8]) -> Self {
+        self.0.insert(culprit_model::plan::digest(original));
+        self
+    }
+
+    /// Adds the digest that a store has of an original.
+    pub fn known(mut self, digest: &str) -> Self {
+        self.0.insert(digest.to_owned());
+        self
+    }
+
+    /// Adds every digest that `record` has for a store and withholds from a reader without the originals.
+    pub fn withheld_in(mut self, record: &impl serde::Serialize) -> Self {
+        let shown = culprit_model::advice_sql::for_any_reader(|| serde_json::to_value(record)).unwrap();
+        self.add(&serde_json::to_value(record).unwrap(), &shown);
+        self
+    }
+
+    fn add(&mut self, stored: &Value, shown: &Value) {
+        match (stored, shown) {
+            (Value::Object(stored), Value::Object(shown)) => {
+                stored.iter().for_each(|(name, value)| self.add(value, &shown[name]));
+            }
+            (Value::Array(stored), Value::Array(shown)) => {
+                stored.iter().zip(shown).for_each(|(stored, shown)| self.add(stored, shown));
+            }
+            (Value::String(digest), Value::String(shown)) if shown == "withheld" => {
+                self.0.insert(digest.clone());
+            }
+            _ => {}
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// One of them that `output` has.
+    pub fn shown_in(&self, output: &str) -> Option<&str> {
+        self.0.iter().map(String::as_str).find(|digest| output.contains(digest))
+    }
+}
+
 /// The names that `output` should show and doesn't.
 #[allow(dead_code, reason = "Not every package that shares this file uses it")]
 pub fn hidden_names(output: &str, names: &[&'static str]) -> Vec<&'static str> {

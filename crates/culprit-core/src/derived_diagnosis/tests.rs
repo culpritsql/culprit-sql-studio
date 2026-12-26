@@ -45,7 +45,7 @@ fn capture(id: &str) -> DiagnosticCaptureRef {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(id.as_bytes()),
+        manifest_sha256: digest(id.as_bytes()).into(),
         source_scope_id: digest(b"controlled-scope"),
     }
 }
@@ -60,7 +60,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         native_key: NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: digest(b"revision") },
         batch_id: batch_id(id, TelemetryStream::OperationalSamples).unwrap(),
         record_id: digest(b"record"),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     }
@@ -226,13 +226,13 @@ fn capture_membership_does_not_claim_row_authentication_and_exact_manifest_chang
         header.contains_capture_for(&row),
         "the input resolver, not header membership, authenticates row positions"
     );
-    row.manifest_sha256 = digest(b"tampered original");
+    row.manifest_sha256 = digest(b"tampered original").into();
     assert!(!header.contains_capture_for(&row));
     let mut header = header;
     header.inputs.push(header.inputs[0].clone());
     header.analysis_id = header.expected_analysis_id().unwrap();
     assert!(!header.is_valid());
-    header.inputs[1].capture.manifest_sha256 = digest(b"contradictory capture manifest");
+    header.inputs[1].capture.manifest_sha256 = digest(b"contradictory capture manifest").into();
     header.analysis_id = header.expected_analysis_id().unwrap();
     assert!(!header.is_valid(), "one original capture cannot claim two manifest bodies");
 }
@@ -318,7 +318,7 @@ fn version_exact_inputs_and_approved_labels_choose_analysis_identity_without_bec
     changed.rules_version = "rules-2".into();
     assert_ne!(changed.expected_analysis_id().unwrap(), id);
     changed = header.clone();
-    changed.inputs[0].capture.manifest_sha256 = digest(b"new native original");
+    changed.inputs[0].capture.manifest_sha256 = digest(b"new native original").into();
     assert_ne!(changed.expected_analysis_id().unwrap(), id);
     changed = header.clone();
     changed.display.connection_alias = "Another alias".into();

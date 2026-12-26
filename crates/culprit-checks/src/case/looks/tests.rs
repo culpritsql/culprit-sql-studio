@@ -34,7 +34,7 @@ fn minute(at: u32) -> String {
 fn receipt(session: &str, at: u32) -> DiagnosticEvidenceRef {
     let mut row = made_up_engine::receipt(&row(session));
     row.capture.observation_id = format!("poll-{at}");
-    row.manifest_sha256 = digest(format!("poll-{at}").as_bytes());
+    row.manifest_sha256 = digest(format!("poll-{at}").as_bytes()).into();
     row.batch_id = batch_id(&row.capture.observation_id, row.stream).unwrap();
     row
 }

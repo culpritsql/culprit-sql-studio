@@ -358,7 +358,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
                 native_key: exported.record.native_identity(),
                 batch_id: exported.batch_id.clone(),
                 record_id: exported.record_id.clone().unwrap(),
-                payload_sha256: exported.payload_sha256().unwrap(),
+                payload_sha256: exported.payload_sha256().unwrap().into(),
                 representation_version: exported.representation_version,
                 row_ordinal: 0,
             }

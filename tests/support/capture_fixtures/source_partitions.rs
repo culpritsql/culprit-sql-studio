@@ -277,7 +277,7 @@ fn workload_payload_plan(raw: &str) -> MssqlCachedPayload {
 fn workload_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(raw.as_bytes())),
+        native_sha256: Some(digest(raw.as_bytes()).into()),
         payload,
     }
 }

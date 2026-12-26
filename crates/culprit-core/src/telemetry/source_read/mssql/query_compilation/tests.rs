@@ -243,7 +243,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
     };
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: "owned-compilation-answer".into(), revision: capture.revision },
-        manifest_sha256: digest(b"compilation-manifest"),
+        manifest_sha256: digest(b"compilation-manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let mut values = Originals { original_source, original, focus, source, capture, rows: vec![] };
@@ -345,7 +345,7 @@ fn native_compilation_selection_bounds_the_complete_roster_before_filtering() {
     assert_eq!(select(&values.capture, limit).unwrap(), QueryCompilationSelection::NotObserved);
     assert!(select(&values.capture, limit + 1).is_err());
     let mut invalid = values.capture;
-    invalid.manifest_sha256.clear();
+    invalid.manifest_sha256 = Default::default();
     assert!(select(&invalid, 0).is_err());
 }
 
@@ -497,7 +497,7 @@ fn answer_requires_original_receipts_and_cannot_drop_competing_evidence_or_relab
     values.rows[0].1.batch_id = digest(b"other-batch");
     assert!(values.answer().is_err());
     let mut values = originals();
-    values.rows[0].0.payload_sha256 = digest(b"other-content");
+    values.rows[0].0.payload_sha256 = digest(b"other-content").into();
     assert!(values.answer().is_err());
     let mut answer = originals().answer().unwrap();
     answer.unresolved.pop();

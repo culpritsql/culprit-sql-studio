@@ -91,12 +91,12 @@ fn a_saved_incident_refuses_two_receipts_that_contradict_each_other() {
     assert!(citing(reference("later")).is_valid(), "a record may recur across distinct captures");
 
     let mut changed_body = first.clone();
-    changed_body.payload_sha256 = digest(b"changed payload");
+    changed_body.payload_sha256 = digest(b"changed payload").into();
     let mut moved_row = first;
     moved_row.row_ordinal = 1;
     let mut conflicting_capture = moved_row.clone();
     conflicting_capture.record_id = digest(b"another record");
-    conflicting_capture.manifest_sha256 = digest(b"another manifest");
+    conflicting_capture.manifest_sha256 = digest(b"another manifest").into();
     for second in [changed_body, moved_row, conflicting_capture] {
         assert!(second.is_valid());
         assert!(!citing(second).is_valid());

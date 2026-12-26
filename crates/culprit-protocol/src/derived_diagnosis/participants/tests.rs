@@ -74,12 +74,12 @@ fn receipt(name: &str) -> DiagnosticEvidenceRef {
             observation_id,
             revision: Some(CaptureRevision { outbox_id: "box".into(), owner_epoch: "1".into(), sequence: "1".into() }),
         },
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"scope"),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(key(name)),
         record_id: digest(name.as_bytes()),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     };
@@ -1025,6 +1025,45 @@ fn only_the_operators_store_has_the_hash_of_a_locked_row() {
     read.hide_values_of_locks();
     assert_eq!(hashes_of(&read), Vec::<&str>::new());
     assert_eq!(read.edges[0].blocker, saved.edges[0].blocker);
+}
+
+/// The digest of a poll's row changes with the hash of the lock in it, so it would confirm a guess of the hash.
+#[test]
+fn two_polls_that_differ_only_in_a_hidden_hash_look_the_same_without_the_originals() {
+    use culprit_model::wait_resources::{VALUE_HASH, WaitResourceKind};
+    use culprit_model::{AdviceDisclosure, Roster, advice_sql::with_roster_presentation};
+
+    let read = |hash: &str| {
+        let resource = ObservedWaitResource {
+            kind: WaitResourceKind::DataLock,
+            native: NativeIdentity::new("KEY: 5:72057594043432960").qualified(VALUE_HASH, hash),
+        };
+        let row = digest(serde_json::to_string(&resource).unwrap().as_bytes());
+        let of_the_poll = |name: &str| DiagnosticEvidenceRef {
+            manifest_sha256: digest(row.as_bytes()).into(),
+            payload_sha256: row.clone().into(),
+            ..receipt(name)
+        };
+        let mut case = DerivedParticipants {
+            entries: vec![affected("73"), head("61")],
+            edges: vec![DerivedWaitEdge {
+                resource: Some(DerivedWaitResource::Identified { resource }),
+                evidence: vec![of_the_poll("73"), of_the_poll("61")],
+                ..edge("73", "61", 900)
+            }],
+            ..DerivedParticipants::default()
+        };
+        case.hide_values_of_locks();
+        case
+    };
+    let shown = |disclosure, hash| {
+        let roster = Roster::new([], &[]).unwrap();
+        with_roster_presentation(&roster, disclosure, || serde_json::to_string(&read(hash)).unwrap())
+    };
+    let [one, other] = ["8194443284a0", "98ec012aa510"];
+    assert_eq!(shown(AdviceDisclosure::Redacted, one), shown(AdviceDisclosure::Redacted, other));
+    assert_ne!(shown(AdviceDisclosure::Granted, one), shown(AdviceDisclosure::Granted, other));
+    assert_ne!(serde_json::to_string(&read(one)).unwrap(), serde_json::to_string(&read(other)).unwrap());
 }
 
 #[test]

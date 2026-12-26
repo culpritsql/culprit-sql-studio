@@ -447,7 +447,7 @@ fn a_number_past_a_double_is_refused_not_saved_unreadable() {
 #[path = "../../../tests/support/disclosure_both_sides.rs"]
 mod disclosure_both_sides;
 #[path = "../../../tests/support/disclosure.rs"]
-mod disclosure_probe;
+pub(crate) mod disclosure_probe;
 #[path = "../../../tests/support/disclosure_snapshot.rs"]
 mod disclosure_snapshot;
 mod shared_report;

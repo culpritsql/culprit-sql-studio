@@ -59,10 +59,12 @@ impl Write for HashWriter {
 }
 
 impl Digest {
-    /// Hash the exact compact JSON representation, without a line terminator.
+    /// Hash the exact compact JSON representation, without a line terminator. It's that of the stored value, so an ID or a
+    /// receipt stays the same whoever reads.
     pub fn json(value: &(impl Serialize + ?Sized)) -> Result<Self, JsonEncodingError> {
         let mut writer = HashWriter::default();
-        serde_json::to_writer(&mut writer, value).map_err(|_| JsonEncodingError)?;
+        crate::advice_sql::for_the_store(|| serde_json::to_writer(&mut writer, value))
+            .map_err(|_| JsonEncodingError)?;
         Ok(Self::from_sha256(writer.0.finalize()))
     }
 }
@@ -78,6 +80,13 @@ mod tests {
         assert_eq!(Digest::json(&value).unwrap(), Digest::sha256(&serde_json::to_vec(&value).unwrap()));
         assert_ne!(Digest::json(&-0.0).unwrap(), Digest::json(&0.0).unwrap());
         assert_eq!(Digest::sha256(b"abc").as_str(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn a_digest_is_that_of_the_stored_value_for_every_reader() {
+        let client: crate::ClientName = serde_json::from_value("Server=zz;Pwd=ZzqPw5hT2kWd".into()).unwrap();
+        let stored = Digest::sha256(&serde_json::to_vec(&client).unwrap());
+        assert_eq!(crate::advice_sql::for_any_reader(|| Digest::json(&client).unwrap()), stored);
     }
 
     #[test]

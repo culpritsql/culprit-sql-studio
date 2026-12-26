@@ -414,7 +414,7 @@ fn stopped_events_reject_foreign_or_missing_attempts_and_forged_manifest_digests
                 OutboxProblem::MissingCapture
             }
             _ => {
-                attempt.manifest_sha256 = Some(digest(b"not-the-recorded-manifest"));
+                attempt.manifest_sha256 = Some(digest(b"not-the-recorded-manifest").into());
                 OutboxProblem::Integrity
             }
         };

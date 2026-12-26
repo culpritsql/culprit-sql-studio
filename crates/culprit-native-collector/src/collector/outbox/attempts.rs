@@ -32,7 +32,7 @@ impl super::CaptureStore {
         if recorded.intent_key.as_deref() != investigation.map(|owner| owner.intent_key.as_str()) {
             return Err(locate_error!(integrity()));
         }
-        receipt.manifest_sha256 = Some(recorded.sha256);
+        receipt.manifest_sha256 = Some(recorded.sha256.into());
         Ok(receipt)
     }
 }

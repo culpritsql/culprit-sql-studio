@@ -163,7 +163,7 @@ pub fn captured_read(
     });
     let observations = observations.collect();
     let reference = culprit_protocol::DiagnosticCaptureRef {
-        manifest_sha256: digest(format!("captured-read-manifest-{sequence}").as_bytes()),
+        manifest_sha256: digest(format!("captured-read-manifest-{sequence}").as_bytes()).into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
         capture,
     };
@@ -308,7 +308,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
         Contract::new("pipeline".into(), "shard-0".into(), "fixture:test".into(), digest(b"schema")).unwrap();
     let range_id = digest(&serde_json::to_vec(&(&contract, &capture)).unwrap());
     let manifest = RangeManifest {
-        capture_manifest_sha256: culprit_model::plan::digest(b"fixture-manifest"),
+        capture_manifest_sha256: culprit_model::plan::digest(b"fixture-manifest").into(),
         investigation: None,
         partial: None,
         contract,

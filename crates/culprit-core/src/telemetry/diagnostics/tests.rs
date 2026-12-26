@@ -29,7 +29,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         origin: Default::default(),
         batch_id: batch_id(id, TelemetryStream::ActivityObservations).unwrap(),
         capture,
-        manifest_sha256: digest(b"original manifest"),
+        manifest_sha256: digest(b"original manifest").into(),
         source_scope_id: activity_scope().receipt_scope_id().unwrap(),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(ActivityKey {
@@ -38,7 +38,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
             transaction: None,
         }),
         record_id: digest(b"row"),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     }
@@ -146,7 +146,7 @@ fn row_receipt_identity_preserves_ordinal_generation_and_original_manifest() {
     changed.row_ordinal = 1;
     assert_ne!(changed.key().unwrap(), key);
     changed = row.clone();
-    changed.manifest_sha256 = digest(b"different original manifest");
+    changed.manifest_sha256 = digest(b"different original manifest").into();
     assert_ne!(changed.key().unwrap(), key);
     changed = row.clone();
     changed.capture.revision.as_mut().unwrap().owner_epoch = "01".into();
@@ -172,7 +172,7 @@ fn a_positive_capture_cannot_also_prove_recovery_even_with_another_manifest() {
         Some(DiagnosticRecoveryProof::CompleteScope { capture: reference("distinct-inventory").capture_ref() });
     assert!(episode.is_valid());
     for witness in [&episode.first, &episode.latest, episode.peak.as_ref().unwrap()] {
-        for manifest in [&witness.manifest_sha256, &digest(b"replacement")] {
+        for manifest in [&witness.manifest_sha256, &digest(b"replacement").into()] {
             let mut capture = witness.capture_ref();
             capture.manifest_sha256 = manifest.clone();
             let mut reused = episode.clone();
@@ -322,7 +322,7 @@ fn segmented_checkpoint_requires_every_part_exactly_once_and_never_drops_an_epis
     assert_eq!(DiagnosticCheckpointPart::assemble(vec![second.clone(), first.clone()]).unwrap().episodes.len(), 2);
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone()]).is_err());
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone(), first.clone()]).is_err());
-    second.input.manifest_sha256 = digest(b"another input");
+    second.input.manifest_sha256 = digest(b"another input").into();
     assert!(DiagnosticCheckpointPart::assemble(vec![first, second]).is_err());
 }
 
@@ -411,7 +411,7 @@ fn an_activity_receipt_cannot_be_substituted_or_redated_inside_the_same_episode(
         assert!(episode.matches_page_wait_focus(&original));
 
         let mut substituted = original.clone();
-        substituted.participant.parent.payload_sha256 = digest(b"another original row");
+        substituted.participant.parent.payload_sha256 = digest(b"another original row").into();
         assert!(substituted.is_valid());
         assert!(!episode.matches_page_wait_focus(&substituted), "the capture cannot certify a different payload");
         if reference != episode.peak.as_ref().unwrap() {

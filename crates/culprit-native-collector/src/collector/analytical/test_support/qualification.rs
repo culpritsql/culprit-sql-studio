@@ -199,7 +199,7 @@ impl NativeQualificationSource for QualificationFixture {
             read_metrics: evidence.manifest.read_metrics.clone().unwrap(),
         };
         match self.case {
-            QualificationFixtureCase::WrongDigest => receipt.evidence.payload_sha256 = digest(b"another-body"),
+            QualificationFixtureCase::WrongDigest => receipt.evidence.payload_sha256 = digest(b"another-body").into(),
             QualificationFixtureCase::WrongOrdinal => receipt.evidence.row_ordinal += 1,
             QualificationFixtureCase::WrongBudget => receipt.tested_budget.max_queries += 1,
             _ => (),

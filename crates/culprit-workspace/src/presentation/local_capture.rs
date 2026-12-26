@@ -282,7 +282,9 @@ pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
     digest(
         format!(
             "local-snapshot-entry:{}:{}:{}:{key}",
-            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
+            capture.manifest_sha256.as_str(),
+            capture.source_scope_id,
+            capture.capture.observation_id
         )
         .as_bytes(),
     )

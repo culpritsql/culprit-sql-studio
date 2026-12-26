@@ -4166,25 +4166,102 @@ CASE_BUILT = re.compile(r"\b(?:CaseExplanation|JudgedExplanation)\b|\bcase\s*::\
                         r"|\.\s*judge\s*\(")
 
 
-def verify_verdict_owner(root, rust):
-    """One place decides who is responsible and how sure that is. Every store, view and engine shows what it decided."""
+def modules_outside(root, rust, owners=()):
+    """Every module that ships, with its package and path, except those of the packages that own the rule."""
     for crate in sorted({manifest.parent for manifest in (root / "crates").rglob("Cargo.toml")}
                         | {root / "app/src-tauri"}):
-        if crate == root / VERDICT_OWNER or not (crate / "Cargo.toml").is_file():
+        if crate.relative_to(root) in owners or not (crate / "Cargo.toml").is_file():
             continue
         rust.load_crate(crate)
         for (loaded, _), modules in rust.target_modules.items():
             for module in modules if loaded == crate else ():
                 relative = module.path.relative_to(root)
-                if relative.parts[0] == "tests":  # Saved captures that several crates' tests share.
-                    continue
-                names = VERDICT_MADE if relative.as_posix() in VERDICT_TYPES else VERDICT_NAMES
-                if found := names.search(module.syntax):
-                    raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + found.start(),
-                                                "only culprit-checks decides how much is known about a case; pass its verdict on"))
-                if crate.relative_to(root) not in CASE_OWNERS and (found := CASE_BUILT.search(module.syntax)):
-                    raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + found.start(),
-                                                "this builds an answer of its own; show the case that Core had judged"))
+                if relative.parts[0] != "tests":  # Saved captures that several crates' tests share.
+                    yield crate.relative_to(root), relative, module
+
+
+def refuse_found(found, relative, module, rust, reason):
+    if found:
+        raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + found.start(), reason))
+
+
+def verify_verdict_owner(root, rust):
+    """One place decides who is responsible and how sure that is. Every store, view and engine shows what it decided."""
+    for crate, relative, module in modules_outside(root, rust, {VERDICT_OWNER}):
+        names = VERDICT_MADE if relative.as_posix() in VERDICT_TYPES else VERDICT_NAMES
+        refuse_found(names.search(module.syntax), relative, module, rust,
+                     "only culprit-checks decides how much is known about a case; pass its verdict on")
+        refuse_found(crate not in CASE_OWNERS and CASE_BUILT.search(module.syntax), relative, module, rust,
+                     "this builds an answer of its own; show the case that Core had judged")
+
+
+# A reader's scope leaves values and digests out of what is written in it. Only what writes answers opens one: a record
+# that a store got from there would lack them for good.
+READER_OWNERS = {Path("app/src-tauri"), *(Path("crates") / f"culprit-{name}" for name in
+                                          ("model", "workspace", "cli", "mcp", "archive-web", "wasm"))}
+# `with_engine_presentation` only names the engine of a scope that is open.
+READER_SCOPE = re.compile(r"\b(?:with_(?:roster_)?presentation(?:_map)?|present_json_\w+|for_any_reader)\b")
+
+
+def verify_reader_scopes(root, rust):
+    """Whoever stores a record writes it whole."""
+    for _, relative, module in modules_outside(root, rust, READER_OWNERS):
+        refuse_found(READER_SCOPE.search(module.syntax), relative, module, rust,
+                     "this writes for a reader; return the record and let a surface write it")
+
+
+# A written digest of an original confirms a guess of a value in it, so its type is `OriginalDigest`, which withholds
+# itself. The digests here are plain text on purpose, each with its reason. An entry is a type and its field.
+PLAIN_DIGESTS = {
+    "only a store and its delivery read it": {
+        "BatchManifest.sha256", "BodyVersion.digest", "CaptureContext.manifest_sha256", "CommitIndex.manifest_digest",
+        "DiagnosticHead.manifest_digest", "OriginalHistoryPointer.manifest_digest", "PartialFile.sha256",
+        "PublicSourceReadStage.content_sha256", "Publication.manifest_digest", "RangeManifest.capture_manifest_sha256",
+        "RowReceipt.payload_digest", "SlowBody.digest", "StagedBatch.sha256",
+    },
+    "it covers a text whose values are masked": {
+        "DefinitionPayload.sha256", "MssqlExecutionOperators.plan_sha256", "Sql.sha256", "StatementFamily.text_digest",
+        "StatementId.text_digest", "WarehouseArtifactQuery.expected_sql_sha256", "WarehouseArtifactText.sha256",
+        "WarehouseArtifactTextCursor.payload_sha256",
+    },
+    "a server makes it of a statement without its values": {
+        "DigestRow.digest", "DigestRow.digest_text", "HistogramRow.digest", "SummaryRow.digest",
+    },
+    "it covers names, IDs or the shape of a plan": {
+        "ClickHouseOperatorShape.fingerprint", "MssqlAgentCapability.columns_sha256",
+        "SynthesisEngines.owners_sha256", "WorkName.sha256",
+    },
+    "it covers what Culprit itself wrote": {
+        "BuiltinRecipeSafety.templates_sha256", "CaptureContext.schema_digest",
+        "CollectorConnectionDescription.snapshot_sha256", "Contract.schema_digest", "DeploymentAssets.schema_digest",
+        "IncidentCandidateCursor.request_sha256", "PublicObservation.snapshot_sha256",
+        "QueryHelperBinding.schema_digest",
+    },
+    "it has a secret key": {"AuditEntry.sql_fingerprint"},
+    "it is hashed again and never written": {"PayloadBinding.native_sha256", "Representation.sha256"},
+}
+WRITTEN_TYPE = re.compile(r"#\[derive\([^\]]*\bSerialize\b[^\]]*\)\][^{;]*?\b(?:struct|enum)\s+(\w+)[^{;]*\{")
+PLAIN_DIGEST = re.compile(r"\b(\w*(?:sha256|digest|md5|fingerprint)\w*)\s*:\s*(?:Option\s*<\s*)?(?:&\s*(?:'\w+\s*)?)?"
+                          r"(?:culprit_model\s*::\s*)?(?:String|str|Digest|Value)\b")
+
+
+def verify_original_digests(root, rust):
+    """A digest of an original withholds itself, so a new one has that type or says why it needs none."""
+    unseen = {name for names in PLAIN_DIGESTS.values() for name in names}
+    allowed = frozenset(unseen)
+    for _, relative, module in modules_outside(root, rust):
+        for written in WRITTEN_TYPE.finditer(module.syntax):
+            end, depth = written.end(), 1
+            while depth and end < len(module.syntax):
+                depth += {"{": 1, "}": -1}.get(module.syntax[end], 0)
+                end += 1
+            for field in PLAIN_DIGEST.finditer(module.syntax, written.end(), end):
+                name = f"{written[1]}.{field[1]}"
+                unseen.discard(name)
+                refuse_found(name not in allowed and field, relative, module, rust,
+                             f"{name} is written as plain text; if it covers a row, a capture or a text with values, its "
+                             "type is OriginalDigest, otherwise PLAIN_DIGESTS says why")
+    return unseen
 
 
 def verify_every_rust_file_is_compiled(root):
@@ -4682,6 +4759,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         verify_generic_package_names(root, rust, plans, "portable plan code")
     verify_engine_owner_implementations(root, rust)
     verify_verdict_owner(root, rust)
+    verify_reader_scopes(root, rust)
+    if gone := verify_original_digests(root, rust):
+        raise RuntimeError(f"PLAIN_DIGESTS names fields that are gone: {', '.join(sorted(gone))}")
     native_selector = verify_native_spec_boundary(root, rust)
     if rust.strict or (root / ROSTER_PATH / "engines.toml").is_file():
         verify_portable_profile_boundary(root, rust)

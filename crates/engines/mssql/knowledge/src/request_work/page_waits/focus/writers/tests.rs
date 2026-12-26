@@ -138,7 +138,7 @@ fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_auth
             }
             "parent" => changed.candidates[0].parent.record_id = digest(b"other-parent"),
             "native-plan" => {
-                changed.candidates[0].binding.as_mut().unwrap().native_plan_sha256 = digest(b"other-native-plan")
+                changed.candidates[0].binding.as_mut().unwrap().native_plan_sha256 = digest(b"other-native-plan").into()
             }
             "node" => changed.candidates[0].binding.as_mut().unwrap().accesses[0].node_id = 8,
             "payload" => changed.candidates[0].plan = redact_showplan_payload("<other/>"),

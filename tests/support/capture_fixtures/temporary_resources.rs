@@ -159,7 +159,7 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
         .collect::<Vec<_>>();
     let result = DiagnosticCaptureRef {
         capture: result_capture,
-        manifest_sha256: digest(b"temporary-result-manifest"),
+        manifest_sha256: digest(b"temporary-result-manifest").into(),
         source_scope_id: result_source.captured_range().unwrap().scope_id,
     };
     let rows = result_refs.iter().zip(&result_rows).collect::<Vec<_>>();

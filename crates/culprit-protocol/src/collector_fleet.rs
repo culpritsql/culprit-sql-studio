@@ -1,8 +1,8 @@
 //! Fleet request and schedule contracts over portable values.
 use chrono::{DateTime, Utc};
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, Result, TelemetryInterval, error::SourceRefusal,
-    ids::valid_evidence_key, parse_utc_instant, t, time::canonical_time, valid_digest,
+    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, OriginalDigest, Result, TelemetryInterval,
+    error::SourceRefusal, ids::valid_evidence_key, parse_utc_instant, t, time::canonical_time,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -401,12 +401,12 @@ impl<D: Eq> FleetHealthInventory for FleetInventory<D> {
 pub struct DiagnosticAttemptReceipt {
     pub capture: CaptureIdentity,
     /// Absent when exact manifest bytes could not be attested.
-    pub manifest_sha256: Option<String>,
+    pub manifest_sha256: Option<OriginalDigest>,
 }
 
 impl DiagnosticAttemptReceipt {
     pub fn is_valid(&self) -> bool {
-        self.capture.is_valid() && self.manifest_sha256.as_deref().is_none_or(valid_digest)
+        self.capture.is_valid() && self.manifest_sha256.as_ref().is_none_or(OriginalDigest::is_valid)
     }
 }
 

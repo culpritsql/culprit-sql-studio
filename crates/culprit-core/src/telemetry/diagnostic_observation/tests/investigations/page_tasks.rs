@@ -142,7 +142,7 @@ impl PopulationCase {
         let mut parent = self.rows[0].0.capture_ref();
         parent.capture.observation_id = "later-native-activity".into();
         parent.capture.revision.as_mut().unwrap().sequence = "101".into();
-        parent.manifest_sha256 = digest(b"later-native-activity-manifest");
+        parent.manifest_sha256 = digest(b"later-native-activity-manifest").into();
         parent.source_scope_id = source.captured_range().unwrap().scope_id;
         let rows = self
             .rows
@@ -294,7 +294,9 @@ fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_r
                 };
                 match field {
                     "role" => *database_writable = None,
-                    "parent" => original_activity.as_mut().unwrap().manifest_sha256 = digest(b"different original"),
+                    "parent" => {
+                        original_activity.as_mut().unwrap().manifest_sha256 = digest(b"different original").into()
+                    }
                     _ => snapshot.observed_from = "2020-01-01T00:00:00Z".into(),
                 }
             }

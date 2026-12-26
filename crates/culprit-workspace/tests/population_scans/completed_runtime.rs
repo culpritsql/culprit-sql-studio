@@ -550,7 +550,7 @@ async fn cancellation_tampering_and_local_byte_refusal_cannot_construct_a_scan_p
         }
         let mut attempt = captured.attempt.clone();
         if refusal == "manifest" {
-            attempt.manifest_sha256 = Some(digest(b"not-the-original-manifest"));
+            attempt.manifest_sha256 = Some(digest(b"not-the-original-manifest").into());
         }
         let delivery = captured.outbox.delivery();
         let budget = if refusal == "bytes" {

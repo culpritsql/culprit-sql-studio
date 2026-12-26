@@ -176,7 +176,7 @@ fn an_omitted_or_substituted_peer_cannot_be_committed_as_a_complete_analysis() {
         };
         if substitution {
             let input = revision.inputs.iter_mut().find(|input| **input == peers[0]).unwrap();
-            peers[0].payload_sha256 = digest(b"substituted peer native payload");
+            peers[0].payload_sha256 = digest(b"substituted peer native payload").into();
             // Keep the entire proposal consistent, including its compact input roster.
             *input = peers[0].clone();
         } else {

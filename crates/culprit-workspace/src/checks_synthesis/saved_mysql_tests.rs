@@ -75,6 +75,7 @@ fn catalog(source: &str, key: &str, object_type: &str, properties: &[(&str, &str
             identity: identity.clone(),
             object_type: object_type.into(),
             properties: properties.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect(),
+            digests: Default::default(),
             definition: None,
             predicate: None,
         },

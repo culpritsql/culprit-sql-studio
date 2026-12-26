@@ -120,7 +120,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (Result<()>, Vec<(bool, cu
     let files = prepared.directory().to_owned();
     let other = {
         let mut manifest = prepared.manifest().clone();
-        manifest.capture_manifest_sha256 = digest(b"another version");
+        manifest.capture_manifest_sha256 = digest(b"another version").into();
         PreparedRange::for_fixture(manifest, files.clone())
     };
     let first = &prepared.manifest().range_id;

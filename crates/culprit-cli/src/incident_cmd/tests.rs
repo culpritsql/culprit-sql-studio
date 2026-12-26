@@ -232,11 +232,24 @@ fn human_incidents_show_who_took_part_with_its_client_in_the_readers_language() 
         assert!(!text.contains(&t!("incident.cli.caller_unavailable")));
         assert!(!text.contains("native-owner-login-generation"));
         for reference in report.incidents[0].case.participants.entries[0].receipts() {
-            assert!(!text.contains(&reference.manifest_sha256));
-            assert!(!text.contains(&reference.payload_sha256));
+            assert!(!text.contains(reference.manifest_sha256.as_str()));
+            assert!(!text.contains(reference.payload_sha256.as_str()));
         }
     });
     assert_eq!(serde_json::to_value(&report).unwrap(), before, "formatting never rewrites the retained source/cache");
+}
+
+#[test]
+fn an_incident_as_json_withholds_the_digests_of_its_rows() {
+    let report = incident_report();
+    let roster = culprit_portable_roster::builtin_roster();
+    let written = bounded_output::warehouse_json(&report, bounded_output::DEFAULT_JSON_BYTES, &roster).unwrap();
+    let written = String::from_utf8(written).unwrap();
+    let originals = crate::test_support::disclosure_probe::OriginalDigests::default().withheld_in(&report);
+    assert!(!originals.is_empty());
+    assert_eq!(originals.shown_in(&written), None);
+    let written: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(written["incidents"][0]["revision_reference"]["payload_sha256"], "withheld");
 }
 
 #[test]

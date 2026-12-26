@@ -236,7 +236,7 @@ async fn runtime_history_requires_the_selected_family_and_the_original_one_based
     invalid.batch_id.push('x');
     assert!(original.analysis_reference(&invalid).is_err());
     let mut invalid = record.clone();
-    invalid.native_payload_sha256 = "0".repeat(64);
+    invalid.native_payload_sha256 = "0".repeat(64).into();
     assert!(original.analysis_reference(&invalid).is_err());
 }
 

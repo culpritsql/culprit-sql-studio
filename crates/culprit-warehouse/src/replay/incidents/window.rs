@@ -1,13 +1,12 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::{
-    Arc, ArchiveDomain, Assembly, CancellationToken, DeliveryProblem, DiagnosticCaptureRef, EvidenceCapture,
-    EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService,
-    EvidenceSession, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES,
-    MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow,
-    Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowOriginal, WindowReport,
-    WindowWorkload, capacity, invalid, named,
+    Arc, ArchiveDomain, Assembly, CancellationToken, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata,
+    EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService, EvidenceSession, IncidentRequest,
+    MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor,
+    PublishedResourceRequest, PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery,
+    WarehouseWindowView, WindowOriginal, WindowReport, WindowWorkload, capacity, invalid, named,
 };
-use crate::replay::resources::SelectedPublications;
+use crate::replay::{resources::SelectedPublications, session::metadata_reference};
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_evidence::{original_projection::references::from_capture as reference, reader_contract};
 use culprit_model::serialization::JsonSizeError;
@@ -269,14 +268,6 @@ fn check_size(value: &impl serde::Serialize) -> Result<()> {
         JsonSizeError::Serialization => invalid(),
     })?;
     Ok(())
-}
-
-fn metadata_reference<D: ArchiveDomain>(metadata: &EvidenceCaptureMetadata<D>) -> Result<DiagnosticCaptureRef> {
-    Ok(DiagnosticCaptureRef {
-        capture: metadata.capture().clone(),
-        manifest_sha256: metadata.capture_manifest_sha256().into(),
-        source_scope_id: D::captured_range(metadata.source())?.scope_id,
-    })
 }
 
 fn families<D: ArchiveDomain>(source: &D::Source) -> Vec<EvidenceFamily> {

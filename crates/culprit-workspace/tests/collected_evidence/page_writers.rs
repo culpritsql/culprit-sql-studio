@@ -302,7 +302,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 else {
                     unreachable!()
                 };
-                focus.page.manifest_sha256 = digest(b"another original page receipt");
+                focus.page.manifest_sha256 = digest(b"another original page receipt").into();
             }
             "file" => {
                 let SourceObservation::Snapshot {

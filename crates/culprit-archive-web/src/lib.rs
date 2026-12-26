@@ -1972,6 +1972,7 @@ mod tests {
 
         // 4. Valid rostered `/api/archive/incident` hides SQL literals and names every client, with or without a statement.
         let report_ok = base_report.clone();
+        let originals = disclosure_probe::OriginalDigests::default().withheld_in(&base_report);
         let ok_reader = Arc::new(StubReader {
             incident_reply: Some(Arc::new(move || Ok(report_ok.clone()))),
             ..Default::default()
@@ -1986,6 +1987,9 @@ mod tests {
         assert_eq!(disclosure_probe::violation(&wire), None, "/api/archive/incident");
         assert!(wire.contains(disclosure_probe::LOCKED_ROW), "{wire}");
         let ok_json: serde_json::Value = serde_json::from_str(&wire).unwrap();
+        assert!(!originals.is_empty());
+        assert_eq!(originals.shown_in(&wire), None, "/api/archive/incident");
+        assert_eq!(ok_json["report"]["incidents"][0]["revision_reference"]["payload_sha256"], "withheld");
         let shown = ok_json["report"]["incidents"][0]["case"]["participants"]["entries"].as_array().unwrap();
         assert_eq!(shown.len(), 2);
         for participant in shown {
@@ -2087,6 +2091,8 @@ mod tests {
                 ..Default::default()
             }),
         };
+        let win_originals = disclosure_probe::OriginalDigests::default().withheld_in(&win_report);
+        assert!(!win_originals.is_empty());
         let win_reader = Arc::new(StubReader {
             window_reply: Some(Arc::new(move |_| Ok(win_report.clone()))),
             ..Default::default()
@@ -2107,6 +2113,7 @@ mod tests {
             assert!(!win_wire.contains(forbidden), "/api/archive/window leaked `{forbidden}`: {win_wire}");
         }
         let win_json: serde_json::Value = serde_json::from_str(&win_wire).unwrap();
+        assert_eq!(win_originals.shown_in(&win_wire), None, "/api/archive/window");
         assert_eq!(
             win_json["incidents"]["incidents"][0]["case"]["participants"]["entries"][0]["client"]["application"],
             disclosure_probe::SHOWN_CLIENT

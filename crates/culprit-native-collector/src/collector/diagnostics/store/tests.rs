@@ -199,7 +199,7 @@ fn only_exact_committed_analysis_acknowledgement_establishes_input_consumption()
         DiagnosticInputState::Pending
     );
     let mut wrong = input.parent.clone();
-    wrong.manifest_sha256 = digest(b"another immutable manifest");
+    wrong.manifest_sha256 = digest(b"another immutable manifest").into();
     assert!(files.diagnostic_input_state(&wrong, DIAGNOSTIC_CONTROLLER_VERSION).is_err());
     assert!(files.diagnostic_input_state(&input.parent, DIAGNOSTIC_CONTROLLER_VERSION + 1).is_err());
     let mut unknown = input.parent.clone();
@@ -287,7 +287,7 @@ fn the_active_checkpoint_rejects_a_valid_but_substituted_episode_set_or_capture_
         })
         .unwrap();
     let mut other: DiagnosticCaptureRef = decode(&receipt).unwrap();
-    other.manifest_sha256 = digest(b"another sealed diagnostic capture");
+    other.manifest_sha256 = digest(b"another sealed diagnostic capture").into();
     assert!(other.is_valid());
     for (checkpoint, capture) in [(encode(&empty).unwrap(), receipt.clone()), (body.clone(), encode(&other).unwrap())] {
         assert_eq!(
@@ -500,7 +500,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     wrong.native_key = original.rows[1].reference.native_key.clone();
     assert!(crate::collector::delivery::diagnostic_recovery::verify_reference(committed.manifest(), &wrong).is_err());
     wrong = reference;
-    wrong.manifest_sha256 = digest(b"different raw manifest");
+    wrong.manifest_sha256 = digest(b"different raw manifest").into();
     assert!(crate::collector::delivery::diagnostic_recovery::verify_reference(committed.manifest(), &wrong).is_err());
 
     let attempt = DeliveryAttempt::new(1).unwrap();
@@ -671,7 +671,7 @@ fn moved_history_asks_for_a_fresh_read_while_changed_evidence_still_stops() {
     let update = start(&input);
     let (mut parent, mut source, mut checkpoint, mut history) =
         (input.clone(), input.clone(), input.clone(), input.clone());
-    parent.parent.manifest_sha256 = digest(b"another-manifest");
+    parent.parent.manifest_sha256 = digest(b"another-manifest").into();
     source.source.source.push_str("-changed");
     for (changed, expected) in [(parent, "diagnostic.commit.parent"), (source, "diagnostic.commit.source")] {
         let refused = files.commit_if_current(changed, update.clone()).err().unwrap();

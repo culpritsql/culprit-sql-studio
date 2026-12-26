@@ -626,7 +626,7 @@ impl super::CaptureStore {
         let connection = capture.connection.clone();
         let capture = DiagnosticCaptureRef {
             capture: manifest.capture,
-            manifest_sha256: validated.manifest_sha,
+            manifest_sha256: validated.manifest_sha.into(),
             source_scope_id: source.captured_range()?.scope_id,
         };
         if !capture.is_valid() {

@@ -70,7 +70,7 @@ fn qualified_recovery_names_its_empty_capture_without_manufacturing_a_representa
     ));
     let mut conflicting = row.clone();
     let mut repeated = row.episode.first.capture_ref();
-    repeated.manifest_sha256 = digest(b"another manifest for the original capture");
+    repeated.manifest_sha256 = digest(b"another manifest for the original capture").into();
     conflicting.episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: repeated });
     conflicting.id = conflicting.expected_id().unwrap();
     assert!(!conflicting.is_valid());

@@ -33,13 +33,13 @@ fn seen_in(hour: i64) -> DiagnosticEvidenceRef {
     let stream = TelemetryStream::QueryRuntime;
     DiagnosticEvidenceRef {
         origin: EvidenceOrigin::Capture,
-        manifest_sha256: digest(&capture),
+        manifest_sha256: digest(&capture).into(),
         source_scope_id: digest("history"),
         stream,
         native_key: NativeRecordIdentity::Runtime(NativeIdentity::new("1")),
         batch_id: batch_id(&capture, stream).unwrap(),
         record_id: digest("row"),
-        payload_sha256: digest("payload"),
+        payload_sha256: digest("payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
         capture: CaptureIdentity { observation_id: capture, revision: None },

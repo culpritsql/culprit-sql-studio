@@ -224,7 +224,7 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
             "source" => source.source = "other-shared-source".into(),
             "payload" => row.record_id = Some(digest(b"foreign row")),
             "ordinal" => reference.row_ordinal += 1,
-            "hash" => reference.manifest_sha256 = digest(b"foreign manifest"),
+            "hash" => reference.manifest_sha256 = digest(b"foreign manifest").into(),
             _ => {
                 let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation
                 else {

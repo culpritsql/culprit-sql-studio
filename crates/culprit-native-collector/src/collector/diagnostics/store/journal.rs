@@ -23,7 +23,7 @@ pub(crate) fn prepare_commit(
     let source = validated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let parent = DiagnosticCaptureRef {
         capture: capture.identity.clone(),
-        manifest_sha256: validated.manifest_sha.clone(),
+        manifest_sha256: validated.manifest_sha.clone().into(),
         source_scope_id: source.captured_range()?.scope_id,
     };
     if eligible_manifest(source, validated.manifest.investigation.as_ref(), &validated.manifest.references)? {
@@ -84,7 +84,7 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     pin(tx, &head_owner, &capture.identity.observation_id)?;
     let result = DiagnosticCaptureRef {
         capture: capture.identity.clone(),
-        manifest_sha256: validated.manifest_sha.clone(),
+        manifest_sha256: validated.manifest_sha.clone().into(),
         source_scope_id: validated.range()?.scope_id,
     };
     stored::replace_checkpoint(tx, &scope, checkpoint, &result)?;

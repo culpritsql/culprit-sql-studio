@@ -309,7 +309,7 @@ fn result(
     let parent = DiagnosticCaptureRef {
         capture,
         source_scope_id: source.captured_range().unwrap().scope_id,
-        manifest_sha256: digest(b"retained-result-manifest"),
+        manifest_sha256: digest(b"retained-result-manifest").into(),
     };
     (source, parent, rows)
 }

@@ -42,14 +42,14 @@ pub(super) fn writer_lookup(captured: &PagePopulationRead) -> WriterLookup {
     let parent = DiagnosticEvidenceRef {
         origin: Default::default(),
         capture,
-        manifest_sha256: digest(b"original-activity-manifest"),
+        manifest_sha256: digest(b"original-activity-manifest").into(),
         source_scope_id: digest(b"original-activity-scope"),
         stream: TelemetryStream::ActivityObservations,
         batch_id: batch_id("original-activity", TelemetryStream::ActivityObservations).unwrap(),
         row_ordinal: 1,
         native_key: NativeRecordIdentity::Activity(candidate_key.clone()),
         record_id: digest(b"original-candidate"),
-        payload_sha256: digest(b"original-candidate-payload"),
+        payload_sha256: digest(b"original-candidate-payload").into(),
         representation_version: REPRESENTATION_VERSION,
     };
     WriterLookup {

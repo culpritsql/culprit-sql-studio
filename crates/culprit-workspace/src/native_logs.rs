@@ -5,6 +5,7 @@ use culprit_core::{ChangeEvent, RetainedFailureReport, facts::EngineFact};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::limits::{OperationGuard, OperationHandle};
 use culprit_model::{
+    OriginalDigest,
     coverage::{SourceOutcome, SourceState},
     error::{Error, ErrorCode, Result},
     message,
@@ -19,7 +20,7 @@ use ts_rs::TS;
 pub struct NativeLogArtifact {
     pub format: NativeLogFormat,
     /// SHA-256 of exactly the supplied/read prefix. This identifies an artifact, never a native incident or host.
-    pub sha256: String,
+    pub sha256: OriginalDigest,
     pub bytes: u64,
     /// The whole supplied buffer/file was read without a known change. This does not promise an atomic native log.
     pub complete: bool,
@@ -194,7 +195,7 @@ fn analyze(
 ) -> Result<NativeLogAnalysis> {
     let artifact = NativeLogArtifact {
         format,
-        sha256: digest(bytes),
+        sha256: digest(bytes).into(),
         bytes: bytes.len() as u64,
         complete: complete_input,
         limitation: if complete_input { None } else { Some(input_problem.unwrap_or(NativeLogProblem::InputLimit)) },

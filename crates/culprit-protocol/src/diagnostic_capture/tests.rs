@@ -11,7 +11,7 @@ fn parent() -> DiagnosticCaptureRef {
                 sequence: "2".into(),
             }),
         },
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"source"),
     }
 }

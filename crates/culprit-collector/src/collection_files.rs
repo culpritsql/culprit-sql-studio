@@ -3,6 +3,7 @@ use crate::failure::{io_failure, io_failure_at};
 use crate::record_file::{self, NoRecordObservation, RecordFileContext, RecordFileErrors, RecordVerification};
 use crate::{capture::CaptureStop, durable_fs};
 use culprit_model::CaptureIdentity;
+use culprit_model::advice_sql::for_the_store;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result, error::ErrorDiagnostic, t};
@@ -260,7 +261,8 @@ where
                 let error = locate_error!(invalid.error(), "capture.encode.record_identity_unique");
                 return Err(CaptureStop::from_error(error));
             }
-            if serde_json::to_writer(&mut buffer, &exported).is_err() || buffer.write_all(b"\n").is_err() {
+            let written = for_the_store(|| serde_json::to_writer(&mut buffer, &exported));
+            if written.is_err() || buffer.write_all(b"\n").is_err() {
                 let error = if buffer.exceeded() {
                     locate_error!(CollectionStop::ByteLimit.error(), "capture.encode.page_byte_limit")
                 } else {
@@ -312,7 +314,8 @@ where
         durable_fs::sync_directory(&self.directory)
             .map_err(|io| io_failure_at(locate_error!(file_error()), &io, &self.directory))?;
         file.file = name.into();
-        file.sha256 = Some(output.digest.clone().finalize().iter().map(|byte| format!("{byte:02x}")).collect());
+        let sha256: String = output.digest.clone().finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        file.sha256 = Some(sha256.into());
         file.status = CollectionStatus::Complete;
         output.diagnostic = None;
         self.persist()

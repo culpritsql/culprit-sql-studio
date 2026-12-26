@@ -715,7 +715,7 @@ impl RetainedCaptureBuffer {
                 sequence: SEQ.fetch_add(1, Ordering::SeqCst).to_string(),
             }),
         };
-        let manifest_sha256 = digest(observation_id.as_bytes());
+        let manifest_sha256 = digest(observation_id.as_bytes()).into();
         let original = DiagnosticCaptureRef {
             capture: capture.clone(),
             manifest_sha256,

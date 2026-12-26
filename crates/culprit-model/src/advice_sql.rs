@@ -730,6 +730,8 @@ pub struct PresentedJson(pub serde_json::Value);
 
 struct PresentationFrame {
     disclosure: AdviceDisclosure,
+    /// False if nobody said who reads, and [`for_any_reader`] took the least that a reader may see.
+    is_stated: bool,
     current: Option<AdvicePresentation>,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
 }
@@ -758,7 +760,7 @@ pub enum ActivePresentation {
 /// Read the active front-door presentation state, if any.
 pub fn active_presentation_state() -> Option<ActivePresentation> {
     PRESENTATION_STACK.with(|stack| {
-        stack.borrow().last().map(|frame| match frame.current {
+        stack.borrow().last().filter(|frame| frame.is_stated).map(|frame| match frame.current {
             Some(target) => ActivePresentation::Target(target),
             None => ActivePresentation::Unscoped,
         })
@@ -797,9 +799,40 @@ fn with_optional_presentation_map<R>(
     f: impl FnOnce() -> R,
 ) -> R {
     PRESENTATION_STACK.with(|stack| {
-        stack.borrow_mut().push(PresentationFrame { disclosure, current: default, by_engine });
+        stack.borrow_mut().push(PresentationFrame { disclosure, is_stated: true, current: default, by_engine });
     });
     let _guard = PresentationGuard;
+    f()
+}
+
+/// Runs `f`, which writes an answer that somebody reads. If no caller said who that is, it's written for somebody without
+/// the originals. Every surface writes its answers through here, so a forgotten scope shows too little and never too much.
+pub fn for_any_reader<R>(f: impl FnOnce() -> R) -> R {
+    if active_presentation_disclosure().is_some() {
+        return f();
+    }
+    PRESENTATION_STACK.with(|stack| {
+        stack.borrow_mut().push(PresentationFrame {
+            disclosure: AdviceDisclosure::Redacted,
+            is_stated: false,
+            current: None,
+            by_engine: Vec::new(),
+        });
+    });
+    let _guard = PresentationGuard;
+    f()
+}
+
+/// Runs `f`, which writes a record for a store or takes its digest. The record gets whole, even while an answer is being
+/// written for a reader: what a reader sees must never become what is stored.
+pub fn for_the_store<R>(f: impl FnOnce() -> R) -> R {
+    struct Readers(Vec<PresentationFrame>);
+    impl Drop for Readers {
+        fn drop(&mut self) {
+            PRESENTATION_STACK.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _readers = Readers(PRESENTATION_STACK.take());
     f()
 }
 
@@ -810,7 +843,7 @@ fn with_optional_presentation_map<R>(
 pub fn with_engine_presentation<R>(engine: &EngineId, f: impl FnOnce() -> R) -> R {
     let next_frame = PRESENTATION_STACK.with(|stack| {
         let borrow = stack.borrow();
-        let top = borrow.last()?;
+        let top = borrow.last().filter(|frame| frame.is_stated)?;
         if let Some((_, target)) = top.by_engine.iter().find(|(id, _)| id == engine) {
             return Some((top.disclosure, Some(*target), top.by_engine.clone()));
         }
@@ -2246,6 +2279,30 @@ pub(crate) mod tests {
                 "ALTER DATABASE \"canary_secret_db\" SET log_output = 'FILE,TABLE' /* '64MB' */;".into()
             )
         );
+    }
+
+    #[test]
+    fn a_reader_nobody_described_sees_the_least_and_a_store_gets_everything() {
+        let client: crate::ClientName = serde_json::from_value("Server=zz;Pwd=ZzqPw5hT2kWd".into()).unwrap();
+        let written = || serde_json::to_string(&client).unwrap();
+        let stored = written();
+        assert!(stored.contains("ZzqPw5hT2kWd"));
+
+        for_any_reader(|| {
+            assert_eq!(active_presentation_disclosure(), Some(AdviceDisclosure::Redacted));
+            assert!(active_presentation_state().is_none(), "nobody named an engine");
+            assert!(!written().contains("ZzqPw5hT2kWd"));
+        });
+        with_presentation(AdvicePresentation::granted(&QuoteDoubleDialect, &TEST_GRAMMAR), || {
+            for_any_reader(|| assert_eq!(active_presentation_disclosure(), Some(AdviceDisclosure::Granted)));
+            for_the_store(|| {
+                assert_eq!(active_presentation_disclosure(), None);
+                assert_eq!(written(), stored);
+            });
+            assert_eq!(active_presentation_disclosure(), Some(AdviceDisclosure::Granted), "the reader is back");
+            assert!(!written().contains("ZzqPw5hT2kWd"));
+        });
+        assert_eq!(active_presentation_disclosure(), None);
     }
 
     #[test]

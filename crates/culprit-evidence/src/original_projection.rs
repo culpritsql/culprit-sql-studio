@@ -285,7 +285,7 @@ mod tests {
                 }),
             },
             source_scope_id: "a".repeat(64),
-            manifest_sha256: "b".repeat(64),
+            manifest_sha256: "b".repeat(64).into(),
         }
     }
 
@@ -297,7 +297,7 @@ mod tests {
         OriginalProjection {
             source: &manifest.source,
             receipt: reference.capture_ref(),
-            rows: vec![OriginalProjectionRecord::new(row, ordinal, reference.payload_sha256)],
+            rows: vec![OriginalProjectionRecord::new(row, ordinal, reference.payload_sha256.as_str().to_owned())],
             coverage: &manifest.reference_coverage,
             streams: vec![(TelemetryStream::ResourceSamples, 1)],
             collected_from: &manifest.collected_from,

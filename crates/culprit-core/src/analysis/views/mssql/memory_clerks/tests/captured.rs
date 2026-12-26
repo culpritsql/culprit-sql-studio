@@ -51,7 +51,7 @@ fn captured() -> CapturedOperationalRead {
     };
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
-        manifest_sha256: digest(b"original-clerk-capture-manifest"),
+        manifest_sha256: digest(b"original-clerk-capture-manifest").into(),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     let positions = observations

@@ -501,7 +501,7 @@ async fn all_existing_session_read_routes_charge_metadata_before_publication_or_
     let manifest = &archive.manifests[0];
     let reference = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
-        manifest_sha256: manifest.capture_manifest_sha256.clone(),
+        manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
         source_scope_id: manifest.source.captured_range().unwrap().scope_id,
     };
     let cancellation = CancellationToken::new();

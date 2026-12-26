@@ -23,7 +23,7 @@ fn attempt(sequence: u64, manifest: bool) -> DiagnosticAttemptReceipt {
                 sequence: sequence.to_string(),
             }),
         },
-        manifest_sha256: manifest.then(|| digest(format!("attempt-manifest-{sequence}").as_bytes())),
+        manifest_sha256: manifest.then(|| digest(format!("attempt-manifest-{sequence}").as_bytes()).into()),
     }
 }
 
@@ -77,7 +77,7 @@ fn attempt_receipts_require_a_full_native_independent_outbox_identity_and_bounde
             "epoch" => receipt.capture.revision.as_mut().unwrap().owner_epoch = "01".into(),
             "sequence" => receipt.capture.revision.as_mut().unwrap().sequence = "0".into(),
             "identity" => receipt.capture.observation_id = "x".repeat(513),
-            _ => receipt.manifest_sha256 = Some("a".repeat(65)),
+            _ => receipt.manifest_sha256 = Some("a".repeat(65).into()),
         }
         assert!(!receipt.is_valid(), "{changed}");
     }
@@ -140,7 +140,7 @@ fn captured_events_bind_the_exact_attempt_and_sealed_manifest_without_faking_a_n
         match changed {
             "capture" => current.attempt.as_mut().unwrap().capture.observation_id = "other-attempt".into(),
             "revision" => current.attempt.as_mut().unwrap().capture.revision.as_mut().unwrap().sequence = "4".into(),
-            "digest" => current.attempt.as_mut().unwrap().manifest_sha256 = Some(digest(b"other-manifest")),
+            "digest" => current.attempt.as_mut().unwrap().manifest_sha256 = Some(digest(b"other-manifest").into()),
             "missing-digest" => current.attempt.as_mut().unwrap().manifest_sha256 = None,
             "scope" => {
                 let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut current.outcome else { panic!() };

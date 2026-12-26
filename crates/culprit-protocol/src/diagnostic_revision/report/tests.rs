@@ -20,13 +20,13 @@ fn row(capture: &str, ordinal: u32) -> DiagnosticEvidenceRef {
     let digest = |name: String| Digest::sha256(name.as_bytes()).into_string();
     let stream = TelemetryStream::QueryRuntime;
     DiagnosticEvidenceRef {
-        manifest_sha256: digest(capture.into()),
+        manifest_sha256: digest(capture.into()).into(),
         source_scope_id: digest("history".into()),
         stream,
         native_key: NativeRecordIdentity::Runtime(NativeIdentity::new(ordinal.to_string())),
         batch_id: batch_id(capture, stream).unwrap(),
         record_id: digest(format!("{capture} {ordinal}")),
-        payload_sha256: digest(format!("payload of {capture} {ordinal}")),
+        payload_sha256: digest(format!("payload of {capture} {ordinal}")).into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: ordinal,
         capture: CaptureIdentity {

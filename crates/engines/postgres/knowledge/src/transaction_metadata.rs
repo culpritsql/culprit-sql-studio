@@ -6,7 +6,6 @@ use culprit_model::{
     ActivityKey, Counter, Error, MeasurementScope, ObservationBounds, Result, SourceState,
     identity::BlockingRequestState,
     ids::valid_evidence_key,
-    plan::digest,
     resources::{CleanupHolder, CleanupHorizon},
     time::canonical_time,
 };
@@ -453,8 +452,8 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        serde_json::to_vec(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
-            .map(|bytes| digest(&bytes))
+        culprit_model::Digest::json(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
+            .map(culprit_model::Digest::into_string)
             .map_err(|_| culprit_model::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {

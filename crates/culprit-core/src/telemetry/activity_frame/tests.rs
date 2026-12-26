@@ -142,9 +142,9 @@ fn original_header_and_complete_record_receipts_are_validated_without_authentica
         let mut changed = refs.clone();
         match field {
             "scope" => changed[1].source_scope_id = digest(b"another scope"),
-            "manifest" => changed[1].manifest_sha256 = digest(b"another manifest"),
+            "manifest" => changed[1].manifest_sha256 = digest(b"another manifest").into(),
             "capture" => changed[1].capture.observation_id = "another-capture".into(),
-            "payload" => changed[1].payload_sha256 = digest(b"another payload"),
+            "payload" => changed[1].payload_sha256 = digest(b"another payload").into(),
             "ordinal" => changed[1].row_ordinal = 0,
             _ => changed[1].native_key = refs[0].native_key.clone(),
         }

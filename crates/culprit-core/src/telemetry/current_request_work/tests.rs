@@ -550,7 +550,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     else {
         unreachable!()
     };
-    focus.parent.manifest_sha256 = digest(b"another admitted original");
+    focus.parent.manifest_sha256 = digest(b"another admitted original").into();
     let error = focused_source.matches_request(&focused_request).unwrap_err();
     assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.focused_snapshot_focus_matches"));
 

@@ -366,7 +366,7 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(b"proved-empty-manifest"),
+        manifest_sha256: digest(b"proved-empty-manifest").into(),
         source_scope_id: empty.captured_range().unwrap().scope_id,
     };
     let previous = DiagnosticCheckpoint {

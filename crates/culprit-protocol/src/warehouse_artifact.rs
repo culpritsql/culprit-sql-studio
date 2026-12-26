@@ -41,7 +41,7 @@ impl WarehouseArtifactQuery {
         field(
             "references",
             (1..=MAX_WAREHOUSE_ARTIFACT_REFERENCES).contains(&self.references.len())
-                && self.references.iter().all(DiagnosticEvidenceRef::is_valid),
+                && self.references.iter().all(DiagnosticEvidenceRef::can_be_opened),
         )?;
         field("expected_sql_sha256", self.expected_sql_sha256.as_deref().is_none_or(valid_digest))
     }

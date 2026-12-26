@@ -151,7 +151,7 @@ fn a_third_observation_or_changed_same_ordinal_focus_cannot_replace_either_stage
     let focus = continuation(&episode, &source, &row, &reference);
     let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
     let mut changed = focus.clone();
-    changed.basis.payload_sha256 = digest(b"changed same ordinal");
+    changed.basis.payload_sha256 = digest(b"changed same ordinal").into();
     assert!(enrolled.enroll_source_read(changed).is_err());
     assert!(
         SourceReadFocus::from_followup_input(focus.question, &enrolled, &source, &reference, &row).unwrap().is_none()

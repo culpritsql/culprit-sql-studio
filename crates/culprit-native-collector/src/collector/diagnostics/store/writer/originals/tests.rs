@@ -137,8 +137,8 @@ fn other_report_references_and_their_input_share_one_canonical_body_with_exact_r
         let mut wrong = other.rows[0].reference.clone();
         match change {
             "ordinal" => wrong.row_ordinal += 20,
-            "payload" => wrong.payload_sha256 = digest(b"different immutable payload"),
-            "manifest" => wrong.manifest_sha256 = digest(b"different manifest"),
+            "payload" => wrong.payload_sha256 = digest(b"different immutable payload").into(),
+            "manifest" => wrong.manifest_sha256 = digest(b"different manifest").into(),
             "scope" => wrong.source_scope_id = digest(b"different scope"),
             "capture-owner-epoch" => wrong.capture.revision.as_mut().unwrap().owner_epoch = "2".into(),
             _ => unreachable!(),

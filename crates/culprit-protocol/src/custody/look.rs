@@ -41,12 +41,12 @@ impl Look {
         let reference = DiagnosticEvidenceRef {
             origin: self.origin,
             capture: CaptureIdentity { observation_id: self.id.clone(), revision: None },
-            manifest_sha256: String::new(),
+            manifest_sha256: Default::default(),
             source_scope_id: self.source_scope_id.clone(),
             stream,
             batch_id: batch_id(&self.id, stream)?,
             record_id,
-            payload_sha256: String::new(),
+            payload_sha256: Default::default(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: u32::try_from(number).map_err(|_| locate_error!(invalid()))?,
             native_key,
@@ -76,7 +76,7 @@ mod tests {
         captured.origin = EvidenceOrigin::Capture;
         captured.capture.revision =
             Some(CaptureRevision { outbox_id: digest(b"queue"), owner_epoch: "1".into(), sequence: "1".into() });
-        (captured.manifest_sha256, captured.payload_sha256) = (digest(b"manifest"), digest(b"row"));
+        (captured.manifest_sha256, captured.payload_sha256) = (digest(b"manifest").into(), digest(b"row").into());
         captured
     }
 
@@ -107,12 +107,12 @@ mod tests {
             assert_eq!(serde_json::from_value::<DiagnosticEvidenceRef>(shown).unwrap(), reference);
             let kept = captured(&reference);
             assert!(kept.is_valid());
-            type Digest = fn(&mut DiagnosticEvidenceRef) -> &mut String;
+            type Digest = fn(&mut DiagnosticEvidenceRef) -> &mut culprit_model::OriginalDigest;
             let digests: [Digest; 2] = [|row| &mut row.manifest_sha256, |row| &mut row.payload_sha256];
             for field in digests {
                 let (mut with, mut without) = (reference.clone(), kept.clone());
-                *field(&mut with) = digest(b"SELECT 41");
-                field(&mut without).clear();
+                *field(&mut with) = digest(b"SELECT 41").into();
+                *field(&mut without) = Default::default();
                 assert!(!with.is_valid() && !without.is_valid());
             }
         }
@@ -142,7 +142,7 @@ mod tests {
         let mut kept = captured(&defined(&scan));
         assert!(!has_its_definition(&sql, &[row(&scan, 0), kept.clone()]), "one is in a scan and one in a capture");
         assert!(has_its_definition(&sql, &[captured(&row(&scan, 0)), kept.clone()]));
-        kept.manifest_sha256 = digest(b"another capture");
+        kept.manifest_sha256 = digest(b"another capture").into();
         assert!(!has_its_definition(&sql, &[captured(&row(&scan, 0)), kept]));
     }
 

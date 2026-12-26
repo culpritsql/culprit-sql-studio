@@ -25,7 +25,7 @@ pub fn from_raw(
     maximum: usize,
     redact: impl FnOnce(&str) -> DefinitionPayload,
 ) -> Result<MssqlCachedPayload> {
-    let native_sha256 = body.text().map(|text| digest(text.as_bytes()));
+    let native_sha256 = body.text().map(|text| digest(text.as_bytes()).into());
     let payload = match body {
         Payload::Text(raw) => {
             let payload = redact(&raw);

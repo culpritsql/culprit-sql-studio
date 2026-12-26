@@ -126,12 +126,12 @@ impl<D: RangeDomain> PreparedRange<D> {
             if rows.len() != file.rows as usize {
                 return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
-            let sha = file.sha256.clone().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+            let sha = file.sha256.as_deref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
             batches.push(BatchManifest {
                 batch_id: file.batch_id.clone(),
                 stream: file.stream,
                 object: format!("payloads/{sha}.ndjson"),
-                sha256: sha,
+                sha256: sha.to_owned(),
                 bytes: u64::from(file.bytes),
                 rows,
                 delivery_required: file.stream.delivery_required(),

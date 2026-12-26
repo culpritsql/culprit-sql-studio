@@ -669,9 +669,9 @@ async fn wrong_manifest_position_hash_or_native_identity_cannot_hydrate_an_archi
     for mismatch in ["manifest", "ordinal", "payload", "record", "scope", "native"] {
         let mut reference = cold.focus.participant().parent.clone();
         match mismatch {
-            "manifest" => reference.manifest_sha256 = digest(b"another original manifest"),
+            "manifest" => reference.manifest_sha256 = digest(b"another original manifest").into(),
             "ordinal" => reference.row_ordinal += 1,
-            "payload" => reference.payload_sha256 = digest(b"another original row"),
+            "payload" => reference.payload_sha256 = digest(b"another original row").into(),
             "record" => reference.record_id = digest(b"another record identity"),
             "scope" => reference.source_scope_id = digest(b"another native scope"),
             _ => {

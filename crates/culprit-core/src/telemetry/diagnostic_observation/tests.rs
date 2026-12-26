@@ -160,7 +160,7 @@ fn frame_at(
     };
     let input = DiagnosticCaptureRef {
         capture: capture.clone(),
-        manifest_sha256: digest(format!("manifest-{sequence}").as_bytes()),
+        manifest_sha256: digest(format!("manifest-{sequence}").as_bytes()).into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let rows = rows
@@ -1196,7 +1196,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         ..source.clone()
     };
     let mut foreign_parent = header.clone();
-    foreign_parent.parent.manifest_sha256 = digest(b"another parent");
+    foreign_parent.parent.manifest_sha256 = digest(b"another parent").into();
     let foreign_parent = altered(foreign_parent);
     let wrong_controller =
         altered(DiagnosticCaptureDescription { controller_version: header.controller_version + 1, ..header.clone() });

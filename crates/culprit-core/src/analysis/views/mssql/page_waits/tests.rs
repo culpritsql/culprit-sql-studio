@@ -509,7 +509,7 @@ fn copied_focus_and_foreign_receipts_cannot_replace_the_actual_original_waiter()
         let focus = result.focus.participant_mut();
         match field {
             "capture" => focus.parent.capture.observation_id = "foreign-original-capture".into(),
-            "manifest" => focus.parent.manifest_sha256 = digest(b"foreign manifest"),
+            "manifest" => focus.parent.manifest_sha256 = digest(b"foreign manifest").into(),
             "scope" => focus.parent.source_scope_id = digest(b"foreign source scope"),
             "request" => focus.original.key.request.as_mut().unwrap().generation = "reused-native-request".into(),
             "statement" => focus.statement_identity = Some(NativeIdentity::new("different-native-statement")),

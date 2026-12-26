@@ -87,7 +87,9 @@ impl Files {
     ) -> Result<Option<super::super::completed_capture::CaptureBinding>> {
         let id = &original.capture.observation_id;
         let capture = self.journal.capture(id)?;
-        if capture.identity != original.capture || self.journal.manifest_seal(id)? != original.manifest_sha256 {
+        if capture.identity != original.capture
+            || self.journal.manifest_seal(id)?.as_deref() != original.manifest_sha256.as_deref()
+        {
             return Err(locate_error!(integrity()));
         }
         self.inherited_binding([id.clone()])

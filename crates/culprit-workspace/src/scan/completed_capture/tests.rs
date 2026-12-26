@@ -22,7 +22,7 @@ fn attempt(id: &str, digest: &str) -> DiagnosticAttemptReceipt {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: Some(digest.repeat(64)),
+        manifest_sha256: Some(digest.repeat(64).into()),
     }
 }
 fn input<'a>(

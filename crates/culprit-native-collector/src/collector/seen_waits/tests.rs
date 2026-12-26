@@ -23,7 +23,7 @@ fn short(source: &CollectionDescription, minutes: i64, row: &str, waited_ms: u64
     let digest = Digest::sha256(b"poll").as_str().to_owned();
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: format!("poll {minutes}"), revision: None },
-        manifest_sha256: digest.clone(),
+        manifest_sha256: digest.as_str().into(),
         source_scope_id: digest,
     };
     ShortWait {

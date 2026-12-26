@@ -2,7 +2,7 @@
 use super::*;
 use crate::request_work::original::redact_showplan_payload;
 use culprit_model::redact::public;
-use culprit_model::{plan::DefinitionPayload, valid_digest};
+use culprit_model::{OriginalDigest, plan::DefinitionPayload, valid_digest};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 mod binding;
@@ -300,7 +300,7 @@ mod tests {
             origin: Default::default(),
             batch_id: batch_id(&capture.observation_id, TelemetryStream::ActivityObservations).unwrap(),
             capture,
-            manifest_sha256: "a".repeat(64),
+            manifest_sha256: "a".repeat(64).into(),
             source_scope_id: "b".repeat(64),
             stream: TelemetryStream::ActivityObservations,
             native_key: NativeRecordIdentity::Activity(ActivityKey {
@@ -309,7 +309,7 @@ mod tests {
                 transaction: None,
             }),
             record_id: "c".repeat(64),
-            payload_sha256: "d".repeat(64),
+            payload_sha256: "d".repeat(64).into(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: 0,
         };

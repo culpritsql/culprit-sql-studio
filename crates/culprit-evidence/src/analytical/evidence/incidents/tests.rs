@@ -12,7 +12,7 @@ fn original() -> DiagnosticEvidenceRef {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"scope"),
         stream: culprit_protocol::TelemetryStream::OperationalSamples,
         native_key: culprit_protocol::NativeRecordIdentity::Operational {
@@ -21,7 +21,7 @@ fn original() -> DiagnosticEvidenceRef {
         },
         batch_id: culprit_protocol::batch_id("fixture", culprit_protocol::TelemetryStream::OperationalSamples).unwrap(),
         record_id: digest(b"row"),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: culprit_protocol::REPRESENTATION_VERSION,
         row_ordinal: 0,
     }

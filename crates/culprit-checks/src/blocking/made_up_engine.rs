@@ -324,13 +324,13 @@ pub(crate) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
     DiagnosticEvidenceRef {
         origin: Default::default(),
         capture: CaptureIdentity { observation_id: "made-up".into(), revision: Some(revision) },
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"scope"),
         stream,
         native_key: NativeRecordIdentity::Activity(point.key.clone()),
         batch_id: batch_id("made-up", stream).unwrap(),
         record_id: digest(point.key.session.id.as_bytes()),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: point.key.session.id.parse().unwrap(),
     }

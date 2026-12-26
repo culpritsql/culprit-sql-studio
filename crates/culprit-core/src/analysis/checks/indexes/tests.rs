@@ -32,7 +32,7 @@ fn missing_filter_proof_cannot_establish_a_duplicate_index() {
         super::redundant_indexes_in(snapshot, crate::analysis::test_engine_access(snapshot)).len()
     };
     assert_eq!(redundant(&snapshot), 1, "the same retained predicate establishes equivalence");
-    for missing in [culprit_model::REDACTED_PLACEHOLDER, ""] {
+    for missing in [culprit_model::REDACTED_PLACEHOLDER, "", "withheld"] {
         for index in &mut snapshot.indexes {
             index.filter_facts.as_mut().unwrap().fingerprint = missing.into();
         }

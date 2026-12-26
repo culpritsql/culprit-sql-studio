@@ -331,7 +331,7 @@ fn scalar_proof_cannot_move_to_another_scope_statement_node_or_native_body() {
                 native.parameter_context_proof.as_mut().unwrap().context.parameters[0].comparison =
                     culprit_model::plan::facts::PlanParameterComparison::SameRepresentation
             }
-            "native-body" => native.batch_plan.native_sha256 = Some(digest(b"another-native-parameter-body")),
+            "native-body" => native.batch_plan.native_sha256 = Some(digest(b"another-native-parameter-body").into()),
             _ => unreachable!(),
         }
         let error =

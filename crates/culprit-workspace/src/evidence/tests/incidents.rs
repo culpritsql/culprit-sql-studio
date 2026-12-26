@@ -287,7 +287,7 @@ async fn append_revision(
 fn capture_ref(range: &CommittedRange) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
         capture: range.manifest().capture.clone(),
-        manifest_sha256: range.manifest().capture_manifest_sha256.clone(),
+        manifest_sha256: range.manifest().capture_manifest_sha256.clone().into(),
         source_scope_id: range.manifest().source.captured_range().unwrap().scope_id,
     }
 }

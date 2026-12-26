@@ -238,7 +238,7 @@ fn a_modified_native_payload_cannot_use_the_original_receipt_even_with_the_same_
     changed.elapsed_ms = Some(culprit_model::Counter::new(999));
     assert!(episode.plan_page_wait_focus(&baseline.0, &changed, &baseline.2[0].0).is_err());
     let mut receipt = baseline.2[0].0.clone();
-    receipt.payload_sha256 = digest(b"another-native-payload");
+    receipt.payload_sha256 = digest(b"another-native-payload").into();
     assert!(receipt.is_valid());
     assert!(episode.plan_page_wait_focus(&baseline.0, &baseline.2[0].1, &receipt).is_err());
 }

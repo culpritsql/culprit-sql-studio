@@ -310,7 +310,7 @@ fn result(seed: &str) -> DiagnosticCaptureRef {
                 sequence: "2".into(),
             }),
         },
-        manifest_sha256: digest(format!("manifest:{seed}").as_bytes()),
+        manifest_sha256: digest(format!("manifest:{seed}").as_bytes()).into(),
         source_scope_id: digest(b"fixture-scope"),
     };
     assert!(value.is_valid());

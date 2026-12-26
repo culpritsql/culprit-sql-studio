@@ -303,7 +303,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
         match refusal {
             "body" => std::fs::write(captured.body(), b"{}\n").unwrap(),
             "manifest" => {
-                attempt.manifest_sha256 = Some(digest(b"foreign manifest"));
+                attempt.manifest_sha256 = Some(digest(b"foreign manifest").into());
                 request.attempt = &attempt;
             }
             "cancelled" => cancellation.cancel(),

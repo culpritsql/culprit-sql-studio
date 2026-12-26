@@ -171,7 +171,7 @@ mod tests {
             reference: DiagnosticEvidenceRef {
                 origin: Default::default(),
                 capture,
-                manifest_sha256: digest(observation_id.as_bytes()),
+                manifest_sha256: digest(observation_id.as_bytes()).into(),
                 source_scope_id: digest(b"scope"),
                 stream: TelemetryStream::OperationalSamples,
                 native_key: NativeRecordIdentity::Operational {
@@ -180,7 +180,7 @@ mod tests {
                 },
                 batch_id: batch_id(observation_id, TelemetryStream::OperationalSamples).unwrap(),
                 record_id: digest(at.as_bytes()),
-                payload_sha256: digest(value.as_bytes()),
+                payload_sha256: digest(value.as_bytes()).into(),
                 representation_version: REPRESENTATION_VERSION,
                 row_ordinal: 0,
             },

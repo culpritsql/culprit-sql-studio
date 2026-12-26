@@ -53,7 +53,7 @@ fn payload(raw: &str) -> MssqlCachedPayload {
     let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(raw.as_bytes())),
+        native_sha256: Some(digest(raw.as_bytes()).into()),
         payload: culprit_plans::redact::plan_in(raw, mssql_payload_owner.plan_policy()),
     }
 }

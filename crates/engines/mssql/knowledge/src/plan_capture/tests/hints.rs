@@ -93,7 +93,7 @@ fn accepted_hint_syntax_cannot_replace_native_readonly_namespace_alias_or_comple
 fn malformed_plan_text_takes_precedence_over_an_invalid_relational_proof() {
     let statement = context(SQL);
     let invalid =
-        MssqlRelationalInputProof { source_scope: String::new(), input_sha256: String::new(), bindings: vec![] };
+        MssqlRelationalInputProof { source_scope: String::new(), input_sha256: Default::default(), bindings: vec![] };
     let parse = |plan, proof| {
         parse_cached_statement(
             plan,

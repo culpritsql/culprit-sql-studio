@@ -197,7 +197,7 @@ fn a_shared_scan_keeps_the_managed_instances_resources_and_their_receipt() {
         source.clone(),
         DiagnosticCaptureRef {
             capture,
-            manifest_sha256: digest(b"resource-sharing-manifest"),
+            manifest_sha256: digest(b"resource-sharing-manifest").into(),
             source_scope_id: source.captured_range().unwrap().scope_id,
         },
         vec![CapturedSnapshotPosition::from_export(&record, 0).unwrap()],

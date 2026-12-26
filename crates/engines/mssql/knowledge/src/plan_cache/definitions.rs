@@ -2,7 +2,7 @@
 
 use crate::{plan_cache::runtime::CachedStatementContext, request_work::original::redact_showplan_payload};
 use culprit_model::{
-    Counter, Result,
+    Counter, OriginalDigest, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
     valid_digest,
 };
@@ -36,12 +36,12 @@ pub struct MssqlCachedPayload {
     /// SQL Server DATALENGTH before redaction, in UTF-16 bytes. No value is inferred for a missing native body.
     pub source_utf16_bytes: Option<Counter>,
     /// SHA-256 of the original decoded UTF-8 text, independent of redaction and transport representation.
-    pub native_sha256: Option<String>,
+    pub native_sha256: Option<OriginalDigest>,
     pub payload: DefinitionPayload,
 }
 impl MssqlCachedPayload {
     pub fn is_valid(&self) -> bool {
-        self.native_sha256.as_deref().is_none_or(valid_digest)
+        self.native_sha256.as_ref().is_none_or(OriginalDigest::is_valid)
             && self.payload.is_valid()
             && (!self.payload.is_available() || self.source_utf16_bytes.is_some() && self.native_sha256.is_some())
             && match &self.payload {
@@ -239,7 +239,7 @@ mod tests {
         let available = payload.is_available();
         MssqlCachedPayload {
             source_utf16_bytes: available.then(|| Counter::new(16)),
-            native_sha256: available.then(|| "a".repeat(64)),
+            native_sha256: available.then(|| "a".repeat(64).into()),
             payload,
         }
     }

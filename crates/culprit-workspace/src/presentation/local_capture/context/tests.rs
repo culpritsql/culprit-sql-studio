@@ -95,7 +95,7 @@ fn exact_original_receipts_preserve_their_own_context_but_reject_same_key_substi
     for field in ["manifest", "capture", "ordinal", "payload"] {
         let mut substituted = original.reference.clone();
         match field {
-            "manifest" => substituted.manifest_sha256 = digest(b"another manifest"),
+            "manifest" => substituted.manifest_sha256 = digest(b"another manifest").into(),
             "capture" => {
                 let mut capture = original.reference.capture.clone();
                 capture.observation_id = "another-capture".into();
@@ -115,7 +115,7 @@ fn exact_original_receipts_preserve_their_own_context_but_reject_same_key_substi
                 substituted.validate_canonical_record(frame.source(), &exported.record).unwrap();
             }
             "ordinal" => substituted.row_ordinal = 1,
-            _ => substituted.payload_sha256 = digest(b"another payload"),
+            _ => substituted.payload_sha256 = digest(b"another payload").into(),
         }
         assert!(substituted.is_valid(), "{field}: the foreign receipt is structurally valid");
         assert!(referenced_participant(&frame, &substituted).is_err(), "{field}");

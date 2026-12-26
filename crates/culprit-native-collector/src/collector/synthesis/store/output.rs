@@ -189,7 +189,7 @@ pub(crate) fn complete_output(tx: &CaptureTx<'_>, validated: &ValidatedCapture) 
     let SourceObservation::DerivedDiagnosis(description) = &source.observation else { return Ok(()) };
     let receipt = DiagnosticCaptureRef {
         capture: validated.manifest.capture.clone(),
-        manifest_sha256: validated.manifest_sha.clone(),
+        manifest_sha256: validated.manifest_sha.clone().into(),
         source_scope_id: source.captured_range()?.scope_id,
     };
     outputs::complete(tx, &description.analysis_id, &receipt)?;

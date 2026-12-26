@@ -134,7 +134,7 @@ fn bind_original(
     let roster = culprit_portable_roster::builtin_roster();
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
-        manifest_sha256: digest(b"original-immutable-manifest"),
+        manifest_sha256: digest(b"original-immutable-manifest").into(),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     let positions = observations
@@ -277,9 +277,9 @@ fn changed_descriptor_or_proof_cannot_rebind_original_rows() {
             "source" => changed.description.source = "replacement-reader".into(),
             "manifest" => changed.origin.capture.manifest_sha256 = "invalid-manifest-digest".into(),
             "capture" => changed.origin.capture.capture.revision.as_mut().unwrap().sequence = "5".into(),
-            "source_digest" => changed.origin.source_sha256 = digest(b"other-descriptor"),
+            "source_digest" => changed.origin.source_sha256 = digest(b"other-descriptor").into(),
             "ordinal" => changed.origin.positions[0].row_ordinal = 3,
-            "position_digest" => changed.origin.positions[0].payload_sha256 = digest(b"other-original-row"),
+            "position_digest" => changed.origin.positions[0].payload_sha256 = digest(b"other-original-row").into(),
             _ => unreachable!(),
         }
         assert!(!changed.is_valid(), "{field}");
@@ -299,7 +299,7 @@ fn rejected_original_positions_distinguish_the_rule_and_keep_the_shared_error() 
     assert!(line.parse::<u32>().unwrap() > 0);
 
     let mut wrong_digest = original;
-    wrong_digest.origin.positions[0].payload_sha256 = digest(b"other-original-row");
+    wrong_digest.origin.positions[0].payload_sha256 = digest(b"other-original-row").into();
     let digest_error = wrong_digest.captured_references().unwrap_err();
     assert_eq!(digest_error.diagnostic().unwrap().locator(), Some("telemetry.captured_snapshot.payload_digest"));
 

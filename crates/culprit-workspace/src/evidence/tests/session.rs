@@ -282,7 +282,7 @@ async fn exact_original_reference_binding_keeps_native_position_and_rejects_chan
         if scope {
             changed.source_scope_id = culprit_model::plan::digest(b"another original scope");
         } else {
-            changed.manifest_sha256 = culprit_model::plan::digest(b"another original manifest");
+            changed.manifest_sha256 = culprit_model::plan::digest(b"another original manifest").into();
         }
         let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
         let error = session.read_reference(&changed, &fixture.request.families).await.unwrap_err();
@@ -363,7 +363,7 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
     let next = fixture.append_capture(source, rows, 100_001).await;
     let next_reference = culprit_protocol::DiagnosticCaptureRef {
         capture: next.manifest().capture.clone(),
-        manifest_sha256: next.manifest().capture_manifest_sha256.clone(),
+        manifest_sha256: next.manifest().capture_manifest_sha256.clone().into(),
         source_scope_id: next.manifest().source.captured_range().unwrap().scope_id,
     };
     fixture.objects.remove_range_index(&fixture.request.range_id);

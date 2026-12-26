@@ -2,6 +2,7 @@
 pub(super) use super::registry::OUTPUT_LIMIT as MAX_OUTPUT_BYTES;
 use culprit_model::{
     ErrorDetail,
+    advice_sql::for_any_reader,
     error::{Error, Result},
     error_detail::DeliveryProblem,
     serialization::{JsonSizeError, json_size},
@@ -44,7 +45,7 @@ pub(crate) fn value(data: impl Serialize) -> Result<Value> {
 }
 
 pub(crate) fn wire_value(data: impl Serialize) -> Result<Value> {
-    serde_json::to_value(data).map_err(|_| DeliveryProblem::Integrity.error())
+    for_any_reader(|| serde_json::to_value(data)).map_err(|_| DeliveryProblem::Integrity.error())
 }
 
 /// Check the inner JSON before allocating its string, then admit the actual envelope with its second escaping.

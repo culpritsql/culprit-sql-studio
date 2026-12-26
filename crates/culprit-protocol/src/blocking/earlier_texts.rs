@@ -58,7 +58,7 @@ mod tests {
                         sequence: "1".into(),
                     }),
                 },
-                manifest_sha256: "1".repeat(64),
+                manifest_sha256: "1".repeat(64).into(),
                 source_scope_id: "2".repeat(64),
             },
             read_at: UtcInstant::parse("2026-11-13T11:00:00Z").unwrap(),

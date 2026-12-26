@@ -47,7 +47,7 @@ async fn incomplete_attempt_digest_attests_actual_bytes_and_never_clears_unconfi
     assert!(matches!(manifest.status, CollectionStatus::Incomplete(_)));
     let bytes = std::fs::read(directory.join("manifest.json")).unwrap();
     let receipt = outbox.attempt_receipt(&identity, None).await.unwrap();
-    assert_eq!(receipt.manifest_sha256, Some(digest(&bytes)));
+    assert_eq!(receipt.manifest_sha256, Some(digest(&bytes).into()));
     let status = outbox.status(10, None).await.unwrap();
     assert_eq!((status.source_debts, status.ready), (1, 0));
     assert_eq!(status.entries[0].source_work, SourceWorkState::Unconfirmed);
@@ -80,7 +80,7 @@ async fn sealed_attempt_rejects_changed_bytes_wrong_request_foreign_capture_and_
     let identity = manifest.capture.clone();
     let manifest_path = root.path().join("outbox/captures").join(&identity.observation_id).join("manifest.json");
     let bytes = std::fs::read(&manifest_path).unwrap();
-    assert_eq!(outbox.attempt_receipt(&identity, None).await.unwrap().manifest_sha256, Some(digest(&bytes)));
+    assert_eq!(outbox.attempt_receipt(&identity, None).await.unwrap().manifest_sha256, Some(digest(&bytes).into()));
     for changed in ["bytes", "request", "capture"] {
         let mut forged = manifest.clone();
         match changed {

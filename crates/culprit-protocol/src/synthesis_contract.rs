@@ -1,5 +1,7 @@
 //! Portable inputs and report assembly contracts for selected retained evidence.
-use culprit_model::{CaptureIdentity, Engine, EngineOwners, EngineRefusal, OwnerVisitor, Result, Roster};
+use culprit_model::{
+    CaptureIdentity, Engine, EngineOwners, EngineRefusal, OriginalDigest, OwnerVisitor, Result, Roster,
+};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -9,7 +11,7 @@ use crate::{CollectedEvidenceMetrics, EvidenceGap, TelemetryStream};
 pub struct CollectedAnalysisRecord<Row> {
     pub batch_id: String,
     pub row_ordinal: u32,
-    pub native_payload_sha256: String,
+    pub native_payload_sha256: OriginalDigest,
     pub row: Row,
 }
 
@@ -17,8 +19,8 @@ pub struct CollectedAnalysisRecord<Row> {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedEvidenceContext<Description, Row> {
     pub range_id: String,
-    pub recovery_manifest_sha256: String,
-    pub capture_manifest_sha256: String,
+    pub recovery_manifest_sha256: OriginalDigest,
+    pub capture_manifest_sha256: OriginalDigest,
     pub source: Description,
     pub capture: CaptureIdentity,
     pub collected_from: String,

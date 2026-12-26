@@ -281,7 +281,7 @@ async fn captured_event_rejects_wrong_native_digest_or_absent_or_numerically_equ
                 let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut event.outcome else {
                     unreachable!()
                 };
-                capture.manifest_sha256 = digest(b"a different original native manifest");
+                capture.manifest_sha256 = digest(b"a different original native manifest").into();
                 event.attempt.as_mut().unwrap().manifest_sha256 = Some(capture.manifest_sha256.clone());
             }
             "different-owner" => {
@@ -366,7 +366,7 @@ async fn validation_precedence_staged_checks_receipt_before_missing_investigatio
         let mut event = fixture.captured();
         if wrong_receipt {
             let DiagnosticInvestigationOutcome::Captured { capture, .. } = &mut event.outcome else { unreachable!() };
-            capture.manifest_sha256 = digest(b"wrong native manifest");
+            capture.manifest_sha256 = digest(b"wrong native manifest").into();
             event.attempt.as_mut().unwrap().manifest_sha256 = Some(capture.manifest_sha256.clone());
         }
         let error = fixture.commit(&fixture.revision(event)).await.err().unwrap();

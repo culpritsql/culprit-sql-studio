@@ -14,7 +14,7 @@ use rmcp::model::{CallToolResult, JsonObject};
 #[path = "../../../../tests/support/disclosure_event.rs"]
 mod disclosure_event;
 #[path = "../../../../tests/support/disclosure.rs"]
-mod disclosure_probe;
+pub(super) mod disclosure_probe;
 #[path = "../../../../tests/support/disclosure_snapshot.rs"]
 mod disclosure_snapshot;
 #[path = "../../../../tests/support/foreign_plan.rs"]
@@ -82,6 +82,8 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
         Ok(value)
     }
 
+    let originals = disclosure_probe::OriginalDigests::default().withheld_in(&report(&host.database()));
+    assert!(!originals.is_empty());
     let names = tools.iter().map(|tool| tool.name.as_ref()).collect::<std::collections::BTreeSet<_>>();
     assert_eq!(names, CulpritMcp::registered_tool_names().into_iter().collect());
     for tool in tools {
@@ -93,6 +95,7 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
         }
         let control = server.handle("contract", name, input.clone()).await;
         assert_eq!(disclosure_probe::violation(&serde_json::to_string(&control).unwrap()), None, "{name}");
+        assert_eq!(originals.shown_in(&serde_json::to_string(&control).unwrap()), None, "{name}");
         assert!(serde_json::to_vec(&control).unwrap().len() <= response::MAX_OUTPUT_BYTES, "{name}");
         let control_row = server.ws.audit_log(1).unwrap().pop().unwrap();
         assert_eq!(disclosure_probe::violation(&serde_json::to_string(&control_row).unwrap()), None, "{name} audit");

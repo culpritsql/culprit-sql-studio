@@ -257,6 +257,7 @@ impl IndexStat {
             (Some(a), Some(b)) => {
                 !a.fingerprint.trim().is_empty()
                     && a.fingerprint != crate::REDACTED_PLACEHOLDER
+                    && !a.fingerprint.is_withheld()
                     && a.fingerprint == b.fingerprint
             }
             (None, None) => {
@@ -299,7 +300,7 @@ pub fn missing_index_includes(keys: &[&str], existing: &[String], requested: &[S
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct IndexFilterFacts {
-    pub fingerprint: String,
+    pub fingerprint: crate::OriginalDigest,
     pub matching_queries: Vec<String>,
     // Only column names and redacted values; positive coverage is retained separately by statement identity.
     pub equalities: Option<Vec<(String, String)>>,

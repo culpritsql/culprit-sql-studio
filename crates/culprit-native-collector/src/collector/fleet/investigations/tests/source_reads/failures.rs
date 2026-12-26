@@ -281,7 +281,7 @@ async fn missing_foreign_or_tampered_prerequisite_is_refused_before_reservation_
             "foreign-scope" => {
                 observation.source_scope_id = digest(b"another-authenticated-logical-scope");
             }
-            "tampered-body" => observation.payload_sha256 = digest(b"unrelated-canonical-body"),
+            "tampered-body" => observation.payload_sha256 = digest(b"unrelated-canonical-body").into(),
             "swapped-positions" => {
                 let gateway = gateways.first().expect("the captured gateway");
                 assert_ne!(gateway.row_ordinal, observation.row_ordinal);

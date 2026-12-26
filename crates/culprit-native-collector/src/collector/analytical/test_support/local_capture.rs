@@ -244,7 +244,7 @@ impl LocalCaptureFixture {
     pub fn original_reference(&self) -> DiagnosticCaptureRef {
         DiagnosticCaptureRef {
             capture: self.manifest.capture.clone(),
-            manifest_sha256: digest(&std::fs::read(self.capture_directory.join("manifest.json")).unwrap()),
+            manifest_sha256: digest(&std::fs::read(self.capture_directory.join("manifest.json")).unwrap()).into(),
             source_scope_id: self.manifest.description.as_ref().unwrap().captured_range().unwrap().scope_id,
         }
     }

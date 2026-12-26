@@ -58,7 +58,7 @@ pub fn incident_history_evidence(case: IncidentHistoryCase) -> (CollectionDescri
                             sequence: "2".into(),
                         }),
                     },
-                    manifest_sha256: digest(b"controlled recovery manifest"),
+                    manifest_sha256: digest(b"controlled recovery manifest").into(),
                     source_scope_id: next.first.source_scope_id.clone(),
                 },
             });

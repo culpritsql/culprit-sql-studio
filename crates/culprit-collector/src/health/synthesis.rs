@@ -183,7 +183,7 @@ mod tests {
         assert!(body.contains("culprit_collector_synthesis_pending_captures 1"));
         assert!(body.contains("culprit_collector_synthesis_oldest_pending_queue_clock_ahead 1"));
         assert!(!body.contains(&primary.capture.observation_id));
-        assert!(!body.contains(&primary.manifest_sha256));
+        assert!(!body.contains(primary.manifest_sha256.as_str()));
         assert!(health.synthesis_backlog(&SynthesisBacklog { pending: 1, ..empty() }).is_err());
         let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
         assert!(body.contains("culprit_collector_synthesis_pending_captures 1"));
@@ -281,7 +281,7 @@ mod failure_tests {
         assert!(body.contains("culprit_collector_synthesis_durable_failed_analyses_total 1"));
         assert!(body.contains("culprit_collector_synthesis_last_failure_settlement_age_seconds"));
         assert!(!body.contains(&failure.primary.capture.observation_id));
-        assert!(!body.contains(&failure.primary.manifest_sha256));
+        assert!(!body.contains(failure.primary.manifest_sha256.as_str()));
         assert!(health.synthesis_backlog(&empty()).is_err());
         let mut changed = state;
         changed.failure_watermark.latest.as_mut().unwrap().code = culprit_model::ErrorCode::QueryFailed;

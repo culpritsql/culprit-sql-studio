@@ -90,10 +90,11 @@ impl CulpritMcp {
         for record in &report.records {
             self.roster().require(&record.engine)?;
         }
-        let output = super::response::value(report)?;
-        let output = super::response::bounded(output)?;
+        let output = Disclosed::from_archive(delegation, self.roster(), || {
+            super::response::bounded(super::response::value(report)?)
+        })?;
         check(&cancellation)?;
-        Ok(Disclosed::from_archive(delegation, output)?)
+        Ok(output)
     }
 }
 #[cfg(test)]

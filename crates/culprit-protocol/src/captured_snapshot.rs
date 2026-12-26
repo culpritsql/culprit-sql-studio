@@ -4,7 +4,7 @@ use crate::{
     CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream,
     capture_digest, custody::canonical::CanonicalRecord, invalid_page as invalid,
 };
-use culprit_model::{Result, valid_digest};
+use culprit_model::{OriginalDigest, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -49,11 +49,11 @@ impl CapturedStreamRows {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct CapturedSnapshotPosition {
     pub row_ordinal: u32,
-    pub payload_sha256: String,
+    pub payload_sha256: OriginalDigest,
 }
 impl CapturedSnapshotPosition {
     pub fn from_export<Row: Serialize>(row: &ExportedRecord<Row>, row_ordinal: u32) -> Result<Self> {
-        Ok(Self { row_ordinal, payload_sha256: row.payload_sha256()? })
+        Ok(Self { row_ordinal, payload_sha256: row.payload_sha256()?.into() })
     }
 }
 
@@ -63,7 +63,7 @@ impl CapturedSnapshotPosition {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct CapturedSnapshotOrigin {
     pub capture: DiagnosticCaptureRef,
-    pub source_sha256: String,
+    pub source_sha256: OriginalDigest,
     pub positions: Vec<CapturedSnapshotPosition>,
     /// Sharing hid a field of some rows. Their digests are those of the copy, and `capture` names the original.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -77,7 +77,7 @@ impl CapturedSnapshotOrigin {
         capture: DiagnosticCaptureRef,
         positions: Vec<CapturedSnapshotPosition>,
     ) -> Result<Self> {
-        Ok(Self { capture, source_sha256: capture_digest(source)?, positions, shared_copy: false })
+        Ok(Self { capture, source_sha256: capture_digest(source)?.into(), positions, shared_copy: false })
     }
 
     pub fn validate<S: CapturedSource>(
@@ -135,12 +135,12 @@ impl CapturedSnapshotOrigin {
         let CapturedStreamRows { stream, rows: records } = source.snapshot_population()?;
         let mut ordinals = BTreeSet::new();
         if !self.capture.is_valid()
-            || !valid_digest(&self.source_sha256)
+            || !self.source_sha256.is_valid()
             || capture_digest(source)? != self.source_sha256
             || S::Record::receipt_scope_id(source)? != self.capture.source_scope_id
             || self.positions.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
             || self.positions.iter().any(|position| {
-                !valid_digest(&position.payload_sha256)
+                !position.payload_sha256.is_valid()
                     || position.row_ordinal >= records
                     || !ordinals.insert(position.row_ordinal)
             })

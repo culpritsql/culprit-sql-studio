@@ -109,7 +109,7 @@ fn parameters(context: &CachedStatementContext, sql: &str) -> MssqlModuleParamet
 fn stored_payload(text: &str, redact: fn(&str, PlanPolicy) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(text.as_bytes())),
+        native_sha256: Some(digest(text.as_bytes()).into()),
         payload: redact(text, mssql_owner().plan_policy()),
     }
 }

@@ -18,7 +18,7 @@ fn captured() -> CachedRuntimeRead {
     };
     let parent = DiagnosticCaptureRef {
         capture: capture.clone(),
-        manifest_sha256: digest(b"original-manifest"),
+        manifest_sha256: digest(b"original-manifest").into(),
         source_scope_id: read.description.captured_range().unwrap().scope_id,
     };
     let exported = ExportedRecord::new_in(
@@ -127,7 +127,7 @@ fn original_source_scope_clocks_coverage_and_row_positions_cannot_be_rebound() {
                 };
                 match change {
                     "ordinal" => positions[0].row_ordinal = 1,
-                    "digest" => positions[0].payload_sha256 = digest(b"another-row"),
+                    "digest" => positions[0].payload_sha256 = digest(b"another-row").into(),
                     "owner" => capture.capture.revision.as_mut().unwrap().owner_epoch = "2".into(),
                     _ => capture.source_scope_id = digest(b"another-scope"),
                 }

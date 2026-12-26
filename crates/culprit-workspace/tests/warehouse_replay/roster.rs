@@ -511,7 +511,7 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
         output.description.inputs.iter_mut().find(|input| input.role == DerivedInputRole::Observation).unwrap();
     observation.capture = DiagnosticCaptureRef {
         capture: original.manifest.capture.clone(),
-        manifest_sha256: original.manifest.capture_manifest_sha256.clone(),
+        manifest_sha256: original.manifest.capture_manifest_sha256.clone().into(),
         source_scope_id: parent.captured_range().unwrap().scope_id,
     };
     output.description.analysis_id = output.description.expected_analysis_id().unwrap();

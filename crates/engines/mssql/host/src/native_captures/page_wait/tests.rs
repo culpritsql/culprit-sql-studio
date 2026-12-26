@@ -83,7 +83,7 @@ fn ended_control_requires_the_same_original_and_known_source_and_only_the_page_o
             "source" => result.source = FocusSourceState::Unverified,
             "request" => result.request = PageWaitRequestState::SameStatement,
             "wait" => result.wait = PageWaitRelation::OriginalObserved,
-            "receipt" => result.focus.participant.parent.manifest_sha256 = digest(b"foreign original"),
+            "receipt" => result.focus.participant.parent.manifest_sha256 = digest(b"foreign original").into(),
             "no-row" => rows.clear(),
             "second-row" => rows.push(&ended),
             _ => rows = vec![&other],
@@ -119,7 +119,7 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
         client: None,
     });
     require_original_incident(&focus, &report).unwrap();
-    report.recorded_incident.as_mut().unwrap().original.manifest_sha256 = digest(b"later context");
+    report.recorded_incident.as_mut().unwrap().original.manifest_sha256 = digest(b"later context").into();
     assert!(require_original_incident(&focus, &report).is_err());
 }
 

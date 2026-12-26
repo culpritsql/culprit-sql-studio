@@ -723,7 +723,7 @@ async fn rejected_authentication_retains_allocated_manifest_before_native_descri
     assert!(receipt.is_valid());
     let bytes =
         std::fs::read(path.join("captures").join(&receipt.capture.observation_id).join("manifest.json")).unwrap();
-    assert_eq!(receipt.manifest_sha256, Some(digest(&bytes)));
+    assert_eq!(receipt.manifest_sha256, Some(digest(&bytes).into()));
     let manifest: CollectionManifest = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(manifest.capture, receipt.capture);
     assert!(manifest.description.is_none());

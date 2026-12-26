@@ -3,6 +3,7 @@
 use super::super::incidents::tests::{Host, body, report};
 use super::*;
 use culprit_core::*;
+use culprit_model::advice_sql::for_any_reader;
 use culprit_model::plan::digest;
 use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload, t};
 use culprit_protocol::{
@@ -113,7 +114,7 @@ async fn artifact_inventory_requires_delegation_and_never_opens_native_or_secret
     assert_eq!(server.get_tool(ARTIFACTS_TOOL).unwrap().annotations.unwrap().read_only_hint, Some(true));
     let result = server.handle("artifact-test", ARTIFACTS_TOOL, args(&request)).await;
     assert_ne!(result.is_error, Some(true));
-    assert_eq!(body(&result)["query"], serde_json::to_value(request).unwrap());
+    assert_eq!(body(&result)["query"], for_any_reader(|| serde_json::to_value(request)).unwrap());
     assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
     host.assert_source_free();
 }

@@ -674,7 +674,9 @@ async fn check_job_history(access: AgentAccess) {
     let receipt = fixture.original_reference();
     let raw_reference = format!(
         "local-snapshot-entry:{}:{}:{}:{history_key}",
-        receipt.manifest_sha256, receipt.source_scope_id, receipt.capture.observation_id,
+        receipt.manifest_sha256.as_str(),
+        receipt.source_scope_id,
+        receipt.capture.observation_id,
     );
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let native_calls = Arc::new(AtomicUsize::new(0));

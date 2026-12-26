@@ -481,7 +481,7 @@ impl CaptureStore {
         let (validated, rows) = self.validated_rows(id, RowSelection::All)?;
         let parent = DiagnosticCaptureRef {
             capture: validated.manifest.capture.clone(),
-            manifest_sha256: validated.manifest_sha.clone(),
+            manifest_sha256: validated.manifest_sha.clone().into(),
             source_scope_id: validated.range()?.scope_id,
         };
         let source = validated.manifest.description.ok_or_else(|| locate_error!(integrity()))?;
@@ -639,7 +639,7 @@ impl CaptureStore {
         }
         let parent = DiagnosticCaptureRef {
             capture: identity.clone(),
-            manifest_sha256: validated.manifest_sha.clone(),
+            manifest_sha256: validated.manifest_sha.clone().into(),
             source_scope_id: source.captured_range()?.scope_id,
         };
         let rows = referenced_rows(&parent, &source, rows, None)?;

@@ -588,7 +588,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                     capture.identity.observation_id,
                     encode(&file.stream)?,
                     file.file,
-                    file.sha256,
+                    file.sha256.as_deref(),
                     file.rows,
                     file.bytes
                 ],

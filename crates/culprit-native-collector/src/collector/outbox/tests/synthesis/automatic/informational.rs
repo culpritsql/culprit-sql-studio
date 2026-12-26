@@ -143,7 +143,7 @@ impl Synthesizer for InventedInformationalReference {
             native_key: row.record.native_identity(),
             batch_id: row.batch_id.clone(),
             record_id: digest(b"invented-semantic-row-id"),
-            payload_sha256: row.payload_sha256()?,
+            payload_sha256: row.payload_sha256()?.into(),
             representation_version: row.representation_version,
             row_ordinal: capture.row_ordinals()[position],
         };

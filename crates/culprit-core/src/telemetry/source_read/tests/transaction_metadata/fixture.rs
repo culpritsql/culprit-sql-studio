@@ -367,7 +367,7 @@ pub(super) fn recover_after_quiet_minutes(trial: &Trial, episode: DiagnosticEpis
     };
     let input = DiagnosticCaptureRef {
         capture: capture(8),
-        manifest_sha256: digest(b"complete native empty activity manifest"),
+        manifest_sha256: digest(b"complete native empty activity manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let update =

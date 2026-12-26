@@ -73,7 +73,7 @@ fn paired_population_authenticates_actual_original_manifest_and_native_scope_bef
         let input = original(&mut files, (missing != "manifest").then_some(missing));
         let mut reference = input.parent.clone();
         if missing == "manifest" {
-            reference.manifest_sha256 = digest(b"not-original");
+            reference.manifest_sha256 = digest(b"not-original").into();
         }
         let before = files.journal.ids().unwrap();
         let error = match files.reserve(
@@ -177,7 +177,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     };
     let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question else { panic!() };
     let mut forged = focus.clone();
-    forged.page.payload_sha256 = digest(b"substituted-page");
+    forged.page.payload_sha256 = digest(b"substituted-page").into();
     let before = files.journal.ids().unwrap();
     assert!(
         files

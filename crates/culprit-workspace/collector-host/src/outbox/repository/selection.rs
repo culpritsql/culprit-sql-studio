@@ -70,7 +70,7 @@ pub(crate) fn visit_ready_after<D: serde::de::DeserializeOwned>(
             collection: decode(&collection)?,
             original: DiagnosticCaptureRef {
                 capture: position.identity(id, &owner)?,
-                manifest_sha256,
+                manifest_sha256: manifest_sha256.into(),
                 source_scope_id: range.scope_id,
             },
         })?;

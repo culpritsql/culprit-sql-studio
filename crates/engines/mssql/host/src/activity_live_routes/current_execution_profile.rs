@@ -946,7 +946,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     )
     .unwrap();
     if defect == Some("foreign-receipt") {
-        observation.payload_sha256 = digest(b"foreign-source-body");
+        observation.payload_sha256 = digest(b"foreign-source-body").into();
     }
     episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: observation.clone() });
     let candidate = SourceReadFocus {

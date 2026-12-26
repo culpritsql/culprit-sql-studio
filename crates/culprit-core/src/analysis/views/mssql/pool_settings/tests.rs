@@ -102,7 +102,7 @@ fn captured() -> CapturedPoolSettingsRead {
     };
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
-        manifest_sha256: "a".repeat(64),
+        manifest_sha256: "a".repeat(64).into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let positions = rows

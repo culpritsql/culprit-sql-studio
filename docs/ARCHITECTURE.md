@@ -1429,6 +1429,20 @@ recognized by it from one poll to the next, and nothing else names the row. Shar
 MCP show the kind of the lock, the numbers of its database and object and the table's name, but not the hash. That several
 sessions wait for the same row stays visible, because the case says who waits for whom.
 
+The digest of a stored row covers every value in it, so it would confirm a guess of such a hash too. So would the digest of a
+capture, of a statement or a plan with its values, or of an index's own expression. Each of them has the type `OriginalDigest`
+([`original_digest.rs`](../crates/culprit-model/src/original_digest.rs)), which writes `withheld` in place of itself for a
+reader without the originals. A reference with withheld digests still opens the row: the archive takes them from its own
+manifest and checks the row against them. A digest that covers only masked text, names or what Culprit itself wrote stays plain
+text, and `dev/check-boundaries.py` lists each of those with its reason.
+
+`revision_id`, `analysis_id` and the keys made from references stay as they are, though they cover those references. Somebody
+who already knows the entire rest of the unmasked row and of its capture could test a guess against them. We accept that limit.
+
+What is written for a reader never gets into a store. A surface opens the scope of a reader, and without one its writer
+assumes a reader without the originals (`for_any_reader`). Whatever writes a file, a journal, a warehouse row or a digest does
+it with `for_the_store`, which leaves that scope. `dev/check-boundaries.py` refuses a reader's scope in any other package.
+
 No output shows a password. A client chooses the name that it reports, and some report their whole connection string.
 [`ClientName`](../crates/culprit-model/src/client_name.rs) replaces the password when the name is read, so it never
 reaches a snapshot, a finding's ID or the archive. Give this type to every field that holds what a client reports.

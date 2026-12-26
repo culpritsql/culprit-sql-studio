@@ -88,9 +88,9 @@ impl CulpritMcp {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
         culprit_workspace::admit_window_reply(self.roster(), &report, &request.resource.database)?;
-        let value = presentation::value(&report, self.roster())?;
+        let value = Disclosed::from_archive(delegation, self.roster(), || presentation::value(&report, self.roster()))?;
         check(&cancellation)?;
-        Ok(Disclosed::from_archive(delegation, value)?)
+        Ok(value)
     }
 }
 #[cfg(test)]

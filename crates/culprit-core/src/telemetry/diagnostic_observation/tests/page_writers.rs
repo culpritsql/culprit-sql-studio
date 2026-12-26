@@ -518,7 +518,7 @@ fn another_page_receipt_or_modified_original_frame_cannot_authorize_a_writer_que
     let scenario = scenario(2);
     let frame = frame_evidence(&scenario.baseline, true);
     let mut receipt = scenario.page_ref.clone();
-    receipt.payload_sha256 = digest(b"changed mapped page");
+    receipt.payload_sha256 = digest(b"changed mapped page").into();
     assert!(
         plan_page_wait_writer_focus(
             &scenario.page_source,
@@ -611,7 +611,7 @@ fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
     assert!(verify(&[]).is_err());
     assert!(verify(&[row(), row()]).is_err());
     let mut substituted = scenario.page_ref.clone();
-    substituted.payload_sha256 = digest(b"a different mapped page");
+    substituted.payload_sha256 = digest(b"a different mapped page").into();
     assert!(substituted.is_valid());
     assert!(verify(&[DiagnosticOriginalRow { reference: &substituted, record: &record }]).is_err());
     let mut different = record.clone();
@@ -775,7 +775,7 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
         .is_err()
     );
     let mut forged = reference.clone();
-    forged.payload_sha256 = digest(b"forged writer payload");
+    forged.payload_sha256 = digest(b"forged writer payload").into();
     assert!(
         analyze_diagnostic_page_writers(
             &source,

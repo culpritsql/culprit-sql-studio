@@ -321,8 +321,8 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
     for field in ["page", "candidate", "statement", "generation", "scope", "role"] {
         let mut focus = fixture.focus.clone();
         match field {
-            "page" => focus.page.payload_sha256 = digest(b"substituted original mapped page"),
-            "candidate" => focus.candidates[0].parent.payload_sha256 = digest(b"substituted original candidate"),
+            "page" => focus.page.payload_sha256 = digest(b"substituted original mapped page").into(),
+            "candidate" => focus.candidates[0].parent.payload_sha256 = digest(b"substituted original candidate").into(),
             "statement" => focus.candidates[0].statement_identity.id = "another-original-statement".into(),
             "generation" => {
                 focus.candidates[0].key.request.as_mut().unwrap().generation = "recycled-native-request".into();
@@ -429,7 +429,7 @@ fn omitted_or_substituted_writer_roles_cannot_commit_or_lose_original_contexts()
         match field {
             "page" => {
                 let input = revision.inputs.iter_mut().find(|input| **input == **page).unwrap();
-                page.payload_sha256 = digest(b"a different mapped native page");
+                page.payload_sha256 = digest(b"a different mapped native page").into();
                 // Keep one consistent substituted receipt so that only the authenticated original exposes the change.
                 *input = page.as_ref().clone();
             }

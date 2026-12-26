@@ -240,7 +240,7 @@ async fn component_capture_tamper_connection_cancel_and_local_bounds_refuse_befo
         match failure {
             "body" => std::fs::write(captured.body(), b"{}\n").unwrap(),
             "manifest" => {
-                attempt.manifest_sha256 = Some(digest(b"foreign"));
+                attempt.manifest_sha256 = Some(digest(b"foreign").into());
                 request.attempt = &attempt;
             }
             "cancel" => cancellation.cancel(),

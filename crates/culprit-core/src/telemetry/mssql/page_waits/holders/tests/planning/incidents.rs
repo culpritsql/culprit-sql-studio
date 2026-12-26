@@ -282,8 +282,8 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
     ] {
         let mut other = (**focus).clone();
         match field {
-            "parent" => other.participant.parent.payload_sha256 = digest(b"another-parent"),
-            "page" => other.page.payload_sha256 = digest(b"another-page"),
+            "parent" => other.participant.parent.payload_sha256 = digest(b"another-parent").into(),
+            "page" => other.page.payload_sha256 = digest(b"another-page").into(),
             "session-generation" => other.participant.original.key.session.generation = "another-login".into(),
             "request-generation" => {
                 other.participant.original.key.request.as_mut().unwrap().generation = "another-request".into()
@@ -333,7 +333,7 @@ fn complete_activity_absence_cannot_resolve_or_advance_the_original_task_point()
                 sequence: "3".into(),
             }),
         },
-        manifest_sha256: digest(b"controlled later empty Activity manifest"),
+        manifest_sha256: digest(b"controlled later empty Activity manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     assert!(input.is_valid());

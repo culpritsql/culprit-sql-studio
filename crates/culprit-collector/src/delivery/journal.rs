@@ -8,6 +8,7 @@ use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::range::{RangeDomain, RangeManifest};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
+use culprit_model::advice_sql::for_the_store;
 use culprit_model::error::NamedRule;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -75,7 +76,8 @@ fn unreadable(cause: &rusqlite::Error) -> culprit_model::Error {
     }
 }
 fn encode(value: &impl Serialize) -> Result<String> {
-    serde_json::to_string(value).map_err(|_| locate_error!(integrity(), "delivery.journal.record_encodes"))
+    for_the_store(|| serde_json::to_string(value))
+        .map_err(|_| locate_error!(integrity(), "delivery.journal.record_encodes"))
 }
 fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
     serde_json::from_str(value).map_err(|_| locate_error!(integrity()))
@@ -893,6 +895,28 @@ fn configure(connection: &Connection) -> Result<()> {
         storage,
         integrity,
     )
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::encode;
+    use culprit_model::advice_sql::for_any_reader;
+    use culprit_protocol::{DiagnosticCaptureRef, capture_digest};
+
+    #[test]
+    fn the_journal_keeps_digests_that_a_reader_does_not_get() {
+        let capture = DiagnosticCaptureRef {
+            capture: culprit_model::CaptureIdentity { observation_id: "reading-1".into(), revision: None },
+            manifest_sha256: culprit_model::plan::digest(b"manifest").into(),
+            source_scope_id: "scope".into(),
+        };
+        let stored = serde_json::to_string(&capture).unwrap();
+        for_any_reader(|| {
+            assert!(!serde_json::to_string(&capture).unwrap().contains(capture.manifest_sha256.as_str()));
+            assert_eq!(encode(&capture).unwrap(), stored);
+            assert_eq!(capture_digest(&capture).unwrap(), culprit_model::plan::digest(stored.as_bytes()));
+        });
+    }
 }
 
 #[cfg(test)]

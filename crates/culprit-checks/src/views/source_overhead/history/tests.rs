@@ -46,7 +46,7 @@ fn tampered_or_provisional_saved_metadata_cannot_become_available_or_borrow_a_pe
         let mut first = original();
         match cause {
             "counter" => first.summary.source_queries = Some(8),
-            "fingerprint" => first.fingerprint = digest(b"bad"),
+            "fingerprint" => first.fingerprint = digest(b"bad").into(),
             _ => first.seal = SourceAcquisitionSeal::Provisional,
         }
         let reports = history(&[Recorded::Captured { read: first }]);

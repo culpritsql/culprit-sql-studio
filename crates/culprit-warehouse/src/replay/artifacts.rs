@@ -192,6 +192,24 @@ struct ArtifactGroup<D: ArchiveDomain> {
     linked: Option<Arc<SelectedEvidenceRecords<D>>>,
     admitted: Vec<(DiagnosticEvidenceRef, Vec<DiagnosticEvidenceRef>)>,
     scope: WarehouseArtifactScope,
+    names: Names,
+}
+/// How the answer names its rows: as the reader did who asked for them.
+#[derive(Clone, Copy)]
+enum Names {
+    WithDigests,
+    WithoutDigests,
+}
+impl Names {
+    fn of(asked: &DiagnosticEvidenceRef) -> Self {
+        if asked.are_digests_withheld() { Self::WithoutDigests } else { Self::WithDigests }
+    }
+    fn name(self, original: &DiagnosticEvidenceRef) -> DiagnosticEvidenceRef {
+        match self {
+            Self::WithDigests => original.clone(),
+            Self::WithoutDigests => original.without_digests(),
+        }
+    }
 }
 impl<D: ArchiveDomain> ArtifactGroup<D> {
     fn owner(&self, reference: &DiagnosticEvidenceRef) -> Result<&SelectedEvidenceRecords<D>> {
@@ -218,6 +236,7 @@ async fn select_group<D: ArchiveDomain>(
     };
     let scope = original_scope(target::<D>(metadata.source())?, &query.resource)?;
     let selected = Arc::new(session.read_records(references).await?);
+    let names = Names::of(&references[0]);
     let mut wanted = BTreeMap::new();
     for link in selected.definition_links() {
         match link.reference() {
@@ -225,7 +244,7 @@ async fn select_group<D: ArchiveDomain>(
                 wanted.insert(reference.key()?, reference.clone());
             }
             None => gaps.push(WarehouseArtifactGap::DefinitionUnavailable {
-                from: Box::new(link.from().clone()),
+                from: Box::new(names.name(link.from())),
                 content_kind: link.kind(),
             }),
             _ => (),
@@ -241,7 +260,8 @@ async fn select_group<D: ArchiveDomain>(
     };
     let mut admitted = BTreeMap::new();
     for reference in references {
-        admitted.entry(reference.key()?).or_insert((reference.clone(), vec![]));
+        let original = selected.original(reference)?.ok_or_else(invalid)?;
+        admitted.entry(original.key()?).or_insert((original.clone(), vec![]));
     }
     for link in selected.definition_links() {
         let Some(reference) = link.reference() else { continue };
@@ -254,12 +274,12 @@ async fn select_group<D: ArchiveDomain>(
             admitted.entry(reference.key()?).or_insert((reference.clone(), vec![])).1.push(link.from().clone());
         } else {
             gaps.push(WarehouseArtifactGap::DefinitionUnavailable {
-                from: Box::new(link.from().clone()),
+                from: Box::new(names.name(link.from())),
                 content_kind: link.kind(),
             });
         }
     }
-    Ok(Some(ArtifactGroup { selected, linked, admitted: admitted.into_values().collect(), scope }))
+    Ok(Some(ArtifactGroup { selected, linked, admitted: admitted.into_values().collect(), scope, names }))
 }
 fn original_scope(target: &CollectionTarget, resource: &PublishedResourceSelector) -> Result<WarehouseArtifactScope> {
     match target {
@@ -321,7 +341,10 @@ impl<D: ArchiveDomain> ArtifactProjection<D> {
         fence: &ReadFence,
     ) -> Result<RowResult<D::Plan>> {
         let owner = self.group.owner(&reference)?;
-        let Some(row) = owner.selected(&reference)? else {
+        let selected = owner.selected(&reference)?;
+        let names = self.group.names;
+        let reference = names.name(&reference);
+        let Some(row) = selected else {
             return Ok(Err(WarehouseArtifactGap::OriginalUnavailable {
                 reference: Box::new(reference),
                 gaps: owner.gaps().to_vec(),
@@ -368,7 +391,7 @@ impl<D: ArchiveDomain> ArtifactProjection<D> {
             collected_from: metadata.collected_from().into(),
             collected_until: metadata.collected_until().into(),
             artifacts,
-            linked_from,
+            linked_from: linked_from.iter().map(|from| names.name(from)).collect(),
         }))
     }
 }

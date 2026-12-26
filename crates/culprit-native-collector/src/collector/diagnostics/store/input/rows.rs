@@ -134,7 +134,7 @@ mod tests {
         };
         let parent = DiagnosticCaptureRef {
             capture: capture.clone(),
-            manifest_sha256: digest(b"structural-row-position-test"),
+            manifest_sha256: digest(b"structural-row-position-test").into(),
             source_scope_id: source.captured_range().unwrap().scope_id,
         };
         let rows = records.into_iter().map(|record| ExportedRecord::new(&source, &capture, record).unwrap()).collect();

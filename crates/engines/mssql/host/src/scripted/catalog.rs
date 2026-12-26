@@ -284,7 +284,7 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
     };
     let raw = "(N'export-boundary-secret')";
     column.default = Some(CatalogExpression {
-        native_sha256: Some(culprit_model::Digest::sha256(raw.as_bytes())),
+        native_sha256: Some(culprit_model::Digest::sha256(raw.as_bytes()).into()),
         payload: DefinitionPayload::Available {
             text: raw.into(),
             sha256: culprit_model::Digest::sha256(raw.as_bytes()),

@@ -194,7 +194,7 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(b"manifest"),
+        manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"scope"),
     };
     let description = DiagnosticCaptureDescription {
@@ -218,7 +218,7 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
     let CollectionSelection::Diagnostics { parent, controller_version, step_id } = &mut requested.selection else {
         unreachable!()
     };
-    parent.manifest_sha256 = digest(b"foreign manifest");
+    parent.manifest_sha256 = digest(b"foreign manifest").into();
     *controller_version += 1;
     *step_id = digest(b"foreign step");
     requested.budget.max_snapshot_rows = 1;
@@ -444,7 +444,7 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
     let request = request(CollectionSelection::focused_blocking(Box::new(result.focus.clone())));
     let mut switched = request.clone();
     let CollectionSelection::Activity { focus: Some(other), .. } = &mut switched.selection else { unreachable!() };
-    other.parent.payload_sha256 = digest(b"another original participant");
+    other.parent.payload_sha256 = digest(b"another original participant").into();
     assert_rule(
         SourceObservation::matches_focused_blocking(&source, &switched),
         "telemetry.request.focused_blocking_focus_matches",
@@ -487,7 +487,7 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     assert!(source.matches_request(&request).is_ok());
     let mut switched = request.clone();
     let mut other = focus.clone();
-    other.parent.payload_sha256 = digest(b"another original participant");
+    other.parent.payload_sha256 = digest(b"another original participant").into();
     switched.selection = CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, other);
     assert_rule(source.matches_request(&switched), "telemetry.request.focused_snapshot_focus_matches");
 

@@ -56,7 +56,7 @@ async fn a_forged_reference_with_a_real_capture_id_cannot_change_analysis() {
     let before = harness.checkpoint().await;
     let episode = &before.episodes[0];
     let mut forged = episode.latest.clone();
-    forged.payload_sha256 = digest(b"another row");
+    forged.payload_sha256 = digest(b"another row").into();
     assert!(forged.is_valid());
     let error = set_analysis(&mut harness.outbox, &forged, &episode.id, DiagnosticAnalysisStatus::Collecting, None)
         .await

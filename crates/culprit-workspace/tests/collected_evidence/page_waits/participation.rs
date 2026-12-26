@@ -360,7 +360,7 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
         let original = result.focus.participant_mut();
         match field {
             "capture" => original.parent.capture.revision.as_mut().unwrap().sequence = "999999".into(),
-            "manifest" => original.parent.manifest_sha256 = digest(b"wrong parent manifest"),
+            "manifest" => original.parent.manifest_sha256 = digest(b"wrong parent manifest").into(),
             "scope" => original.parent.source_scope_id = digest(b"wrong parent scope"),
             "role" => original.database_writable = Some(false),
             "generation" => {
@@ -799,7 +799,7 @@ async fn native_task_companion_requires_the_exact_declared_archive_and_native_sc
             "capture" => {
                 original_activity.as_mut().unwrap().capture.revision.as_mut().unwrap().sequence = "999999".into()
             }
-            "manifest" => original_activity.as_mut().unwrap().manifest_sha256 = digest(b"foreign manifest"),
+            "manifest" => original_activity.as_mut().unwrap().manifest_sha256 = digest(b"foreign manifest").into(),
             "scope" => original_activity.as_mut().unwrap().source_scope_id = digest(b"foreign scope"),
             "role" => *database_writable = Some(false),
             "unknown-role" => *database_writable = None,

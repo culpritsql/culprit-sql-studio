@@ -63,7 +63,7 @@ fn observe(
         .collect::<Vec<_>>();
     let parent = DiagnosticCaptureRef {
         capture,
-        manifest_sha256: manifest,
+        manifest_sha256: manifest.into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     observe_diagnostic_original(source, &parent, &original, previous, &[], "2020-01-01T12:01:00Z").unwrap()
@@ -337,7 +337,7 @@ fn an_empty_original_still_requires_the_capture_for_that_source() {
     assert!(rows.is_empty());
     let mut parent = DiagnosticCaptureRef {
         capture: original_capture("empty-memory"),
-        manifest_sha256: digest(b"memory"),
+        manifest_sha256: digest(b"memory").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     DiagnosticOriginalEvidence::new(&source, &parent, &[]).unwrap();

@@ -305,13 +305,13 @@ pub(super) fn reference(
     DiagnosticEvidenceRef {
         origin: Default::default(),
         capture: crate::views::activity_fixture::capture(capture),
-        manifest_sha256: digest(capture.as_bytes()),
+        manifest_sha256: digest(capture.as_bytes()).into(),
         source_scope_id: digest(b"scope"),
         stream,
         native_key,
         batch_id: batch_id(capture, stream).unwrap(),
         record_id: digest(b"row"),
-        payload_sha256: digest(b"payload"),
+        payload_sha256: digest(b"payload").into(),
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: 0,
     }

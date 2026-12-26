@@ -115,7 +115,7 @@ fn receipt_identity_component_budget_hash_and_ordinal_mismatches_never_reach_a_v
             "component" => receipt.component.component = "another-native-reader".into(),
             "revision" => receipt.component.revision = Some("different-native-reader-build".into()),
             "budget" => receipt.tested_budget.max_queries += 1,
-            "hash" => receipt.evidence.payload_sha256 = digest(b"different-native-artifact"),
+            "hash" => receipt.evidence.payload_sha256 = digest(b"different-native-artifact").into(),
             "ordinal" => receipt.evidence.row_ordinal += 1,
             _ => receipt.read_metrics.templates[0].client_elapsed_ms = 2.0,
         }

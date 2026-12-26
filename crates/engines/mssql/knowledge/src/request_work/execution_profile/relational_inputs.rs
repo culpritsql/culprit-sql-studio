@@ -11,9 +11,9 @@ pub struct MssqlExecutionRelationalInputs {
     #[serde(deserialize_with = "Option::deserialize")]
     pub module_parameters: Option<MssqlModuleParameters>,
     pub statement_utf16_bytes: String,
-    pub statement_native_sha256: String,
+    pub statement_native_sha256: OriginalDigest,
     pub plan_utf16_bytes: String,
-    pub plan_native_sha256: String,
+    pub plan_native_sha256: OriginalDigest,
     #[serde(deserialize_with = "Option::deserialize")]
     pub proof: Option<Box<MssqlRelationalInputProof>>,
 }
@@ -30,8 +30,8 @@ impl MssqlExecutionRelationalInputs {
             && self.module_parameters.as_ref().is_none_or(|parameters| parameters.is_valid_for(&self.context))
             && native_bytes(&self.statement_utf16_bytes, MAX_CURRENT_REQUEST_WORK_SQL_BYTES)
             && native_bytes(&self.plan_utf16_bytes, MAX_CURRENT_REQUEST_WORK_PLAN_BYTES)
-            && valid_digest(&self.statement_native_sha256)
-            && valid_digest(&self.plan_native_sha256)
+            && self.statement_native_sha256.is_valid()
+            && self.plan_native_sha256.is_valid()
             && self.proof.as_ref().is_none_or(|proof| proof.is_valid())
     }
     pub fn is_valid_for(&self, context: &CachedStatementContext) -> bool {

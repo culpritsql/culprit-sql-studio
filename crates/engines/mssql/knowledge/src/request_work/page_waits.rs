@@ -693,7 +693,9 @@ impl<Request: PageWaitRequest> PageWaitSnapshot<Request> {
 }
 
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
+    culprit_model::Digest::json(value)
+        .map(culprit_model::Digest::into_string)
+        .map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 fn invalid() -> culprit_model::Error {

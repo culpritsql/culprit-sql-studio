@@ -53,7 +53,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
     part.id = part.expected_id().unwrap();
     references.record(&TelemetryRecord::DiagnosticCheckpoint(part));
     assert!(validate_checkpoint(&references, &description, &source).is_ok());
-    description.parent.manifest_sha256 = digest(b"other parent");
+    description.parent.manifest_sha256 = digest(b"other parent").into();
     check(
         assemble_checkpoint(&references, &description).err().unwrap(),
         "delivery.staged_diagnostics.checkpoint_parent_matches",
@@ -145,7 +145,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         ),
         (|revision| revision.episode.id.clear(), "delivery.staged_diagnostics.original_episode_id_matches"),
         (
-            |revision| revision.episode.first.manifest_sha256.clear(),
+            |revision| revision.episode.first.manifest_sha256 = Default::default(),
             "delivery.staged_diagnostics.original_first_reference_matches",
         ),
         (|revision| revision.episode.scope.source.clear(), "delivery.staged_diagnostics.original_scope_matches"),

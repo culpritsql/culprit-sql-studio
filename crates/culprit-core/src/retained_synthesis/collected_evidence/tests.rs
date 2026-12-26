@@ -1068,10 +1068,10 @@ async fn reopened_incidents_require_the_original_history_links_and_source_metada
             "missing" => {
                 stale.evidence.remove(0);
             }
-            "substituted" => stale.evidence[0].reference.as_mut().unwrap().payload_sha256 = digest(b"other"),
+            "substituted" => stale.evidence[0].reference.as_mut().unwrap().payload_sha256 = digest(b"other").into(),
             "extra" => {
                 let mut other = stale.evidence[0].clone();
-                other.reference.as_mut().unwrap().payload_sha256 = digest(b"other");
+                other.reference.as_mut().unwrap().payload_sha256 = digest(b"other").into();
                 stale.evidence.push(other);
             }
             _ => unreachable!(),
@@ -1140,7 +1140,7 @@ async fn referenced_rows_keep_exact_ordinals_across_reordering_and_explicit_gaps
     assert_eq!(selected.resolve(&second).unwrap(), &original.records()[1].row().record);
     assert!(selected.resolve(&first).is_err());
     let mut foreign = second.clone();
-    foreign.manifest_sha256 = digest(b"another manifest");
+    foreign.manifest_sha256 = digest(b"another manifest").into();
     assert!(selected.resolve(&foreign).is_err());
     assert!(ReferencedRows::bind(&borrowed, stream, count - 1, |row| Ok(&row.record)).is_err());
 }
@@ -1271,11 +1271,11 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     assert!(response.record(&foreign).is_err(), "a selected result cannot borrow any other capture");
 
     let mut stale = reference.clone();
-    stale.payload_sha256 = digest(b"foreign payload");
+    stale.payload_sha256 = digest(b"foreign payload").into();
     assert!(index.resolve(&stale).is_err());
     assert!(response.record(&stale).is_err());
     let mut replaced = reference.capture_ref();
-    replaced.manifest_sha256 = digest(b"another manifest");
+    replaced.manifest_sha256 = digest(b"another manifest").into();
     assert!(index.capture(&replaced).is_err());
     assert_eq!(index.resolve(&reference).unwrap().unwrap().1, 0);
     assert!(ReferenceIndex::new(&[&original, &original]).resolve(&reference).is_err());

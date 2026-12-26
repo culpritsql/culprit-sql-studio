@@ -119,7 +119,7 @@ fn a_shared_scan_keeps_the_log_components() {
     };
     let reference = DiagnosticCaptureRef {
         capture: identity.clone(),
-        manifest_sha256: digest(b"original manifest"),
+        manifest_sha256: digest(b"original manifest").into(),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     let exported = ExportedRecord::new_in(

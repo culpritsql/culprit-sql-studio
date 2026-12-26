@@ -26,7 +26,8 @@ fn original(root: &Path, manifest: &CollectionManifest) -> DiagnosticCaptureRef 
         capture: manifest.capture.clone(),
         manifest_sha256: digest(
             &fs::read(root.join("captures").join(&manifest.capture.observation_id).join("manifest.json")).unwrap(),
-        ),
+        )
+        .into(),
         source_scope_id: manifest.description.as_ref().unwrap().captured_range().unwrap().scope_id,
     }
 }
@@ -83,7 +84,7 @@ impl Synthesizer for ControlledAnalysis {
         description.analysis_id = description.expected_analysis_id()?;
         let mut reference = input.primary().reference(0)?;
         if self.invalid_reference {
-            reference.payload_sha256 = digest(b"not-the-authenticated-row");
+            reference.payload_sha256 = digest(b"not-the-authenticated-row").into();
         }
         let check = CheckId::parse("controlled")?;
         let finding = culprit_model::finding::Finding {

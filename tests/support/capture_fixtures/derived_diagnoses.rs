@@ -89,7 +89,8 @@ pub fn first_observation_evidence(
         FirstObservationCase::ConflictingReference => {
             let incident = &mut output.incidents[0];
             let previous = incident.revision_reference.capture_ref();
-            incident.revision_reference.manifest_sha256 = digest(b"deliberately conflicting original revision receipt");
+            incident.revision_reference.manifest_sha256 =
+                digest(b"deliberately conflicting original revision receipt").into();
             incident.entry.original = Some(incident.revision_reference.clone());
             let next = incident.revision_reference.capture_ref();
             let input = output.description.inputs.iter_mut().find(|input| input.capture == previous).unwrap();

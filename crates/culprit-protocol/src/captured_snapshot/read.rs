@@ -151,7 +151,7 @@ where
             if hide(row) {
                 let record: Source::Record = row.clone().into();
                 let changed = CanonicalRecord::reconstruct(&self.description, capture, &record)?;
-                position.payload_sha256 = changed.payload_sha256().to_owned();
+                position.payload_sha256 = changed.payload_sha256().into();
                 self.origin.shared_copy = true;
             }
         }

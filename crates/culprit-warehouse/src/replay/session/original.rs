@@ -69,10 +69,7 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
         }
         self.read(|service, range, _recovery, budget| async move {
             let metadata = service.reader.read_metadata(&range, budget).await?;
-            if metadata.capture() != &reference.capture
-                || metadata.capture_manifest_sha256() != reference.manifest_sha256
-                || D::captured_range(metadata.source())?.scope_id != reference.source_scope_id
-            {
+            if !reference.means(&metadata_reference(&metadata)?) {
                 return Err(DeliveryProblem::Integrity.error());
             }
             let metrics = metadata.metrics().clone();
@@ -80,4 +77,14 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
         })
         .await
     }
+}
+
+pub(in crate::replay) fn metadata_reference<D: ArchiveDomain>(
+    metadata: &EvidenceCaptureMetadata<D>,
+) -> Result<DiagnosticCaptureRef> {
+    Ok(DiagnosticCaptureRef {
+        capture: metadata.capture().clone(),
+        manifest_sha256: metadata.capture_manifest_sha256().into(),
+        source_scope_id: D::captured_range(metadata.source())?.scope_id,
+    })
 }

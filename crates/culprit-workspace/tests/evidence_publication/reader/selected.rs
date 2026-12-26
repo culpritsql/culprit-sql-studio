@@ -242,8 +242,8 @@ async fn changed_manifest_payload_position_and_native_identity_are_refused_befor
         let fixture = Fixture::new(source, rows).await;
         let mut reference = fixture.reference(TelemetryStream::QueryDefinitions, 1);
         match field {
-            "manifest" => reference.manifest_sha256 = digest(b"another native original"),
-            "payload" => reference.payload_sha256 = digest(b"another row body"),
+            "manifest" => reference.manifest_sha256 = digest(b"another native original").into(),
+            "payload" => reference.payload_sha256 = digest(b"another row body").into(),
             "position" => reference.row_ordinal = 1000,
             "identity" => reference.native_key = fixture.reference(TelemetryStream::QueryDefinitions, 2).native_key,
             _ => unreachable!(),
@@ -256,6 +256,37 @@ async fn changed_manifest_payload_position_and_native_identity_are_refused_befor
         );
         assert_eq!(fixture.store.queries.load(Ordering::SeqCst), 0);
     }
+}
+
+/// A reader without the originals asks with a reference that lacks its digests. The archive's manifest has them, and the
+/// row is still checked against it.
+#[tokio::test]
+async fn a_row_asked_for_without_its_digests_is_checked_like_every_other() {
+    let (source, rows) = many_queries(2);
+    let fixture = Fixture::new(source, rows).await;
+    let original = fixture.reference(TelemetryStream::QueryDefinitions, 2);
+    let asked = original.without_digests();
+    let budget = EvidenceReadBudget::default();
+    let found = fixture.read(std::slice::from_ref(&asked), budget).await.unwrap();
+    assert!(found.is_selection_complete());
+    assert_eq!(found.original(&asked).unwrap(), Some(&original));
+    assert_eq!(found.references().collect::<Vec<_>>(), [&original]);
+    assert!(found.selected(&asked).unwrap().is_some() && found.selected(&original).unwrap().is_some());
+
+    let refused = |asked: DiagnosticEvidenceRef| {
+        let fixture = &fixture;
+        async move {
+            let error = fixture.read(&[asked], budget).await.unwrap_err();
+            assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        }
+    };
+    refused(DiagnosticEvidenceRef { payload_sha256: original.payload_sha256.clone(), ..asked.clone() }).await;
+    refused(DiagnosticEvidenceRef { manifest_sha256: original.manifest_sha256.clone(), ..asked.clone() }).await;
+    let other = fixture.reference(TelemetryStream::QueryDefinitions, 1);
+    refused(DiagnosticEvidenceRef { record_id: other.record_id, ..asked.clone() }).await;
+    refused(DiagnosticEvidenceRef { native_key: other.native_key, ..asked.clone() }).await;
+    *fixture.store.fault.lock().unwrap() = Fault::Tampered;
+    refused(asked).await;
 }
 
 #[tokio::test]

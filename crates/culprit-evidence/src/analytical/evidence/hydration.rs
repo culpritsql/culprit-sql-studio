@@ -123,7 +123,7 @@ async fn read_batch<D: EvidenceDomain>(
             wanted.push(VerifiedEvidenceRecord {
                 batch_id: batch.batch_id.clone(),
                 row_ordinal: ordinal as u32,
-                native_payload_sha256: batch.rows[ordinal - 1].payload_digest.clone(),
+                native_payload_sha256: batch.rows[ordinal - 1].payload_digest.clone().into(),
                 row,
             });
         }

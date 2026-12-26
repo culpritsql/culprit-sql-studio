@@ -119,7 +119,7 @@ fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_fore
     .unwrap();
     let manifest_path = reservation.directory.join("manifest.json");
     let initial = files.attempt_receipt(&identity, Some(&owner)).unwrap();
-    assert_eq!(initial.manifest_sha256, Some(digest(&std::fs::read(&manifest_path).unwrap())));
+    assert_eq!(initial.manifest_sha256, Some(digest(&std::fs::read(&manifest_path).unwrap()).into()));
     assert!(writer.manifest.description.is_none());
     assert_eq!(writer.manifest.investigation_intent().unwrap(), Some(&intent));
     let mut foreign = intent.clone();
@@ -139,7 +139,10 @@ fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_fore
     files.finish(reservation).unwrap();
     drop(files);
     let files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
-    assert_eq!(files.attempt_receipt(&identity, Some(&owner)).unwrap().manifest_sha256, Some(digest(&final_bytes)));
+    assert_eq!(
+        files.attempt_receipt(&identity, Some(&owner)).unwrap().manifest_sha256,
+        Some(digest(&final_bytes).into())
+    );
     stopped.request.budget.total_timeout_ms += 1;
     assert!(stopped.request.validate().is_ok());
     std::fs::write(&manifest_path, serde_json::to_vec(&stopped).unwrap()).unwrap();

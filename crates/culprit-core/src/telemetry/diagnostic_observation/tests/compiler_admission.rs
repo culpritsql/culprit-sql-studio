@@ -111,7 +111,7 @@ fn captured(
                 sequence: "2".into(),
             }),
         },
-        manifest_sha256: digest(b"compiler-result-manifest"),
+        manifest_sha256: digest(b"compiler-result-manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let rows = rows

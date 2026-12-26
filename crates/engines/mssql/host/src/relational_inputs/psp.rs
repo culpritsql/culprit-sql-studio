@@ -88,7 +88,7 @@ impl PspAcceptanceHost for Host {
         eprintln!(
             "owned PSP original observation={} manifest_sha256={} source_scope_id={} variants={}",
             original.capture.observation_id,
-            original.manifest_sha256,
+            original.manifest_sha256.as_str(),
             original.source_scope_id,
             witness.selected.len(),
         );

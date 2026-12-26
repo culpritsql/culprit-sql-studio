@@ -157,7 +157,7 @@ fn captured(
                 sequence: "20".into(),
             }),
         },
-        manifest_sha256: digest(b"sealed grant result"),
+        manifest_sha256: digest(b"sealed grant result").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let rows = references(&source, &input, if count == 0 { vec![] } else { vec![value] });

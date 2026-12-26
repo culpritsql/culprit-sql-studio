@@ -48,9 +48,9 @@ pub fn from_point<Focus: ExecutionFocus>(
         context: context.clone(),
         module_parameters: original.module_parameters,
         statement_utf16_bytes: (original.statement.encode_utf16().count() * 2).to_string(),
-        statement_native_sha256: digest(original.statement.as_bytes()),
+        statement_native_sha256: digest(original.statement.as_bytes()).into(),
         plan_utf16_bytes: (original.plan.encode_utf16().count() * 2).to_string(),
-        plan_native_sha256: digest(original.plan.as_bytes()),
+        plan_native_sha256: digest(original.plan.as_bytes()).into(),
         proof: None,
     };
     let projected = project(&plan, Some(context), sha256, rows, grammar);

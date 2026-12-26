@@ -222,7 +222,7 @@ fn current_member_proof_cannot_upgrade_the_original_target_scope() {
 #[test]
 fn an_altered_progress_payload_or_receipt_and_a_blocking_frame_without_receipts_are_rejected() {
     let mut pair = Pair::new(true);
-    pair.receipt.payload_sha256 = digest(b"other native body");
+    pair.receipt.payload_sha256 = digest(b"other native body").into();
     assert!(
         explain(pair.progress(true), &pair.frame(&[0, 1], true), &culprit_portable_roster::builtin_roster()).is_err()
     );

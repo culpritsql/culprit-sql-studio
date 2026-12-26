@@ -123,7 +123,7 @@ impl NativeArchive {
         let manifest = committed.manifest();
         let original = DiagnosticCaptureRef {
             capture: manifest.capture.clone(),
-            manifest_sha256: manifest.capture_manifest_sha256.clone(),
+            manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
             source_scope_id: manifest.source.captured_range()?.scope_id,
         };
         let mut output = ArchivedCapture {

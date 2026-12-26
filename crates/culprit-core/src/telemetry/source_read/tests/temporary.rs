@@ -227,7 +227,7 @@ fn result(
         .collect();
     let capture = DiagnosticCaptureRef {
         capture,
-        manifest_sha256: manifest,
+        manifest_sha256: manifest.into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     (source, capture, rows)
@@ -471,7 +471,7 @@ fn full_roster_validation_rejects_wrong_receipts_missing_rows_and_native_clock_o
         match defect {
             "ordinal" => rows[1].0.row_ordinal = 0,
             "reordered" => rows.swap(0, 1),
-            "payload" => rows[0].0.payload_sha256 = digest(b"forged"),
+            "payload" => rows[0].0.payload_sha256 = digest(b"forged").into(),
             "missing-row" => {
                 rows.pop();
             }
@@ -615,7 +615,7 @@ fn recorded_task_receipts_must_belong_to_the_observed_sql_server_population() {
     let allocations = contribution(&valid, TemporaryResourceMechanism::UserAllocations).evidence();
     assert_eq!(allocations, valid.checked_task_contexts.as_slice());
     let mut substituted = valid.clone();
-    substituted.checked_task_contexts[0].payload_sha256 = digest(b"other-task-payload");
+    substituted.checked_task_contexts[0].payload_sha256 = digest(b"other-task-payload").into();
     assert!(substituted.checked_task_contexts[0].is_valid());
     assert!(!substituted.is_valid());
 

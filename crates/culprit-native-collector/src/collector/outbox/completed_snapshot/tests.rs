@@ -229,7 +229,7 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
     let mut changed_epoch = fixture.attempt.clone();
     changed_epoch.capture.revision.as_mut().unwrap().owner_epoch = "999".into();
     let mut changed_manifest = fixture.attempt.clone();
-    changed_manifest.manifest_sha256 = Some(digest(b"foreign-manifest"));
+    changed_manifest.manifest_sha256 = Some(digest(b"foreign-manifest").into());
     for attempt in [changed_epoch, changed_manifest] {
         let error = fixture
             .outbox
@@ -276,7 +276,7 @@ async fn a_wrong_attempt_digest_is_refused_before_opening_the_capture_body() {
     let fixture = Fixture::new(1, false).await;
     std::fs::write(fixture.body(), b"not a capture row\n").unwrap();
     let mut attempt = fixture.attempt.clone();
-    attempt.manifest_sha256 = Some(digest(b"foreign manifest"));
+    attempt.manifest_sha256 = Some(digest(b"foreign manifest").into());
     let error = fixture
         .outbox
         .delivery()

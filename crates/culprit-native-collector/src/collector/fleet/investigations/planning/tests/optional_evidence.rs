@@ -79,7 +79,7 @@ async fn an_uncommitted_archive_capture_is_temporarily_unavailable_without_becom
 async fn a_forged_optional_receipt_costs_its_question_before_cost_verification_or_source_work() {
     let mut harness = Harness::new(1).await;
     let RecipeAdmission::Measured(receipt) = &mut harness.backend.recipe.admission else { panic!() };
-    receipt.evidence.payload_sha256 = digest(b"forged native experiment payload");
+    receipt.evidence.payload_sha256 = digest(b"forged native experiment payload").into();
     assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());
     assert_eq!(failed_questions(&harness.outbox), 1);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);

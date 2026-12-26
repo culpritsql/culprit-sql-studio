@@ -341,7 +341,7 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
     assert_eq!(row, input.rows[0].row);
     assert!(resumed.diagnostic_evidence_for_saved(&reference, "replacement").await.is_err());
     let mut other = reference.clone();
-    other.manifest_sha256 = digest(b"other manifest");
+    other.manifest_sha256 = digest(b"other manifest").into();
     assert!(resumed.diagnostic_evidence_for_saved(&other, route.id).await.is_err());
     let id = native.capture.observation_id.clone();
     let inherited = resumed.files.run(|| move |files| files.inherited_binding([id])).await.unwrap().unwrap();

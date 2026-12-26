@@ -150,7 +150,7 @@ fn original(
     (
         DiagnosticCaptureRef {
             capture,
-            manifest_sha256: manifest,
+            manifest_sha256: manifest.into(),
             source_scope_id: source.captured_range().unwrap().scope_id,
         },
         exports,

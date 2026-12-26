@@ -433,7 +433,7 @@ async fn scoped_attempts_require_both_saved_generation_and_original_seal_for_sna
             assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
         }
         let mut substituted = attempt.clone();
-        substituted.manifest_sha256 = Some(digest(b"another manifest"));
+        substituted.manifest_sha256 = Some(digest(b"another manifest").into());
         let error = read_at_route(&fixture, route, &substituted, budget, &cancellation).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         let insufficient = CompletedCaptureBudget { max_bytes: budget.max_bytes - 1, ..budget };

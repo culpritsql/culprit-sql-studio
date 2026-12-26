@@ -142,7 +142,7 @@ fn a_component_of_another_answer_or_database_is_refused() {
     foreign.database_incarnation = "another-database".into();
     assert!(answered(&[foreign], SourceState::Collected).is_err());
     let mut other_row = rows(&[own]);
-    other_row[0].0.manifest_sha256 = culprit_model::plan::digest(b"another answer");
+    other_row[0].0.manifest_sha256 = culprit_model::plan::digest(b"another answer").into();
     let read = receipts(HYPERSCALE_LOG_COMPONENTS_SOURCE, SourceState::Collected);
     assert!(LogRateAnswer::from_components(read, borrowed(&other_row)).is_err());
 }

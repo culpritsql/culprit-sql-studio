@@ -149,7 +149,7 @@ pub(super) fn stored_answer(
             observation_id: "selected-query-result".into(),
             revision: original.capture.revision.clone(),
         },
-        manifest_sha256: digest(b"selected-query-result-manifest"),
+        manifest_sha256: digest(b"selected-query-result-manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let exports = records

@@ -462,7 +462,7 @@ pub fn transaction_metadata_answer(
     };
     let result = DiagnosticCaptureRef {
         capture: capture.clone(),
-        manifest_sha256: digest(b"transaction-metadata-result-manifest"),
+        manifest_sha256: digest(b"transaction-metadata-result-manifest").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let exports = rows

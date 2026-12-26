@@ -314,7 +314,7 @@ fn scope_epoch_component_recipe_and_receipt_changes_cannot_borrow_an_existing_in
                         }
                     }
                     "scope" => activity_scope(receipt).measurement_scope = MeasurementScope::Server,
-                    "native-cost-proof" => receipt.evidence.payload_sha256 = digest(b"different-native-proof"),
+                    "native-cost-proof" => receipt.evidence.payload_sha256 = digest(b"different-native-proof").into(),
                     _ => receipt.read_metrics.templates[0].client_elapsed_ms = 2.0,
                 }
             }

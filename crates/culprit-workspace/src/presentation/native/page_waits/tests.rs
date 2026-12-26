@@ -98,7 +98,7 @@ fn an_empty_current_capture_keeps_recorded_sql_client_and_time_without_native_pr
     assert!(output.contains("recorded-application") && output.contains("recorded-login"));
     assert!(output.contains(&t!("view.page_waits.recorded.qualification")));
     assert!(!output.contains("8765"));
-    assert!(!output.contains(&incident.original.manifest_sha256));
+    assert!(!output.contains(incident.original.manifest_sha256.as_str()));
     assert!(!output.contains(&incident.original.record_id));
     assert!(report.entries.is_empty());
 }
@@ -215,7 +215,7 @@ fn task_sql_uses_its_earlier_context_without_borrowing_a_resource_or_exposing_pr
     assert!(!output.contains("5:1:42"));
     assert!(!output.contains(&t!("view.page_waits.recorded.title")));
     assert!(!output.contains("8821"));
-    assert!(!output.contains(&context.original.manifest_sha256));
+    assert!(!output.contains(context.original.manifest_sha256.as_str()));
     assert!(!output.contains(&context.original.record_id));
     assert!(!output.contains("private-later-task-reference"));
 }

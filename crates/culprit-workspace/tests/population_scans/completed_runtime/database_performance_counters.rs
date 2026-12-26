@@ -289,7 +289,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
         if cause == "cancelled" {
             cancellation.cancel();
         } else {
-            attempt.manifest_sha256 = Some(digest(b"foreign-original-manifest"));
+            attempt.manifest_sha256 = Some(digest(b"foreign-original-manifest").into());
         }
         let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace

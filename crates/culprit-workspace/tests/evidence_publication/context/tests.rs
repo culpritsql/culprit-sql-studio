@@ -213,7 +213,7 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
     let (mut manifest, _) = crate::capture_fixtures::fixture();
     let parent = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
-        manifest_sha256: digest(b"native manifest"),
+        manifest_sha256: digest(b"native manifest").into(),
         source_scope_id: manifest.source.captured_range().unwrap().scope_id,
     };
     let description = DiagnosticCaptureDescription {

@@ -75,7 +75,7 @@ async fn reopened_latest_and_peak_receipts_are_checked_even_without_a_report() {
     let later = later.verified_original().unwrap();
     let latest = later.reference(0).unwrap();
     let mut changed = latest.clone();
-    changed.payload_sha256 = culprit_model::plan::digest(b"substituted activity receipt");
+    changed.payload_sha256 = culprit_model::plan::digest(b"substituted activity receipt").into();
     let mut episode = opening(&first);
     let mut replacement = episode.clone();
     episode.latest = latest.clone();
@@ -102,7 +102,7 @@ async fn a_capture_only_recovery_must_match_the_reopened_empty_original() {
     let mut capture = empty.original().clone();
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: capture.clone() });
     let mut replacement = episode.clone();
-    capture.manifest_sha256 = culprit_model::plan::digest(b"substituted recovery manifest");
+    capture.manifest_sha256 = culprit_model::plan::digest(b"substituted recovery manifest").into();
     replacement.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture });
     assert_substitution_refused(&first, &empty, &episode, &replacement);
 }

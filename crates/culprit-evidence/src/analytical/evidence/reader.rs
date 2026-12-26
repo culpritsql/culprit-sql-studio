@@ -17,7 +17,7 @@ use culprit_model::Result;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_protocol::DecodedProjection as Decoded;
-use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_protocol::{RetainedRecord, TelemetryStream, require_capture_owner};
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
@@ -34,7 +34,7 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
         Ok(Self {
             range_id: manifest.range_id.clone(),
             recovery_manifest_sha256: range.manifest_digest().into(),
-            capture_manifest_sha256: manifest.capture_manifest_sha256.clone(),
+            capture_manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
             source: manifest.source.clone(),
             capture: manifest.capture.clone(),
             reference_coverage: manifest.reference_coverage.clone(),
@@ -84,7 +84,7 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
                 capture.records.push(VerifiedEvidenceRecord {
                     batch_id: batch.batch_id.clone(),
                     row_ordinal: ordinal,
-                    native_payload_sha256: expected.payload_digest.clone(),
+                    native_payload_sha256: expected.payload_digest.clone().into(),
                     row,
                 });
             }
@@ -384,7 +384,7 @@ impl EvidenceReader {
         let mut metadata = EvidenceCaptureMetadata {
             range_id: manifest.range_id.clone(),
             recovery_manifest_sha256: range.manifest_digest().into(),
-            capture_manifest_sha256: manifest.capture_manifest_sha256.clone(),
+            capture_manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
             source: manifest.source.clone(),
             capture: manifest.capture.clone(),
             collected_from: manifest.collected_from.clone(),
@@ -484,7 +484,7 @@ impl EvidenceReader {
                     Decoded::Record(row) => rows.records.push(VerifiedEvidenceRecord {
                         batch_id: batch.batch_id.clone(),
                         row_ordinal: ordinal as u32,
-                        native_payload_sha256: batch.rows[ordinal - 1].payload_digest.clone(),
+                        native_payload_sha256: batch.rows[ordinal - 1].payload_digest.clone().into(),
                         row: *row,
                     }),
                     Decoded::Unavailable(reason) => rows.gaps.push(gap(batch, Some(ordinal), reason)),

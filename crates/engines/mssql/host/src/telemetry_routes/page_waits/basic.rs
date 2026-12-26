@@ -372,7 +372,7 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
         panic!()
     };
     let EngineFact::Mssql(MssqlFact::PageWaitTasksSelection { activity, .. }) = target.as_mut() else { panic!() };
-    activity.manifest_sha256 = digest(b"different-original-capture");
+    activity.manifest_sha256 = digest(b"different-original-capture").into();
     assert!(description.matches_request(&other).is_err());
     assert_eq!(source.query_count(), 4);
     let CollectionRead::Page { records, next_cursor } =

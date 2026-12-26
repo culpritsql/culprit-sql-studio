@@ -97,7 +97,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
         "raw repeated originals remain untouched"
     );
     let mut contradictory = first;
-    contradictory.origin.capture.manifest_sha256 = digest(b"different-original-manifest");
+    contradictory.origin.capture.manifest_sha256 = digest(b"different-original-manifest").into();
     assert!(contradictory.is_valid(), "untrusted saved structural validity is not collection consistency");
     let marker =
         RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.full_text_populations.invalid") };

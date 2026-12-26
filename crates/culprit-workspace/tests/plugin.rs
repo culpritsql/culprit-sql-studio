@@ -557,7 +557,7 @@ fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
                 sequence: "1".into(),
             }),
         },
-        manifest_sha256: digest(b"fixture-clerk-manifest"),
+        manifest_sha256: digest(b"fixture-clerk-manifest").into(),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     culprit_core::telemetry::VerifiedOperationalRead::captured(description, capture, vec![], vec![], true)

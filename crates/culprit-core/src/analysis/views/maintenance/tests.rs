@@ -569,7 +569,7 @@ fn original_source_capture_and_payload_receipts_cannot_be_reassigned_to_differen
         match field {
             "source" => changed.source_scope_id = digest(b"another native source"),
             "capture" => changed.capture.revision.as_mut().unwrap().sequence = "2".into(),
-            "payload" => changed.payload_sha256 = digest(b"another native body"),
+            "payload" => changed.payload_sha256 = digest(b"another native body").into(),
             "native-key" => {
                 let other = current("58", "ALTER INDEX ix ON dbo.orders REBUILD");
                 changed.native_key = receipt(&source, &other, 0).native_key;
@@ -729,7 +729,7 @@ fn archive_references_must_share_one_capture_and_unique_original_positions() {
         .is_err()
     );
     let mut other_capture = waiter_reference.clone();
-    other_capture.manifest_sha256 = digest(b"other manifest");
+    other_capture.manifest_sha256 = digest(b"other manifest").into();
     assert!(
         explain_in(
             &source,

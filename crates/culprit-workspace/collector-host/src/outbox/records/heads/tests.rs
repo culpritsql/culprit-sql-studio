@@ -134,7 +134,7 @@ fn retain_one(tx: &CaptureTx<'_>, sequence: &mut i64, database: &str, kind: &str
         CaptureRevision { outbox_id: "a".repeat(32), owner_epoch: "1".into(), sequence: sequence.to_string() };
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity { observation_id: id.clone(), revision: Some(revision) },
-        manifest_sha256: digest(id.as_bytes()),
+        manifest_sha256: digest(id.as_bytes()).into(),
         source_scope_id: digest(database.as_bytes()),
     };
     let (from, until) = (at.to_string(), at.to_string());

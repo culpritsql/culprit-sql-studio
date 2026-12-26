@@ -13,6 +13,7 @@ use super::{
 };
 use async_trait::async_trait;
 use culprit_model::Result;
+use culprit_model::advice_sql::for_the_store;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
@@ -212,8 +213,8 @@ pub fn validate_payload(batch: &PayloadObject) -> Result<()> {
     Ok(())
 }
 pub fn encode(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
-    let bytes =
-        serde_json::to_vec(value).map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json_serialize"))?;
+    let bytes = for_the_store(|| serde_json::to_vec(value))
+        .map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json_serialize"))?;
     if bytes.len() > limit {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
@@ -278,3 +279,16 @@ pub async fn read_bytes(mut value: ObjectRead, limit: usize) -> Result<Vec<u8>> 
 
 #[cfg(test)]
 mod typed_reader_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::encode;
+    use culprit_model::{ClientName, advice_sql::for_any_reader};
+
+    #[test]
+    fn the_archive_gets_the_whole_record_even_while_an_answer_is_being_written() {
+        let client: ClientName = serde_json::from_value("Server=zz;Pwd=ZzqPw5hT2kWd".into()).unwrap();
+        let written = for_any_reader(|| encode(&client, 100)).unwrap();
+        assert_eq!(written, br#""Server=zz;Pwd=ZzqPw5hT2kWd""#);
+    }
+}

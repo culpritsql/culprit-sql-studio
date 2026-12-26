@@ -436,7 +436,7 @@ async fn custom_retained_gold(
             crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
         ),
         source_utf16_bytes: Some(Counter::new(padded_sql.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(padded_sql.as_bytes())),
+        native_sha256: Some(digest(padded_sql.as_bytes()).into()),
     };
     retained.context.source_text_bytes = retained.statement.source_utf16_bytes;
     retained.relational_input_proof = None;
@@ -454,7 +454,7 @@ async fn custom_retained_gold(
             crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
         ),
         source_utf16_bytes: Some(Counter::new(padded_xml.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(padded_xml.as_bytes())),
+        native_sha256: Some(digest(padded_xml.as_bytes()).into()),
     };
     if !bindings.is_empty() {
         retained.relational_input_proof = Some(bind_retained_relational_inputs(&source, retained, bindings).unwrap());

@@ -349,7 +349,7 @@ mod tests {
                     sequence: "1".into(),
                 }),
             },
-            manifest_sha256: digest(b"original"),
+            manifest_sha256: digest(b"original").into(),
             source_scope_id: digest(b"controlled-scope"),
         };
         let display = DerivedDisplayContext {
@@ -402,7 +402,7 @@ mod tests {
             },
             batch_id: batch_id("original", TelemetryStream::OperationalSamples).unwrap(),
             record_id: digest(b"record"),
-            payload_sha256: digest(b"payload"),
+            payload_sha256: digest(b"payload").into(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: 0,
         };

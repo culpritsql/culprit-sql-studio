@@ -229,7 +229,7 @@ pub fn query_compilation_followup_evidence(
         CaptureIdentity { observation_id: "query-history-compilation-result".into(), revision: capture.revision };
     let parent = DiagnosticCaptureRef {
         capture: result_capture.clone(),
-        manifest_sha256: digest(b"original-compilation-result"),
+        manifest_sha256: digest(b"original-compilation-result").into(),
         source_scope_id: result_source.captured_range().unwrap().scope_id,
     };
     let exports = result_rows

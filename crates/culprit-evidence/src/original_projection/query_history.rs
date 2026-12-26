@@ -70,7 +70,7 @@ where
         let read = CapturedReadRef::new(
             self.source(),
             self.capture().clone(),
-            self.capture_manifest_sha256().into(),
+            self.capture_manifest_sha256(),
             vec![CapturedStreamRows { stream, rows: selected_rows }],
         )?;
         let texts = self.records().iter().enumerate().filter(|(_, record)| record.row().record.stream() == stream);
@@ -105,7 +105,7 @@ where
         CapturedReadRef::new(
             self.source(),
             self.capture().clone(),
-            self.capture_manifest_sha256().into(),
+            self.capture_manifest_sha256(),
             vec![CapturedStreamRows { stream, rows: self.selected_count(stream)? }],
         )
     }

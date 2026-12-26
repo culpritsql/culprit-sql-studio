@@ -214,7 +214,7 @@ mod tests {
         let rows = InputRows::index(&parent, std::slice::from_ref(&selected)).unwrap();
         assert_eq!(rows.original(reference), Some(&selected.row));
         let mut wrong = reference.clone();
-        wrong.payload_sha256 = digest(b"another-work-point");
+        wrong.payload_sha256 = digest(b"another-work-point").into();
         assert!(rows.original(&wrong).is_none());
         assert!(rows.original(&fixture.episode.first).is_none());
         assert!(InputRows::index(&fixture.capture, std::slice::from_ref(&selected)).is_err());

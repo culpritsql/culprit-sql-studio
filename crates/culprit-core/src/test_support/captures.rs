@@ -11,7 +11,7 @@ pub(crate) fn empty_inventory_after(
     next.capture.observation_id.push_str("-empty-inventory");
     let revision = next.capture.revision.as_mut().expect("a qualified original");
     revision.sequence = revision.sequence.parse::<u64>().unwrap().checked_add(1).unwrap().to_string();
-    next.manifest_sha256 = culprit_model::plan::digest(next.capture.observation_id.as_bytes());
+    next.manifest_sha256 = culprit_model::plan::digest(next.capture.observation_id.as_bytes()).into();
     next
 }
 

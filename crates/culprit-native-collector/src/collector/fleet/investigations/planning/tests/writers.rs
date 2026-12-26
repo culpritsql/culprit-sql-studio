@@ -37,7 +37,7 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
     else {
         panic!()
     };
-    observation.payload_sha256 = digest(b"different mapped page receipt");
+    observation.payload_sha256 = digest(b"different mapped page receipt").into();
     let result = evidence
         .focus(
             &mut harness.outbox,
@@ -110,7 +110,7 @@ async fn no_writer_recipe_or_wrong_cost_selector_can_borrow_the_mapping_approval
             }
             "cost" => {
                 let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
-                receipt.evidence.payload_sha256 = digest(b"wrong independent writer experiment");
+                receipt.evidence.payload_sha256 = digest(b"wrong independent writer experiment").into();
             }
             "generation" => {
                 let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };

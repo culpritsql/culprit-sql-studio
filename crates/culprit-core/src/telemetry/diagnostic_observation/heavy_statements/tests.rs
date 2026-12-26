@@ -180,7 +180,7 @@ fn captured_on(
     let capture = CaptureIdentity { observation_id: format!("hour-{number}-{until}"), revision };
     let input = DiagnosticCaptureRef {
         capture: capture.clone(),
-        manifest_sha256: Digest::sha256(format!("{number} {until}").as_bytes()).into_string(),
+        manifest_sha256: Digest::sha256(format!("{number} {until}").as_bytes()).into_string().into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let roster = culprit_portable_roster::builtin_roster();

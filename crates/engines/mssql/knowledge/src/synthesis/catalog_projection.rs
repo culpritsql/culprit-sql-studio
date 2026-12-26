@@ -146,11 +146,7 @@ fn project_index_presentation(index: &MssqlIndexSnapshot) -> Option<MssqlIndexPr
             payload: DefinitionPayload::Available { text, .. },
         }) => (
             Some(text.clone()),
-            Some(IndexFilterFacts {
-                fingerprint: fingerprint.as_str().to_owned(),
-                matching_queries: vec![],
-                equalities: None,
-            }),
+            Some(IndexFilterFacts { fingerprint: fingerprint.clone(), matching_queries: vec![], equalities: None }),
         ),
         Some(_) => return None,
     };

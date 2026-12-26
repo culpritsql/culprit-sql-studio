@@ -265,9 +265,9 @@ pub fn current_execution_profile_relational_result(
             table_parameters: [("@Rows".into(), vec!["dbo".into(), "RowsType".into()])].into(),
         }),
         statement_utf16_bytes: (SQL.encode_utf16().count() * 2).to_string(),
-        statement_native_sha256: digest(SQL.as_bytes()),
+        statement_native_sha256: digest(SQL.as_bytes()).into(),
         plan_utf16_bytes: (xml.encode_utf16().count() * 2).to_string(),
-        plan_native_sha256: digest(xml.as_bytes()),
+        plan_native_sha256: digest(xml.as_bytes()).into(),
         proof: None,
     };
     if !unknown {

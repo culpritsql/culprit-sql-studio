@@ -1131,7 +1131,7 @@ impl SweepWarehouse {
             entry.original.clone().or_else(|| entry.evidence.iter().find_map(|row| row.reference.clone())).unwrap();
         entry.original = Some(ref_a.clone());
         let mut ref_b = ref_a.clone();
-        ref_b.manifest_sha256 = "b".repeat(64);
+        ref_b.manifest_sha256 = "b".repeat(64).into();
         let statement =
             DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT name FROM dbo.orders".into()));
         let mut case = culprit_checks::case::Case::default();

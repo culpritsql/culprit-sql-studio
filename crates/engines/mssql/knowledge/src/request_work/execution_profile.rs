@@ -13,7 +13,7 @@ use crate::{
 };
 use culprit_model::redact::public;
 use culprit_model::{
-    ActivityKey, Counter, NativeIdentity, Result,
+    ActivityKey, Counter, NativeIdentity, OriginalDigest, Result,
     dialect::GrammarProfile,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{

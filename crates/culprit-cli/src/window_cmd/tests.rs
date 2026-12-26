@@ -102,7 +102,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
     assert!(human.contains("--as-of"));
     assert!(human.contains("--cursor"));
     assert!(
-        !human.contains(&report.incidents.incidents[0].revision_reference.manifest_sha256),
+        !human.contains(report.incidents.incidents[0].revision_reference.manifest_sha256.as_str()),
         "private receipt is not human identity"
     );
 }

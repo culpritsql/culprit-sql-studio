@@ -180,7 +180,7 @@ fn result(
                 sequence: "20".into(),
             }),
         },
-        manifest_sha256: digest(b"sealed current work result"),
+        manifest_sha256: digest(b"sealed current work result").into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let rows = if count == 0 {

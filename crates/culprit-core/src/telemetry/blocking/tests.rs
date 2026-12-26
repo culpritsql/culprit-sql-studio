@@ -172,7 +172,7 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
     let mut bounded = request.clone();
     bounded.budget.max_snapshot_rows = 1;
     let mut foreign_focus = result.focus.clone();
-    foreign_focus.parent.manifest_sha256 = digest(b"foreign admitted original");
+    foreign_focus.parent.manifest_sha256 = digest(b"foreign admitted original").into();
     let foreign = CollectionRequest {
         selection: CollectionSelection::focused_blocking(Box::new(foreign_focus)),
         ..bounded.clone()

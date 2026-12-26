@@ -79,7 +79,7 @@ pub fn schema() -> MssqlCurrentTypeSchema {
 fn payload(text: &str) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(text.as_bytes())),
+        native_sha256: Some(digest(text.as_bytes()).into()),
         payload: DefinitionPayload::Available {
             text: text.into(),
             sha256: culprit_model::Digest::sha256(text.as_bytes()),

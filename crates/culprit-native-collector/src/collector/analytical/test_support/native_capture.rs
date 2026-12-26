@@ -155,7 +155,7 @@ impl OwnedCaptures {
             Ok(Captured {
                 manifest,
                 records,
-                manifest_sha256: digest(&manifest_bytes),
+                manifest_sha256: digest(&manifest_bytes).into(),
                 manifest_path,
                 capture_export_ms: started.elapsed().as_secs_f64() * 1000.0,
             })
@@ -190,7 +190,7 @@ impl Captured {
     pub fn capture_ref(&self) -> Result<DiagnosticCaptureRef> {
         Ok(DiagnosticCaptureRef {
             capture: self.manifest.capture.clone(),
-            manifest_sha256: self.manifest_sha256.clone(),
+            manifest_sha256: self.manifest_sha256.clone().into(),
             source_scope_id: self.source()?.captured_range()?.scope_id,
         })
     }

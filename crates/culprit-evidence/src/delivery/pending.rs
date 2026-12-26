@@ -120,7 +120,7 @@ impl PendingRanges {
             }
             let input = DiagnosticCaptureRef {
                 capture: manifest.capture.clone(),
-                manifest_sha256: manifest.capture_manifest_sha256.clone(),
+                manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
                 source_scope_id: D::captured_range(&manifest.source)?.scope_id,
             };
             self.undiagnosed.insert(order, Undiagnosed { range_id: manifest.range_id.clone(), input });

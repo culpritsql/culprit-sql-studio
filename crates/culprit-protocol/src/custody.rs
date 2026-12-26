@@ -1,8 +1,8 @@
 //! Durable capture envelopes. Native admission and record reconstruction belong to the capture domain.
 use crate::{CollectionStop, TelemetrySemantics, TelemetryStream, valid_key};
 use culprit_model::{
-    ActivityKey, CaptureIdentity, Error, ErrorCode, NativeIdentity, Result, TelemetryInterval, parse_utc_instant,
-    valid_digest,
+    ActivityKey, CaptureIdentity, Error, ErrorCode, NativeIdentity, OriginalDigest, Result, TelemetryInterval,
+    parse_utc_instant, valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,6 +14,7 @@ pub use look::Look;
 pub(super) mod original_receipts;
 mod response;
 mod saved_manifest;
+mod withheld;
 pub use response::{RequiredRows, ResponseRows};
 pub use saved_manifest::SavedInvestigation;
 
@@ -40,7 +41,7 @@ pub struct CollectedFile {
     pub rows: u32,
     pub bytes: u32,
     pub pages: u32,
-    pub sha256: Option<String>,
+    pub sha256: Option<OriginalDigest>,
 }
 
 #[derive(TS, Clone, Debug)]
@@ -415,19 +416,20 @@ pub fn batch_id(observation_id: &str, stream: TelemetryStream) -> Result<String>
 pub struct DiagnosticCaptureRef {
     pub capture: CaptureIdentity,
     /// Original local CollectionManifest digest, attested by the recovery manifest when archived.
-    pub manifest_sha256: String,
+    pub manifest_sha256: OriginalDigest,
     pub source_scope_id: String,
-}
-fn valid_capture_receipt(capture: &CaptureIdentity, manifest_sha256: &str, source_scope_id: &str) -> bool {
-    capture.is_valid() && valid_digest(manifest_sha256) && valid_digest(source_scope_id)
 }
 
 impl DiagnosticCaptureRef {
     pub fn is_valid(&self) -> bool {
-        valid_capture_receipt(&self.capture, &self.manifest_sha256, &self.source_scope_id)
+        self.manifest_sha256.is_valid() && self.has_its_names()
+    }
+    /// What names the capture, without its digest.
+    fn has_its_names(&self) -> bool {
+        self.capture.is_valid() && valid_digest(&self.source_scope_id)
     }
     pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
+        if !self.can_be_opened() {
             return Err(culprit_model::locate_error!(invalid()));
         }
         capture_digest(&(&self.capture, &self.manifest_sha256, &self.source_scope_id))
@@ -466,17 +468,17 @@ pub struct DiagnosticEvidenceRef {
     pub capture: CaptureIdentity,
     /// Empty for a scan and for a live view, like the digest of the row. Their rows still have the values of a statement,
     /// and with a digest somebody could try values until one fits.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "OriginalDigest::is_empty")]
     #[ts(as = "Option<String>", optional)]
-    pub manifest_sha256: String,
+    pub manifest_sha256: OriginalDigest,
     pub source_scope_id: String,
     pub stream: TelemetryStream,
     pub native_key: NativeRecordIdentity,
     pub batch_id: String,
     pub record_id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "OriginalDigest::is_empty")]
     #[ts(as = "Option<String>", optional)]
-    pub payload_sha256: String,
+    pub payload_sha256: OriginalDigest,
     pub representation_version: u32,
     pub row_ordinal: u32,
 }
@@ -510,19 +512,23 @@ impl DiagnosticEvidenceRef {
         }
     }
     pub fn is_valid(&self) -> bool {
-        let has_its_origin = match self.origin {
-            EvidenceOrigin::Capture => {
-                self.capture.is_valid() && valid_digest(&self.manifest_sha256) && valid_digest(&self.payload_sha256)
-            }
+        let digests = [&self.manifest_sha256, &self.payload_sha256];
+        let has_its_digests = match self.origin {
+            EvidenceOrigin::Capture => digests.into_iter().all(OriginalDigest::is_valid),
+            EvidenceOrigin::Scan | EvidenceOrigin::LiveView => digests.into_iter().all(OriginalDigest::is_empty),
+        };
+        has_its_digests && self.has_its_names()
+    }
+    /// What names the row, without its digests.
+    fn has_its_names(&self) -> bool {
+        let is_from_its_origin = match self.origin {
+            EvidenceOrigin::Capture => self.capture.is_valid(),
             // Only the collector numbers what it keeps, and masks a row before it makes a digest of it.
             EvidenceOrigin::Scan | EvidenceOrigin::LiveView => {
-                valid_key(&self.capture.observation_id)
-                    && self.capture.revision.is_none()
-                    && self.manifest_sha256.is_empty()
-                    && self.payload_sha256.is_empty()
+                valid_key(&self.capture.observation_id) && self.capture.revision.is_none()
             }
         };
-        has_its_origin
+        is_from_its_origin
             && valid_digest(&self.source_scope_id)
             && valid_digest(&self.batch_id)
             && batch_id(&self.capture.observation_id, self.stream).is_ok_and(|expected| expected == self.batch_id)
@@ -532,7 +538,7 @@ impl DiagnosticEvidenceRef {
             && self.native_key.is_valid()
     }
     pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
+        if !self.can_be_opened() {
             return Err(culprit_model::locate_error!(invalid()));
         }
         capture_digest(self)

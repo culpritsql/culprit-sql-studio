@@ -92,13 +92,13 @@ fn locator<D: EvidenceDomain>(
     let reference = DiagnosticEvidenceRef {
         origin: Default::default(),
         capture: manifest.capture.clone(),
-        manifest_sha256: manifest.capture_manifest_sha256.clone(),
+        manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
         source_scope_id: D::captured_range(&manifest.source)?.scope_id,
         stream: batch.stream,
         native_key: row.native_key.clone(),
         batch_id: batch.batch_id.clone(),
         record_id: row.record_id.clone().ok_or_else(|| locate_error!(invalid()))?,
-        payload_sha256: row.payload_digest.clone(),
+        payload_sha256: row.payload_digest.clone().into(),
         representation_version: row.key.representation_version,
         row_ordinal: u32::try_from(ordinal).map_err(|_| locate_error!(invalid()))?,
     };

@@ -8,11 +8,10 @@ use crate::{
     source_observation::CollectionSource,
 };
 use culprit_model::{
-    CaptureIdentity, Digest, EngineId, Result,
+    CaptureIdentity, Digest, EngineId, OriginalDigest, Result,
     error_detail::DeliveryProblem,
     i18n::ReportText,
     reports::source_overhead::{SourceConnectionExplanation, SourceNativeIntervalExplanation},
-    valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -116,8 +115,8 @@ pub struct SourceOverheadReport<Summary> {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedSourceOverheadAnalysis<Summary> {
     pub range_id: String,
-    pub recovery_manifest_sha256: String,
-    pub capture_manifest_sha256: String,
+    pub recovery_manifest_sha256: OriginalDigest,
+    pub capture_manifest_sha256: OriginalDigest,
     pub read_gaps: Vec<EvidenceGap>,
     pub metrics: CollectedEvidenceMetrics,
     pub report: SourceOverheadReport<Summary>,
@@ -172,33 +171,34 @@ pub enum SourceAcquisitionSeal {
 #[derive(Serialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct CapturedSourceAcquisition<Summary> {
-    pub manifest_sha256: String,
+    pub manifest_sha256: OriginalDigest,
     pub seal: SourceAcquisitionSeal,
     pub summary: SourceOverheadCaptureSummary<Summary>,
     /// Saved-body consistency only. Public metadata cannot restore original native proof.
-    pub fingerprint: String,
+    pub fingerprint: OriginalDigest,
 }
 impl<Summary: NativeSummary + Serialize> CapturedSourceAcquisition<Summary> {
     /// The caller must authenticate the exact original manifest bytes and journal association first.
     pub fn captured(
-        manifest_sha256: String,
+        manifest_sha256: impl Into<OriginalDigest>,
         seal: SourceAcquisitionSeal,
         summary: SourceOverheadCaptureSummary<Summary>,
     ) -> Result<Self> {
-        let mut value = Self { manifest_sha256, seal, summary, fingerprint: String::new() };
+        let fingerprint = OriginalDigest::default();
+        let mut value = Self { manifest_sha256: manifest_sha256.into(), seal, summary, fingerprint };
         if !value.has_valid_body() {
             return Err(invalid());
         }
-        value.fingerprint = value.expected_fingerprint()?;
+        value.fingerprint = value.expected_fingerprint()?.into();
         value.is_valid().then_some(value).ok_or_else(invalid)
     }
     pub fn is_valid(&self) -> bool {
         self.has_valid_body()
-            && valid_digest(&self.fingerprint)
+            && self.fingerprint.is_valid()
             && self.expected_fingerprint().is_ok_and(|expected| expected == self.fingerprint)
     }
     fn has_valid_body(&self) -> bool {
-        valid_digest(&self.manifest_sha256)
+        self.manifest_sha256.is_valid()
             && self.summary.capture.is_valid()
             && self.summary.is_valid()
             && (self.seal != SourceAcquisitionSeal::Sealed || self.summary.finished_at.is_some())
@@ -234,7 +234,7 @@ pub type RecordedSourceAcquisition<Summary> = RecordedRead<CapturedSourceAcquisi
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum HistoricalSourceOverhead<Summary> {
     Available {
-        manifest_sha256: String,
+        manifest_sha256: OriginalDigest,
         report: Box<SourceOverheadReport<Summary>>,
     },
     Unavailable {
@@ -252,10 +252,10 @@ impl<'de, Summary: serde::de::DeserializeOwned + Serialize> Deserialize<'de> for
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Wire<Summary> {
-            manifest_sha256: String,
+            manifest_sha256: OriginalDigest,
             seal: SourceAcquisitionSeal,
             summary: SourceOverheadCaptureSummary<Summary>,
-            fingerprint: String,
+            fingerprint: OriginalDigest,
         }
         let value = serde_json::Value::deserialize(reader)?;
         let wire: Wire<Summary> = Wire::deserialize(&value).map_err(serde::de::Error::custom)?;

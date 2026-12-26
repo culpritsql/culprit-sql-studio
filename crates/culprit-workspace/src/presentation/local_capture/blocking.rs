@@ -321,7 +321,9 @@ fn reference(read: &LocalActivityRead, key: &str) -> String {
     digest(
         format!(
             "local-blocking:{}:{}:{}:{key}",
-            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
+            capture.manifest_sha256.as_str(),
+            capture.source_scope_id,
+            capture.capture.observation_id
         )
         .as_bytes(),
     )

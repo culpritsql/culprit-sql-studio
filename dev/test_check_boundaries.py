@@ -1872,6 +1872,60 @@ class PlanManifestBoundaryTests(unittest.TestCase):
                                       target="all", allowed_workspace=allowed)
 
 
+class ReaderScopeTests(unittest.TestCase):
+    def verify(self, crate, source):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / "crates" / crate / "src/lib.rs"
+            file.parent.mkdir(parents=True)
+            (root / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "{crate}"\n')
+            file.write_text(source)
+            BOUNDARIES.verify_reader_scopes(root, BOUNDARIES.RustSources(root))
+
+    def test_only_a_surface_writes_for_a_reader(self):
+        for source in (
+            "fn f() { with_presentation(target, || save(&row)); }",
+            "fn f() { culprit_model::advice_sql::with_roster_presentation(&roster, access, || save(&row)); }",
+            "use culprit_model::advice_sql::for_any_reader as written;",
+            "fn f() { let row = present_json_value(&row, target)?; }",
+        ):
+            for crate in ("culprit-collector", "culprit-evidence", "culprit-core"):
+                with self.subTest(crate=crate, source=source), self.assertRaisesRegex(RuntimeError, "writes for a reader"):
+                    self.verify(crate, source)
+            self.verify("culprit-mcp", source)
+
+    def test_a_store_writes_the_whole_record_and_may_test_what_a_reader_gets(self):
+        self.verify("culprit-collector", "fn f() { for_the_store(|| save(&row)) }")
+        self.verify("culprit-collector", "#[cfg(test)] mod tests { fn f() { for_any_reader(|| save(&row)); } }")
+
+
+class OriginalDigestTests(unittest.TestCase):
+    def verify(self, source):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / "crates/culprit-protocol/src/lib.rs"
+            file.parent.mkdir(parents=True)
+            (root / "crates/culprit-protocol/Cargo.toml").write_text('[package]\nname = "culprit-protocol"\n')
+            file.write_text(source)
+            return BOUNDARIES.verify_original_digests(root, BOUNDARIES.RustSources(root))
+
+    def test_a_written_digest_has_the_type_that_withholds_itself_or_a_reason(self):
+        for field in ("pub row_sha256: String", "pub text_md5: Option<String>", "plan_fingerprint: culprit_model::Digest",
+                      "sha256: &'a str"):
+            for source in (f"#[derive(Clone, Serialize)]\npub struct Row<'a> {{ pub id: String, {field} }}",
+                           f"#[derive(Serialize, TS)]\n#[serde(tag = \"kind\")]\nenum Row {{ Known {{ {field}, }}, Gone }}"):
+                with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "OriginalDigest"):
+                    self.verify(source)
+        self.verify("#[derive(Serialize)]\npub struct Row { pub row_sha256: Option<OriginalDigest> }")
+        self.verify("pub struct Row { pub row_sha256: String }")
+        self.verify("#[derive(Serialize)]\npub struct Row { pub id: String }\nfn of(row_sha256: String) {}")
+
+    def test_a_reason_goes_with_its_field(self):
+        gone = self.verify("#[derive(Serialize)]\npub struct WorkName { pub sha256: Digest }")
+        self.assertNotIn("WorkName.sha256", gone)
+        self.assertIn("RowReceipt.payload_digest", gone)
+
+
 class VerdictOwnerTests(unittest.TestCase):
     def verify(self, crate, source, path="src/lib.rs"):
         with tempfile.TemporaryDirectory() as temp:
