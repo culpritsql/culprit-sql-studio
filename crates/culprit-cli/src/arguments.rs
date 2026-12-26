@@ -7,7 +7,7 @@ use clap::{
     error::{ContextKind, ContextValue, ErrorKind},
 };
 use culprit_model::REDACTED_PLACEHOLDER;
-use culprit_model::window::WindowMinutes;
+use culprit_model::window::{self, WindowMinutes};
 use culprit_model::{Environment, Severity, t};
 use culprit_protocol::PublishedResourceCursor;
 use std::error::Error;
@@ -124,16 +124,14 @@ pub(crate) fn public_error(mut error: clap::Error) -> clap::Error {
     public
 }
 
-pub(crate) fn parse_window_arg(text: &str) -> Result<u32, ValidationMessage> {
-    WindowMinutes::parse(text).map(WindowMinutes::minutes).map_err(ValidationMessage)
+pub(crate) fn parse_window_arg(text: &str) -> Result<u32, TimeSpanMessage> {
+    window::parse_window(text).map_err(TimeSpanMessage)
 }
 
-pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, ValidationMessage> {
-    let days = text
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| ValidationMessage(t!("model.window_input.invalid", text = REDACTED_PLACEHOLDER)))?;
-    WindowMinutes::from_days(days).map_err(ValidationMessage)?;
+pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, TimeSpanMessage> {
+    let days =
+        text.trim().parse::<u32>().map_err(|_| TimeSpanMessage(t!("cli.window_days.unreadable", text = text)))?;
+    WindowMinutes::from_days(days).map_err(TimeSpanMessage)?;
     Ok(days)
 }
 
@@ -251,23 +249,22 @@ mod tests {
     #[test]
     fn a_mistyped_time_span_is_shown_and_any_other_rejected_value_is_not() {
         let said = |args: &[&str]| public_error(Cli::try_parse_from(args).err().unwrap()).to_string();
-        let error = said(&["culprit", "changes", "shop", "--recent", "soon"]);
-        assert!(error.contains("'soon' for '--recent <RECENT>': Can't read `soon` as a time span. Use"), "{error}");
-        for args in
-            [["culprit", "scan", "shop", "--window", "soon"], ["culprit", "changes", "shop", "--min-runs", "soon"]]
-        {
-            let error = said(&args);
-            assert!(error.contains(args[3]) && !error.contains("soon"), "{error}");
+        for (option, typed, message) in [
+            ("--recent", "soon", "'soon' for '--recent <RECENT>': Can't read `soon` as a time span. Use"),
+            ("--window", "soon", "'soon' for '--window <DURATION>': \"soon\" isn't a window: write it as 6h"),
+            ("--window", "929d", "'929d' for '--window <DURATION>': \"929d\" is longer than the 90 days"),
+            (
+                "--window-days",
+                "2h",
+                "'2h' for '--window-days <WINDOW_DAYS>': \"2h\" isn't a number of whole days. Write it as 7",
+            ),
+            ("--window-days", "0", "'0' for '--window-days <WINDOW_DAYS>': \"0d\" is an empty window"),
+        ] {
+            let command = if option == "--recent" { "changes" } else { "scan" };
+            let error = said(&["culprit", command, "shop", option, typed]);
+            assert!(error.contains(message), "{error}");
         }
-    }
-
-    #[test]
-    fn invalid_ranges_preserve_their_specific_guidance_and_do_not_repeat_the_input() {
-        let input = "929292929d";
-        let error = parse_window_arg(input).unwrap_err();
-        assert_eq!(error.to_string(), t!("model.window_input.too_long", text = REDACTED_PLACEHOLDER));
-        assert!(!error.to_string().contains(input));
-        let error = parse_window_days_arg("0").unwrap_err();
-        assert_eq!(error.to_string(), t!("model.window_input.empty", text = REDACTED_PLACEHOLDER));
+        let error = said(&["culprit", "changes", "shop", "--min-runs", "soon"]);
+        assert!(error.contains("--min-runs") && !error.contains("soon"), "{error}");
     }
 }

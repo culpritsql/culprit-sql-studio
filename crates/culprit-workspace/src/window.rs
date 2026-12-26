@@ -79,13 +79,13 @@ fn bounded_hours(hours: f64) -> Result<f64, SinceParseError> {
 
 /// Apply the same range to numeric lookbacks from desktop, agent and embedded callers.
 pub fn validate_since_hours(hours: f64) -> culprit_model::error::Result<f64> {
-    let hidden = culprit_model::REDACTED_PLACEHOLDER;
+    let given = format!("{hours}h");
     bounded_hours(hours).map_err(|error| {
         Error::invalid(match error {
-            SinceParseError::TooLong => culprit_model::t!("model.window_input.too_long", text = hidden),
-            SinceParseError::NotPositive => culprit_model::t!("model.window_input.empty", text = hidden),
+            SinceParseError::TooLong => culprit_model::t!("model.window_input.too_long", text = &given),
+            SinceParseError::NotPositive => culprit_model::t!("model.window_input.empty", text = &given),
             SinceParseError::Unreadable | SinceParseError::UnknownUnit => {
-                culprit_model::t!("model.window_input.invalid", text = hidden)
+                culprit_model::t!("model.window_input.invalid", text = &given)
             }
         })
     })
@@ -330,6 +330,7 @@ mod tests {
         for bad in [0.0, 0.001, -1.0, f64::MIN_POSITIVE, 1e-320, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 2160.1] {
             let err = ws.execution().deadlocks(&ws.connections().select("shop").unwrap(), bad).await.unwrap_err();
             assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "deadlocks since_hours={bad}: {err:?}");
+            assert!(err.message.starts_with(&format!("\"{bad}h\" is ")), "{}", err.message);
         }
     }
 }

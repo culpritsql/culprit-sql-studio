@@ -3470,6 +3470,7 @@
   "cli.waits.wal_not_work": "Allocation does not measure uncheckpointed work.",
   "cli.waits.weight": "weight {weight}",
   "cli.waits.writes": "writes {writes}",
+  "cli.window_days.unreadable": "\"{text}\" isn't a number of whole days. Write it as 7, or use --window for hours, such as 6h.",
   "cli.wrote": "Wrote {path}",
   "cli.yes": "yes",
   "collected.memory_clerks.entry.explanation": "Native clerks are grouped by exact type, name and memory node. Missing values remain unknown.",

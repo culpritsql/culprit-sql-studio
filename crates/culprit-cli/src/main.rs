@@ -1129,7 +1129,7 @@ mod tests {
         let both = scan_args(&["--window", "6h", "--window-days", "2"]).err().expect("conflict");
         assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
         let garbage = scan_args(&["--window", "6"]).err().expect("no unit");
-        assert!(garbage.to_string().contains("isn't a window"), "{garbage}");
+        assert!(garbage.to_string().contains("\"6\" isn't a window"), "{garbage}");
     }
 
     #[test]

@@ -18,17 +18,17 @@ pub struct WindowMinutes(u32);
 impl WindowMinutes {
     pub(crate) const WEEK: Self = Self(7 * MINUTES_PER_DAY);
 
-    /// Validate raw minutes at an ingress that must withhold the submitted argument.
     pub fn from_minutes(minutes: u32) -> Result<Self, String> {
-        Self::bounded(i128::from(minutes), crate::REDACTED_PLACEHOLDER)
+        Self::bounded(i128::from(minutes), &format!("{minutes}m"))
     }
 
     pub fn from_days(days: u32) -> Result<Self, String> {
-        Self::bounded(i128::from(days) * i128::from(MINUTES_PER_DAY), crate::REDACTED_PLACEHOLDER)
+        Self::bounded(i128::from(days) * i128::from(MINUTES_PER_DAY), &format!("{days}d"))
     }
 
+    /// For an agent's argument, which can hold anything: its errors don't repeat the text.
     pub fn parse(text: &str) -> Result<Self, String> {
-        parse_window_redacted(text).map(Self)
+        parse_labeled(text, crate::REDACTED_PLACEHOLDER).map(Self)
     }
 
     pub const fn minutes(self) -> u32 {
@@ -66,17 +66,12 @@ impl<'de> serde::Deserialize<'de> for WindowMinutes {
 }
 
 /// Reads a window written as days, hours and minutes, each at most once and in that order: `6h`, `90m`, `2d`, `1d12h`.
-/// Returns the window in minutes, or a sentence saying what's wrong with it.
+/// Returns the window in minutes, or a sentence that shows what was typed and says what's wrong with it.
 pub fn parse_window(text: &str) -> Result<u32, String> {
-    parse_window_with_label(text, text.trim())
+    parse_labeled(text, text.trim())
 }
 
-/// Shared diagnostics retain the same validation categories without quoting a private argument.
-pub fn parse_window_redacted(text: &str) -> Result<u32, String> {
-    parse_window_with_label(text, crate::REDACTED_PLACEHOLDER)
-}
-
-fn parse_window_with_label(text: &str, label: &str) -> Result<u32, String> {
+fn parse_labeled(text: &str, label: &str) -> Result<u32, String> {
     let given = text.trim().to_ascii_lowercase();
     let invalid = || crate::t!("model.window_input.invalid", text = label);
     if given.is_empty() {
@@ -127,7 +122,7 @@ pub fn window_label(minutes: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_WINDOW_MINUTES, MINUTES_PER_DAY, parse_window, window_label};
+    use super::{MAX_WINDOW_MINUTES, MINUTES_PER_DAY, WindowMinutes, parse_window, window_label};
 
     #[test]
     fn reads_days_hours_and_minutes() {
@@ -144,11 +139,14 @@ mod tests {
     fn refuses_what_isnt_a_window() {
         for text in ["", "6", "h", "6x", "-6h", "6h1d", "6h6h", "1.5h", "6 h", "d6"] {
             let error = parse_window(text).expect_err(text);
-            assert!(error.contains("isn't a window"), "{text}: {error}");
+            assert!(error.starts_with(&format!("\"{text}\" isn't a window")), "{text}: {error}");
         }
-        assert!(parse_window("0h").unwrap_err().contains("empty window"));
-        assert!(parse_window("91d").unwrap_err().contains("longer than the 90 days"));
+        assert!(parse_window("0h").unwrap_err().starts_with("\"0h\" is an empty window"));
+        assert!(parse_window(" 91D ").unwrap_err().starts_with("\"91D\" is longer than the 90 days"));
         assert!(parse_window("99999999999999999999d").unwrap_err().contains("longer than"));
+        assert!(WindowMinutes::parse("soon").unwrap_err().starts_with("\"[redacted]\" isn't a window"));
+        assert!(WindowMinutes::from_days(0).unwrap_err().starts_with("\"0d\" is an empty window"));
+        assert!(WindowMinutes::from_minutes(129_601).unwrap_err().starts_with("\"129601m\" is longer"));
     }
 
     #[test]
