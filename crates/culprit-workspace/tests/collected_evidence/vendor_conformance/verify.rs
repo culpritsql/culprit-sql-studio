@@ -1171,6 +1171,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             status: CollectionStatus::Complete,
             native_coverage: Some(culprit_model::coverage::SourceState::Collected),
             unavailable_sources: vec![],
+            cut_lists: vec![],
             untracked_sessions: None,
             resting_definitions: None,
             capture: None,

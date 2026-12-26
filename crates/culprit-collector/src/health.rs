@@ -20,7 +20,7 @@ use culprit_model::{
     error::{DatabaseFailure, ErrorDiagnostic, FailureClass, SourceRefusal, StorageCode},
     parse_utc_instant, without_secrets,
 };
-use culprit_model::{MeasurementScope, SourceState};
+use culprit_model::{MeasurementScope, SourceState, StateSourceCoverage, i18n::Message};
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetHealthInventory,
     FleetScheduleRetry, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, OutboxHealthStatus,
@@ -147,6 +147,8 @@ struct Schedule {
     /// The last read that should have worked and didn't. A wait for capacity or for the source isn't one.
     failed_at: Option<Instant>,
     native_coverage: Option<SourceState>,
+    /// Why the last complete read of a list has only a part of it.
+    cut_lists: Vec<Message>,
     untracked_sessions: Option<MissingIdentity>,
     resting_definitions: Option<u32>,
     last_native_observation: Option<Instant>,
@@ -176,6 +178,7 @@ impl Schedule {
             // A poll that didn't finish doesn't show that sessions can be followed again.
             if event.status == CollectionStatus::Complete {
                 self.untracked_sessions = event.untracked_sessions.as_ref().map(|untracked| untracked.missing);
+                self.cut_lists = event.cut_lists.iter().filter_map(StateSourceCoverage::cut_message).collect();
                 // Not every source says how much it covers. One that was unavailable has shown nothing.
                 if event.native_coverage != Some(SourceState::Unavailable) {
                     self.last_native_observation = Some(now);
@@ -310,6 +313,7 @@ impl CollectorHealth {
                     refused: None,
                     failed_at: None,
                     native_coverage: None,
+                    cut_lists: vec![],
                     untracked_sessions: None,
                     resting_definitions: None,
                     last_native_observation: None,

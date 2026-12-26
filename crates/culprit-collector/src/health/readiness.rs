@@ -8,6 +8,9 @@ use std::collections::BTreeSet;
 /// archive is slower than the reads.
 const ARCHIVE_BEHIND: Duration = Duration::from_secs(10 * 60);
 
+/// So many lists are named one by one.
+const MAX_LISTS: usize = 20;
+
 /// The longest rest after a failure. By then every database was tried again.
 pub(super) const NOTHING_READ: Duration = Duration::from_secs(15 * 60);
 
@@ -53,6 +56,7 @@ reason_codes! {
     ReadsFailing, "reads-failing", false;
     ReadsLate, "reads-late", false;
     DatabaseUnread, "database-unread", false;
+    ListTooLong, "list-too-long", false;
     OutboxFull, "outbox-full", false;
     ArchiveSilent, "archive-silent", false;
     WarehouseSignIn, "warehouse-sign-in", false;
@@ -138,6 +142,7 @@ impl State {
         reasons.extend(self.late_reads(now));
         let unread = super::unread::sentences(&self.unread(now), crate::clock::now().timestamp_millis());
         reasons.extend(unread.into_iter().map(|text| Reason::new(ReasonCode::DatabaseUnread, text)));
+        reasons.extend(self.lists_too_long());
         if self.stale_input.is_some() {
             reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
         }
@@ -147,6 +152,16 @@ impl State {
         reasons.extend(self.synthesis.iter().flat_map(|synthesis| synthesis.reasons(now)));
         reasons.sort_by_key(|reason| reason.code);
         reasons
+    }
+
+    /// Each list has a line of its own. A metric has the state of all of them.
+    fn lists_too_long(&self) -> Vec<Reason> {
+        let cut = self.schedules.values().flat_map(|schedule| {
+            schedule.cut_lists.iter().map(|reason| {
+                t!("collector.ready.list_too_long", connection = &schedule.connection, reason = reason.render())
+            })
+        });
+        cut.take(MAX_LISTS).map(|text| Reason::new(ReasonCode::ListTooLong, text)).collect()
     }
 
     /// Each start alone looks healthy, so only their number says that something ends the collector again and again.

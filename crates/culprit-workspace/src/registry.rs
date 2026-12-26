@@ -252,9 +252,13 @@ mod tests {
         let mut larger = Vec::new();
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let Ok(registration) = registration(owner.id()) else { continue };
-            let approved =
-                registration.telemetry_recipes().iter().filter(|recipe| recipe.admission != RecipeAdmission::Unqualified);
-            larger.extend(approved.filter(|recipe| !recipe.budget.fits_within(&ordinary)).map(|recipe| recipe.id.clone()));
+            let approved = registration
+                .telemetry_recipes()
+                .iter()
+                .filter(|recipe| recipe.admission != RecipeAdmission::Unqualified);
+            larger.extend(
+                approved.filter(|recipe| !recipe.budget.fits_within(&ordinary)).map(|recipe| recipe.id.clone()),
+            );
         }
         assert_eq!(larger, ["mysql.tables", "mysql.indexes"]);
     }

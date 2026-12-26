@@ -1514,6 +1514,16 @@ impl StateSourceCoverage {
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
+    /// Why a limit ended the list before its last row, so that no check judges it. None if it isn't such a list.
+    pub fn cut_message(&self) -> Option<crate::i18n::Message> {
+        let has_first_tables = matches!(self.tables, Some(ListedTables::First { .. }));
+        let is_cut = self.part.is_some() || self.stopped.is_some() || has_first_tables;
+        if self.state != SourceState::Partial || !is_cut {
+            return None;
+        }
+        self.missing_rows_message().or_else(|| self.first_rows_message())
+    }
+
     /// Whether the list of the entries, from which the costliest were taken, ended at its own limit.
     pub fn has_more_than_listed(&self) -> bool {
         self.costliest.is_some() && self.stopped == Some(CollectionStop::RowLimit)
@@ -1843,6 +1853,15 @@ mod tests {
             let whole = StateSourceCoverage { state: SourceState::Collected, complete_scope: true, ..partial };
             assert!(!whole.is_valid());
         }
+        let cut = |list: StateSourceCoverage| list.cut_message().map(|message| message.render());
+        assert_eq!(
+            cut(first(500, 1_200, CollectionStop::RowLimit)),
+            said(&first(500, 1_200, CollectionStop::RowLimit))
+        );
+        assert_eq!(cut(list(ListedTables::Changed { changed: 13, of: 1_200, allowed: 12 })), None, "no limit ended it");
+        let rows = StateSourceCoverage::observed("tables".into(), 500, true);
+        assert!(cut(rows.clone().with_part(Some(SourcePart::FirstRows { of: Some(1_200) }))).unwrap().contains("1200"));
+        assert_eq!(cut(rows), None);
         let gone = list(ListedTables::Without { gone: vec!["_orders_new".into()] });
         assert!(gone.is_valid() && gone.fully_observed(), "the list has every table that there was at its end");
         assert_eq!(said(&gone), None);

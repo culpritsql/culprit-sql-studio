@@ -129,6 +129,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         status: CollectionStatus::Complete,
         native_coverage: None,
         unavailable_sources: vec![],
+        cut_lists: vec![],
         capture: None,
         error_code: None,
         diagnostic: None,

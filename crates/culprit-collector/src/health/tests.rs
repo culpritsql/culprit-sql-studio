@@ -212,6 +212,7 @@ pub(super) fn event(status: CollectionStatus) -> FleetCollectionEvent {
         status,
         native_coverage: None,
         unavailable_sources: vec![],
+        cut_lists: vec![],
         untracked_sessions: None,
         resting_definitions: None,
         capture: None,

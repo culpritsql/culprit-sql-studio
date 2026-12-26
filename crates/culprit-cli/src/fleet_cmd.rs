@@ -95,6 +95,10 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
             line.push_str(&answer.message().render());
         }
     }
+    for reason in event.cut_lists.iter().filter_map(culprit_model::StateSourceCoverage::cut_message) {
+        line.push('\n');
+        line.push_str(&reason.render());
+    }
     if let Some(untracked) = &event.untracked_sessions {
         let part = if untracked.missing == MissingIdentity::Epoch { "epoch" } else { "member" };
         line.push('\n');
@@ -203,6 +207,7 @@ mod tests {
             status: CollectionStatus::Incomplete(CollectionStop::InvalidPage),
             native_coverage: None,
             unavailable_sources: vec![],
+            cut_lists: vec![],
             untracked_sessions: None,
             resting_definitions: None,
             capture: None,
@@ -240,6 +245,7 @@ mod tests {
             status: CollectionStatus::Incomplete(CollectionStop::ClockMovedBack),
             native_coverage: None,
             unavailable_sources: vec![],
+            cut_lists: vec![],
             untracked_sessions: None,
             resting_definitions: None,
             capture: None,
@@ -269,6 +275,7 @@ mod tests {
             status: CollectionStatus::Incomplete(CollectionStop::AdmissionExpired),
             native_coverage: None,
             unavailable_sources: vec![],
+            cut_lists: vec![],
             untracked_sessions: None,
             resting_definitions: None,
             capture: None,
@@ -296,6 +303,7 @@ mod tests {
             status: CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
             native_coverage: None,
             unavailable_sources: vec![],
+            cut_lists: vec![],
             capture: None,
             error_code: Some(culprit_model::ErrorCode::PermissionDenied),
             diagnostic: None,
@@ -357,6 +365,7 @@ mod tests {
                 status: CollectionStatus::Incomplete(CollectionStop::from_error(&error)),
                 native_coverage: None,
                 unavailable_sources: vec![],
+                cut_lists: vec![],
                 untracked_sessions: None,
                 resting_definitions: None,
                 capture: None,
@@ -399,6 +408,7 @@ mod tests {
             status: CollectionStatus::Complete,
             native_coverage: None,
             unavailable_sources: vec![],
+            cut_lists: vec![],
             untracked_sessions: None,
             resting_definitions: None,
             capture: None,

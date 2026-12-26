@@ -3627,6 +3627,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `reads-failing` | 200 | The reads of some databases fail. The text says how many and since when. |
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
 | `database-unread` | 200 | Nothing was read from this database for 15 minutes, or for longer if its reads are less frequent. The text says for how long and why. |
+| `list-too-long` | 200 | A list of what a schema has, such as its tables or indexes, didn't fit into one read. No check judges a part of it. The text names the list and says how far the read came. See [large lists](#captures-that-reach-their-limit-of-rows-or-bytes). |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer, or the collector can't sign in to it. The text says which of the two, and why the sign-in failed. Reads go on while the outbox has room. |
 | `warehouse-sign-in` | 200 | The collector can't sign in to the warehouse, so nothing is sent. The text says why. Reads and the archive go on. |
@@ -3644,6 +3645,9 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
 | `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |
 | `restarts-often` | 200 | The collector has started four times or more within an hour. The text says how its last run ended. |
+
+`list-too-long` has one line for each list, up to 20 of them, until a read has the whole list.
+`culprit_collector_schedule_native_coverage` has the state `partial` for all of them.
 
 `database-unread` has one line for each database, up to 20 of them. It only tells what is missing and never makes the
 collector unready. These are its reasons, and the last column says what does:
@@ -4065,7 +4069,8 @@ If any SQL Server read ends because an answer can't be used, `stopped_read.refus
 what the reader expected there and what came instead (no such column, `NULL`, another type, a number out of range or a
 value that can't stand there), or how many rows came. It never has the value. A replication source that can't be used
 says the same in its own coverage, and the other sources of that read stay.
-The event of a complete capture lists the sources it couldn't read in `unavailable_sources`, each with its reason. For
+The event of a complete capture lists the sources it couldn't read in `unavailable_sources`, each with its reason. A list
+of tables, indexes or anything else that a schema has is in `cut_lists` if a limit ended it before its last row. For
 replication, the three results differ: if the replica changed during the read, the capture is incomplete with
 `source-changed`, and nothing is published. If the server had no row for its own replica, the source is unavailable
 with `not-found`. If a row was malformed, the source also has `refused`.

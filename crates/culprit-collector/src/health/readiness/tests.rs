@@ -93,23 +93,48 @@ fn a_fleet_that_stops_after_its_first_round_is_not_ready_as_soon_as_its_fastest_
     is(&health, true, &["reads-failing"], "a failed attempt is an attempt, but the last complete poll is long ago");
 }
 
+#[test]
+fn a_list_that_is_too_long_for_one_read_is_named_until_a_read_has_all_of_it() {
+    use culprit_model::coverage::{ListedTables, SourcePart};
+    let health = two_pools();
+    let read = |status, part: Option<ListedTables>| {
+        let list = StateSourceCoverage::observed("information_schema.STATISTICS".into(), 900, true);
+        let cut_lists = part.map(|part| list.with_part(Some(SourcePart::Tables(part)))).into_iter().collect();
+        let (target, connection) = ("catalog".into(), "catalog".into());
+        health.collection(&FleetCollectionEvent { target, connection, cut_lists, ..event(status) }).unwrap();
+    };
+    let first = ListedTables::First { read: 500, of: 1_200, stopped: CollectionStop::TimedOut };
+    read(CollectionStatus::Complete, Some(first));
+    is(&health, true, &["list-too-long"], "the collector does its work");
+    let (_, lines) = health.readiness().unwrap();
+    for word in ["catalog", "information_schema.STATISTICS", "500", "1200"] {
+        assert!(lines[0].contains(word), "{lines:?}");
+    }
+    read(CollectionStatus::Incomplete(CollectionStop::Pressure), None);
+    is(&health, true, &["list-too-long"], "the read that found no capacity says nothing about the list");
+    read(CollectionStatus::Complete, None);
+    is(&health, true, &[], "it has all of its rows again");
+}
+
 /// Its interval says six hours, but a long list is read once a day.
 #[test]
 fn a_long_list_that_waits_for_its_next_day_is_neither_late_nor_overdue() {
     let health = CollectorHealth::new(&Inventory(&[("list", "pool")]), "alpha").unwrap();
     health.initialized().unwrap();
     health.outbox(&status(0)).unwrap();
-    let silence = health.with(|state| state.schedules.values().next().unwrap().maximum_silence).unwrap();
-    let (day, silence) = (24 * 60, silence.as_secs().div_ceil(60));
+    let mut silence = 0;
+    health
+        .with(|state| silence = state.schedules.values().next().unwrap().maximum_silence.as_secs().div_ceil(60))
+        .unwrap();
     let is_overdue = |health: &CollectorHealth| {
         let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
         metrics.lines().any(|line| line.starts_with("culprit_collector_schedule_overdue{") && line.ends_with(" 1"))
     };
     attempt(&health, "list", CollectionStatus::Complete, Some(24 * 60 * 60));
-    pass(&health, day);
-    is(&health, true, &[], "its next read is due now");
+    pass(&health, 24 * 60 - 1);
+    is(&health, true, &[], "its next read is due in a minute");
     assert!(!is_overdue(&health));
-    pass(&health, silence);
+    pass(&health, 1 + silence);
     assert!(is_overdue(&health));
     attempt(&health, "list", CollectionStatus::Complete, None);
     pass(&health, silence);

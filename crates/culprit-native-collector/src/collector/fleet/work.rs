@@ -280,16 +280,17 @@ pub(super) fn completed_for(
             }
         });
     // An unfinished capture has its diagnostic, and none of its sources delivered anything.
-    let unavailable_sources = manifest
+    let snapshot = manifest
         .description
         .as_ref()
         .filter(|_| manifest.status == CollectionStatus::Complete)
-        .and_then(|description| description.observation.snapshot())
-        .map(|snapshot| {
-            let unavailable = |source: &&StateSourceCoverage| source.state == culprit_model::SourceState::Unavailable;
-            snapshot.sources.iter().filter(unavailable).cloned().collect()
-        })
-        .unwrap_or_default();
+        .and_then(|description| description.observation.snapshot());
+    let of_snapshot = |is_named: fn(&&StateSourceCoverage) -> bool| {
+        snapshot.map(|snapshot| snapshot.sources.iter().filter(is_named).cloned().collect()).unwrap_or_default()
+    };
+    let unavailable_sources = of_snapshot(|source| source.state == culprit_model::SourceState::Unavailable);
+    let is_list = snapshot.is_some_and(|snapshot| snapshot.dataset.is_catalog());
+    let cut_lists = if is_list { of_snapshot(|source| source.cut_message().is_some()) } else { vec![] };
     let untracked_sessions = manifest
         .description
         .as_ref()
@@ -309,6 +310,7 @@ pub(super) fn completed_for(
             status: manifest.status,
             native_coverage,
             unavailable_sources,
+            cut_lists,
             untracked_sessions,
             resting_definitions: None,
             capture: Some(manifest.capture),
@@ -388,6 +390,7 @@ pub(super) fn failure_for(
             status: CollectionStatus::Incomplete(stopped),
             native_coverage: None,
             unavailable_sources: vec![],
+            cut_lists: vec![],
             untracked_sessions: None,
             resting_definitions: None,
             capture: None,

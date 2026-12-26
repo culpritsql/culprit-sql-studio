@@ -78,6 +78,11 @@ pub struct FleetCollectionEvent {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<StateSourceCoverage>>", optional)]
     pub unavailable_sources: Vec<StateSourceCoverage>,
+    /// The lists of what a schema has, of a complete capture, that a limit ended before their last row. No check judges
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<StateSourceCoverage>>", optional)]
+    pub cut_lists: Vec<StateSourceCoverage>,
     /// What this activity poll couldn't read about the server. Without it no session can be followed to the next
     /// poll, so the poll keeps its rows but opens no session incident.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -56,6 +56,7 @@
   "collector.ready.incident_forgotten": "The saved incidents of {connection} had no room left, and one had to go while the server was being asked about it (kind {kind}). Nobody uses that answer. What was found before stays in the archive. This happens when a database has very many open incidents at once.",
   "collector.ready.incident_not_followed": "An incident of {connection} can't take new samples, because its step breaks a rule of Culprit (kind {kind}, rule {rule}). Everything else in these samples is diagnosed. After three samples in a row nobody follows the incident any more, and a new one opens if the trouble goes on. Please report the rule.",
   "collector.ready.incident_without_room": "There is no room for the next step of an incident of {connection} (kind {kind}), because the saved incidents of this database take as much as they may. An open incident stays as it was, and a new one has to wait. Every sample tries again. This happens when a database has very many open incidents at once.",
+  "collector.ready.list_too_long": "A list of {connection} didn't fit into one read. {reason} No check judges a part of a list, so those that need this one have no evidence.",
   "collector.ready.more_unread": "Other databases that nobody has read for a while: {count}. The metrics name all of them.",
   "collector.ready.no_connection": "Its server doesn't accept a connection, last tried at {tried}. Either it can't be reached, or it is too busy or too full to answer.",
   "collector.ready.outbox_full": "{limit} Reads wait until the archive makes room.",
