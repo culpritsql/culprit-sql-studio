@@ -27,6 +27,7 @@ use culprit_protocol::{
     },
 };
 
+use culprit_mssql_portable::PROFILE;
 pub use culprit_mssql_portable::reports::task_space::{
     TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };
@@ -50,16 +51,14 @@ pub fn explain_capture<R: TaskSpaceRequest>(
     observations: &[&TaskSpaceObservation<R>],
     source: &SourceOutcome,
     context: &NativeReadContext,
-    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<TaskSpaceReport> {
-    engine.require_owner(crate::ID)?;
     let capture = super::RequestCapture::new(context).ok_or_else(invalid)?;
     if source.source.as_str() != crate::sources::TASK_SPACE.name
         || observations.iter().any(|row| !row.matches_capture(&capture))
     {
         return Err(locate_error!(invalid()));
     }
-    explain(observations, Some(source), engine.grammar())
+    explain(observations, Some(source), PROFILE.grammar())
 }
 
 pub fn explain<R: TaskSpaceRequest>(

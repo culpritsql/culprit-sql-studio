@@ -1,5 +1,6 @@
 //! A report that only one engine has goes through the whole answer in its engine's words, and in no others.
 use super::*;
+use crate::presentation::native;
 use crate::reports::fixtures::ReportFixture;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity,
@@ -61,9 +62,30 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
     let value = render_granted_fixture_report(&report).unwrap()["task_space"].clone();
     assert_eq!(value["entries_retained"], PARTICIPANT_ENTRIES + 1);
     assert_eq!(value["entries"].as_array().unwrap().len(), PARTICIPANT_ENTRIES);
-    assert_eq!(value, own.shown(granted_policy_for(mssql())));
+    assert_eq!(value, own.shown(granted_policy_for(mssql())).only().unwrap());
     assert!(!value.to_string().contains("9264"));
     let redacted = redacted_sections(&report)["task_space"].clone();
-    assert_eq!(redacted, own.shown(SqlDisclosure::redacted(mssql())));
+    assert_eq!(redacted, own.shown(SqlDisclosure::redacted(mssql())).only().unwrap());
     assert!(redacted.to_string().contains("reported-client"));
+}
+
+#[test]
+fn a_printed_scan_has_every_report_that_only_its_engine_makes() {
+    let mut report: Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
+    let own = MssqlReport::TaskSpace(Box::new(TaskSpaceReport {
+        source_state: Some(SourceState::Collected),
+        source_reason: None,
+        title: culprit_model::message!("view.task_space.title").into(),
+        summary: ReportText::display_only("Bounded observations"),
+        limitations: vec![],
+        entries: vec![explanation()],
+    }));
+    let words = own.text().only().unwrap();
+    report.put_engine_fixture(own);
+    assert_eq!(native::scan_text(&report.sections, false).iter().filter(|text| **text == words).count(), 1);
+    assert!(native::scan_markdown(&report.sections).contains(&words));
 }

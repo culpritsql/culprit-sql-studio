@@ -449,7 +449,7 @@ macro_rules! each_engine {
 /// Declare the closed union of the reports that only their own engine has, and what they answer.
 #[macro_export]
 macro_rules! engine_reports {
-    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident,
+    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident, kept in $scan:ident as $read:ident,
      $(#[$kinds_meta:meta])* kinds $kinds:ident) => {
         $(#[$meta])*
         $vis enum $union {
@@ -481,11 +481,18 @@ macro_rules! engine_reports {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_body(own, serializer), }
             }
 
-            fn text(&self) -> String {
+            fn serialize_only<S: ::serde::Serializer>(&self, serializer: S) -> ::std::result::Result<S::Ok, S::Error> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::serialize_only(own, serializer), }
+            }
+
+            fn text(&self) -> ::culprit_check_kit::own_reports::Said<String> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::text(own), }
             }
 
-            fn shown(&self, policy: ::culprit_model::disclosure::SqlDisclosure) -> ::serde_json::Value {
+            fn shown(
+                &self,
+                policy: ::culprit_model::disclosure::SqlDisclosure,
+            ) -> ::culprit_check_kit::own_reports::Said<::serde_json::Value> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_reports::OwnReport::shown(own, policy), }
             }
         }
@@ -494,6 +501,13 @@ macro_rules! engine_reports {
             /// Every report of every engine.
             $vis fn all() -> impl Iterator<Item = Self> {
                 ::std::iter::empty().chain($crate::mssql::own_reports::MssqlReportKind::ALL.iter().copied().map(Self::Mssql))
+            }
+
+            /// How a later scan keeps a whole capture of this report. `None` if no scan does.
+            $vis fn keep(self) -> Option<::culprit_protocol::saved_report::Keep<$scan, $read>> {
+                match self {
+                    Self::Mssql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, own),
+                }
             }
         }
 

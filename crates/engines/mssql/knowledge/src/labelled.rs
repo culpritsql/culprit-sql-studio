@@ -9,7 +9,7 @@ use culprit_model::{
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_protocol::{
     CollectionStop, DatasetFields, NativeReadContext, capture_history::RecordedRead,
-    captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
+    captured_snapshot::CapturedSnapshotRead, saved_report::Archive, settings::SettingObservation,
 };
 use std::sync::LazyLock;
 
@@ -73,25 +73,6 @@ pub enum InScan {
 pub enum AgentView {
     Masked,
     NeedsQueryGrant,
-}
-
-/// What the command that reads the archive offers, and under which name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Archive {
-    NoRoute,
-    /// The section and the rows that it was made from.
-    Original(&'static str),
-    /// Only the section, masked.
-    Masked(&'static str),
-}
-
-impl Archive {
-    pub const fn name(self) -> Option<&'static str> {
-        match self {
-            Self::NoRoute => None,
-            Self::Original(name) | Self::Masked(name) => Some(name),
-        }
-    }
 }
 
 /// Who puts a saved read into words.

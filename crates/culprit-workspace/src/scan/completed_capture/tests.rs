@@ -188,4 +188,11 @@ fn replay_scope_and_scan_attachment_require_independent_authority() {
     assert!(
         matches!(CompletedCaptureAnalysis::from_dataset(analysis,cpu).plan(),Ok(Attachment::Snapshot{dataset,..}) if dataset == cpu)
     );
+    // An engine's own report is kept if the engine says how. Only its kind decides, never the capture.
+    for kind in culprit_core::EngineReportKind::of_captures() {
+        let analysis = LocalCaptureAnalysisKind::Engine(kind);
+        let LocalCaptureReadPlan::Snapshot([dataset]) = analysis.read_plan() else { unreachable!("{kind:?}") };
+        let plan = CompletedCaptureAnalysis::from_dataset(analysis, *dataset).plan();
+        assert_eq!(plan.is_ok(), kind.keep().is_some(), "{kind:?}");
+    }
 }

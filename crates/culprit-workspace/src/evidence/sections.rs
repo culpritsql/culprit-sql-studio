@@ -28,7 +28,10 @@ pub(crate) fn archived_report(asked: ArchivedReport) -> Option<EngineReportKind>
 
 fn archived_as(kind: EngineReportKind) -> Option<ArchivedReport> {
     let saved = kind.saved()?;
-    Some(ArchivedReport { name: saved.archive?, family: EvidenceFamily::from_stream(saved.dataset.stream())? })
+    let mut families = saved.datasets.iter().map(|dataset| EvidenceFamily::from_stream(dataset.stream()));
+    let family = families.next()??;
+    // One request opens one family. Datasets of two families would need two reports.
+    families.all(|other| other == Some(family)).then_some(ArchivedReport { name: saved.archive.name()?, family })
 }
 
 fn archived(section: LabelledSection) -> Option<ArchivedSection> {
@@ -40,6 +43,7 @@ fn archived(section: LabelledSection) -> Option<ArchivedSection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_protocol::saved_report::Archive;
 
     /// Whoever asks for a name gets the first analysis that has it, so a second one would never be asked.
     fn found(among: &[Analysis], asked: Analysis) -> Option<Analysis> {
@@ -51,8 +55,8 @@ mod tests {
         for &analysis in archive_analyses() {
             assert_eq!(found(archive_analyses(), analysis), Some(analysis), "{} names two", analysis.name());
         }
-        for asked in EngineReportKind::of_captures().filter_map(|kind| Some((kind, archived_as(kind)?))) {
-            assert_eq!(archived_report(asked.1), Some(asked.0));
+        for kind in EngineReportKind::of_captures().filter(|kind| kind.saved().unwrap().archive != Archive::NoRoute) {
+            assert_eq!(archived_as(kind).and_then(archived_report), Some(kind), "{kind:?} has a name and no way to it");
         }
     }
 

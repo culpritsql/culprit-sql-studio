@@ -94,7 +94,9 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
                     json!(views.iter().map(|view| index_configuration::value_with(view, policy)).collect::<Vec<_>>())
             }
             // Saved paths qualify these against the retained original or its coverage.
-            PreparedSection::HistoricalAcquisition(_)
+            // `write_engine_reports` writes them, for more readers than this one has.
+            PreparedSection::Own(_)
+            | PreparedSection::HistoricalAcquisition(_)
             | PreparedSection::ProviderAcquisition(_)
             | PreparedSection::PerformanceCounters(_) => {}
         }
@@ -474,7 +476,7 @@ pub fn page_waits_value_with(pages: &crate::reports::mssql::PageWaitReport, poli
 /// The reports that only the scan's own engine has. Their engine words each of them.
 fn write_engine_reports(response: &mut Value, sections: &culprit_core::SectionSet, policy: SqlDisclosure) {
     for report in sections.engine_reports() {
-        response[report.id()] = report.shown(policy);
+        response[report.id()] = report.shown(policy).into();
     }
 }
 

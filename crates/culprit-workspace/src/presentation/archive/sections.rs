@@ -4,7 +4,8 @@ use crate::{
     evidence::{ArchivedSection, archived_section},
     presentation::sections::{brief_json, brief_text, projected},
 };
-use culprit_core::analysis::labelled::{Archive, labelled};
+use culprit_core::analysis::labelled::labelled;
+use culprit_protocol::saved_report::Archive;
 
 impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn section(&mut self, asked: ArchivedSection) -> Result<()> {

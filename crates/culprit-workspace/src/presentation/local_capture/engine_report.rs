@@ -7,7 +7,8 @@ use culprit_protocol::saved_report::{SavedRows, WithoutQueryGrant};
 use serde_json::Value;
 
 pub(super) fn allows_analysis(kind: EngineReportKind) -> bool {
-    kind.saved().is_some_and(|saved| saved.without_query_grant == WithoutQueryGrant::Masked)
+    let local = kind.saved().and_then(|saved| saved.local.as_ref());
+    local.is_some_and(|local| local.without_query_grant == WithoutQueryGrant::Masked)
 }
 
 pub(super) fn snapshot_with(
@@ -15,17 +16,12 @@ pub(super) fn snapshot_with(
     report: &EngineReport,
     policy: Option<SqlDisclosure>,
 ) -> Result<Value> {
-    let saved = report.kind().saved().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
-    match (saved.without_query_grant, policy) {
-        (WithoutQueryGrant::Masked, Some(policy)) => {
-            Ok(culprit_check_kit::own_reports::OwnReport::shown(report, policy))
-        }
-        (WithoutQueryGrant::Masked, None) => saved.local(report, analysis),
-        (WithoutQueryGrant::Refused, policy) => {
-            requires_query_grant(policy)?;
-            saved.local(report, analysis)
-        }
+    let local = report.kind().saved().and_then(|saved| saved.local.as_ref());
+    let local = local.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+    if local.without_query_grant == WithoutQueryGrant::Refused {
+        requires_query_grant(policy)?;
     }
+    local.json(report, analysis, policy)
 }
 
 impl SavedRows<EngineFact> for LocalSnapshotAnalysis {

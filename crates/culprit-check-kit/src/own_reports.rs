@@ -8,9 +8,10 @@ use crate::{
     sections::DetailSection,
 };
 use culprit_model::{
-    DatabaseIdentity, Result, SectionHeader, ServerInfo, SourceOutcome, disclosure::SqlDisclosure, i18n::Message,
+    DatabaseIdentity, Result, SectionHeader, ServerInfo, SourceOutcome, disclosure::SqlDisclosure,
+    error_detail::DeliveryProblem, i18n::Message, locate_error,
 };
-use serde::{Serialize, Serializer};
+use serde::{Serialize, Serializer, ser::Error};
 use serde_json::Value;
 
 /// What a report is about, beside the facts its engine recorded: whose server was read, when, and how each read ended.
@@ -51,6 +52,39 @@ pub trait OwnReports: Sized + 'static {
     const REPORTS: &'static [ReportDecl<Self, Self::Report>];
 }
 
+/// What a report says about the captures behind it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Said<T> {
+    Once(T),
+    /// A scan can hold several captures of one kind. This says something about each, in the order of the scan.
+    Each(Vec<T>),
+}
+
+impl<T> Said<T> {
+    /// For one saved capture. A list with none or with several belongs to a scan.
+    pub fn only(self) -> Result<T> {
+        let mut said = self.all();
+        let only = said.pop().filter(|_| said.is_empty());
+        only.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+
+    pub fn all(self) -> Vec<T> {
+        match self {
+            Self::Once(said) => vec![said],
+            Self::Each(said) => said,
+        }
+    }
+}
+
+impl From<Said<Value>> for Value {
+    fn from(said: Said<Value>) -> Self {
+        match said {
+            Said::Once(value) => value,
+            Said::Each(values) => Self::Array(values),
+        }
+    }
+}
+
 /// What a finished report says of itself. No answer has a default.
 pub trait OwnReport {
     /// The name of every report. A name belongs to one report: no other engine and no other section may take it.
@@ -62,18 +96,35 @@ pub trait OwnReport {
     /// The title, the sources and their coverage. A saved header has to be the same one.
     fn header(&self, section: DetailSection<'_>) -> Result<SectionHeader>;
     fn serialize_body<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>;
+    /// The body for one saved capture. A list with none or with several is refused.
+    fn serialize_only<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>;
     /// The brief text for a person.
-    fn text(&self) -> String;
+    fn text(&self) -> Said<String>;
     /// The JSON for a reader with this disclosure.
-    fn shown(&self, policy: SqlDisclosure) -> Value;
+    fn shown(&self, policy: SqlDisclosure) -> Said<Value>;
 }
 
-/// A report without its name, for an answer that already names it.
+/// The only one of a list, for [`own_reports!`](crate::own_reports!).
+pub fn serialize_only<S: Serializer>(list: &[impl Serialize], serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    let [only] = list else { return Err(S::Error::custom("a saved capture has one report")) };
+    only.serialize(serializer)
+}
+
+/// A scan's report without its name, for an answer that already names it.
 pub struct ReportBody<'a, Report>(pub &'a Report);
+
+/// The same for the report of one saved capture.
+pub struct SavedBody<'a, Report>(pub &'a Report);
 
 impl<Report: OwnReport> Serialize for ReportBody<'_, Report> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         self.0.serialize_body(serializer)
+    }
+}
+
+impl<Report: OwnReport> Serialize for SavedBody<'_, Report> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        self.0.serialize_only(serializer)
     }
 }
 
@@ -96,12 +147,15 @@ pub fn bind_reports<Own: OwnReports, Fact: 'static, Report: 'static>(
 
 /// Declare an engine's reports once: the name, the payload, and who words each of them.
 ///
+/// The payload is a `Box`, or a `Vec` if a scan can hold several captures of the kind. The header is about the whole
+/// payload. The text and the JSON are about one report, so a list needs no code of its own.
+///
 /// A section that is only labels and values is a [`GenericDecl`](crate::sections::GenericDecl) and needs nothing else.
 /// One that shows more says in `own_screen` what labels and values can't show.
 #[macro_export]
 macro_rules! own_reports {
     ($(#[$meta:meta])* $vis:vis enum $reports:ident, kinds $kinds:ident { $(
-        $id:ident => $kind:ident($body:ty) {
+        $id:ident => $kind:ident($held:ident<$body:ty>) {
             own_screen: $why:literal, header: $header:path, text: $text:path, shown: $shown:path $(,)?
         }
     ),+ $(,)? }) => {
@@ -109,7 +163,7 @@ macro_rules! own_reports {
         #[derive(Clone, Debug, ::serde::Serialize, ::serde::Deserialize, ::ts_rs::TS)]
         #[serde(tag = "kind", content = "body", rename_all = "snake_case", deny_unknown_fields)]
         $vis enum $reports {
-            $($kind($body),)+
+            $($kind($held<$body>),)+
         }
 
         /// Which report it is, without what it says.
@@ -154,14 +208,32 @@ macro_rules! own_reports {
                 match self { $(Self::$kind(body) => ::serde::Serialize::serialize(body, serializer),)+ }
             }
 
-            fn text(&self) -> String {
-                match self { $(Self::$kind(body) => $text(body),)+ }
+            fn serialize_only<S: ::serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> ::std::result::Result<S::Ok, S::Error> {
+                match self { $(Self::$kind(body) => $crate::own_reports!(@only $held body serializer),)+ }
             }
 
-            fn shown(&self, policy: ::culprit_model::disclosure::SqlDisclosure) -> ::serde_json::Value {
-                match self { $(Self::$kind(body) => $shown(body, policy),)+ }
+            fn text(&self) -> $crate::own_reports::Said<String> {
+                match self { $(Self::$kind(body) => $crate::own_reports!(@said $held body, $text),)+ }
+            }
+
+            fn shown(
+                &self,
+                policy: ::culprit_model::disclosure::SqlDisclosure,
+            ) -> $crate::own_reports::Said<::serde_json::Value> {
+                match self { $(Self::$kind(body) => $crate::own_reports!(@said $held body, $shown, policy),)+ }
             }
         }
+    };
+    (@only Box $body:ident $serializer:ident) => { ::serde::Serialize::serialize($body, $serializer) };
+    (@only Vec $body:ident $serializer:ident) => { $crate::own_reports::serialize_only($body, $serializer) };
+    (@said Box $body:ident, $say:path $(, $policy:ident)?) => {
+        $crate::own_reports::Said::Once($say($body $(, $policy)?))
+    };
+    (@said Vec $body:ident, $say:path $(, $policy:ident)?) => {
+        $crate::own_reports::Said::Each($body.iter().map(|report| $say(report $(, $policy)?)).collect())
     };
 }
 
@@ -170,6 +242,7 @@ mod tests {
     use super::*;
     use crate::test_support::ScanFixture;
     use culprit_model::{SourceId, SourceState};
+    use serde_json::json;
 
     #[test]
     fn a_report_learns_how_its_own_source_ended() {
@@ -182,5 +255,59 @@ mod tests {
         assert_eq!(state("first"), Some(SourceState::Collected));
         assert_eq!(state("second"), Some(SourceState::Partial));
         assert_eq!(state("third"), None);
+    }
+
+    /// An engine that doesn't exist: one report about a whole river, and one for each saved read of a gauge.
+    #[derive(Clone, Debug, Serialize, serde::Deserialize, ts_rs::TS)]
+    pub struct Level {
+        metres: u32,
+    }
+
+    fn no_header<Body: ?Sized>(_: &Body, _: DetailSection<'_>) -> Result<SectionHeader> {
+        unreachable!("this test asks for no header")
+    }
+
+    fn text(level: &Level) -> String {
+        format!("{} m", level.metres)
+    }
+
+    fn shown(level: &Level, policy: SqlDisclosure) -> Value {
+        json!({ "metres": policy.allows_original().then_some(level.metres) })
+    }
+
+    crate::own_reports! {
+        enum River, kinds RiverKind {
+            river => River(Box<Level>) { own_screen: "a map", header: no_header, text: text, shown: shown },
+            gauges => Gauges(Vec<Level>) { own_screen: "a list", header: no_header, text: text, shown: shown },
+        }
+    }
+
+    #[test]
+    fn a_report_of_a_scan_is_a_list_as_soon_as_a_scan_can_hold_several_captures_of_its_kind() {
+        let policy = SqlDisclosure::redacted(ScanFixture::healthy().admit().engine());
+        let level = |metres| Level { metres };
+        let river = River::River(Box::new(level(3)));
+        let one = River::Gauges(vec![level(3)]);
+        let two = River::Gauges(vec![level(3), level(4)]);
+        let body = |report| serde_json::to_value(ReportBody(report)).unwrap();
+        let hidden = json!({ "metres": null });
+        assert_eq!(RiverKind::ALL, [river.kind(), one.kind()]);
+
+        assert_eq!((body(&river), body(&one)), (json!({ "metres": 3 }), json!([{ "metres": 3 }])));
+        assert_eq!(
+            (Value::from(river.shown(policy)), Value::from(one.shown(policy))),
+            (hidden.clone(), json!([hidden]))
+        );
+        assert_eq!((river.text().all(), two.text().all()), (vec!["3 m".into()], vec!["3 m".into(), "4 m".into()]));
+
+        // One saved capture shows the same object, whichever of the two its report is.
+        for report in [&river, &one] {
+            assert_eq!(serde_json::to_value(SavedBody(report)).unwrap(), json!({ "metres": 3 }));
+            assert_eq!(report.shown(policy).only().unwrap(), hidden);
+        }
+        for list in [two, River::Gauges(vec![])] {
+            assert!(serde_json::to_value(SavedBody(&list)).is_err());
+            assert!(list.shown(policy).only().is_err());
+        }
     }
 }

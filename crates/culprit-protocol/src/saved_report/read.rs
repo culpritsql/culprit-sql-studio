@@ -1,0 +1,233 @@
+//! A saved capture as its engine sees it: the sources that it declares, the rows that are still here, and what the read
+//! recorded about itself.
+
+use crate::{
+    DatasetFields, DiagnosticCaptureRef, NativeReadContext, ObservedSample,
+    captured_snapshot::{CapturedSnapshotRead, OperationalSource},
+    own_rows::{FactOwner, Lends, SharedBody, StoredRow},
+    source_observation::CollectionSource,
+};
+use culprit_model::{
+    Result, SourceContinuity, SourceOutcome, StateSourceCoverage, coverage::read_outcome,
+    error_detail::DeliveryProblem, locate_error,
+};
+use std::collections::BTreeMap;
+
+/// One row of the capture, with its envelope.
+pub struct ReadRow<'a, Fact> {
+    pub sample: ObservedSample<'a>,
+    pub body: ReadBody<'a, Fact>,
+}
+
+/// What a row holds: a fact of the engine, or a body that belongs to no engine.
+pub enum ReadBody<'a, Fact> {
+    Own(&'a Fact),
+    Shared(SharedBody<'a>),
+}
+
+impl<'a, Fact> ReadRow<'a, Fact> {
+    /// For a report that is only about facts of its engine. Any other row makes the capture a broken one.
+    pub fn own(&self) -> Result<&'a Fact> {
+        let ReadBody::Own(fact) = self.body else { return Err(locate_error!(broken())) };
+        Ok(fact)
+    }
+}
+
+/// A source with fewer rows than its read delivered.
+#[derive(Clone, Copy, Debug)]
+pub struct IncompleteSource<'a> {
+    pub coverage: &'a StateSourceCoverage,
+    pub kept: usize,
+}
+
+/// What is still here of the rows that the read delivered. How a read ended on the server is said by its coverage.
+#[derive(Clone, Debug)]
+pub enum Kept<'a> {
+    Everything,
+    /// Rows of these sources are missing.
+    Without(Vec<IncompleteSource<'a>>),
+    /// Every row that a source counted is here. Still, the archive can't prove that nothing else is missing.
+    Unproven,
+}
+
+/// One saved capture, checked against its receipt.
+pub struct SavedRead<'a, Fact, Dataset> {
+    pub context: NativeReadContext,
+    /// What the read calls itself. Its `sources` can have names of their own.
+    pub source: &'a str,
+    pub capture: &'a DiagnosticCaptureRef,
+    pub dataset: DatasetFields<Dataset>,
+    pub continuity: &'a SourceContinuity,
+    /// What the read recorded about itself, if it did.
+    pub scope: Option<&'a Fact>,
+    /// Every source that the read declared, in its order. One without a row is among them.
+    pub sources: &'a [StateSourceCoverage],
+    /// How many rows the read delivered.
+    pub records: u32,
+    /// The rows that are still here, in the order of the read.
+    pub rows: Vec<ReadRow<'a, Fact>>,
+    pub kept: Kept<'a>,
+}
+
+impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
+    /// The host's capture. It has checked the receipt, the owner and the place of each row. `fact` takes an engine's
+    /// fact out of a row. A row with neither such a fact nor a shared body refuses the capture.
+    pub fn lend<Source, Row>(
+        source: &'a Source,
+        capture: &'a DiagnosticCaptureRef,
+        scope: Option<&'a Fact>,
+        rows: impl IntoIterator<Item = &'a Row>,
+        fact: impl Fn(&'a Row) -> Option<&'a Fact>,
+        complete: bool,
+    ) -> Result<Self>
+    where
+        Source: OperationalSource<Row, NativeDataset = Dataset> + CollectionSource,
+        Row: StoredRow + 'a,
+    {
+        let header = source.operational_header().ok_or_else(|| locate_error!(broken()))?;
+        let rows = rows
+            .into_iter()
+            .map(|row| {
+                let own = fact(row).map(ReadBody::Own);
+                let body = own.or_else(|| row.shared_body().map(ReadBody::Shared));
+                Ok(ReadRow { sample: row.sample(), body: body.ok_or_else(|| locate_error!(broken()))? })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            context: source.operational_context()?,
+            source: source.source_name(),
+            capture,
+            dataset: header.dataset,
+            continuity: source.continuity(),
+            scope,
+            sources: &header.sources,
+            records: header.records,
+            kept: kept(&header.sources, &rows, complete)?,
+            rows,
+        })
+    }
+
+    /// The same capture with the types of one engine. Another dataset, or a row or a scope of another engine, refuses
+    /// it: nothing is left out.
+    pub fn narrow<Own, Narrow>(
+        &self,
+        own: impl Fn(&'a Fact) -> Option<&'a Own>,
+        dataset: DatasetFields<Narrow>,
+    ) -> Result<SavedRead<'a, Own, Narrow>>
+    where
+        Dataset: From<Narrow> + PartialEq,
+        Narrow: Copy,
+    {
+        if !self.is_of(dataset) {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        let narrowed = |fact: &'a Fact| own(fact).ok_or_else(|| locate_error!(broken()));
+        let rows = self.rows.iter().map(|row| {
+            let body = match row.body {
+                ReadBody::Own(fact) => ReadBody::Own(narrowed(fact)?),
+                ReadBody::Shared(body) => ReadBody::Shared(body),
+            };
+            Ok(ReadRow { sample: row.sample, body })
+        });
+        Ok(SavedRead {
+            context: self.context.clone(),
+            source: self.source,
+            capture: self.capture,
+            dataset,
+            continuity: self.continuity,
+            scope: self.scope.map(narrowed).transpose()?,
+            sources: self.sources,
+            records: self.records,
+            rows: rows.collect::<Result<_>>()?,
+            kept: self.kept.clone(),
+        })
+    }
+}
+
+impl<Fact, Dataset> SavedRead<'_, Fact, Dataset> {
+    pub(super) fn is_of<Narrow: Copy>(&self, dataset: DatasetFields<Narrow>) -> bool
+    where
+        Dataset: From<Narrow> + PartialEq,
+    {
+        dataset.map_native(Dataset::from) == self.dataset
+    }
+
+    pub fn is_complete(&self) -> bool {
+        matches!(self.kept, Kept::Everything)
+    }
+
+    /// How each source ended, in the order of the read.
+    pub fn outcomes(&self) -> Result<Vec<SourceOutcome>> {
+        let counts = counts(self.sources, &self.rows)?;
+        self.sources
+            .iter()
+            .map(|coverage| read_outcome(coverage, counts[coverage.source.as_str()], self.is_complete()))
+            .collect()
+    }
+
+    /// For a report whose captures declare exactly one source.
+    pub fn only_outcome(&self) -> Result<SourceOutcome> {
+        let mut outcomes = self.outcomes()?;
+        let only = outcomes.pop().filter(|_| outcomes.is_empty());
+        only.ok_or_else(|| locate_error!(broken()))
+    }
+}
+
+/// A whole capture that a scan keeps beside its own facts. Its engine explains it like one from the archive.
+pub trait LendsRead<Own: FactOwner> {
+    /// Refused if the capture is of another dataset or doesn't hold together.
+    fn lend_read(&self, dataset: DatasetFields<Own::Dataset>) -> Result<SavedRead<'_, Own, Own::Dataset>>;
+}
+
+impl<Own, Source, Row> LendsRead<Own> for CapturedSnapshotRead<Source, Row>
+where
+    Own: FactOwner,
+    Source: OperationalSource<Row, NativeDataset: From<Own::Dataset> + PartialEq + Copy, Record: From<Row>>
+        + CollectionSource
+        + Lends<Own>,
+    Row: StoredRow + Lends<Own> + Clone,
+{
+    fn lend_read(&self, dataset: DatasetFields<Own::Dataset>) -> Result<SavedRead<'_, Own, Own::Dataset>> {
+        if !self.is_valid() {
+            return Err(locate_error!(crate::invalid_page()));
+        }
+        let (source, capture) = (&self.description, &self.origin.capture);
+        SavedRead::lend(source, capture, source.lend(), &self.observations, Row::lend, self.read_complete)?
+            .narrow(Some, dataset)
+    }
+}
+
+fn kept<'a, Fact>(sources: &'a [StateSourceCoverage], rows: &[ReadRow<'a, Fact>], complete: bool) -> Result<Kept<'a>> {
+    let counts = counts(sources, rows)?;
+    let incomplete: Vec<_> = sources
+        .iter()
+        .map(|coverage| IncompleteSource { coverage, kept: counts[coverage.source.as_str()] })
+        .filter(|source| source.kept < source.coverage.records as usize)
+        .collect();
+    match (incomplete.is_empty(), complete) {
+        (true, true) => Ok(Kept::Everything),
+        (true, false) => Ok(Kept::Unproven),
+        (false, false) => Ok(Kept::Without(incomplete)),
+        // The archive says that nothing is missing, and something is.
+        (false, true) => Err(locate_error!(broken())),
+    }
+}
+
+/// How many rows each source has here. A row of a source that the read never declared belongs to another capture.
+fn counts<'a, Fact>(
+    sources: &'a [StateSourceCoverage],
+    rows: &[ReadRow<'_, Fact>],
+) -> Result<BTreeMap<&'a str, usize>> {
+    let mut counts: BTreeMap<_, _> = sources.iter().map(|coverage| (coverage.source.as_str(), 0)).collect();
+    if counts.len() != sources.len() {
+        return Err(locate_error!(broken()));
+    }
+    for row in rows {
+        *counts.get_mut(row.sample.source.as_str()).ok_or_else(|| locate_error!(broken()))? += 1;
+    }
+    Ok(counts)
+}
+
+fn broken() -> culprit_model::Error {
+    DeliveryProblem::Integrity.error()
+}

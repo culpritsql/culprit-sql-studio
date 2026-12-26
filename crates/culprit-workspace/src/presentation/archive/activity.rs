@@ -1,7 +1,9 @@
 use super::{CaptureView, EvidencePresenter, Result, native, resources, wire};
 use super::{DeliveryProblem, EvidenceCapture};
 use crate::evidence::{ArchivedReport, archived_report};
-use culprit_check_kit::own_reports::OwnReport;
+use culprit_check_kit::own_reports::{OwnReport, SavedBody};
+use culprit_core::collected_resource_analysis::CollectedResourceAnalysis;
+use culprit_protocol::saved_report::Archive;
 
 impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn blocking(&mut self) -> Result<()> {
@@ -41,8 +43,19 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
     /// A report that only its own engine has, which words it as text and as JSON.
     pub(super) fn engine_report(&mut self, asked: ArchivedReport) -> Result<()> {
         let kind = archived_report(asked).ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        let analysis = resources::engine_report_in(self.capture, self.roster, kind)?;
-        self.redacted_section(&analysis.context, |policy| analysis.report.shown(policy), || analysis.report.text())
+        let CollectedResourceAnalysis { context, report } =
+            resources::engine_report_in(self.capture, self.roster, kind)?;
+        let words = || report.text().all().join("\n");
+        match kind.saved().map(|saved| saved.archive) {
+            Some(Archive::Original(_)) => {
+                self.output.emit(&CollectedResourceAnalysis { context, report: SavedBody(&report) }, words)
+            }
+            _ => self.redacted_projection(
+                &context,
+                |policy| Ok(wire::collected_section(&context, report.shown(policy).only()?)),
+                words,
+            ),
+        }
     }
 
     pub(super) fn current_request_work(&mut self) -> Result<()> {

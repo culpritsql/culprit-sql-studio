@@ -16,7 +16,7 @@ use culprit_mssql_portable::reports::task_space::TaskAllocationActivity;
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
 fn task_space(report: &TaskSpaceReport) -> String {
-    MssqlReport::TaskSpace(Box::new(report.clone())).text()
+    MssqlReport::TaskSpace(Box::new(report.clone())).text().only().unwrap()
 }
 
 fn observation() -> TaskSpaceObservation {

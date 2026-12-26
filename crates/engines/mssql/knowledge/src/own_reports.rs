@@ -8,7 +8,11 @@ use culprit_mssql_portable::{capture::MssqlDataset, reports::task_space::TaskSpa
 use culprit_protocol::{
     DatasetFields,
     activity::{ActivityLock, RequestPoint, RequestSession},
-    saved_report::{SavedReportDecl, SavedReports, WithoutQueryGrant},
+    captured_snapshot::CapturedSnapshotRead,
+    own_scan::ScanFacts,
+    saved_report::{
+        Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WithoutQueryGrant,
+    },
 };
 
 culprit_check_kit::own_reports! {
@@ -47,14 +51,21 @@ where
     Row: 'static,
 {
     type Kind = MssqlReportKind;
-    type Dataset = MssqlDataset;
     type Report = MssqlReport;
-    const SAVED: &'static [SavedReportDecl<Self, MssqlReportKind, MssqlDataset, MssqlReport>] = &[SavedReportDecl {
+    type Read = CapturedSnapshotRead<Source, Row>;
+    const SAVED: &'static [SavedReportDecl<Self>] = &[SavedReportDecl {
         kind: MssqlReportKind::TaskSpace,
-        dataset: DatasetFields::Native(MssqlDataset::TaskSpace),
-        archive: Some("task-space"),
-        without_query_grant: WithoutQueryGrant::Refused,
+        datasets: &[DatasetFields::Native(MssqlDataset::TaskSpace)],
+        place: ReportPlace::Database,
+        sources: ReadSources::One,
+        archive: Archive::Masked("task-space"),
+        local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: task_space::local }),
         explain: task_space::saved,
-        local: task_space::local,
     }];
+
+    fn keep<Scan: ScanFacts<Self>>(kind: MssqlReportKind) -> Option<Keep<Scan, Self::Read>> {
+        match kind {
+            MssqlReportKind::TaskSpace => None,
+        }
+    }
 }

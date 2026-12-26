@@ -6,8 +6,10 @@ use crate::reports::mssql::InstanceResourceReport;
 use crate::reports::mssql::PerformanceCounterReport;
 use crate::reports::mssql::TableMemoryReport;
 use crate::reports::mssql::{CdcReport, ChangeFeedReport};
-use culprit_check_kit::replication::MemberReportView;
-use culprit_core::{HistoricalSourceOverhead, IndexConfigurationReport, ProviderAcquisitionReport, SectionSet};
+use culprit_check_kit::{own_reports::OwnReport, replication::MemberReportView};
+use culprit_core::{
+    EngineReport, HistoricalSourceOverhead, IndexConfigurationReport, ProviderAcquisitionReport, SectionSet,
+};
 use culprit_model::presentation::section::markdown_text_block;
 use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 
@@ -18,6 +20,8 @@ pub(crate) enum PreparedSection<'a> {
     ChangeFeed(&'a [ChangeFeedReport]),
     GroupReplication(Vec<MemberReportView<'a>>),
     Galera(Vec<MemberReportView<'a>>),
+    /// A report that only the scan's own engine has.
+    Own(&'a EngineReport),
     TableMemory(&'a [TableMemoryReport]),
     ProviderAcquisition(&'a ProviderAcquisitionReport),
     HistoricalAcquisition(&'a [HistoricalSourceOverhead]),
@@ -41,6 +45,7 @@ pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = Pre
     ]
     .into_iter()
     .flatten()
+    .chain(report.engine_reports().map(PreparedSection::Own))
     .chain(
         [
             report.table_memory().map(PreparedSection::TableMemory),
@@ -67,6 +72,7 @@ pub fn scan_text(report: &SectionSet, full: bool) -> Vec<String> {
             PreparedSection::GroupReplication(views) | PreparedSection::Galera(views) => {
                 sections.extend(views.into_iter().map(member_replication))
             }
+            PreparedSection::Own(report) => sections.extend(report.text().all()),
             PreparedSection::TableMemory(views) => sections.extend(views.iter().map(table_memory)),
             PreparedSection::ProviderAcquisition(view) if full => sections.push(provider_acquisition(view)),
             PreparedSection::ProviderAcquisition(view) => sections.push(provider_acquisition_brief(view)),

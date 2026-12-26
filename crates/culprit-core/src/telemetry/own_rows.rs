@@ -106,19 +106,26 @@ where
     }
 }
 
-impl<Own> Lends<Own> for CollectionDescription
-where
-    EngineFact: Lends<Own>,
-{
-    fn lend(&self) -> Option<&Own> {
+impl CollectionDescription {
+    /// What the read recorded about itself, unless it answered a question of its own.
+    pub(crate) fn recorded_scope(&self) -> Option<&EngineFact> {
         match &self.observation {
             SourceObservation::Snapshot { header: None, scope: Some(scope), .. }
             | SourceObservation::SampleHistory {
                 header: SampleHistoryHeader::BoundedSource { .. },
                 scope: Some(scope),
-            } => scope.lend(),
+            } => Some(scope),
             _ => None,
         }
+    }
+}
+
+impl<Own> Lends<Own> for CollectionDescription
+where
+    EngineFact: Lends<Own>,
+{
+    fn lend(&self) -> Option<&Own> {
+        self.recorded_scope()?.lend()
     }
 }
 

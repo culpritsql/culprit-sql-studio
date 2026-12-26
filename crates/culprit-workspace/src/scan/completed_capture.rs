@@ -2,7 +2,7 @@
 mod mssql;
 mod mysql;
 
-use super::CapturedScanEvidence;
+use super::{CapturedScanEvidence, captured::completed_own};
 use crate::{PopulationReports, Workspace};
 use culprit_core::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, telemetry::SnapshotDataset};
 use culprit_model::{error::Result, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
@@ -36,6 +36,10 @@ impl CompletedCaptureAnalysis {
         match self.analysis {
             LocalCaptureAnalysisKind::Mssql(kind) => mssql::attachment(kind, dataset),
             LocalCaptureAnalysisKind::Mysql(kind) => mysql::attachment(kind, dataset),
+            LocalCaptureAnalysisKind::Engine(kind) if kind.keep().is_some() => Ok(Attachment::Snapshot {
+                dataset: dataset.ok_or_else(unsupported)?,
+                decode: Box::new(move |capture, owner| completed_own(kind, capture, owner)),
+            }),
             _ => Err(unsupported()),
         }
     }

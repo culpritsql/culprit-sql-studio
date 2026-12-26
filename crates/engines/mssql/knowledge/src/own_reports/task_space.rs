@@ -26,7 +26,7 @@ use culprit_mssql_portable::{
 };
 use culprit_protocol::{
     activity::{ActivityLock, RequestPoint, RequestSession},
-    saved_report::{SavedRead, SavedRows},
+    saved_report::{OwnRead, SavedRows},
 };
 use serde_json::{Value, json};
 
@@ -48,10 +48,10 @@ pub(super) fn scanned<Session: RequestSession, Lock: ActivityLock, Source, Row>(
 }
 
 pub(super) fn saved<Session: RequestSession, Lock: ActivityLock, Source, Row>(
-    read: &SavedRead<'_, Fact<Session, Lock, Source, Row>>,
+    read: &OwnRead<'_, Fact<Session, Lock, Source, Row>>,
 ) -> Result<MssqlReport> {
-    let tasks = read.facts.iter().map(|fact| allocation(fact)).collect::<Result<Vec<_>>>()?;
-    let made = report::explain_capture(&tasks, &read.source, &read.context, read.access)?;
+    let tasks = read.rows.iter().map(|row| allocation(row.own()?)).collect::<Result<Vec<_>>>()?;
+    let made = report::explain_capture(&tasks, &read.only_outcome()?, &read.context)?;
     Ok(MssqlReport::TaskSpace(Box::new(made)))
 }
 
@@ -129,6 +129,7 @@ fn shown_request(request: &TaskSpaceCurrentRequest, policy: SqlDisclosure) -> Va
 pub(super) fn local<Session: RequestSession, Lock: ActivityLock, Source, Row>(
     report: &MssqlReport,
     rows: &dyn SavedRows<Fact<Session, Lock, Source, Row>>,
+    _: Option<SqlDisclosure>,
 ) -> Result<Value> {
     let MssqlReport::TaskSpace(report) = report;
     let entries = report

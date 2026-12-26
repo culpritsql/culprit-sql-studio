@@ -2,7 +2,7 @@ use super::{
     DiagnosticEpisode, DiagnosticSignal, Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid,
     operational_point,
 };
-use crate::retained_synthesis::{operational_reports::SingleSource, remap_integrity};
+use crate::retained_synthesis::{operational_reports, remap_integrity};
 use crate::telemetry::{ActivityObservation, EngineDiagnosis, EngineSignal, NativeDataset, TaskSpaceObservation};
 use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
 use culprit_check_kit::sections::failures::RecordedFailure;
@@ -33,7 +33,7 @@ pub fn request_memory(
     let (_, coverage) = description.sole_source()?;
     let entries = CapturedRows::<crate::Observation>::verified_receipts(original)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let access = SingleSource::admit_original(original, owner, roster)?;
+    let access = operational_reports::SingleSource::admit_original(original, owner, roster)?;
     let context =
         memory::recorded_context(description).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let point = operational_point(original, position)?;
@@ -178,7 +178,7 @@ impl IncidentSample<'_> {
     ) -> Result<Explanation> {
         match self {
             Self::TaskSpace(task) => {
-                let report = SingleSource::original(original, access.owner(), access.roster())?.task_space()?;
+                let report = operational_reports::task_space(original, access)?;
                 task.retained_incident(report, &original.reference(position)?)
             }
             Self::MemoryFailure(failure) => {

@@ -702,6 +702,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
         reporting = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge.reports)
                      for owner in owners if owner.knowledge.reports]
         contract = "::culprit_check_kit::own_reports"
+        saved = "::culprit_protocol::saved_report"
 
         def dispatch(answer: str) -> str:
             return "match self { " + " ".join(f"Self::{variant}(own) => {answer}," for variant, _, _ in reporting) + " }"
@@ -711,7 +712,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "/// Declare the closed union of the reports that only their own engine has, and what they answer.",
             "#[macro_export]",
             "macro_rules! engine_reports {",
-            "    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident,",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident of $facts:ident on $datasets:ident, kept in $scan:ident as $read:ident,",
             "     $(#[$kinds_meta:meta])* kinds $kinds:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
@@ -743,11 +744,18 @@ def render_knowledge_union(manifest: Manifest) -> str:
             f"                {dispatch(f'{contract}::OwnReport::serialize_body(own, serializer)')}",
             "            }",
             "",
-            "            fn text(&self) -> String {",
+            "            fn serialize_only<S: ::serde::Serializer>(&self, serializer: S) -> ::std::result::Result<S::Ok, S::Error> {",
+            f"                {dispatch(f'{contract}::OwnReport::serialize_only(own, serializer)')}",
+            "            }",
+            "",
+            f"            fn text(&self) -> {contract}::Said<String> {{",
             f"                {dispatch(f'{contract}::OwnReport::text(own)')}",
             "            }",
             "",
-            "            fn shown(&self, policy: ::culprit_model::disclosure::SqlDisclosure) -> ::serde_json::Value {",
+            "            fn shown(",
+            "                &self,",
+            "                policy: ::culprit_model::disclosure::SqlDisclosure,",
+            f"            ) -> {contract}::Said<::serde_json::Value> {{",
             f"                {dispatch(f'{contract}::OwnReport::shown(own, policy)')}",
             "            }",
             "        }",
@@ -756,6 +764,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            /// Every report of every engine.",
             "            $vis fn all() -> impl Iterator<Item = Self> {",
             "                ::std::iter::empty()" + "".join(f".chain({crate}::{path}Kind::ALL.iter().copied().map(Self::{variant}))" for variant, crate, path in reporting),
+            "            }",
+            "",
+            "            /// How a later scan keeps a whole capture of this report. `None` if no scan does.",
+            f"            $vis fn keep(self) -> Option<{saved}::Keep<$scan, $read>> {{",
+            "                match self {",
+            *(f"                    Self::{variant}(own) => {saved}::keep({variant_of('$facts', variant)}, own)," for variant, _, _ in reporting),
+            "                }",
             "            }",
             "        }",
             "",
@@ -793,13 +808,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            }",
             "",
             "            /// What every engine makes of one saved capture.",
-            "            $vis fn saved() -> Vec<::culprit_protocol::saved_report::SavedReport<$facts, $kinds, $datasets, Self>> {",
+            f"            $vis fn saved() -> Vec<{saved}::SavedReport<$facts, $kinds, $datasets, Self>> {{",
             "                let mut reports = Vec::new();",
         ])
         for variant, crate, _ in reporting:
             rows.extend([
-                "                reports.extend(::culprit_protocol::saved_report::bind_saved_reports(",
-                "                    ::culprit_protocol::saved_report::Place {",
+                f"                reports.extend({saved}::bind_saved_reports(",
+                f"                    {saved}::Place {{",
                 f"                        engine: {crate}::ID,",
                 f"                        fact: {variant_of('$facts', variant)},",
                 f"                        kind: $kinds::{variant},",

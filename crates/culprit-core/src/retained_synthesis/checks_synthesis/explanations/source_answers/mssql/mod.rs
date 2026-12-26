@@ -6,7 +6,7 @@ use super::{
     while_readable,
 };
 use crate::facts::native_fact;
-use crate::retained_synthesis::{RetainedAccess, operational_reports::SingleSource};
+use crate::retained_synthesis::{RetainedAccess, operational_reports::task_space};
 use culprit_model::locate_error;
 use culprit_mssql::source_read::MssqlAnswer;
 use culprit_mssql::source_read::relational_input::RelationalInputSelection;
@@ -14,8 +14,7 @@ use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 
 fn temporary(result: &AnswerCapture<'_>, answer: &TemporaryResourceAnswer, roster: &Roster) -> Result<Explanation> {
     let original = result.projection();
-    let access = RetainedAccess::resolve(roster, original.source().target.engine())?;
-    let report = SingleSource::original(original, access.owner(), access.roster())?.task_space()?;
+    let report = task_space(original, RetainedAccess::resolve(roster, original.source().target.engine())?)?;
     let mut tasks = Vec::new();
     for reference in &answer.checked_task_contexts {
         if let Some(task) = reopened(result, reference, crate::ObservationBody::task_allocation)? {

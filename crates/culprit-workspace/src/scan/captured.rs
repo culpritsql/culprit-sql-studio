@@ -7,7 +7,10 @@ pub(super) mod mysql;
 mod source_acquisition;
 
 use crate::LocalCapturedAnalysis;
-use culprit_core::{SnapshotDraft as Snapshot, telemetry::CapturedOperationalRead};
+use culprit_core::{
+    EngineReportKind, LocalSnapshotReport, SnapshotDraft as Snapshot,
+    retained_synthesis::operational_reports::keep_original, telemetry::CapturedOperationalRead,
+};
 use culprit_model::{Engine, EngineId, engine_access::EngineAccess, error::Result, error_detail::DeliveryProblem};
 use culprit_native_collector::collector::outbox::CompletedSnapshot;
 
@@ -24,6 +27,11 @@ impl ScanAttachment {
         evidence: fn(LocalCapturedAnalysis, Engine) -> Result<CapturedScanEvidence>,
     ) -> Self {
         Self { analysis, evidence }
+    }
+
+    /// The capture of a report that only its own engine has.
+    pub const fn own(kind: EngineReportKind) -> Self {
+        Self::new(crate::LocalCaptureAnalysisKind::Engine(kind), own_original)
     }
 
     pub fn analysis(self) -> crate::LocalCaptureAnalysisKind {
@@ -83,6 +91,34 @@ impl<R: Send + Sync + 'static> RegisteredRead<R> {
         (self.validate)(&read, access)?;
         Ok(CapturedScanEvidence::authenticated(owner, read, self.append))
     }
+}
+
+fn own_original(captured: LocalCapturedAnalysis, owner: Engine) -> Result<CapturedScanEvidence> {
+    let LocalCapturedAnalysis::Snapshot(snapshot) = captured else {
+        return Err(DeliveryProblem::InvalidContract.error());
+    };
+    let LocalSnapshotReport::Engine(report) = snapshot.report() else {
+        return Err(DeliveryProblem::InvalidContract.error());
+    };
+    admit_own(report.kind(), snapshot.into_read(), owner)
+}
+
+/// The report's engine says how a scan keeps the capture, or that no scan does.
+fn admit_own(
+    kind: EngineReportKind,
+    read: Box<CapturedOperationalRead>,
+    owner: Engine,
+) -> Result<CapturedScanEvidence> {
+    let keep = keep_original(kind, &read, EngineAccess::admitted(owner))?;
+    Ok(CapturedScanEvidence::authenticated(owner, read, keep))
+}
+
+pub(super) fn completed_own(
+    kind: EngineReportKind,
+    captured: CompletedSnapshot,
+    owner: Engine,
+) -> Result<CapturedScanEvidence> {
+    admit_own(kind, Box::new(captured.into_operational_read()?.into_read()), owner)
 }
 
 type Operational = RegisteredRead<CapturedOperationalRead>;

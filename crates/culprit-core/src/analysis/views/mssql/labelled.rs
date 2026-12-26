@@ -13,7 +13,7 @@ use culprit_model::{
     locate_error,
 };
 /// What the engine says about each section, for hosts that don't depend on it.
-pub use culprit_mssql::labelled::{AgentView, Archive, Attach, labelled};
+pub use culprit_mssql::labelled::{AgentView, Attach, labelled};
 use culprit_mssql::{
     facts::{scan, snapshot::SnapshotSample},
     labelled::{AttachedRead, Authority, Explain, InScan, LabelledRead, LabelledRow, ScannedRows},

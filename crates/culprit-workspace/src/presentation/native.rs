@@ -1210,7 +1210,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let text = culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(report.clone())).text();
+        let text = culprit_mssql::own_reports::MssqlReport::TaskSpace(Box::new(report.clone())).text().only().unwrap();
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.source_reason.as_deref().unwrap()));
         assert!(text.contains(report.limitations[0].as_str()));

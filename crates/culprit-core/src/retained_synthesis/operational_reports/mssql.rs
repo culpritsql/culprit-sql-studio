@@ -2,7 +2,7 @@ use super::{
     CompilationEvidence, EngineAccess, LocalSnapshotReport, Result, SingleSource, VerifiedOperationalRead, invalid,
 };
 use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
-use crate::{EngineReport, EngineReportKind};
+use crate::{EngineReport, EngineReportKind, evidence::NativeProjection, retained_synthesis::RetainedAccess};
 use culprit_model::locate_error;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_mssql::{
@@ -12,13 +12,13 @@ use culprit_mssql::{
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::NativeReadContext;
 
-impl SingleSource<'_> {
-    pub(in crate::retained_synthesis) fn task_space(self) -> Result<TaskSpaceReport> {
-        let EngineReport::Mssql(MssqlReport::TaskSpace(report)) =
-            self.engine_report(EngineReportKind::Mssql(MssqlReportKind::TaskSpace))?;
-        Ok(*report)
-    }
+pub fn task_space(original: &NativeProjection<'_>, access: RetainedAccess<'_>) -> Result<TaskSpaceReport> {
+    let kind = EngineReportKind::Mssql(MssqlReportKind::TaskSpace);
+    let EngineReport::Mssql(MssqlReport::TaskSpace(report)) = super::explain_original(kind, original, access)?;
+    Ok(*report)
+}
 
+impl SingleSource<'_> {
     pub(in crate::retained_synthesis) fn request_memory(self) -> Result<MemoryParticipantsReport> {
         let context = memory::recorded_context(self.description)
             .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))?;
